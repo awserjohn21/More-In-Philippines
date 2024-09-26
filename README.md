@@ -1,2 +1,2 @@
 # AutoLetter
-Automatically generate legal/demand letter
+Automatically generate Legal Documents like Pleadings, Judicial Affidavits, Letters, and Other Court Documents
