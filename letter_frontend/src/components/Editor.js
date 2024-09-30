@@ -4,7 +4,10 @@ import { Button } from 'react-bootstrap';
 import 'react-quill/dist/quill.snow.css';
 import io from 'socket.io-client';
 import { saveAs } from 'file-saver';
-import { Document, Packer, Paragraph, TextRun, AlignmentType } from 'docx';
+import { Document, Packer } from 'docx';
+
+import { convertHtmlToDocxParagraphs } from './HtmlToDocx';
+import LetterForm from './LetterForm';
 
 // Configuration for the Quill editor toolbar
 const modules = {
@@ -33,7 +36,7 @@ const Editor = () => {
 
   useEffect(() => {
     // Establish a WebSocket connection to the server
-    socketRef.current = io('http://192.168.1.44:4000'); // Connect to the WebSocket server (update the IP address accordingly)
+    socketRef.current = io('http://192.168.1.119:4000'); // Connect to the WebSocket server (update the IP address accordingly)
 
     // Listen for content updates from the server
     socketRef.current.on('editorContent', (content) => {
@@ -56,87 +59,6 @@ const Editor = () => {
     }
   };
 
-  // Convert HTML content from the editor into paragraphs for the docx file
-  const convertHtmlToDocxParagraphs = (html) => {
-    const tempDiv = document.createElement('div'); // Temporary div to hold HTML content
-    tempDiv.innerHTML = html; // Insert HTML content into the div
-
-    const paragraphs = []; // Array to store Paragraph objects for the docx file
-
-    // Loop through child nodes and convert them to docx Paragraphs
-    tempDiv.childNodes.forEach((node) => {
-      if (node.nodeName === 'P' || node.nodeName === 'DIV') {
-        const children = [];
-
-        // Loop through child nodes and handle formatting (bold, italic, underline, etc.)
-        node.childNodes.forEach((childNode) => {
-          if (childNode.nodeType === Node.TEXT_NODE) {
-            children.push(new TextRun(childNode.nodeValue)); // Handle plain text
-          } 
-          else if (childNode.nodeName === 'B' || childNode.nodeName === 'STRONG') {
-            children.push(new TextRun({
-              text: childNode.innerText,
-              bold: true, // Handle bold text
-            }));
-          } 
-          else if (childNode.nodeName === 'I') {
-            children.push(new TextRun({
-              text: childNode.innerText,
-              italics: true, // Handle italic text
-            }));
-          } 
-          else if (childNode.nodeName === 'U') {
-            children.push(new TextRun({
-              text: childNode.innerText,
-              underline: {}, // Handle underlined text
-            }));
-          } 
-          else if (childNode.nodeName === 'SPAN' && childNode.style.fontSize) {
-            children.push(new TextRun({
-              text: childNode.innerText,
-              size: parseInt(childNode.style.fontSize, 10) * 2, // Convert font size from px to half-points
-            }));
-          }
-        });
-
-        // Handle text alignment (left, right, center, justified)
-        let alignment = AlignmentType.LEFT; // Default alignment is left
-        if (node.style.textAlign) {
-          switch (node.style.textAlign) {
-            case 'center':
-              alignment = AlignmentType.CENTER;
-              break;
-            case 'right':
-              alignment = AlignmentType.RIGHT;
-              break;
-            case 'justify':
-              alignment = AlignmentType.JUSTIFIED;
-              break;
-            default:
-              alignment = AlignmentType.LEFT;
-          }
-        } 
-        else if (node.classList.contains('ql-align-center')) {
-          alignment = AlignmentType.CENTER;
-        } 
-        else if (node.classList.contains('ql-align-right')) {
-          alignment = AlignmentType.RIGHT;
-        } 
-        else if (node.classList.contains('ql-align-justify')) {
-          alignment = AlignmentType.JUSTIFIED;
-        }
-
-        // Add the paragraph with the formatted text and alignment
-        paragraphs.push(new Paragraph({
-          children,
-          alignment: alignment,
-        }));
-      }
-    });
-    
-    return paragraphs; // Return the array of Paragraphs
-  };
-
   // Save the editor content as a .docx file
   const saveToDocx = () => {
     const doc = new Document({
@@ -148,7 +70,7 @@ const Editor = () => {
 
     // Save the generated docx file
     Packer.toBlob(doc).then(blob => {
-      saveAs(blob, "output.docx"); // Save the file as output.docx
+      saveAs(blob, "letter.docx"); // Save the file as letter.docx
     }).catch(err => {
       console.error('Error saving document:', err); // Log any errors during saving
     });
@@ -160,7 +82,7 @@ const Editor = () => {
     const generatedLetter = {
       date: "September 26, 2024",
       recipient_name: "John Doe",
-      recipient_details: "Software Engineer\nTech Corp\n1234 Main Street, City, Country",
+      recipient_details: "Software Engineer\nTech Corp\n1234 Main Street\nCity, Country",
       subject_of_letter: "Sample Letter",
       content_of_letter: `
         Dear Mr. Doe,
@@ -270,6 +192,8 @@ const Editor = () => {
             >
                 Clear
             </Button>
+
+            <LetterForm/>
           </div>
         </div>
       </div>
