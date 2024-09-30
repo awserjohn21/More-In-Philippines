@@ -33,7 +33,7 @@ const Editor = () => {
 
   useEffect(() => {
     // Establish a WebSocket connection to the server
-    socketRef.current = io('http://192.168.1.119:4000'); // Connect to the WebSocket server (update the IP address accordingly)
+    socketRef.current = io('http://192.168.1.44:4000'); // Connect to the WebSocket server (update the IP address accordingly)
 
     // Listen for content updates from the server
     socketRef.current.on('editorContent', (content) => {
