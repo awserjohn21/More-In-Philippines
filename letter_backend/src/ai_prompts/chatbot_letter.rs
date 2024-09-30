@@ -1,22 +1,13 @@
 use std::env;
-use serde_json::{json, to_string};
+use serde_json::{json, Value};
 use tokio::io::{self, AsyncBufReadExt};
 use dotenv::dotenv;
 
 
-#[tokio::main]
-async fn chat_generate()-> Result<(), Box<dyn std::error::Error>> {
-
+pub async fn chat_generate_with_data(questions: Vec<String>, answers: Vec<String>) -> Result<String, Box<dyn std::error::Error>> {
     dotenv().ok();
-    let api_key = env::var("OPENAI_API_KEY").expect("Missing OPENAI_API_KEY");
-    let questions: Vec<String> = vec![
-    "Hi there! Let's work on creating a letter Could you provide me about the details on this letter".to_string(),"Great, a demand letter it is! To help you craft it effectively, could you share the main content or specific demands you want to include in the letter? Also, who is the recipient of this letter and what details should I know about them?".to_string()
-];
-
-    let answers: Vec<String> = vec![
-    "I want to make a demand letter about Stephen Lewis".to_string()
-    ];
-    //Combine questions and answers into the conversation history
+    
+    // Combine questions and answers into the conversation history
     let conversation_history = questions.iter()
         .zip(answers.iter())
         .map(|(q, a)| format!("Q: {}\nA: {}", q, a))
@@ -27,7 +18,7 @@ async fn chat_generate()-> Result<(), Box<dyn std::error::Error>> {
     let follow_up_prompt = "\\nIs there anything else you'd like to add?";
 
     // Update request body to include full history and let OpenAI analyze what’s missing
-    let mut request_body = json!( {
+    let request_body = json!( {
         "model": "gpt-4o-mini",
         "messages": [{
             "role": "system",
@@ -39,50 +30,51 @@ async fn chat_generate()-> Result<(), Box<dyn std::error::Error>> {
         "max_tokens": 1024
     });
 
-
-
-    // Make the OpenAI API request using reqwest
+    // Call OpenAI API using reqwest (assuming you implemented this in the chat_generate function)
     let client = reqwest::Client::new();
     let response = client
         .post("https://api.openai.com/v1/chat/completions")
-        .header("Authorization", format!("Bearer {}", api_key))
+        .header("Authorization", format!("Bearer {}", env::var("OPENAI_API_KEY")?))
         .json(&request_body)
         .send()
         .await?;
 
-    // Handle the response from OpenAI
     let response_json: serde_json::Value = response.json().await?;
-
-    if let Some(choices) = response_json.get("choices") {
-        if let Some(choice_content) = choices.get(0)
-            .and_then(|v| v.get("message"))
-            .and_then(|m| m.get("content"))
-            .and_then(|c| c.as_str()) 
-        {
-            // Print the generated letter without repeating the response content
-            println!("\nGenerated Response:\n{}", choice_content);
-
-        } else {
-            // Handle the case where no content was generated
-            println!("No Response.");
-        }
+    if let Some(choice_content) = response_json
+        .get("choices")
+        .and_then(|choices| choices.get(0))
+        .and_then(|choice| choice.get("message"))
+        .and_then(|message| message.get("content"))
+        .and_then(|content| content.as_str()) 
+    {
+        Ok(choice_content.to_string())
     } else {
-        // Handle the case where the response is unexpected
-        println!("Unexpected response from OpenAI.");
+        Err("No response generated.".to_string().into())
     }
-
-    Ok(())
-
-    
 }
 
-
-
 #[cfg(test)]
-mod tests{
+mod tests {
     use super::*;
-    #[test]
-    fn testing_chat_manual(){
-        chat_generate();
+    
+    #[tokio::test]  // Mark the test as async using tokio's test framework
+    async fn testing_chat_manual() {
+        let questions: Vec<String> = vec![
+            "Hi there! Let's work on creating a letter. Could you provide me details on this letter?".to_string(),
+        ];
+        let answers: Vec<String> = vec![
+            "I want to make a demand letter about Stephen Lewis.".to_string(),
+        ];
+        
+        // Await the asynchronous function call and handle the result
+        match chat_generate_with_data(questions, answers).await {
+            Ok(response) => {
+                println!("Response: {}", response);  // Print the successful response
+                assert!(!response.is_empty(), "Response should not be empty");
+            },
+            Err(e) => {
+                panic!("Test failed with error: {:?}", e);  // Handle potential error
+            }
+        }
     }
 }
