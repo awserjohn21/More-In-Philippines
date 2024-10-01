@@ -159,38 +159,38 @@ const Editor = () => {
                     style={{width: '100%', height: '100%'}}
                     >
                         <ReactQuill
-                        value={editorContent}
-                        onChange={handleChange}
-                        modules={modules}
-                        formats={formats}
-                        placeholder="Start typing your document..."
-                        theme="snow"
-                        style={{ height: '100%', width: '100%', border: 'none' }}
+                            value={editorContent}
+                            onChange={handleChange}
+                            modules={modules}
+                            formats={formats}
+                            placeholder="Start typing your document..."
+                            theme="snow"
+                            style={{ height: '100%', width: '100%', border: 'none' }}
                         />
                     </div>
                     <div className="col-4 px-2 d-flex flex-column m-3">
                         <Button
-                        onClick={saveToDocx}
-                        variant="primary"
-                        className="mb-2"
+                            onClick={saveToDocx}
+                            variant="primary"
+                            className="mb-2"
                         >
-                        Save
+                            Save
                         </Button>
 
                         <Button
-                        onClick={fillSampleContent}
-                        variant="success"
-                        className="mb-2"
+                            onClick={fillSampleContent}
+                            variant="success"
+                            className="mb-2"
                         >
-                        Generate
+                            Generate
                         </Button>
 
                         <Button
-                        onClick={clearContent}
-                        variant="danger"
-                        className="mb-2"
+                            onClick={clearContent}
+                            variant="danger"
+                            className="mb-2"
                         >
-                        Clear
+                            Clear
                         </Button>
 
                         <LetterForm/>
