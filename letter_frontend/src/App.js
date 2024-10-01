@@ -8,16 +8,16 @@ import { Container } from 'react-bootstrap';
 
 function App() {
 
-  return(
-    <Router>
-      <Container>
-        <Routes>
-          <Route path="/"element={<Home />}/>
-          <Route path="/autoletter"element={<Letter />}/>
-        </Routes>
-      </Container>
-    </Router>
-  )
+    return(
+        <Router>
+            <Container>
+                <Routes>
+                    <Route path="/"element={<Home />}/>
+                    <Route path="/autoletter"element={<Letter />}/>
+                </Routes>
+            </Container>
+        </Router>
+    )
 }
 
 export default App;
