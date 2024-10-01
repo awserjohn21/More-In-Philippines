@@ -13,8 +13,27 @@ struct QuestionAnswer {
 
 
 #[derive(Deserialize)]
-struct FormDetails {
-    responses:Vec<String>,
+struct FormDetails {    
+    date_of_letter:String,
+    receiver_name:String,
+    receiver_details:String,
+    subject_of_letter:String,
+    sender:String,
+    conforme:String,
+    content:String,
+}
+impl FormDetails {
+    fn to_vector(&self) -> Vec<String> {
+        vec![
+            self.date_of_letter.clone(),
+            self.receiver_name.clone(),
+            self.receiver_details.clone(),
+            self.subject_of_letter.clone(),
+            self.sender.clone(),
+            self.conforme.clone(),
+            self.content.clone(),
+        ]
+    }
 }
 
 // Handler function to process the incoming vectors
@@ -42,7 +61,7 @@ async fn process_vectors(data: web::Json<QuestionAnswer>) -> impl Responder {
 #[post("/form_response")]
 async fn process_form(data: web::Json<FormDetails>) -> impl Responder {
     // Extract the questions and answers from the incoming request
-    let responses = data.responses.clone();
+    let responses = data.to_vector();
 
     // Call the chat_generate function with the provided questions and answers
     match form_generator(responses).await {
