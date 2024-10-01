@@ -1,17 +1,20 @@
 mod ai_prompts;
 mod apis;
-use apis::call_requests::{process_vectors,process_form};
+use apis::call_requests::{process_vectors,process_form,question_answer_output};
 use actix_web::{ App, HttpServer};
-
+use actix_cors::Cors;
+use actix_web::{web, HttpResponse};
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
     HttpServer::new(|| {
         App::new()
-            .service(process_vectors)
-            .service(process_form)
+        .wrap(Cors::permissive())
+        .service(process_vectors)
+        .service(process_form)
+        .service(question_answer_output)
     })
-    .bind(("127.0.0.1", 8080))?
+    .bind(("0.0.0.0", 8080))?
     .run()
     .await
 }

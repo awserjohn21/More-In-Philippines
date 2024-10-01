@@ -25,7 +25,7 @@ pub async fn form_generator(responses: Vec<String>) -> Result<HashMap<String, St
             The return The guidelines for each values are as follows: 
                 1. **date of letter**: Format as 'Month Day, Year'. If the content given is '[Date of letter] remain its value as [Date of letter]
                 2. **receiver_name**: Include the recipient's full name.
-                3. **recipient details**: Provide the recipient’s address or additional information. Rephrase the context professionally that its intended for letter recipient details. Format each line base on professional letter format. **Do not** include the recipient’s name in this field. 
+                3. **recipient details**: Provide the recipient’s address or additional information. Rephrase the context professionally that its intended for letter recipient details. Format each line base on professional letter format. **Do not** include the recipient’s name in this field. If the value is [Recipient details] remain its value as [Recipient details].
                 4. **subject of letter**: The expected values here are like (e.g., Demand Letter, Formal Demand Letter, Notice of Breach of Contract, Cease and Desist Order, Notice of Intent to Sue). If the subject is missing, insert '[Type of letter]' If the value given is [Type of letter] do not change the value. 
                 5. **sender**: The format that will be needed is the sender's full name 
                 6. **conforme**: If applicable, include the name and agreement phrase in the format 'Juan dela Cruz'. If not required, leave the value empty but **remain its order**.
