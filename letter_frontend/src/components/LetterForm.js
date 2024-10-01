@@ -30,19 +30,57 @@ export default function LetterForm() {
     }
 
     useEffect(() => {
-        if(date !== null || recipientName !== null || recipientDetails !== null || subject !== null || senderName !== null || conforme !== null || letterContent !== null) {
+        if(date !== '' || recipientName !== '' || recipientDetails !== '' || subject !== '' || senderName !== '' || conforme !== '' || letterContent !== '') {
             setIsActive(true);
         } else {
             setIsActive(false);
         }
     }, [date, recipientName, recipientDetails, subject, senderName, conforme, letterContent])
 
+    // Function that will generate the response content from the backend api
+    function generate(e) {
+
+        // Prevent submit event's default behaviour
+        e.preventDefault();
+        fetch(`http://localhost:8080/form_response`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                date_of_letter: date,
+                receiver_name: recipientName,
+                receiver_details: recipientDetails,
+                subject_of_letter: subject,
+                sender: senderName,
+                conforme: conforme,
+                content: letterContent
+            })
+        })
+        .then(res => {
+            // Check if the response is in 2xx range
+            if(!res.ok) {
+                throw new Error(`HTTP error! status ${res.status}`)
+            }
+            // Parse JSON only if the response is valid
+            return res.json()
+        })
+        .then(data => {
+            // Print the response content in the console
+            console.log(data);
+        })
+        .catch(error => {
+            // Catch the error and print what the error is
+            console.error('Error generating letter:', error)
+        });
+    }
+
     return (
         <>
             <Button variant='dark' onClick={() => openForm()}>Open Form</Button>
 
             <Modal className='' show={showForm} onHide={closeForm} centered>
-                <Form>
+                <Form onSubmit={e => generate(e)}>
                     <Modal.Header closeButton>
                         <Modal.Title>Letter Generator</Modal.Title>
                     </Modal.Header>
