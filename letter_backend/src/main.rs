@@ -1,5 +1,6 @@
 mod ai_prompts;
 mod apis;
+mod models;
 use apis::call_requests::{process_vectors,process_form,question_answer_output};
 use actix_web::{ App, HttpServer};
 use actix_cors::Cors;

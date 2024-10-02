@@ -2,40 +2,10 @@ use actix_web::{post, web, Responder, HttpResponse};
 use crate::ai_prompts::chatbot_letter::chat_generate_with_data;
 use crate::ai_prompts::content_generators::form_generator;
 use crate::ai_prompts::coversation_converter::values_generator;
+
+use crate::models:: letter_objects::{FormDetails,QuestionAnswer};
 // use crate::models::vectors_input::VectorsInput;
 
-use serde::Deserialize;
-
-#[derive(Deserialize)]
-struct QuestionAnswer {
-    questions: Vec<String>,  
-    answers: Vec<String>,  
-}
-
-
-#[derive(Deserialize)]
-struct FormDetails {    
-    date_of_letter:String,
-    receiver_name:String,
-    receiver_details:String,
-    subject_of_letter:String,
-    sender:String,
-    conforme:String,
-    content:String,
-}
-impl FormDetails {
-    fn to_vector(&self) -> Vec<String> {
-        vec![
-            self.date_of_letter.clone(),
-            self.receiver_name.clone(),
-            self.receiver_details.clone(),
-            self.subject_of_letter.clone(),
-            self.sender.clone(),
-            self.conforme.clone(),
-            self.content.clone(),
-        ]
-    }
-}
 
 // Handler function to process the incoming vectors
 #[post("/chatbot_letter")]
