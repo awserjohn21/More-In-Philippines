@@ -25,7 +25,7 @@ export default function Services() {
                             <Card.Text className="text-center">Automatically generate judicial affidavit based on the details entered on the form provided</Card.Text>
                         </Card.Body>
                         <Card.Footer>
-                            <Link className="btn btn-primary d-block" to={`autoletter/`}>Auto JudAff</Link>
+                            <Link className="btn btn-primary d-block" to={`/`}>Auto JudAff</Link>
                         </Card.Footer>
                     </Card>
                 </Col>
@@ -36,7 +36,7 @@ export default function Services() {
                             <Card.Text className="text-center">Automatically generate pleadings affidavit based on the details entered on the form provided</Card.Text>
                         </Card.Body>
                         <Card.Footer>
-                            <Link className="btn btn-primary d-block" to={`autoletter/`}>Auto Pleadings</Link>
+                            <Link className="btn btn-primary d-block" to={`/`}>Auto Pleadings</Link>
                         </Card.Footer>
                     </Card>
                 </Col>
