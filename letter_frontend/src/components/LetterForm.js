@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Form, Button, Modal } from 'react-bootstrap';
 
-export default function LetterForm() {
+export default function LetterForm({ fillContent }) {
     
     const [date, setDate] = useState('');
     const [recipientName, setRecipientName] = useState('');
@@ -37,11 +37,12 @@ export default function LetterForm() {
         }
     }, [date, recipientName, recipientDetails, subject, senderName, conforme, letterContent])
 
-    // Function that will generate the response content from the backend api
+    // Function that will generate the response content from the backend API
     function generate(e) {
 
-        // Prevent submit event's default behaviour
+        // Prevent submit event's default behavior
         e.preventDefault();
+    
         fetch(`http://localhost:8080/form_response`, {
             method: 'POST',
             headers: {
@@ -57,21 +58,20 @@ export default function LetterForm() {
                 content: letterContent
             })
         })
-        .then(res => {
-            // Check if the response is in 2xx range
-            if(!res.ok) {
-                throw new Error(`HTTP error! status ${res.status}`)
-            }
-            // Parse JSON only if the response is valid
-            return res.json()
-        })
+        .then(res => res.json())
         .then(data => {
             // Print the response content in the console
             console.log(data);
+    
+            // Pass the generated letter content to the fillSampleContent function in Editor.js
+            fillContent(data);
+
+            // Close form after sumbmitting
+            closeForm();
         })
         .catch(error => {
-            // Catch the error and print what the error is
-            console.error('Error generating letter:', error)
+            // Handle and log any error during the API call
+            console.error('Error generating letter:', error);
         });
     }
 
