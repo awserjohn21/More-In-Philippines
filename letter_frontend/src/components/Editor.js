@@ -36,7 +36,7 @@ const Editor = () => {
 
     useEffect(() => {
         // Establish a WebSocket connection to the server
-        socketRef.current = io('http://192.168.1.119:4000'); // Connect to the WebSocket server (update the IP address accordingly)
+        socketRef.current = io('http://192.168.1.136:4000'); // Connect to the WebSocket server (update the IP address accordingly)
 
         // Listen for content updates from the server
         socketRef.current.on('editorContent', (content) => {
@@ -77,34 +77,10 @@ const Editor = () => {
     };
 
     // Function to fill the editor with sample letter content
-    const fillSampleContent = () => {
-        // JSON object containing sample letter data
-        const generatedLetter = {
-            date: "September 26, 2024",
-            recipient_name: "John Doe",
-            recipient_details: "Software Engineer\nTech Corp\n1234 Main Street\nCity, Country",
-            subject_of_letter: "Sample Letter",
-            content_of_letter: `
-            Dear Mr. Doe,
-
-            I hope this letter finds you well. I am writing to express our gratitude for your continued dedication and excellent work at Tech Corp.
-
-            Your recent contributions to the software development team have significantly advanced the company's projects, and we have received positive feedback from both your colleagues and clients.
-
-            Your ability to manage complex tasks efficiently and collaborate seamlessly with other departments is commendable. We are confident that your skills and leadership will continue to play a crucial role in the future success of the organization.
-
-            As we look forward to the upcoming project phase, we would like to offer you additional opportunities for professional growth. We are considering you for a lead developer role, which would involve overseeing a small team of engineers and taking ownership of key project deliverables.
-
-            Please let us know if you are open to discussing this exciting opportunity in more detail.
-
-            Thank you once again for your dedication and hard work. We are proud to have you as a part of our team, and we look forward to your continued success at Tech Corp.
-            `,
-            closing: "Atty. main-dev main-dev",
-            conforme: "Atty. Nica Rebadomia"
-        }
+    const fillContent = (generatedLetter) => {
 
         // Split recipient details into paragraphs
-        const recipient_split = generatedLetter.recipient_details
+        const recipient_split = generatedLetter.receiver_details
         .trim()
         .split('\n')
         .map(line => line.trim())
@@ -112,9 +88,9 @@ const Editor = () => {
         .join('</p><p style="text-align: left;">')
 
         // Split the letter content into justified paragraphs
-        const letterParagraphs = generatedLetter.content_of_letter
+        const letterParagraphs = generatedLetter.content
         .trim()
-        .split('\n')
+        .split('\n\n')
         .map(line => line.trim())
         .filter(line => line)
         .join('</p><p style="text-align: justify;">');
@@ -130,15 +106,15 @@ const Editor = () => {
 
         // Combine all parts into a single HTML string
         const sampleContent = `
-            <p style="text-align: right;">${generatedLetter.date}</p>
-            <p style="text-align: left;"><strong>${generatedLetter.recipient_name}</strong></p>
+            <p style="text-align: right;">${generatedLetter.date_of_letter}</p>
+            <p style="text-align: left;"><strong>${generatedLetter.receiver_name}</strong></p>
             <p style="text-align: left;">${recipient_split}</p>
             <p style="text-align: left;"><strong>RE: ${generatedLetter.subject_of_letter}</strong></p>
             <p style="text-align: justify;">${letterParagraphs}</p>
             <p style="text-align: right;">Truly yours,</p>
             <p style="text-align: right; 
             text-transform: uppercase;">
-            <strong>${generatedLetter.closing}</strong>
+            <strong>${generatedLetter.sender}</strong>
             </p>
             ${conformeSection}
         `;
@@ -178,14 +154,6 @@ const Editor = () => {
                         </Button>
 
                         <Button
-                            onClick={fillSampleContent}
-                            variant="success"
-                            className="mb-2"
-                        >
-                            Generate
-                        </Button>
-
-                        <Button
                             onClick={clearContent}
                             variant="danger"
                             className="mb-2"
@@ -193,7 +161,7 @@ const Editor = () => {
                             Clear
                         </Button>
 
-                        <LetterForm/>
+                        <LetterForm fillContent={fillContent}/>
                     </div>
                 </div>
             </div>

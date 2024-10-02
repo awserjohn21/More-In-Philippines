@@ -8,14 +8,14 @@ const server = http.createServer(app);
 
 // Use cors middleware to allow requests from different origins
 app.use(cors({
-  origin: 'http://192.168.1.119:3000', // Allow the react frontend to connect (change depending on local ipv4 address)
+  origin: 'http://192.168.1.136:3000', // Allow the react frontend to connect (change depending on local ipv4 address)
   methods: ['GET', 'POST'],
   credentials: true
 }));
 
 const io = new Server(server, {
   cors: {
-    origin: 'http://192.168.1.119:3000', // Allow your frontend origin (change depending on local ipv4 address)
+    origin: 'http://192.168.1.136:3000', // Allow your frontend origin (change depending on local ipv4 address)
     methods: ['GET', 'POST']
   }
 });
