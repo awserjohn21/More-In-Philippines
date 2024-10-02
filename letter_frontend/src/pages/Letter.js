@@ -1,5 +1,5 @@
 import React from 'react';
-import Editor from '../components/Editor';
+import LetterEditor from '../components/LetterEditor';
 import Chat from '../components/Chat';
 
 const Home = () => {
@@ -7,7 +7,7 @@ const Home = () => {
     <>
         <h1>AutoLetter</h1>
         <div className="my-4 d-lg-flex d-md-block justify-content-center gap-3">
-            <Editor />
+            <LetterEditor />
             <Chat />
         </div>
     </>
