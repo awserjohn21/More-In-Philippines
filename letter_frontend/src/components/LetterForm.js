@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { Form, Button, Modal } from 'react-bootstrap';
 
+import Swal from "sweetalert2";
+
 export default function LetterForm({ fillContent }) {
     
     const [date, setDate] = useState('');
@@ -42,8 +44,18 @@ export default function LetterForm({ fillContent }) {
 
         // Prevent submit event's default behavior
         e.preventDefault();
+
+        // Show loading modal while fetching for data
+        Swal.fire({
+            title: 'Generating Letter...',
+            text: 'Please wait while we generate the letter.',
+            allowOutsideClick: false,
+            didOpen: () => {
+                Swal.showLoading();
+            }
+        });
     
-        fetch(`http://localhost:8080/form_response`, {
+        fetch(`http://192.168.1.136:8080/form_response`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json'
@@ -62,16 +74,35 @@ export default function LetterForm({ fillContent }) {
         .then(data => {
             // Print the response content in the console
             console.log(data);
-    
-            // Pass the generated letter content to the fillSampleContent function in Editor.js
-            fillContent(data);
 
-            // Close form after sumbmitting
-            closeForm();
+            // Close loading modal
+            Swal.close();
+
+            if(data) {
+                Swal.fire({
+                    title: "Success",
+                    icon: "success",
+                    text: "Letter successfully generated!"
+                })
+
+                // Pass the generated letter content to the fillSampleContent function in LetterEditor.js
+                fillContent(data);
+
+                // Close form after sumbmitting
+                closeForm();
+            }
         })
         .catch(error => {
             // Handle and log any error during the API call
             console.error('Error generating letter:', error);
+
+            Swal.fire({
+                title: "Error",
+                icon: "error",
+                text: "Error in generating letter"
+            })
+
+            closeForm();
         });
     }
 
@@ -86,23 +117,23 @@ export default function LetterForm({ fillContent }) {
                     </Modal.Header>
                     <Modal.Body>
                         <Form.Group>
-                            <Form.Label>Date:</Form.Label>
+                            <Form.Label>Date: <span className="text-danger">*</span></Form.Label>
                             <Form.Control type="text" placeholder="Enter Date (e.g. September 30, 2024" required value={date} onChange={e => {setDate(e.target.value)}}/>
                         </Form.Group>
                         <Form.Group>
-                            <Form.Label>Recipient Name:</Form.Label>
+                            <Form.Label>Recipient Name: <span className="text-danger">*</span></Form.Label>
                             <Form.Control type="text" placeholder="Name (e.g. John Doe)" required value={recipientName} onChange={e => {setRecipientName(e.target.value)}}/>
                         </Form.Group>
                         <Form.Group>
-                            <Form.Label>Recipient Details:</Form.Label>
+                            <Form.Label>Recipient Details: <span className="text-danger">*</span></Form.Label>
                             <Form.Control type="text" placeholder="Details (e.g. Software Engineer, Tech Corp, Makati City)" required value={recipientDetails} onChange={e => {setRecipientDetails(e.target.value)}}/>
                         </Form.Group>
                         <Form.Group>
-                            <Form.Label>Subject:</Form.Label>
+                            <Form.Label>Subject: <span className="text-danger">*</span></Form.Label>
                             <Form.Control type="text" placeholder="Subject of letter (e.g. Demand Letter)" required value={subject} onChange={e => {setSubject(e.target.value)}}/>
                         </Form.Group>
                         <Form.Group>
-                            <Form.Label>Sender:</Form.Label>
+                            <Form.Label>Sender: <span className="text-danger">*</span></Form.Label>
                             <Form.Control type="text" placeholder="Sender (e.g. Atty. main-dev main-dev)" required value={senderName} onChange={e => {setSenderName(e.target.value)}}/>
                         </Form.Group>
                         <Form.Group>
@@ -110,7 +141,7 @@ export default function LetterForm({ fillContent }) {
                             <Form.Control type="text" placeholder="Conforme (e.g. Yes, by Atty. Nica Rebadomia)" onChange={e => {setConforme(e.target.value)}}/>
                         </Form.Group>
                         <Form.Group>
-                            <Form.Label>Content:</Form.Label>
+                            <Form.Label>Content: <span className="text-danger">*</span></Form.Label>
                             <Form.Control type="text" placeholder="Describe the incident or the content of the letter" required value={letterContent} onChange={e => {setLetterContent(e.target.value)}}/>
                         </Form.Group>
                     </Modal.Body>
@@ -123,7 +154,6 @@ export default function LetterForm({ fillContent }) {
                             :
                             <Button variant="primary" type="submit" disabled>Confirm</Button>
                         }
-
                     </Modal.Footer>
                 </Form>
             </Modal>
