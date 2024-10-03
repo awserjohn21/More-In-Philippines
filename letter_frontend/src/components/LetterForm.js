@@ -78,7 +78,16 @@ export default function LetterForm({ fillContent }) {
             // Close loading modal
             Swal.close();
 
-            if(data) {
+            if(data.Error) {
+                Swal.fire({
+                    title: "Failed to Generate",
+                    icon: "exit",
+                    text: data.Error
+                })
+
+                closeForm();
+            }
+            else {
                 Swal.fire({
                     title: "Success",
                     icon: "success",
@@ -91,18 +100,6 @@ export default function LetterForm({ fillContent }) {
                 // Close form after sumbmitting
                 closeForm();
             }
-        })
-        .catch(error => {
-            // Handle and log any error during the API call
-            console.error('Error generating letter:', error);
-
-            Swal.fire({
-                title: "Error",
-                icon: "error",
-                text: "Error in generating letter"
-            })
-
-            closeForm();
         });
     }
 
