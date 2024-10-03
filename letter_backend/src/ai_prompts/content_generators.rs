@@ -3,11 +3,13 @@ use std::env;
 use serde_json::json;
 use std::collections::HashMap;
 use dotenv::dotenv;
+use std::error::Error;
 
-pub async fn form_generator(responses: Vec<String>) -> Result<HashMap<String, String>, Box<dyn std::error::Error>> {
+pub async fn form_generator(responses: Vec<String>) -> Result<HashMap<String, String>, Box<dyn Error>>{
     dotenv().ok();
-    let api_key = env::var("OPENAI_API_KEY").expect("Missing OPENAI_API_KEY");
-
+    let api_key = env::var("OPENAI_API_KEY").map_err(|e| {
+        Box::<dyn Error>::from(format!("Missing OPENAI_API_KEY: {}", e))
+    })?;
     // Create the content to send to OpenAI for further completion
     let request_body = json!({
         "model": "gpt-4o-mini",
@@ -55,8 +57,6 @@ pub async fn form_generator(responses: Vec<String>) -> Result<HashMap<String, St
 
 
     
-        
-    // Make the OpenAI API request using reqwest
     let client = reqwest::Client::new();
     let response = client
         .post("https://api.openai.com/v1/chat/completions")
@@ -65,20 +65,19 @@ pub async fn form_generator(responses: Vec<String>) -> Result<HashMap<String, St
         .send()
         .await?;
 
-    
-    // Handle the response from OpenAI
     let response_json: serde_json::Value = response.json().await?;
+
     if let Some(choice_content) = response_json
         .get("choices")
         .and_then(|choices| choices.get(0))
         .and_then(|choice| choice.get("message"))
         .and_then(|message| message.get("content"))
         .and_then(|content| content.as_str()) 
-    {   
-        let response_content: HashMap<String, String> = serde_json::from_str(choice_content)?;
-        Ok(response_content)
+    {
+        serde_json::from_str::<HashMap<String, String>>(choice_content)
+            .map_err(|e| Box::new(e) as Box<dyn Error>)
     } else {
-        Err("No response generated.".to_string().into())
+        Err("No valid response generated.".into())
     }
 }
 

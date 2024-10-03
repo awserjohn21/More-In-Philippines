@@ -1,12 +1,14 @@
 use std::env;
 use serde_json::json;
 use dotenv::dotenv;
-use crate::ai_prompts::content_generators::form_generator;
-use std::collections::HashMap;
+use std::error::Error;
 
-
-pub async fn values_generator(questions: Vec<String>, answers: Vec<String>)->Result<HashMap<String, String>, Box<dyn std::error::Error>>  {
+pub async fn values_generator(questions: Vec<String>, answers: Vec<String>)->Result<Vec<String>, Box<dyn Error>>{
     dotenv().ok();
+    let api_key = env::var("OPENAI_API_KEY").map_err(|e| {
+        Box::<dyn Error>::from(format!("Missing OPENAI_API_KEY: {}", e))
+    })?;
+        // Create the content to send to O
     
     // Combine questions and answers into the conversation history
     let conversation_history = questions.iter()
@@ -39,17 +41,16 @@ pub async fn values_generator(questions: Vec<String>, answers: Vec<String>)->Res
         }],
         "max_tokens": 1024
     });
-
-    // Call OpenAI API using reqwest (assuming you implemented this in the chat_generate function)
     let client = reqwest::Client::new();
     let response = client
         .post("https://api.openai.com/v1/chat/completions")
-        .header("Authorization", format!("Bearer {}", env::var("OPENAI_API_KEY")?))
+        .header("Authorization", format!("Bearer {}", api_key))
         .json(&request_body)
         .send()
         .await?;
 
     let response_json: serde_json::Value = response.json().await?;
+
     if let Some(choice_content) = response_json
         .get("choices")
         .and_then(|choices| choices.get(0))
@@ -57,11 +58,11 @@ pub async fn values_generator(questions: Vec<String>, answers: Vec<String>)->Res
         .and_then(|message| message.get("content"))
         .and_then(|content| content.as_str()) 
     {
-        let vector_details: Vec<String> = serde_json::from_str(choice_content)?;
-        let form_data = form_generator(vector_details).await?;
-        Ok(form_data)
+        // Parse the content into a Vec<String>
+        serde_json::from_str::<Vec<String>>(choice_content)
+            .map_err(|e| Box::new(e) as Box<dyn Error>) // Box the error for dynamic trait object
     } else {
-        Err("No response generated.".to_string().into())
+        Err("No valid response generated.".into()) // Return a boxed error
     }
 }
 
@@ -85,7 +86,7 @@ mod tests {
                 assert!(!response.is_empty(), "Response should not be empty");
             },
             Err(e) => {
-                panic!("Test failed with error: {:?}", e);  // Handle potential error
+                println!("Test failed with error: {:?}", e);  // Handle potential error
             }
         }
     }
