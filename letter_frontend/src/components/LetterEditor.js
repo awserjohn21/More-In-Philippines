@@ -1,61 +1,18 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState } from 'react';
 import ReactQuill from 'react-quill';
 import { Button } from 'react-bootstrap';
 import 'react-quill/dist/quill.snow.css';
-import io from 'socket.io-client';
-import { saveAs } from 'file-saver';
-import { Document, Packer } from 'docx';
 
-import { convertHtmlToDocxParagraphs } from './HtmlToDocx';
+import { useEditorWebSocket, saveToDocx } from '../configurations/QuillFunctions';
 import { modules, formats } from '../configurations/QuillConfig';
 import LetterForm from './LetterForm';
 
 
 const LetterEditor = () => {
     const [editorContent, setEditorContent] = useState(''); // State to hold the editor's content
-    const socketRef = useRef(null); // Reference to store the WebSocket connection
 
-    useEffect(() => {
-        // Establish a WebSocket connection to the server
-        socketRef.current = io('http://192.168.1.136:4000'); // Connect to the WebSocket server (update the IP address accordingly)
-
-        // Listen for content updates from the server
-        socketRef.current.on('editorContent', (content) => {
-            setEditorContent(content); // Update the editor content based on incoming data
-        });
-
-        // Disconnect the WebSocket when the component unmounts
-        return () => {
-            socketRef.current.disconnect();
-        };
-    }, []);
-
-    // Handle content change in the editor
-    const handleChange = (content) => {
-        setEditorContent(content); // Update the editor content locally
-
-        // Send updated content to the WebSocket server
-        if (socketRef.current) {
-            socketRef.current.emit('editorContent', content);
-        }
-    };
-
-    // Save the editor content as a .docx file
-    const saveToDocx = () => {
-        const doc = new Document({
-            sections: [{
-                properties: {},
-                children: convertHtmlToDocxParagraphs(editorContent), // Convert HTML content to paragraphs for the Word document
-            }],
-        });
-
-        // Save the generated docx file
-        Packer.toBlob(doc).then(blob => {
-            saveAs(blob, "letter.docx"); // Save the file as letter.docx
-        }).catch(err => {
-            console.error('Error saving document:', err); // Log any errors during saving
-        });
-    };
+    // Use the custom hook for WebSocket connection and editor content handling
+    const { handleChange } = useEditorWebSocket(setEditorContent);
 
     // Function to fill the editor with sample letter content
     const fillContent = (generatedLetter) => {
@@ -127,7 +84,7 @@ const LetterEditor = () => {
                     </div>
                     <div className="col-4 px-2 d-flex flex-column m-3">
                         <Button
-                            onClick={saveToDocx}
+                            onClick={() => saveToDocx(editorContent)}
                             variant="primary"
                             className="mb-2"
                         >
