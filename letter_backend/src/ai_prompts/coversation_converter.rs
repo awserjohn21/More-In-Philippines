@@ -61,7 +61,7 @@ pub async fn values_generator(questions: Vec<String>, answers: Vec<String>)->Res
         .and_then(|content| content.as_str()) 
     {
         
-        let vector_details: Vec<String> = serde_json::from_str(choice_content)?;
+        let vector_details: Vec<&str> = serde_json::from_str(choice_content)?;
         let form_data = form_generator(vector_details).await?;
         Ok(form_data)
     } else {

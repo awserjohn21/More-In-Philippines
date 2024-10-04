@@ -34,7 +34,7 @@ async fn process_vectors(data: web::Json<QuestionAnswer>) -> impl Responder {
 #[post("/form_response")]
 async fn process_form(data: web::Json<FormDetails>) -> impl Responder {
     // Extract the form details to vector
-    let responses = data.to_vector();
+    let responses: Vec<&str> = data.to_vector();
 
     // Call the chat_generate function with the provided questions and answers
     match form_generator(responses).await {

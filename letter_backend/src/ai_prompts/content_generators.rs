@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use dotenv::dotenv;
 use std::error::Error;
 
-pub async fn form_generator(responses: Vec<String>) -> Result<HashMap<String, String>, Box<dyn Error>>{
+pub async fn form_generator(responses: Vec<&str>) -> Result<HashMap<String, String>, Box<dyn Error>>{
     dotenv().ok();
     let api_key = env::var("OPENAI_API_KEY").map_err(|e| {
         Box::<dyn Error>::from(format!("Missing OPENAI_API_KEY: {}", e))
@@ -87,7 +87,7 @@ mod tests{
     use super::*;
     #[tokio::test]
     async fn testing_content_generate(){
-        let responses:Vec<String>=vec!["September 30, 2024".to_string(),"Louis Aneglo Del Rosario".to_string(),"Taytay Rizal".to_string(),"Demand Letter".to_string(),"Atty. main-dev D. main-dev".to_string(),"Yes ny, Gilmark Estabas".to_string(),"he is harrasing hes workmates and physically abusing them".to_string()];
+        let responses:Vec<&str>=vec!["September 30, 2024","Louis Aneglo Del Rosario","Taytay Rizal","Demand Letter","Atty. main-dev D. main-dev","Yes ny, Gilmark Estabas","he is harrasing hes workmates and physically abusing them"];
         // Await the asynchronous function call and handle the result
         match form_generator(responses).await {
             Ok(response) => {
