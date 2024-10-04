@@ -34,7 +34,9 @@ pub async fn values_generator(questions: Vec<String>, answers: Vec<String>)->Res
             6. **Conforme** (If the letter requires a signature of conformity, include the full name of the person who needs to sign; if not, insert 'Conforme not needed').
             7. **Main Content** (All relevant details needed in the body of the letter and explain it briefly).
 
-            Ensure that the array contains exactly these seven elements. For missing details, provide short descriptions inside brackets as placeholders (e.g., '[Date of letter]', '[Recipient name]'). For recipient details, if all lines are missing, return '[Recipient details]'; otherwise, leave specific lines blank if they are missing. You must not include the backticks such as '```json ```' when you return a value. Use '\\n' if you need to add a new line")
+            Ensure that the array contains exactly these seven elements. For missing details, provide short descriptions inside brackets as placeholders (e.g., '[Date of letter]', '[Recipient name]'). For recipient details, if all lines are missing, return '[Recipient details]'; otherwise, leave specific lines blank if they are missing. 
+            Use '<br />' if you need to add a new line Never use '\\n if you will add a new line'.
+            You must not include the backticks such as '```json ```' when you return a value." )
         }, {
             "role": "user",
             "content": format!("Conversation history so far:\n{}", conversation_history)
