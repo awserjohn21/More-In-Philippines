@@ -2,7 +2,7 @@ import React from 'react';
 import LetterEditor from '../components/LetterEditor';
 import Chat from '../components/Chat';
 
-const Home = () => {
+const Letter = () => {
     return (
     <>
         <h1>AutoLetter</h1>
@@ -15,4 +15,4 @@ const Home = () => {
     );
 };
 
-export default Home;
+export default Letter;
