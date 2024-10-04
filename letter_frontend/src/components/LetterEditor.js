@@ -17,22 +17,6 @@ const LetterEditor = () => {
     // Function to fill the editor with sample letter content
     const fillContent = (generatedLetter) => {
 
-        // Split recipient details into paragraphs
-        const recipient_split = generatedLetter.receiver_details
-        .trim()
-        .split('\n')
-        .map(line => line.trim())
-        .filter(line => line)
-        .join('</p><p style="text-align: left;">')
-
-        // Split the letter content into justified paragraphs
-        const letterParagraphs = generatedLetter.content
-        .trim()
-        .split('\n\n')
-        .map(line => line.trim())
-        .filter(line => line)
-        .join('</p><p style="text-align: justify;">');
-
         // Conditionally add conforme section if available
         let conformeSection = "";
         if (generatedLetter.conforme) {
@@ -46,9 +30,9 @@ const LetterEditor = () => {
         const sampleContent = `
             <p style="text-align: right;">${generatedLetter.date_of_letter}</p>
             <p style="text-align: left;"><strong>${generatedLetter.receiver_name}</strong></p>
-            <p style="text-align: left;">${recipient_split}</p>
+            <p style="text-align: left;">${generatedLetter.receiver_details}</p>
             <p style="text-align: left;"><strong>RE: ${generatedLetter.subject_of_letter}</strong></p>
-            <p style="text-align: justify;">${letterParagraphs}</p>
+            <p style="text-align: justify;">${generatedLetter.content}</p>
             <p style="text-align: right;">Truly yours,</p>
             <p style="text-align: right; 
             text-transform: uppercase;">
