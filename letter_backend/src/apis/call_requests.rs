@@ -22,11 +22,14 @@ async fn process_vectors(data: web::Json<QuestionAnswer>) -> impl Responder {
         }
         Err(e) => {
             // If there was an error, return a 500 Internal Server Error
-            HttpResponse::InternalServerError().body(format!("Error: {}", e))
+            let error_response = json!({
+                "Error": e.to_string()
+            });
+
+            HttpResponse::InternalServerError().json(error_response)
         }
     }
 }
-
 // Handler function to process form
 #[post("/form_response")]
 async fn process_form(data: web::Json<FormDetails>) -> impl Responder {
@@ -53,7 +56,7 @@ async fn process_form(data: web::Json<FormDetails>) -> impl Responder {
 
 
 // Handler function to process form
-#[post("/generated_output")]
+#[post("/chatbot_letter_generate")]
 async fn question_answer_output(data: web::Json<QuestionAnswer>) -> impl Responder {
     // Extract the questions and answers from the incoming request
     let questions = data.questions.clone();

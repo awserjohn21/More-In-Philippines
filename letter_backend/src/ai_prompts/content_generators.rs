@@ -25,11 +25,11 @@ pub async fn form_generator(responses: Vec<String>) -> Result<HashMap<String, St
                 7. **content**
             The return The guidelines for each values are as follows: 
                 1. **date of letter**: Format as 'Month Day, Year'. If the content given is '[Date of letter] remain its value as [Date of letter]
-                2. **receiver_name**: Include the recipient's full name.
+                2. **receiver_name**:(formatted as 'First Name Middle Initial, Last Name', e.g., Juan Joseph D. Cruz if Middle Initial and Lastname is not clear write the fullname base on the conversation). If the recipient's name is missing, insert '[Recipient name]'.
                 3. **recipient details**: Provide the recipient’s address or additional information. Rephrase the context professionally that its intended for letter recipient details. Format each line base on professional letter format. **Do not** include the recipient’s name in this field. If the value is [Recipient details] remain its value as [Recipient details].
-                4. **subject of letter**: The expected values here are like (e.g., Demand Letter, Formal Demand Letter, Notice of Breach of Contract, Cease and Desist Order, Notice of Intent to Sue). If the subject is missing, insert '[Type of letter]' If the value given is [Type of letter] do not change the value. 
-                5. **sender**: The format that will be needed is the sender's full name 
-                6. **conforme**: If applicable, include the name and agreement phrase in the format 'Juan dela Cruz'. If not required, leave the value empty but **remain its order**.
+                4. **subject of letter**:  (e.g., Demand Letter, Formal Demand Letter, Notice of Breach of Contract, Cease and Desist Order, Notice of Intent to Sue). Rephrase it professionally if it does not sound formal. If the subject is missing, insert '[Type of letter]' If the value given is [Type of letter] do not change the value. 
+                5. **sender**: (formatted as 'First Name, Middle Initial, Last Name'). If the sender's name is missing put Atty. main-dev D. main-dev.
+                6. **conforme**: If applicable, include the name and agreement paraphrase the context into the format'Juan D. Cruz'.If not required, leave the value empty but **remain its order**.
                 7. **content of letter**: Structure the content professionally expound the content given. Support the letter by adding contents with a clear introduction, body, and conclusion. Alwyas start the letter like:(Example one: 'Dear Mr. Cruz', Example two: 'Dear Ms. Estabas',Example three: 'Dear Dr. Cruz') Make the content atleast 200 words or above. Also you must not assume any details such as gender and age unless it is implied. Add two new lines after each paragraph to improve readability. End the content with the line: 'Please be guided accordingly.' Ensure logical flow and clarity throughout. Do not include any closing such 'Sincerly, Juan dela Cruz'
                 You must not include the backticks such as '```json ```' when you return a value."
         }, {
@@ -86,7 +86,7 @@ mod tests{
     use super::*;
     #[tokio::test]
     async fn testing_content_generate(){
-        let responses:Vec<String>=vec!["September 30, 2024".to_string(),"Louis Aneglo Del Rosario".to_string(),"Taytay Rizal".to_string(),"Demand Letter".to_string(),"Atty. main-dev D. main-dev".to_string(),"Not Required".to_string(),"he is harrasing hes workmates and physically abusing them".to_string()];
+        let responses:Vec<String>=vec!["September 30, 2024".to_string(),"Louis Aneglo Del Rosario".to_string(),"Taytay Rizal".to_string(),"Demand Letter".to_string(),"Atty. main-dev D. main-dev".to_string(),"Yes ny, Gilmark Estabas".to_string(),"he is harrasing hes workmates and physically abusing them".to_string()];
         // Await the asynchronous function call and handle the result
         match form_generator(responses).await {
             Ok(response) => {
