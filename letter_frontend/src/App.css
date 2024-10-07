@@ -7,3 +7,19 @@
 .cardHighlight {
   min-height: 100%;
 }
+
+.draggable {
+  position: absolute;
+  width: 400px;
+  height: 300px;
+  cursor: move;
+  z-index: 1000;
+  border: 1px solid #ccc;
+  background-color: white;
+  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
+}
+
+#jitsi-container {
+  width: 100%;
+  height: 100%;
+}
