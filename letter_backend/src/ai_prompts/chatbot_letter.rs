@@ -3,7 +3,8 @@ use serde_json::json;
 use dotenv::dotenv;
 use std::error::Error;
 
-
+/// Produces chatbot responses
+/// 
 pub async fn chat_generate_with_data(questions: Vec<String>, answers: Vec<String>)->Result<String, Box<dyn Error>>{
     dotenv().ok();
     let api_key = env::var("OPENAI_API_KEY").map_err(|e| {
