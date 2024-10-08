@@ -29,35 +29,71 @@ const GlobalVideoConference = () => {
         }
     }, [isVisible]); // Run this effect when 'isVisible' state changes
 
-    // Function to make the video container draggable
+    // Function to handle dragging of the video container
     const handleDragStart = (event) => {
-        event.preventDefault(); // Prevent text selection
-        const element = videoRef.current;
-        const isTouch = event.type === 'touchstart'; // Determine if it's a touch event
-        const clientX = isTouch ? event.touches[0].clientX : event.clientX;
-        const clientY = isTouch ? event.touches[0].clientY : event.clientY;
+        event.preventDefault(); // Prevent default behavior (e.g., text selection)
+        const element = videoRef.current; // Get the current video container element
+        const isTouch = event.type === 'touchstart'; // Check if the event is touch-based
+        const clientX = isTouch ? event.touches[0].clientX : event.clientX; // Get X coordinate
+        const clientY = isTouch ? event.touches[0].clientY : event.clientY; // Get Y coordinate
 
+        // Calculate the shift between mouse/touch position and element's position
         let shiftX = clientX - element.getBoundingClientRect().left;
         let shiftY = clientY - element.getBoundingClientRect().top;
 
+        // Function to move the container to a new position
         const moveAt = (pageX, pageY) => {
-            element.style.left = `${pageX - shiftX}px`;
-            element.style.top = `${pageY - shiftY}px`;
+            element.style.left = `${pageX - shiftX}px`; // Update the left position
+            element.style.top = `${pageY - shiftY}px`; // Update the top position
         };
 
+        // Function to track movement and move the container accordingly
         const onMove = (moveEvent) => {
             const pageX = isTouch ? moveEvent.touches[0].pageX : moveEvent.pageX;
             const pageY = isTouch ? moveEvent.touches[0].pageY : moveEvent.pageY;
             moveAt(pageX, pageY);
         };
 
+        // Stop dragging when the mouse/touch is released
         const onStop = () => {
-            document.removeEventListener(isTouch ? 'touchmove' : 'mousemove', onMove);
-            document.removeEventListener(isTouch ? 'touchend' : 'mouseup', onStop);
+            document.removeEventListener(isTouch ? 'touchmove' : 'mousemove', onMove); // Remove move listener
+            document.removeEventListener(isTouch ? 'touchend' : 'mouseup', onStop); // Remove stop listener
         };
 
+        // Add event listeners to handle dragging
         document.addEventListener(isTouch ? 'touchmove' : 'mousemove', onMove);
         document.addEventListener(isTouch ? 'touchend' : 'mouseup', onStop);
+    };
+
+    // Function to handle resizing of the video container
+    const handleResize = (event) => {
+        const element = videoRef.current; // Get the video container element
+        const isTouch = event.type === 'touchstart'; // Check if the event is touch-based
+        const initialWidth = element.offsetWidth; // Store the initial width
+        const initialHeight = element.offsetHeight; // Store the initial height
+        const startX = isTouch ? event.touches[0].clientX : event.clientX; // Starting X coordinate
+        const startY = isTouch ? event.touches[0].clientY : event.clientY; // Starting Y coordinate
+
+        // Function to adjust the size of the container
+        const onResize = (moveEvent) => {
+            const clientX = isTouch ? moveEvent.touches[0].clientX : moveEvent.clientX; // Current X position
+            const clientY = isTouch ? moveEvent.touches[0].clientY : moveEvent.clientY; // Current Y position
+            const newWidth = initialWidth + (clientX - startX); // Calculate new width
+            const newHeight = initialHeight + (clientY - startY); // Calculate new height
+
+            element.style.width = `${newWidth}px`; // Update width
+            element.style.height = `${newHeight}px`; // Update height
+        };
+
+        // Stop resizing when the mouse/touch is released
+        const onStopResize = () => {
+            document.removeEventListener(isTouch ? 'touchmove' : 'mousemove', onResize); // Remove resize listener
+            document.removeEventListener(isTouch ? 'touchend' : 'mouseup', onStopResize); // Remove stop listener
+        };
+
+        // Add event listeners to handle resizing
+        document.addEventListener(isTouch ? 'touchmove' : 'mousemove', onResize);
+        document.addEventListener(isTouch ? 'touchend' : 'mouseup', onStopResize);
     };
 
     // Function to close the Jitsi call and hide the video container
@@ -75,6 +111,7 @@ const GlobalVideoConference = () => {
                     Open Video Conference
                 </Button>
             )}
+
             {isVisible && (
                 <Button variant="danger" onClick={handleClose} className="m-2">
                     Close Video Conference
@@ -84,21 +121,38 @@ const GlobalVideoConference = () => {
             {isVisible && (
                 <div
                     id="draggable-video-container"
-                    className="global-video-call draggable"
-                    ref={videoRef}
-                    onMouseDown={handleDragStart} // Handle drag for desktop
-                    onTouchStart={handleDragStart} // Handle drag for mobile touch
+                    className="global-video-call draggable" // Apply draggable class for styling
+                    ref={videoRef} // Assign the container reference
+                    onMouseDown={handleDragStart} // Start dragging on mouse down
+                    onTouchStart={handleDragStart} // Handle touch dragging
                     style={{
                         position: 'absolute',
                         top: '10px',
                         left: '10px',
-                        border: '2px solid #007bff', // Add border styling
-                        zIndex: 1000, // Ensure it's on top
-                        width: '90%', // Responsive width
-                        maxWidth: '500px', // Set max width for larger screens
+                        border: '2px solid #007bff', // Blue border for the container
+                        zIndex: 1000, // High z-index to place the container above other elements
+                        width: '90%', // Responsive width of the container
+                        maxWidth: '500px', // Maximum width of the container
+                        height: '400px', // Default height of the container
                     }}
                 >
-                    <div id="jitsi-container"></div>
+                    <div id="jitsi-container"></div> {/* Container where Jitsi will be embedded */}
+
+                    {/* Resize handle at the bottom-right corner */}
+                    <div
+                        onMouseDown={handleResize} // Start resizing on mouse down
+                        onTouchStart={handleResize} // Handle touch resizing
+                        style={{
+                            position: 'absolute',
+                            bottom: '0',
+                            right: '0',
+                            width: '20px',
+                            height: '20px',
+                            background: '#007bff', // Blue background for the resize handle
+                            cursor: 'se-resize', // South-East resize cursor
+                            zIndex: 1001, // Higher z-index for the resize handle
+                        }}
+                    />
                 </div>
             )}
         </div>
