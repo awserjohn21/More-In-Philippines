@@ -3,7 +3,12 @@ import { Button } from 'react-bootstrap';
 
 const GlobalVideoConference = () => {
     const [isVisible, setIsVisible] = useState(false); // State to control video conference visibility
+    const [isResizing, setIsResizing] = useState(false); // Tracks if resizing is happening
+    const [isDragging, setIsDragging] = useState(false); // Tracks if dragging is happening
+
+    const resizeRef = useRef(null); // Reference to the resize handle
     const videoRef = useRef(null); // Reference for the draggable container
+    
     const [api, setApi] = useState(null); // State to store the Jitsi API instance
 
     useEffect(() => {
@@ -31,6 +36,11 @@ const GlobalVideoConference = () => {
 
     // Function to handle dragging of the video container
     const handleDragStart = (event) => {
+        // Prevent dragging if resizing is currently happening
+        if (isResizing || resizeRef.current.contains(event.target)) return;
+
+        setIsDragging(true); // Indicate that dragging has started
+
         event.preventDefault(); // Prevent default behavior (e.g., text selection)
         const element = videoRef.current; // Get the current video container element
         const isTouch = event.type === 'touchstart'; // Check if the event is touch-based
@@ -56,6 +66,7 @@ const GlobalVideoConference = () => {
 
         // Stop dragging when the mouse/touch is released
         const onStop = () => {
+            setIsDragging(false); // Indicate that dragging has stopped
             document.removeEventListener(isTouch ? 'touchmove' : 'mousemove', onMove); // Remove move listener
             document.removeEventListener(isTouch ? 'touchend' : 'mouseup', onStop); // Remove stop listener
         };
@@ -67,6 +78,11 @@ const GlobalVideoConference = () => {
 
     // Function to handle resizing of the video container
     const handleResize = (event) => {
+        // Prevent resizing if dragging is currently happening
+        if (isDragging) return;
+
+        setIsResizing(true); // Indicate that resizing has started
+
         const element = videoRef.current; // Get the video container element
         const isTouch = event.type === 'touchstart'; // Check if the event is touch-based
         const initialWidth = element.offsetWidth; // Store the initial width
@@ -87,6 +103,7 @@ const GlobalVideoConference = () => {
 
         // Stop resizing when the mouse/touch is released
         const onStopResize = () => {
+            setIsResizing(false); // Indicate that resizing has stopped
             document.removeEventListener(isTouch ? 'touchmove' : 'mousemove', onResize); // Remove resize listener
             document.removeEventListener(isTouch ? 'touchend' : 'mouseup', onStopResize); // Remove stop listener
         };
@@ -140,11 +157,12 @@ const GlobalVideoConference = () => {
 
                     {/* Resize handle at the bottom-right corner */}
                     <div
+                        ref={resizeRef} // Reference to resize handle
                         onMouseDown={handleResize} // Start resizing on mouse down
                         onTouchStart={handleResize} // Handle touch resizing
                         style={{
                             position: 'absolute',
-                            bottom: '0',
+                            top: '25%',
                             right: '0',
                             width: '20px',
                             height: '20px',
