@@ -11,7 +11,7 @@ const GlobalVideoConference = () => {
         if (isVisible) {
             const domain = "meet.jit.si"; // Domain for Jitsi Meet
             const options = {
-                roomName: "default-room", // Room name for the Jitsi conference
+                roomName: "auto-drafter-room", // Room name for the Jitsi conference
                 width: '100%', // Full width of the parent container
                 height: 600, // Set the height of the video
                 parentNode: document.getElementById("jitsi-container"), // Target the container to embed Jitsi
@@ -30,29 +30,34 @@ const GlobalVideoConference = () => {
     }, [isVisible]); // Run this effect when 'isVisible' state changes
 
     // Function to make the video container draggable
-    const handleDrag = (event) => {
-        const element = videoRef.current; // Get the draggable container
-        let shiftX = event.clientX - element.getBoundingClientRect().left; // Calculate the X offset
-        let shiftY = event.clientY - element.getBoundingClientRect().top;  // Calculate the Y offset
+    const handleDragStart = (event) => {
+        event.preventDefault(); // Prevent text selection
+        const element = videoRef.current;
+        const isTouch = event.type === 'touchstart'; // Determine if it's a touch event
+        const clientX = isTouch ? event.touches[0].clientX : event.clientX;
+        const clientY = isTouch ? event.touches[0].clientY : event.clientY;
 
-        // Function to move the container to a new position
+        let shiftX = clientX - element.getBoundingClientRect().left;
+        let shiftY = clientY - element.getBoundingClientRect().top;
+
         const moveAt = (pageX, pageY) => {
-            element.style.left = `${pageX - shiftX}px`; // Set new left position
-            element.style.top = `${pageY - shiftY}px`; // Set new top position
+            element.style.left = `${pageX - shiftX}px`;
+            element.style.top = `${pageY - shiftY}px`;
         };
 
-        // Track mouse movement to move the container
-        const onMouseMove = (event) => {
-            moveAt(event.pageX, event.pageY); // Move container as mouse moves
+        const onMove = (moveEvent) => {
+            const pageX = isTouch ? moveEvent.touches[0].pageX : moveEvent.pageX;
+            const pageY = isTouch ? moveEvent.touches[0].pageY : moveEvent.pageY;
+            moveAt(pageX, pageY);
         };
 
-        document.addEventListener('mousemove', onMouseMove); // Listen for mousemove event
-
-        // Remove the drag functionality when the mouse button is released
-        document.onmouseup = () => {
-            document.removeEventListener('mousemove', onMouseMove); // Stop tracking mouse movement
-            document.onmouseup = null; // Clean up mouseup event listener
+        const onStop = () => {
+            document.removeEventListener(isTouch ? 'touchmove' : 'mousemove', onMove);
+            document.removeEventListener(isTouch ? 'touchend' : 'mouseup', onStop);
         };
+
+        document.addEventListener(isTouch ? 'touchmove' : 'mousemove', onMove);
+        document.addEventListener(isTouch ? 'touchend' : 'mouseup', onStop);
     };
 
     // Function to close the Jitsi call and hide the video container
@@ -81,7 +86,17 @@ const GlobalVideoConference = () => {
                     id="draggable-video-container"
                     className="global-video-call draggable"
                     ref={videoRef}
-                    onMouseDown={handleDrag}
+                    onMouseDown={handleDragStart} // Handle drag for desktop
+                    onTouchStart={handleDragStart} // Handle drag for mobile touch
+                    style={{
+                        position: 'absolute',
+                        top: '10px',
+                        left: '10px',
+                        border: '2px solid #007bff', // Add border styling
+                        zIndex: 1000, // Ensure it's on top
+                        width: '90%', // Responsive width
+                        maxWidth: '500px', // Set max width for larger screens
+                    }}
                 >
                     <div id="jitsi-container"></div>
                 </div>
