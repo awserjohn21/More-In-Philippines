@@ -62,7 +62,7 @@ export default function LetterForm({ fillContent }) {
             }
         });
     
-        fetch(`http://192.168.1.136:8080/form_response`, {
+        fetch(`http://192.168.1.136:8080/letter/form_response`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json'
