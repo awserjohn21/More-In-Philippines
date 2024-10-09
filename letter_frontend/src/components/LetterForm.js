@@ -14,6 +14,7 @@ export default function LetterForm({ fillContent }) {
     const [engagement, setEngagement] = useState('No');
     const [client, setClient] = useState('');
     const [clientDetails, setClientDetails] = useState('');
+    const [amount, setAmount] = useState('0');
     const [letterContent, setLetterContent] = useState('');
 
     const [showForm, setShowForm] = useState(false);
@@ -29,9 +30,11 @@ export default function LetterForm({ fillContent }) {
         setOpponentName('');
         setOpponentDetails('');
         setLegalConcern('');
+        setEngagement('No')
         setSenderName('');
         setClient('');
         setClientDetails('')
+        setAmount('0')
         setLetterContent('');
     }
 
@@ -72,6 +75,7 @@ export default function LetterForm({ fillContent }) {
                 sender: senderName,
                 client: client,
                 client_details: clientDetails,
+                amount_involve: amount,
                 concern: letterContent
             })
         })
@@ -209,11 +213,18 @@ export default function LetterForm({ fillContent }) {
                             </>
                         )}
 
+                        {/* Amount Input */}
+                        <Form.Group>
+                            <Form.Label>Amount Involved (Php): </Form.Label>
+                            <Form.Control type="text" placeholder="Amount involved in the incident" value={amount} onChange={e => {setAmount(e.target.value)}}/>
+                        </Form.Group>
+
                         {/* Description Input */}
                         <Form.Group>
                             <Form.Label>Concern: <span className="text-danger">*</span></Form.Label>
                             <Form.Control as="textarea" type="text" placeholder="Describe the incident or the your concern" required value={letterContent} onChange={e => {setLetterContent(e.target.value)}}/>
                         </Form.Group>
+
                     </Modal.Body>
                     <Modal.Footer>
                         <Button variant="secondary" onClick={closeForm}>Close</Button>
