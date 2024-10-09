@@ -1,9 +1,9 @@
-use std::{collections::HashMap, env};
+use std::env;
 use serde_json::json;
 use dotenv::dotenv;
 use std::error::Error;
-use crate::ai_prompts::content_generators::form_generator;
-pub async fn values_generator(questions: Vec<String>, answers: Vec<String>)->Result<HashMap<String, String>, Box<dyn Error>>{
+// use crate::ai_prompts::content_generators::form_generator;
+pub async fn values_generator(questions: Vec<String>, answers: Vec<String>)->Result<Vec<String>, Box<dyn Error>>{
     dotenv().ok();
     let api_key = env::var("OPENAI_API_KEY").map_err(|e| {
         Box::<dyn Error>::from(format!("Missing OPENAI_API_KEY: {}", e))
@@ -61,9 +61,8 @@ pub async fn values_generator(questions: Vec<String>, answers: Vec<String>)->Res
         .and_then(|content| content.as_str()) 
     {
         
-        let vector_details: Vec<&str> = serde_json::from_str(choice_content)?;
-        let form_data = form_generator(vector_details).await?;
-        Ok(form_data)
+        let vector_details: Vec<String> = serde_json::from_str(choice_content)?;
+        Ok(vector_details)
     } else {
         Err("No valid response generated.".into()) // Return a boxed error
     }

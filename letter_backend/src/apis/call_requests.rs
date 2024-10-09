@@ -7,7 +7,9 @@ use crate::ai_prompts::coversation_converter::values_generator;
 use crate::audio_processing::process_audio::transcribe_audio;
 use serde_json::json;
 use crate::models:: letter_objects::{FormDetails,QuestionAnswer};
+use std::collections::HashMap;
 use std::env;
+use std::hash::Hash;
 use actix_multipart::Multipart;
 use futures::stream::StreamExt; 
 use tokio::fs::File;
@@ -41,11 +43,8 @@ async fn process_vectors(data: web::Json<QuestionAnswer>) -> impl Responder {
 #[post("/form_response")]
 
 async fn process_form(data: web::Json<FormDetails>) -> impl Responder {
-    // Extract the form details to vector
-    let responses: Vec<&str> = data.to_vector();
-
     // Call the chat_generate function with the provided questions and answers
-    match form_generator(responses).await {
+    match form_generator(&data).await {
         Ok(response_content) => {
             // Return the generated content as a response
 
