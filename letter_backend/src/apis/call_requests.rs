@@ -4,8 +4,15 @@ use actix_web::{post, web, Responder, HttpResponse};
 use crate::ai_prompts::chatbot_letter::chat_generate_with_data;
 use crate::ai_prompts::content_generators::form_generator;
 use crate::ai_prompts::coversation_converter::values_generator;
+use crate::audio_processing::process_audio::transcribe_audio;
 use serde_json::json;
 use crate::models:: letter_objects::{FormDetails,QuestionAnswer};
+use std::env;
+use actix_multipart::Multipart;
+use futures::stream::StreamExt; 
+use tokio::fs::File;
+use tokio::io::AsyncWriteExt;
+use dotenv::dotenv;
 
 // Handler function to process the incoming vectors
 #[post("/chatbot_letter")]
@@ -32,6 +39,7 @@ async fn process_vectors(data: web::Json<QuestionAnswer>) -> impl Responder {
 }
 // Handler function to process form
 #[post("/form_response")]
+
 async fn process_form(data: web::Json<FormDetails>) -> impl Responder {
     // Extract the form details to vector
     let responses: Vec<&str> = data.to_vector();
@@ -77,4 +85,63 @@ async fn question_answer_output(data: web::Json<QuestionAnswer>) -> impl Respond
             HttpResponse::InternalServerError().json(error_response)
         }
     }
+}
+
+#[post("/transcribe_audio")]
+async fn transcribe_audio_handler(mut payload: Multipart) -> impl Responder {
+    dotenv().ok();
+
+    let api_key = env::var("OPENAI_API_KEY").expect("OPENAI_API_KEY must be set");
+
+    // Process the uploaded files
+    while let Some(field) = payload.next().await {
+        match field {
+            Ok(mut field) => {
+                // Get the filename from content_disposition
+                let content_disposition = field.content_disposition();
+                let file_name = content_disposition.get_filename().unwrap_or("audio.mp3");
+                let file_path = format!("/tmp/{}", file_name);
+
+                // Create a temporary file to write the uploaded content
+                let mut f = match File::create(&file_path).await {
+                    Ok(file) => file,
+                    Err(e) => {
+                        let error_response = json!({ "Error": e.to_string() });
+                        return HttpResponse::InternalServerError().json(error_response);
+                    }
+                };
+
+                while let Some(chunk) = field.next().await {
+                    match chunk {
+                        Ok(data) => {
+                            if let Err(e) = f.write_all(&data).await {
+                                let error_response = json!({ "Error": e.to_string() });
+                                return HttpResponse::InternalServerError().json(error_response);
+                            }
+                        },
+                        Err(e) => {
+                            let error_response = json!({ "Error": e.to_string() });
+                            return HttpResponse::InternalServerError().json(error_response);
+                        },
+                    }
+                }
+                
+                match transcribe_audio(&api_key, &file_path).await {
+                    Ok(transcription) => {
+                        return HttpResponse::Ok().json(json!({ "transcription": transcription }));
+                    }
+                    Err(e) => {
+                        let error_response = json!({ "Error": e.to_string() });
+                        return HttpResponse::InternalServerError().json(error_response);
+                    }
+                }
+            },
+            Err(e) => {
+                let error_response = json!({ "Error": e.to_string() });
+                return HttpResponse::InternalServerError().json(error_response);
+            }
+        }
+    }
+
+    HttpResponse::BadRequest().body("No file uploaded")
 }
