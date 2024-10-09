@@ -1,20 +1,16 @@
-
-
-use actix_web::{post, web, Responder, HttpResponse};
-use crate::ai_prompts::chatbot_letter::chat_generate_with_data;
-use crate::ai_prompts::content_generators::form_generator;
-use crate::ai_prompts::coversation_converter::values_generator;
+use crate::agents::letter_agents::chatbot_letter::chat_generate_with_data;
+use crate::agents::letter_agents::content_generators::form_generator;
+use crate::agents::letter_agents::coversation_converter::values_generator;
 use crate::audio_processing::process_audio::transcribe_audio;
-use serde_json::json;
-use crate::models:: letter_objects::{FormDetails,QuestionAnswer};
-use std::collections::HashMap;
-use std::env;
-use std::hash::Hash;
+use crate::models::letter_objects::{FormDetails, QuestionAnswer};
 use actix_multipart::Multipart;
-use futures::stream::StreamExt; 
+use actix_web::{post, web, HttpResponse, Responder};
+use dotenv::dotenv;
+use futures::stream::StreamExt;
+use serde_json::json;
+use std::env;
 use tokio::fs::File;
 use tokio::io::AsyncWriteExt;
-use dotenv::dotenv;
 
 // Handler function to process the incoming vectors
 #[post("/chatbot_letter")]
@@ -39,6 +35,7 @@ async fn process_vectors(data: web::Json<QuestionAnswer>) -> impl Responder {
         }
     }
 }
+
 // Handler function to process form
 #[post("/form_response")]
 
@@ -60,7 +57,6 @@ async fn process_form(data: web::Json<FormDetails>) -> impl Responder {
         }
     }
 }
-
 
 // Handler function to process form
 #[post("/chatbot_letter_generate")]
@@ -117,14 +113,14 @@ async fn transcribe_audio_handler(mut payload: Multipart) -> impl Responder {
                                 let error_response = json!({ "Error": e.to_string() });
                                 return HttpResponse::InternalServerError().json(error_response);
                             }
-                        },
+                        }
                         Err(e) => {
                             let error_response = json!({ "Error": e.to_string() });
                             return HttpResponse::InternalServerError().json(error_response);
-                        },
+                        }
                     }
                 }
-                
+
                 match transcribe_audio(&api_key, &file_path).await {
                     Ok(transcription) => {
                         return HttpResponse::Ok().json(json!({ "transcription": transcription }));
@@ -134,7 +130,7 @@ async fn transcribe_audio_handler(mut payload: Multipart) -> impl Responder {
                         return HttpResponse::InternalServerError().json(error_response);
                     }
                 }
-            },
+            }
             Err(e) => {
                 let error_response = json!({ "Error": e.to_string() });
                 return HttpResponse::InternalServerError().json(error_response);

@@ -1,23 +1,22 @@
-
 use serde::Deserialize;
 
 #[derive(Deserialize)]
 pub struct QuestionAnswer {
-    pub questions: Vec<String>,  
-    pub answers: Vec<String>,  
+    pub questions: Vec<String>,
+    pub answers: Vec<String>,
 }
 
-
 #[derive(Deserialize)]
-pub struct FormDetails {    
-    pub date:String,
-    pub opponent:String,
-    pub opponent_details:String,
-    pub legal_concern:String,
-    pub sender:String,
-    pub client:String,
-    pub client_details:String,
-    pub concern:String,
+pub struct FormDetails {
+    pub date: String,
+    pub opponent: String,
+    pub opponent_details: String,
+    pub legal_concern: String,
+    pub sender: String,
+    pub client: String,
+    pub client_details: String,
+    pub amount_involve: String,
+    pub concern: String,
 }
 // impl FormDetails {
 //     pub fn to_vector(&self) -> Vec<&str> {

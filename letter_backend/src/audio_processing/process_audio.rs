@@ -5,7 +5,7 @@
 
 // pub async fn transcribe_audio(api_key: &str, file_path: &str) -> Result<String, Box<dyn std::error::Error>> {
 //     let file = TokioFile::open(file_path).await?;
-//     let file_stream = ReaderStream::new(file); 
+//     let file_stream = ReaderStream::new(file);
 
 //     let form = multipart::Form::new()
 //         .text("model", "whisper-1")
@@ -34,20 +34,21 @@
 //     }
 // }
 
-
-
 use reqwest::multipart;
 use serde_json::Value;
 use tokio::fs::File as TokioFile;
 use tokio_util::io::ReaderStream;
 
-pub async fn transcribe_audio(api_key: &str, file_path: &str) -> Result<String, Box<dyn std::error::Error>> {
+pub async fn transcribe_audio(
+    api_key: &str,
+    file_path: &str,
+) -> Result<String, Box<dyn std::error::Error>> {
     let file = TokioFile::open(file_path).await?;
-    let file_stream = ReaderStream::new(file); 
+    let file_stream = ReaderStream::new(file);
     let prompt = "Transcribe and format it into a pleading"; // with custom Whisper prompt
     let form = multipart::Form::new()
         .text("model", "whisper-1")
-        .text("prompt", prompt)  // with custom Whisper prompt
+        .text("prompt", prompt) // with custom Whisper prompt
         .part(
             "file",
             multipart::Part::stream(reqwest::Body::wrap_stream(file_stream))
@@ -76,8 +77,11 @@ pub async fn transcribe_audio(api_key: &str, file_path: &str) -> Result<String, 
     }
 }
 
-async fn correct_transcription(api_key: &str, transcription: &str) -> Result<String, Box<dyn std::error::Error>> {
-    let system_prompt = "Turn it into a pleading format"; // for adding prompts using gpt 4o 
+async fn correct_transcription(
+    api_key: &str,
+    transcription: &str,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let system_prompt = "Turn it into a pleading format"; // for adding prompts using gpt 4o
 
     let client = reqwest::Client::new();
     let response = client

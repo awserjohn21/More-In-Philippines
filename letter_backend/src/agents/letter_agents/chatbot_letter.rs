@@ -1,19 +1,22 @@
-use std::env;
-use serde_json::json;
 use dotenv::dotenv;
+use serde_json::json;
+use std::env;
 use std::error::Error;
 
 /// Produces chatbot responses
-/// 
-pub async fn chat_generate_with_data(questions: Vec<String>, answers: Vec<String>)->Result<String, Box<dyn Error>>{
+///
+pub async fn chat_generate_with_data(
+    questions: Vec<String>,
+    answers: Vec<String>,
+) -> Result<String, Box<dyn Error>> {
     dotenv().ok();
-    let api_key = env::var("OPENAI_API_KEY").map_err(|e| {
-        Box::<dyn Error>::from(format!("Missing OPENAI_API_KEY: {}", e))
-    })?;
-        // Create the content to send to O
-    
+    let api_key = env::var("OPENAI_API_KEY")
+        .map_err(|e| Box::<dyn Error>::from(format!("Missing OPENAI_API_KEY: {}", e)))?;
+    // Create the content to send to O
+
     // Combine questions and answers into the conversation history
-    let conversation_history = questions.iter()
+    let conversation_history = questions
+        .iter()
         .zip(answers.iter())
         .map(|(q, a)| format!("Q: {}\nA: {}", q, a))
         .collect::<Vec<String>>()
@@ -49,7 +52,7 @@ pub async fn chat_generate_with_data(questions: Vec<String>, answers: Vec<String
         .and_then(|choices| choices.get(0))
         .and_then(|choice| choice.get("message"))
         .and_then(|message| message.get("content"))
-        .and_then(|content| content.as_str()) 
+        .and_then(|content| content.as_str())
     {
         Ok(choice_content.to_string())
     } else {
@@ -60,24 +63,23 @@ pub async fn chat_generate_with_data(questions: Vec<String>, answers: Vec<String
 #[cfg(test)]
 mod tests {
     use super::*;
-    
-    #[tokio::test]  // Mark the test as async using tokio's test framework
+
+    #[tokio::test] // Mark the test as async using tokio's test framework
     async fn testing_chat_manual() {
         let questions: Vec<String> = vec![
             "Hi there! Let's work on creating a letter. Could you provide me details on this letter?".to_string(),
         ];
-        let answers: Vec<String> = vec![
-            "I want to make a demand letter about Stephen Lewis.".to_string(),
-        ];
-        
+        let answers: Vec<String> =
+            vec!["I want to make a demand letter about Stephen Lewis.".to_string()];
+
         // Await the asynchronous function call and handle the result
         match chat_generate_with_data(questions, answers).await {
             Ok(response) => {
-                println!("Response: {}", response);  // Print the successful response
+                println!("Response: {}", response); // Print the successful response
                 assert!(!response.is_empty(), "Response should not be empty");
-            },
+            }
             Err(e) => {
-                println!("Test failed with error: {:?}", e);  // Handle potential error
+                println!("Test failed with error: {:?}", e); // Handle potential error
             }
         }
     }
