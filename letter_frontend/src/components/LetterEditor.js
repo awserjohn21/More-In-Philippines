@@ -65,7 +65,7 @@ const LetterEditor = () => {
                             formats={formats}
                             placeholder="Start typing your document..."
                             theme="snow"
-                            style={{ height: '100%', width: '100%', border: 'none' }}
+                            style={{ height: '100%', width: '100%', maxWidth: '700px', border: 'none' }}
                         />
                     </Col>
                     <Col md={4}
