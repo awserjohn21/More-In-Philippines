@@ -15,35 +15,35 @@ const LetterEditor = () => {
     const { handleChange } = useEditorWebSocket(setEditorContent);
 
     // Function to fill the editor with sample letter content
-    const fillContent = (generatedLetter) => {
+    const fillContent = (generatedContent) => {
 
         // Conditionally add conforme section if available
         let clientSection = "";
-        if (generatedLetter.client) {
+        if (generatedContent.client) {
             clientSection = `
                 <p style="text-align: left;">At my instance:</p>
-                <p style="text-align: left;">${generatedLetter.client}</p>
-                <p style="text-align: left;">${generatedLetter.client_details}</p>
+                <p style="text-align: left;">${generatedContent.client}</p>
+                <p style="text-align: left;">${generatedContent.client_details}</p>
 
             `;
         }
 
         // Combine all parts into a single HTML string
-        const sampleContent = `
-            <p style="text-align: right;">${generatedLetter.date}</p>
-            <p style="text-align: left;"><strong>${generatedLetter.opponent}</strong></p>
-            <p style="text-align: left;">${generatedLetter.opponent_details}</p>
-            <p style="text-align: left;"><strong>RE: ${generatedLetter.legal_concern}</strong></p>
-            <p style="text-align: justify;">${generatedLetter.concern}</p>
+        const content = `
+            <p style="text-align: right;">${generatedContent.date}</p>
+            <p style="text-align: left;"><strong>${generatedContent.opponent}</strong></p>
+            <p style="text-align: left;">${generatedContent.opponent_details}</p>
+            <p style="text-align: left;"><strong>RE: ${generatedContent.legal_concern}</strong></p>
+            <p style="text-align: justify;">${generatedContent.concern}</p>
             <p style="text-align: right;">Truly yours,</p>
             <p style="text-align: right; 
             text-transform: uppercase;">
-            <strong>${generatedLetter.sender}</strong>
+            <strong>${generatedContent.sender}</strong>
             </p>
             ${clientSection}
         `;
 
-        setEditorContent(sampleContent.trim()); // Set the sample content in the editor
+        setEditorContent(content.trim()); // Set the sample content in the editor
     };
 
     const clearContent = () => {
