@@ -18,27 +18,29 @@ const LetterEditor = () => {
     const fillContent = (generatedLetter) => {
 
         // Conditionally add conforme section if available
-        let conformeSection = "";
-        if (generatedLetter.conforme) {
-            conformeSection = `
+        let clientSection = "";
+        if (generatedLetter.client) {
+            clientSection = `
                 <p style="text-align: left;">At my instance:</p>
-                <p style="text-align: left;">${generatedLetter.conforme}</p>
+                <p style="text-align: left;">${generatedLetter.client}</p>
+                <p style="text-align: left;">${generatedLetter.client_details}</p>
+
             `;
         }
 
         // Combine all parts into a single HTML string
         const sampleContent = `
-            <p style="text-align: right;">${generatedLetter.date_of_letter}</p>
-            <p style="text-align: left;"><strong>${generatedLetter.receiver_name}</strong></p>
-            <p style="text-align: left;">${generatedLetter.receiver_details}</p>
-            <p style="text-align: left;"><strong>RE: ${generatedLetter.subject_of_letter}</strong></p>
-            <p style="text-align: justify;">${generatedLetter.content}</p>
+            <p style="text-align: right;">${generatedLetter.date}</p>
+            <p style="text-align: left;"><strong>${generatedLetter.opponent}</strong></p>
+            <p style="text-align: left;">${generatedLetter.opponent_details}</p>
+            <p style="text-align: left;"><strong>RE: ${generatedLetter.legal_concern}</strong></p>
+            <p style="text-align: justify;">${generatedLetter.concern}</p>
             <p style="text-align: right;">Truly yours,</p>
             <p style="text-align: right; 
             text-transform: uppercase;">
             <strong>${generatedLetter.sender}</strong>
             </p>
-            ${conformeSection}
+            ${clientSection}
         `;
 
         setEditorContent(sampleContent.trim()); // Set the sample content in the editor

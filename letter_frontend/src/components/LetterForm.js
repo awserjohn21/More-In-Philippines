@@ -5,12 +5,15 @@ import Swal from "sweetalert2";
 
 export default function LetterForm({ fillContent }) {
     
+    const [documentType, setDocumentType] = useState('Letter');
     const [date, setDate] = useState('');
-    const [recipientName, setRecipientName] = useState('');
-    const [recipientDetails, setRecipientDetails] = useState('');
-    const [subject, setSubject] = useState('');
+    const [opponentName, setOpponentName] = useState('');
+    const [opponentDetails, setOpponentDetails] = useState('');
+    const [legalConcern, setLegalConcern] = useState('');
     const [senderName, setSenderName] = useState('');
-    const [conforme, setConforme] = useState('');
+    const [engagement, setEngagement] = useState('No');
+    const [client, setClient] = useState('');
+    const [clientDetails, setClientDetails] = useState('');
     const [letterContent, setLetterContent] = useState('');
 
     const [showForm, setShowForm] = useState(false);
@@ -23,21 +26,22 @@ export default function LetterForm({ fillContent }) {
     const closeForm = () => {
         setShowForm(false);
         setDate('');
-        setRecipientName('');
-        setRecipientDetails('');
-        setSubject('');
+        setOpponentName('');
+        setOpponentDetails('');
+        setLegalConcern('');
         setSenderName('');
-        setConforme('');
+        setClient('');
+        setClientDetails('')
         setLetterContent('');
     }
 
     useEffect(() => {
-        if(date !== '' || recipientName !== '' || recipientDetails !== '' || subject !== '' || senderName !== '' || conforme !== '' || letterContent !== '') {
+        if(date !== '' || opponentName !== '' || opponentDetails !== '' || legalConcern !== '' || senderName !== '' || client !== '' || letterContent !== '') {
             setIsActive(true);
         } else {
             setIsActive(false);
         }
-    }, [date, recipientName, recipientDetails, subject, senderName, conforme, letterContent])
+    }, [date, opponentName, opponentDetails, legalConcern, senderName, client, letterContent])
 
     // Function that will generate the response content from the backend API
     function generate(e) {
@@ -61,13 +65,14 @@ export default function LetterForm({ fillContent }) {
                 'Content-Type': 'application/json'
             },
             body: JSON.stringify({
-                date_of_letter: date,
-                receiver_name: recipientName,
-                receiver_details: recipientDetails,
-                subject_of_letter: subject,
+                date: date,
+                opponent: opponentName,
+                opponent_details: opponentDetails,
+                legal_concern: legalConcern,
                 sender: senderName,
-                conforme: conforme,
-                content: letterContent
+                client: client,
+                client_details: clientDetails,
+                concern: letterContent
             })
         })
         .then(res => res.json())
@@ -113,33 +118,101 @@ export default function LetterForm({ fillContent }) {
                         <Modal.Title>Letter Generator</Modal.Title>
                     </Modal.Header>
                     <Modal.Body>
+
+                        {/* Document Type Dropdown */}
+                        <Form.Group>
+                            <Form.Label>Type of Document: <span className="text-danger">*</span></Form.Label>
+                            <Form.Control as="select" value={documentType} onChange={e => setDocumentType(e.target.value)}>
+                                <option value="Letter">Letter</option>
+                                <option value="Pleading">Pleading</option>
+                                <option value="Judicial Affidavit">Judicial Affidavit</option>
+                            </Form.Control>
+                        </Form.Group>
+
+                        {/* Date Input */}
                         <Form.Group>
                             <Form.Label>Date: <span className="text-danger">*</span></Form.Label>
                             <Form.Control type="text" placeholder="Enter Date (e.g. September 30, 2024" required value={date} onChange={e => {setDate(e.target.value)}}/>
                         </Form.Group>
+
+                        {/* Opponent Name Input */}
                         <Form.Group>
-                            <Form.Label>Recipient Name: <span className="text-danger">*</span></Form.Label>
-                            <Form.Control type="text" placeholder="Name (e.g. John Doe)" required value={recipientName} onChange={e => {setRecipientName(e.target.value)}}/>
+                            <Form.Label>Opponent Name: <span className="text-danger">*</span></Form.Label>
+                            <Form.Control type="text" placeholder="Name (e.g. John Doe)" required value={opponentName} onChange={e => {setOpponentName(e.target.value)}}/>
                         </Form.Group>
+
+                        {/* Opponent Details Input */}
                         <Form.Group>
-                            <Form.Label>Recipient Details: <span className="text-danger">*</span></Form.Label>
-                            <Form.Control type="text" placeholder="Details (e.g. Software Engineer, Tech Corp, Makati City)" required value={recipientDetails} onChange={e => {setRecipientDetails(e.target.value)}}/>
+                            <Form.Label>Opponent Details: <span className="text-danger">*</span></Form.Label>
+                            <Form.Control type="text" placeholder="Details (e.g. Software Engineer, Tech Corp, Makati City)" required value={opponentDetails} onChange={e => {setOpponentDetails(e.target.value)}}/>
                         </Form.Group>
+
+                        {/* Subject Input */}
                         <Form.Group>
-                            <Form.Label>Subject: <span className="text-danger">*</span></Form.Label>
-                            <Form.Control type="text" placeholder="Subject of letter (e.g. Demand Letter)" required value={subject} onChange={e => {setSubject(e.target.value)}}/>
+                            <Form.Label>Legal Concern: <span className="text-danger">*</span></Form.Label>
+                            <Form.Control type="text" placeholder="Subject of letter (e.g. Demand Letter)" required value={legalConcern} onChange={e => {setLegalConcern(e.target.value)}}/>
                         </Form.Group>
+
+                        {/* Engagement Radio Buttons */}
                         <Form.Group>
-                            <Form.Label>Sender: <span className="text-danger">*</span></Form.Label>
-                            <Form.Control type="text" placeholder="Sender (e.g. Atty. main-dev main-dev)" required value={senderName} onChange={e => {setSenderName(e.target.value)}}/>
+                            <Form.Label>Engagement: <span className="text-danger">*</span></Form.Label>
+                            <div>
+                                <Form.Check 
+                                    inline 
+                                    type="radio" 
+                                    label="Yes" 
+                                    name="engagement" 
+                                    value="Yes" 
+                                    checked={engagement === 'Yes'} 
+                                    onChange={e => setEngagement(e.target.value)}
+                                />
+                                <Form.Check 
+                                    inline 
+                                    type="radio" 
+                                    label="No" 
+                                    name="engagement" 
+                                    value="No" 
+                                    checked={engagement === 'No'} 
+                                    onChange={e => setEngagement(e.target.value)}
+                                />
+                            </div>
                         </Form.Group>
-                        <Form.Group>
-                            <Form.Label>Conforme:</Form.Label>
-                            <Form.Control type="text" placeholder="Conforme (e.g. Yes, by Atty. Nica Rebadomia)" onChange={e => {setConforme(e.target.value)}}/>
-                        </Form.Group>
+
+                        {/* Conditional Placeholder of Sender */}
+                        {engagement === 'Yes' && (
+                            <Form.Group>
+                                <Form.Label>Sender: <span className="text-danger">*</span></Form.Label>
+                                <Form.Control type="text" placeholder="Sender (e.g. Atty. main-dev main-dev)" required value={senderName} onChange={e => {setSenderName(e.target.value)}}/>
+                            </Form.Group>
+                        )}
+                        {engagement === 'No' && (
+                            <Form.Group>
+                                <Form.Label>Sender: <span className="text-danger">*</span></Form.Label>
+                                <Form.Control type="text" placeholder="Sender (e.g. Your name)" required value={senderName} onChange={e => {setSenderName(e.target.value)}}/>
+                            </Form.Group>
+                        )}
+
+                        {/* Conditional Rendering of Client information */}
+                        {engagement === 'Yes' && (
+                            <>
+                            {/* Client Name input */}
+                            <Form.Group>
+                                <Form.Label>Client:</Form.Label>
+                                <Form.Control type="text" placeholder="Client Name (e.g. Your name)" onChange={e => {setClient(e.target.value)}}/>
+                            </Form.Group>
+
+                            {/* Client Details Input */}
+                            <Form.Group>
+                                <Form.Label>Client Details:</Form.Label>
+                                <Form.Control type="text" placeholder="Client Details (e.g. Your address)" onChange={e => {setClientDetails(e.target.value)}}/>
+                            </Form.Group>
+                            </>
+                        )}
+
+                        {/* Description Input */}
                         <Form.Group>
                             <Form.Label>Content: <span className="text-danger">*</span></Form.Label>
-                            <Form.Control type="text" placeholder="Describe the incident or the content of the letter" required value={letterContent} onChange={e => {setLetterContent(e.target.value)}}/>
+                            <Form.Control as="textarea" type="text" placeholder="Describe the incident or the content of the letter" required value={letterContent} onChange={e => {setLetterContent(e.target.value)}}/>
                         </Form.Group>
                     </Modal.Body>
                     <Modal.Footer>
