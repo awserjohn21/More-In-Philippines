@@ -197,14 +197,14 @@ export default function LetterForm({ fillContent }) {
                             <>
                             {/* Client Name input */}
                             <Form.Group>
-                                <Form.Label>Client:</Form.Label>
-                                <Form.Control type="text" placeholder="Client Name (e.g. Your name)" onChange={e => {setClient(e.target.value)}}/>
+                                <Form.Label>Client: <span className="text-danger">*</span></Form.Label>
+                                <Form.Control type="text" placeholder="Client Name (e.g. Your name)" required value={client} onChange={e => {setClient(e.target.value)}}/>
                             </Form.Group>
 
                             {/* Client Details Input */}
                             <Form.Group>
-                                <Form.Label>Client Details:</Form.Label>
-                                <Form.Control type="text" placeholder="Client Details (e.g. Your address)" onChange={e => {setClientDetails(e.target.value)}}/>
+                                <Form.Label>Client Details: <span className="text-danger">*</span></Form.Label>
+                                <Form.Control type="text" placeholder="Client Details (e.g. Your address)" required value={clientDetails} onChange={e => {setClientDetails(e.target.value)}}/>
                             </Form.Group>
                             </>
                         )}
