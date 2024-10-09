@@ -144,7 +144,7 @@ export default function LetterForm({ fillContent }) {
                         {/* Opponent Details Input */}
                         <Form.Group>
                             <Form.Label>Opponent Details: <span className="text-danger">*</span></Form.Label>
-                            <Form.Control type="text" placeholder="Details (e.g. Software Engineer, Tech Corp, Makati City)" required value={opponentDetails} onChange={e => {setOpponentDetails(e.target.value)}}/>
+                            <Form.Control type="text" placeholder="Details (e.g. His/Her address)" required value={opponentDetails} onChange={e => {setOpponentDetails(e.target.value)}}/>
                         </Form.Group>
 
                         {/* Subject Input */}
@@ -155,7 +155,7 @@ export default function LetterForm({ fillContent }) {
 
                         {/* Engagement Radio Buttons */}
                         <Form.Group>
-                            <Form.Label>Engagement: <span className="text-danger">*</span></Form.Label>
+                            <Form.Label>Engagement with Legal Council: <span className="text-danger">*</span></Form.Label>
                             <div>
                                 <Form.Check 
                                     inline 
@@ -197,22 +197,22 @@ export default function LetterForm({ fillContent }) {
                             <>
                             {/* Client Name input */}
                             <Form.Group>
-                                <Form.Label>Client:</Form.Label>
-                                <Form.Control type="text" placeholder="Client Name (e.g. Your name)" onChange={e => {setClient(e.target.value)}}/>
+                                <Form.Label>Client: <span className="text-danger">*</span></Form.Label>
+                                <Form.Control type="text" placeholder="Client Name (e.g. Your name)" required value={client} onChange={e => {setClient(e.target.value)}}/>
                             </Form.Group>
 
                             {/* Client Details Input */}
                             <Form.Group>
-                                <Form.Label>Client Details:</Form.Label>
-                                <Form.Control type="text" placeholder="Client Details (e.g. Your address)" onChange={e => {setClientDetails(e.target.value)}}/>
+                                <Form.Label>Client Details: <span className="text-danger">*</span></Form.Label>
+                                <Form.Control type="text" placeholder="Client Details (e.g. Your address)" required value={clientDetails} onChange={e => {setClientDetails(e.target.value)}}/>
                             </Form.Group>
                             </>
                         )}
 
                         {/* Description Input */}
                         <Form.Group>
-                            <Form.Label>Content: <span className="text-danger">*</span></Form.Label>
-                            <Form.Control as="textarea" type="text" placeholder="Describe the incident or the content of the letter" required value={letterContent} onChange={e => {setLetterContent(e.target.value)}}/>
+                            <Form.Label>Concern: <span className="text-danger">*</span></Form.Label>
+                            <Form.Control as="textarea" type="text" placeholder="Describe the incident or the your concern" required value={letterContent} onChange={e => {setLetterContent(e.target.value)}}/>
                         </Form.Group>
                     </Modal.Body>
                     <Modal.Footer>
