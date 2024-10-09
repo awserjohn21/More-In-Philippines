@@ -144,7 +144,7 @@ export default function LetterForm({ fillContent }) {
                         {/* Opponent Details Input */}
                         <Form.Group>
                             <Form.Label>Opponent Details: <span className="text-danger">*</span></Form.Label>
-                            <Form.Control type="text" placeholder="Details (e.g. Software Engineer, Tech Corp, Makati City)" required value={opponentDetails} onChange={e => {setOpponentDetails(e.target.value)}}/>
+                            <Form.Control type="text" placeholder="Details (e.g. His/Her address)" required value={opponentDetails} onChange={e => {setOpponentDetails(e.target.value)}}/>
                         </Form.Group>
 
                         {/* Subject Input */}
@@ -155,7 +155,7 @@ export default function LetterForm({ fillContent }) {
 
                         {/* Engagement Radio Buttons */}
                         <Form.Group>
-                            <Form.Label>Engagement: <span className="text-danger">*</span></Form.Label>
+                            <Form.Label>Engagement with Legal Council: <span className="text-danger">*</span></Form.Label>
                             <div>
                                 <Form.Check 
                                     inline 
@@ -211,8 +211,8 @@ export default function LetterForm({ fillContent }) {
 
                         {/* Description Input */}
                         <Form.Group>
-                            <Form.Label>Content: <span className="text-danger">*</span></Form.Label>
-                            <Form.Control as="textarea" type="text" placeholder="Describe the incident or the content of the letter" required value={letterContent} onChange={e => {setLetterContent(e.target.value)}}/>
+                            <Form.Label>Concern: <span className="text-danger">*</span></Form.Label>
+                            <Form.Control as="textarea" type="text" placeholder="Describe the incident or the your concern" required value={letterContent} onChange={e => {setLetterContent(e.target.value)}}/>
                         </Form.Group>
                     </Modal.Body>
                     <Modal.Footer>
