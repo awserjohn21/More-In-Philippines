@@ -17,9 +17,9 @@ const GlobalVideoConference = () => {
             const domain = "meet.jit.si"; // Domain for Jitsi Meet
             const options = {
                 roomName: "auto-drafter-room", // Room name for the Jitsi conference
-                width: '100%', // Full width of the parent container
-                height: 600, // Set the height of the video
-                parentNode: document.getElementById("jitsi-container"), // Target the container to embed Jitsi
+                width: '100%',
+                height: '100%',
+                parentNode: document.getElementById("jitsi-container"),
                 configOverwrite: {
                     startWithAudioMuted: true, // Start with audio muted
                     startWithVideoMuted: true, // Start with video muted
@@ -32,7 +32,7 @@ const GlobalVideoConference = () => {
             // Clean up function: dispose of the Jitsi instance when component unmounts or 'isVisible' changes
             return () => jitsiApi.dispose();
         }
-    }, [isVisible]); // Run this effect when 'isVisible' state changes
+    }, [isVisible]);
 
     // Function to handle dragging of the video container
     const handleDragStart = (event) => {
@@ -42,6 +42,7 @@ const GlobalVideoConference = () => {
         setIsDragging(true); // Indicate that dragging has started
 
         event.preventDefault(); // Prevent default behavior (e.g., text selection)
+
         const element = videoRef.current; // Get the current video container element
         const isTouch = event.type === 'touchstart'; // Check if the event is touch-based
         const clientX = isTouch ? event.touches[0].clientX : event.clientX; // Get X coordinate
@@ -53,8 +54,8 @@ const GlobalVideoConference = () => {
 
         // Function to move the container to a new position
         const moveAt = (pageX, pageY) => {
-            element.style.left = `${pageX - shiftX}px`; // Update the left position
-            element.style.top = `${pageY - shiftY}px`; // Update the top position
+            element.style.left = `${pageX - shiftX}px`;
+            element.style.top = `${pageY - shiftY}px`;
         };
 
         // Function to track movement and move the container accordingly
@@ -124,7 +125,7 @@ const GlobalVideoConference = () => {
     return (
         <div>
             {!isVisible && (
-                <Button variant="primary" onClick={() => setIsVisible(true)} className='m-2'>
+                <Button variant="primary" onClick={() => setIsVisible(true)} className="m-2">
                     Open Video Conference
                 </Button>
             )}
@@ -138,38 +139,17 @@ const GlobalVideoConference = () => {
             {isVisible && (
                 <div
                     id="draggable-video-container"
-                    className="global-video-call draggable" // Apply draggable class for styling
-                    ref={videoRef} // Assign the container reference
-                    onMouseDown={handleDragStart} // Start dragging on mouse down
-                    onTouchStart={handleDragStart} // Handle touch dragging
-                    style={{
-                        position: 'absolute',
-                        top: '10px',
-                        left: '10px',
-                        border: '2px solid #007bff', // Blue border for the container
-                        zIndex: 1000, // High z-index to place the container above other elements
-                        width: '90%', // Responsive width of the container
-                        maxWidth: '500px', // Maximum width of the container
-                        height: '400px', // Default height of the container
-                    }}
+                    className="global-video-call"
+                    ref={videoRef}
+                    onMouseDown={handleDragStart}
+                    onTouchStart={handleDragStart}
                 >
-                    <div id="jitsi-container"></div> {/* Container where Jitsi will be embedded */}
-
-                    {/* Resize handle at the bottom-right corner */}
+                    <div id="jitsi-container"></div>
                     <div
-                        ref={resizeRef} // Reference to resize handle
-                        onMouseDown={handleResize} // Start resizing on mouse down
-                        onTouchStart={handleResize} // Handle touch resizing
-                        style={{
-                            position: 'absolute',
-                            top: '25%',
-                            right: '0',
-                            width: '20px',
-                            height: '20px',
-                            background: '#007bff', // Blue background for the resize handle
-                            cursor: 'se-resize', // South-East resize cursor
-                            zIndex: 1001, // Higher z-index for the resize handle
-                        }}
+                        ref={resizeRef}
+                        className="resize-handle"
+                        onMouseDown={handleResize}
+                        onTouchStart={handleResize}
                     />
                 </div>
             )}
