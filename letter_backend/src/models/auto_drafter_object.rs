@@ -18,6 +18,10 @@ pub struct FormDetails {
     pub amount_involve: String,
     pub concern: String,
 }
+
+
+
+
 // impl FormDetails {
 //     pub fn to_vector(&self) -> Vec<&str> {
 //         vec![

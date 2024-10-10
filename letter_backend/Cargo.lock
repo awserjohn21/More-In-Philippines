@@ -848,6 +848,7 @@ dependencies = [
  "actix-web",
  "dotenv",
  "futures",
+ "regex",
  "reqwest",
  "serde",
  "serde_json",

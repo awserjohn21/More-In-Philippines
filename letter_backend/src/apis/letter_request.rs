@@ -2,7 +2,7 @@ use crate::agents::letter_agents::chatbot_letter::chat_generate_with_data;
 use crate::agents::letter_agents::content_generators::form_generator;
 use crate::agents::letter_agents::coversation_converter::values_generator;
 use crate::audio_processing::process_audio::transcribe_audio;
-use crate::models::letter_objects::{FormDetails, QuestionAnswer};
+use crate::models::auto_drafter_object::{FormDetails, QuestionAnswer};
 use actix_multipart::Multipart;
 use actix_web::{post, web, HttpResponse, Responder};
 use dotenv::dotenv;

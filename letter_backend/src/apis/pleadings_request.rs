@@ -1,8 +1,7 @@
-use crate::agents::letter_agents::chatbot_letter::chat_generate_with_data;
-use crate::agents::letter_agents::content_generators::form_generator;
-use crate::agents::letter_agents::coversation_converter::values_generator;
-use crate::audio_processing::process_audio::transcribe_audio;
-use crate::models::letter_objects::FormDetails;
+
+
+use crate::agents::pleading_agents::fact_generator::facts_generator;
+use crate::models::auto_drafter_object::FormDetails;
 use actix_web::{post, web, HttpResponse, Responder};
 use serde_json::json;
 
@@ -11,7 +10,7 @@ use serde_json::json;
 
 async fn pleadings_form(data: web::Json<FormDetails>) -> impl Responder {
     // Call the chat_generate function with the provided questions and answers
-    match form_generator(&data).await {
+    match facts_generator(&data).await {
         Ok(response_content) => {
             // Return the generated content as a response
 

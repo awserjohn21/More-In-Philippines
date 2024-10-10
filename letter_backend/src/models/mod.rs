@@ -1,1 +1,1 @@
-pub mod letter_objects;
+pub mod auto_drafter_object;

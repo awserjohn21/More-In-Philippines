@@ -1,4 +1,4 @@
-use crate::models::letter_objects::FormDetails;
+use crate::models::auto_drafter_object::FormDetails;
 use dotenv::dotenv;
 use serde_json::json;
 use std::collections::HashMap;
