@@ -1,17 +1,18 @@
 export async function generateContent(documentType, formData) {
     // Determine the appropriate URL based on documentType
     let route;
-    if (documentType === 'Letter') {
-        route = '/letter/form_response';
-    } 
-    else if (documentType === 'Judicial Affidavit') {
-        route = '/judaff/form_response';
-    } 
-    else if (documentType === 'Pleading') {
-        route = '/pleadings/form_response';
-    } 
-    else {
-        throw new Error('Unknown document type');
+    switch (documentType) {
+        case 'Letter':
+            route = '/letter/form_response';
+            break;
+        case 'Judicial Affidavit':
+            route = '/judaff/form_response';
+            break;
+        case 'Pleading':
+            route = '/pleadings/form_response';
+            break;
+        default:
+            throw new Error('Unknown document type');
     }
 
     const baseUrl = 'http://192.168.1.136:8080'; // Set your base URL
