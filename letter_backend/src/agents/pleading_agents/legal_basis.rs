@@ -1,10 +1,11 @@
 
 use dotenv::dotenv;
 use serde_json::json;
+use std::collections::HashMap;
 use std::env;
 use std::error::Error;
 
-pub async fn legality_basis (facts:&String)-> Result<String, Box<dyn Error>> {
+pub async fn legality_basis (facts:&String, )-> Result<String, Box<dyn Error>> {
     dotenv().ok();
     let api_key = env::var("OPENAI_API_KEY")
         .map_err(|e| Box::<dyn Error>::from(format!("Missing OPENAI_API_KEY: {}", e)))?;
@@ -18,8 +19,9 @@ pub async fn legality_basis (facts:&String)-> Result<String, Box<dyn Error>> {
             "role": "user",
             "content": format!(
                 "Generate the legal arguments according to the facts given: \n\
-            {}",
-            facts
+            {} ",
+            facts,
+            
                 
             )
         }],
@@ -44,6 +46,7 @@ pub async fn legality_basis (facts:&String)-> Result<String, Box<dyn Error>> {
         .and_then(|content| content.as_str())
     {
         Ok(choice_content.to_string())
+
     } else {
         Err("No valid response generated.".into())
     }
