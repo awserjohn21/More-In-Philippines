@@ -26,6 +26,6 @@ async fn pleadings_form(data: web::Json<FormDetails>) -> impl Responder {
         Err(e) => return HttpResponse::InternalServerError().body(format!("Error:: {}", e)),
     };
 
-    HttpResponse::Ok().json(pleadings)
+    HttpResponse::Ok().body(pleadings)
 
 }
