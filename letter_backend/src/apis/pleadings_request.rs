@@ -1,28 +1,31 @@
 
 
 use crate::agents::pleading_agents::fact_generator::facts_generator;
+use crate::agents::pleading_agents::legal_basis::legality_basis;
+use crate::agents::pleading_agents::pleading_content::pleading_content_generator;
 use crate::models::auto_drafter_object::FormDetails;
 use actix_web::{post, web, HttpResponse, Responder};
-use serde_json::json;
 
 // Handler function to process form in Pleadings
 #[post("/form_response")]
 
 async fn pleadings_form(data: web::Json<FormDetails>) -> impl Responder {
-    // Call the chat_generate function with the provided questions and answers
-    match facts_generator(&data).await {
-        Ok(response_content) => {
-            // Return the generated content as a response
+     // Call the first function, check for errors
+     let facts = match facts_generator(&data).await {
+        Ok(first_str) => first_str,
+        Err(e) => return HttpResponse::InternalServerError().body(format!("Error: {}", e)),
+    };
 
-            HttpResponse::Ok().json(response_content)
-        }
-        Err(e) => {
-            // If there was an error, return a 500 Internal Server Error
-            let error_response = json!({
-                "Error": e.to_string()
-            });
+    let legal_basis = match legality_basis(&facts).await {
+        Ok(legality) => legality,
+        Err(e) => return HttpResponse::InternalServerError().body(format!("Error: {}", e)),
+    };
+    
+    let pleadings = match pleading_content_generator(&facts, &legal_basis).await {
+        Ok(final_str) => final_str,
+        Err(e) => return HttpResponse::InternalServerError().body(format!("Error:: {}", e)),
+    };
 
-            HttpResponse::InternalServerError().json(error_response)
-        }
-    }
+    HttpResponse::Ok().json(pleadings)
+
 }

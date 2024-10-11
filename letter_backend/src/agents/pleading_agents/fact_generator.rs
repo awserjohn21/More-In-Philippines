@@ -4,7 +4,7 @@ use serde_json::json;
 use std::env;
 use std::error::Error;
 
-pub async fn facts_generator (form:&FormDetails)-> Result<String, Box<dyn Error>> {
+pub async  fn facts_generator (form:&FormDetails)-> Result<String, Box<dyn Error>> {
     dotenv().ok();
     let api_key = env::var("OPENAI_API_KEY")
         .map_err(|e| Box::<dyn Error>::from(format!("Missing OPENAI_API_KEY: {}", e)))?;

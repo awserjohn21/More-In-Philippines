@@ -1,12 +1,11 @@
-use crate::models::auto_drafter_object::FormDetails;
 use dotenv::dotenv;
-use reqwest::blocking::multipart::Form;
 use serde_json::json;
+use std::collections::HashMap;
 use std::env;
 use std::error::Error;
 use std::fs;
 
-pub async fn pleading_content_generator (facts:&String, legal_basis:&String)-> Result<String, Box<dyn Error>> {
+pub async fn pleading_content_generator (facts:&String, legal_basis:&String)-> Result<HashMap<String,String>, Box<dyn Error>> {
     dotenv().ok();
     let api_key = env::var("OPENAI_API_KEY")
         .map_err(|e| Box::<dyn Error>::from(format!("Missing OPENAI_API_KEY: {}", e)))?;
@@ -16,7 +15,7 @@ pub async fn pleading_content_generator (facts:&String, legal_basis:&String)-> R
         "model": "gpt-4",
         "messages": [{
             "role": "system",
-            "content": format!("Your task is to create a Pleading. Base on the facts, legal basis provided. Format it in html and make sure it is in html just copy this type of format:{} ",html_content )
+            "content": format!("Your task is to create a Pleading. Base on the facts, legal basis provided. Format it in html and make sure it is in html just copy this type of format:{} . You onlye need to five the html no extra words.",html_content )
         }, {
             "role": "user",
             "content": format!("Here are details presented in the case:\n
@@ -47,7 +46,9 @@ pub async fn pleading_content_generator (facts:&String, legal_basis:&String)-> R
         .and_then(|message| message.get("content"))
         .and_then(|content| content.as_str())
     {
-        Ok(choice_content.to_string())
+        let mut response = HashMap::new();
+        response.insert("response".to_string(), choice_content.to_string());
+        Ok(response)
     } else {
         Err("No valid response generated.".into())
     }
@@ -58,7 +59,6 @@ pub async fn pleading_content_generator (facts:&String, legal_basis:&String)-> R
 
 #[cfg(test)]
 mod tests {
-    use std::fmt::format;
 
     use super::*;
     #[tokio::test]
@@ -100,7 +100,7 @@ The most crucial areas of focus here would undoubtedly be the Facts of the Case 
         // Await the asynchronous function call and handle the result
         match pleading_content_generator(&facts, &legal_basis).await {
             Ok(response) => {
-                println!("{}", response)
+                println!("{:?}", response)
             }
             Err(e) => {
                 panic!("Test failed with error: {:?}", e); // Handle potential error

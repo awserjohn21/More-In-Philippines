@@ -4,7 +4,7 @@ use serde_json::json;
 use std::env;
 use std::error::Error;
 
-pub async fn legality_basis (facts:String)-> Result<String, Box<dyn Error>> {
+pub async fn legality_basis (facts:&String)-> Result<String, Box<dyn Error>> {
     dotenv().ok();
     let api_key = env::var("OPENAI_API_KEY")
         .map_err(|e| Box::<dyn Error>::from(format!("Missing OPENAI_API_KEY: {}", e)))?;
@@ -79,7 +79,7 @@ This should be made as a Complaint for Child Custody and Protection Order, which
 The most crucial areas of focus here would undoubtedly be the Facts of the Case and the Prayer for Relief. The facts need to clearly demonstrate the reasons for Ms. Salilid's concern over the welfare of the child, and should therefore substantiate her allegations against Mr. Lewis. The Prayer for Relief, on the other hand, must unequivocally state her desired outcome from the lawsuit.
 .");
         // Await the asynchronous function call and handle the result
-        match legality_basis(responses).await {
+        match legality_basis(&responses).await {
             Ok(response) => {
                 println!("{}", response)
             }
