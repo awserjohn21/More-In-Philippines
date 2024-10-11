@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { Form, Button, Modal } from 'react-bootstrap';
 
+import { generateContent } from "../configurations/ApiConfig";
+
 import Swal from "sweetalert2";
 
 export default function LetterForm({ fillContent }) {
@@ -47,69 +49,71 @@ export default function LetterForm({ fillContent }) {
     }, [date, opponentName, opponentDetails, legalConcern, senderName, client, letterContent])
 
     // Function that will generate the response content from the backend API
-    function generate(e) {
+    async function generate(e) {
 
         // Prevent submit event's default behavior
         e.preventDefault();
 
-        // Show loading modal while fetching for data
+        // Show loading modal while fetching data
         Swal.fire({
-            title: 'Generating Letter...',
-            text: 'Please wait while we generate the letter.',
+            title: `Generating ${documentType}...`,
+            text: 'Please wait while we generate the document.',
             allowOutsideClick: false,
             didOpen: () => {
                 Swal.showLoading();
             }
         });
     
-        fetch(`http://192.168.1.136:8080/letter/form_response`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-                date: date,
-                opponent: opponentName,
-                opponent_details: opponentDetails,
-                legal_concern: legalConcern,
-                sender: senderName,
-                client: client,
-                client_details: clientDetails,
-                amount_involve: amount,
-                concern: letterContent
-            })
-        })
-        .then(res => res.json())
-        .then(data => {
-            // Print the response content in the console
-            console.log(data);
+        // Collect the form data
+        const formData = {
+            date,
+            opponent: opponentName,
+            opponent_details: opponentDetails,
+            legal_concern: legalConcern,
+            sender: senderName,
+            client,
+            client_details: clientDetails,
+            amount_involve: amount,
+            concern: letterContent,
+        };
 
-            // Close loading modal
-            Swal.close();
+        try {
+            // Use generateContent function to fetch data
+            const data =  await generateContent(documentType, formData);
+
+            Swal.close(); // Close loading modal
 
             if(data.Error) {
                 Swal.fire({
-                    title: "Failed to Generate",
-                    icon: "exit",
+                    title: `Failed to Generate ${documentType}`,
+                    icon: 'error',
                     text: data.Error
-                })
+                });
 
                 closeForm();
             }
             else {
                 Swal.fire({
-                    title: "Success",
-                    icon: "success",
-                    text: "Letter successfully generated!"
-                })
+                    title: 'Success',
+                    icon: 'success',
+                    text: `${documentType} successfully generated!`
+                });
 
-                // Pass the generated letter content to the fillSampleContent function in LetterEditor.js
-                fillContent(data);
-
-                // Close form after sumbmitting
-                closeForm();
+                // console.log(data);
+                fillContent(data); // // Pass the generated letter content to the fillContent function in LetterEditor.js
+                closeForm(); // CLose form after submiting
             }
-        });
+        }
+        catch (error){
+            Swal.close();
+            Swal.fire({
+                title: 'Error',
+                icon:'error',
+                text: `An error occured while generating ${documentType}`
+            });
+
+            closeForm();
+        }
     }
 
     return (

@@ -55,7 +55,7 @@ const LetterEditor = () => {
             <Container className="my-4">
                 <Row className="justify-content-center">
                     <Col md={8} 
-                        className="p-4 bg-white border shadow-sm"
+                        className="p-4 bg-white border shadow-sm mb-3"
                         style={{ height: '100%', width: 'auto' }}
                     >
                         <ReactQuill
