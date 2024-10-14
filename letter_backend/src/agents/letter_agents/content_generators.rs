@@ -1,7 +1,6 @@
 use crate::models::auto_drafter_object::FormDetails;
 use dotenv::dotenv;
 use serde_json::json;
-use std::collections::HashMap;
 use std::env;
 use std::error::Error;
 use std::fs;

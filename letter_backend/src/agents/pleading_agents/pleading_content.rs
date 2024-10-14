@@ -1,12 +1,10 @@
 use dotenv::dotenv;
 use serde_json::json;
-use std::collections::HashMap;
 use std::env;
 use std::error::Error;
 use std::fs;
-use std::hash::Hash;
 
-pub async fn pleading_content_generator (facts:&String, legal_basis:&String)-> Result<HashMap<String,String>, Box<dyn Error>> {
+pub async fn pleading_content_generator (facts:&String, legal_basis:&String)-> Result<String, Box<dyn Error>> {
     dotenv().ok();
     let api_key = env::var("OPENAI_API_KEY")
         .map_err(|e| Box::<dyn Error>::from(format!("Missing OPENAI_API_KEY: {}", e)))?;
@@ -51,9 +49,7 @@ pub async fn pleading_content_generator (facts:&String, legal_basis:&String)-> R
         .and_then(|message| message.get("content"))
         .and_then(|content| content.as_str())
     {   
-        let mut response:HashMap<String, String>=HashMap::new();
-        response.insert("res".to_string(),choice_content.to_string());
-        Ok(response)
+        Ok(choice_content.to_string())
     } else {
         Err("No valid response generated.".into())
     }
@@ -105,7 +101,7 @@ The most crucial areas of focus here would undoubtedly be the Facts of the Case 
         // Await the asynchronous function call and handle the result
         match pleading_content_generator(&facts, &legal_basis).await {
             Ok(response) => {
-                println!("{:?}", response)
+                println!("{}", response)
             }
             Err(e) => {
                 panic!("Test failed with error: {:?}", e); // Handle potential error

@@ -1,7 +1,6 @@
 
 use dotenv::dotenv;
 use serde_json::json;
-use std::collections::HashMap;
 use std::env;
 use std::error::Error;
 
