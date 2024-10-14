@@ -17,33 +17,9 @@ const LetterEditor = () => {
     // Function to fill the editor with sample letter content
     const fillContent = (generatedContent) => {
 
-        // Conditionally add conforme section if available
-        let clientSection = "";
-        if (generatedContent.client) {
-            clientSection = `
-                <p style="text-align: left;">At my instance:</p>
-                <p style="text-align: left;">${generatedContent.client}</p>
-                <p style="text-align: left;">${generatedContent.client_details}</p>
+        const content = generatedContent.response; // Get the response from the fetch data
 
-            `;
-        }
-
-        // Combine all parts into a single HTML string
-        const content = `
-            <p style="text-align: right;">${generatedContent.date}</p>
-            <p style="text-align: left;"><strong>${generatedContent.opponent}</strong></p>
-            <p style="text-align: left;">${generatedContent.opponent_details}</p>
-            <p style="text-align: left;"><strong>RE: ${generatedContent.legal_concern}</strong></p>
-            <p style="text-align: justify;">${generatedContent.concern}</p>
-            <p style="text-align: right;">Truly yours,</p>
-            <p style="text-align: right; 
-            text-transform: uppercase;">
-            <strong>${generatedContent.sender}</strong>
-            </p>
-            ${clientSection}
-        `;
-
-        setEditorContent(content.trim()); // Set the sample content in the editor
+        setEditorContent(content.trim()); // Set the generated content in the editor
     };
 
     const clearContent = () => {
