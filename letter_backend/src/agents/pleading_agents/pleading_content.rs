@@ -8,8 +8,8 @@ pub async fn pleading_content_generator (facts:&String, legal_basis:&String)-> R
     dotenv().ok();
     let api_key = env::var("OPENAI_API_KEY")
         .map_err(|e| Box::<dyn Error>::from(format!("Missing OPENAI_API_KEY: {}", e)))?;
-    let html_content = fs::read_to_string("src/agents/pleading_agents/sample.html")?;
-    let content= format!("Your task is to create a Pleading. Base on the facts, legal basis provided. Format it in html and make sure it is in this same format:
+    let html_content = fs::read_to_string("src/agents/pleading_agents/pleading.html")?;
+    let content= format!("Your task is to create a Pleading. Generate the section of the pleading that can support the client. Base all the details based on the facts amd legal basis provided. You must expound the details given. Format it in html and copy the allignment in this template:
     {}
 ",html_content);
     // Create the content to send to OpenAI for further completion
@@ -64,38 +64,29 @@ mod tests {
     use super::*;
     #[tokio::test]
     async fn testing_pleading_content_generator() {
-        let legal_basis:String = format!("LEGAL ARGUMENTS AND BASIS FOR THE PLEADING:
+        let legal_basis:String = format!("ARGUMENTS:
 
-Under Article 213 of the Family Code of the Philippines, in case of separation of the parents, parental authority and custody of a child below seven years old should be given to the mother, unless there's court judgment based on compelling reasons depriving the mother of such authority. 
+1. The actions of Mr. Lewis can be considered as 'Harassment' under Republic Act No. 11313, also known as the \"Safe Spaces Act\" of the Philippines. This law holds individuals accountable for gender-based sexual harassment in streets, public spaces, online, workplaces, and educational institutions. According to this, Mr. Lewis' unwanted touching and escalating inappropriate advances towards Ms. Salilid clearly violated Section 3(a) and 3(c) of the Act.
 
-1. Ms. Salilid can present evidence proving Mr. Lewis's financial instability, as it is crucial in ensuring that the custodial parent can provide for the child's basic needs. This is under Section 14 of the Child and Youth Welfare Code, which states that \"Every child has the right to a balanced diet, adequate clothing, sufficient shelter, proper medical attention, and all the basic physical requirements of a healthy and vigorous life.\"
+2. Another relevant law is Republic Act No. 9262, or the “Anti-Violence Against Women and Their Children Act of 2004,” as amended. This law aims to protect women and their children from violence and harassment. Under Section 3A of the Act, the sustained behaviour of Mr. Lewis has undoubtedly caused emotional distress and psychological anguish to Ms. Salilid.
 
-2. She can also provide proof of Mr. Lewis's physical abuse toward her. Under Section 5 of the Anti-Violence against Women and their Children Act of 2004 (RA 9262), if proven, Mr. Lewis could be perpetrating psychological violence against the child by causing mental or emotional anguish to Ms. Salilid, which detrimentally affects the child's psychological and emotional development.
+3. As per Article 26 of the Civil Code of the Philippines, every person should respect the dignity, personality, privacy, and peace of mind of his neighbors and other persons. The act of Mr. Lewis can be seen as a clear violation of Ms. Salilid's right to privacy and peace of mind.
 
-3. Lastly, Ms. Salilid can demonstrate her ability to provide a stable, safe, and nurturing environment, in line with the child's best interests. The best interest of the child principle is enshrined in Section 3(c) of RA 9262, and Section 8 of the Child and Youth Welfare Code, which stipulates that \"In all questions regarding the care, custody, education and property of the child, his welfare shall be the paramount consideration.\"
+4. In line with the Civil Damages claimed by Ms. Salilid, Article 2217 of the Civil Code of the Philippines provides that moral damages include physical suffering, mental anguish, fright, serious anxiety, besmirched reputation, wounded feelings, moral shock, social humiliation, and similar injury. Considering this, Ms. Salilid is entitled to claim for moral damages for the suffering caused by Mr. Lewis.
 
-In conclusion, the mother has the legal standing to initiate a case for full custody under the Family Code of the Philippines, specifically Article 213, the Child and Youth Welfare Code, Section 14, RA 9262, and existing jurisprudence. The allegations of financial instability and physical abuse can serve as compelling reasons in the court's decision, considering the principle of the child's best interests.");
+In conclusion, we plea for damages due to harassment, specifically moral damages for psychological and emotional distress that Mr. Lewis has inflicted upon Ms. Salilid, violating her rights under Civil Code and Republic Acts of the Philippines. We believe Ms. Salilid deserves justice that is due to her, under the laws and regulations prevalent in our society.");
         let facts:String = format!("FACTS:
 
-On October 10, 2024, Ms. Jacquie Salilid of Mandaluyong, represented by Atty. main-dev D. main-dev, initiated a case against Mr. Stephen Lewis of Pasig. The case concerns the custody of their child, for which no monetary amount is involved. 
+The client, Jacquie Salilid, is a resident of Mandaluyong. She has been subject to continuous harassment from the opponent, Stephen Lewis, a resident of Pasig. The harassing events commenced on October 10, 2024. 
 
-Ms. Salilid claims that Mr. Lewis is financially unstable and incapable of properly raising their child. She further alleges that she has been a victim of Mr. Lewis's physical abuse, as part of which she fears for the welfare and safety of the child. 
+On the mentioned date, they both happened to be present at the same bar. The subsequent serious events started when Mr. Lewis initiated an unwanted touch towards Ms. Salilid. Despite her disapprovals to his inappropriate advances, Mr. Lewis continued to escalate his actions, which caused significant distress and discomfort to Ms. Salilid. It had caused her discomfort to such an extent that she has been considering obtaining legal recourse to prevent any future instances. 
 
-Ms. Salilid is hence seeking full custody of the child, maintaining that it will serve the child's best interests, providing them with a stable, safe, and nurturing environment. With these allegations, it's clear that Ms. Salilid is prioritizing her child's welfare and believes that she can offer a better upbringing.
+Ms. Salilid has sought the professional assistance of Atty. main-dev D. main-dev for handling the legal aspects of the case. The harassment event culminated in causing a damage of a monetary total of 10,000.
 
-TYPE OF PLEADING AND SECTIONS TO BE FOCUSED:
+Regarding the client's claims, they are largely based on emotional and psychological distress caused by Mr. Lewis' unpalatable and continuous physical boundary violations. Ms. Salilid demands justice and wants to ensure that nobody else falls prey to such intrusive actions by Mr. Lewis. 
 
-This should be made as a Complaint for Child Custody and Protection Order, which would fall under Family Law. The Complaint should primarily focus on the following sections:
+Pleading to be generated: Complaint for Damages for Harassment.
 
-1. Jurisdiction and Venue: Outlining why the court has jurisdiction over the matter and why the venue is appropriate.
-
-2. Parties Involved: Detailed explanation about the plaintiff (Ms. Jacquie Salilid) and defendant (Mr. Stephen Lewis), their relationship to each other and, most importantly, to the child.
-
-3. Facts of the Case: This should underscore the allegations of financial instability and physical abuse against Mr. Lewis, and Ms. Salilid's capability as the mother to take care of the child.
-
-4. Prayer for Relief: This section should specifically request that full custody is granted to Ms. Salilid, and where necessary, a protection order against Mr. Lewis.
-
-The most crucial areas of focus here would undoubtedly be the Facts of the Case and the Prayer for Relief. The facts need to clearly demonstrate the reasons for Ms. Salilid's concern over the welfare of the child, and should therefore substantiate her allegations against Mr. Lewis. The Prayer for Relief, on the other hand, must unequivocally state her desired outcome from the lawsuit.
 ");
 
         // Await the asynchronous function call and handle the result

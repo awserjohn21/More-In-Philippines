@@ -60,26 +60,16 @@ mod tests {
     async fn testing_facts_generator() {
         let responses: String = format!("FACTS:
 
-On October 10, 2024, Ms. Jacquie Salilid of Mandaluyong, represented by Atty. main-dev D. main-dev, initiated a case against Mr. Stephen Lewis of Pasig. The case concerns the custody of their child, for which no monetary amount is involved. 
+The client, Jacquie Salilid, is a resident of Mandaluyong. She has been subject to continuous harassment from the opponent, Stephen Lewis, a resident of Pasig. The harassing events commenced on October 10, 2024. 
 
-Ms. Salilid claims that Mr. Lewis is financially unstable and incapable of properly raising their child. She further alleges that she has been a victim of Mr. Lewis's physical abuse, as part of which she fears for the welfare and safety of the child. 
+On the mentioned date, they both happened to be present at the same bar. The subsequent serious events started when Mr. Lewis initiated an unwanted touch towards Ms. Salilid. Despite her disapprovals to his inappropriate advances, Mr. Lewis continued to escalate his actions, which caused significant distress and discomfort to Ms. Salilid. It had caused her discomfort to such an extent that she has been considering obtaining legal recourse to prevent any future instances. 
 
-Ms. Salilid is hence seeking full custody of the child, maintaining that it will serve the child's best interests, providing them with a stable, safe, and nurturing environment. With these allegations, it's clear that Ms. Salilid is prioritizing her child's welfare and believes that she can offer a better upbringing.
+Ms. Salilid has sought the professional assistance of Atty. main-dev D. main-dev for handling the legal aspects of the case. The harassment event culminated in causing a damage of a monetary total of 10,000.
 
-TYPE OF PLEADING AND SECTIONS TO BE FOCUSED:
+Regarding the client's claims, they are largely based on emotional and psychological distress caused by Mr. Lewis' unpalatable and continuous physical boundary violations. Ms. Salilid demands justice and wants to ensure that nobody else falls prey to such intrusive actions by Mr. Lewis. 
 
-This should be made as a Complaint for Child Custody and Protection Order, which would fall under Family Law. The Complaint should primarily focus on the following sections:
-
-1. Jurisdiction and Venue: Outlining why the court has jurisdiction over the matter and why the venue is appropriate.
-
-2. Parties Involved: Detailed explanation about the plaintiff (Ms. Jacquie Salilid) and defendant (Mr. Stephen Lewis), their relationship to each other and, most importantly, to the child.
-
-3. Facts of the Case: This should underscore the allegations of financial instability and physical abuse against Mr. Lewis, and Ms. Salilid's capability as the mother to take care of the child.
-
-4. Prayer for Relief: This section should specifically request that full custody is granted to Ms. Salilid, and where necessary, a protection order against Mr. Lewis.
-
-The most crucial areas of focus here would undoubtedly be the Facts of the Case and the Prayer for Relief. The facts need to clearly demonstrate the reasons for Ms. Salilid's concern over the welfare of the child, and should therefore substantiate her allegations against Mr. Lewis. The Prayer for Relief, on the other hand, must unequivocally state her desired outcome from the lawsuit.
-.");
+Pleading to be generated: Complaint for Damages for Harassment.
+");
         // Await the asynchronous function call and handle the result
         match legality_basis(&responses).await {
             Ok(response) => {

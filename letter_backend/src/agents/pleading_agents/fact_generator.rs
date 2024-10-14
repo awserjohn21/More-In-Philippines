@@ -13,7 +13,7 @@ pub async  fn facts_generator (form:&FormDetails)-> Result<String, Box<dyn Error
         "model": "gpt-4",
         "messages": [{
             "role": "system",
-            "content": "Generate a detailed facts section for the following case residing the client claims. Also include what type of Pleading should it be made of an what are the sections to be focused. Make the explanation short and brief."
+            "content": "Generate a detailed facts section for the following case residing the client claims. Also include what type of Pleading is to be generated."
         }, {
             "role": "user",
             "content": format!(
@@ -76,12 +76,12 @@ mod tests {
             date: "October 10, 2024".to_string(),
             opponent: "Spehen Lewis".to_string(),
             opponent_details: "Lives in Pasig".to_string(),
-            legal_concern: "Custody of childeren".to_string(),
+            legal_concern: "Harrassment".to_string(),
             sender: "Atty. main-dev D. main-dev".to_string(),
             client: "Jacquie Salilid".to_string(),
             client_details: "Mandaluyong".to_string(),
-            amount_involve: "0".to_string(),
-            concern: "I want to take the custody of my child since he has no means of raising our child. He also physically abusing me.".to_string(),
+            amount_involve: "10000".to_string(),
+            concern: "I want to file a case because he is harrassing me when I did go with him in the bar and he try to touch my somewhere private, even though I tried to decline he still keep on moving his hand ".to_string(),
         };
         // Await the asynchronous function call and handle the result
         match facts_generator(&responses).await {
