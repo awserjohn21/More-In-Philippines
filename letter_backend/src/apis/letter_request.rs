@@ -8,6 +8,7 @@ use actix_web::{post, web, HttpResponse, Responder};
 use dotenv::dotenv;
 use futures::stream::StreamExt;
 use serde_json::json;
+use std::collections::HashMap;
 use std::env;
 use tokio::fs::File;
 use tokio::io::AsyncWriteExt;
@@ -44,8 +45,9 @@ async fn process_form(data: web::Json<FormDetails>) -> impl Responder {
     match form_generator(&data).await {
         Ok(response_content) => {
             // Return the generated content as a response
-
-            HttpResponse::Ok().json(response_content)
+            let mut response: HashMap<String, String> = HashMap::new();
+            response.insert("response".to_string(), response_content);
+            HttpResponse::Ok().json(response)
         }
         Err(e) => {
             // If there was an error, return a 500 Internal Server Error
