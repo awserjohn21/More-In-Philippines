@@ -1,7 +1,7 @@
 
 
-use crate::agents::pleading_agents::fact_generator::facts_generator;
-use crate::agents::pleading_agents::legal_basis::legality_basis;
+use crate::agents::pleading_agents::facts_generator::facts_generator;
+use crate::agents::pleading_agents::legal_defense_generator::legality_basis;
 use crate::agents::pleading_agents::pleading_content::pleading_content_generator;
 use crate::models::auto_drafter_object::FormDetails;
 use actix_web::{post, web, HttpResponse, Responder};
