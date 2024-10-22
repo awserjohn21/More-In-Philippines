@@ -73,7 +73,7 @@ export default function LetterForm({ fillContent }) {
             sender: senderName,
             client,
             client_details: clientDetails,
-            amount_involve: amount,
+            amount_involved: amount,
             concern: letterContent,
         };
 
