@@ -9,9 +9,11 @@ pub async fn pleading_content_generator (facts:&String, legal_basis:&String)-> R
     let api_key = env::var("OPENAI_API_KEY")
         .map_err(|e| Box::<dyn Error>::from(format!("Missing OPENAI_API_KEY: {}", e)))?;
     let html_content = fs::read_to_string("src/agents/pleading_agents/pleading.html")?;
-    let content= format!("Your task is to create a Pleading. Generate the section of the pleading that can support the client. Base all the details based on the facts amd legal basis provided. You must expound the details given. Format it in html and copy the allignment in this template:
-    {}
-",html_content);
+    let content = format!(
+        "Your task is to create a pleading. Generate the sections of the pleading that can support the client. Base all the details on the facts and legal basis provided. You must expound upon the details given. Format it in HTML and replicate the alignment in this template: {}",
+        html_content
+    );
+    
     // Create the content to send to OpenAI for further completion
     let request_body = json!({
         "model": "gpt-4",
@@ -64,28 +66,38 @@ mod tests {
     use super::*;
     #[tokio::test]
     async fn testing_pleading_content_generator() {
-        let legal_basis:String = format!("ARGUMENTS:
+        let legal_basis:String = format!("LEGAL ARGUMENT:
 
-1. The actions of Mr. Lewis can be considered as 'Harassment' under Republic Act No. 11313, also known as the \"Safe Spaces Act\" of the Philippines. This law holds individuals accountable for gender-based sexual harassment in streets, public spaces, online, workplaces, and educational institutions. According to this, Mr. Lewis' unwanted touching and escalating inappropriate advances towards Ms. Salilid clearly violated Section 3(a) and 3(c) of the Act.
+The legal arguments for this case would be fundamentally based on the Anti-Sexual Harassment Act of 1995 (RA 7877), the Civil Code, and the Labor Code of the Philippines. 
 
-2. Another relevant law is Republic Act No. 9262, or the “Anti-Violence Against Women and Their Children Act of 2004,” as amended. This law aims to protect women and their children from violence and harassment. Under Section 3A of the Act, the sustained behaviour of Mr. Lewis has undoubtedly caused emotional distress and psychological anguish to Ms. Salilid.
+1. Violation of the Anti-Sexual Harassment Act of 1995: Based on the allegations mentioned by Ms. Salilid, it appears that Mr. Lewis has committed acts tantamount to sexual harassment as defined in RA 7877. This involves unwanted sexual advances, or offensive remarks about her appearance which have created a hostile environment for the plaintiff. 
 
-3. As per Article 26 of the Civil Code of the Philippines, every person should respect the dignity, personality, privacy, and peace of mind of his neighbors and other persons. The act of Mr. Lewis can be seen as a clear violation of Ms. Salilid's right to privacy and peace of mind.
+2. Breach of the employer's duty under the Labor Code: Under the Labor Code, employers are obligated to maintain a harassment-free workplace. However, it's clear that Mr. Lewis's alleged continuous harassment led to the creation of an uncomfortable workplace environment, thereby breaching this legal requirement. Additionally, the retaliatory conduct displayed by Mr. Lewis after our client reported these incidents to the management is reflective of violation of employee rights under the Labor Code.
 
-4. In line with the Civil Damages claimed by Ms. Salilid, Article 2217 of the Civil Code of the Philippines provides that moral damages include physical suffering, mental anguish, fright, serious anxiety, besmirched reputation, wounded feelings, moral shock, social humiliation, and similar injury. Considering this, Ms. Salilid is entitled to claim for moral damages for the suffering caused by Mr. Lewis.
+3. Civil liabilities under the Civil Code: The unfounded rumors about Ms. Salilid's work performance and character circulated after reporting the incidents can be construed as defamation, a tortious act under Civil Code, that resulted not only in mental anguish but also in besmirched reputation. 
 
-In conclusion, we plea for damages due to harassment, specifically moral damages for psychological and emotional distress that Mr. Lewis has inflicted upon Ms. Salilid, violating her rights under Civil Code and Republic Acts of the Philippines. We believe Ms. Salilid deserves justice that is due to her, under the laws and regulations prevalent in our society.");
-        let facts:String = format!("FACTS:
+As per the Civil Code, any person who willfully causes loss or injury to another in a manner that is contrary to morals, good customs or public policy shall compensate the latter for the damage. Given the overlapping violations, we are confident in seeking damages amounting to Php 20,000 for the harm suffered by Ms. Salilid both emotionally and in her professional life.
 
-The client, Jacquie Salilid, is a resident of Mandaluyong. She has been subject to continuous harassment from the opponent, Stephen Lewis, a resident of Pasig. The harassing events commenced on October 10, 2024. 
+We, therefore, plead before the court to hold Mr. Lewis accountable for these misdemeanors and oblige him to compensate Ms. Salilid for the damages she has endured.");
+        let facts:String = format!("FACTUAL DETAILS OF THE CASE:
 
-On the mentioned date, they both happened to be present at the same bar. The subsequent serious events started when Mr. Lewis initiated an unwanted touch towards Ms. Salilid. Despite her disapprovals to his inappropriate advances, Mr. Lewis continued to escalate his actions, which caused significant distress and discomfort to Ms. Salilid. It had caused her discomfort to such an extent that she has been considering obtaining legal recourse to prevent any future instances. 
+1. Time Frame: The claims pertain to incidents reported over several months leading up to the date of this document, October 22, 2024.
 
-Ms. Salilid has sought the professional assistance of Atty. main-dev D. main-dev for handling the legal aspects of the case. The harassment event culminated in causing a damage of a monetary total of 10,000.
+2. Parties Involved: The plaintiff involved in this case is Ms. Jacquie Salilid, a resident of Mandaluyong. The defendant in this case is Mr. Stephen Lewis, who resides at San Nicolas, Pasig. 
 
-Regarding the client's claims, they are largely based on emotional and psychological distress caused by Mr. Lewis' unpalatable and continuous physical boundary violations. Ms. Salilid demands justice and wants to ensure that nobody else falls prey to such intrusive actions by Mr. Lewis. 
+3. Relationship between parties: Both Ms. Salilid and Mr. Lewis are colleagues, sharing the same workplace.
 
-Pleading to be generated: Complaint for Damages for Harassment.
+4. Description of Offences: The plaintiff allegations against Mr. Lewis involve continuous Workplace Harassment. The details of the harassment include:
+   - Demeaning and offensive remarks about her appearance in front of other employees.
+   - Unsolicited, unprofessional, and harassing messages outside of work hours.
+   - Unwanted personal advances which Ms. Salilid claims she openly rejected.
+   - Retaliatory conduct from Mr. Lewis after Ms. Salilid reported these incidents to management, denoted by false rumors about her work performance and character.
+
+5. Impact on the Plaintiff: These repeated harassments and hostile behaviour created an uncomfortable workplace environment for Ms. Salilid, leading to subpar work performance and have caused emotional distress.
+
+6. Monetary Damages: As a result of the aforementioned behaviours and subsequent impacts on her, Ms. Salilid is seeking damages amounting to 20,000.
+
+The Type of Pleading for this case is Complaint for Damages due to Workplace Harassment. The lawyer for the plaintiff, Atty. main-dev D. main-dev, would be preparing this pleading to make a formal charge or claim against Mr. Stephen Lewis on behalf of Ms. Jacquie Salilid.
 
 ");
 

@@ -13,19 +13,18 @@ pub async fn legality_basis (facts:&String, )-> Result<String, Box<dyn Error>> {
         "model": "gpt-4",
         "messages": [{
             "role": "system",
-            "content":  "Generate the legal arguments and basis for the pleading, including any relevant laws it must be siding the client. You must base it on the law of Phillippines. Make the explanation short and brief."
+            "content": "Generate the legal arguments and basis for the pleading, including any relevant laws that support the client. Base your explanation on Philippine law and keep it concise."
         }, {
             "role": "user",
             "content": format!(
-                "Generate the legal arguments according to the facts given: \n\
-            {} ",
-            facts,
-            
-                
+                "Generate the legal arguments according to the following facts: \n\
+                {}",
+                facts
             )
         }],
         "max_tokens": 1024
     });
+    
 
     let client = reqwest::Client::new();
     let response = client
@@ -58,17 +57,26 @@ mod tests {
     use super::*;
     #[tokio::test]
     async fn testing_facts_generator() {
-        let responses: String = format!("FACTS:
+        let responses: String = format!("FACTUAL DETAILS OF THE CASE:
 
-The client, Jacquie Salilid, is a resident of Mandaluyong. She has been subject to continuous harassment from the opponent, Stephen Lewis, a resident of Pasig. The harassing events commenced on October 10, 2024. 
+1. Time Frame: The claims pertain to incidents reported over several months leading up to the date of this document, October 22, 2024.
 
-On the mentioned date, they both happened to be present at the same bar. The subsequent serious events started when Mr. Lewis initiated an unwanted touch towards Ms. Salilid. Despite her disapprovals to his inappropriate advances, Mr. Lewis continued to escalate his actions, which caused significant distress and discomfort to Ms. Salilid. It had caused her discomfort to such an extent that she has been considering obtaining legal recourse to prevent any future instances. 
+2. Parties Involved: The plaintiff involved in this case is Ms. Jacquie Salilid, a resident of Mandaluyong. The defendant in this case is Mr. Stephen Lewis, who resides at San Nicolas, Pasig. 
 
-Ms. Salilid has sought the professional assistance of Atty. main-dev D. main-dev for handling the legal aspects of the case. The harassment event culminated in causing a damage of a monetary total of 10,000.
+3. Relationship between parties: Both Ms. Salilid and Mr. Lewis are colleagues, sharing the same workplace.
 
-Regarding the client's claims, they are largely based on emotional and psychological distress caused by Mr. Lewis' unpalatable and continuous physical boundary violations. Ms. Salilid demands justice and wants to ensure that nobody else falls prey to such intrusive actions by Mr. Lewis. 
+4. Description of Offences: The plaintiff allegations against Mr. Lewis involve continuous Workplace Harassment. The details of the harassment include:
+   - Demeaning and offensive remarks about her appearance in front of other employees.
+   - Unsolicited, unprofessional, and harassing messages outside of work hours.
+   - Unwanted personal advances which Ms. Salilid claims she openly rejected.
+   - Retaliatory conduct from Mr. Lewis after Ms. Salilid reported these incidents to management, denoted by false rumors about her work performance and character.
 
-Pleading to be generated: Complaint for Damages for Harassment.
+5. Impact on the Plaintiff: These repeated harassments and hostile behaviour created an uncomfortable workplace environment for Ms. Salilid, leading to subpar work performance and have caused emotional distress.
+
+6. Monetary Damages: As a result of the aforementioned behaviours and subsequent impacts on her, Ms. Salilid is seeking damages amounting to 20,000.
+
+The Type of Pleading for this case is Complaint for Damages due to Workplace Harassment. The lawyer for the plaintiff, Atty. main-dev D. main-dev, would be preparing this pleading to make a formal charge or claim against Mr. Stephen Lewis on behalf of Ms. Jacquie Salilid.
+
 ");
         // Await the asynchronous function call and handle the result
         match legality_basis(&responses).await {

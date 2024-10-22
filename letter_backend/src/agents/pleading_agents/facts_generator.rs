@@ -13,21 +13,20 @@ pub async  fn facts_generator (form:&FormDetails)-> Result<String, Box<dyn Error
         "model": "gpt-4",
         "messages": [{
             "role": "system",
-            "content": "Generate a detailed facts section for the following case residing the client claims. Also include what type of Pleading is to be generated."
+            "content": "Generate a detailed facts section for the following case, ensuring that the information strongly supports the client's claims. Also, specify the type of pleading to be generated."
         }, {
             "role": "user",
             "content": format!(
                 "Generate a detailed facts section for the following case:\n\
-                1. Date of :{}\n
-                2. Opponent: {}\n
-                3. Opponent Details: {}\n
-                4. Legal Concern: {}\n
-                5. Lawyer: {}\n
-                6. Client: {}\n
-                7. Client Details: {}\n
-                8. Amount involve: {}\n,
-                8. Client's Claims : {}\n",
-
+                1. Date of Incident: {}\n\
+                2. Opponent: {}\n\
+                3. Opponent Details: {}\n\
+                4. Legal Concern: {}\n\
+                5. Lawyer: {}\n\
+                6. Client: {}\n\
+                7. Client Details: {}\n\
+                8. Amount Involved: {}\n\
+                9. Client's Claims: {}\n",
                 form.date,
                 form.opponent,
                 form.opponent_details,
@@ -41,7 +40,7 @@ pub async  fn facts_generator (form:&FormDetails)-> Result<String, Box<dyn Error
         }],
         "max_tokens": 1024
     });
-
+    
     let client = reqwest::Client::new();
     let response = client
         .post("https://api.openai.com/v1/chat/completions")
@@ -64,7 +63,17 @@ pub async  fn facts_generator (form:&FormDetails)-> Result<String, Box<dyn Error
         Err("No valid response generated.".into())
     }
 }
-
+/// {
+/// "date": "October 22, 2024",
+/// "opponent": "Stephen Lewis",
+/// "opponent_details": "San Nicolas, Pasig",
+///"legal_concern": "Workplace Harassment",
+///"sender": "Atty. main-dev D. main-dev",
+///"client": "Nica Rebadmoia",
+///"client_details": "Mandaluyong",
+///"amount_involve":"20000",
+///"concern": "Stephen Lewis has continuously engaged in abusive behavior towards me at the workplace over the past few months. His actions include making demeaning and offensive remarks about my appearance, such as commenting on my body inappropriately in front of other employees. He has also sent me unsolicited messages outside of work hours that are unprofessional and harassing in nature. Furthermore, Stephen has made several unwanted advances, which I have explicitly rejected, but he persists in making me uncomfortable. His behavior escalated when I reported the incidents to management, as he retaliated by spreading false rumors about my work performance and character. These actions have created a hostile work environment, making it difficult for me to perform my duties and causing me emotional distress."
+///}
 
 
 #[cfg(test)]
@@ -73,15 +82,15 @@ mod tests {
     #[tokio::test]
     async fn testing_facts_generator() {
         let responses: FormDetails = FormDetails {
-            date: "October 10, 2024".to_string(),
-            opponent: "Spehen Lewis".to_string(),
-            opponent_details: "Lives in Pasig".to_string(),
-            legal_concern: "Harrassment".to_string(),
+            date: "October 22, 2024".to_string(),
+            opponent: "Stephen Lewis".to_string(),
+            opponent_details: "San Nicolas, Pasig".to_string(),
+            legal_concern: "Workplace Harassment".to_string(),
             sender: "Atty. main-dev D. main-dev".to_string(),
             client: "Jacquie Salilid".to_string(),
             client_details: "Mandaluyong".to_string(),
-            amount_involve: "10000".to_string(),
-            concern: "I want to file a case because he is harrassing me when I did go with him in the bar and he try to touch my somewhere private, even though I tried to decline he still keep on moving his hand ".to_string(),
+            amount_involve: "20000".to_string(),
+            concern: "Stephen Lewis has continuously engaged in abusive behavior towards me at the workplace over the past few months. His actions include making demeaning and offensive remarks about my appearance, such as commenting on my body inappropriately in front of other employees. He has also sent me unsolicited messages outside of work hours that are unprofessional and harassing in nature. Furthermore, Stephen has made several unwanted advances, which I have explicitly rejected, but he persists in making me uncomfortable. His behavior escalated when I reported the incidents to management, as he retaliated by spreading false rumors about my work performance and character. These actions have created a hostile work environment, making it difficult for me to perform my duties and causing me emotional distress.".to_string(),
         };
         // Await the asynchronous function call and handle the result
         match facts_generator(&responses).await {
