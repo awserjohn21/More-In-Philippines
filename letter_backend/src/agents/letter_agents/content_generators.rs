@@ -47,7 +47,7 @@ pub async fn form_generator(
                 responses.sender,
                 responses.client,
                 responses.client_details,
-                responses.amount_involve,
+                responses.amount_involved,
                 responses.concern
             )
         }],
@@ -91,7 +91,7 @@ mod tests {
             sender: "Atty. main-dev D. main-dev".to_string(),
             client: "".to_string(),
             client_details: "".to_string(),
-            amount_involve: "100,00".to_string(),
+            amount_involved: "100,00".to_string(),
             concern: "he  needs to pay to his bill".to_string(),
         };
         // Await the asynchronous function call and handle the result

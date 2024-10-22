@@ -34,7 +34,7 @@ pub async  fn facts_generator (form:&FormDetails)-> Result<String, Box<dyn Error
                 form.sender,
                 form.client,
                 form.client_details,
-                form.amount_involve,
+                form.amount_involved,
                 form.concern
             )
         }],
@@ -89,7 +89,7 @@ mod tests {
             sender: "Atty. main-dev D. main-dev".to_string(),
             client: "Jacquie Salilid".to_string(),
             client_details: "Mandaluyong".to_string(),
-            amount_involve: "20000".to_string(),
+            amount_involved: "20000".to_string(),
             concern: "Stephen Lewis has continuously engaged in abusive behavior towards me at the workplace over the past few months. His actions include making demeaning and offensive remarks about my appearance, such as commenting on my body inappropriately in front of other employees. He has also sent me unsolicited messages outside of work hours that are unprofessional and harassing in nature. Furthermore, Stephen has made several unwanted advances, which I have explicitly rejected, but he persists in making me uncomfortable. His behavior escalated when I reported the incidents to management, as he retaliated by spreading false rumors about my work performance and character. These actions have created a hostile work environment, making it difficult for me to perform my duties and causing me emotional distress.".to_string(),
         };
         // Await the asynchronous function call and handle the result

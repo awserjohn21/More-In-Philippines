@@ -15,7 +15,7 @@ pub struct FormDetails {
     pub sender: String,
     pub client: String,
     pub client_details: String,
-    pub amount_involve: String,
+    pub amount_involved: String,
     pub concern: String,
 }
 
