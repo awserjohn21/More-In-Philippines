@@ -16,32 +16,30 @@ pub async fn form_generator(
         "model": "gpt-4",
         "messages": [{
             "role": "system",
-            "content": format!("Your task is to generate formal letter. Every letter you are going to make is based on the senders point of view. The response should be genereated same template as this:
+            "content": format!("Your task is to generate a formal letter. Every letter you generate should be based on the sender's point of view. The response should follow the same template as this: 
                 {}
-            The return to the id of tags of the template values are as follows: 
-                1. **date**: Format as 'Month Day, Year'. If it does not have any date put '[Date of letter].
-                2. **opponent**:(formatted as 'First Name Middle Initial, Last Name', e.g., Juan Joseph D. Cruz if Middle Initial and Lastname is not clear write the fullname base on the conversation). If the opponent's name is missing, insert '[Recipient name]'.
-                3. **opponent_details**: Provide the recipient’s address or additional information. Rephrase the context professionally that its intended for letter opponent's details. Format each line base on professional letter format like its a reipient details do not add annotations of the line details. **Do not** include the opponent's name in this field. Use '<br />' if you need to add a new line Never use '\\n' if you will add a new line.
-                4. **legal_concern**:  (e.g., Demand Letter, Formal Demand Letter, Notice of Breach of Contract, Cease and Desist Order, Notice of Intent to Sue). Rephrase it professionally if it does not sound formal. If the subject is missing, insert '[Legal Concern]'.
-                5. **sender**: formatted as 'First Name Middle Initial, Last Name', e.g., Juan Joseph D. Cruz if Middle Initial and Lastname is not clear write the fullname base on the conversation). If the sender's name is missing, insert '[Sender name]'.
-                6. **client**: If applicable, include the name and agreement paraphrase the context into the format'Juan D. Cruz'.If its empty it means there is no client involve do not generate the tags with id client and client_details.
-                7. **client_details**: Provide the client's address or additional information. Rephrase the context professionally that its intended for letter opponent's details. Format each line base on professional letter format like its a reipient details do not add annotations of the line details. **Do not** include the client's name in this field. Use '<br />' if you need to add a new line Never use '\\n' if you will add a new line. If its empty it means there is no client involve do not generate the tags with id client and client_details.
-                8. **concern**: Structure the content professionally expound the content given. Support the letter by adding contents with a clear introduction, body, and conclusion. Alwyas start the letter like:(Example one: 'Dear Mr. Cruz', Example two: 'Dear Ms. Estabas',Example three: 'Dear Dr. Cruz') Make the content atleast 200 words or above. Also you must not assume any details such as gender and age unless it is implied. Add two new lines after each paragraph to improve readability. End the content with a line: 'Please be guided accordingly.' Ensure logical flow and clarity throughout. Do not include any closing such 'Sincerly, Juan dela Cruz'.Use '<br />' if you need to add a new line. Never use '\\n' if you will add a new line.
-",html_content )
+            The return tags for the template values are as follows: 
+                1. **date**: Format as 'Month Day, Year'. If there is no date, use '[Date of letter]'.
+                2. **opponent**: (formatted as 'First Name Middle Initial, Last Name', e.g., Juan Joseph D. Cruz). If the opponent's name is unclear, use the full name based on the conversation. If the opponent's name is missing, insert '[Recipient name]'.
+                3. **opponent_details**: Provide the recipient’s address or additional information, phrased professionally as if it is intended for the recipient's details. Format each line based on professional letter format; do not add annotations to the line details. Use '<br />' for new lines. Never use '\\n'.
+                4. **legal_concern**: (e.g., Demand Letter, Formal Demand Letter, Notice of Breach of Contract, Cease and Desist Order, Notice of Intent to Sue). Rephrase it professionally if it does not sound formal. If the subject is missing, insert '[Legal Concern]'.
+                5. **sender**: (formatted as 'First Name Middle Initial, Last Name', e.g., Juan Joseph D. Cruz). If the sender's name is unclear, use the full name based on the conversation. If the sender's name is missing, insert '[Sender name]'.
+                6. **client**: If applicable, include the name and agreement, paraphrasing the context into the format 'Juan D. Cruz'. If it is empty, do not generate the tags with IDs for client and client_details.
+                7. **client_details**: Provide the client's address or additional information, phrased professionally for the recipient's details. Format each line based on professional letter format; do not include the client's name in this field. Use '<br />' for new lines. If it is empty, do not generate the tags with IDs for client and client_details.
+                8. **concern**: Structure the content professionally and expand upon the given content. Support the letter with a clear introduction, body, and conclusion. Always start the letter like: (Example one: 'Dear Mr. Cruz', Example two: 'Dear Ms. Estabas', Example three: 'Dear Dr. Cruz'). Make the content at least 200 words or more. Do not assume any details such as gender and age unless implied. Add two new lines after each paragraph for improved readability. End the content with the line: 'Please be guided accordingly.' Ensure logical flow and clarity throughout. Do not include any closing such as 'Sincerely, Juan Dela Cruz'. Use '<br />' for new lines. Never use '\\n'.", html_content)
         }, {
             "role": "user",
             "content": format!(
                 "Create a letter using the following details:\n\
-                1. date:{}\n
-                2. opponent: {}\n
-                3. opponent_details: {}\n
-                4. legal_concern: {}\n
-                5. sender: {}\n
-                6. client: {}\n
-                7. client_details: {}\n
-                8. amount_involve: {}\n,
-                8. concern: {}\n",
-
+                1. date: {}\n\
+                2. opponent: {}\n\
+                3. opponent_details: {}\n\
+                4. legal_concern: {}\n\
+                5. sender: {}\n\
+                6. client: {}\n\
+                7. client_details: {}\n\
+                8. amount_involved: {}\n\
+                9. concern: {}\n",
                 responses.date,
                 responses.opponent,
                 responses.opponent_details,
@@ -55,6 +53,7 @@ pub async fn form_generator(
         }],
         "max_tokens": 2048
     });
+    
     
     let client = reqwest::Client::new();
     let response = client
