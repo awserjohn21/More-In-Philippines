@@ -3,6 +3,8 @@ mod apis;
 mod audio_processing;
 mod models;
 mod ocr;
+mod audio_transcription;
+
 use actix_cors::Cors;
 use actix_web;
 use actix_web::{web, App, HttpServer};
