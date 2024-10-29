@@ -1,0 +1,210 @@
+// Alternative to kalosm-sound
+// Whisper not yet implemented
+// For mic testing only
+// The recorded audio is understandable
+// `play` method of `AudioClip` struct plays the recorded audio
+
+use std::sync::mpsc::{channel, Sender};
+use color_eyre::eyre::{eyre, Result};
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use std::sync::{Arc, Mutex};
+
+#[derive(Clone)]
+pub struct AudioClip {
+    samples: Vec<f32>,
+    sample_rate: u32
+}
+
+impl AudioClip {
+    /// Records audio from the default input device and returns an `AudioClip` instance
+    pub fn record() -> Result<AudioClip> {
+        // Access the default audio input device
+        let host = cpal::default_host();
+        let device = host.default_input_device().ok_or_else(|| eyre!("No input device"))?;
+        println!("Input device: {}", device.name()?);
+        let config = device.default_input_config()?;
+
+        // Create an AudioClip with empty samples and the input device's sample rate
+        let clip = AudioClip {
+            samples: Vec::new(),
+            sample_rate: config.sample_rate().0
+        };
+
+        // Use Arc and Mutex to safely share clip data across threads
+        let clip = Arc::new(Mutex::new(Some(clip)));
+        let clip_2 = clip.clone();
+
+        println!("Begin recording...");
+        let err_fn = move |err| {
+            eprintln!("An error occured on stream {}", err);
+        };
+
+        let channels = config.channels();
+
+        // Writes input audio data into the clip buffer
+        type ClipHandle = Arc<Mutex<Option<AudioClip>>>;
+        fn write_input_data<T>(input: &[T], channels: u16, writer: &ClipHandle)
+        where
+            T: cpal::Sample,
+        {
+            if let Ok(mut guard) = writer.try_lock() {
+                if let Some(clip) = guard.as_mut() {
+                    for frame in input.chunks(channels.into()) {
+                        clip.samples.push(frame[0].to_f32());
+                    }
+                }
+            }
+        }
+
+        // Build input stream based on sample format
+        let stream = match config.sample_format() {
+            cpal::SampleFormat::F32 => device.build_input_stream(
+                &config.into(),
+                move |data, _: &_| write_input_data::<f32>(data, channels, &clip_2),
+                err_fn,
+            )?,
+            cpal::SampleFormat::I16 => device.build_input_stream(
+                &config.into(),
+                move |data, _: &_| write_input_data::<i16>(data, channels, &clip_2),
+                err_fn,
+            )?,
+            cpal::SampleFormat::U16 => device.build_input_stream(
+                &config.into(),
+                move |data, _: &_| write_input_data::<u16>(data, channels, &clip_2),
+                err_fn,
+            )?,
+        };
+
+        // Start the audio stream for recording
+        stream.play()?;
+
+        // Wait for a Ctrl-C signal to stop recording
+        let (tx, rx) = channel();
+        ctrlc::set_handler(move || tx.send(()).expect("Could not send signal on channel."))?;
+        println!("Waiting for Ctrl-C...");
+        rx.recv()?;
+        println!("Got it! Exiting...");
+
+        drop(stream); // Stop the audio stream
+        let clip = clip.lock().unwrap().take().unwrap(); // Retrieve recorded audio
+
+        eprintln!("Recorded {} samples", clip.samples.len());
+        Ok(clip)
+    }
+
+    /// Plays the audio from the default output device
+    pub fn play(&self) -> Result<()> {
+        // Set up the default audio host and output device
+        let host = cpal::default_host();
+        let device = host
+            .default_output_device()
+            .ok_or_else(|| eyre!("No output device"))?;
+        println!("Output device: {}", device.name()?);
+        let config = device.default_output_config()?;
+
+        println!("Begin playback...");
+
+        /// A shared state handle that holds playback state:
+        // - The current playback index (`usize`)
+        // - The sample data (`Vec<f32>`)
+        // - A `Sender` channel to notify when playback is complete
+        type StateHandle = Arc<Mutex<Option<(usize, Vec<f32>, Sender<()>)>>>;
+        let (done_tx, done_rx) = channel::<()>(); // Channel for signaling end of playback
+        let state = (0, self.samples.clone(), done_tx); // Initial playback state
+        let state = Arc::new(Mutex::new(Some(state))); // Wrap state in Arc<Mutex> for thread safety
+
+        // Number of audio channels to use during playback (e.g., 1 for mono, 2 for stereo)
+        let channels = config.channels();
+
+        // Error handling function for stream errors
+        let err_fn = move |err| {
+            eprintln!("An error occured on stream {}", err);
+        };
+
+        // Write audio data to the output stream buffer
+        fn write_output_data<T>(output: &mut [T], channels: u16, writer: &StateHandle)
+        where
+            T: cpal::Sample,
+        {
+            // Lock the playback state for safe access across threads
+            if let Ok(mut guard) = writer.try_lock() {
+                if let Some((i, clip_samples, done)) = guard.as_mut() {
+                    // Iterate over chunks of audio frames
+                    for frame in output.chunks_mut(channels.into()) {
+                        for sample in frame.iter_mut() {
+                            // Fill each sample with the corresponding audio data or 0 if out of bounds
+                            *sample = cpal::Sample::from(clip_samples.get(*i).unwrap_or(&0f32));
+                        }
+                        *i += 1; // Increment playback index after each frame
+                    }
+                    // If all samples have been played, send a signal to terminate playback
+                    if *i >= clip_samples.len() {
+                        if let Err(_) = done.send(()) { 
+                            // Send completion signal, ignoring errors if already closed
+                            // Playback has already stopped. We'll be dead soon.
+                        }
+                    }
+                }
+            }
+        }
+
+        // Build input stream based on sample format
+        let stream = match config.sample_format() {
+            cpal::SampleFormat::F32 => device.build_output_stream(
+                &config.into(),
+                move |data, _: &_| write_output_data::<f32>(data, channels, &state),
+                err_fn,
+            )?,
+            cpal::SampleFormat::I16 => device.build_output_stream(
+                &config.into(),
+                move |data, _: &_| write_output_data::<i16>(data, channels, &state),
+                err_fn,
+            )?,
+            cpal::SampleFormat::U16 => device.build_output_stream(
+                &config.into(),
+                move |data, _: &_| write_output_data::<u16>(data, channels, &state),
+                err_fn,
+            )?,
+        };
+
+        // Start the audio stream for recording
+        stream.play()?;
+
+        // Wait for playback completion signal
+        done_rx.recv()?;
+
+        Ok(())
+    }
+
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    
+    #[test]
+    fn test_playback() -> Result<()> {
+        let record = match AudioClip::record() {
+            Ok(audio_clip) => audio_clip,
+            Err(e) => {
+                eprintln!("Failed to record audio: {:?}", e);
+                AudioClip {
+                    sample_rate: 0,
+                    samples: Vec::new()
+                }
+            }
+        };
+
+        // Check that recording produced samples
+        assert!(
+            !record.samples.is_empty(),
+            "Recoring failed: No audio samples capture."
+        );
+
+        record.play()?;
+
+        Ok(())
+
+    }
+}
