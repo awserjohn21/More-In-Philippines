@@ -1,9 +1,8 @@
 // Alternative to kalosm-sound
 // The recorded audio is understandable
-// `play` method of `AudioClip` struct plays the recorded audio
 // `transcribe` method of `AudioClip` struct resample first the recording then transcribe the audio recording
 
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::channel;
 use color_eyre::eyre::{eyre, Result};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use whisper_rs::{FullParams, WhisperContext, WhisperContextParameters};
@@ -114,91 +113,6 @@ impl AudioClip {
                 .collect(),
             sample_rate
         }
-    }
-
-    /// Plays the audio from the default output device
-    pub fn play(&self) -> Result<()> {
-        // Set up the default audio host and output device
-        let host = cpal::default_host();
-        let device = host
-            .default_output_device()
-            .ok_or_else(|| eyre!("No output device"))?;
-        println!("Output device: {}", device.name()?);
-        let config = device.default_output_config()?;
-
-        println!("Begin playback...");
-
-        /// A shared state handle that holds playback state:
-        // - The current playback index (`usize`)
-        // - The sample data (`Vec<f32>`)
-        // - A `Sender` channel to notify when playback is complete
-        type StateHandle = Arc<Mutex<Option<(usize, Vec<f32>, Sender<()>)>>>;
-        let sample_rate = config.sample_rate().0;
-        let (done_tx, done_rx) = channel::<()>(); // Channel for signaling end of playback
-        let state = (0, self.resample(sample_rate).samples, done_tx); // Initial playback state
-        let state = Arc::new(Mutex::new(Some(state))); // Wrap state in Arc<Mutex> for thread safety
-
-        // Number of audio channels to use during playback (e.g., 1 for mono, 2 for stereo)
-        let channels = config.channels();
-
-        // Error handling function for stream errors
-        let err_fn = move |err| {
-            eprintln!("An error occured on stream {}", err);
-        };
-
-        // Write audio data to the output stream buffer
-        fn write_output_data<T>(output: &mut [T], channels: u16, writer: &StateHandle)
-        where
-            T: cpal::Sample,
-        {
-            // Lock the playback state for safe access across threads
-            if let Ok(mut guard) = writer.try_lock() {
-                if let Some((i, clip_samples, done)) = guard.as_mut() {
-                    // Iterate over chunks of audio frames
-                    for frame in output.chunks_mut(channels.into()) {
-                        for sample in frame.iter_mut() {
-                            // Fill each sample with the corresponding audio data or 0 if out of bounds
-                            *sample = cpal::Sample::from(clip_samples.get(*i).unwrap_or(&0f32));
-                        }
-                        *i += 1; // Increment playback index after each frame
-                    }
-                    // If all samples have been played, send a signal to terminate playback
-                    if *i >= clip_samples.len() {
-                        if let Err(_) = done.send(()) { 
-                            // Send completion signal, ignoring errors if already closed
-                            // Playback has already stopped. We'll be dead soon.
-                        }
-                    }
-                }
-            }
-        }
-
-        // Build input stream based on sample format
-        let stream = match config.sample_format() {
-            cpal::SampleFormat::F32 => device.build_output_stream(
-                &config.into(),
-                move |data, _: &_| write_output_data::<f32>(data, channels, &state),
-                err_fn,
-            )?,
-            cpal::SampleFormat::I16 => device.build_output_stream(
-                &config.into(),
-                move |data, _: &_| write_output_data::<i16>(data, channels, &state),
-                err_fn,
-            )?,
-            cpal::SampleFormat::U16 => device.build_output_stream(
-                &config.into(),
-                move |data, _: &_| write_output_data::<u16>(data, channels, &state),
-                err_fn,
-            )?,
-        };
-
-        // Start the audio stream for recording
-        stream.play()?;
-
-        // Wait for playback completion signal
-        done_rx.recv()?;
-
-        Ok(())
     }
 
     /// Transcribes the recorded audio using WHisper and prints out the transcription
