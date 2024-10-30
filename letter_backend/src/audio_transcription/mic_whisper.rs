@@ -8,6 +8,7 @@ use std::sync::mpsc::{channel, Sender};
 use color_eyre::eyre::{eyre, Result};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::sync::{Arc, Mutex};
+use dasp::{interpolate::linear::Linear, signal, Signal};
 
 #[derive(Clone)]
 pub struct AudioClip {
@@ -92,6 +93,29 @@ impl AudioClip {
         Ok(clip)
     }
 
+    /// Resamples the audio to a specific smaple rate
+    pub fn resample (&self, sample_rate: u32) -> AudioClip {
+        // Return the original clip if already at the target sample rate
+        if self.sample_rate == sample_rate {
+            return self.clone();
+        }
+
+        // Use linear interpolation to change the sample rate
+        let mut signal = signal::from_iter(self.samples.iter().copied());
+        let a = signal.next();
+        let b = signal.next();
+
+        let linear = Linear::new(a, b);
+
+        AudioClip {
+            samples: signal
+                .from_hz_to_hz(linear, self.sample_rate as f64, sample_rate as f64)
+                .take(self.samples.len() * (sample_rate as usize) / (self.sample_rate as usize))
+                .collect(),
+            sample_rate
+        }
+    }
+
     /// Plays the audio from the default output device
     pub fn play(&self) -> Result<()> {
         // Set up the default audio host and output device
@@ -109,8 +133,9 @@ impl AudioClip {
         // - The sample data (`Vec<f32>`)
         // - A `Sender` channel to notify when playback is complete
         type StateHandle = Arc<Mutex<Option<(usize, Vec<f32>, Sender<()>)>>>;
+        let sample_rate = config.sample_rate().0;
         let (done_tx, done_rx) = channel::<()>(); // Channel for signaling end of playback
-        let state = (0, self.samples.clone(), done_tx); // Initial playback state
+        let state = (0, self.resample(sample_rate).samples, done_tx); // Initial playback state
         let state = Arc::new(Mutex::new(Some(state))); // Wrap state in Arc<Mutex> for thread safety
 
         // Number of audio channels to use during playback (e.g., 1 for mono, 2 for stereo)
