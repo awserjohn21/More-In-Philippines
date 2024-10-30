@@ -1,12 +1,12 @@
 // Alternative to kalosm-sound
-// Whisper not yet implemented
-// For mic testing only
 // The recorded audio is understandable
 // `play` method of `AudioClip` struct plays the recorded audio
+// `transcribe` method of `AudioClip` struct resample first the recording then transcribe the audio recording
 
 use std::sync::mpsc::{channel, Sender};
 use color_eyre::eyre::{eyre, Result};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use whisper_rs::{FullParams, WhisperContext, WhisperContextParameters};
 use std::sync::{Arc, Mutex};
 use dasp::{interpolate::linear::Linear, signal, Signal};
 
@@ -201,6 +201,47 @@ impl AudioClip {
         Ok(())
     }
 
+    /// Transcribes the recorded audio using WHisper and prints out the transcription
+    pub fn transcribe(&self) {
+        // Resample audio to 16 kHz as required by the Whisper
+        let resampled_clip = self.resample(16000);
+
+        // Load the Whisper model (Update the `model_path` as needed)
+        let mdoel_path = "src/audio_transcription/model/ggml-small.en.bin";
+        let ctx = WhisperContext::new_with_params(
+            mdoel_path, 
+            WhisperContextParameters::default()
+        ).expect("Failed to load model");
+
+        // Set transcription parameters (e.g., using a greedy sampling strategy)
+        let params = FullParams::new(whisper_rs::SamplingStrategy::Greedy { best_of: 1 });
+
+        // Run the transcription
+        let mut state = ctx.create_state().expect("Failed to create state");
+        state
+            .full(params, &resampled_clip.samples[..])
+            .expect("Failed to run model");
+
+        // Retrieve and print each segment of transcribed text with timestamps
+        let num_segments = state
+            .full_n_segments()
+            .expect("Failed to get number of segments");
+        
+        for i in 0..num_segments {
+            let segment = state
+                .full_get_segment_text(i)
+                .expect("Faled to get segment");
+            let start_timestamp = state
+                .full_get_segment_t0(i)
+                .expect("Failed to get segment start timestamp");
+            let end_timestamp = state
+                .full_get_segment_t1(i)
+                .expect("Failed to get segment end timestamp");
+
+            println!("[{} - {}]: {}", start_timestamp, end_timestamp, segment);
+        }
+    }
+
 }
 
 
@@ -209,7 +250,7 @@ mod tests {
     use super::*;
     
     #[test]
-    fn test_playback() -> Result<()> {
+    fn test_transcribe() -> Result<()> {
         let record = match AudioClip::record() {
             Ok(audio_clip) => audio_clip,
             Err(e) => {
@@ -227,7 +268,7 @@ mod tests {
             "Recoring failed: No audio samples capture."
         );
 
-        record.play()?;
+        record.transcribe();
 
         Ok(())
 
