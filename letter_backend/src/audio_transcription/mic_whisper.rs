@@ -92,7 +92,7 @@ impl AudioClip {
         Ok(clip)
     }
 
-    /// Resamples the audio to a specific smaple rate
+    /// Resamples the audio to a specific sample rate
     pub fn resample (&self, sample_rate: u32) -> AudioClip {
         // Return the original clip if already at the target sample rate
         if self.sample_rate == sample_rate {
@@ -115,15 +115,14 @@ impl AudioClip {
         }
     }
 
-    /// Transcribes the recorded audio using WHisper and prints out the transcription
-    pub fn transcribe(&self) {
+    /// Transcribes the recorded audio using `Whisper` and prints out the transcription.
+    /// Takes `model_path` of type `&str` as argument 
+    pub fn transcribe(&self, model_path: &str) {
         // Resample audio to 16 kHz as required by the Whisper
         let resampled_clip = self.resample(16000);
 
-        // Load the Whisper model (Update the `model_path` as needed)
-        let mdoel_path = "src/audio_transcription/model/ggml-small.en.bin";
         let ctx = WhisperContext::new_with_params(
-            mdoel_path, 
+            model_path, 
             WhisperContextParameters::default()
         ).expect("Failed to load model");
 
@@ -165,16 +164,7 @@ mod tests {
     
     #[test]
     fn test_transcribe() -> Result<()> {
-        let record = match AudioClip::record() {
-            Ok(audio_clip) => audio_clip,
-            Err(e) => {
-                eprintln!("Failed to record audio: {:?}", e);
-                AudioClip {
-                    sample_rate: 0,
-                    samples: Vec::new()
-                }
-            }
-        };
+        let record = AudioClip::record()?;
 
         // Check that recording produced samples
         assert!(
@@ -182,7 +172,9 @@ mod tests {
             "Recoring failed: No audio samples capture."
         );
 
-        record.transcribe();
+        let resampled_record = record.resample(16000);
+
+        resampled_record.transcribe("src/audio_transcription/model/ggml-small.en.bin");
 
         Ok(())
 
