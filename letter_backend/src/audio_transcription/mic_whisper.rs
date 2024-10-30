@@ -2,7 +2,7 @@
 // The recorded audio is understandable
 // `transcribe` method of `AudioClip` struct resample first the recording then transcribe the audio recording
 
-use std::sync::mpsc::channel;
+use std::{sync::mpsc::channel, time::Duration};
 use color_eyre::eyre::{eyre, Result};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use whisper_rs::{FullParams, WhisperContext, WhisperContextParameters};
@@ -13,6 +13,16 @@ use dasp::{interpolate::linear::Linear, signal, Signal};
 pub struct AudioClip {
     samples: Vec<f32>,
     sample_rate: u32
+}
+
+/// Helper Function to format centiseconds to "HH:MM:SS" format
+fn format_timestamp(centiseconds: i64) -> String {
+    let total_seconds = centiseconds / 100;
+    let duration = Duration::from_secs(total_seconds as u64);
+    let hours = duration.as_secs() / 3600;
+    let minutes = (duration.as_secs() % 3600) / 60;
+    let seconds = duration.as_secs() % 60;
+    format!("{:02}:{:02}:{:02}", hours, minutes, seconds)
 }
 
 impl AudioClip {
@@ -151,7 +161,11 @@ impl AudioClip {
                 .full_get_segment_t1(i)
                 .expect("Failed to get segment end timestamp");
 
-            println!("[{} - {}]: {}", start_timestamp, end_timestamp, segment);
+            // Format timestamps to HH:MM:SS
+            let start_timestamp_formatted = format_timestamp(start_timestamp as i64);
+            let end_timestamp_formatted = format_timestamp(end_timestamp as i64);
+
+            println!("[{} - {}]: {}", start_timestamp_formatted, end_timestamp_formatted, segment);
         }
     }
 
@@ -172,9 +186,7 @@ mod tests {
             "Recoring failed: No audio samples capture."
         );
 
-        let resampled_record = record.resample(16000);
-
-        resampled_record.transcribe("src/audio_transcription/model/ggml-small.en.bin");
+        record.transcribe("src/audio_transcription/model/ggml-small.en.bin");
 
         Ok(())
 
