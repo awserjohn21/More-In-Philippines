@@ -103,7 +103,8 @@ impl AudioClip {
     }
 
     /// Resamples the audio to a specific sample rate
-    pub fn resample (&self, sample_rate: u32) -> AudioClip {
+    pub fn resample (&self) -> AudioClip {
+        let sample_rate = 16000;
         // Return the original clip if already at the target sample rate
         if self.sample_rate == sample_rate {
             return self.clone();
@@ -129,7 +130,7 @@ impl AudioClip {
     /// Takes `model_path` of type `&str` as argument 
     pub fn transcribe(&self, model_path: &str) {
         // Resample audio to 16 kHz as required by the Whisper
-        let resampled_clip = self.resample(16000);
+        let resampled_clip = self.resample();
 
         let ctx = WhisperContext::new_with_params(
             model_path, 
