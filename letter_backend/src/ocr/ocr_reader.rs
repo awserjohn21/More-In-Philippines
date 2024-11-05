@@ -19,12 +19,13 @@ pub fn ocr_converter(image_path: &Path) -> Result<String, String> {
         Err("Failed to convert image path to string.".to_string())
     }
 }
-// #[cfg(test)]
-// mod tests{
-//     use super::*;
-//     #[test]
-//     fn test_ocr() {
-//         let path_image:&Path=Path::new("src/ocr/sample_file.pdf");
-//         ocr_converter(path_image);
-//     }
-// }
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]
+    fn test_ocr() {
+        let path_image:&Path=Path::new("src/ocr/sample_test.jpg");
+        let text=ocr_converter(path_image);
+        dbg!(text);
+    }
+}

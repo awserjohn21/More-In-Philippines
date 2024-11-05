@@ -1,0 +1,4 @@
+transformers
+huggingface
+transformers einops
+torch
