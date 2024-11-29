@@ -30,3 +30,5 @@ dasp = {version = "0.11.0", features = ["signal", "interpolate", "interpolate-li
 chrono = "0.4.19"
 ctrlc = "3.2.1"
 whisper-rs = "0.11.1"
+opencv = "0.93.4"
+lazy_static = "1.5.0"
