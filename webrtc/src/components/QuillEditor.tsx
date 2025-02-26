@@ -49,7 +49,7 @@ const QuillEditor: React.FC = () => {
     };
   }, [sessionKey]);
 
-  return <div ref={editorContainerRef} style={{ height: "300px" }} />;
+  return <div ref={editorContainerRef} style={{ height: "550px" }} />;
 };
 
 export default QuillEditor;

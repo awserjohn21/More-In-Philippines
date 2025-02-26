@@ -1,11 +1,12 @@
-import { useParams } from 'react-router-dom';
-import QuillEditor from './QuillEditor';
-import VideoConference from './VideoConfernece';
-import './css/SessionPage.css';
+import { useParams } from "react-router-dom";
+import QuillEditor from "./QuillEditor";
+import VideoConference from "./VideoConference";
+import ChatSidebar from "./Chat"; 
+import AiChatSidebar from "./AiChat";
+import "./css/SessionPage.css";
 
 function SessionPage() {
   const { sessionKey } = useParams();
-  const jitsiRoom = `session-${sessionKey}`;
 
   return (
     <div className="session-page">
@@ -21,6 +22,10 @@ function SessionPage() {
           <VideoConference sessionKey={sessionKey || ""} />
         </div>
       </div>
+
+      {/* ChatSidebar at the Root Level */}
+      <ChatSidebar />
+      <AiChatSidebar />
     </div>
   );
 }
