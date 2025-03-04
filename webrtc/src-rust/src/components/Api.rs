@@ -1,53 +1,51 @@
-use serde_json::json;
+use actix_web::{web, Responder, HttpResponse};
+use reqwest::Client;
 
-pub async fn form_generator(
-    responses: String,
-) -> Result<String, Box<dyn Error>> {
-    dotenv().ok();
+use crate::structs::aichat::{ChatRequest, ChatResponse};
+
+pub async fn handle_chat(chat_req: web::Json<ChatRequest>) -> impl Responder {
+    // Local Vec<String> for history
+    let mut conversation_history = Vec::new();
     
-    let server_url = "http://192.168.1.21:11434/api/generate"; // Replace with your server's IP
-    let html_content = fs::read_to_string("src/agents/letter_agents/letter.html")?;
-    
-    let request_body = json!({
-        "model": "deepseek-r1:32b",
-        "prompt": format!(
-            "{}",
-            request
-        ),
-        "stream": false,
-    });
-    
-    let client = reqwest::Client::new();
-    let response = client.post(server_url).json(&request_body).send().await?;
-    
-    if response.status().is_success() {
-        let response_json: serde_json::Value = response.json().await?;
-        if let Some(response_text) = response_json.get("response").and_then(|r| r.as_str()) {
-            Ok(response_text.to_string())
-        } else {
-            Err("No valid response generated.".into())
-        }
-    } else {
-        Err(format!("Request failed with status code: {}", response.status()).into())
-    }
+    conversation_history.push(format!("User: {}", chat_req.message));
+    let response = query(&chat_req.message, &conversation_history).await;
+    conversation_history.push(format!("AI: {}", response));
+
+    HttpResponse::Ok().json(ChatResponse { response })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+pub async fn query(input: &str, history: &[String]) -> String {
+    let client = Client::new();
+    println!(
+        " ***----- HISTORY START -----*** \n {} \n ***----- HISTORY END -----*** \n\n\n ***----- NEW CONVERSATION -----*** \n User: {}\n AI: \n ***----- NEW CONVERSATION -----***",
+        history.join("\n"),
+        input
+    );
 
-    #[tokio::test]
-    async fn testing_content_generate() {
-        let request = "how are you?".to_string(); // Updated request
+    let response = client
+        .post("http://192.168.1.21:11434/api/generate")
+        .json(&serde_json::json!({
+            "model": "deepseek-r1:32b",
+            "prompt": format!(
+                "Conversation history:\n{}\nUser: {}\nAI:", 
+                history.join("\n"), 
+                input
+            ),
+            "stream": false
+        }))
+        .send()
+        .await;
 
-        // Await the asynchronous function call and handle the result
-        match form_generator(request).await {
-            Ok(response) => {
-                println!("{}", response);
-            }
-            Err(e) => {
-                panic!("Test failed with error: {:?}", e); // Handle potential error
-            }
+    match response {
+        Ok(resp) => {
+            let text = resp.text().await.unwrap_or_else(|_| "Invalid response".to_string());
+            let json_resp: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+            json_resp["response"].as_str().unwrap_or("Error processing request").to_string()
+        }
+        Err(err) => {
+            eprintln!("Request Error: {:?}", err);
+            "Error processing request".to_string()
         }
     }
 }
+
