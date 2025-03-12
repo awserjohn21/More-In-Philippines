@@ -19,13 +19,13 @@ function SessionPage() {
         </div>
 
         <div className="video-container">
-          <VideoConference sessionKey={sessionKey || ""} />
+          <VideoConference  />
         </div>
       </div>
 
       {/* ChatSidebar at the Root Level */}
       <ChatSidebar />
-      <AiChatSidebar />
+      {/* <AiChatSidebar /> */}
     </div>
   );
 }
