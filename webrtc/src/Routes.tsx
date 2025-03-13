@@ -7,7 +7,7 @@ function Main() {
       <Router>
         <Routes>
           <Route path="/" element={<App />} />
-          <Route path="/session/:sessionKey" element={<SessionPage />} />
+          <Route path="/:room" element={<SessionPage />} />
         </Routes>
       </Router>
     );

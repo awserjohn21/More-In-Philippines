@@ -25,7 +25,7 @@ async fn main() -> std::io::Result<()> {
         App::new()
             .wrap(cors) // 🔥 Enable CORS
             .app_data(web::Data::new(manager.clone()))
-            .route("/ws", web::get().to(ws_index)) // WebSocket route
+            .route("/ws/{room_id}", web::get().to(ws_index)) // WebSocket route
             //.app_data(web::Data::new(chat_server.clone()))
             //.route("/chat", web::post().to(handle_chat)) // Chat API
             //.route("/chat", web::get().to(ws_chat)) // WebSocket route

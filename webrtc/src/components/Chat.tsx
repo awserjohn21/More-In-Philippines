@@ -13,24 +13,24 @@ interface Message {
 const ydoc = new Y.Doc(); // Ensure this is shared across all users
 
 const ChatSidebar: React.FC = () => {
-  const { sessionKey } = useParams(); // Get session key from URL
+  const { room } = useParams(); // Get session key from URL
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [username, setUsername] = useState("");
   
   // WebSocket provider (Ensures persistence)
-  const provider = new WebsocketProvider("ws://localhost:1234", sessionKey ?? "default-room", ydoc);
+  const provider = new WebsocketProvider("ws://localhost:1234", room ?? "default-room", ydoc);
   const yArray = ydoc.getArray<Message>("chat");
 
   useEffect(() => {
-    if (!sessionKey) return;
+    if (!room) return;
 
     const updateMessages = () => setMessages([...yArray.toArray()]);
     yArray.observeDeep(updateMessages); // Listen for changes
 
     return () => provider.disconnect(); // Cleanup WebSocket
-  }, [sessionKey]);
+  }, [room]);
 
   const sendMessage = () => {
     if (input.trim() && username.trim()) {
@@ -47,7 +47,7 @@ const ChatSidebar: React.FC = () => {
 
       <div className={`chat-sidebar ${isOpen ? "open" : ""}`}>
         <div className="chat-header">
-          <h2>Chat - Session #{sessionKey}</h2>
+          <h2>Chat - Session {room}</h2>
           <button className="chat-close-btn" onClick={() => setIsOpen(false)}>✖</button>
         </div>
 

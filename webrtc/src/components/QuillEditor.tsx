@@ -8,7 +8,7 @@ import { useParams } from "react-router-dom";
 import "quill/dist/quill.snow.css"; // Import Quill styles
 
 const QuillEditor: React.FC = () => {
-  const { sessionKey } = useParams(); // Get session key from URL
+  const { room } = useParams(); // Get session key from URL
   const editorContainerRef = useRef<HTMLDivElement | null>(null);
   const quillInstance = useRef<Quill | null>(null);
 
@@ -17,7 +17,7 @@ const QuillEditor: React.FC = () => {
 
     // Create a Yjs document
     const ydoc = new Y.Doc();
-    const provider = new WebsocketProvider("ws://localhost:1234", sessionKey || "default", ydoc);
+    const provider = new WebsocketProvider("ws://localhost:1234", room || "default", ydoc);
     const ytext = ydoc.getText("quill");
 
     // Create a new editor only if not already initialized
@@ -47,7 +47,7 @@ const QuillEditor: React.FC = () => {
       ydoc.destroy();
       quillInstance.current = null;
     };
-  }, [sessionKey]);
+  }, [room]);
 
   return <div ref={editorContainerRef} style={{ height: "550px" }} />;
 };

@@ -1,6 +1,8 @@
 import React, { useEffect, useRef} from "react";
+import { useParams } from "react-router-dom";
 
 const VideoChat: React.FC = () => {
+    const { room } = useParams();
     const socketRef = useRef<WebSocket | null>(null);
     const peerConnectionRef = useRef<RTCPeerConnection | null>(null);
     const localVideoRef = useRef<HTMLVideoElement>(null);
@@ -13,7 +15,7 @@ const VideoChat: React.FC = () => {
 
         // ✅ Create WebSocket Connection to the signaling server
         console.log("🌍 Creating WebSocket Connection...");
-        socketRef.current = new WebSocket("ws://localhost:6969/ws");
+        socketRef.current = new WebSocket(`ws://localhost:6969/ws/${room}`);
 
         const ws = socketRef.current;
 

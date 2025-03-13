@@ -2,6 +2,7 @@ use actix::{Actor, Addr, StreamHandler, AsyncContext, Handler, Message, Context,
 use actix_web::{web, App, HttpRequest, HttpResponse, HttpServer};
 use actix_web_actors::ws;
 use std::collections::{HashMap, HashSet};
+use std::path;
 use std::sync::{Arc, Mutex};
 use actix::prelude::*;
 
@@ -164,10 +165,12 @@ impl Handler<WebRTCMessage> for WebSocketSession {
 pub async fn ws_index(
     req: HttpRequest,
     stream: web::Payload,
+    path: web::Path<(String,)>,
     manager: web::Data<Addr<WebSocketManager>>,
 ) -> HttpResponse {
     let id = rand::random::<usize>();
-    let room_id = "room1".to_string(); // Replace with dynamic room handling
+    let (room_id,) = path.into_inner(); // Replace with dynamic room handling
+    println!("🛜 New WebSocket Connection in Room: {:?}", room_id);
 
     ws::start(
         WebSocketSession { id, manager: manager.get_ref().clone(), room_id },
