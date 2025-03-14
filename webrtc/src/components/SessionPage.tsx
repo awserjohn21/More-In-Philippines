@@ -46,7 +46,7 @@ function SessionPage() {
       {/* ChatSidebar at the Root Level */}
       <ChatSidebar />
       {/* <AiChatSidebar /> */}
-      <button onClick={() => leaveRoom()}>Leave Room</button>
+      <button onClick={leaveRoom}>Leave Room</button>
     </div>
   );
 }

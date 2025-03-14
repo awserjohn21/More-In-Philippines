@@ -171,6 +171,7 @@ pub async fn ws_index(
     let id = rand::random::<usize>();
     let (room_id,) = path.into_inner(); // Replace with dynamic room handling
     println!("🛜 New WebSocket Connection in Room: {:?}", room_id);
+    println!("Websocket Running...");
 
     ws::start(
         WebSocketSession { id, manager: manager.get_ref().clone(), room_id },
