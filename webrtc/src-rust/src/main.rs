@@ -7,12 +7,12 @@ mod components;
 mod structs;
 
 //use crate::components::api::handle_chat;
-use crate::components::websocket::{ws_index, Server};
+use crate::components::websocket::{ws_index, WebSocketManager};
 //use crate::components::userchat::{ws_chat, ChatManager};
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
-    let server = Server::new().start();
+    let server = WebSocketManager::new().start();
     //let chat_server = ChatManager::new().start();
 
     HttpServer::new(move || {
