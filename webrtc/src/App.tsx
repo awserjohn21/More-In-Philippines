@@ -45,7 +45,7 @@ function App() {
 
   return (
     <>
-      <h1>MIL - Offline</h1>
+      <h1>Auto Drafter</h1>
 
       <p>Auto Drafter is an advanced document automation tool specifically designed for law firms and legal professionals. 
         It streamlines the process of generating various legal documents, such as letters, judicial affidavits, pleadings, 

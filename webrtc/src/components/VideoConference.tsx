@@ -1,203 +1,165 @@
-import React, { useEffect, useRef} from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 
 const VideoChat: React.FC = () => {
     const { room } = useParams();
     const socketRef = useRef<WebSocket | null>(null);
-    const peerConnectionRef = useRef<RTCPeerConnection | null>(null);
+    const peerConnections = useRef<Record<string, RTCPeerConnection>>({});
+    const remoteStreams = useRef<Record<string, MediaStream>>({});
+    const localStream = useRef<MediaStream | null>(null);
     const localVideoRef = useRef<HTMLVideoElement>(null);
-    const remoteVideoRef = useRef<HTMLVideoElement>(null);
-    const pendingCandidatesRef = useRef<RTCIceCandidateInit[]>([]);
-    //const pendingAnswerRef = useRef<RTCSessionDescriptionInit | null>(null);
+    const myId = useRef<string>(Math.random().toString(36).substr(2, 9));
+    const [remoteVideoElements, setRemoteVideoElements] = useState<Record<string, MediaStream>>({});
 
     useEffect(() => {
-      console.log("🌍 Creating WebSocket Connection...");
-      socketRef.current = new WebSocket(`ws://localhost:6969/ws/${room}`);
-      const ws = socketRef.current;
-  
-      const pc = new RTCPeerConnection({
-          iceServers: [{ urls: "stun:stun.l.google.com:19302" }]
-      });
-  
-      peerConnectionRef.current = pc;
-  
-      peerConnectionRef.current.onicecandidate = event => {
-          if (event.candidate) {
-              console.log("📤 Sending ICE Candidate:", event.candidate);
-              ws.send(JSON.stringify({ type: "ice-candidate", candidate: event.candidate }));
-          } else {
-              console.log("🚫 No more ICE candidates.");
-          }
-      };
-  
-      pc.oniceconnectionstatechange = () => {
-          console.log("🔄 ICE Connection State:", pc.iceConnectionState);
-      };
-  
-      pc.ontrack = event => {
-          console.log("🎥 Remote track received:", event.streams[0]);
-          if (remoteVideoRef.current) {
-              remoteVideoRef.current.srcObject = event.streams[0];
-          }
-      };
-  
-      ws.onmessage = async (event) => {
-          console.log("📩 Received WebSocket message:", event.data);
-          try {
-              const data = JSON.parse(event.data);
-              if (data.type === "offer") {
-                  await handleReceivedOffer(data.offer);
-              } else if (data.type === "answer") {
-                  await handleReceivedAnswer(data.answer);
-              } else if (data.type === "ice-candidate") {
-                  await handleReceivedIceCandidate(data.candidate);
-              } else {
-                  console.warn("⚠️ Unknown message type received:", data);
-              }
-          } catch (error) {
-              console.error("❌ Failed to parse WebSocket message:", error);
-          }
-      };
-  
-      ws.onopen = async () => {
-          console.log("WebSocket connection opened");
-          // ✅ Automatically start the call here
-          await startCall();
-      };
-  
-      ws.onclose = () => {
-          console.log("WebSocket connection closed");
-      };
-  
-      ws.onerror = (error) => {
-          console.error("WebSocket error:", error);
-      };
-  
-      return () => {
-          ws.close();
-          console.log("WebSocket Closed!");
-      };
-  }, []);
+        console.log("🛰️ Connecting to WebSocket...");
+        const ws = new WebSocket(`ws://localhost:6969/ws/${room}`);
+        socketRef.current = ws;
 
-    const startCall = async () => {
-        if (!peerConnectionRef.current) {
-            console.error("❌ PeerConnection is not initialized!");
-            return;
-        }
+        navigator.mediaDevices.getUserMedia({ video: true, audio: true })
+            .then(stream => {
+                console.log("📷 Got local media stream.");
+                localStream.current = stream;
+                if (localVideoRef.current) localVideoRef.current.srcObject = stream;
+            })
+            .catch(err => {
+                console.error("❌ Failed to get local stream:", err);
+            });
 
-        console.log("***startCall ", peerConnectionRef.current);
+        ws.onopen = () => {
+            console.log("✅ WebSocket connection opened");
+            ws.send(JSON.stringify({ type: "join", room, from: myId.current }));
+        };
 
-        const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+        ws.onmessage = async (event) => {
+            const message = JSON.parse(event.data);
+            const { from, type, offer, answer, candidate } = message;
 
-        if (localVideoRef.current) {
-            localVideoRef.current.srcObject = stream;
-        }
+            if (from === myId.current) return;
 
-        // ✅ Attach tracks to the existing PeerConnection
-        stream.getTracks().forEach(track => peerConnectionRef.current!.addTrack(track, stream));
+            console.log(`📩 Message received from ${from}:`, message);
 
-        const offer = await peerConnectionRef.current!.createOffer();
-        await peerConnectionRef.current!.setLocalDescription(offer);
-        console.log("📤 Sending Offer:", JSON.stringify({ type: "offer", offer }));
-        socketRef.current?.send(JSON.stringify({ type: "offer", offer }));
-
-        console.log("📤 Offer Sent:", offer);
-    };
-
-    const handleReceivedOffer = async (offer: RTCSessionDescriptionInit) => {
-        console.log("📩 Handling Received Offer:", offer);
-
-        console.log("***handleReceivedOffer ", peerConnectionRef.current);
-
-        if (!peerConnectionRef.current) {
-            console.error("❌ PeerConnection is null!");
-            return;
-        }
-
-        const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-
-        if (localVideoRef.current) {
-            localVideoRef.current.srcObject = stream;
-        }
-
-        stream.getTracks().forEach(track => peerConnectionRef.current!.addTrack(track, stream));
-
-        await peerConnectionRef.current!.setRemoteDescription(new RTCSessionDescription(offer));
-
-        // ✅ Process pending ICE candidates after setting remote description
-        while (pendingCandidatesRef.current.length > 0) {
-            const candidate = pendingCandidatesRef.current.shift();
-            if (candidate) {
-                await peerConnectionRef.current!.addIceCandidate(new RTCIceCandidate(candidate));
-                console.log("✅ Added pending ICE candidate:", candidate);
+            switch (type) {
+                case "join":
+                    console.log(`👋 User joined: ${from}`);
+                    await createPeerConnection(from, true);
+                    break;
+                case "offer":
+                    console.log(`📨 Offer received from ${from}`);
+                    await createPeerConnection(from, false, offer);
+                    break;
+                case "answer":
+                    console.log(`📬 Answer received from ${from}`);
+                    await peerConnections.current[from]?.setRemoteDescription(new RTCSessionDescription(answer));
+                    break;
+                case "ice-candidate":
+                    console.log(`❄️ ICE Candidate received from ${from}`);
+                    await peerConnections.current[from]?.addIceCandidate(new RTCIceCandidate(candidate));
+                    break;
+                default:
+                    console.warn(`⚠️ Unknown message type: ${type}`);
             }
-        }
+        };
 
-        const answer = await peerConnectionRef.current!.createAnswer();
-        await peerConnectionRef.current!.setLocalDescription(answer);
-        console.log("***Before Sending Answer: ", peerConnectionRef.current);
-        console.log("📤 Sending Answer:", JSON.stringify({ type: "answer", answer }));
+        ws.onclose = () => console.log("🔌 WebSocket closed");
+        ws.onerror = (err) => console.error("❗ WebSocket error:", err);
 
-        if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
-            socketRef.current.send(JSON.stringify({ type: "answer", answer }));
-            console.log("📤 Answer Sent:", answer);
-        } else {
-            console.error("❌ WebSocket is not open. Cannot send answer.");
-        }
-    };
+        return () => {
+            ws.close();
+            console.log("🧹 Cleanup: WebSocket connection closed");
+        };
+    }, [room]);
 
-    
+    const createPeerConnection = async (peerId: string, isInitiator: boolean, offer?: RTCSessionDescriptionInit) => {
+        console.log(`🔧 Creating peer connection with ${peerId} | Initiator: ${isInitiator}`);
+        const pc = new RTCPeerConnection({
+            iceServers: [{ urls: "stun:stun.l.google.com:19302" }]
+        });
 
-    const handleReceivedAnswer = async (answer: RTCSessionDescriptionInit) => {
-        console.log("📩 Received answer:", answer);
-        if (!peerConnectionRef.current) {
-            console.error("❌ PeerConnection is null!");
-            return;
-        }
+        peerConnections.current[peerId] = pc;
 
-        try {
-            await peerConnectionRef.current.setRemoteDescription(new RTCSessionDescription(answer));
-            console.log("✅ Remote description set!");
+        localStream.current?.getTracks().forEach(track => {
+            console.log(`🎙️ Adding local track to ${peerId}`, track);
+            pc.addTrack(track, localStream.current!);
+        });
 
-            // 🔥 Process pending ICE candidates
-            while (pendingCandidatesRef.current.length > 0) {
-                const candidate = pendingCandidatesRef.current.shift();
-                if (candidate) {
-                    console.log("🚀 Adding stored ICE candidate:", candidate);
-                    await peerConnectionRef.current.addIceCandidate(new RTCIceCandidate(candidate));
-                }
+        pc.onicecandidate = (event) => {
+            if (event.candidate) {
+                console.log(`📤 Sending ICE Candidate to ${peerId}`);
+                socketRef.current?.send(JSON.stringify({
+                    type: "ice-candidate",
+                    to: peerId,
+                    from: myId.current,
+                    candidate: event.candidate
+                }));
             }
-        } catch (error) {
-            console.error("❌ Failed to set remote description:", error);
-        }
-    };
+        };
 
-    const handleReceivedIceCandidate = async (candidate: RTCIceCandidateInit) => {
-        console.log("📩 Handling ICE candidate:", candidate);
-        if (!peerConnectionRef.current || !peerConnectionRef.current.remoteDescription) {
-            console.warn("⚠️ Remote description is null. Storing ICE candidate for later.");
-            pendingCandidatesRef.current.push(candidate);
-            return;
-        }
+        pc.ontrack = (event) => {
+            console.log(`🎥 Track received from ${peerId}`, event.track);
+            if (!remoteStreams.current[peerId]) {
+                remoteStreams.current[peerId] = new MediaStream();
+            }
 
-        try {
-            await peerConnectionRef.current.addIceCandidate(new RTCIceCandidate(candidate));
-            console.log("✅ ICE candidate added successfully!");
-        } catch (error) {
-            console.error("❌ Error adding ICE candidate:", error);
+            remoteStreams.current[peerId].addTrack(event.track);
+
+            setRemoteVideoElements(prev => {
+                console.log(`🆕 Updating video stream for ${peerId}`);
+                return { ...prev, [peerId]: remoteStreams.current[peerId] };
+            });
+        };
+
+        if (isInitiator) {
+            const offer = await pc.createOffer();
+            await pc.setLocalDescription(offer);
+            console.log(`📤 Sending offer to ${peerId}`);
+            socketRef.current?.send(JSON.stringify({
+                type: "offer",
+                to: peerId,
+                from: myId.current,
+                offer
+            }));
+        } else if (offer) {
+            await pc.setRemoteDescription(new RTCSessionDescription(offer));
+            const answer = await pc.createAnswer();
+            await pc.setLocalDescription(answer);
+            console.log(`📤 Sending answer to ${peerId}`);
+            socketRef.current?.send(JSON.stringify({
+                type: "answer",
+                to: peerId,
+                from: myId.current,
+                answer
+            }));
         }
     };
 
     return (
         <div style={{ textAlign: "center" }}>
-          <h2>WebRTC Video Conference</h2>
-          {/* <p>Your Peer ID: <strong>{peerId}</strong></p> */}
-          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "10px" }}>
-            <video ref={localVideoRef} autoPlay playsInline muted style={{ width: "80%", maxWidth: "400px", border: "2px solid black" }} />
-            <video ref={remoteVideoRef} autoPlay playsInline style={{ width: "80%", maxWidth: "400px", border: "2px solid black" }} />
-          </div>
+            <h2>WebRTC Mesh Video Chat</h2>
+            <p>🆔 Your ID: <code>{myId.current}</code></p>
+
+            <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "10px" }}>
+                <video ref={localVideoRef} autoPlay playsInline muted style={{ width: "80%", maxWidth: "400px", border: "2px solid black" }} />
+            </div>
+
+            <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: "10px", marginTop: "20px" }}>
+                {Object.entries(remoteVideoElements).map(([peerId, stream]) => (
+                    <video
+                        key={peerId}
+                        autoPlay
+                        playsInline
+                        style={{ width: "40%", maxWidth: "400px", border: "2px solid gray" }}
+                        ref={(el) => {
+                            if (el && el.srcObject !== stream) {
+                                console.log(`🔗 Attaching stream to video element for ${peerId}`);
+                                el.srcObject = stream;
+                            }
+                        }}
+                    />
+                ))}
+            </div>
         </div>
-      );
+    );
 };
 
 export default VideoChat;
