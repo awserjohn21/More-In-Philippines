@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom';
 import './App.css'
+import { Container, Row, Col } from 'react-bootstrap';
 
 
 function App() {
@@ -45,12 +46,44 @@ function App() {
 
   return (
     <>
-      <h1>Auto Drafter</h1>
+      <Container fluid className='d-flex flex-column justify-content-center align-items-center min-vh-100'>
+        <Row>
+          <Col>
+            <h1>Auto Drafter</h1>
+          </Col>
+        </Row>
+
+        <Row className='px-5' style={{maxWidth: '70%'}}>
+          <Col >
+            <p>Auto Drafter is an advanced document automation tool specifically designed for law firms and legal professionals. 
+            It streamlines the process of generating various legal documents, such as letters, judicial affidavits, pleadings, 
+            and other necessary filings. By utilizing templates and customizable fields, Auto Drafter enhances efficiency, 
+            reduces errors, and saves time for legal practitioners.</p>
+          </Col>
+        </Row>
+
+        <Row>
+          <h3 className='text-center'>Rooms</h3>
+          {rooms.map(room => (
+            <Col>
+              <div className="p-3 border border-dark rounded shadow-sm" key={room.id}>
+                <h4>{room.name}</h4>
+                <p>{room.host}</p>
+                <p>Status: {room.isActive ? 'Active 🟢' : 'Inactive 🔴'}</p>
+                <button onClick={() => joinRoom(room.id)}>Join</button>
+              </div>
+          </Col>
+          ))}
+        </Row>
+      </Container>
+
+
+      {/* <h1>Auto Drafter</h1>
 
       <p>Auto Drafter is an advanced document automation tool specifically designed for law firms and legal professionals. 
         It streamlines the process of generating various legal documents, such as letters, judicial affidavits, pleadings, 
         and other necessary filings. By utilizing templates and customizable fields, Auto Drafter enhances efficiency, 
-        reduces errors, and saves time for legal practitioners.</p>
+        reduces errors, and saves time for legal practitioners.</p> */}
 
       {/* <div className="card">
         <button onClick={createSession}>Create Session</button>
@@ -64,7 +97,7 @@ function App() {
         <button onClick={joinSession}>Join</button>
       </div> */}
 
-      <div className="card">
+      {/* <div className="card">
         {rooms.map(room => (
             <div className="card-container" key={room.id}>
               <h4>{room.name}</h4>
@@ -73,7 +106,7 @@ function App() {
               <button onClick={() => joinRoom(room.id)}>Join {room.name}</button>
             </div>
           ))}
-      </div>
+      </div> */}
     </>
   )
 }

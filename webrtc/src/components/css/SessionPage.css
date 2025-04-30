@@ -1,8 +1,9 @@
-.session-page {
+/* .session-page {
   display: flex;
   flex-direction: column;
   height: 90vh;
-}
+  background-color: aqua;
+} */
 
 .session-container {
   display: flex;
