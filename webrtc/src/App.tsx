@@ -2,18 +2,14 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom';
 import './App.css'
 import { Container, Row, Col } from 'react-bootstrap';
+import { parse } from 'path';
 
+const MAX_USERS = 5;
 
 function App() {
   const [sessionKey, setSessionKey] = useState('');
   const [inputSessionKey, setInputSessionKey] = useState('');
   const navigate = useNavigate();
-
-  const [rooms, setRooms] = useState([
-    { id: 'room1', name: 'Room 1', host: 'main-dev main-dev', isActive: false },
-    { id: 'room2', name: 'Room 2', host: 'main-dev main-dev', isActive: false },
-    { id: 'room3', name: 'Room 3', host: 'main-dev main-dev', isActive: false }
-  ]);
 
   // const createSession = () => {
   //   const uniqueSessionKey = [...Array(12)].map(() => Math.floor(Math.random() * 16).toString(16)).join('');
@@ -29,19 +25,43 @@ function App() {
   //   }
   // };
 
-  useEffect(() => {
-    const updateRooms = rooms.map(room => ({
-      ...room,
-      isActive: localStorage.getItem(room.id) === 'true'
-    }));
-    setRooms(updateRooms);
-  }, []);
+const getInitialRooms = () => ([
+  { id: 'room1', name: 'Room 1', host: 'main-dev main-dev' },
+  { id: 'room2', name: 'Room 2', host: 'main-dev main-dev' },
+  { id: 'room3', name: 'Room 3', host: 'main-dev main-dev' }
+].map(room => {
+  const countKey = `${room.id}_count`;
+  const userCount = parseInt(localStorage.getItem(countKey) || '0', 10);
+  return {
+    ...room,
+    isActive: localStorage.getItem(room.id) === 'true',
+    userCount
+  };
+}));
+
+
+  const [rooms, setRooms] = useState(getInitialRooms());
 
   const joinRoom = (roomid: string) => {
-    localStorage.setItem(roomid, 'true')
-    localStorage.setItem("Current Room", roomid)
-    navigate(`/${roomid}`);
+    const countKey = `${roomid}_count`;
+    const currentCount = parseInt(localStorage.getItem(countKey) || '0');
 
+    if(currentCount>=MAX_USERS){
+      alert('Room is full');
+      return;
+    }
+
+    localStorage.setItem(roomid, 'true');
+    localStorage.setItem(countKey, (currentCount+1).toString());
+    localStorage.setItem('Current Room', roomid);
+
+    setRooms(prevRooms => prevRooms.map(room =>
+      roomid === room.id 
+      ? { ...room, isActive: true, userCount: currentCount+1 } 
+      : room
+    ))
+
+    navigate(`/${roomid}`);
   }
 
   return (
@@ -65,12 +85,16 @@ function App() {
         <Row>
           <h3 className='text-center'>Rooms</h3>
           {rooms.map(room => (
-            <Col>
+            <Col className='text-center'>
               <div className="p-3 border border-dark rounded shadow-sm" key={room.id}>
                 <h4>{room.name}</h4>
                 <p>{room.host}</p>
                 <p>Status: {room.isActive ? 'Active 🟢' : 'Inactive 🔴'}</p>
-                <button onClick={() => joinRoom(room.id)}>Join</button>
+                <p>Users: {room.userCount} / {MAX_USERS}</p>
+                <button onClick={() => joinRoom(room.id)}
+                        disabled={room.userCount>=MAX_USERS}>
+                          {room.userCount >= MAX_USERS ? 'Full' : 'Join'}
+                </button>
               </div>
           </Col>
           ))}

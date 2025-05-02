@@ -40,30 +40,6 @@ function SessionPage() {
         </Col>
       </Row>
     </Container>
-
-
-
-    // <div className="session-page">
-    //   <h1>Session Page</h1>
-    //   <p>Welcome to <strong>{room}</strong></p>
-
-    //   <div className="session-container">
-    //     <div className="editor-container">
-    //       <QuillEditor />
-    //     </div>
-
-    //     <div className="video-container">
-    //       <VideoConference  />
-          
-    //     </div>
-        
-    //   </div>
-
-    //   ChatSidebar at the Root Level
-    //   <ChatSidebar />
-    //   <AiChatSidebar />
-    //   <button onClick={leaveRoom}>Leave Room</button>
-    // </div>
   );
 }
 

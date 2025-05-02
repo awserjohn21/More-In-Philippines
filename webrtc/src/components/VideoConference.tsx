@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useParams, useNavigate } from "react-router-dom";
 import Peer, { MediaConnection } from "peerjs";
 import { v4 as uuidv4 } from "uuid";
 import { Container, Row, Col } from "react-bootstrap";
 
 const VideoChat: React.FC = () => {
   const { room } = useParams();
+  const navigate = useNavigate();
   const socketRef = useRef<WebSocket | null>(null);
   const peerRef = useRef<Peer | null>(null);
   const [peers, setPeers] = useState<{ [id: string]: MediaConnection }>({});
@@ -22,6 +23,68 @@ const VideoChat: React.FC = () => {
     } else {
       console.warn("⚠️ WS not open, drop →", message);
     }
+  };
+
+  const handleEndCall = () => {
+    console.log("🔚 Ending call...");
+  
+    // Stop local media tracks and clear references
+    if (localStreamRef.current) {
+      localStreamRef.current.getTracks().forEach(track => {
+        track.stop();
+      });
+      localStreamRef.current = null;
+    }
+  
+    // Clear local video element
+    if (localVideoRef.current) {
+      localVideoRef.current.pause();
+      localVideoRef.current.srcObject = null;
+    }
+  
+    // Close and clear all remote peer connections and their video elements
+    Object.entries(peers).forEach(([peerId, conn]) => {
+      try {
+        conn.close();
+      } catch (e) {
+        console.warn("❌ Failed to close connection", e);
+      }
+  
+      const remoteVideoEl = videoRefs.current[peerId];
+      if (remoteVideoEl) {
+        remoteVideoEl.pause();
+        remoteVideoEl.srcObject = null;
+      }
+    });
+  
+    // Destroy PeerJS
+    if (peerRef.current) {
+      peerRef.current.destroy();
+      peerRef.current = null;
+    }
+  
+    // Close WebSocket
+    if (socketRef.current) {
+      socketRef.current.close();
+      socketRef.current = null;
+    }
+  
+    // Clear React state
+    setPeers({});
+    setRemotePeerIds([]);
+    setLocalPeerId("");
+  
+    // Clear video refs
+    videoRefs.current = {};
+  
+    // Navigate out
+    const countKey = `${room ?? ''}_count`;
+    const currentCount = parseInt(localStorage.getItem(countKey) || '0', 10);
+    localStorage.setItem(countKey, (currentCount-1).toString());
+    localStorage.setItem(room ?? '', 'false');
+    localStorage.removeItem("Current Room");
+    navigate('/');
+
   };
 
   useEffect(() => {
@@ -151,6 +214,14 @@ const VideoChat: React.FC = () => {
         </Col>
       </Row>
 
+      <Row className="text-center">
+        <Col>
+        <button onClick={handleEndCall} className="btn btn-danger">
+          End Call 
+        </button>
+        </Col>
+      </Row>
+
       <Row>
         {remotePeerIds.map((peerId) => (
         <Col xs={12} sm={6} md={4} lg={3} className="mb-4" key={peerId}>
@@ -167,33 +238,6 @@ const VideoChat: React.FC = () => {
     ))}
       </Row>
     </Container>
-
-
-    // <div style={{ textAlign: "center" }}>
-    //   <h2>Multi-User Video Conference</h2>
-      // <p>My PeerID: {localPeerId}</p>
-      // <video
-      //   ref={localVideoRef}
-      //   autoPlay
-      //   playsInline
-      //   style={{ width: "50%", border: "2px solid green" }}
-      // />
-      // <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center" }}>
-    //     {remotePeerIds.map(peerId => (
-    //       <div key={peerId} style={{ margin: 10 }}>
-    //         <p>PeerID: {peerId}</p>
-    //         <video
-    //           ref={(el) => {
-    //             videoRefs.current[peerId] = el;
-    //           }}
-    //           autoPlay
-    //           playsInline
-    //           style={{ width: "50%", border: "2px solid red" }}
-    //         />
-    //       </div>
-    //     ))}
-    //   </div>
-    // </div>
   );
 };
 
