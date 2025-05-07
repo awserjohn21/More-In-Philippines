@@ -2,18 +2,28 @@ use std::vec;
 use actix_web::{web, App, HttpServer};
 use actix_cors::Cors;
 use actix::Actor;
+use dotenv::dotenv;
+use sqlx::postgres::PgPoolOptions;
 
 mod components;
 mod structs;
 
 //use crate::components::api::handle_chat;
 use crate::components::websocket::{ws_index, WebSocketManager};
-//use crate::components::userchat::{ws_chat, ChatManager};
+use crate::components::admin::{register_user, login_user};
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
+    dotenv().ok();
     let server = WebSocketManager::new().start();
     //let chat_server = ChatManager::new().start();
+    let db_url = std::env::var("DATABASE_URL").expect("DATABASE_URL must be set");
+
+    let pool = PgPoolOptions::new()
+    .max_connections(5)
+    .connect(&db_url)
+    .await
+    .expect("DB connection failed");
 
     HttpServer::new(move || {
         let cors = Cors::default()
@@ -25,7 +35,10 @@ async fn main() -> std::io::Result<()> {
         App::new()
             .wrap(cors) // 🔥 Enable CORS
             .app_data(web::Data::new(server.clone()))
+            .app_data(web::Data::new(pool.clone()))
             .route("/ws/{room_id}", web::get().to(ws_index)) // WebSocket route
+            .route("/api/signup", web::post().to(register_user))
+            .route("/api/login", web::post().to(login_user))
             //.app_data(web::Data::new(chat_server.clone()))
             //.route("/chat", web::post().to(handle_chat)) // Chat API
             //.route("/chat", web::get().to(ws_chat)) // WebSocket route

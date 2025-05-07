@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@types/react-router-dom": "^5.3.3",
+    "axios": "^1.9.0",
     "bootstrap": "^5.3.5",
     "peerjs": "^1.5.4",
     "quill": "^2.0.3",
