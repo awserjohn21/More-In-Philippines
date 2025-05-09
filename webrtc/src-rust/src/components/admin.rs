@@ -4,6 +4,8 @@ use bcrypt::bcrypt;
 use jsonwebtoken::{encode, EncodingKey, Header};
 use uuid::Uuid;
 use chrono;
+use dotenv::dotenv;
+use std::env;
 
 use crate::structs::admin::{RegisterInput, Claims}; 
 
@@ -32,6 +34,9 @@ pub async fn register_user(
 }
 
 fn create_jwt(user_id: &str) -> Result<String, jsonwebtoken::errors::Error> {
+    dotenv().ok();
+    let jwt_secret_key = env::var("JWT_SECRET").expect("JWT_SECRET not set");
+
     let expiration = chrono::Utc::now()
         .checked_add_signed(chrono::Duration::days(7))
         .unwrap()
@@ -45,7 +50,7 @@ fn create_jwt(user_id: &str) -> Result<String, jsonwebtoken::errors::Error> {
     encode(
         &Header::default(),
         &claims,
-        &EncodingKey::from_secret(b"your-secret-key"),
+        &EncodingKey::from_secret(jwt_secret_key.as_bytes()),
     )
 }
 
