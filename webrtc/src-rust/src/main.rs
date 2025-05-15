@@ -10,7 +10,7 @@ mod structs;
 
 //use crate::components::api::handle_chat;
 use crate::components::websocket::{ws_index, WebSocketManager};
-use crate::components::admin::{register_user, login_user};
+use crate::components::admin::{register_user, login_user, get_users_table};
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
@@ -30,7 +30,8 @@ async fn main() -> std::io::Result<()> {
             .allow_any_origin()
             // .allowed_origin("http://127.0.0.1:5173")
             .allowed_methods(vec!["GET", "POST"])
-            .allowed_headers(vec!["Content-Type"]);
+            .allowed_headers(vec!["Content-Type"])
+            .supports_credentials();
 
         App::new()
             .wrap(cors) // 🔥 Enable CORS
@@ -39,6 +40,7 @@ async fn main() -> std::io::Result<()> {
             .route("/ws/{room_id}", web::get().to(ws_index)) // WebSocket route
             .route("/api/signup", web::post().to(register_user))
             .route("/api/login", web::post().to(login_user))
+            .route("/api/user", web::get().to(get_users_table))
             //.app_data(web::Data::new(chat_server.clone()))
             //.route("/chat", web::post().to(handle_chat)) // Chat API
             //.route("/chat", web::get().to(ws_chat)) // WebSocket route

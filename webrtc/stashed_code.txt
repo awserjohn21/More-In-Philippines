@@ -1,0 +1,56 @@
+// app.tsx
+// Code if you want the rooms to be session based instead of room based
+------> Start Code
+
+// States form session key generation and inputs
+const [sessionKey, setSessionKey] = useState('');
+const [inputSessionKey, setInputSessionKey] = useState('');
+
+// function to generate Session Key
+const createSession = () => {
+    const uniqueSessionKey = [...Array(12)].map(() => Math.floor(Math.random() * 16).toString(16)).join('');
+    setSessionKey(uniqueSessionKey);
+    navigate(`/session/${uniqueSessionKey}`);
+};
+
+// function to join Session
+const joinSession = () => {
+    if (inputSessionKey.length === 12) {
+    navigate(`/session/${inputSessionKey}`);
+    } else {
+    alert("Invalid session key. It must be a 12-digit hex code.");
+   }
+};
+
+// View for Session
+return (
+    <h1>Auto Drafter</h1>
+    <p>Auto Drafter is an advanced document automation tool specifically designed for law firms and legal professionals. 
+        It streamlines the process of generating various legal documents, such as letters, judicial affidavits, pleadings, 
+        and other necessary filings. By utilizing templates and customizable fields, Auto Drafter enhances efficiency, 
+        reduces errors, and saves time for legal practitioners.</p>
+
+    <div className="card">
+        <button onClick={createSession}>Create Session</button>
+        {sessionKey && <p>Session Key: #{sessionKey}</p>}
+        <input 
+          type="text" 
+          placeholder="Enter session key" 
+          value={inputSessionKey} 
+          onChange={(e) => setInputSessionKey(e.target.value)} 
+        />
+        <button onClick={joinSession}>Join</button>
+    </div>
+
+    <div className="card">
+        {rooms.map(room => (
+            <div className="card-container" key={room.id}>
+              <h4>{room.name}</h4>
+              <p>{room.host}</p>
+              <p>Status: {room.isActive ? 'Active 🟢' : 'Inactive 🔴'}</p>
+              <button onClick={() => joinRoom(room.id)}>Join {room.name}</button>
+            </div>
+          ))}
+    </div>
+)
+End Code <--------

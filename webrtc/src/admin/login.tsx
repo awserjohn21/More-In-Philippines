@@ -5,21 +5,24 @@ import axios from "axios"
 
 
 function Login(){
-    const naviagte = useNavigate()
+    const navigate = useNavigate()
     const [email, setEmail] = useState('')
     const [password, setPassword] = useState('')
 
     const login = async (e: React.FormEvent) => {
         e.preventDefault();
-
+        console.log("trying to login", email, password)
         try{
             const response = await axios.post('http://localhost:6969/api/login', {
                 email,
                 password
+            },
+            {
+                withCredentials: true
             })
             console.log(response.data)
             alert('Login successful')
-            naviagte('/')
+            navigate('/')
             setEmail('')
             setPassword('')
         }catch{
