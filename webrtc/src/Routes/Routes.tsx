@@ -1,8 +1,8 @@
 import { BrowserRouter as Router, Routes, Route} from 'react-router-dom';
-import App from './App';
-import SessionPage from './components/SessionPage';
-import Login from './admin/login';
-import Signup from './admin/signup';
+import App from '../App';
+import SessionPage from '../components/SessionPage';
+import Login from '../components/Auth/login';
+import Signup from '../components/Auth/signup';
 
 function Main() {
     return (
@@ -18,4 +18,3 @@ function Main() {
   }
   
 export default Main;
-  

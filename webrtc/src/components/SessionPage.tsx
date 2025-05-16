@@ -1,11 +1,11 @@
 import { useParams, useNavigate } from "react-router-dom";
-import QuillEditor from "./QuillEditor";
-import VideoConference from "./VideoConference";
+import QuillEditor from "./Quill/QuillEditor";
+import VideoConference from "./VideoConference/VideoConference";
 
 // import ChatSidebar from "./Chat"; 
 // import AiChatSidebar from "./AiChat";
 // import "./css/SessionPage.css";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { Container, Row, Col } from "react-bootstrap";
 
 function SessionPage() {
