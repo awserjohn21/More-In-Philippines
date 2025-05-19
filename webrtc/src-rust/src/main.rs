@@ -10,28 +10,28 @@ mod structs;
 
 //use crate::components::api::handle_chat;
 use crate::components::websocket::{ws_index, WebSocketManager};
-use crate::components::admin::{register_user, login_user, get_users_table};
+use crate:: components::admin::{register_user, login_user, get_users_table};
+//use crate::components::userchat::{ws_chat, ChatManager};
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
     dotenv().ok();
     let server = WebSocketManager::new().start();
+    let db_url = std::env::var("DATABASE_URL").expect("DATABASE_URL not set");
     //let chat_server = ChatManager::new().start();
-    let db_url = std::env::var("DATABASE_URL").expect("DATABASE_URL must be set");
 
     let pool = PgPoolOptions::new()
-    .max_connections(5)
-    .connect(&db_url)
-    .await
-    .expect("DB connection failed");
+        .max_connections(5)
+        .connect(&db_url)
+        .await
+        .expect("DB connection failed");
 
     HttpServer::new(move || {
         let cors = Cors::default()
             .allow_any_origin()
             // .allowed_origin("http://127.0.0.1:5173")
             .allowed_methods(vec!["GET", "POST"])
-            .allowed_headers(vec!["Content-Type"])
-            .supports_credentials();
+            .allowed_headers(vec!["Content-Type"]);
 
         App::new()
             .wrap(cors) // 🔥 Enable CORS
