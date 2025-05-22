@@ -3,28 +3,33 @@ import { Link, useNavigate } from "react-router-dom"
 import { Container, Row, Col, Form } from "react-bootstrap"
 import axios from "axios"
 
+import { useLoginState } from "../../States/AuthStates"
 
 function Login(){
+    const {formData, setFormData, clearFormData} = useLoginState((state) => state)
     const navigate = useNavigate()
-    const [email, setEmail] = useState('')
-    const [password, setPassword] = useState('')
+
+
+    const handleInputChange = (key: string, event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
+        setFormData(key, event.target.value);
+    }
 
     const login = async (e: React.FormEvent) => {
         e.preventDefault();
-        console.log("trying to login", email, password)
         try{
             const response = await axios.post('http://localhost:6969/api/login', {
-                email,
-                password
+                credentials: {
+                    email: formData.email,
+                    password: [redacted]
+                }
             },
             {
                 withCredentials: true
             })
             console.log(response.data)
             alert('Login successful')
+            clearFormData()
             navigate('/')
-            setEmail('')
-            setPassword('')
         }catch{
             alert('Login failed')
         }
@@ -39,13 +44,11 @@ function Login(){
                         <label>Email</label>
                         <input type="email" 
                             className="form-control mb-2"
-                            value={email}
-                            onChange={e => setEmail(e.target.value)}/>
+                            onChange={(event) => handleInputChange("email", event)}/>
                         <label>Password</label>
                         <input type="password" 
                             className="form-control mb-2"
-                            value={password}
-                            onChange={e => setPassword(e.target.value)}/>
+                            onChange={(event) => handleInputChange("password", event)}/>
                         <button type="submit">Login</button>
                     </Form>
                     <Link to="/signup">No account? Sign up here</Link>

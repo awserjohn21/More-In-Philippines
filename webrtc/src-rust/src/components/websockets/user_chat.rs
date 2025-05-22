@@ -1,5 +1,5 @@
 use actix::{Actor, Addr, StreamHandler, AsyncContext, Handler, Message, Context, Recipient, WrapFuture};
-use actix_web::{web, App, HttpRequest, HttpResponse, HttpServer};
+use actix_web::{web, HttpRequest, HttpResponse};
 use actix_web_actors::ws;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

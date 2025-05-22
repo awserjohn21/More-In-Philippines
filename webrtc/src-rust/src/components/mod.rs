@@ -1,4 +1,3 @@
 pub mod api;
-pub mod websocket;
-pub mod admin;
-//pub mod userchat;
+pub mod websockets;
+pub mod structs;

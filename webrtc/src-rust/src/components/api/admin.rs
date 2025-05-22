@@ -1,26 +1,25 @@
-// use actix::fut::future::result;
 use actix_web::{web, HttpResponse, Responder};
 use bcrypt::{hash, verify};
 use jsonwebtoken::{encode, EncodingKey, Header};
-// use uuid::Uuid;
 use chrono;
 use dotenv::dotenv;
 use std::env;
 use actix_web::cookie::{Cookie, SameSite, time::{OffsetDateTime, Duration}};
 
-use crate::structs::admin::{Claims, LoginRequest, SignupRequest, UserInfo}; 
+use crate::components::structs::admin::{Claims, LoginRequest, SignupRequest}; 
 
 pub async fn register_user(
     pool: web::Data<sqlx::PgPool>,
     form: web::Json<SignupRequest>,
 ) -> impl Responder {
-    let hashed = hash(&form.password, 10).unwrap();
+    let creds = &form.credentials;
+    let hashed = hash(&creds.password, 10).unwrap();
     // let user_id = Uuid::new_v4();
 
     let res = sqlx::query!(
         "INSERT INTO users (name, email, password) VALUES ($1, $2, $3)",
         form.name,
-        form.email,
+        creds.email,
         hashed
     )
     .execute(pool.get_ref())
@@ -60,10 +59,11 @@ pub async fn login_user(
     pool: web::Data<sqlx::PgPool>,
     form: web::Json<LoginRequest>,
 ) -> impl Responder {
-    println!("Login attempt: {}", form.email);
+    let creds = &form.credentials;
+    println!("Login attempt: {}", creds.email);
     let result = sqlx::query!(
         "SELECT id, email, password FROM users WHERE email = $1",
-        form.email
+        creds.email
     )
     .fetch_one(pool.get_ref())
     .await;
@@ -71,7 +71,7 @@ pub async fn login_user(
     println!("{:?}", result);
     match result {
         Ok(user) => {
-            match verify(&form.password, &user.password) {
+            match verify(&creds.password, &user.password) {
                 Ok(true) => {
                     // Generate JWT
                     match create_jwt(&user.id.to_string()) {
@@ -103,25 +103,6 @@ pub async fn login_user(
         Err(e) => {
             eprintln!("Login DB error: {:?}", e);
             HttpResponse::InternalServerError().body("Server error.")
-        }
-    }
-}
-
-pub async fn get_users_table(
-    pool: web::Data<sqlx::PgPool>,
-) -> impl Responder {
-    let result = sqlx::query_as!(
-        UserInfo,
-        "SELECT id, name, email FROM users"
-    )
-    .fetch_all(pool.get_ref())
-    .await;
-
-    match result {
-        Ok(users) => HttpResponse::Ok().json(users),
-        Err(e) => {
-            eprintln!("Database query failed: {:?}", e);
-            HttpResponse::InternalServerError().body("Database error")
         }
     }
 }

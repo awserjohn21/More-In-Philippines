@@ -6,11 +6,11 @@ use dotenv::dotenv;
 use sqlx::postgres::PgPoolOptions;
 
 mod components;
-mod structs;
 
 //use crate::components::api::handle_chat;
-use crate::components::websocket::{ws_index, WebSocketManager};
-use crate:: components::admin::{register_user, login_user, get_users_table};
+use crate::components::websockets::video_conference::{ws_index, WebSocketManager};
+use crate:: components::api::admin::{register_user, login_user};
+use crate::components::api::database_query::get_users_table;
 //use crate::components::userchat::{ws_chat, ChatManager};
 
 #[actix_web::main]
@@ -31,7 +31,8 @@ async fn main() -> std::io::Result<()> {
             .allow_any_origin()
             // .allowed_origin("http://127.0.0.1:5173")
             .allowed_methods(vec!["GET", "POST"])
-            .allowed_headers(vec!["Content-Type"]);
+            .allowed_headers(vec!["Content-Type"])
+            .supports_credentials();
 
         App::new()
             .wrap(cors) // 🔥 Enable CORS

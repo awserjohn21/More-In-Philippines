@@ -1,10 +1,15 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
-pub struct SignupRequest {
-    pub name: String,
+pub struct Credentials {
     pub email: String,
     pub password: String,
+}
+
+#[derive(Deserialize)]
+pub struct SignupRequest {
+    pub name: String,
+    pub credentials: Credentials,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -22,6 +27,5 @@ pub struct UserInfo {
 
 #[derive(Deserialize)]
 pub struct LoginRequest {
-    pub email: String,
-    pub password: String,
-}
+    pub credentials: Credentials
+} 

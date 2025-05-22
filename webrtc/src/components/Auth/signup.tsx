@@ -3,26 +3,30 @@ import { Container, Row, Col, Form } from "react-bootstrap"
 import { Link, useNavigate } from "react-router-dom"
 import axios from "axios"
 
+import { useRegisterState } from "../../States/AuthStates"
 
 function Signup(){
+    const {formData, setFormData, clearFormData} = useRegisterState((state) => state)
     const navigate = useNavigate()
-    const [name, setName] = useState('');
-    const [email, setEmail] = useState('');
-    const [password, setPassword] = useState('');
-    //const [token, setToken] = useState<string | null>(null)
+
+    const handleInputChange = (key: string, event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
+        setFormData(key, event.target.value);
+    }
 
     const register = async (e: React.FormEvent) => {
         e.preventDefault();
         try{
             const response = await axios.post('http://localhost:6969/api/signup', {
-                name,
-                email,
-                password
+                name: formData.name,
+                credentials: {
+                    email: formData.email,
+                    password: [redacted]
+                }
+                
             })
             console.log(response.data)
             alert('Signup successful')
-            setEmail('')
-            setPassword('')
+            clearFormData()
             navigate('/admin')
         }catch{
             alert('Signup failed')
@@ -39,18 +43,18 @@ function Signup(){
                         <label>Name</label>
                         <input type="text" 
                             className="form-control mb-2"
-                            value={name}
-                            onChange={e => setName(e.target.value)}/>
+                            value={formData.name}
+                            onChange={(event) => handleInputChange('name', event)}/>
                         <label>Email</label>
                         <input type="email" 
                             className="form-control mb-2"
-                            value={email}
-                            onChange={e => setEmail(e.target.value)}/>
+                            value={formData.email}
+                            onChange={(event) => handleInputChange('email', event)}/>
                         <label>Password</label>
                         <input type="password" 
                             className="form-control mb-2"
-                            value={password}
-                            onChange={e => setPassword(e.target.value)}/>
+                            value={[redacted]}
+                            onChange={(event) => handleInputChange('password', event)}/>
                         <button type="submit">Login</button>
                     </Form>
                     <Link to="/admin">Already have an account?</Link>

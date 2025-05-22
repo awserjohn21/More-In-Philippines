@@ -1,7 +1,7 @@
 use actix_web::{web, Responder, HttpResponse};
 use reqwest::Client;
 
-use crate::structs::aichat::{ChatRequest, ChatResponse};
+use crate::components::structs::aichat::{ChatRequest, ChatResponse};
 
 pub async fn handle_chat(chat_req: web::Json<ChatRequest>) -> impl Responder {
     // Local Vec<String> for history
