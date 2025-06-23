@@ -1,2 +1,2 @@
 pub mod aichat;
-pub mod admin;
+pub mod auth;

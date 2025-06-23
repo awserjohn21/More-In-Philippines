@@ -1,7 +1,7 @@
 use actix_web::{web, HttpResponse, Responder};
 
 
-use crate::components::structs::admin::UserInfo; 
+use crate::components::structs::auth::UserInfo; 
 
 pub async fn get_users_table(
     pool: web::Data<sqlx::PgPool>,

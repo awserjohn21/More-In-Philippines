@@ -1,3 +1,4 @@
+use actix::fut::ok;
 use actix_web::{web, HttpResponse, Responder};
 use bcrypt::{hash, verify};
 use jsonwebtoken::{encode, EncodingKey, Header};
@@ -5,9 +6,16 @@ use chrono;
 use dotenv::dotenv;
 use std::env;
 use actix_web::cookie::{Cookie, SameSite, time::{OffsetDateTime, Duration}};
+use bardecoder::{decode, default_decoder};
+use image::io::Reader as ImageReader;
+use reqwest::Client;
+use rand::Rng;
+use base64::{engine::general_purpose, Engine as _};
 
-use crate::components::structs::admin::{Claims, LoginRequest, SignupRequest}; 
 
+use crate::components::structs::auth::{Base64Request, VerificationResponse, Claims, InnerData, LoginRequest, OuterResponse, Payload, SignupRequest}; 
+
+// Signup
 pub async fn register_user(
     pool: web::Data<sqlx::PgPool>,
     form: web::Json<SignupRequest>,
@@ -34,6 +42,7 @@ pub async fn register_user(
     }
 }
 
+// JWT TOKEN
 fn create_jwt(user_id: &str) -> Result<String, jsonwebtoken::errors::Error> {
     dotenv().ok();
     let jwt_secret_key = env::var("JWT_SECRET").expect("JWT_SECRET not set");
@@ -55,6 +64,8 @@ fn create_jwt(user_id: &str) -> Result<String, jsonwebtoken::errors::Error> {
     )
 }
 
+
+// Login
 pub async fn login_user(
     pool: web::Data<sqlx::PgPool>,
     form: web::Json<LoginRequest>,
@@ -106,3 +117,102 @@ pub async fn login_user(
         }
     }
 }
+
+// QR Verfication
+fn decode_qr(base64_str: &str) -> Result<String, Box<dyn std::error::Error>> {
+    println!("Striping base64 prefix...");
+
+    let base64_data = base64_str
+        .strip_prefix("data:image/jpeg;base64,")
+        .unwrap_or(base64_str);
+
+    println!("Decoding QR code: {}", base64_data);
+
+    let decoded_data = general_purpose::STANDARD.decode(base64_data).unwrap();
+    let img = image::load_from_memory(&decoded_data)?.to_rgba8();
+
+    let decoder = default_decoder();
+    let results = decoder.decode(&img);
+
+    for result in results {
+        match result {
+            Ok(text) => {
+                if text.starts_with("https://admin.myibp.ph/verify/user?id=") {
+                    return Ok(text);
+                } else {
+                    eprintln!("Invalid QR code URL: {}", text);
+                }
+            }
+            Err(e) => eprintln!("Failed to decode: {}", e),
+        }
+    }
+
+    Err("No valid QR code found".into())
+}
+
+fn generate_5_digits() -> u64 {
+    let mut rng = rand::thread_rng();
+    rng.gen_range(10000..99999)
+}
+
+async fn request_api() -> Result<String, Box<dyn std::error::Error>> {
+    println!("Requesting API...");
+
+    let id = generate_5_digits();
+
+    let client = Client::new();
+
+    let payload = Payload {
+        user_id: id,
+        uri: "access".to_string(),
+        action: "generate-token".to_string(),
+    };
+
+    let api_url = "https://www.myibp.ph/rest-api";
+
+    let response = client
+        .post(api_url)
+        .form(&payload)  // <-- just switch from .json() to .form()
+        .send()
+        .await?;
+
+    if response.status().is_success() {
+        let body = response.text().await?;
+
+        let outer: OuterResponse = serde_json::from_str(&body)?;
+        let inner: InnerData = serde_json::from_str(&outer.data)?;
+
+        Ok(inner.access_token)
+    } else {
+        Err(format!("Request failed with status: {}", response.status()).into())
+    }
+
+}
+
+pub async fn verify_id(req: web::Json<Base64Request>) -> impl Responder {
+    println!("Verifying ID...");
+
+    let base_url = match decode_qr(&req.data) {
+        Ok(url) => url,
+        Err(e) => return HttpResponse::BadRequest().body(format!("QR decode error: {}", e)),
+    };
+
+    let key = match request_api().await {
+        Ok(k) => k,
+        Err(e) => return HttpResponse::InternalServerError().body(format!("API key error: {}", e)),
+    };
+
+    let client = Client::new();
+    let response = match client.get(base_url).query(&[("key", key)]).send().await {
+        Ok(res) => res,
+        Err(e) => return HttpResponse::BadGateway().body(format!("Request error: {}", e)),
+    };
+
+    match response.status().as_u16() {
+        200 => HttpResponse::Ok().json(VerificationResponse { valid: true }),
+        404 => HttpResponse::Ok().json(VerificationResponse { valid: false }),
+        other => HttpResponse::InternalServerError()
+            .body(format!("Unexpected status code: {}", other)),
+    }
+}
+

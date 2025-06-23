@@ -9,7 +9,7 @@ mod components;
 
 //use crate::components::api::handle_chat;
 use crate::components::websockets::video_conference::{ws_index, WebSocketManager};
-use crate:: components::api::admin::{register_user, login_user};
+use crate:: components::api::auth::{register_user, login_user, verify_id};
 use crate::components::api::database_query::get_users_table;
 //use crate::components::userchat::{ws_chat, ChatManager};
 
@@ -42,9 +42,11 @@ async fn main() -> std::io::Result<()> {
             .route("/api/signup", web::post().to(register_user))
             .route("/api/login", web::post().to(login_user))
             .route("/api/user", web::get().to(get_users_table))
+            .route("/api/idp_verify", web::post().to(verify_id))
             //.app_data(web::Data::new(chat_server.clone()))
             //.route("/chat", web::post().to(handle_chat)) // Chat API
             //.route("/chat", web::get().to(ws_chat)) // WebSocket route
+            
     })
     .bind(("127.0.0.1", 6969))?
     .run()

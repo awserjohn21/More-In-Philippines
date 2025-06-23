@@ -36,4 +36,6 @@ bcrypt = "0.15"
 uuid = {version = "1.4", features = ["v4"] }
 chrono = "0.4.19"
 
-
+bardecoder = "0.5"
+image = "0.24"
+base64 = "0.21"
