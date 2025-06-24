@@ -3,7 +3,7 @@ import App from '../App';
 import SessionPage from '../components/SessionPage';
 import Login from '../components/Auth/login';
 import Signup from '../components/Auth/signup';
-import Verification from '../components/Auth/verification';
+import Verification from '../components/Auth/idVerification';
 import FaceVerification from '../components/Auth/faceVerification';
 
 function Main() {

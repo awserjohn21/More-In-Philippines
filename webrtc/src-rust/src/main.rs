@@ -9,8 +9,8 @@ mod components;
 
 //use crate::components::api::handle_chat;
 use crate::components::websockets::video_conference::{ws_index, WebSocketManager};
-use crate:: components::api::auth::{register_user, login_user, verify_id};
-use crate::components::api::database_query::get_users_table;
+use crate::components::authentication::auth::{register_user, login_user, verify_id};
+use crate::components::database::database_query::get_users_table;
 //use crate::components::userchat::{ws_chat, ChatManager};
 
 #[actix_web::main]

@@ -1,3 +1,5 @@
 pub mod api;
-pub mod websockets;
+pub mod authentication;
+pub mod database;
 pub mod structs;
+pub mod websockets;
