@@ -1,12 +1,11 @@
-import { useState } from "react"
 import { Container, Row, Col, Form } from "react-bootstrap"
 import { Link, useNavigate } from "react-router-dom"
-import axios from "axios"
+// import axios from "axios"
 
 import { useRegisterState } from "../../States/AuthStates"
 
 function Signup(){
-    const {formData, setFormData, clearFormData} = useRegisterState((state) => state)
+    const {formData, setFormData} = useRegisterState((state) => state)
     const navigate = useNavigate()
 
     const handleInputChange = (key: string, event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
@@ -16,18 +15,18 @@ function Signup(){
     const register = async (e: React.FormEvent) => {
         e.preventDefault();
         try{
-            const response = await axios.post('http://localhost:6969/api/signup', {
-                name: formData.name,
-                credentials: {
-                    email: formData.email,
-                    password: [redacted]
-                }
+            // const response = await axios.post('http://localhost:6969/api/signup', {
+            //     name: formData.name,
+            //     credentials: {
+            //         email: formData.email,
+            //         password: [redacted]
+            //     }
                 
-            })
-            console.log(response.data)
-            alert('Signup successful')
-            clearFormData()
-            navigate('/admin')
+            // })
+            // console.log(response.data)
+            //alert('Signup successful')
+            // clearFormData()
+            navigate('/signup/idverification')
         }catch{
             alert('Signup failed')
         }

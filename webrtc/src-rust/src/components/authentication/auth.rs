@@ -70,6 +70,7 @@ pub async fn login_user(
     pool: web::Data<sqlx::PgPool>,
     form: web::Json<LoginRequest>,
 ) -> impl Responder {
+    println!("Login attempt...");
     let creds = &form.credentials;
     println!("Login attempt: {}", creds.email);
     let result = sqlx::query!(

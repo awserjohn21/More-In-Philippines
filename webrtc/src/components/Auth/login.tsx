@@ -1,4 +1,3 @@
-import { useState } from "react"
 import { Link, useNavigate } from "react-router-dom"
 import { Container, Row, Col, Form } from "react-bootstrap"
 import axios from "axios"
@@ -11,7 +10,7 @@ function Login(){
 
 
     const handleInputChange = (key: string, event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
-        setFormData(key, event.target.value);
+        setFormData(key, event.target.value); 
     }
 
     const login = async (e: React.FormEvent) => {

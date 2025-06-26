@@ -1,10 +1,12 @@
 import { useState } from "react"
 import { Container, Row, Col, Form } from "react-bootstrap"
-import { Link, useNavigate } from "react-router-dom"
+import { useNavigate } from "react-router-dom"
 import axios from "axios"
 
+import { useRegisterState } from "../../States/AuthStates"
 function IdVerification() {
     const navigate = useNavigate()
+    const {formData, clearFormData} = useRegisterState((state) => state)
     const [idpId, setIdpId] = useState("")
 
     const handleImageUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -27,8 +29,22 @@ function IdVerification() {
             })
             console.log(response.data)
             if (response.data.valid) {
-                alert('Verification successful');
-                navigate("/face-verify")
+                try{
+                    const userinfo = await axios.post('http://localhost:6969/api/signup', {
+                        name: formData.name,
+                        credentials: {
+                            email: formData.email,
+                            password: [redacted]
+                        }
+                        
+                    })
+                    console.log(userinfo.data)
+                    alert('Signup successful')
+                    clearFormData()
+                    navigate('/admin')
+                }catch{
+                    alert('Signup failed')
+                }
               } else {
                 alert('Verification failed');
               }
