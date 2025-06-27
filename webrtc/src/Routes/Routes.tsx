@@ -15,7 +15,7 @@ function Main() {
           <Route path="/admin" element={<Login />} />
           <Route path="/signup" element={<Signup />} />
           <Route path='/signup/idverification' element={<IdVerification />} />
-          <Route path='/signup/face' element={<FaceVerification />} />
+          <Route path='/signup/faceverification' element={<FaceVerification />} />
         </Routes>
       </Router>
     );
