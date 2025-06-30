@@ -1,50 +1,148 @@
-import { useEffect, useRef } from "react";
-import { Container, Row, Col } from "react-bootstrap"
-import { Camera, CameraType } from "react-camera-pro";
+import React, { useEffect, useRef, useState } from 'react';
+import { Container, Row, Col } from "react-bootstrap";
+import * as faceapi from 'face-api.js';
+import { Camera } from 'react-camera-pro';
+import {
+  challenges,
+  Challenge,
+  getRandomChallenge,
+  friendlyChallengeText,
+  detectBlink,
+  isLookingLeft,
+  isLookingRight,
+  isEyebrowsRaised,
+  BlinkState,
+  isSmiling
+} from '../../Utils/LivenessUtils';
 
 const FaceVerification = () => {
-    const cameraRef = useRef<HTMLVideoElement>(null);
+  const cameraRef = useRef<any>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [currentChallenge, setCurrentChallenge] = useState<Challenge | null>(null);
+  const [passedChallenges, setPassedChallenges] = useState<Challenge[]>([]);
+  const [isVerified, setIsVerified] = useState(false);
+  const lastPassedRef = useRef<number>(0);
 
-    // useEffect(() => {
-    //     const faceCamStart = () => {
-    //         navigator.mediaDevices.getUserMedia({video: true}).then((stream) => {
-    //             if (videoRef.current) videoRef.current.srcObject = stream;
-    //         }).catch((err) => {
-    //             console.log(err);
-    //         })
-    //     }
+  const blinkState: BlinkState = {
+    frameCounter: useRef(0),
+    isBlinking: useRef(false)
+  };
 
-    //     faceCamStart();
-    // }, [])
+  useEffect(() => {
+    const loadModels = async () => {
+      const MODEL_URL = '/models';
+      await faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL);
+      await faceapi.nets.faceLandmark68TinyNet.loadFromUri(MODEL_URL);
+      await faceapi.nets.faceExpressionNet.loadFromUri(MODEL_URL);
+    };
 
-    return (
-        <Container fluid className="d-flex justify-content-center align-items-center vh-100">
-            <Row className="w-100 justify-content-center">
-                <Col xs={12} md={10} lg={8} xl={6} className="border border-dark rounded p-4 text-center">
-                <h3>Face Verification</h3>
+    loadModels().then(() => {
+      const firstChallenge = getRandomChallenge([...challenges]);
+      setCurrentChallenge(firstChallenge);
+    });
+  }, []);
 
-                <div style={{ width: '100%', maxWidth: '100%', aspectRatio: '16 / 9' }}>
-                    <Camera
-                        ref={cameraRef}
-                        facingMode="environment"
-                        aspectRatio={16 / 9}
-                        errorMessages={errMessages}
-                    />
-                </div>
+  useEffect(() => {
+    if (!currentChallenge || isVerified) return;
 
-                </Col>
-            </Row>
-        </Container>
+    if (currentChallenge === "blink") {
+      blinkState.isBlinking.current = false;
+      blinkState.frameCounter.current = 0;
+    }
 
+    const interval = setInterval(async () => {
+      const videoElement = cameraRef.current?.video;
+      if (!videoElement) return;
 
-    )
-}
+      const detection = await faceapi
+        .detectSingleFace(videoElement, new faceapi.TinyFaceDetectorOptions())
+        .withFaceLandmarks()
+        .withFaceExpressions();
 
-export default FaceVerification
+      if (!detection) return;
+
+      const { expressions, landmarks } = detection;
+      let passed = false;
+
+      const leftEye = landmarks.getLeftEye();
+      const rightEye = landmarks.getRightEye();
+
+      switch (currentChallenge) {
+        case "smile":
+          passed = isSmiling(expressions);
+          break;
+        case "look_left":
+          passed = isLookingLeft(landmarks);
+          break;
+        case "look_right":
+          passed = isLookingRight(landmarks);
+          break;
+        case "raise_eyebrows":
+          passed = isEyebrowsRaised(leftEye, landmarks.getLeftEyeBrow());
+          break;
+        case "blink":
+          passed = [redacted] rightEye, blinkState);
+          break;
+      }
+
+      const now = Date.now();
+      if (passed && now - lastPassedRef.current > 1000 && !passedChallenges.includes(currentChallenge)) {
+        lastPassedRef.current = now;
+
+        setPassedChallenges((prev) => {
+          const updated = [...prev, currentChallenge];
+
+          if (updated.length >= 3) {
+            setIsVerified(true);
+            setCurrentChallenge(null);
+          } else {
+            const remaining = challenges.filter(c => !updated.includes(c));
+            const nextChallenge = getRandomChallenge(remaining);
+            setCurrentChallenge(nextChallenge);
+          }
+          return updated;
+        });
+      }
+    }, 300);
+    return () => clearInterval(interval);
+  }, [currentChallenge, passedChallenges, isVerified]);
+
+  return (
+    <Container fluid className="d-flex justify-content-center align-items-center vh-100">
+      <Row className="w-100 justify-content-center">
+        <Col xs={12} md={10} lg={8} xl={6} className="border border-dark rounded p-4 text-center">
+          <h3>Face Verification</h3>
+
+          <div style={{ width: '100%', maxWidth: '100%', aspectRatio: '16 / 9' }}>
+            <Camera
+              ref={cameraRef}
+              facingMode="environment"
+              aspectRatio={16 / 9}
+              errorMessages={errMessages}
+            />
+          </div>
+
+          {isVerified ? (
+            <h3> Face verification successful! </h3>
+          ) : (
+            <>
+              <h4>
+                Challenge: {currentChallenge ? friendlyChallengeText(currentChallenge) : 'Loading...'}
+              </h4>
+              <p>Completed Challenges: {passedChallenges.length} / 3</p>
+            </>
+          )}
+        </Col>
+      </Row>
+    </Container>
+  );
+};
+
+export default FaceVerification;
 
 const errMessages: any = {
-    noCameraAccessible: <label className='text-light d-block p-0 text-center'>{"No camera device accessible! Permission denied."}</label>,
-    permissionDenied: <label className='text-light d-block text-center'>{"Permission denied. Please refresh and give camera permission."}</label>,
-    switchCamera: <label className='text-light d-block text-center'>{"It is not possible to switch camera to different one because there is only one video device accessible."}</label>,
-    canvas: <label className='text-light d-block text-center'>{"Canvas is not supported."}</label>
-  };
+  noCameraAccessible: <label className='text-light d-block p-0 text-center'>{"No camera device accessible! Permission denied."}</label>,
+  permissionDenied: <label className='text-light d-block text-center'>{"Permission denied. Please refresh and give camera permission."}</label>,
+  switchCamera: <label className='text-light d-block text-center'>{"It is not possible to switch camera to different one because there is only one video device accessible."}</label>,
+  canvas: <label className='text-light d-block text-center'>{"Canvas is not supported."}</label>
+};

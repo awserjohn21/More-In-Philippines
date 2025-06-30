@@ -84,3 +84,7 @@ export const detectBlink = (
 
   return false;
 };
+
+export const isSmiling = (expressions: faceapi.FaceExpressions): boolean => {
+  return expressions.happy > 0.7;
+}
