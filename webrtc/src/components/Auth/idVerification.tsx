@@ -3,11 +3,12 @@ import { Container, Row, Col, Form } from "react-bootstrap"
 import { useNavigate } from "react-router-dom"
 import axios from "axios"
 
-import { useRegisterState } from "../../States/AuthStates"
+import { useRegisterState, useIdState } from "../../States/AuthStates"
 function IdVerification() {
     const navigate = useNavigate()
-    const {formData, clearFormData} = useRegisterState((state) => state)
-    const [idpId, setIdpId] = useState("")
+    // const {formData, clearFormData} = useRegisterState((state) => state)
+    const {formData, setFormData} = useIdState((state) => state)
+    
 
     const handleImageUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
         const file = event.target.files?.[0];
@@ -15,7 +16,7 @@ function IdVerification() {
             const reader = new FileReader();
             reader.onload = () => {
                 const base64String = reader.result as string;
-                setIdpId(base64String);
+                setFormData('id', base64String);
             };
             reader.readAsDataURL(file);
         }
@@ -25,23 +26,13 @@ function IdVerification() {
         e.preventDefault();
         try{
             const response = await axios.post('http://localhost:6969/api/idp_verify', {
-                data: idpId
+                data: formData.id
             })
             console.log(response.data)
             if (response.data.valid) {
                 try{
-                    const userinfo = await axios.post('http://localhost:6969/api/signup', {
-                        name: formData.name,
-                        credentials: {
-                            email: formData.email,
-                            password: [redacted]
-                        }
-                        
-                    })
-                    console.log(userinfo.data)
-                    alert('Signup successful')
-                    clearFormData()
-                    navigate('/admin')
+                    alert('IDP ID Verified')
+                    navigate('/signup/faceverification')
                 }catch{
                     alert('Signup failed')
                 }
@@ -68,9 +59,9 @@ function IdVerification() {
                         onChange={handleImageUpload}
                         className="form-control my-3"
                     />
-                    {idpId && (
+                    {formData.id && (
                         <img
-                        src={idpId}
+                        src={formData.id}
                         alt="preview image"
                         className="img-fluid mt-3"
                         style={{ maxHeight: '200px' }}

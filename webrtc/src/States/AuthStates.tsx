@@ -1,5 +1,5 @@
 import {create} from 'zustand';
-import { LoginType,RegisterType } from './AuthTypes';
+import { LoginType, RegisterType, IdType } from './AuthTypes';
 
 export const useLoginState = create<LoginType>((set) => ({
     formData: {
@@ -28,4 +28,17 @@ export const useRegisterState = create<RegisterType>((set) => ({
         }
     })),
     clearFormData: () => set({formData: {name: "", email: "", password: ""}})
+}))
+
+export const useIdState = create<IdType>((set) => ({
+    formData: {
+        id:""
+    },
+    setFormData:(key, value) => set((state) => ({
+        formData:{
+            ...state.formData,
+            [key]: value
+        }
+    })),
+    clearFormData: () => set({formData: {id: ""}})
 }))

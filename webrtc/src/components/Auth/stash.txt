@@ -324,3 +324,24 @@ const App: React.FC = () => {
 };
 
 export default App;
+
+
+========================================================================================
+=======================================================================================
+========================================================================================
+
+
+            if (response.data.valid) {
+                try{
+                    const userinfo = await axios.post('http://localhost:6969/api/signup', {
+                        name: formData.name,
+                        credentials: {
+                            email: formData.email,
+                            password: [redacted]
+                        }
+                        
+                    })
+                    console.log(userinfo.data)
+                    alert('Signup successful')
+                    clearFormData()
+                    navigate('/admin')

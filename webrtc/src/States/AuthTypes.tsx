@@ -16,3 +16,11 @@ export type RegisterType = {
     setFormData: (key: string, value: string) => void
     clearFormData: () => void
 }
+
+export type IdType = {
+    formData:{
+        id: string
+    }
+    setFormData: (key: string, value: string) => void
+    clearFormData: () => void
+}

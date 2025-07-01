@@ -1,27 +1,40 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Container, Row, Col } from "react-bootstrap";
+import { useNavigate } from 'react-router-dom';
 import * as faceapi from 'face-api.js';
-import { Camera } from 'react-camera-pro';
 import {
-  challenges,
-  Challenge,
-  getRandomChallenge,
-  friendlyChallengeText,
-  detectBlink,
-  isLookingLeft,
-  isLookingRight,
-  isEyebrowsRaised,
-  BlinkState,
-  isSmiling
-} from '../../Utils/LivenessUtils';
+    challenges,
+    Challenge,
+    getRandomChallenge,
+    friendlyChallengeText,
+    detectBlink,
+    isLookingLeft,
+    isLookingRight,
+    isEyebrowsRaised,
+    BlinkState,
+    isSmiling
+  } from '../../Utils/LivenessUtils';
+import axios from 'axios';
+import { Camera, CameraType } from 'react-camera-pro';
+import {verifyFaces} from '../../Utils/FaceMatch';
+import { useIdState, useRegisterState } from '../../States/AuthStates';
 
-const FaceVerification = () => {
-  const cameraRef = useRef<any>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+const App: React.FC = () => {
+  const videoRef = useRef<CameraType>(null);
+  const navigate = useNavigate();
+  const realVideoRef = useRef<HTMLVideoElement | null>(null);
   const [currentChallenge, setCurrentChallenge] = useState<Challenge | null>(null);
   const [passedChallenges, setPassedChallenges] = useState<Challenge[]>([]);
   const [isVerified, setIsVerified] = useState(false);
+  const [countdown, setCountdown] = useState<number | null>(null);
+  const [image, setImage] = useState<string>("");
+  const [isfaceVerified, setIsfaceVerified] = useState(false);
+  const {formData} = useIdState((state) => state)
+  const {formData: registerData, clearFormData} = useRegisterState((state) => state)
+
+
   const lastPassedRef = useRef<number>(0);
+
 
   const blinkState: BlinkState = {
     frameCounter: useRef(0),
@@ -43,20 +56,31 @@ const FaceVerification = () => {
   }, []);
 
   useEffect(() => {
+    const waitForVideo = setInterval(() => {
+      const videoEl = document.querySelector('video');
+      if (videoEl) {
+        realVideoRef.current = videoEl;
+        clearInterval(waitForVideo);
+      }
+    }, 300);
+
+    return () => clearInterval(waitForVideo);
+  }, []);
+
+  useEffect(() => {
     if (!currentChallenge || isVerified) return;
 
     if (currentChallenge === "blink") {
-      blinkState.isBlinking.current = false;
-      blinkState.frameCounter.current = 0;
-    }
+        blinkState.isBlinking.current = false;
+        blinkState.frameCounter.current = 0;
+      }
 
     const interval = setInterval(async () => {
-      const videoElement = cameraRef.current?.video;
-      if (!videoElement) return;
+      if (!realVideoRef.current) return;
 
       const detection = await faceapi
-        .detectSingleFace(videoElement, new faceapi.TinyFaceDetectorOptions())
-        .withFaceLandmarks()
+        .detectSingleFace(realVideoRef.current, new faceapi.TinyFaceDetectorOptions())
+        .withFaceLandmarks(true)
         .withFaceExpressions();
 
       if (!detection) return;
@@ -68,44 +92,120 @@ const FaceVerification = () => {
       const rightEye = landmarks.getRightEye();
 
       switch (currentChallenge) {
-        case "smile":
+        case 'smile':
           passed = isSmiling(expressions);
           break;
-        case "look_left":
+
+        case 'look_right':
           passed = isLookingLeft(landmarks);
           break;
-        case "look_right":
+
+        case 'look_left':
           passed = isLookingRight(landmarks);
           break;
-        case "raise_eyebrows":
-          passed = isEyebrowsRaised(leftEye, landmarks.getLeftEyeBrow());
+
+        case 'raise_eyebrows': {
+            passed = isEyebrowsRaised(leftEye, landmarks.getLeftEyeBrow());
           break;
-        case "blink":
+        }
+
+        case 'blink': {
           passed = [redacted] rightEye, blinkState);
+
           break;
+        }
       }
 
       const now = Date.now();
-      if (passed && now - lastPassedRef.current > 1000 && !passedChallenges.includes(currentChallenge)) {
+      if (
+        passed &&
+        now - lastPassedRef.current > 1000 &&
+        !passedChallenges.includes(currentChallenge)
+      ) {
         lastPassedRef.current = now;
-
         setPassedChallenges((prev) => {
-          const updated = [...prev, currentChallenge];
-
-          if (updated.length >= 3) {
-            setIsVerified(true);
-            setCurrentChallenge(null);
-          } else {
-            const remaining = challenges.filter(c => !updated.includes(c));
-            const nextChallenge = getRandomChallenge(remaining);
-            setCurrentChallenge(nextChallenge);
-          }
-          return updated;
-        });
+            const updated = [...prev, currentChallenge];
+  
+            if (updated.length >= 3) {
+              setIsVerified(true);
+              setCurrentChallenge(null);
+            } else {
+              const remaining = challenges.filter(c => !updated.includes(c));
+              const nextChallenge = getRandomChallenge(remaining);
+              setCurrentChallenge(nextChallenge);
+            }
+            return updated;
+          });
       }
     }, 300);
+
     return () => clearInterval(interval);
   }, [currentChallenge, passedChallenges, isVerified]);
+
+  useEffect(() => {
+    if (isVerified && videoRef.current) {
+      setCountdown(5); // Start countdown
+  
+      const countdownInterval = setInterval(() => {
+        setCountdown((prev) => {
+          if (prev !== null && prev > 1) return prev - 1;
+          clearInterval(countdownInterval);
+          return 0;
+        });
+      }, 1000);
+  
+      const photoTimer = setTimeout(() => {
+        const photo = videoRef.current?.takePhoto();
+        if (typeof photo === 'string') {
+          setImage(photo);
+          console.log("📸 Photo taken after verification:", photo);
+        } else {
+          console.error("takePhoto returned unexpected format:", photo);
+        }
+        setCountdown(null); // Clear countdown display
+      }, 5000);
+  
+      return () => {
+        clearTimeout(photoTimer);
+        clearInterval(countdownInterval);
+        setCountdown(null);
+      };
+    }
+  }, [isVerified]);
+
+  useEffect(() => {
+    const FaceMatchVerification = async () => {
+      const distance = await verifyFaces(image, formData.id)
+      console.log("📸 Distance:", distance);
+      setIsfaceVerified(distance < 0.5)
+    }
+  
+    if (image && formData.id) {
+      FaceMatchVerification()
+    }
+  }, [image])
+
+  const handleSubmit = async() => {
+    if (isfaceVerified) {
+      try{
+        const userinfo = await axios.post('http://localhost:6969/api/signup', {
+            name: registerData.name,
+            credentials: {
+                email: registerData.email,
+                password: registerData.password
+            }
+            
+        })
+        console.log(userinfo.data)
+        alert('Signup successful')
+        clearFormData()
+        navigate('/admin')
+      }catch{
+        alert('Signup failed')
+      }
+    }
+  }
+  
 
   return (
     <Container fluid className="d-flex justify-content-center align-items-center vh-100">
@@ -113,17 +213,40 @@ const FaceVerification = () => {
         <Col xs={12} md={10} lg={8} xl={6} className="border border-dark rounded p-4 text-center">
           <h3>Face Verification</h3>
 
-          <div style={{ width: '100%', maxWidth: '100%', aspectRatio: '16 / 9' }}>
+          {image !== ""  ? (
+            <img src={image} alt="Face" style={{ width: '100%', maxWidth: '100%', aspectRatio: '16 / 9' }} />
+          ) : (
             <Camera
-              ref={cameraRef}
-              facingMode="environment"
-              aspectRatio={16 / 9}
-              errorMessages={errMessages}
+            ref={videoRef}
+            facingMode="environment"
+            aspectRatio={16 / 9}
+            errorMessages={errMessages}
             />
-          </div>
+          )}
+
+          {isfaceVerified ? (
+            <>
+            <h3>Face Verification successful!</h3>
+            <button onClick={handleSubmit}>Submit</button>
+            </>
+          ):(
+            <>
+            <h3>Face Verification failed!</h3>
+            <button disabled>Submit</button>
+            </>
+          )}
+
 
           {isVerified ? (
-            <h3> Face verification successful! </h3>
+            <>
+              {countdown !== null && !image && (
+                <div className="my-3">
+                  <h2 className="display-4 text-warning">{countdown}</h2>
+                  <p>Look straight into the camera</p>
+                  <p className="text-muted">Taking photo in {countdown} second{countdown !== 1 ? 's' : ''}...</p>
+                </div>
+              )}
+            </>
           ) : (
             <>
               <h4>
@@ -138,7 +261,7 @@ const FaceVerification = () => {
   );
 };
 
-export default FaceVerification;
+export default App;
 
 const errMessages: any = {
   noCameraAccessible: <label className='text-light d-block p-0 text-center'>{"No camera device accessible! Permission denied."}</label>,
@@ -146,3 +269,4 @@ const errMessages: any = {
   switchCamera: <label className='text-light d-block text-center'>{"It is not possible to switch camera to different one because there is only one video device accessible."}</label>,
   canvas: <label className='text-light d-block text-center'>{"Canvas is not supported."}</label>
 };
+
