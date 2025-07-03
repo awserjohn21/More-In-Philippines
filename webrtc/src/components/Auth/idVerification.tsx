@@ -1,12 +1,10 @@
-import { useState } from "react"
 import { Container, Row, Col, Form } from "react-bootstrap"
 import { useNavigate } from "react-router-dom"
 import axios from "axios"
 
-import { useRegisterState, useIdState } from "../../States/AuthStates"
+import {useIdState} from "../../States/AuthStates"
 function IdVerification() {
     const navigate = useNavigate()
-    // const {formData, clearFormData} = useRegisterState((state) => state)
     const {formData, setFormData} = useIdState((state) => state)
     
 

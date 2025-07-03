@@ -7,11 +7,10 @@ import {
     Challenge,
     getRandomChallenge,
     friendlyChallengeText,
-    detectBlink,
+    isLookingUp,
     isLookingLeft,
     isLookingRight,
     isEyebrowsRaised,
-    BlinkState,
     isSmiling
   } from '../../Utils/LivenessUtils';
 import axios from 'axios';
@@ -23,23 +22,17 @@ const App: React.FC = () => {
   const videoRef = useRef<CameraType>(null);
   const navigate = useNavigate();
   const realVideoRef = useRef<HTMLVideoElement | null>(null);
+  
   const [currentChallenge, setCurrentChallenge] = useState<Challenge | null>(null);
   const [passedChallenges, setPassedChallenges] = useState<Challenge[]>([]);
   const [isVerified, setIsVerified] = useState(false);
   const [countdown, setCountdown] = useState<number | null>(null);
   const [image, setImage] = useState<string>("");
   const [isfaceVerified, setIsfaceVerified] = useState(false);
-  const {formData} = useIdState((state) => state)
-  const {formData: registerData, clearFormData} = useRegisterState((state) => state)
-
-
   const lastPassedRef = useRef<number>(0);
 
-
-  const blinkState: BlinkState = {
-    frameCounter: useRef(0),
-    isBlinking: useRef(false)
-  };
+  const {formData} = useIdState((state) => state);
+  const {formData: registerData, clearFormData} = useRegisterState((state) => state);
 
   useEffect(() => {
     const loadModels = async () => {
@@ -70,10 +63,6 @@ const App: React.FC = () => {
   useEffect(() => {
     if (!currentChallenge || isVerified) return;
 
-    if (currentChallenge === "blink") {
-        blinkState.isBlinking.current = false;
-        blinkState.frameCounter.current = 0;
-      }
 
     const interval = setInterval(async () => {
       if (!realVideoRef.current) return;
@@ -89,7 +78,7 @@ const App: React.FC = () => {
       let passed = false;
 
       const leftEye = landmarks.getLeftEye();
-      const rightEye = landmarks.getRightEye();
+      // const rightEye = landmarks.getRightEye();
 
       switch (currentChallenge) {
         case 'smile':
@@ -109,9 +98,8 @@ const App: React.FC = () => {
           break;
         }
 
-        case 'blink': {
-          passed = [redacted] rightEye, blinkState);
-
+        case 'look_up': {
+          passed = isLookingUp(landmarks);
           break;
         }
       }

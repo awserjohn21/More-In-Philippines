@@ -1,7 +1,7 @@
 // src/utils/faceLivenessUtils.ts
 import * as faceapi from 'face-api.js';
 
-export const challenges = ['smile', 'look_left', 'look_right', 'raise_eyebrows', 'blink'] as const;
+export const challenges = ['smile', 'look_left', 'look_right', 'raise_eyebrows', 'look_up'] as const;
 export type Challenge = typeof challenges[number];
 
 export const getRandomChallenge = (availableChallenges: Challenge[]): Challenge => {
@@ -14,7 +14,7 @@ export const friendlyChallengeText = (challenge: Challenge) => {
     case 'look_left': return 'Look Left 👈';
     case 'look_right': return 'Look Right 👉';
     case 'raise_eyebrows': return 'Raise Eyebrows 😲';
-    case 'blink': return 'Blink 👁️';
+    case 'look_up': return 'Look Up 👆';
   }
 };
 
@@ -51,40 +51,17 @@ export const isEyebrowsRaised = (leftEye: faceapi.Point[], leftBrow: faceapi.Poi
   return avgBrowY < avgEyeY - threshold;
 };
 
-export interface BlinkState {
-  frameCounter: React.RefObject<number>;
-  isBlinking: React.RefObject<boolean>;
-}
-
-export const detectBlink = (
-  leftEye: faceapi.Point[],
-  rightEye: faceapi.Point[],
-  blinkState: BlinkState,
-  threshold: number = 0.3,
-  consecutiveFrames: number = 2
-): boolean => {
-  const leftEAR = getEAR(leftEye);
-  const rightEAR = getEAR(rightEye);
-  const avgEAR = (leftEAR + rightEAR) / 2;
-
-  if (avgEAR < threshold) {
-    blinkState.frameCounter.current += 1;
-  } else {
-    if (blinkState.frameCounter.current >= consecutiveFrames && !blinkState.isBlinking.current) {
-      blinkState.isBlinking.current = true;
-      blinkState.frameCounter.current = 0;
-      return true;
-    }
-    blinkState.frameCounter.current = 0;
-  }
-
-  if (avgEAR >= threshold) {
-    blinkState.isBlinking.current = false;
-  }
-
-  return false;
-};
-
 export const isSmiling = (expressions: faceapi.FaceExpressions): boolean => {
   return expressions.happy > 0.7;
 }
+
+export const isLookingUp = (landmarks: faceapi.FaceLandmarks68): boolean => {
+  const nose = landmarks.getNose()[0];
+  const leftEye = landmarks.getLeftEye();
+  const rightEye = landmarks.getRightEye();
+
+  const avgEyeY = (leftEye[1].y + rightEye[1].y) / 2;
+
+  // If nose Y is significantly higher than eyes, the user is looking up
+  return nose.y < avgEyeY - 10;
+};

@@ -1,4 +1,4 @@
-use actix::fut::ok;
+
 use actix_web::{web, HttpResponse, Responder};
 use bcrypt::{hash, verify};
 use jsonwebtoken::{encode, EncodingKey, Header};
@@ -6,8 +6,7 @@ use chrono;
 use dotenv::dotenv;
 use std::env;
 use actix_web::cookie::{Cookie, SameSite, time::{OffsetDateTime, Duration}};
-use bardecoder::{decode, default_decoder};
-use image::io::Reader as ImageReader;
+use bardecoder::{default_decoder};
 use reqwest::Client;
 use rand::Rng;
 use base64::{engine::general_purpose, Engine as _};
