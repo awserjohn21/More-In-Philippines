@@ -22,7 +22,7 @@ pub struct LoginRequest {
 // JWT TOKEN
 #[derive(Serialize, Deserialize)]
 pub struct Claims {
-    pub sub: String,
+    pub sub: i32,
     pub exp: usize,
 }
 
@@ -53,8 +53,7 @@ pub struct Payload {
 
 #[derive(Deserialize)]
 pub struct OuterResponse {
-    pub data: String,
-    pub error: Option<serde_json::Value>, 
+    pub data: String, 
 }
 
 #[derive(Deserialize)]

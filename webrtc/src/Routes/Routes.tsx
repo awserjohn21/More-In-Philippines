@@ -5,6 +5,7 @@ import Login from '../components/Auth/login';
 import Signup from '../components/Auth/signup';
 import IdVerification from '../components/Auth/idVerification';
 import FaceVerification from '../components/Auth/faceVerification';
+import AdminMain from '../components/Admin/AdminMain';
 
 function Main() {
     return (
@@ -16,6 +17,7 @@ function Main() {
           <Route path="/signup" element={<Signup />} />
           <Route path='/signup/idverification' element={<IdVerification />} />
           <Route path='/signup/faceverification' element={<FaceVerification />} />
+          <Route path='/admin/dashboard' element={<AdminMain />} />
         </Routes>
       </Router>
     );

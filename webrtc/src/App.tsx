@@ -18,7 +18,7 @@ function App() {
 
 const generatRooms = async() => {
   try {
-    const db_result = await axios.get<USERS[]>('http://localhost:6969/api/user')
+    const db_result = await axios.get<USERS[]>('http://localhost:6969/db_api/users')
     const name = db_result.data
     console.log("name", name)
 

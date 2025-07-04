@@ -1,7 +1,7 @@
 
-use actix_web::{web, HttpResponse, Responder};
+use actix_web::{web, HttpResponse, Responder, HttpRequest};
 use bcrypt::{hash, verify};
-use jsonwebtoken::{encode, EncodingKey, Header};
+use jsonwebtoken::{encode, EncodingKey, Header, decode, DecodingKey, Validation};
 use chrono;
 use dotenv::dotenv;
 use std::env;
@@ -10,6 +10,7 @@ use bardecoder::{default_decoder};
 use reqwest::Client;
 use rand::Rng;
 use base64::{engine::general_purpose, Engine as _};
+use serde_json::json;
 
 
 use crate::components::structs::auth::{Base64Request, VerificationResponse, Claims, InnerData, LoginRequest, OuterResponse, Payload, SignupRequest}; 
@@ -42,7 +43,7 @@ pub async fn register_user(
 }
 
 // JWT TOKEN
-fn create_jwt(user_id: &str) -> Result<String, jsonwebtoken::errors::Error> {
+fn create_jwt(user_id: i32 ) -> Result<String, jsonwebtoken::errors::Error> {
     dotenv().ok();
     let jwt_secret_key = env::var("JWT_SECRET").expect("JWT_SECRET not set");
 
@@ -52,7 +53,7 @@ fn create_jwt(user_id: &str) -> Result<String, jsonwebtoken::errors::Error> {
         .timestamp() as usize;
 
     let claims = Claims {
-        sub: user_id.to_owned(),
+        sub: user_id,
         exp: expiration,
     };
 
@@ -85,7 +86,7 @@ pub async fn login_user(
             match verify(&creds.password, &user.password) {
                 Ok(true) => {
                     // Generate JWT
-                    match create_jwt(&user.id.to_string()) {
+                    match create_jwt(user.id) {
                         Ok(token) => {
                             let cookie = Cookie::build("auth_token", token)
                                 .path("/")
@@ -117,6 +118,27 @@ pub async fn login_user(
         }
     }
 }
+
+pub async fn check_auth(req: HttpRequest) -> impl Responder {
+    let cookie = match req.cookie("auth_token") {
+        Some(c) => c,
+        None => return HttpResponse::Unauthorized().body("No auth token"),
+    };
+
+    let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| "secret".into());
+
+    let claims_result = decode::<Claims>(
+        cookie.value(),
+        &DecodingKey::from_secret(secret.as_bytes()),
+        &Validation::default(),
+    );
+
+    match claims_result {
+        Ok(_) => HttpResponse::Ok().json(json!({ "authenticated": true })),
+        Err(_) => HttpResponse::Unauthorized().body("Invalid or expired token"),
+    }
+}
+
 
 // QR Verfication
 fn decode_qr(base64_str: &str) -> Result<String, Box<dyn std::error::Error>> {

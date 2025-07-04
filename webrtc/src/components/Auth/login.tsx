@@ -28,7 +28,7 @@ function Login(){
             console.log(response.data)
             alert('Login successful')
             clearFormData()
-            navigate('/')
+            navigate('/admin/dashboard')
         }catch{
             alert('Login failed')
         }
