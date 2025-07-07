@@ -1,71 +1,19 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom';
-import axios from 'axios';
 import './App.css'
 import { Container, Row, Col } from 'react-bootstrap';
-
-type USERS = {
-  id: number;
-  name: string;
-  email: string;
-}
+import { useNavigate } from 'react-router-dom';
+import { generateRooms, joinRoom } from './Utils/RoomUtils';
 
 const MAX_USERS = 5;
 
 function App() {
   const [rooms, setRooms] = useState<any[]>([])
   const navigate = useNavigate();
-
-const generatRooms = async() => {
-  try {
-    const db_result = await axios.get<USERS[]>('http://localhost:6969/db_api/users')
-    const name = db_result.data
-    console.log("name", name)
-
-    const createRooms = name.map((user, index: number) => {
-      const id = `room${index + 1}`
-      const roomName = `Room ${index + 1}`
-      const host = user.name
-      const countKey = `${id}_count`;
-      const userCount = parseInt(localStorage.getItem(countKey) || '0', 10);
-      const isActive = localStorage.getItem(id) === 'true';
-
-      return { id, roomName, host, isActive, userCount };
-    });
-
-    setRooms(createRooms);
-  }catch(err){
-    console.log('Error loading database names', err);
-
-  }
-}
-
-if(rooms.length == 0){
-  generatRooms();
-}
-
-
-const joinRoom = (roomid: string) => {
-  const countKey = `${roomid}_count`;
-  const currentCount = parseInt(localStorage.getItem(countKey) || '0');
-
-  if(currentCount>=MAX_USERS){
-    alert('Room is full');
-    return;
+  
+  if(rooms.length == 0){
+    generateRooms(setRooms);
   }
 
-  localStorage.setItem(roomid, 'true');
-  localStorage.setItem(countKey, (currentCount+1).toString());
-  localStorage.setItem('Current Room', roomid);
-
-  setRooms(prevRooms => prevRooms.map(room =>
-    roomid === room.id 
-    ? { ...room, isActive: true, userCount: currentCount+1 } 
-    : room
-  ))
-
-  navigate(`/${roomid}`);
-}
 
   return (
     <>
@@ -88,13 +36,13 @@ const joinRoom = (roomid: string) => {
         <Row>
           <h3 className='text-center'>Rooms</h3>
           {rooms.map(room => (
-            <Col className='text-center'>
-              <div className="p-3 border border-dark rounded shadow-sm" key={room.id}>
-                <h4>{room.roomName}</h4>
+            <Col className='text-center'  key={room.id}>
+              <div className="p-3 border border-dark rounded shadow-sm">
+                <h4>Room: {room.roomName}</h4>
                 <p>{room.host}</p>
                 <p>Status: {room.isActive ? 'Active 🟢' : 'Inactive 🔴'}</p>
                 <p>Users: {room.userCount} / {MAX_USERS}</p>
-                <button onClick={() => joinRoom(room.id)}
+                <button onClick={() => joinRoom(room.id, navigate, false)}
                         disabled={room.userCount>=MAX_USERS}>
                           {room.userCount >= MAX_USERS ? 'Full' : 'Join'}
                 </button>

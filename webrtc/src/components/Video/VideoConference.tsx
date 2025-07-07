@@ -1,11 +1,14 @@
 import React, { useEffect, useRef, useState } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { useParams, useNavigate, useLocation } from "react-router-dom";
 import Peer, { MediaConnection } from "peerjs";
 import { v4 as uuidv4 } from "uuid";
 import { Container, Row, Col } from "react-bootstrap";
+import axios from "axios";
+import { leaveRoom } from '../../Utils/RoomUtils';
 
 const VideoChat: React.FC = () => {
   const { room } = useParams();
+  const location = useLocation();
   const navigate = useNavigate();
   const socketRef = useRef<WebSocket | null>(null);
   const peerRef = useRef<Peer | null>(null);
@@ -15,6 +18,23 @@ const VideoChat: React.FC = () => {
   const localVideoRef = useRef<HTMLVideoElement>(null);
   const videoRefs = useRef<{ [id: string]: HTMLVideoElement | null }>({});
   const localStreamRef = useRef<MediaStream | null>(null);
+  const query = new URLSearchParams(location.search);
+  const role = query.get("role");
+
+  const verifyAdmin = async (): Promise<boolean> => {
+    try {
+      const response = await axios.get("http://localhost:6969/api/verify", {
+        withCredentials: true,
+      });
+      console.log("Admin verification successful:", response.data);
+      return response.data.role === "admin";
+      
+    } catch (error) {
+      console.error("Admin verification failed:", error);
+      return false;
+    }
+  };
+  
 
   const sendMessage = (message: string) => {
     if (socketRef.current?.readyState === WebSocket.OPEN) {
@@ -78,16 +98,31 @@ const VideoChat: React.FC = () => {
     videoRefs.current = {};
   
     // Navigate out
-    const countKey = `${room ?? ''}_count`;
-    const currentCount = parseInt(localStorage.getItem(countKey) || '0', 10);
-    localStorage.setItem(countKey, (currentCount-1).toString());
-    localStorage.setItem(room ?? '', 'false');
-    localStorage.removeItem("Current Room");
-    navigate('/');
+    if (room) {
+      if (role === "admin") {
+        leaveRoom(room, () => navigate("/admin/dashboard"));
+      } else {
+        leaveRoom(room, () => navigate("/"));
+      }
+    }
+    
+
 
   };
 
   useEffect(() => {
+    const init = async () => {
+      if (role === "admin") {
+        const isAdmin = await verifyAdmin();
+        if (!isAdmin) {
+          alert("Invalid admin access. Redirecting...");
+          navigate("/");
+          return;
+        }
+      }
+    };
+
+    init();
     const ws = new WebSocket(`ws://localhost:6969/ws/${room}`);
     socketRef.current = ws;
 

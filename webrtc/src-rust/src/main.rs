@@ -9,8 +9,9 @@ mod components;
 
 //use crate::components::api::handle_chat;
 use crate::components::websockets::video_conference::{ws_index, WebSocketManager};
-use crate::components::authentication::auth::{register_user, login_user, verify_id, check_auth};
-use crate::components::database::database_query::{get_users_table, get_user_info};
+use crate::components::authentication::auth::{login_user, register_user, verify_id, verify_token};
+use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table};
+use crate::components::authentication::database_admin::{get_user_room, get_user_info};
 //use crate::components::userchat::{ws_chat, ChatManager};
 
 #[actix_web::main]
@@ -46,11 +47,16 @@ async fn main() -> std::io::Result<()> {
             .route("/api/signup", web::post().to(register_user))
             .route("/api/login", web::post().to(login_user))
             .route("/api/idp_verify", web::post().to(verify_id))
-            .route("/api/auth", web::get().to(check_auth))
+            .route("/api/verify", web::get().to(verify_token))
 
             //Database
-            .route("/db_api/userinfo", web::get().to(get_users_table))
+            .route("/db_api/users", web::get().to(get_users_table))
             .route("/db_api/user", web::get().to(get_user_info))
+            .route("db_api/rooms", web::get().to(get_rooms))
+            .route("db_api/join_room/{room_id}", web::post().to(join_room))
+            .route("/db_api/leave_room/{room_id}", web::post().to(leave_room))
+            .route("/db_api/user_room", web::get().to(get_user_room))
+            
             //.app_data(web::Data::new(chat_server.clone()))
             //.route("/chat", web::post().to(handle_chat)) // Chat API
             //.route("/chat", web::get().to(ws_chat)) // WebSocket route

@@ -14,35 +14,47 @@ use serde_json::json;
 
 
 use crate::components::structs::auth::{Base64Request, VerificationResponse, Claims, InnerData, LoginRequest, OuterResponse, Payload, SignupRequest}; 
+use crate::components::database::database_query::create_room_for_user;
 
-// Signup
+// =================Signup==================
 pub async fn register_user(
     pool: web::Data<sqlx::PgPool>,
     form: web::Json<SignupRequest>,
 ) -> impl Responder {
     let creds = &form.credentials;
     let hashed = hash(&creds.password, 10).unwrap();
-    // let user_id = Uuid::new_v4();
 
-    let res = sqlx::query!(
-        "INSERT INTO users (name, email, password) VALUES ($1, $2, $3)",
+    let user_result = sqlx::query!(
+        "INSERT INTO users (name, email, password) VALUES ($1, $2, $3) RETURNING id, name",
         form.name,
         creds.email,
         hashed
     )
-    .execute(pool.get_ref())
+    .fetch_one(pool.get_ref())
     .await;
 
-    match res {
-        Ok(_) => HttpResponse::Ok().body("User registered successfully."),
+    match user_result {
+        Ok(user) => {
+            if let Err(e) = create_room_for_user(pool.get_ref(), user.id, &user.name).await {
+                eprintln!("Room creation failed: {:?}", e);
+                return HttpResponse::InternalServerError().body("User created, but failed to create room.");
+            }
+
+            HttpResponse::Ok().json(serde_json::json!({
+                "message": "User and room registered successfully.",
+                "user_id": user.id,
+                "user_name": user.name
+            }))
+        }
         Err(e) => {
-            eprintln!("DB error: {:?}", e);
+            eprintln!("User registration failed: {:?}", e);
             HttpResponse::InternalServerError().body("Failed to register user.")
         }
     }
 }
 
-// JWT TOKEN
+
+// ====================JWT TOKEN===================
 fn create_jwt(user_id: i32 ) -> Result<String, jsonwebtoken::errors::Error> {
     dotenv().ok();
     let jwt_secret_key = env::var("JWT_SECRET").expect("JWT_SECRET not set");
@@ -54,6 +66,7 @@ fn create_jwt(user_id: i32 ) -> Result<String, jsonwebtoken::errors::Error> {
 
     let claims = Claims {
         sub: user_id,
+        role: "admin".to_string(),
         exp: expiration,
     };
 
@@ -65,7 +78,7 @@ fn create_jwt(user_id: i32 ) -> Result<String, jsonwebtoken::errors::Error> {
 }
 
 
-// Login
+// ===============Login==============
 pub async fn login_user(
     pool: web::Data<sqlx::PgPool>,
     form: web::Json<LoginRequest>,
@@ -119,28 +132,41 @@ pub async fn login_user(
     }
 }
 
-pub async fn check_auth(req: HttpRequest) -> impl Responder {
+// ==============Check/Verify JWT Cookies==============
+pub fn check_auth(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> {
     let cookie = match req.cookie("auth_token") {
         Some(c) => c,
-        None => return HttpResponse::Unauthorized().body("No auth token"),
+        None => return Err(actix_web::HttpResponse::Unauthorized().body("No auth token")),
     };
 
     let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| "secret".into());
 
-    let claims_result = decode::<Claims>(
+    let claims = match decode::<Claims>(
         cookie.value(),
         &DecodingKey::from_secret(secret.as_bytes()),
         &Validation::default(),
-    );
+    ) {
+        Ok(token) => token.claims,
+        Err(_) => return Err(actix_web::HttpResponse::Unauthorized().body("Invalid token")),
+    };
 
-    match claims_result {
-        Ok(_) => HttpResponse::Ok().json(json!({ "authenticated": true })),
-        Err(_) => HttpResponse::Unauthorized().body("Invalid or expired token"),
-    }
+    Ok(claims)
 }
 
+pub async fn verify_token(req: HttpRequest) -> impl Responder {
+    let claims = match check_auth(&req) {
+        Ok(claims) => claims,
+        Err(resp) => return resp, // Early return with error response
+    };
 
-// QR Verfication
+    HttpResponse::Ok().json(serde_json::json!({
+        "message": "Authorized access",
+        "user_id": claims.sub,
+        "role": claims.role
+    }))
+}
+
+// ===============QR ID Verfication===============
 fn decode_qr(base64_str: &str) -> Result<String, Box<dyn std::error::Error>> {
     println!("Striping base64 prefix...");
 

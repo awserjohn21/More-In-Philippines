@@ -1,6 +1,7 @@
 import { useParams, useNavigate } from "react-router-dom";
 import QuillEditor from "./Quill/QuillEditor";
 import VideoConference from "./Video/VideoConference";
+import axios from "axios";
 
 // import ChatSidebar from "./Chat"; 
 // import AiChatSidebar from "./AiChat";
@@ -9,25 +10,8 @@ import { useEffect, useState } from "react";
 import { Container, Row, Col } from "react-bootstrap";
 
 function SessionPage() {
-  // const navigate = useNavigate();
   const { room } = useParams();
-
-
-  useEffect(() => {
-    if(room){
-      localStorage.setItem(room, 'true');
-
-    }
-  }, [room]);
-
-
-  // const leaveRoom = () => {
-  //   if(room){
-  //     localStorage.setItem(room, 'false');
-  //     localStorage.removeItem("Current Room");
-  //     navigate('/')
-  //   }
-  // }
+  
   return (
     <Container fluid>
       <Row className="pt-3">
