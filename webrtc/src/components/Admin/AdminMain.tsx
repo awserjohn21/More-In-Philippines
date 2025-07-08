@@ -11,7 +11,6 @@ const AdminMain = () => {
     const navigate = useNavigate()
     const [name, setName] = useState("");
     const [room, setRoom] = useState<any>(null);
-    // const [isActive, setIsActive] = useState(false);
 
     useEffect(() => {
         const fetchUser = async () => {
@@ -39,8 +38,6 @@ const AdminMain = () => {
                 navigate("/admin");
             }
         }
-
-        // setIsActive(localStorage.getItem("room3") === 'true');
         fetchUserRoom();
         fetchUser();
       }, []);
