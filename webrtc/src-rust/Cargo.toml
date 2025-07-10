@@ -31,10 +31,10 @@ futures-util = "0.3"
 rand = "0.8"
 
 jsonwebtoken = "9"
-sqlx = { version = "0.7.1", features = ["postgres", "runtime-tokio-native-tls", "macros"] }
+sqlx = { version = "0.7.1", features = ["postgres", "runtime-tokio-native-tls", "macros", "chrono"] }
 bcrypt = "0.15"
 uuid = {version = "1.4", features = ["v4"] }
-chrono = "0.4.19"
+chrono = { version = "0.4.19", features = ["serde"] }
 
 bardecoder = "0.5"
 image = "0.24"
