@@ -1,5 +1,4 @@
-use actix_web::{web, HttpResponse, Responder, HttpRequest};
-use jsonwebtoken::{decode, DecodingKey, Validation};
+use actix_web::{web, HttpResponse, Responder};
 
 
 use crate::components::structs::auth::UserInfo;

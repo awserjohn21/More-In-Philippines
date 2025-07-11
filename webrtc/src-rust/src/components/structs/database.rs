@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use chrono::{DateTime, Utc, NaiveDate};
+use chrono::{NaiveDate};
 
 #[derive(Serialize, Deserialize)]
 pub struct RoomInfo {

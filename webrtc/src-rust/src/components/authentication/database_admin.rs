@@ -1,9 +1,7 @@
 use actix_web::{web, HttpResponse, Responder, HttpRequest};
-use jsonwebtoken::{decode, DecodingKey, Validation};
 
 use crate::components::structs::auth::UserInfo; 
 use crate::components::structs::database::RoomInfo;
-use crate::components::structs::auth::{Claims}; 
 use crate::components::authentication::auth::check_auth;
 
 

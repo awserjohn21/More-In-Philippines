@@ -10,7 +10,6 @@ use bardecoder::{default_decoder};
 use reqwest::Client;
 use rand::Rng;
 use base64::{engine::general_purpose, Engine as _};
-use serde_json::json;
 
 
 use crate::components::structs::auth::{Base64Request, VerificationResponse, Claims, InnerData, LoginRequest, OuterResponse, Payload, SignupRequest}; 

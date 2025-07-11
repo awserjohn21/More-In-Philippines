@@ -87,11 +87,12 @@ const AdminMain = () => {
                 display: 'flex',
                 overflowX: 'auto',
                 gap: '1rem',
-                paddingBottom: '1rem'
+                paddingBottom: '1rem',
+                paddingRight: '1rem',
             }}
             >
                 {data?.map((item: any, index: number) => (
-                    <Card key={index} style={{ minWidth: '18rem', flex: '0 0 auto' }} className="shadow-sm text-center mt-3">
+                    <Card key={index} style={{ minWidth: '18rem', flex: '0 0 auto' }} className="shadow-sm text-center">
                     <Card.Body>
                         <Card.Title>{item.ticket_number}</Card.Title>
                         <Card.Text>{item.created_at}</Card.Text>
