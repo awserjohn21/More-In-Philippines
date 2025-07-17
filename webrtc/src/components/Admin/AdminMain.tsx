@@ -95,6 +95,7 @@ const AdminMain = () => {
                     <Card key={index} style={{ minWidth: '18rem', flex: '0 0 auto' }} className="shadow-sm text-center">
                     <Card.Body>
                         <Card.Title>{item.ticket_number}</Card.Title>
+                        <Card.Text>{item.name}</Card.Text>
                         <Card.Text>{item.created_at}</Card.Text>
                     </Card.Body>
                     </Card>

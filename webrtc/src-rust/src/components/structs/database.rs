@@ -12,8 +12,10 @@ pub struct RoomInfo {
 #[derive(Serialize, Deserialize)]
 pub struct DataInfo {
     pub id: i32,
-    pub ticket_number: i32,
+    pub ticket_number: Option<i32>,
+    pub name: Option<String>,
     pub docs: Option<String>,
     pub image: Option<String>,
+    pub lawyer_id: Option<i32>,
     pub created_at: Option<NaiveDate>
 }

@@ -2,26 +2,26 @@ use actix_web::{web, HttpResponse, Responder};
 
 
 use crate::components::structs::auth::UserInfo;
-use crate::components::structs::database::{RoomInfo, DataInfo}; 
+use crate::components::structs::database::{RoomInfo}; 
 
-pub async fn get_data(
-    pool: web::Data<sqlx::PgPool>
-) -> impl Responder {
-    let result = sqlx::query_as!(
-        DataInfo,
-        "Select id, ticket_number, docs, image, created_at::date as created_at from tickets"
-    ).
-    fetch_all(pool.get_ref())
-    .await;
+// pub async fn get_data(
+//     pool: web::Data<sqlx::PgPool>
+// ) -> impl Responder {
+//     let result = sqlx::query_as!(
+//         DataInfo,
+//         "Select id, ticket_number, name, docs, image, lawyer_id, created_at::date as created_at from tickets"
+//     ).
+//     fetch_all(pool.get_ref())
+//     .await;
 
-    match result {
-        Ok(tickets) => HttpResponse::Ok().json(tickets),
-        Err(e) => {
-            eprintln!("Database query failed: {:?}", e);
-            HttpResponse::InternalServerError().body("Database error")
-        }
-    }
-}
+//     match result {
+//         Ok(tickets) => HttpResponse::Ok().json(tickets),
+//         Err(e) => {
+//             eprintln!("Database query failed: {:?}", e);
+//             HttpResponse::InternalServerError().body("Database error")
+//         }
+//     }
+// }
 
 // User Queries
 pub async fn get_users_table(

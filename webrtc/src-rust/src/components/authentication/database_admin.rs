@@ -1,7 +1,7 @@
 use actix_web::{web, HttpResponse, Responder, HttpRequest};
 
 use crate::components::structs::auth::UserInfo; 
-use crate::components::structs::database::RoomInfo;
+use crate::components::structs::database::{RoomInfo, DataInfo};
 use crate::components::authentication::auth::check_auth;
 
 
@@ -46,5 +46,34 @@ pub async fn get_user_room(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
     match result {
         Ok(room) => HttpResponse::Ok().json(room),
         Err(_) => HttpResponse::InternalServerError().body("Room not found"),
+    }
+}
+
+
+// Get Ticket Specific to User
+pub async fn get_data(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>
+) -> impl Responder {
+    let claims = match check_auth(&req) {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+
+    
+    let result = sqlx::query_as!(
+        DataInfo,
+        "Select id, ticket_number, name, docs, image, lawyer_id, created_at::date as created_at from tickets WHERE lawyer_id = $1",
+        claims.sub
+    ).
+    fetch_all(pool.get_ref())
+    .await;
+
+    match result {
+        Ok(tickets) => HttpResponse::Ok().json(tickets),
+        Err(e) => {
+            eprintln!("Database query failed: {:?}", e);
+            HttpResponse::InternalServerError().body("Database error")
+        }
     }
 }
