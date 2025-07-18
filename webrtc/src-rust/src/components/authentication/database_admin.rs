@@ -63,7 +63,7 @@ pub async fn get_data(
     
     let result = sqlx::query_as!(
         DataInfo,
-        "Select id, ticket_number, name, docs, image, lawyer_id, created_at::date as created_at from tickets WHERE lawyer_id = $1",
+        "Select id, ticket_number, name, description, docs, image, lawyer_id, created_at::date as created_at from tickets WHERE lawyer_id = $1",
         claims.sub
     ).
     fetch_all(pool.get_ref())

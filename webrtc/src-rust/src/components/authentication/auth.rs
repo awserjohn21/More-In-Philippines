@@ -131,6 +131,20 @@ pub async fn login_user(
     }
 }
 
+pub async fn logout_user() -> impl Responder {
+
+    let end_cookie = Cookie::build("auth_token", "")
+    .path("/")
+    .http_only(true)
+    .secure(false)
+    .max_age(Duration::seconds(0))
+    .finish();
+
+    HttpResponse::Ok()
+        .cookie(end_cookie)
+        .json(serde_json::json!({ "message": "Logout successful" }))
+}
+
 // ==============Check/Verify JWT Cookies==============
 pub fn check_auth(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> {
     let cookie = match req.cookie("auth_token") {

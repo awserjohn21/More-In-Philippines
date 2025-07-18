@@ -96,6 +96,7 @@ const AdminMain = () => {
                     <Card.Body>
                         <Card.Title>{item.ticket_number}</Card.Title>
                         <Card.Text>{item.name}</Card.Text>
+                        <Card.Text>{item.description}</Card.Text>
                         <Card.Text>{item.created_at}</Card.Text>
                     </Card.Body>
                     </Card>
