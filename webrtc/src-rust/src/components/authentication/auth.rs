@@ -97,6 +97,19 @@ pub async fn login_user(
         Ok(user) => {
             match verify(&creds.password, &user.password) {
                 Ok(true) => {
+
+                    let room_result = sqlx::query!(
+                        "UPDATE rooms SET active = TRUE WHERE room_id = $1",
+                        user.id
+                    )
+                    .execute(pool.get_ref())
+                    .await;
+
+                    if let Err(e) = room_result {
+                        eprintln!("Failed to update room_info.active: {:?}", e);
+                        return HttpResponse::InternalServerError()
+                            .body("Failed to update active status.");
+                    }
                     // Generate JWT
                     match create_jwt(user.id) {
                         Ok(token) => {
@@ -131,19 +144,42 @@ pub async fn login_user(
     }
 }
 
-pub async fn logout_user() -> impl Responder {
+pub async fn logout_user(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+) -> impl Responder {
+    // Use check_auth to extract user claims
+    let claims = match check_auth(&req) {
+        Ok(claims) => claims,
+        Err(resp) => return resp, // Unauthorized if token is missing/invalid
+    };
+
+    // Use claims.sub (user_id) to deactivate the room
+    let result = sqlx::query!(
+        "UPDATE rooms SET active = FALSE WHERE room_id = $1",
+        claims.sub
+    )
+    .execute(pool.get_ref())
+    .await;
+
+    if let Err(e) = result {
+        eprintln!("DB error while setting active to false: {:?}", e);
+        return HttpResponse::InternalServerError()
+            .body("Failed to update user status.");
+    }
 
     let end_cookie = Cookie::build("auth_token", "")
-    .path("/")
-    .http_only(true)
-    .secure(false)
-    .max_age(Duration::seconds(0))
-    .finish();
+        .path("/")
+        .http_only(true)
+        .secure(false)
+        .max_age(Duration::seconds(0))
+        .finish();
 
     HttpResponse::Ok()
         .cookie(end_cookie)
         .json(serde_json::json!({ "message": "Logout successful" }))
 }
+
 
 // ==============Check/Verify JWT Cookies==============
 pub fn check_auth(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> {

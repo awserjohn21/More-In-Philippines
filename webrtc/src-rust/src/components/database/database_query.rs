@@ -106,7 +106,7 @@ pub async fn join_room(
 
 
     let result = sqlx::query!(
-        "UPDATE rooms SET user_count = user_count + 1, active = true WHERE room_id = $1",
+        "UPDATE rooms SET user_count = user_count + 1 WHERE room_id = $1",
         *room_id
     )
     .execute(pool.get_ref())
@@ -148,22 +148,12 @@ pub async fn leave_room(
         return HttpResponse::BadRequest().body("No users in the room");
     }
 
-    // Decrement user_count and deactivate room if it reaches 0
-    let result = if user_count == 1 {
-        sqlx::query!(
-            "UPDATE rooms SET user_count = user_count - 1, active = false WHERE room_id = $1",
-            *room_id
-        )
-        .execute(pool.get_ref())
-        .await
-    } else {
-        sqlx::query!(
-            "UPDATE rooms SET user_count = user_count - 1 WHERE room_id = $1",
-            *room_id
-        )
-        .execute(pool.get_ref())
-        .await
-    };
+    let result = sqlx::query!(
+        "UPDATE rooms SET user_count = user_count - 1 WHERE room_id = $1",
+        *room_id
+    )
+    .execute(pool.get_ref())
+    .await; 
 
     match result {
         Ok(_) => HttpResponse::Ok().body("Left room successfully"),
