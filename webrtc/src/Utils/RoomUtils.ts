@@ -1,3 +1,6 @@
+import { useQuillState } from "../States/QuillStates";
+import * as Y from "yjs";
+
 import axios from "axios";
 
 // Only utility, no React hook
@@ -49,4 +52,15 @@ export const leaveRoom = async (
   } catch (error) {
     console.error("Failed to leave room", error);
   }
+};
+
+export const registerClearYjsContent = (ytext: Y.Text | null) => {
+  useQuillState.setState({
+    clearYjsContent: () => {
+      if (ytext) {
+        ytext.delete(0, ytext.length);
+      }
+      useQuillState.getState().clearQuill(); // also clear local state
+    },
+  });
 };

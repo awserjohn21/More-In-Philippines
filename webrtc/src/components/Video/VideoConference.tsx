@@ -5,6 +5,7 @@ import { v4 as uuidv4 } from "uuid";
 import { Container, Row, Col } from "react-bootstrap";
 import axios from "axios";
 import { leaveRoom } from '../../Utils/RoomUtils';
+import { useQuillState } from "../../States/QuillStates"; 
 
 const VideoChat: React.FC = () => {
   const { room } = useParams();
@@ -20,6 +21,7 @@ const VideoChat: React.FC = () => {
   const localStreamRef = useRef<MediaStream | null>(null);
   const query = new URLSearchParams(location.search);
   const role = query.get("role");
+  const clearYjsContent = useQuillState(state => state.clearYjsContent);
 
   const verifyAdmin = async (): Promise<boolean> => {
     try {
@@ -47,6 +49,7 @@ const VideoChat: React.FC = () => {
 
   const handleEndCall = () => {
     console.log("🔚 Ending call...");
+
   
     // Stop local media tracks and clear references
     if (localStreamRef.current) {
@@ -99,11 +102,11 @@ const VideoChat: React.FC = () => {
   
     // Navigate out
     if (room) {
-      if (role === "admin") {
-        leaveRoom(room, () => navigate("/admin/dashboard"));
-      } else {
-        leaveRoom(room, () => navigate("/"));
-      }
+      leaveRoom(room, () => {
+        clearYjsContent(); // clear shared Yjs and local state
+        if (role === "admin") navigate("/admin/dashboard");
+        else navigate("/");
+      });
     }
     
 
