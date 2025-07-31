@@ -4,21 +4,32 @@ import { QuillBinding } from "y-quill";
 import * as Y from "yjs";
 import { WebsocketProvider } from "y-websocket";
 import { useParams } from "react-router-dom";
+import { useQuillState } from "../../States/QuillStates";
+import {htmlToDelta} from "../../Utils/QuilltoDelta"
 
 import "quill/dist/quill.snow.css"; // Import Quill styles
+import { registerClearYjsContent } from "../../Utils/RoomUtils";
 
 const QuillEditor: React.FC = () => {
   const { room } = useParams(); // Get session key from URL
   const editorContainerRef = useRef<HTMLDivElement | null>(null);
   const quillInstance = useRef<Quill | null>(null);
+  const ytextRef = useRef<Y.Text | null>(null);
+  const isQuillReady = useRef(false);
+
+  const selectedQuill = useQuillState((state) => state.selectedQuill);
 
   useEffect(() => {
     if (!editorContainerRef.current || quillInstance.current) return;
-
+    
     // Create a Yjs document
     const ydoc = new Y.Doc();
     const provider = new WebsocketProvider("ws://localhost:1234", room || "default", ydoc);
     const ytext = ydoc.getText("quill");
+    ytextRef.current = ytext;
+
+    registerClearYjsContent(ytext);
+    useQuillState.getState().clearYjsContent(); // also clear local state
 
     // Create a new editor only if not already initialized
     const editorElement = document.createElement("div");
@@ -41,16 +52,43 @@ const QuillEditor: React.FC = () => {
     });
 
     new QuillBinding(ytext, quillInstance.current, provider.awareness);
-
+    isQuillReady.current = true;
+    if(isQuillReady.current) {
+      console.log("Quill is ready");
+    }
     return () => {
       provider.destroy();
       ydoc.destroy();
       quillInstance.current = null;
     };
   }, [room]);
-
+  
+  useEffect(() => {
+    const ytext = ytextRef.current;
+    if (!isQuillReady.current || !ytext || !selectedQuill) {
+      console.log("Skipping delta apply: Not ready or no selectedQuill");
+      return;
+    }
+  
+    try {
+      // Convert HTML string to Delta
+      const delta = htmlToDelta(selectedQuill);
+  
+      // Clear existing Yjs text
+      const len = ytext.length;
+      if (len > 0) ytext.delete(0, len);
+  
+      // Apply new Delta ops to Yjs text
+      ytext.applyDelta(delta.ops);
+  
+      console.log("✅ Delta applied from HTML in selectedQuill");
+    } catch (err) {
+      console.error("❌ Error applying delta:", err);
+    }
+  }, [selectedQuill]);
+  
   return (
-    <div ref={editorContainerRef} style={{ height: "80vh", width: "100%" }} />
+    <div ref={editorContainerRef} style={{ height: "75vh", width: "100%" }} />
   );
 };
 
