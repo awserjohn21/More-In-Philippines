@@ -1,0 +1,32 @@
+import { BrowserRouter as Router, Routes, Route} from 'react-router-dom';
+import App from '../../App';
+import SessionPage from '../SessionPage';
+import Login from '../Auth/login';
+import AdminMain from '../Admin/AdminMain';
+import Signup from '../Auth/signup';
+// import Step1 from '../components/Auth/credsVerification';
+// import Step2 from '../components/Auth/idVerification';
+// import Step3 from '../components/Auth/faceVerification';
+
+
+function Main() {
+    return (
+      <Router>
+        <Routes>
+          <Route path="/" element={<App />} />
+          <Route path="/:room" element={<SessionPage />} />
+          <Route path="/admin" element={<Login />} />
+          <Route path="/signup" element={<Signup />} />
+          <Route path='/admin/dashboard' element={<AdminMain />} />
+          
+          {/* <Route path='/signup/credsverification' element={<Step1 />} />
+          <Route path='/signup/idverification' element={<Step2 />} />
+          <Route path='/signup/faceverification' element={<Step3 />} /> */}
+          
+        </Routes>
+      </Router>
+    );
+  }
+  
+export default Main;
+  

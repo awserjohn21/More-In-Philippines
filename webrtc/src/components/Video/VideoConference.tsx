@@ -4,8 +4,8 @@ import Peer, { MediaConnection } from "peerjs";
 import { v4 as uuidv4 } from "uuid";
 import { Container, Row, Col } from "react-bootstrap";
 import axios from "axios";
-import { leaveRoom } from '../../Utils/RoomUtils';
-import { useQuillState } from "../../States/QuillStates"; 
+import { leaveRoom } from '../Utils/RoomUtils';
+import { useQuillState } from "../States/QuillStates"; 
 
 const VideoChat: React.FC = () => {
   const { room } = useParams();

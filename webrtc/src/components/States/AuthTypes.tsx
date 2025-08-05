@@ -24,3 +24,15 @@ export type IdType = {
     setFormData: (key: string, value: string) => void
     clearFormData: () => void
 }
+
+export type SignupType = {
+    formData: {
+        name: string
+        email: string
+        password: string
+        id: string
+        face: string
+    }
+    setFormData: (key: string, value: string) => void
+    clearFormData: () => void
+}
