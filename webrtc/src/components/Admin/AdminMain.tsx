@@ -3,7 +3,7 @@ import { Container, Row, Col, Card, Navbar, Nav, Button } from "react-bootstrap"
 import { useNavigate } from "react-router-dom"
 import axios from "axios"
 
-import { joinRoom } from "../../Utils/RoomUtils"
+import { joinRoom } from "../Utils/RoomUtils"
 
 const MAX_USERS = 5;
 

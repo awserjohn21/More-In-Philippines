@@ -12,13 +12,13 @@ import {
     isLookingRight,
     isEyebrowsRaised,
     isSmiling
-  } from '../../Utils/LivenessUtils';
+  } from '../Utils/LivenessUtils';
 import axios from 'axios';
 import { Camera, CameraType } from 'react-camera-pro';
-import {verifyFaces} from '../../Utils/FaceMatch';
-import { useIdState, useRegisterState } from '../../States/AuthStates';
+import {verifyFaces} from '../Utils/FaceMatch';
+import { useIdState, useRegisterState } from '../States/AuthStates';
 
-const App: React.FC = () => {
+const Step3: React.FC = () => {
   const videoRef = useRef<CameraType>(null);
   const navigate = useNavigate();
   const realVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -249,7 +249,7 @@ const App: React.FC = () => {
   );
 };
 
-export default App;
+export default Step3;
 
 const errMessages: any = {
   noCameraAccessible: <label className='text-light d-block p-0 text-center'>{"No camera device accessible! Permission denied."}</label>,

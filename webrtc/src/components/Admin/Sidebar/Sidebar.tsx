@@ -3,7 +3,7 @@ import { Button, Offcanvas, Card } from "react-bootstrap";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
 
-import { useQuillState } from "../../../States/QuillStates";
+import { useQuillState } from "../../States/QuillStates";
 
 
 const AdminSidebar = () => {

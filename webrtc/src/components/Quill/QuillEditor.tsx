@@ -4,11 +4,11 @@ import { QuillBinding } from "y-quill";
 import * as Y from "yjs";
 import { WebsocketProvider } from "y-websocket";
 import { useParams } from "react-router-dom";
-import { useQuillState } from "../../States/QuillStates";
-import {htmlToDelta} from "../../Utils/QuilltoDelta"
+import { useQuillState } from "../States/QuillStates";
+import {htmlToDelta} from "../Utils/QuilltoDelta"
 
 import "quill/dist/quill.snow.css"; // Import Quill styles
-import { registerClearYjsContent } from "../../Utils/RoomUtils";
+import { registerClearYjsContent } from "../Utils/RoomUtils";
 
 const QuillEditor: React.FC = () => {
   const { room } = useParams(); // Get session key from URL

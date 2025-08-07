@@ -2,7 +2,7 @@ import { Link, useNavigate } from "react-router-dom"
 import { Container, Row, Col, Form } from "react-bootstrap"
 import axios from "axios"
 
-import { useLoginState } from "../../States/AuthStates"
+import { useLoginState } from "../States/AuthStates"
 
 function Login(){
     const {formData, setFormData, clearFormData} = useLoginState((state) => state)

@@ -1,10 +1,11 @@
 import { Container, Row, Col, Form } from "react-bootstrap"
-import { useNavigate } from "react-router-dom"
 import axios from "axios"
 
-import {useIdState} from "../../States/AuthStates"
-function IdVerification() {
-    const navigate = useNavigate()
+import { SignupProps } from "../Props/SignupProps";
+import {useIdState} from "../States/AuthStates"
+
+
+const Step2 = ({onNext, onPrev}: SignupProps) => {
     const {formData, setFormData} = useIdState((state) => state)
     
 
@@ -30,7 +31,8 @@ function IdVerification() {
             if (response.data.valid) {
                 try{
                     alert('IDP ID Verified')
-                    navigate('/signup/faceverification')
+                    console.log("Moving to next step...")
+                    onNext();
                 }catch{
                     alert('Signup failed')
                 }
@@ -65,8 +67,9 @@ function IdVerification() {
                         style={{ maxHeight: '200px' }}
                         />
                     )}
+                    <button type="button" className="btn btn-primary mt-3" onClick={onPrev}> Previous </button>
                     <button type="submit" className="btn btn-primary mt-3">
-                        Submit
+                        Verify
                     </button>
                 </Form>
             </Col>
@@ -77,4 +80,4 @@ function IdVerification() {
     )
 }
 
-export default IdVerification
+export default Step2

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import './App.css'
 import { Container, Row, Col } from 'react-bootstrap';
 import { useNavigate } from 'react-router-dom';
-import { generateRooms, joinRoom } from './Utils/RoomUtils';
+import { generateRooms, joinRoom } from './components/Utils/RoomUtils';
 
 const MAX_USERS = 5;
 
