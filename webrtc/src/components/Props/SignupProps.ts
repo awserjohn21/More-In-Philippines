@@ -3,10 +3,18 @@ export interface SignupProps {
     onPrev?: () => void;
 }
 
-export interface SignupFormProps {
+export interface SignupCredsProps {
     name: string;
     email: string;
     password: string;
-    id?: string | null;
+    id?: string;
     face?: string | null;
+}
+
+export interface SignupIDProps {
+    id: string
+}
+
+export interface SignupFaceProps {
+    face: string
 }

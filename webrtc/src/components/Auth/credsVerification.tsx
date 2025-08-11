@@ -48,7 +48,7 @@ const Step1 = ({onNext}: SignupProps) => {
                             className="form-control mb-2"
                             value={[redacted]}
                             onChange={(event) => handleInputChange('password', event)}/>
-                        <button type="submit" disabled={isStep1Valid(formData)}>Next</button>
+                        <button type="submit" disabled={!isStep1Valid(formData)}>Next</button>
                     </Form>
                     <Link to="/admin">Already have an account?</Link>
                 </Col>
