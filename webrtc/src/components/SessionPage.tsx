@@ -1,32 +1,73 @@
+import { useState } from "react";
 import { useParams } from "react-router-dom";
 import QuillEditor from "./Quill/QuillEditor";
 import VideoConference from "./Video/VideoConference";
+import VideoConference2 from "./Video/VideoConference2";
 import AdminSidebar from "./Admin/Sidebar/Sidebar";
 
 
-// import ChatSidebar from "./Chat"; 
-// import AiChatSidebar from "./AiChat";
+import ChatSidebar from "./Chat/Chat";
+import AiChatSidebar from "./Chat/AiChat";
 // import "./css/SessionPage.css";
-import { Container, Row, Col } from "react-bootstrap";
+import { Container, Row, Col, Modal, Button, Form } from "react-bootstrap";
 
 function SessionPage() {
   const { room } = useParams();
   const queryParams = new URLSearchParams(window.location.search);
   const role = queryParams.get("role");
+
+  const [showModal, setShowModal] = useState(true);
+  const [username, setUsername] = useState("");
+
+  const EnterSession = () => {
+    if(username.trim()){
+      setShowModal(false);
+    }
+  };
   
   return (
-    <Container fluid>
-      {role === "admin" && <AdminSidebar />}
-      <Row className="pt-3">
-        <Col md={6}>
-          <h1>Session Room <span className="badge bg-primary fs-6">Room: {room}</span></h1>
-          <QuillEditor/>
-        </Col>
-        <Col md={6}>
-        <VideoConference/>
-        </Col>
-      </Row>
-    </Container>
+    <>
+      {/* Name Entry Modal */}
+      <Modal show={showModal} backdrop="static" keyboard={false} centered>
+        <Modal.Header>
+          <Modal.Title>Enter Your Name</Modal.Title>
+        </Modal.Header>
+        <Modal.Body>
+          <Form.Control
+            type="text"
+            placeholder="Your name..."
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && EnterSession()}
+          />
+        </Modal.Body>
+        <Modal.Footer>
+          <Button variant="primary" onClick={EnterSession}>
+            Join Session
+          </Button>
+        </Modal.Footer>
+      </Modal>
+      {!showModal && (
+        <Container fluid>
+          <ChatSidebar userName={username} />
+          <AiChatSidebar userName={username}/>
+          {role === "admin" && <AdminSidebar />}
+          <Row className="pt-3">
+            <Col md={6}>
+              <h1>
+                Session Room{" "}
+                <span className="badge bg-primary fs-6">Room: {room}</span>
+              </h1>
+              <p className="text-muted">You are: {username}</p>
+              <QuillEditor />
+            </Col>
+            <Col md={6}>
+              <VideoConference/>
+            </Col>
+          </Row>
+        </Container>
+      )}
+    </>
   );
 }
 

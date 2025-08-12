@@ -1,8 +1,8 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useParams } from "react-router-dom";
 import * as Y from "yjs";
 import { WebsocketProvider } from "y-websocket";
-import "./css/Chat.css";
+import "../css/Chat.css";
 
 interface Message {
   id: number;
@@ -10,31 +10,52 @@ interface Message {
   sender: string;
 }
 
-const ydoc = new Y.Doc(); // Ensure this is shared across all users
+interface ChatSidebarProps {
+  userName: string
+}
 
-const ChatSidebar: React.FC = () => {
+const ChatSidebar = ({userName}: ChatSidebarProps ) => {
   const { room } = useParams(); // Get session key from URL
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
-  const [username, setUsername] = useState("");
+  const yArrayRef = useRef<Y.Array<Message> | null>(null);
   
   // WebSocket provider (Ensures persistence)
-  const provider = new WebsocketProvider("ws://localhost:1234", room ?? "default-room", ydoc);
-  const yArray = ydoc.getArray<Message>("chat");
+
 
   useEffect(() => {
     if (!room) return;
-
+  
+    const ydoc = new Y.Doc();
+    const provider = new WebsocketProvider("ws://localhost:1234", room ?? "default-room", ydoc);
+    const yArray = ydoc.getArray<Message>("chat");
+    yArrayRef.current = yArray;
+  
+    // Wait until the initial sync finishes
+    provider.on("sync", (isSynced: boolean) => {
+      if (isSynced) {
+        console.log("✅ Synced with server, clearing chat...");
+        ydoc.transact(() => {
+          yArray.delete(0, yArray.length);
+        });
+      }
+    });
+  
     const updateMessages = () => setMessages([...yArray.toArray()]);
-    yArray.observeDeep(updateMessages); // Listen for changes
-
-    return () => provider.disconnect(); // Cleanup WebSocket
+    yArray.observeDeep(updateMessages);
+  
+    return () => {
+      yArray.unobserve(updateMessages);
+      provider.disconnect();
+      yArrayRef.current = null;
+    };
   }, [room]);
+  
 
   const sendMessage = () => {
-    if (input.trim() && username.trim()) {
-      yArray.push([{ id: Date.now(), text: input, sender: username }]);
+    if (input.trim() && userName.trim() && yArrayRef.current) {
+      yArrayRef.current.push([{ id: Date.now(), text: input, sender: userName }]);
       setInput("");
     }
   };
@@ -51,20 +72,11 @@ const ChatSidebar: React.FC = () => {
           <button className="chat-close-btn" onClick={() => setIsOpen(false)}>✖</button>
         </div>
 
-        {/* Username Input */}
-        <div className="chat-username">
-          <input
-            type="text"
-            placeholder="Enter your name..."
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-          />
-        </div>
 
         {/* Messages */}
         <div className="chat-messages">
           {messages.map((msg) => (
-            <div key={msg.id} className={`chat-message ${msg.sender === username ? "sent" : "received"}`}>
+            <div key={msg.id} className={`chat-message ${msg.sender === userName ? "sent" : "received"}`}>
               <div className="message-bubble">
                 <strong>{msg.sender}:</strong> {msg.text}
               </div>
