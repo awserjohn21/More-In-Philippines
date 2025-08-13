@@ -1,8 +1,8 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useParams } from "react-router-dom";
 import * as Y from "yjs";
 import { WebsocketProvider } from "y-websocket";
-import "./css/AiChat.css";
+import "../css/AiChat.css";
 
 interface Message {
   id: number;
@@ -10,32 +10,49 @@ interface Message {
   sender: string;
 }
 
-const ydoc = new Y.Doc(); // Ensure this is shared across all users
+interface ChatSidebarProps {
+  userName: string
+}
 
-const AiChatSidebar: React.FC = () => {
+
+const AiChatSidebar = ({userName}: ChatSidebarProps) => {
   const { sessionKey } = useParams(); // Get session key from URL
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
-  const [username, setUsername] = useState("");
+  const yArrayRef = useRef<Y.Array<Message> | null>(null);
 
-  // WebSocket provider (Ensures persistence)
-  const provider = new WebsocketProvider("ws://localhost:1234", sessionKey ?? "default-room", ydoc);
-  const yArray = ydoc.getArray<Message>("ai-chat"); // Use a different array name for AI chat
 
   useEffect(() => {
     if (!sessionKey) return;
 
+    const ydoc = new Y.Doc();
+    const provider = new WebsocketProvider("ws://localhost:1234", sessionKey ?? "default-room", ydoc);
+    const yArray = ydoc.getArray<Message>("ai-chat"); // Use a different array name for AI chat
+
+    provider.on("sync", (isSynced: boolean) => {
+      if (isSynced) {
+        console.log("✅ Synced with server, clearing chat...");
+        ydoc.transact(() => {
+          yArray.delete(0, yArray.length);
+        });
+      }
+    });
+
     const updateMessages = () => setMessages([...yArray.toArray()]);
     yArray.observeDeep(updateMessages); // Listen for changes
 
-    return () => provider.disconnect(); // Cleanup WebSocket
+    return () => {
+      yArray.unobserve(updateMessages);
+      provider.disconnect();
+      yArrayRef.current = null;
+    };
   }, [sessionKey]);
 
   const sendMessage = async () => {
-    if (input.trim() && username.trim()) {
-      const message: Message = { id: Date.now(), text: input, sender: username };
-      yArray.push([message]);
+    if (input.trim() && userName.trim() && yArrayRef.current) {
+      const message: Message = { id: Date.now(), text: input, sender: userName };
+      yArrayRef.current.push([message]);
 
       // Send message to backend
       try {
@@ -48,7 +65,7 @@ const AiChatSidebar: React.FC = () => {
         });
         const data = await response.json();
         const aiMessage: Message = { id: Date.now() + 1, text: data.response, sender: "AI" };
-        yArray.push([aiMessage]);
+        yArrayRef.current.push([aiMessage]);
       } catch (error) {
         console.error("Error sending message to backend:", error);
       }
@@ -69,20 +86,10 @@ const AiChatSidebar: React.FC = () => {
           <button className="aichat-close-btn" onClick={() => setIsOpen(false)}>✖</button>
         </div>
 
-        {/* Username Input */}
-        <div className="chat-username">
-          <input
-            type="text"
-            placeholder="Enter your name..."
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-          />
-        </div>
-
         {/* Messages */}
         <div className="aichat-messages">
           {messages.map((msg) => (
-            <div key={msg.id} className={`aichat-message ${msg.sender === username ? "sent" : "received"}`}>
+            <div key={msg.id} className={`aichat-message ${msg.sender === userName ? "sent" : "received"}`}>
               <div className="message-bubble">
                 <strong>{msg.sender}:</strong> {msg.text}
               </div>
