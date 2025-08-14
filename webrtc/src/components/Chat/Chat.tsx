@@ -35,7 +35,7 @@ const ChatSidebar = ({userName}: ChatSidebarProps ) => {
     // Wait until the initial sync finishes
     provider.on("sync", (isSynced: boolean) => {
       if (isSynced) {
-        console.log("✅ Synced with server, clearing chat...");
+        console.log("✅ Synced with server, clearing User chat...");
         ydoc.transact(() => {
           yArray.delete(0, yArray.length);
         });

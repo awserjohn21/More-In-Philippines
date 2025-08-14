@@ -3,34 +3,42 @@ use reqwest::Client;
 
 use crate::components::structs::aichat::{ChatRequest, ChatResponse};
 
+
 pub async fn handle_chat(chat_req: web::Json<ChatRequest>) -> impl Responder {
-    // Local Vec<String> for history
-    let mut conversation_history = Vec::new();
-    
-    conversation_history.push(format!("User: {}", chat_req.message));
+    // In a real app, history should be stored persistently (DB, in-memory, Yjs, etc.)
+    // For now, just start empty for each request.
+    let conversation_history: Vec<String> = Vec::new();
+
+    // Send message & history to AI
     let response = query(&chat_req.message, &conversation_history).await;
-    conversation_history.push(format!("AI: {}", response));
 
     HttpResponse::Ok().json(ChatResponse { response })
 }
 
 pub async fn query(input: &str, history: &[String]) -> String {
     let client = Client::new();
+
     println!(
-        " ***----- HISTORY START -----*** \n {} \n ***----- HISTORY END -----*** \n\n\n ***----- NEW CONVERSATION -----*** \n User: {}\n AI: \n ***----- NEW CONVERSATION -----***",
+        " ***----- HISTORY START -----*** \n {} \n ***----- HISTORY END -----*** \n\nUser: {}\n",
         history.join("\n"),
         input
     );
 
+    // Build prompt without duplicating the latest user message
+    let mut prompt_parts = Vec::new();
+    if !history.is_empty() {
+        prompt_parts.push(format!("Conversation history:\n{}", history.join("\n")));
+    }
+    prompt_parts.push(format!("User: {}", input));
+    prompt_parts.push("AI:".to_string());
+
+    let prompt = prompt_parts.join("\n");
+
     let response = client
-        .post("http://192.168.1.21:11434/api/generate")
+        .post("http://192.168.1.74:11434/api/generate")
         .json(&serde_json::json!({
-            "model": "deepseek-r1:32b",
-            "prompt": format!(
-                "Conversation history:\n{}\nUser: {}\nAI:", 
-                history.join("\n"), 
-                input
-            ),
+            "model": "gemma3:12b",
+            "prompt": prompt,
             "stream": false
         }))
         .send()

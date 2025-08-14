@@ -7,7 +7,7 @@ use sqlx::postgres::PgPoolOptions;
 
 mod components;
 
-//use crate::components::api::handle_chat;
+use crate::components::api::ai_chat::handle_chat;
 use crate::components::websockets::video_conference::{ws_index, WebSocketManager};
 use crate::components::authentication::auth::{logout_user, login_user, register_user, verify_id, verify_token};
 use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table};
@@ -61,7 +61,7 @@ async fn main() -> std::io::Result<()> {
             
             
             //.app_data(web::Data::new(chat_server.clone()))
-            //.route("/chat", web::post().to(handle_chat)) // Chat API
+            .route("/ai_chat", web::post().to(handle_chat)) // Chat API
             //.route("/chat", web::get().to(ws_chat)) // WebSocket route
             
     })

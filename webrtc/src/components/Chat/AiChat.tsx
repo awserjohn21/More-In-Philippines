@@ -2,75 +2,105 @@ import { useState, useEffect, useRef } from "react";
 import { useParams } from "react-router-dom";
 import * as Y from "yjs";
 import { WebsocketProvider } from "y-websocket";
+import { useQuillState } from "../States/QuillStates";
 import "../css/AiChat.css";
 
 interface Message {
   id: number;
   text: string;
   sender: string;
+  quill?: any
 }
 
-interface ChatSidebarProps {
-  userName: string
+interface AiChatSidebarProps {
+  userName: string;
 }
 
-
-const AiChatSidebar = ({userName}: ChatSidebarProps) => {
-  const { sessionKey } = useParams(); // Get session key from URL
+const AiChatSidebar = ({ userName }: AiChatSidebarProps) => {
+  const { room } = useParams(); // Reuse `room` param
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
+  const [isSynced, setIsSynced] = useState(false);
   const yArrayRef = useRef<Y.Array<Message> | null>(null);
 
-
   useEffect(() => {
-    if (!sessionKey) return;
+    if (!room) return;
 
     const ydoc = new Y.Doc();
-    const provider = new WebsocketProvider("ws://localhost:1234", sessionKey ?? "default-room", ydoc);
-    const yArray = ydoc.getArray<Message>("ai-chat"); // Use a different array name for AI chat
+    const provider = new WebsocketProvider("ws://localhost:1234", room, ydoc);
+    const yArray = ydoc.getArray<Message>("ai-chat"); // <--- unique name for AI chat
 
-    provider.on("sync", (isSynced: boolean) => {
-      if (isSynced) {
-        console.log("✅ Synced with server, clearing chat...");
+    yArrayRef.current = yArray;
+
+    provider.on("status", (event: { status: string }) => {
+      console.log(`🔌 WebSocket status: ${event.status}`);
+    });
+
+    provider.on("sync", (isSyncedFlag: boolean) => {
+      console.log("✅ Synced with server:", isSyncedFlag);
+      setIsSynced(isSyncedFlag);
+      if (isSyncedFlag) {
+        console.log("✅ Synced with server, clearing Ai chat...");
         ydoc.transact(() => {
           yArray.delete(0, yArray.length);
         });
       }
     });
 
-    const updateMessages = () => setMessages([...yArray.toArray()]);
-    yArray.observeDeep(updateMessages); // Listen for changes
+    const updateMessages = () => {
+      setMessages([...yArray.toArray()]);
+    };
+    yArray.observe(updateMessages);
 
     return () => {
       yArray.unobserve(updateMessages);
       provider.disconnect();
       yArrayRef.current = null;
     };
-  }, [sessionKey]);
+  }, [room]);
 
   const sendMessage = async () => {
-    if (input.trim() && userName.trim() && yArrayRef.current) {
-      const message: Message = { id: Date.now(), text: input, sender: userName };
-      yArrayRef.current.push([message]);
+    if (!input.trim() || !userName.trim() || !yArrayRef.current || !isSynced) {
+      console.warn("⚠️ Cannot send message yet");
+      return;
+    }
 
-      // Send message to backend
-      try {
-        const response = await fetch("http://127.0.0.1:5173/chat", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ message: input, model: "deepseek-r1:32b" }),
-        });
-        const data = await response.json();
-        const aiMessage: Message = { id: Date.now() + 1, text: data.response, sender: "AI" };
-        yArrayRef.current.push([aiMessage]);
-      } catch (error) {
-        console.error("Error sending message to backend:", error);
-      }
+    
+    const quillHTML = useQuillState.getState().selectedQuill;
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(quillHTML, 'text/html');
+    const plainQuill = doc.body.innerText || '';
 
-      setInput("");
+    const userMessage: Message = {
+      id: Date.now(),
+      text: `${input}\n\n${plainQuill}`,
+      sender: userName,
+    };
+    yArrayRef.current.push([userMessage]);
+
+    setInput("");
+
+    try {
+      const response = await fetch("http://localhost:6969/ai_chat", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ message: `${input}\n\n${plainQuill}`, model: "gemma3:12b" }),
+      }); 
+
+      console.log(`${input}\n\n${plainQuill}`)
+      const data = await response.json();
+
+      const aiMessage: Message = {
+        id: Date.now() + 1,
+        text: data.response,
+        sender: "AI",
+      };
+      yArrayRef.current.push([aiMessage]);
+    } catch (error) {
+      console.error("❌ Error fetching AI response:", error);
     }
   };
 
@@ -82,14 +112,16 @@ const AiChatSidebar = ({userName}: ChatSidebarProps) => {
 
       <div className={`aichat-sidebar ${isOpen ? "open" : ""}`}>
         <div className="aichat-header">
-          <h2>AI Chat - Session #{sessionKey}</h2>
+          <h2>AI Chat - Session #{room}</h2>
           <button className="aichat-close-btn" onClick={() => setIsOpen(false)}>✖</button>
         </div>
 
-        {/* Messages */}
         <div className="aichat-messages">
           {messages.map((msg) => (
-            <div key={msg.id} className={`aichat-message ${msg.sender === userName ? "sent" : "received"}`}>
+            <div
+              key={msg.id}
+              className={`aichat-message ${msg.sender === userName ? "sent" : "received"}`}
+            >
               <div className="message-bubble">
                 <strong>{msg.sender}:</strong> {msg.text}
               </div>
@@ -97,15 +129,20 @@ const AiChatSidebar = ({userName}: ChatSidebarProps) => {
           ))}
         </div>
 
-        {/* Message Input */}
         <div className="aichat-input-container">
           <input
             type="text"
             className="aichat-input"
-            placeholder="Type a message..."
+            placeholder={isSynced ? "Type a message..." : "Connecting..."}
             value={input}
+            disabled={!isSynced}
             onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && sendMessage()}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                sendMessage();
+              }
+            }}
           />
           <button className="aichat-send-btn" onClick={sendMessage}>
             Send
