@@ -98,6 +98,8 @@ const AiChatSidebar = ({ userName }: AiChatSidebarProps) => {
         text: data.response,
         sender: "AI",
       };
+
+      useQuillState.setState({selectedQuill: data.response})
       yArrayRef.current.push([aiMessage]);
     } catch (error) {
       console.error("❌ Error fetching AI response:", error);

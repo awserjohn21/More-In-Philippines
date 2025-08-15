@@ -1,14 +1,11 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useParams } from "react-router-dom";
 import QuillEditor from "./Quill/QuillEditor";
 import VideoConference from "./Video/VideoConference";
 import VideoConference2 from "./Video/VideoConference2";
 import AdminSidebar from "./Admin/Sidebar/Sidebar";
-
-
 import ChatSidebar from "./Chat/Chat";
 import AiChatSidebar from "./Chat/AiChat";
-// import "./css/SessionPage.css";
 import { Container, Row, Col, Modal, Button, Form } from "react-bootstrap";
 
 function SessionPage() {
@@ -19,38 +16,49 @@ function SessionPage() {
   const [showModal, setShowModal] = useState(true);
   const [username, setUsername] = useState("");
 
+  // If admin, skip modal
+  useEffect(() => {
+    if (role === "admin") {
+      setShowModal(false);
+      setUsername("Admin"); // Default name for admin
+    }
+  }, [role]);
+
   const EnterSession = () => {
-    if(username.trim()){
+    if (username.trim()) {
       setShowModal(false);
     }
   };
-  
+
   return (
     <>
       {/* Name Entry Modal */}
-      <Modal show={showModal} backdrop="static" keyboard={false} centered>
-        <Modal.Header>
-          <Modal.Title>Enter Your Name</Modal.Title>
-        </Modal.Header>
-        <Modal.Body>
-          <Form.Control
-            type="text"
-            placeholder="Your name..."
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && EnterSession()}
-          />
-        </Modal.Body>
-        <Modal.Footer>
-          <Button variant="primary" onClick={EnterSession}>
-            Join Session
-          </Button>
-        </Modal.Footer>
-      </Modal>
+      {role !== "admin" && (
+        <Modal show={showModal} backdrop="static" keyboard={false} centered>
+          <Modal.Header>
+            <Modal.Title>Enter Your Name</Modal.Title>
+          </Modal.Header>
+          <Modal.Body>
+            <Form.Control
+              type="text"
+              placeholder="Your name..."
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && EnterSession()}
+            />
+          </Modal.Body>
+          <Modal.Footer>
+            <Button variant="primary" onClick={EnterSession}>
+              Join Session
+            </Button>
+          </Modal.Footer>
+        </Modal>
+      )}
+
       {!showModal && (
         <Container fluid>
           <ChatSidebar userName={username} />
-          <AiChatSidebar userName={username}/>
+          <AiChatSidebar userName={username} />
           {role === "admin" && <AdminSidebar />}
           <Row className="pt-3">
             <Col md={6}>
@@ -62,7 +70,7 @@ function SessionPage() {
               <QuillEditor />
             </Col>
             <Col md={6}>
-              <VideoConference/>
+              <VideoConference />
             </Col>
           </Row>
         </Container>
