@@ -4,7 +4,8 @@ import { LoginType, RegisterType, IdType, SignupType } from './AuthTypes';
 export const useLoginState = create<LoginType>((set) => ({
     formData: {
         email:"",
-        password:""
+        password:"",
+        nsec:""
     },
     setFormData:(key, value) => set((state) => ({
         formData:{
@@ -12,7 +13,7 @@ export const useLoginState = create<LoginType>((set) => ({
             [key]: value
         }
     })),
-    clearFormData: () => set({formData: {email: "", password: ""}})
+    clearFormData: () => set({formData: {email: "", password: "", nsec: ""}})
 }))
 
 export const useRegisterState = create<RegisterType>((set) => ({

@@ -2,6 +2,7 @@ export type LoginType = {
     formData: {
         email: string
         password: string
+        nsec: string
     }
     setFormData: (key: string, value: string) => void
     clearFormData: () => void

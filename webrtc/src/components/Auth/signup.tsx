@@ -2,8 +2,9 @@ import React, {useState} from "react";
 import Step1 from "./credsVerification";
 import Step2 from "./idVerification";
 import Step3 from "./faceVerification";
+import Step4 from "./generateKey";
 
-import { isStep1Valid, isStep2Valid } from "../Utils/GlobalUtils";
+import { isStep1Valid, isStep2Valid, isStep3Valid, isAllStepsValid } from "../Utils/GlobalUtils";
 import { useRegisterState, useIdState } from "../States/AuthStates";
 
 
@@ -24,6 +25,11 @@ const Signup = () => {
             case 2:
                 isValid = isStep2Valid(idData)
                 break;
+            case 3:
+                
+                break;
+            case 4:
+                
             default:
                 break;
         }
@@ -39,6 +45,7 @@ const Signup = () => {
         {step === 1 && <Step1 onNext={moveToNextStep}/>}
         {step === 2 && <Step2 onNext={moveToNextStep} onPrev={prev}/>}
         {step === 3 && <Step3 />}
+        {step === 4 && <Step4 />}
         </>
     )
 };

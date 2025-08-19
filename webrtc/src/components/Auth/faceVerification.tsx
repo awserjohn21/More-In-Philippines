@@ -32,7 +32,7 @@ const Step3: React.FC = () => {
   const lastPassedRef = useRef<number>(0);
 
   const {formData} = useIdState((state) => state);
-  const {formData: registerData, clearFormData} = useRegisterState((state) => state);
+  // const {formData: registerData, clearFormData} = useRegisterState((state) => state);
 
   useEffect(() => {
     const loadModels = async () => {
@@ -176,17 +176,17 @@ const Step3: React.FC = () => {
   const handleSubmit = async() => {
     if (isfaceVerified) {
       try{
-        const userinfo = await axios.post('http://localhost:6969/api/signup', {
-            name: registerData.name,
-            credentials: {
-                email: registerData.email,
-                password: registerData.password
-            }
+        // const userinfo = await axios.post('http://localhost:6969/api/signup', {
+        //     name: registerData.name,
+        //     credentials: {
+        //         email: registerData.email,
+        //         password: registerData.password
+        //     }
             
-        })
-        console.log(userinfo.data)
-        alert('Signup successful')
-        clearFormData()
+        // })
+        // console.log(userinfo.data)
+        // alert('Signup successful')
+        // clearFormData()
         navigate('/admin')
       }catch{
         alert('Signup failed')

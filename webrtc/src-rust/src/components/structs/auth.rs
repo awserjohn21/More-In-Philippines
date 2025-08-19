@@ -1,3 +1,7 @@
+use std::collections::HashMap;
+
+use std::sync::Mutex;
+
 use serde::{Deserialize, Serialize};
 
 
@@ -16,8 +20,45 @@ pub struct SignupRequest {
 
 #[derive(Deserialize)]
 pub struct LoginRequest {
-    pub credentials: Credentials
+    // pub credentials: Option<Credentials>,
+    pub nsec: String,
+    
 } 
+
+#[derive(Deserialize)]
+pub struct VerifyLoginRequest {
+    pub npub: String,
+    pub signature: String
+}
+
+#[derive(Deserialize)]
+pub struct ChallengeQuery {
+    pub npub: String
+}
+
+#[derive(Deserialize)]
+pub struct ChallengeStore {
+    pub challenges: Mutex<HashMap<String, String>>
+}
+
+
+impl ChallengeStore {
+    pub fn new() -> Self {
+        Self {
+            challenges: Mutex::new(HashMap::new()),
+        }
+    }
+}
+// #[derive(Deserialize)]
+// pub struct NostrEvents {
+//     pub id: String,
+//     pub pubkey: String,
+//     pub sig: String,
+//     pub kind: u32,
+//     pub created_at: i64,
+//     pub tags: Vec<Vec<String>>,
+//     pub content: String,
+// }
 
 // JWT TOKEN
 #[derive(Serialize, Deserialize)]
