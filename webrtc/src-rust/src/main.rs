@@ -55,7 +55,7 @@ async fn main() -> std::io::Result<()> {
             //Authentication
             .route("/api/signup", web::post().to(register_user))
             
-            .route("/api/login/verify", web::post().to(login))
+            .route("/api/login/verify", web::post().to(verify_login))
             .route("/api/login/challenge", web::get().to(get_challenge))
 
             .route("api/logout", web::post().to(logout_user))

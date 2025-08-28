@@ -39,3 +39,9 @@ chrono = { version = "0.4.19", features = ["serde"] }
 bardecoder = "0.5"
 image = "0.24"
 base64 = "0.21"
+
+nostr = "0.33.0"
+secp256k1 = { version = "0.28", features = ["rand", "serde", "hashes"] }
+hex = "0.4"
+bech32 = "0.11.0"
+sha2 = "0.10"
