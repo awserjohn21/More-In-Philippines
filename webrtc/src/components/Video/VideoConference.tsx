@@ -1,11 +1,10 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
-import Peer, { MediaConnection } from "peerjs";
+import Peer from "peerjs";
 import { v4 as uuidv4 } from "uuid";
 import { Container, Row, Col } from "react-bootstrap";
 import axios from "axios";
-import { leaveRoom } from '../Utils/RoomUtils';
-import { useQuillState } from "../States/QuillStates"; 
+import { useCallTypes } from "../States/GlobalTypes";
 
 
 
@@ -15,15 +14,11 @@ const VideoChat: React.FC = () => {
   const navigate = useNavigate();
   const socketRef = useRef<WebSocket | null>(null);
   const peerRef = useRef<Peer | null>(null);
-  const [peers, setPeers] = useState<{ [id: string]: MediaConnection }>({});
-  const [remotePeerIds, setRemotePeerIds] = useState<string[]>([]);
-  const [localPeerId, setLocalPeerId] = useState<string>("");
-  const localVideoRef = useRef<HTMLVideoElement>(null);
-  const videoRefs = useRef<{ [id: string]: HTMLVideoElement | null }>({});
-  const localStreamRef = useRef<MediaStream | null>(null);
+  // const [peers, setPeers] = useState<{ [id: string]: MediaConnection }>({});
   const query = new URLSearchParams(location.search);
   const role = query.get("role");
-  const clearYjsContent = useQuillState(state => state.clearYjsContent);
+  
+  const {localVideoRef, remotePeerIds, localStreamRef,videoRefs, localPeerId, setRemotePeerIds, setLocalPeerId, setPeers} = useCallTypes();
 
   const verifyAdmin = async (): Promise<boolean> => {
     try {
@@ -49,71 +44,71 @@ const VideoChat: React.FC = () => {
     }
   };
 
-  const handleEndCall = () => {
-    console.log("🔚 Ending call...");
+  // const handleEndCall = () => {
+  //   console.log("🔚 Ending call...");
 
   
-    // Stop local media tracks and clear references
-    if (localStreamRef.current) {
-      localStreamRef.current.getTracks().forEach(track => {
-        track.stop();
-      });
-      localStreamRef.current = null;
-    }
+  //   // Stop local media tracks and clear references
+  //   if (localStreamRef.current) {
+  //     localStreamRef.current.getTracks().forEach(track => {
+  //       track.stop();
+  //     });
+  //     localStreamRef.current = null;
+  //   }
   
-    // Clear local video element
-    if (localVideoRef.current) {
-      localVideoRef.current.pause();
-      localVideoRef.current.srcObject = null;
-    }
+  //   // Clear local video element
+  //   if (localVideoRef.current) {
+  //     localVideoRef.current.pause();
+  //     localVideoRef.current.srcObject = null;
+  //   }
   
-    // Close and clear all remote peer connections and their video elements
-    Object.entries(peers).forEach(([peerId, conn]) => {
-      try {
-        conn.close();
-      } catch (e) {
-        console.warn("❌ Failed to close connection", e);
-      }
+  //   // Close and clear all remote peer connections and their video elements
+  //   Object.entries(peers).forEach(([peerId, conn]) => {
+  //     try {
+  //       conn.close();
+  //     } catch (e) {
+  //       console.warn("❌ Failed to close connection", e);
+  //     }
   
-      const remoteVideoEl = videoRefs.current[peerId];
-      if (remoteVideoEl) {
-        remoteVideoEl.pause();
-        remoteVideoEl.srcObject = null;
-      }
-    });
+  //     const remoteVideoEl = videoRefs.current?.[peerId];
+  //     if (remoteVideoEl) {
+  //       remoteVideoEl.pause();
+  //       remoteVideoEl.srcObject = null;
+  //     }
+  //   });
   
-    // Destroy PeerJS
-    if (peerRef.current) {
-      peerRef.current.destroy();
-      peerRef.current = null;
-    }
+  //   // Destroy PeerJS
+  //   if (peerRef.current) {
+  //     peerRef.current.destroy();
+  //     peerRef.current = null;
+  //   }
   
-    // Close WebSocket
-    if (socketRef.current) {
-      socketRef.current.close();
-      socketRef.current = null;
-    }
+  //   // Close WebSocket
+  //   if (socketRef.current) {
+  //     socketRef.current.close();
+  //     socketRef.current = null;
+  //   }
   
-    // Clear React state
-    setPeers({});
-    setRemotePeerIds([]);
-    setLocalPeerId("");
+  //   // Clear React state
+  //   setPeers({});
+  //   setRemotePeerIds([]);
+  //   setLocalPeerId("");
   
-    // Clear video refs
-    videoRefs.current = {};
+  //   // Clear video refs
+  //   videoRefs.current = {};
   
-    // Navigate out
-    if (room) {
-      leaveRoom(room, () => {
-        clearYjsContent(); // clear shared Yjs and local state
-        if (role === "admin") navigate("/admin/dashboard");
-        else navigate("/");
-      });
-    }
+  //   // Navigate out
+  //   if (room) {
+  //     leaveRoom(room, () => {
+  //       clearYjsContent(); // clear shared Yjs and local state
+  //       if (role === "admin") navigate("/admin/dashboard");
+  //       else navigate("/");
+  //     });
+  //   }
     
 
 
-  };
+  // };
 
   useEffect(() => {
     const init = async () => {
@@ -154,7 +149,7 @@ const VideoChat: React.FC = () => {
       console.log("📞 peer.on('call') from", call.peer);
     
       const waitForLocalStream = () => {
-        if (localStreamRef.current) {
+        if (localStreamRef?.current) {
           console.log("✅ Local stream available, answering call from", call.peer);
           call.answer(localStreamRef.current);
     
@@ -228,7 +223,7 @@ const VideoChat: React.FC = () => {
 
   const attachStream = (peerId: string, stream: MediaStream) => {
     const tryAttach = () => {
-      const videoEl = videoRefs.current[peerId];
+      const videoEl = videoRefs.current?.[peerId];
       if (videoEl) {
         console.log("🎥 attachStream for", peerId);
         videoEl.srcObject = stream;
@@ -254,13 +249,13 @@ const VideoChat: React.FC = () => {
         </Col>
       </Row>
 
-      <Row className="text-center">
+      {/* <Row className="text-center">
         <Col>
-        <button onClick={handleEndCall} className="btn btn-danger">
+        <button onClick={() => handleEndCall(room, role, navigate, clearYjsContent, leaveRoom)} className="btn btn-danger">
           End Call 
         </button>
         </Col>
-      </Row>
+      </Row> */}
 
       <Row>
         {remotePeerIds.map((peerId) => (
@@ -268,6 +263,7 @@ const VideoChat: React.FC = () => {
           <p>PeerID: {peerId}</p>
           <video
             ref={(el) => {
+              videoRefs.current = videoRefs.current || {};
               videoRefs.current[peerId] = el;
             }}
             autoPlay

@@ -4,15 +4,40 @@ use bcrypt::{hash, verify};
 use jsonwebtoken::{encode, EncodingKey, Header, decode, DecodingKey, Validation};
 use chrono;
 use dotenv::dotenv;
+use serde_json::json;
 use std::env;
 use actix_web::cookie::{Cookie, SameSite, time::{OffsetDateTime, Duration}};
 use bardecoder::{default_decoder};
 use reqwest::Client;
-use rand::Rng;
+use rand::{distributions::Alphanumeric, Rng};
 use base64::{engine::general_purpose, Engine as _};
+use bech32::decode as bech32_decode;
+
+use nostr::PublicKey;
+use secp256k1::{PublicKey as SecpPublicKey};
+use secp256k1::{Secp256k1, Message};
+use secp256k1::ecdsa::Signature;
+use secp256k1::hashes::{sha256, Hash};
+use nostr::prelude::*;
+use sha2::{Sha256, Digest};
+use secp256k1::{
+    XOnlyPublicKey, schnorr::Signature as SchnorrSignature
+};
 
 
-use crate::components::structs::auth::{Base64Request, VerificationResponse, Claims, InnerData, LoginRequest, OuterResponse, Payload, SignupRequest}; 
+use crate::components::structs::auth::{
+    Base64Request, 
+    VerifyLoginRequest,
+    ChallengeStore, 
+    ChallengeQuery,
+    Claims, 
+    InnerData, 
+    LoginRequest, 
+    OuterResponse, 
+    Payload, 
+    SignupRequest, 
+    VerificationResponse
+}; 
 use crate::components::database::database_query::create_room_for_user;
 
 // =================Signup==================
@@ -54,9 +79,10 @@ pub async fn register_user(
 
 
 // ====================JWT TOKEN===================
-fn create_jwt(user_id: i32 ) -> Result<String, jsonwebtoken::errors::Error> {
+fn create_jwt(user_id: i32) -> Result<String, jsonwebtoken::errors::Error> {
     dotenv().ok();
     let jwt_secret_key = env::var("JWT_SECRET").expect("JWT_SECRET not set");
+    println!("Using JWT_SECRET: {}", jwt_secret_key);
 
     let expiration = chrono::Utc::now()
         .checked_add_signed(chrono::Duration::hours(1))
@@ -69,35 +95,239 @@ fn create_jwt(user_id: i32 ) -> Result<String, jsonwebtoken::errors::Error> {
         exp: expiration,
     };
 
-    encode(
+    match encode(
         &Header::default(),
         &claims,
         &EncodingKey::from_secret(jwt_secret_key.as_bytes()),
-    )
+    ) {
+        Ok(token) => {
+            println!("JWT token created successfully");
+            Ok(token)
+        }
+        Err(e) => {
+            eprintln!("JWT creation error: {:?}", e);
+            Err(e)
+        }
+    }
 }
 
 
+
 // ===============Login==============
-pub async fn login_user(
+// pub async fn login_user(
+//     pool: web::Data<sqlx::PgPool>,
+//     form: web::Json<LoginRequest>,
+// ) -> impl Responder {
+//     println!("Login attempt...");
+//     let creds = &form.credentials;
+//     println!("Login attempt: {}", creds.email);
+//     let result = sqlx::query!(
+//         "SELECT id, email, password FROM users WHERE email = $1",
+//         creds.email
+//     )
+//     .fetch_one(pool.get_ref())
+//     .await;
+
+//     println!("{:?}", result);
+//     match result {
+//         Ok(user) => {
+//             match verify(&creds.password, &user.password) {
+//                 Ok(true) => {
+
+//                     let room_result = sqlx::query!(
+//                         "UPDATE rooms SET active = TRUE WHERE room_id = $1",
+//                         user.id
+//                     )
+//                     .execute(pool.get_ref())
+//                     .await;
+
+//                     if let Err(e) = room_result {
+//                         eprintln!("Failed to update room_info.active: {:?}", e);
+//                         return HttpResponse::InternalServerError()
+//                             .body("Failed to update active status.");
+//                     }
+//                     // Generate JWT
+//                     match create_jwt(user.id) {
+//                         Ok(token) => {
+//                             let cookie = Cookie::build("auth_token", token)
+//                                 .path("/")
+//                                 .http_only(true)
+//                                 .same_site(SameSite::Lax)
+//                                 .secure(false) // set to `true` in production (HTTPS)
+//                                 .expires(OffsetDateTime::now_utc() + Duration::hours(1))
+//                                 .finish();
+
+//                             HttpResponse::Ok()
+//                                 .cookie(cookie)
+//                                 .json(serde_json::json!({ "message": "Login successful" }))
+//                         },
+//                         Err(e) => {
+//                             eprintln!("JWT error: {:?}", e);
+//                             HttpResponse::InternalServerError().body("Failed to generate token.")
+//                         }
+//                     }
+//                 }
+//                 _ => HttpResponse::Unauthorized().body("Invalid credentials."),
+//             }
+//         }
+//         Err(sqlx::Error::RowNotFound) => {
+//             HttpResponse::Unauthorized().body("Invalid credentials.")
+//         }
+//         Err(e) => {
+//             eprintln!("Login DB error: {:?}", e);
+//             HttpResponse::InternalServerError().body("Server error.")
+//         }
+//     }
+// }
+
+pub async fn get_challenge(
+    store: web::Data<ChallengeStore>,
+    query: web::Query<ChallengeQuery>
+) -> impl Responder {
+    let challenge: String = rand::thread_rng()
+        .sample_iter(&Alphanumeric)
+        .take(32)
+        .map(char::from)
+        .collect();
+
+    store
+        .challenges
+        .lock()
+        .unwrap()
+        .insert(query.npub.clone(), challenge.clone());
+
+    println!("Challenge created for npub {}: {}", query.npub, challenge);
+    println!("Current challenges: {:?}", store.challenges.lock().unwrap().keys());
+
+    HttpResponse::Ok().json(serde_json::json!({"challenge": challenge}))
+}
+
+
+pub fn verify_signature(npub: &str, challenge: &String, sig_hex: &str) -> bool {
+    println!("Verifying signature:");
+    println!("npub: {}", npub);
+    println!("challenge: {}", challenge);
+    println!("sig_hex: {}", sig_hex);
+
+    
+
+    let pubkey = match nostr::PublicKey::from_bech32(npub) {
+        Ok(pk) => pk,
+        Err(_) => return false,
+    };
+
+    let sig_bytes = match hex::decode(sig_hex) {
+        Ok(b) => b,
+        Err(_) => return false,
+    };
+
+    let signature = match SchnorrSignature::from_slice(&sig_bytes) {
+        Ok(sig) => sig,
+        Err(_) => return false,
+    };
+
+    let challenge_hash = Sha256::digest(challenge.as_bytes());
+    let message = match Message::from_slice(&challenge_hash) {
+        Ok(m) => m,
+        Err(_) => return false,
+    };
+
+    let xonly_pubkey = match XOnlyPublicKey::from_slice(&pubkey.to_bytes()) {
+        Ok(pk) => pk,
+        Err(_) => return false,
+    };
+
+    let secp = Secp256k1::verification_only();
+    secp.verify_schnorr(&signature, &message, &xonly_pubkey).is_ok()
+}
+
+
+
+pub async fn verify_login(
+    pool: web::Data<sqlx::PgPool>,
+    store: web::Data<ChallengeStore>,
+    form: web::Json<VerifyLoginRequest>,
+) -> impl Responder {
+
+    println!("Verifying challenge for npub: {}", form.npub);
+    println!("Current challenges before removal: {:?}", store.challenges.lock().unwrap().keys());
+
+
+    let mut challenges = store.challenges.lock().unwrap();
+    let challenge = 
+        match challenges.remove(&form.npub) {
+            Some(ch) => ch,
+            None => return HttpResponse::Unauthorized().body("No challenge found or expired"),
+        };
+
+    if verify_signature(&form.npub, &challenge, &form.signature) {
+        return HttpResponse::Unauthorized().body("Invalid signature");
+    }
+
+    // Lookup user by npub
+    let user = sqlx::query!(
+        "SELECT id, npub FROM users WHERE npub = $1",
+        form.npub
+    )
+    .fetch_one(pool.get_ref())
+    .await;
+
+    match user {
+        Ok(user) => {
+            
+            // Update rooms.active if needed
+            let _ = sqlx::query!("UPDATE rooms SET active = TRUE WHERE room_id = $1", user.id)
+                .execute(pool.get_ref())
+                .await;
+                println!("User found: id = {}, npub = {:?}", user.id, user.npub);
+            match create_jwt(user.id) {
+                Ok(token) => {
+                    let cookie = Cookie::build("auth_token", token)
+                        .path("/")
+                        .http_only(true)
+                        .same_site(SameSite::Lax)
+                        .secure(false) // true in prod
+                        .expires(OffsetDateTime::now_utc() + Duration::hours(1))
+                        .finish();
+
+                    HttpResponse::Ok()
+                        .cookie(cookie)
+                        .json(serde_json::json!({ "message": "Login successful" }))
+                }
+                Err(_) => HttpResponse::InternalServerError().body("Failed to generate token"),
+            }
+        }
+        Err(sqlx::Error::RowNotFound) => HttpResponse::Unauthorized().body("User not found"),
+        Err(_) => HttpResponse::InternalServerError().body("DB error"),
+    }
+}
+
+pub async fn login(
     pool: web::Data<sqlx::PgPool>,
     form: web::Json<LoginRequest>,
 ) -> impl Responder {
     println!("Login attempt...");
-    let creds = &form.credentials;
-    println!("Login attempt: {}", creds.email);
+
+    
+    let pubkey_bech32 = &form.nsec;
+
+    println!("Derived public key (npub): {}", pubkey_bech32);
+
+    // Query user by public key
     let result = sqlx::query!(
-        "SELECT id, email, password FROM users WHERE email = $1",
-        creds.email
+        "SELECT id, npub FROM users WHERE npub = $1",
+        pubkey_bech32
     )
     .fetch_one(pool.get_ref())
     .await;
 
     println!("{:?}", result);
+
     match result {
         Ok(user) => {
-            match verify(&creds.password, &user.password) {
-                Ok(true) => {
-
+            if let Some(stored_npub) = user.npub.as_ref() {
+                if pubkey_bech32 == stored_npub {
+                    // Update room active flag
                     let room_result = sqlx::query!(
                         "UPDATE rooms SET active = TRUE WHERE room_id = $1",
                         user.id
@@ -110,6 +340,7 @@ pub async fn login_user(
                         return HttpResponse::InternalServerError()
                             .body("Failed to update active status.");
                     }
+
                     // Generate JWT
                     match create_jwt(user.id) {
                         Ok(token) => {
@@ -117,21 +348,24 @@ pub async fn login_user(
                                 .path("/")
                                 .http_only(true)
                                 .same_site(SameSite::Lax)
-                                .secure(false) // set to `true` in production (HTTPS)
+                                .secure(false) // set to `true` in production with HTTPS
                                 .expires(OffsetDateTime::now_utc() + Duration::hours(1))
                                 .finish();
 
                             HttpResponse::Ok()
                                 .cookie(cookie)
                                 .json(serde_json::json!({ "message": "Login successful" }))
-                        },
+                        }
                         Err(e) => {
                             eprintln!("JWT error: {:?}", e);
                             HttpResponse::InternalServerError().body("Failed to generate token.")
                         }
                     }
+                } else {
+                    HttpResponse::Unauthorized().body("Invalid credentials.")
                 }
-                _ => HttpResponse::Unauthorized().body("Invalid credentials."),
+            } else {
+                HttpResponse::Unauthorized().body("User has no public key.")
             }
         }
         Err(sqlx::Error::RowNotFound) => {
@@ -143,6 +377,7 @@ pub async fn login_user(
         }
     }
 }
+
 
 pub async fn logout_user(
     req: HttpRequest,
@@ -226,7 +461,7 @@ fn decode_qr(base64_str: &str) -> Result<String, Box<dyn std::error::Error>> {
     println!("Decoding QR code: {}", base64_data);
 
     let decoded_data = general_purpose::STANDARD.decode(base64_data).unwrap();
-    let img = image::load_from_memory(&decoded_data)?.to_rgba8();
+    let img = ::image::load_from_memory(&decoded_data)?.to_rgba8();
 
     let decoder = default_decoder();
     let results = decoder.decode(&img);
