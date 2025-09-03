@@ -2,19 +2,26 @@ import { useState, useEffect } from "react";
 import { useParams } from "react-router-dom";
 import QuillEditor from "./Quill/QuillEditor";
 import VideoConference from "./Video/VideoConference";
-import VideoConference2 from "./Video/VideoConference2";
+// import VideoConference2 from "./Video/VideoConference2";
 import AdminSidebar from "./Admin/Sidebar/Sidebar";
 import ChatSidebar from "./Chat/Chat";
 import AiChatSidebar from "./Chat/AiChat";
 import { Container, Row, Col, Modal, Button, Form } from "react-bootstrap";
+import { useEndCall } from "./Utils/RoomUtils";
+import { leaveRoom } from './Utils/RoomUtils';
+import { useQuillState } from "./States/QuillStates"; 
+import { useNavigate } from "react-router-dom";
 
 function SessionPage() {
+  const navigate = useNavigate();
   const { room } = useParams();
   const queryParams = new URLSearchParams(window.location.search);
   const role = queryParams.get("role");
-
   const [showModal, setShowModal] = useState(true);
   const [username, setUsername] = useState("");
+  
+  const {handleEndCall} = useEndCall();
+  const clearYjsContent = useQuillState(state => state.clearYjsContent);
 
   // If admin, skip modal
   useEffect(() => {
@@ -71,6 +78,13 @@ function SessionPage() {
             </Col>
             <Col md={6}>
               <VideoConference />
+                <Row className="text-center">
+                  <Col>
+                  <button onClick={() => handleEndCall(room, role, navigate, clearYjsContent, leaveRoom)} className="btn btn-danger">
+                    End Call 
+                  </button>
+                  </Col>
+                </Row>
             </Col>
           </Row>
         </Container>
