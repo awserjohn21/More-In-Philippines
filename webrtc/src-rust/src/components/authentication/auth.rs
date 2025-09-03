@@ -113,72 +113,7 @@ fn create_jwt(user_id: i32) -> Result<String, jsonwebtoken::errors::Error> {
 
 
 
-// ===============Login==============
-// pub async fn login_user(
-//     pool: web::Data<sqlx::PgPool>,
-//     form: web::Json<LoginRequest>,
-// ) -> impl Responder {
-//     println!("Login attempt...");
-//     let creds = &form.credentials;
-//     println!("Login attempt: {}", creds.email);
-//     let result = sqlx::query!(
-//         "SELECT id, email, password FROM users WHERE email = $1",
-//         creds.email
-//     )
-//     .fetch_one(pool.get_ref())
-//     .await;
-
-//     println!("{:?}", result);
-//     match result {
-//         Ok(user) => {
-//             match verify(&creds.password, &user.password) {
-//                 Ok(true) => {
-
-//                     let room_result = sqlx::query!(
-//                         "UPDATE rooms SET active = TRUE WHERE room_id = $1",
-//                         user.id
-//                     )
-//                     .execute(pool.get_ref())
-//                     .await;
-
-//                     if let Err(e) = room_result {
-//                         eprintln!("Failed to update room_info.active: {:?}", e);
-//                         return HttpResponse::InternalServerError()
-//                             .body("Failed to update active status.");
-//                     }
-//                     // Generate JWT
-//                     match create_jwt(user.id) {
-//                         Ok(token) => {
-//                             let cookie = Cookie::build("auth_token", token)
-//                                 .path("/")
-//                                 .http_only(true)
-//                                 .same_site(SameSite::Lax)
-//                                 .secure(false) // set to `true` in production (HTTPS)
-//                                 .expires(OffsetDateTime::now_utc() + Duration::hours(1))
-//                                 .finish();
-
-//                             HttpResponse::Ok()
-//                                 .cookie(cookie)
-//                                 .json(serde_json::json!({ "message": "Login successful" }))
-//                         },
-//                         Err(e) => {
-//                             eprintln!("JWT error: {:?}", e);
-//                             HttpResponse::InternalServerError().body("Failed to generate token.")
-//                         }
-//                     }
-//                 }
-//                 _ => HttpResponse::Unauthorized().body("Invalid credentials."),
-//             }
-//         }
-//         Err(sqlx::Error::RowNotFound) => {
-//             HttpResponse::Unauthorized().body("Invalid credentials.")
-//         }
-//         Err(e) => {
-//             eprintln!("Login DB error: {:?}", e);
-//             HttpResponse::InternalServerError().body("Server error.")
-//         }
-//     }
-// }
+// ===============Login v1.2=====================
 
 pub async fn get_challenge(
     store: web::Data<ChallengeStore>,
@@ -260,7 +195,7 @@ pub async fn verify_login(
             None => return HttpResponse::Unauthorized().body("No challenge found or expired"),
         };
 
-    if verify_signature(&form.npub, &challenge, &form.signature) {
+    if !verify_signature(&form.npub, &challenge, &form.signature) {
         return HttpResponse::Unauthorized().body("Invalid signature");
     }
 
@@ -302,81 +237,83 @@ pub async fn verify_login(
     }
 }
 
-pub async fn login(
-    pool: web::Data<sqlx::PgPool>,
-    form: web::Json<LoginRequest>,
-) -> impl Responder {
-    println!("Login attempt...");
+
+//================Login v1.0=====================
+// pub async fn login(
+//     pool: web::Data<sqlx::PgPool>,
+//     form: web::Json<LoginRequest>,
+// ) -> impl Responder {
+//     println!("Login attempt...");
 
     
-    let pubkey_bech32 = &form.nsec;
+//     let pubkey_bech32 = &form.nsec;
 
-    println!("Derived public key (npub): {}", pubkey_bech32);
+//     println!("Derived public key (npub): {}", pubkey_bech32);
 
-    // Query user by public key
-    let result = sqlx::query!(
-        "SELECT id, npub FROM users WHERE npub = $1",
-        pubkey_bech32
-    )
-    .fetch_one(pool.get_ref())
-    .await;
+//     // Query user by public key
+//     let result = sqlx::query!(
+//         "SELECT id, npub FROM users WHERE npub = $1",
+//         pubkey_bech32
+//     )
+//     .fetch_one(pool.get_ref())
+//     .await;
 
-    println!("{:?}", result);
+//     println!("{:?}", result);
 
-    match result {
-        Ok(user) => {
-            if let Some(stored_npub) = user.npub.as_ref() {
-                if pubkey_bech32 == stored_npub {
-                    // Update room active flag
-                    let room_result = sqlx::query!(
-                        "UPDATE rooms SET active = TRUE WHERE room_id = $1",
-                        user.id
-                    )
-                    .execute(pool.get_ref())
-                    .await;
+//     match result {
+//         Ok(user) => {
+//             if let Some(stored_npub) = user.npub.as_ref() {
+//                 if pubkey_bech32 == stored_npub {
+//                     // Update room active flag
+//                     let room_result = sqlx::query!(
+//                         "UPDATE rooms SET active = TRUE WHERE room_id = $1",
+//                         user.id
+//                     )
+//                     .execute(pool.get_ref())
+//                     .await;
 
-                    if let Err(e) = room_result {
-                        eprintln!("Failed to update room_info.active: {:?}", e);
-                        return HttpResponse::InternalServerError()
-                            .body("Failed to update active status.");
-                    }
+//                     if let Err(e) = room_result {
+//                         eprintln!("Failed to update room_info.active: {:?}", e);
+//                         return HttpResponse::InternalServerError()
+//                             .body("Failed to update active status.");
+//                     }
 
-                    // Generate JWT
-                    match create_jwt(user.id) {
-                        Ok(token) => {
-                            let cookie = Cookie::build("auth_token", token)
-                                .path("/")
-                                .http_only(true)
-                                .same_site(SameSite::Lax)
-                                .secure(false) // set to `true` in production with HTTPS
-                                .expires(OffsetDateTime::now_utc() + Duration::hours(1))
-                                .finish();
+//                     // Generate JWT
+//                     match create_jwt(user.id) {
+//                         Ok(token) => {
+//                             let cookie = Cookie::build("auth_token", token)
+//                                 .path("/")
+//                                 .http_only(true)
+//                                 .same_site(SameSite::Lax)
+//                                 .secure(false) // set to `true` in production with HTTPS
+//                                 .expires(OffsetDateTime::now_utc() + Duration::hours(1))
+//                                 .finish();
 
-                            HttpResponse::Ok()
-                                .cookie(cookie)
-                                .json(serde_json::json!({ "message": "Login successful" }))
-                        }
-                        Err(e) => {
-                            eprintln!("JWT error: {:?}", e);
-                            HttpResponse::InternalServerError().body("Failed to generate token.")
-                        }
-                    }
-                } else {
-                    HttpResponse::Unauthorized().body("Invalid credentials.")
-                }
-            } else {
-                HttpResponse::Unauthorized().body("User has no public key.")
-            }
-        }
-        Err(sqlx::Error::RowNotFound) => {
-            HttpResponse::Unauthorized().body("Invalid credentials.")
-        }
-        Err(e) => {
-            eprintln!("Login DB error: {:?}", e);
-            HttpResponse::InternalServerError().body("Server error.")
-        }
-    }
-}
+//                             HttpResponse::Ok()
+//                                 .cookie(cookie)
+//                                 .json(serde_json::json!({ "message": "Login successful" }))
+//                         }
+//                         Err(e) => {
+//                             eprintln!("JWT error: {:?}", e);
+//                             HttpResponse::InternalServerError().body("Failed to generate token.")
+//                         }
+//                     }
+//                 } else {
+//                     HttpResponse::Unauthorized().body("Invalid credentials.")
+//                 }
+//             } else {
+//                 HttpResponse::Unauthorized().body("User has no public key.")
+//             }
+//         }
+//         Err(sqlx::Error::RowNotFound) => {
+//             HttpResponse::Unauthorized().body("Invalid credentials.")
+//         }
+//         Err(e) => {
+//             eprintln!("Login DB error: {:?}", e);
+//             HttpResponse::InternalServerError().body("Server error.")
+//         }
+//     }
+// }
 
 
 pub async fn logout_user(
