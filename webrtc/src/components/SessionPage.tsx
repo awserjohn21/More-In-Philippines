@@ -8,7 +8,7 @@ import ChatSidebar from "./Chat/Chat";
 import AiChatSidebar from "./Chat/AiChat";
 import { Container, Row, Col, Modal, Button, Form } from "react-bootstrap";
 import { useEndCall } from "./Utils/RoomUtils";
-import { leaveRoom } from './Utils/RoomUtils';
+import { leaveRoom } from "./Utils/RoomUtils";
 import { useQuillState } from "./States/QuillStates"; 
 import { useNavigate } from "react-router-dom";
 
