@@ -28,7 +28,8 @@ pub struct LoginRequest {
 #[derive(Deserialize)]
 pub struct VerifyLoginRequest {
     pub npub: String,
-    pub signature: String
+    pub signature: String,
+    pub event: NostrEventPayload,
 }
 
 #[derive(Deserialize)]
@@ -49,16 +50,14 @@ impl ChallengeStore {
         }
     }
 }
-// #[derive(Deserialize)]
-// pub struct NostrEvents {
-//     pub id: String,
-//     pub pubkey: String,
-//     pub sig: String,
-//     pub kind: u32,
-//     pub created_at: i64,
-//     pub tags: Vec<Vec<String>>,
-//     pub content: String,
-// }
+#[derive(Deserialize)]
+pub struct NostrEventPayload {
+    pub kind: u32,
+    pub created_at: u64,
+    pub tags: Vec<Vec<String>>,
+    pub content: String,
+    pub pubkey: String,
+}
 
 // JWT TOKEN
 #[derive(Serialize, Deserialize)]
