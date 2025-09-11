@@ -1,5 +1,5 @@
 
-use actix_web::{web, HttpResponse, Responder, HttpRequest};
+use actix_web::{error::InternalError, web, HttpRequest, HttpResponse, Responder};
 use bcrypt::{hash, verify};
 use jsonwebtoken::{encode, EncodingKey, Header, decode, DecodingKey, Validation};
 use chrono;
@@ -15,7 +15,7 @@ use bech32::decode as bech32_decode;
 
 use nostr::PublicKey;
 use secp256k1::{PublicKey as SecpPublicKey};
-use secp256k1::{Secp256k1, Message};
+use secp256k1::{Secp256k1, Message, Keypair, SecretKey as SecpSecretKey};
 use secp256k1::ecdsa::Signature;
 use secp256k1::hashes::{sha256, Hash};
 use nostr::prelude::*;
@@ -23,20 +23,12 @@ use sha2::{Sha256, Digest};
 use secp256k1::{
     XOnlyPublicKey, schnorr::Signature as SchnorrSignature
 };
+use std::str::FromStr;
+use ::hex;
 
 
 use crate::components::structs::auth::{
-    Base64Request, 
-    VerifyLoginRequest,
-    ChallengeStore, 
-    ChallengeQuery,
-    Claims, 
-    InnerData, 
-    LoginRequest, 
-    OuterResponse, 
-    Payload, 
-    SignupRequest, 
-    VerificationResponse
+    Base64Request, ChallengeQuery, ChallengeStore, Claims, InnerData, LoginRequest, NostrEventPayload, OuterResponse, Payload, SignupRequest, VerificationResponse, VerifyLoginRequest
 }; 
 use crate::components::database::database_query::create_room_for_user;
 
@@ -485,3 +477,62 @@ pub async fn verify_id(req: web::Json<Base64Request>) -> impl Responder {
     }
 }
 
+
+// ===============Lawyer Metadata Verfication===============
+pub async fn sign_lawyer(req: HttpRequest, mut event: web::Json<NostrEventPayload>) -> impl Responder {
+
+    // Verify jwt token
+    let claims = match check_auth(&req) {
+        Ok(claims) => claims,
+        Err(resp) => return resp, // Unauthorized if token is missing/invalid
+    };
+
+    
+    println!("Received event: {:?}", event);
+    
+    // Add is_lawyer attribute to tags
+    let add_as_lawyer_res = match event.add_as_lawyer() {
+        Ok(res) => res,
+        Err(e) => return HttpResponse::BadRequest().body(format!("Error adding lawyer metadata: {}", e))
+    };
+
+    // CustomMetadata for signing the needed properties 
+    let metadata = event.to_custom_metadata_struct();
+
+    // Serialize CustomMetadata to string
+    let metadata_string = match serde_json::to_string(&metadata) {
+        Ok(string) => string,
+        Err(e) => return HttpResponse::InternalServerError().body(format!("Error serializing custom metadata: {}", e))
+    };
+
+    // Create digest from the metadata
+    let hashed_metadata: [u8; 32] = Sha256::digest(metadata_string.as_bytes()).into();
+    let message_digest = Message::from_digest(hashed_metadata);
+
+    println!("hashed metadata: {:?}", hashed_metadata);
+
+    // Setup key using sk in .env
+    let secp = Secp256k1::new();
+
+    let key_pair = {
+
+        let sk_string = std::env::var("AUTODRAFTER_SECRET").expect("Autodrafter sk not set");
+        let sk_str = sk_string.as_str();
+
+        let sk = match SecpSecretKey::from_str(sk_str) {
+            Ok(sk) => sk,
+            Err(e) => panic!()
+        };
+
+        Keypair::from_secret_key(&secp, &sk)
+    };
+
+    // Sign digest
+    let signature = secp.sign_schnorr(&message_digest, &key_pair);
+
+    // convert to hex str
+    let signature_str = hex::encode(signature.serialize());
+    
+    // Respond to the client
+    HttpResponse::Ok().body("Event received and processed!")
+}

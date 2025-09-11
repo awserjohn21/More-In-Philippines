@@ -50,13 +50,36 @@ impl ChallengeStore {
         }
     }
 }
-#[derive(Deserialize)]
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct CustomMetadata {
+    pubkey: String,
+    tags: Vec<Vec<String>>
+}
+
+#[derive(Deserialize, Debug)]
 pub struct NostrEventPayload {
     pub kind: u32,
     pub created_at: u64,
     pub tags: Vec<Vec<String>>,
     pub content: String,
     pub pubkey: String,
+} impl NostrEventPayload {
+    pub fn add_as_lawyer(&mut self) -> Result<String, Box<dyn std::error::Error>> {
+
+        if !(self.kind >= 10000 && self.kind <= 20000) {
+            return Err("Kind not set for custom metadata".into());
+        }
+
+        self.tags.push(vec!["attr".to_string(), "is_lawyer".to_string(), "true".to_string()]);
+        Ok("Added as lawyer".to_string())
+    }
+    pub fn to_custom_metadata_struct(&self) -> CustomMetadata {
+        return CustomMetadata {
+            pubkey: self.pubkey.clone(),
+            tags: self.tags.clone()
+        }
+    }
 }
 
 // JWT TOKEN
@@ -100,4 +123,32 @@ pub struct OuterResponse {
 #[derive(Deserialize)]
 pub struct InnerData {
     pub access_token: String,
+}
+
+
+#[cfg(test)]
+mod tests {
+    use nostr::{event::kind, types::metadata};
+
+    use super::*;
+
+    #[test]
+    fn test_add_attr() {
+        let mut event: NostrEventPayload = NostrEventPayload{
+            kind: 1,
+            created_at: 123,
+            tags: vec![],
+            content: "".to_string(),
+            pubkey: "public key".to_string(),
+        };
+        event.add_as_lawyer();
+    
+        println!("{:?}",event);
+
+        
+
+        // let metadata_tag: MetadataTag = serde_json::from_str(json).unwrap();
+
+        println!("event: {:?}", event);
+    }
 }

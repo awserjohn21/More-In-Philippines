@@ -12,7 +12,7 @@ mod components;
 use crate::components::api::ai_chat::handle_chat;
 use crate::components::structs::auth::ChallengeStore;
 use crate::components::websockets::video_conference::{ws_index, WebSocketManager};
-use crate::components::authentication::auth::{get_challenge, logout_user, register_user, verify_id, verify_login, verify_token};
+use crate::components::authentication::auth::{get_challenge, logout_user, register_user, verify_id, verify_login, verify_token, sign_lawyer};
 use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table};
 use crate::components::authentication::database_admin::{get_user_room, get_user_info, get_data};
 
@@ -61,6 +61,7 @@ async fn main() -> std::io::Result<()> {
             .route("api/logout", web::post().to(logout_user))
             .route("/api/idp_verify", web::post().to(verify_id))
             .route("/api/verify", web::get().to(verify_token))
+            .route("/sign_lawyer", web::post().to(sign_lawyer))
 
             //Database
             .route("/db_api/users", web::get().to(get_users_table))
