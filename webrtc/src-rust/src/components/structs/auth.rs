@@ -54,10 +54,19 @@ impl ChallengeStore {
 #[derive(Serialize, Deserialize, Debug)]
 pub struct CustomMetadata {
     pubkey: String,
-    tags: Vec<Vec<String>>
+    pub tags: Vec<Vec<String>>
+
+        // "pubkey": "userpubkey1",
+        // "tags": [
+        //     [
+        //         "attr",
+        //         "is_lawyer",
+        //         "true"
+        //     ]
+        // ]
 }
 
-#[derive(Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct NostrEventPayload {
     pub kind: u32,
     pub created_at: u64,
@@ -74,12 +83,39 @@ pub struct NostrEventPayload {
         self.tags.push(vec!["attr".to_string(), "is_lawyer".to_string(), "true".to_string()]);
         Ok("Added as lawyer".to_string())
     }
-    pub fn to_custom_metadata_struct(&self) -> CustomMetadata {
-        return CustomMetadata {
-            pubkey: self.pubkey.clone(),
-            tags: self.tags.clone()
-        }
+    pub fn to_custom_metadata_struct_with_sig(&self) -> Result<(CustomMetadata, String), Box<dyn std::error::Error>> {
+        let (attr, signature) = match self.extract_metadata() {
+            Ok((attr, signature)) => (attr, signature),
+            Err(e) => return Err(e)
+        };
+
+
+        return Ok((
+            CustomMetadata {
+                pubkey: self.pubkey.clone(),
+                tags: attr
+            },
+            signature
+        ))
     }
+    pub fn extract_metadata(&self) -> Result<(Vec<Vec<String>>, String), Box<dyn std::error::Error>> {
+        let mut metadata: Vec<Vec<String>> = vec![];
+        let mut signature: String = "".to_string();
+        for tag in self.tags.iter() {
+            if tag[0] == "attr" {
+                metadata.push(tag.clone());
+            }
+            else if tag[0] == "attestation" {
+                signature = tag[2].to_string();
+            }
+            else {
+                return Err(format!("Invalid attribute tag \"{}\"", tag[0].as_str()).into());
+            }
+        }
+
+        Ok((metadata, signature))
+    }
+
 }
 
 // JWT TOKEN
