@@ -15,14 +15,14 @@ pub async fn get_user_info(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
 
     let result = sqlx::query_as!(
         UserInfo,
-        "SELECT id, name, email FROM users WHERE id = $1",
+        "SELECT id, npub FROM users WHERE npub = $1",
         claims.sub
     )
     .fetch_one(pool.get_ref())
     .await;
 
     match result {
-        Ok(user) => HttpResponse::Ok().json(serde_json::json!({ "name": user.name })),
+        Ok(user) => HttpResponse::Ok().json(serde_json::json!({ "user": user })),
         Err(_) => HttpResponse::InternalServerError().body("User not found"),
     }
 }
@@ -38,7 +38,7 @@ pub async fn get_user_room(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
     let result = sqlx::query_as!(
         RoomInfo,
         "SELECT room_id, room_name, user_count, active FROM rooms WHERE room_id = $1",
-        claims.sub
+        claims.user_id
     )
     .fetch_one(pool.get_ref())
     .await;
@@ -64,7 +64,7 @@ pub async fn get_data(
     let result = sqlx::query_as!(
         DataInfo,
         "Select id, ticket_number, name, description, docs, image, lawyer_id, created_at::date as created_at from tickets WHERE lawyer_id = $1",
-        claims.sub
+        claims.user_id
     ).
     fetch_all(pool.get_ref())
     .await;
