@@ -4,6 +4,7 @@ import SessionPage from '../SessionPage';
 import Login from '../Auth/login';
 import AdminMain from '../Admin/AdminMain';
 import Signup from '../Auth/signup';
+import Feed from '../Feed/feed';
 // import Step1 from '../components/Auth/credsVerification';
 // import Step2 from '../components/Auth/idVerification';
 // import Step3 from '../components/Auth/faceVerification';
@@ -18,6 +19,7 @@ function Main() {
           <Route path="/admin" element={<Login />} />
           <Route path="/signup" element={<Signup />} />
           <Route path='/admin/dashboard' element={<AdminMain />} />
+          <Route path='/feed' element={<Feed />} />
           
           {/* <Route path='/signup/credsverification' element={<Step1 />} />
           <Route path='/signup/idverification' element={<Step2 />} />

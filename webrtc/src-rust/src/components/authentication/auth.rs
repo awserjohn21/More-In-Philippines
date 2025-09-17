@@ -507,10 +507,8 @@ pub async fn sign_lawyer(req: HttpRequest, mut event: web::Json<NostrEventPayloa
         Err(e) => return HttpResponse::InternalServerError().body(format!("Error serializing custom metadata: {}", e))
     };
 
-
     // println!("hashed metadata: {:?}", hashed_metadata);
 
-    
     let signature = sign_hash(&message_digest);
 
     let signature_string = hex::encode(signature.serialize());
@@ -577,11 +575,7 @@ fn sign_hash(message_digest: &Message) -> secp256k1::schnorr::Signature {
     let (secp, key_pair) = create_secp();
 
     // Sign digest
-    let signature = secp.sign_schnorr(&message_digest, &key_pair);
-
-    signature
-    // convert to hex str
-    // hex::encode(signature.serialize())
+    secp.sign_schnorr(&message_digest, &key_pair)
 }
 
 fn create_secp() -> (Secp256k1<All>, Keypair) {
