@@ -51,6 +51,7 @@ impl ChallengeStore {
     }
 }
 
+/// Metadata used for digital signature
 #[derive(Serialize, Deserialize, Debug)]
 pub struct CustomMetadata {
     pubkey: String,
@@ -62,7 +63,7 @@ pub struct CustomMetadata {
         //         "attr",
         //         "is_lawyer",
         //         "true"
-        //     ]
+        //     ],
         // ]
 }
 
@@ -74,6 +75,8 @@ pub struct NostrEventPayload {
     pub content: String,
     pub pubkey: String,
 } impl NostrEventPayload {
+
+    /// Push lawyer metadata \["attr", "is_lawyer", "true"\] to event tags
     pub fn add_as_lawyer(&mut self) -> Result<String, Box<dyn std::error::Error>> {
 
         if !(self.kind >= 10000 && self.kind <= 20000) {
@@ -83,6 +86,8 @@ pub struct NostrEventPayload {
         self.tags.push(vec!["attr".to_string(), "is_lawyer".to_string(), "true".to_string()]);
         Ok("Added as lawyer".to_string())
     }
+
+    /// Returns a tuple (CustomMetadata, Signature) from an event with attributes and attestation in tags
     pub fn to_custom_metadata_struct_with_sig(&self) -> Result<(CustomMetadata, String), Box<dyn std::error::Error>> {
         let (attr, signature) = match self.extract_metadata() {
             Ok((attr, signature)) => (attr, signature),
@@ -98,6 +103,7 @@ pub struct NostrEventPayload {
             signature
         ))
     }
+    /// Returns a tuple (Attribute Vector, Signature) from an event with attributes and attestation in tags
     pub fn extract_metadata(&self) -> Result<(Vec<Vec<String>>, String), Box<dyn std::error::Error>> {
         let mut metadata: Vec<Vec<String>> = vec![];
         let mut signature: String = "".to_string();
