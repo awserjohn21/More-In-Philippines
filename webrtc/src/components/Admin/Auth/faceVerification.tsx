@@ -12,11 +12,11 @@ import {
     isLookingRight,
     isEyebrowsRaised,
     isSmiling
-  } from '../Utils/LivenessUtils';
+  } from '../../Utils/LivenessUtils';
 import axios from 'axios';
 import { Camera, CameraType } from 'react-camera-pro';
-import {verifyFaces} from '../Utils/FaceMatch';
-import { useIdState, useRegisterState } from '../States/AuthStates';
+import {verifyFaces} from '../../Utils/FaceMatch';
+import { useIdState, useRegisterState } from '../../States/AuthStates';
 
 const Step3: React.FC = () => {
   const videoRef = useRef<CameraType>(null);

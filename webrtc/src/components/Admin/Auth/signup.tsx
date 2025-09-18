@@ -4,8 +4,8 @@ import Step2 from "./idVerification";
 import Step3 from "./faceVerification";
 import Step4 from "./generateKey";
 
-import { isStep1Valid, isStep2Valid, isStep3Valid, isAllStepsValid } from "../Utils/GlobalUtils";
-import { useRegisterState, useIdState } from "../States/AuthStates";
+import { isStep1Valid, isStep2Valid, isStep3Valid, isAllStepsValid } from "../../Utils/GlobalUtils";
+import { useRegisterState, useIdState } from "../../States/AuthStates";
 
 
 const Signup = () => {

@@ -1,8 +1,9 @@
 import { Container, Row, Col, Form } from "react-bootstrap"
 import axios from "axios"
 
-import { SignupProps } from "../Props/SignupProps";
-import {useIdState} from "../States/AuthStates"
+import { API_URL } from "../../../config/api";
+import { SignupProps } from "../../Props/SignupProps";
+import {useIdState} from "../../States/AuthStates"
 
 
 const Step2 = ({onNext, onPrev}: SignupProps) => {
@@ -24,7 +25,7 @@ const Step2 = ({onNext, onPrev}: SignupProps) => {
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         try{
-            const response = await axios.post('http://localhost:6969/api/idp_verify', {
+            const response = await axios.post(`${API_URL}/api/idp_verify`, {
                 data: formData.id
             })
             console.log(response.data)
