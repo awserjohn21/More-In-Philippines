@@ -2,8 +2,9 @@ import { useState } from "react";
 import { Container, Row, Col, Form } from "react-bootstrap";
 import { Link, useNavigate } from "react-router-dom";
 import axios from "axios";
+import { API_URL } from "../../../config/api";
 import { generateSecretKey, getPublicKey, nip19 } from "nostr-tools";
-import { useRegisterState } from '../States/AuthStates';
+import { useRegisterState } from '../../States/AuthStates';
 
 function Step4() {
       const {formData: registerData, clearFormData} = useRegisterState((state) => state);
@@ -31,14 +32,9 @@ function Step4() {
         // 2. Send npub to backend for registration (never send nsec!)
         try {
 
-            const userinfo = await axios.post('http://localhost:6969/api/signup', {
-                name: registerData.name,
-                credentials: {
-                    email: registerData.email,
-                    password: registerData.password,
-                    npub: newNpub
-                }
-                
+            const userinfo = await axios.post(`${API_URL}/api/signup`, {
+                npub: newNpub,
+                is_lawyer: true
             })
 
             console.log(userinfo.data);

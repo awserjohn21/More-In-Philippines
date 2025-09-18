@@ -1,9 +1,9 @@
 import { Container, Row, Col, Form } from "react-bootstrap"
 import { Link } from "react-router-dom"
 
-import { SignupProps } from "../Props/SignupProps";
-import { isStep1Valid } from "../Utils/GlobalUtils";
-import { useRegisterState } from "../States/AuthStates"
+import { SignupProps } from "../../Props/SignupProps";
+import { isStep1Valid } from "../../Utils/GlobalUtils";
+import { useRegisterState } from "../../States/AuthStates"
 
 const Step1 = ({onNext}: SignupProps) => {
     const {formData, setFormData} = useRegisterState((state) => state)
@@ -15,7 +15,7 @@ const Step1 = ({onNext}: SignupProps) => {
     const verifyStep1 =  (e: React.FormEvent) => {
         e.preventDefault();
         try{
-            if (!formData.name.trim() || !formData.email.trim() || ![redacted].trim()) {
+            if (!formData.name.trim()) {
                 alert('Please fill in all fields')
                 return;
             }
@@ -32,22 +32,12 @@ const Step1 = ({onNext}: SignupProps) => {
             <Row>
                 <Col className="border border-dark rounded p-4">
                     <Form onSubmit={verifyStep1} className="d-flex flex-column align-items-center">
-                        <h1>Signup Login</h1>
+                        <h1>Lawyer Signup</h1>
                         <label>Name</label>
                         <input type="text" 
                             className="form-control mb-2"
                             value={formData.name}
                             onChange={(event) => handleInputChange('name', event)}/>
-                        <label>Email</label>
-                        <input type="email" 
-                            className="form-control mb-2"
-                            value={formData.email}
-                            onChange={(event) => handleInputChange('email', event)}/>
-                        <label>Password</label>
-                        <input type="password" 
-                            className="form-control mb-2"
-                            value={[redacted]}
-                            onChange={(event) => handleInputChange('password', event)}/>
                         <button type="submit" disabled={!isStep1Valid(formData)}>Next</button>
                     </Form>
                     <Link to="/admin">Already have an account?</Link>
