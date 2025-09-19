@@ -6,16 +6,12 @@ use serde::{Deserialize, Serialize};
 
 
 // Login & Signup
-#[derive(Deserialize)]
-pub struct Credentials {
-    pub email: String,
-    pub password: String,
-}
+
 
 #[derive(Deserialize)]
 pub struct SignupRequest {
-    pub name: String,
-    pub credentials: Credentials,
+    pub npub: String,
+    pub is_lawyer: bool
 }
 
 #[derive(Deserialize)]
@@ -62,7 +58,8 @@ pub struct NostrEventPayload {
 // JWT TOKEN
 #[derive(Serialize, Deserialize)]
 pub struct Claims {
-    pub sub: i32,
+    pub sub: String,
+    pub user_id: i32,
     pub role: String,
     pub exp: usize,
 }
@@ -70,8 +67,7 @@ pub struct Claims {
 #[derive(Serialize, Deserialize)]
 pub struct UserInfo {
     pub id: i32,
-    pub name: String,
-    pub email: String    
+    pub npub: String,
 }
 
 // QR Verfication

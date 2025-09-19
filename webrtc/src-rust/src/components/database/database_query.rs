@@ -1,8 +1,9 @@
-use actix_web::{web, HttpResponse, Responder};
+use actix_web::{web, HttpResponse, Responder, HttpRequest};
 
 
 use crate::components::structs::auth::UserInfo;
 use crate::components::structs::database::{RoomInfo}; 
+use crate::components::authentication::auth::check_auth;
 
 // pub async fn get_data(
 //     pool: web::Data<sqlx::PgPool>
@@ -64,8 +65,14 @@ pub async fn create_room_for_user(
 }
 
 pub async fn get_rooms(
+    req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
 ) -> impl Responder {
+    let _claims = match check_auth(&req) {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+
     let result = sqlx::query_as!(
         RoomInfo,
         "SELECT room_id, room_name, user_count, active FROM rooms"

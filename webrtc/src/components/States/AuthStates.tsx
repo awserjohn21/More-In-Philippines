@@ -19,8 +19,6 @@ export const useLoginState = create<LoginType>((set) => ({
 export const useRegisterState = create<RegisterType>((set) => ({
     formData: {
         name:"",
-        email:"",
-        password:"",
     },
     setFormData:(key, value) => set((state) => ({
         formData:{
@@ -28,7 +26,7 @@ export const useRegisterState = create<RegisterType>((set) => ({
             [key]: value
         }
     })),
-    clearFormData: () => set({formData: {name: "", email: "", password: ""}})
+    clearFormData: () => set({formData: {name: ""}})
 }))
 
 export const useIdState = create<IdType>((set) => ({

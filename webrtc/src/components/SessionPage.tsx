@@ -64,8 +64,8 @@ function SessionPage() {
 
       {!showModal && (
         <Container fluid>
-          <ChatSidebar userName={username} />
-          <AiChatSidebar userName={username} />
+          {/* <ChatSidebar userName={username} />
+          <AiChatSidebar userName={username} /> */}
           {role === "admin" && <AdminSidebar />}
           <Row className="pt-3">
             <Col md={6}>

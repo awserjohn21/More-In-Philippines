@@ -3,9 +3,13 @@ import { Container, Row, Col, Card, Navbar, Nav, Button } from "react-bootstrap"
 import { useNavigate } from "react-router-dom"
 import axios from "axios"
 
+import { convertToHex, fetchMetadata } from "../Utils/NostrUtils"
+import { API_URL } from "../../config/api"
 import { joinRoom } from "../Utils/RoomUtils"
 
+
 const MAX_USERS = 5;
+
 
 const AdminMain = () => {
     const navigate = useNavigate()
@@ -16,11 +20,19 @@ const AdminMain = () => {
     useEffect(() => {
         const fetchUser = async () => {
             try {
-                const db_result = await axios.get("http://localhost:6969/db_api/user", {
+                const db_result = await axios.get(`${API_URL}/db_api/user`, {
                     withCredentials: true
                 });
-                console.log("db_result", db_result.data);
-                setName(db_result.data.name);
+                console.log("db_user", db_result.data);
+
+                const npub = db_result.data.user.npub;
+                const pubkey = convertToHex(npub);
+                const metadata = await fetchMetadata(pubkey as string);
+                const md = metadata as any;
+                console.log("md", md);
+                db_result.data.user.name = md?.display_name || "Unknown";
+                setName(db_result.data.user.name);
+
             } catch (error) {
                 console.error("Not Authenticated", error)
                 navigate("/admin");
@@ -29,11 +41,19 @@ const AdminMain = () => {
 
         const fetchUserRoom = async () => {
             try {
-                const room_result = await axios.get("http://localhost:6969/db_api/user_room", {
+                const room_result = await axios.get(`${API_URL}/db_api/user_room`, {
                     withCredentials: true
                 })
                 console.log("room_result", room_result.data);
-                setRoom(room_result.data);
+
+                const npub = room_result.data.room_name;
+                const pubkey = convertToHex(npub);
+                const metadata = await fetchMetadata(pubkey as string);
+                const md = metadata as any;
+                console.log("md", md);
+                room_result.data.host = md?.display_name || "Unknown";
+
+                setRoom(room_result.data,);
             } catch (error) {
                 console.error("Not Authenticated", error)
                 navigate("/admin");
@@ -42,10 +62,10 @@ const AdminMain = () => {
 
         const fecthData = async () => {
             try {
-                const data_result = await axios.get("http://localhost:6969/db_api/data", {
+                const data_result = await axios.get(`${API_URL}/db_api/data`, {
                     withCredentials: true
                 })
-                console.log("data_result", data_result.data);
+                console.log("data_tickets", data_result.data);
                 setData(data_result.data);
             } catch (error) {
                 console.error("Not Authenticated", error)
@@ -59,7 +79,7 @@ const AdminMain = () => {
 
       const onLogout = async () => {
         try {
-          await axios.post("http://localhost:6969/api/logout", {}, {
+          await axios.post(`${API_URL}/api/logout`, {}, {
             withCredentials: true
           });
           navigate("/admin");
@@ -111,7 +131,7 @@ const AdminMain = () => {
                             <h1 className="mb-4">Welcome, {name}</h1>
                             {room ? (
                                 <div className="p-3 border border-dark rounded shadow-sm mb-4" key={room.room_id}>
-                                    <h4>Room: {room.room_name}</h4>
+                                    <h4>Room: {room.room_id}</h4>
                                     <p>{room.host}</p>
                                     <p>Status: {room.active ? 'Active 🟢' : 'Inactive 🔴'}</p>
                                     <p>Users: {room.user_count} / {MAX_USERS}</p>

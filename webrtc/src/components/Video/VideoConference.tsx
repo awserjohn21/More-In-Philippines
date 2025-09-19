@@ -5,7 +5,8 @@ import { v4 as uuidv4 } from "uuid";
 import { Container, Row, Col } from "react-bootstrap";
 import axios from "axios";
 import { useCallTypes } from "../States/GlobalTypes";
-
+import { API_URL } from "../../config/api";
+import { WS_URL_PEER } from "../../config/api";
 
 
 const VideoChat: React.FC = () => {
@@ -22,7 +23,7 @@ const VideoChat: React.FC = () => {
 
   const verifyAdmin = async (): Promise<boolean> => {
     try {
-      const response = await axios.get("http://localhost:6969/api/verify", {
+      const response = await axios.get(`${API_URL}/api/verify`, {
         withCredentials: true,
       });
       console.log("Admin verification successful:", response.data);
@@ -123,7 +124,7 @@ const VideoChat: React.FC = () => {
     };
 
     init();
-    const ws = new WebSocket(`ws://localhost:6969/ws/${room}`);
+    const ws = new WebSocket(`${WS_URL_PEER}/ws/${room}`);
     socketRef.current = ws;
 
     ws.onopen = () => console.log("✅ WS connected");
@@ -132,9 +133,10 @@ const VideoChat: React.FC = () => {
 
     const myPeerId = uuidv4(); // 🎯 custom UUID
     const peer = new Peer(myPeerId, {
-      host: "localhost",
+      host: "192.168.1.105",
       port: 9000,
       path: "/peerjs",
+      // secure: true,
       debug: 3,
     });
     peerRef.current = peer;
