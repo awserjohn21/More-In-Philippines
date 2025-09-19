@@ -2,9 +2,7 @@ import { SignupCredsProps, SignupIDProps, SignupFaceProps } from "../Props/Signu
 
 export const isStep1Valid = (formData: SignupCredsProps) => {
     return (
-        formData.name.trim() !== "" &&
-        formData.email.trim() !== "" &&
-        [redacted].trim() !== ""
+        formData.name.trim() !== ""
     );
 }
 export const isStep2Valid = (formData: SignupIDProps) => {

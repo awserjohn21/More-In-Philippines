@@ -6,12 +6,14 @@ use dotenv::dotenv;
 use sqlx::postgres::PgPoolOptions;
 use std::sync::Mutex;
 use std::collections::HashMap;
+use openssl::ssl::{SslAcceptor, SslFiletype, SslMethod};
 
 mod components;
 
 use crate::components::api::ai_chat::handle_chat;
 use crate::components::structs::auth::ChallengeStore;
 use crate::components::websockets::video_conference::{ws_index, WebSocketManager};
+
 use crate::components::authentication::auth::{get_challenge, logout_user, register_user, verify_id, verify_login, verify_token};
 use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table};
 use crate::components::authentication::database_admin::{get_user_room, get_user_info, get_data};
@@ -34,6 +36,17 @@ async fn main() -> std::io::Result<()> {
         .await
         .expect("DB connection failed");
 
+    // 🔥 Setup HTTPS with mkcert
+    let mut builder = SslAcceptor::mozilla_intermediate(SslMethod::tls()).unwrap();
+    builder
+        .set_private_key_file("~/Documents/GitHub/MIL-Online/webrtc/192.168.1.105+1-key.pem", SslFiletype::PEM)
+        .unwrap();
+    builder
+        .set_certificate_chain_file("~/Documents/GitHub/MIL-Online/webrtc/192.168.1.105+1.pem")
+        .unwrap();
+
+    // println!("Serving HTTPS at https://192.168.1.100:6969");
+
     HttpServer::new(move || {
         let cors = Cors::default()
             .allow_any_origin()
@@ -47,6 +60,7 @@ async fn main() -> std::io::Result<()> {
             .app_data(store.clone())
             .app_data(web::Data::new(server.clone()))
             .app_data(web::Data::new(pool.clone()))
+            
             
 
             //WebSockets
@@ -77,7 +91,7 @@ async fn main() -> std::io::Result<()> {
             //.route("/chat", web::get().to(ws_chat)) // WebSocket route
             
     })
-    .bind(("127.0.0.1", 6969))?
+    .bind(("0.0.0.0", 6969))?
     .run()
     .await
 }

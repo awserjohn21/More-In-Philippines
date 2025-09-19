@@ -5,8 +5,6 @@ export interface SignupProps {
 
 export interface SignupCredsProps {
     name: string;
-    email: string;
-    password: string;
     id?: string;
     face?: string | null;
 }

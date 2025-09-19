@@ -1,28 +1,20 @@
 
 use actix_web::{web, HttpResponse, Responder, HttpRequest};
-use bcrypt::{hash, verify};
+
 use jsonwebtoken::{encode, EncodingKey, Header, decode, DecodingKey, Validation};
 use chrono;
 use dotenv::dotenv;
-use serde_json::json;
-use std::env;
+
+use std::{env, str::FromStr};
 use actix_web::cookie::{Cookie, SameSite, time::{OffsetDateTime, Duration}};
 use bardecoder::{default_decoder};
 use reqwest::Client;
 use rand::{distributions::Alphanumeric, Rng};
 use base64::{engine::general_purpose, Engine as _};
-use bech32::decode as bech32_decode;
 
-use nostr::PublicKey;
-use secp256k1::{PublicKey as SecpPublicKey};
-use secp256k1::{Secp256k1, Message};
-use secp256k1::ecdsa::Signature;
-use secp256k1::hashes::{sha256, Hash};
 use nostr::prelude::*;
-use sha2::{Sha256, Digest};
-use secp256k1::{
-    XOnlyPublicKey, schnorr::Signature as SchnorrSignature
-};
+
+
 
 
 use crate::components::structs::auth::{
@@ -32,9 +24,10 @@ use crate::components::structs::auth::{
     ChallengeQuery,
     Claims, 
     InnerData, 
-    LoginRequest, 
+    // LoginRequest, 
     OuterResponse, 
     Payload, 
+    NostrEventPayload,
     SignupRequest, 
     VerificationResponse
 }; 
@@ -45,29 +38,33 @@ pub async fn register_user(
     pool: web::Data<sqlx::PgPool>,
     form: web::Json<SignupRequest>,
 ) -> impl Responder {
-    let creds = &form.credentials;
-    let hashed = hash(&creds.password, 10).unwrap();
-
     let user_result = sqlx::query!(
-        "INSERT INTO users (name, email, password) VALUES ($1, $2, $3) RETURNING id, name",
-        form.name,
-        creds.email,
-        hashed
+        "INSERT INTO users (npub, is_lawyer) VALUES ($1, $2) RETURNING id, npub, is_lawyer",
+        form.npub,
+        form.is_lawyer
     )
     .fetch_one(pool.get_ref())
     .await;
 
     match user_result {
         Ok(user) => {
-            if let Err(e) = create_room_for_user(pool.get_ref(), user.id, &user.name).await {
-                eprintln!("Room creation failed: {:?}", e);
-                return HttpResponse::InternalServerError().body("User created, but failed to create room.");
+            if user.is_lawyer {
+                if let Err(e) = create_room_for_user(pool.get_ref(), user.id, &user.npub).await {
+                    eprintln!("Room creation failed: {:?}", e);
+                    return HttpResponse::InternalServerError()
+                        .body("User created, but failed to create room.");
+                }
             }
 
             HttpResponse::Ok().json(serde_json::json!({
-                "message": "User and room registered successfully.",
+                "message": if user.is_lawyer {
+                    "Lawyer registered and room created successfully."
+                } else {
+                    "User registered successfully (no room created)."
+                },
                 "user_id": user.id,
-                "user_name": user.name
+                "user_name": user.npub,
+                "is_lawyer": user.is_lawyer
             }))
         }
         Err(e) => {
@@ -77,9 +74,8 @@ pub async fn register_user(
     }
 }
 
-
 // ====================JWT TOKEN===================
-fn create_jwt(user_id: i32) -> Result<String, jsonwebtoken::errors::Error> {
+fn create_jwt(npub: String, user_id: i32) -> Result<String, jsonwebtoken::errors::Error> {
     dotenv().ok();
     let jwt_secret_key = env::var("JWT_SECRET").expect("JWT_SECRET not set");
     println!("Using JWT_SECRET: {}", jwt_secret_key);
@@ -90,7 +86,8 @@ fn create_jwt(user_id: i32) -> Result<String, jsonwebtoken::errors::Error> {
         .timestamp() as usize;
 
     let claims = Claims {
-        sub: user_id,
+        sub: npub,
+        user_id: user_id,
         role: "admin".to_string(),
         exp: expiration,
     };
@@ -138,43 +135,89 @@ pub async fn get_challenge(
 }
 
 
-pub fn verify_signature(npub: &str, challenge: &String, sig_hex: &str) -> bool {
-    println!("Verifying signature:");
-    println!("npub: {}", npub);
-    println!("challenge: {}", challenge);
-    println!("sig_hex: {}", sig_hex);
+pub fn verify_signature(event: &NostrEventPayload, sig_hex: &str) -> bool {
+    use secp256k1::{Secp256k1, XOnlyPublicKey, Message, schnorr::Signature as SchnorrSignature};
+    use sha2::{Sha256, Digest};
 
-    
+    println!("\n--- Verifying Nostr Signature ---");
 
-    let pubkey = match nostr::PublicKey::from_bech32(npub) {
-        Ok(pk) => pk,
-        Err(_) => return false,
+    // Step 1: Serialize the event per NIP-01
+    let serialized = serde_json::json!([
+        0,
+        event.pubkey,
+        event.created_at,
+        event.kind,
+        event.tags,
+        event.content
+    ])
+    .to_string();
+
+    println!("Serialized event: {}", serialized);
+
+    let hash = Sha256::digest(serialized.as_bytes());
+    let hash_hex = hex::encode(&hash);
+
+    println!("SHA256 hash: {}", hash_hex);
+
+    let message = match Message::from_slice(&hash) {
+        Ok(m) => m,
+        Err(e) => {
+            println!("❌ Failed to parse message from hash: {:?}", e);
+            return false;
+        }
     };
 
+    // Step 2: Decode hex pubkey (not npub)
+    let pubkey = match nostr::PublicKey::from_str(&event.pubkey) {
+        Ok(pk) => pk,
+        Err(e) => {
+            println!("❌ Invalid bech32 pubkey (npub): {:?}, error: {:?}", event.pubkey, e);
+            return false;
+        }
+    };
+
+    // Step 3: Decode signature
     let sig_bytes = match hex::decode(sig_hex) {
         Ok(b) => b,
-        Err(_) => return false,
+        Err(e) => {
+            println!("❌ Failed to decode signature hex: {:?}, error: {:?}", sig_hex, e);
+            return false;
+        }
     };
 
     let signature = match SchnorrSignature::from_slice(&sig_bytes) {
         Ok(sig) => sig,
-        Err(_) => return false,
+        Err(e) => {
+            println!("❌ Failed to parse Schnorr signature: {:?}", e);
+            return false;
+        }
     };
 
-    let challenge_hash = Sha256::digest(challenge.as_bytes());
-    let message = match Message::from_slice(&challenge_hash) {
-        Ok(m) => m,
-        Err(_) => return false,
-    };
-
+    // Step 4: Decode pubkey as XOnlyPublicKey
     let xonly_pubkey = match XOnlyPublicKey::from_slice(&pubkey.to_bytes()) {
         Ok(pk) => pk,
-        Err(_) => return false,
+        Err(e) => {
+            println!("❌ Failed to convert pubkey to XOnly: {:?}", e);
+            return false;
+        }
     };
 
+    // Step 5: Verify the signature
     let secp = Secp256k1::verification_only();
-    secp.verify_schnorr(&signature, &message, &xonly_pubkey).is_ok()
+    let result = secp.verify_schnorr(&signature, &message, &xonly_pubkey);
+
+    match result {
+        Ok(_) => {
+            println!("✅ Signature verified successfully!");
+            true
+        }
+        Err(e) => {
+            println!("❌ Signature verification failed: {:?}", e);
+            false
+        }
+    }
 }
+
 
 
 
@@ -195,9 +238,13 @@ pub async fn verify_login(
             None => return HttpResponse::Unauthorized().body("No challenge found or expired"),
         };
 
-    if !verify_signature(&form.npub, &challenge, &form.signature) {
-        return HttpResponse::Unauthorized().body("Invalid signature");
-    }
+        if form.event.content != challenge {
+            return HttpResponse::Unauthorized().body("Challenge mismatch");
+        }
+        
+        if !verify_signature(&form.event, &form.signature) {
+            return HttpResponse::Unauthorized().body("Invalid signature");
+        }
 
     // Lookup user by npub
     let user = sqlx::query!(
@@ -215,7 +262,7 @@ pub async fn verify_login(
                 .execute(pool.get_ref())
                 .await;
                 println!("User found: id = {}, npub = {:?}", user.id, user.npub);
-            match create_jwt(user.id) {
+            match create_jwt(user.npub.clone(), user.id) {
                 Ok(token) => {
                     let cookie = Cookie::build("auth_token", token)
                         .path("/")
@@ -227,7 +274,8 @@ pub async fn verify_login(
 
                     HttpResponse::Ok()
                         .cookie(cookie)
-                        .json(serde_json::json!({ "message": "Login successful" }))
+                        .json(serde_json::json!({ "message": "Login successful",
+                                                "npub": user.npub }))
                 }
                 Err(_) => HttpResponse::InternalServerError().body("Failed to generate token"),
             }
@@ -329,7 +377,7 @@ pub async fn logout_user(
     // Use claims.sub (user_id) to deactivate the room
     let result = sqlx::query!(
         "UPDATE rooms SET active = FALSE WHERE room_id = $1",
-        claims.sub
+        claims.user_id
     )
     .execute(pool.get_ref())
     .await;

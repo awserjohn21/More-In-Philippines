@@ -6,6 +6,8 @@ import { WebsocketProvider } from "y-websocket";
 import { useParams } from "react-router-dom";
 import { useQuillState } from "../States/QuillStates";
 import {htmlToDelta} from "../Utils/QuilltoDelta"
+import { WS_URL_YJS } from "../../config/api";
+
 
 import "quill/dist/quill.snow.css"; // Import Quill styles
 import { registerClearYjsContent } from "../Utils/RoomUtils";
@@ -24,7 +26,7 @@ const QuillEditor: React.FC = () => {
     
     // Create a Yjs document
     const ydoc = new Y.Doc();
-    const provider = new WebsocketProvider("ws://localhost:1234", room || "default", ydoc);
+    const provider = new WebsocketProvider(`${WS_URL_YJS}`, room || "default", ydoc);
     const ytext = ydoc.getText("quill");
     ytextRef.current = ytext;
 
