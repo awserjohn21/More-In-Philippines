@@ -3,10 +3,10 @@ import { SimplePool, nip19, kinds, type Event, getPublicKey, finalizeEvent } fro
 const pool = new SimplePool();
 const RELAYS = [
   "wss://relay.damus.io",
-  "wss://relay.snort.social",
-  "wss://relay.primal.net",
-  "wss://nos.lol/",
-  "wss://nostr.wine/"
+  // "wss://relay.snort.social",
+  // "wss://relay.primal.net",
+  // "wss://nos.lol/",
+  // "wss://nostr.wine/"
 ];
 
 export const convertToHex = (npub: string): string | null => {
@@ -24,7 +24,7 @@ export const convertToHex = (npub: string): string | null => {
 
 export const fetchMetadata = async (pubkey: string): Promise<any | null> => {
   return new Promise((resolve, reject) => {
-    // getSigningKey();
+    getSigningKey();
     try {
       const sub = pool.subscribeMany(
         RELAYS,
@@ -36,7 +36,8 @@ export const fetchMetadata = async (pubkey: string): Promise<any | null> => {
           },
         ],
         {
-          onevent(event: Event) {
+          onevent(event: Event, relayUrl?: string) {
+            console.log(`✅ Received event from relay: ${relayUrl}`);
             try {
               const metadata = JSON.parse(event.content);
               resolve(metadata); // ✅ raw JSON object
@@ -46,7 +47,8 @@ export const fetchMetadata = async (pubkey: string): Promise<any | null> => {
               resolve(null);
             }
           },
-          oneose() {
+          oneose(relayUrl?: string) {
+            console.log(`🔒 End of stream from relay: ${relayUrl}`);
             setTimeout(() => {
               sub.close();
               resolve(null); // resolve null if nothing was found
@@ -81,9 +83,6 @@ const unsignedEvent = {
   created_at: Math.floor(Date.now() / 1000),
   tags: [],
   content: JSON.stringify({
-    name: "Chet-Gippiti",
-    about: "Programmer",
-    picture: "https://example.com/me.png"
   }),
   pubkey: pk,
 };
