@@ -4,31 +4,28 @@ import styles from "./Feed.module.css";
 import { nip19 } from "nostr-tools";
 
 const formatTimestamp = (timestamp: number): string => {
-        
 
-        const date = new Date(timestamp);
-        const now = new Date();
-        const diffInMs = now.getTime() - date.getTime();
 
-        const diffInMinutes = Math.floor(diffInMs / (1000 * 60));
-        const diffInHours = Math.floor(diffInMs / (1000 * 60 * 60));
-        const diffInDays = Math.floor(diffInMs / (1000 * 60 * 60 * 24));
+  const date = new Date(timestamp);
+  const now = new Date();
+  const diffInMs = now.getTime() - date.getTime();
 
-        if (diffInMinutes < 1) {
-            return "Just now";
-        } else if (diffInMinutes < 60) {
-            return `${diffInMinutes}m ago`;
-        } else if (diffInHours < 24) {
-            return `${diffInHours}h ago`;
-        } else {
-            return `${diffInDays}d ago`;
-        }
-    }
+  const diffInMinutes = Math.floor(diffInMs / (1000 * 60));
+  const diffInHours = Math.floor(diffInMs / (1000 * 60 * 60));
+  const diffInDays = Math.floor(diffInMs / (1000 * 60 * 60 * 24));
+
+  if (diffInMinutes < 1) {
+    return "Just now";
+  } else if (diffInMinutes < 60) {
+    return `${diffInMinutes}m ago`;
+  } else if (diffInHours < 24) {
+    return `${diffInHours}h ago`;
+  } else {
+    return `${diffInDays}d ago`;
+  }
+}
 
 export function UserName({ pubkey, created_at }: { pubkey: string, created_at: number }) {
-
-    
-
 
   // Use original pubkey for lookup, but encode for display
   const user = useUserStore((s) => s.users[pubkey]);

@@ -13,16 +13,16 @@ type UserStore = {
 export const useUserStore = create<UserStore>((set) => ({
   users: {},
   // In userStore.tsx, modify setUser to ensure proper reference updates:
-    setUser: (pubkey, info) =>
+  setUser: (pubkey, info) =>
     set((state) => {
-        const existingUser = state.users[pubkey] || {};
-        const updatedUser = { ...existingUser, ...info };
-        
-        return {
+      const existingUser = state.users[pubkey] || {};
+      const updatedUser = { ...existingUser, ...info };
+
+      return {
         users: {
-            ...state.users,
-            [pubkey]: updatedUser,
+          ...state.users,
+          [pubkey]: updatedUser,
         },
-        };
+      };
     }),
 }));
