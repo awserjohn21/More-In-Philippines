@@ -43,6 +43,8 @@
 }
 
 .avatar {
+  background: linear-gradient(135deg, #4a4a4a, #2a2a2a);
+  /* background: grey; */
   width: 3rem;
   height: 3rem;
   border-radius: 9999px;
@@ -86,9 +88,6 @@
 .hashtag:hover {
   color: #1e40af; /* blue-800 */
 }
-
-
-
 
 
 /* Add these styles to your existing CSS file */
