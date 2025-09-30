@@ -14,7 +14,8 @@ use crate::components::api::ai_chat::handle_chat;
 use crate::components::structs::auth::ChallengeStore;
 use crate::components::websockets::video_conference::{ws_index, WebSocketManager};
 
-use crate::components::authentication::auth::{get_challenge, logout_user, register_user, verify_id, verify_login, verify_lawyer_login, verify_token};
+use crate::components::authentication::auth::{get_challenge, logout_user, register_user, verify_id, verify_login, verify_lawyer_login, verify_token, sign_lawyer, verify_attribute};
+
 use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table};
 use crate::components::authentication::database_admin::{get_user_room, get_user_info, get_data};
 
@@ -37,13 +38,13 @@ async fn main() -> std::io::Result<()> {
         .expect("DB connection failed");
 
     // 🔥 Setup HTTPS with mkcert
-    let mut builder = SslAcceptor::mozilla_intermediate(SslMethod::tls()).unwrap();
-    builder
-        .set_private_key_file("~/Documents/GitHub/MIL-Online/webrtc/192.168.1.105+1-key.pem", SslFiletype::PEM)
-        .unwrap();
-    builder
-        .set_certificate_chain_file("~/Documents/GitHub/MIL-Online/webrtc/192.168.1.105+1.pem")
-        .unwrap();
+    // let mut builder = SslAcceptor::mozilla_intermediate(SslMethod::tls()).unwrap();
+    // builder
+    //     .set_private_key_file("~/Documents/GitHub/MIL-Online/webrtc/192.168.1.105+1-key.pem", SslFiletype::PEM)
+    //     .unwrap();
+    // builder
+    //     .set_certificate_chain_file("~/Documents/GitHub/MIL-Online/webrtc/192.168.1.105+1.pem")
+    //     .unwrap();
 
     // println!("Serving HTTPS at https://192.168.1.100:6969");
 
@@ -76,6 +77,11 @@ async fn main() -> std::io::Result<()> {
             .route("api/logout", web::post().to(logout_user))
             .route("/api/idp_verify", web::post().to(verify_id))
             .route("/api/verify", web::get().to(verify_token))
+
+            // Nostr custom event verification
+            .route("/sign_lawyer", web::post().to(sign_lawyer))
+            .route("/verify_attribute", web::post().to(verify_attribute))
+
 
             //Database
             .route("/db_api/users", web::get().to(get_users_table))
