@@ -1,6 +1,6 @@
 
-use actix_web::{web, HttpResponse, Responder, HttpRequest};
-
+use actix_web::{error::InternalError, web, HttpRequest, HttpResponse, Responder};
+use bcrypt::{hash, verify};
 use jsonwebtoken::{encode, EncodingKey, Header, decode, DecodingKey, Validation};
 use chrono;
 use dotenv::dotenv;
@@ -14,8 +14,12 @@ use base64::{engine::general_purpose, Engine as _};
 
 use nostr::prelude::*;
 
+use secp256k1::{All, Message, Keypair, Secp256k1, SecretKey as SecpSecretKey, XOnlyPublicKey, schnorr::Signature as SchnorrSignature};
+use sha2::{Sha256, Digest};
+
 
 use crate::components::structs::auth::{
+    CustomMetadata,
     Base64Request, 
     VerifyLoginRequest,
     ChallengeStore, 
@@ -551,9 +555,9 @@ pub fn check_auth(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> 
         &Validation::default(),
     ) {
         Ok(token) => token.claims,
-        Err(_) => return Err(actix_web::HttpResponse::Unauthorized().body("Invalid token")),
+        Err(e) => return Err(actix_web::HttpResponse::Unauthorized().body(format!("Invalid token: {}", e))),
     };
-
+    
     Ok(claims)
 }
 
@@ -668,3 +672,122 @@ pub async fn verify_id(req: web::Json<Base64Request>) -> impl Responder {
     }
 }
 
+
+// ===============Lawyer Metadata Verfication===============
+pub async fn sign_lawyer(req: HttpRequest, mut event: web::Json<NostrEventPayload>) -> impl Responder {
+
+    // Verify jwt token
+    let claims = match check_auth(&req) {
+        Ok(claims) => claims,
+        Err(resp) => return resp, // Unauthorized if token is missing/invalid
+    };
+
+    println!("Received event: {:?}", event);
+    
+    // Add is_lawyer attribute to tags
+    if let Err(e) = event.add_as_lawyer() {
+        return HttpResponse::BadRequest()
+            .body(format!("Error adding lawyer metadata: {}", e));
+    }
+
+    // CustomMetadata for signing the needed properties 
+    let mut metadata = match event.to_custom_metadata_struct_with_sig() {
+        Ok((metadata, _)) => metadata,
+        Err(e) => return HttpResponse::InternalServerError().body(format!("Error converting metadata: {}", e))
+    };
+
+
+    let message_digest= match hash_metadata(&metadata) {
+        Ok(hash) => hash,
+        Err(e) => return HttpResponse::InternalServerError().body(format!("Error serializing custom metadata: {}", e))
+    };
+
+    // println!("hashed metadata: {:?}", hashed_metadata);
+
+    let signature = sign_hash(&message_digest);
+
+    let signature_string = hex::encode(signature.serialize());
+    
+    // Add the attestation tag
+    metadata.tags.push(
+        vec!["attestation".to_string(), "autodrafter_signature".to_string(), signature_string]
+    );
+    
+    // Add the attributes and attestation tags on the event struct
+    event.tags = metadata.tags;
+    event.kind = 10777;
+    
+    // Respond to the client
+    HttpResponse::Ok().json(event)
+}
+
+pub async fn verify_attribute(req: HttpRequest, mut event: web::Json<NostrEventPayload>) -> impl Responder {
+
+    let (metadata, signature_string) = match event.to_custom_metadata_struct_with_sig() {
+        Ok((metadata, signature)) => (metadata, signature),
+        Err(e) => return HttpResponse::InternalServerError().body(format!("Error converting metadata: {}", e))
+    };
+
+    let metadata_digest= match hash_metadata(&metadata) {
+        Ok(hash) => hash,
+        Err(e) => return HttpResponse::InternalServerError().body(format!("Error serializing custom metadata: {}", e))
+    };
+
+    let (secp, key_pair) = create_secp();
+
+    let signature = match secp256k1::schnorr::Signature::from_str(&signature_string) {
+        Ok(signature) => signature,
+        Err(e) => return HttpResponse::InternalServerError().body(format!("Error extracting signature: {}", e))
+    };
+    let (autodrafter_pubkey, _) = XOnlyPublicKey::from_keypair(&key_pair);
+
+    match secp.verify_schnorr(&signature, &metadata_digest, &autodrafter_pubkey) {
+        Ok(_) => {
+            return HttpResponse::Ok().body("OK");
+        },
+        Err(e) => {
+            return HttpResponse::InternalServerError().body(format!("Error extracting signature: {}", e));
+        }
+    };
+    
+}
+
+fn hash_metadata(metadata: &CustomMetadata) -> Result<Message, Box<dyn std::error::Error>> {
+    let metadata_string = match serde_json::to_string(metadata) {
+        Ok(string) => string,
+        Err(e) => return Err(Box::new(e))
+    };
+
+    // println!("metadata: {}", metadata_string);
+
+    // Create digest from the metadata
+    let hashed_metadata: [u8; 32] = Sha256::digest(metadata_string.as_bytes()).into();
+    Ok(Message::from_digest(hashed_metadata))
+}
+
+fn sign_hash(message_digest: &Message) -> secp256k1::schnorr::Signature {
+
+    let (secp, key_pair) = create_secp();
+
+    // Sign digest
+    secp.sign_schnorr(&message_digest, &key_pair)
+}
+
+fn create_secp() -> (Secp256k1<All>, Keypair) {
+    let secp = Secp256k1::new();
+
+    let key_pair = {
+
+        // Setup key in .env
+        let sk_string = std::env::var("AUTODRAFTER_SECRET").expect("Autodrafter sk not set");
+        let sk_str = sk_string.as_str();
+
+        let sk = match SecpSecretKey::from_str(sk_str) {
+            Ok(sk) => sk,
+            Err(e) => panic!()
+        };
+
+        Keypair::from_secret_key(&secp, &sk)
+    };
+    (secp, key_pair)
+}
