@@ -68,6 +68,7 @@ pub struct Claims {
 pub struct UserInfo {
     pub id: i32,
     pub npub: String,
+    pub is_lawyer: bool
 }
 
 // QR Verfication

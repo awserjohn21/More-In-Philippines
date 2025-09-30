@@ -24,7 +24,7 @@ function Login() {
   const verifyLogin = async (npub: string, signature: string, eventToSign: any) => {
     
     const verifyResp = await axios.post(
-      `${API_URL}/api/login/verify`,
+      `${API_URL}/api/login/verify_lawyer`,
       {
         npub,
         signature: signature,
@@ -34,17 +34,46 @@ function Login() {
     );
 
     clearFormData();
-    alert(verifyResp.data.message || "Login successful");
-    navigate("/admin/dashboard");
+
+    if (verifyResp.data.status === "needs_verification") {
+      alert(verifyResp.data.message || "Verification required");
+      navigate(verifyResp.data.redirect_to || "/admin/signup");
+    } else {
+      alert(verifyResp.data.message || "Login successful");
+      navigate("/admin/dashboard");
+    }
+    
   };
 
   const eventBuilder = async (pubkeyHex: string, npub: string) => {
-    // Request challenge from backend
-    const challengeResp = await axios.get(`${API_URL}/api/login/challenge?npub=${npub}`);
-    const challenge: string = challengeResp.data.challenge;
+    let challenge: string;
+  
+    try {
+      const challengeResp = await axios.get(`${API_URL}/api/login/challenge?npub=${npub}`);
+      
+      console.log("Challenge API response:", challengeResp.data);
 
-
-    // Create event object for signing
+      // ✅ Validate response structure
+      if (!challengeResp.data || typeof challengeResp.data.challenge !== "string") {
+        throw new Error("Invalid challenge format from server.");
+      }
+  
+      challenge = challengeResp.data.challenge;
+  
+    } catch (error: any) {
+      console.error("Error fetching login challenge:", error);
+  
+      let message = "Failed to fetch challenge from server.";
+      if (error.response?.data?.message) {
+        message += ` Server says: ${error.response.data.message}`;
+      } else if (error.message) {
+        message += ` ${error.message}`;
+      }
+  
+      throw new Error(message);
+    }
+  
+    // ✅ Construct event safely
     const eventToSign = {
       kind: 22242,
       created_at: Math.floor(Date.now() / 1000),
@@ -52,26 +81,31 @@ function Login() {
       content: challenge,
       pubkey: pubkeyHex,
     };
-    
-    return eventToSign
+  
+    return eventToSign;
   };
+  
 
   const handleLoginExtension = async () => {
-    console.log(window.nostr);
-
     if (typeof window.nostr === "undefined") {
       alert("No Nostr extension found. Please install and enable nos2x or Alby.");
       return;
     }
-
-    const pubkeyHex = await window.nostr.getPublicKey();
-    const npub = nip19.npubEncode(pubkeyHex);
-    const eventToSign = await eventBuilder(pubkeyHex, npub)
-    const signedEvent = await window.nostr.signEvent(eventToSign);
-    
-    await verifyLogin(npub, signedEvent.sig, eventToSign);
-
+  
+    try {
+      const pubkeyHex = await window.nostr.getPublicKey();
+      const npub = nip19.npubEncode(pubkeyHex);
+      const eventToSign = await eventBuilder(pubkeyHex, npub);
+  
+      const signedEvent = await window.nostr.signEvent(eventToSign); // 🔥 this was causing the error
+  
+      await verifyLogin(npub, signedEvent.sig, signedEvent);
+    } catch (err) {
+      console.error("Extension login failed:", err);
+      alert("Login via extension failed. Check console for details.");
+    }
   };
+  
   
 
   const manualLogin = async (e: React.FormEvent) => {
@@ -89,7 +123,7 @@ function Login() {
       const npub = nip19.npubEncode(pubkeyHex);
 
 
-      const  unsignedEvent = await eventBuilder(pubkeyHex, npub)
+      const unsignedEvent = await eventBuilder(pubkeyHex, npub)
       const eventId = getEventHash(unsignedEvent);
       const eventIdBytes = hexToBytes(eventId);
       const signatureBytes = await schnorr.sign(eventIdBytes, privKeyHex);

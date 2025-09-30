@@ -30,7 +30,7 @@ pub async fn get_users_table(
 ) -> impl Responder {
     let result = sqlx::query_as!(
         UserInfo,
-        "SELECT id, npub FROM users"
+        "SELECT id, npub, is_lawyer FROM users"
     )
     .fetch_all(pool.get_ref())
     .await;

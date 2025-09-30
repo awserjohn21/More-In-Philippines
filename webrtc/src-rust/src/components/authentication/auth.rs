@@ -15,8 +15,6 @@ use base64::{engine::general_purpose, Engine as _};
 use nostr::prelude::*;
 
 
-
-
 use crate::components::structs::auth::{
     Base64Request, 
     VerifyLoginRequest,
@@ -29,7 +27,8 @@ use crate::components::structs::auth::{
     Payload, 
     NostrEventPayload,
     SignupRequest, 
-    VerificationResponse
+    VerificationResponse,
+    UserInfo
 }; 
 use crate::components::database::database_query::create_room_for_user;
 
@@ -226,62 +225,198 @@ pub async fn verify_login(
     store: web::Data<ChallengeStore>,
     form: web::Json<VerifyLoginRequest>,
 ) -> impl Responder {
-
     println!("Verifying challenge for npub: {}", form.npub);
-    println!("Current challenges before removal: {:?}", store.challenges.lock().unwrap().keys());
-
+    println!(
+        "Current challenges before removal: {:?}",
+        store.challenges.lock().unwrap().keys()
+    );
 
     let mut challenges = store.challenges.lock().unwrap();
-    let challenge = 
-        match challenges.remove(&form.npub) {
-            Some(ch) => ch,
-            None => return HttpResponse::Unauthorized().body("No challenge found or expired"),
-        };
+    let challenge = match challenges.remove(&form.npub) {
+        Some(ch) => ch,
+        None => return HttpResponse::Unauthorized().body("No challenge found or expired"),
+    };
 
-        if form.event.content != challenge {
-            return HttpResponse::Unauthorized().body("Challenge mismatch");
-        }
-        
-        if !verify_signature(&form.event, &form.signature) {
-            return HttpResponse::Unauthorized().body("Invalid signature");
-        }
+    if form.event.content != challenge {
+        return HttpResponse::Unauthorized().body("Challenge mismatch");
+    }
 
-    // Lookup user by npub
-    let user = sqlx::query!(
-        "SELECT id, npub FROM users WHERE npub = $1",
+    if !verify_signature(&form.event, &form.signature) {
+        return HttpResponse::Unauthorized().body("Invalid signature");
+    }
+
+    // Try lookup user by npub
+    let maybe_user = sqlx::query_as!(
+        UserInfo,
+        "SELECT id, npub, is_lawyer FROM users WHERE npub = $1",
         form.npub
     )
-    .fetch_one(pool.get_ref())
+    .fetch_optional(pool.get_ref())
     .await;
 
-    match user {
-        Ok(user) => {
-            
-            // Update rooms.active if needed
-            let _ = sqlx::query!("UPDATE rooms SET active = TRUE WHERE room_id = $1", user.id)
-                .execute(pool.get_ref())
-                .await;
-                println!("User found: id = {}, npub = {:?}", user.id, user.npub);
-            match create_jwt(user.npub.clone(), user.id) {
-                Ok(token) => {
-                    let cookie = Cookie::build("auth_token", token)
-                        .path("/")
-                        .http_only(true)
-                        .same_site(SameSite::Lax)
-                        .secure(false) // true in prod
-                        .expires(OffsetDateTime::now_utc() + Duration::hours(1))
-                        .finish();
-
-                    HttpResponse::Ok()
-                        .cookie(cookie)
-                        .json(serde_json::json!({ "message": "Login successful",
-                                                "npub": user.npub }))
+    let user = match maybe_user {
+        Ok(Some(user)) => {
+            println!("User found: id = {}, npub = {:?}", user.id, user.npub);
+            user
+        }
+        Ok(None) => {
+            println!("User not found, inserting new user: {}", form.npub);
+            match sqlx::query_as!(
+                UserInfo,
+                "INSERT INTO users (npub, is_lawyer) VALUES ($1, false) RETURNING id, npub, is_lawyer",
+                form.npub
+            )
+            .fetch_one(pool.get_ref())
+            .await
+            {
+                Ok(new_user) => new_user,
+                Err(e) => {
+                    eprintln!("Failed to insert new user: {:?}", e);
+                    return HttpResponse::InternalServerError().body("Failed to create user");
                 }
-                Err(_) => HttpResponse::InternalServerError().body("Failed to generate token"),
             }
         }
-        Err(sqlx::Error::RowNotFound) => HttpResponse::Unauthorized().body("User not found"),
-        Err(_) => HttpResponse::InternalServerError().body("DB error"),
+        Err(e) => {
+            eprintln!("DB error: {:?}", e);
+            return HttpResponse::InternalServerError().body("DB error");
+        }
+    };
+
+    // Update rooms.active if needed
+    let _ = sqlx::query!("UPDATE rooms SET active = TRUE WHERE room_id = $1", user.id)
+        .execute(pool.get_ref())
+        .await;
+
+    match create_jwt(user.npub.clone(), user.id) {
+        Ok(token) => {
+            let cookie = Cookie::build("auth_token", token)
+                .path("/")
+                .http_only(true)
+                .same_site(SameSite::Lax)
+                .secure(false) // set to true in prod
+                .expires(OffsetDateTime::now_utc() + Duration::hours(1))
+                .finish();
+
+            HttpResponse::Ok().cookie(cookie).json(serde_json::json!({
+                "message": "Login successful",
+                "npub": user.npub
+            }))
+        }
+        Err(_) => HttpResponse::InternalServerError().body("Failed to generate token"),
+    }
+}
+
+pub async fn verify_lawyer_login(
+    pool: web::Data<sqlx::PgPool>,
+    store: web::Data<ChallengeStore>,
+    form: web::Json<VerifyLoginRequest>,
+) -> impl Responder {
+    println!("Verifying (lawyer) challenge for npub: {}", form.npub);
+
+    let mut challenges = store.challenges.lock().unwrap();
+    let challenge = match challenges.remove(&form.npub) {
+        Some(ch) => ch,
+        None => return HttpResponse::Unauthorized().json(serde_json::json!({
+            "status": "error",
+            "message": "No challenge found or expired"
+        })),
+    };
+
+    if form.event.content != challenge {
+        return HttpResponse::Unauthorized().json(serde_json::json!({
+            "status": "error",
+            "message": "Challenge mismatch"
+        }));
+    }
+
+    if !verify_signature(&form.event, &form.signature) {
+        return HttpResponse::Unauthorized().json(serde_json::json!({
+            "status": "error",
+            "message": "Invalid signature"
+        }));
+    }
+
+    // 🔍 Lookup user
+    let maybe_user = sqlx::query_as!(
+        UserInfo,
+        "SELECT id, npub, is_lawyer FROM users WHERE npub = $1",
+        form.npub
+    )
+    .fetch_optional(pool.get_ref())
+    .await;
+
+    let user = match maybe_user {
+        Ok(Some(user)) => {
+            println!(
+                "User found: id = {}, npub = {}, is_lawyer = {}",
+                user.id, user.npub, user.is_lawyer
+            );
+            user
+        }
+        Ok(None) => {
+            println!("Lawyer not found, inserting new user with is_lawyer=false: {}", form.npub);
+            match sqlx::query_as!(
+                UserInfo,
+                "INSERT INTO users (npub, is_lawyer) VALUES ($1, false) RETURNING id, npub, is_lawyer",
+                form.npub
+            )
+            .fetch_one(pool.get_ref())
+            .await
+            {
+                Ok(new_user) => new_user,
+                Err(e) => {
+                    eprintln!("Failed to insert new lawyer: {:?}", e);
+                    return HttpResponse::InternalServerError().json(serde_json::json!({
+                        "status": "error",
+                        "message": "Failed to create user"
+                    }));
+                }
+            }
+        }
+        Err(e) => {
+            eprintln!("DB error: {:?}", e);
+            return HttpResponse::InternalServerError().json(serde_json::json!({
+                "status": "error",
+                "message": "DB error"
+            }));
+        }
+    };
+
+    // 🚨 Check lawyer status
+    if !user.is_lawyer {
+        return HttpResponse::Ok().json(serde_json::json!({
+            "status": "needs_verification",
+            "message": "Lawyer verification required",
+            "redirect_to": "/admin/signup",
+            "npub": user.npub
+        }));
+    }
+
+    // ✅ Normal lawyer login
+    let _ = sqlx::query!("UPDATE rooms SET active = TRUE WHERE room_id = $1", user.id)
+        .execute(pool.get_ref())
+        .await;
+
+    match create_jwt(user.npub.clone(), user.id) {
+        Ok(token) => {
+            let cookie = Cookie::build("auth_token", token)
+                .path("/")
+                .http_only(true)
+                .same_site(SameSite::Lax)
+                .secure(false) // set to true in prod
+                .expires(OffsetDateTime::now_utc() + Duration::hours(1))
+                .finish();
+
+            HttpResponse::Ok().cookie(cookie).json(serde_json::json!({
+                "status": "ok",
+                "message": "Lawyer login successful",
+                "npub": user.npub
+            }))
+        }
+        Err(_) => HttpResponse::InternalServerError().json(serde_json::json!({
+            "status": "error",
+            "message": "Failed to generate token"
+        })),
     }
 }
 
