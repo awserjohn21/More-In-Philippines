@@ -15,7 +15,7 @@ pub async fn get_user_info(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
 
     let result = sqlx::query_as!(
         UserInfo,
-        "SELECT id, npub FROM users WHERE npub = $1",
+        "SELECT id, npub, is_lawyer FROM users WHERE npub = $1",
         claims.sub
     )
     .fetch_one(pool.get_ref())
