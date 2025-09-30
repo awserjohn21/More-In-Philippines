@@ -69,8 +69,11 @@ export const useFeedSocket = (onNewEvent: (post: Event) => void) => {
             kinds: [1],
             limit: 50,
             // "#t": ["Bitcoin"],
-            "#t": ["PhilippineLaw", "philippinelaw", "Philippinelaw", "philippineLaw"]
-        }];
+            // "#t": ["PhilippineLaw", "philippinelaw", "Philippinelaw", "philippineLaw"]
+            "#t": ["Law"]
+        }
+    
+    ];
 
         const sub = pool.subscribeMany(relays, queryParams, {
             onevent: (event) => {
