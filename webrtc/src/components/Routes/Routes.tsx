@@ -5,6 +5,7 @@ import SessionPage from '../SessionPage';
 import Login from '../Admin/Auth/login';
 import AdminMain from '../Admin/AdminMain';
 import Signup from '../Admin/Auth/signup';
+import Verification from '../Admin/Auth/verifcation';
 import CLogin from '../Client/Auth/CLogin';
 import CSignup from '../Client/Auth/CSignup';
 import CGenerateKey from '../Client/Auth/CGenerateKey';
@@ -22,6 +23,7 @@ function Main() {
           <Route path="/:room" element={<SessionPage />} />
           <Route path="/admin" element={<Login />} />
           <Route path="/admin/signup" element={<Signup />} />
+          <Route path="/admin/verification" element={<Verification />} />
           <Route path='/admin/dashboard' element={<AdminMain />} />
           
           {/* <Route path='/signup/credsverification' element={<Step1 />} />
