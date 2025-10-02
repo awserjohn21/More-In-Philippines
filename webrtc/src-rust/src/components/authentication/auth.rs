@@ -387,7 +387,7 @@ pub async fn verify_lawyer_login(
         return HttpResponse::Ok().json(serde_json::json!({
             "status": "needs_verification",
             "message": "Lawyer verification required",
-            "redirect_to": "/admin/signup",
+            "redirect_to": "/admin/verification",
             "npub": user.npub
         }));
     }

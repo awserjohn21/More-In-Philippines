@@ -61,8 +61,6 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::new(server.clone()))
             .app_data(web::Data::new(pool.clone()))
             
-            
-
             //WebSockets
             .route("/ws/{room_id}", web::get().to(ws_index)) // VideoConference
 
@@ -86,12 +84,12 @@ async fn main() -> std::io::Result<()> {
             .route("/db_api/user_room", web::get().to(get_user_room))
             .route("/db_api/data", web::get().to(get_data))
             
-            
             //.app_data(web::Data::new(chat_server.clone()))
             .route("/ai_chat", web::post().to(handle_chat)) // Chat API
             //.route("/chat", web::get().to(ws_chat)) // WebSocket route
             
     })
+    // .bind_openssl(("0.0.0.0", 6969), builder)?
     .bind(("0.0.0.0", 6969))?
     .run()
     .await

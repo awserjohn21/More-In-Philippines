@@ -37,7 +37,7 @@ function Login() {
 
     if (verifyResp.data.status === "needs_verification") {
       alert(verifyResp.data.message || "Verification required");
-      navigate(verifyResp.data.redirect_to || "/admin/signup");
+      navigate(verifyResp.data.redirect_to || "/admin/verifcation");
     } else {
       alert(verifyResp.data.message || "Login successful");
       navigate("/admin/dashboard");
