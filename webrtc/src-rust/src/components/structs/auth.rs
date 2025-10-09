@@ -136,6 +136,12 @@ pub struct UserInfo {
     pub is_lawyer: bool
 }
 
+#[derive(Serialize, Deserialize)]
+pub struct LawyerInfo {
+    pub id: i32,
+    pub npub: String,
+}
+
 // QR Verfication
 #[derive(Deserialize)]
 pub struct Base64Request {
