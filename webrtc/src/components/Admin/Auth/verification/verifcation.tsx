@@ -1,9 +1,9 @@
 import React, { useState } from "react";
-import Step2 from "./idVerification";
-import Step3 from "./faceVerification";
+import Step2 from "../signup/idVerification";
+import Step3 from "../signup/faceVerification";
 
-import { isStep1Valid, isStep2Valid, isStep3Valid, isAllStepsValid } from "../../Utils/GlobalUtils";
-import { useRegisterState, useIdState } from "../../States/AuthStates";
+import { isStep1Valid, isStep2Valid, isStep3Valid, isAllStepsValid } from "../../../Utils/GlobalUtils";
+import { useRegisterState, useIdState } from "../../../States/AuthStates";
 
 const Verification = () => {
   const [step, setStep] = useState(2);
@@ -36,7 +36,7 @@ const Verification = () => {
   return (
     <>
       {step === 2 && <Step2 onNext={moveToNextStep} onPrev={prev} />}
-      {step === 3 && <Step3 />}
+      {step === 3 && <Step3 isExisting={true}/>}
     </>
   );
 };
