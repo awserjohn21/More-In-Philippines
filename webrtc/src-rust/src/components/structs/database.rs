@@ -20,3 +20,12 @@ pub struct DataInfo {
     pub lawyer_id: Option<i32>,
     pub created_at: Option<NaiveDate>
 }
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct CalendarSlot {
+    pub id: i32,
+    pub lawyer_id: i32,
+    pub client_id: Option<i32>,
+    pub start_time: chrono::NaiveDateTime,
+    pub status: String,
+}

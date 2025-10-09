@@ -16,7 +16,7 @@ use crate::components::websockets::video_conference::{ws_index, WebSocketManager
 
 use crate::components::authentication::auth::{get_challenge, logout_user, register_user, verify_id, verify_login, verify_lawyer_login, verify_token, sign_lawyer, verify_attribute};
 
-use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table};
+use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyer_available_slots, get_lawyers};
 use crate::components::authentication::database_admin::{get_user_room, get_user_info, get_data};
 
 //use crate::components::userchat::{ws_chat, ChatManager};
@@ -84,6 +84,8 @@ async fn main() -> std::io::Result<()> {
 
 
             //Database
+            .route("/bookings/{lawyer_id}", web::get().to(get_lawyer_available_slots))
+            .route("/lawyers", web::get().to(get_lawyers))
             .route("/db_api/users", web::get().to(get_users_table))
             .route("/db_api/user", web::get().to(get_user_info))
             .route("db_api/rooms", web::get().to(get_rooms))

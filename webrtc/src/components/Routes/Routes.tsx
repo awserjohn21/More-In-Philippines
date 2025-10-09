@@ -11,6 +11,7 @@ import CGenerateKey from '../Client/Auth/CGenerateKey';
 import CHome from '../Client/Home';
 import Feed from '../Feed/feed';
 import Calendar from '../Calendar/calendar';
+import LawyersPage from '../Lawyers/lawyers';
 // import Step1 from '../components/Auth/credsVerification';
 // import Step2 from '../components/Auth/idVerification';
 // import Step3 from '../components/Auth/faceVerification';
@@ -26,7 +27,8 @@ function Main() {
           <Route path="/admin/signup" element={<Signup />} />
           <Route path='/admin/dashboard' element={<AdminMain />} />
           <Route path='/feed' element={<Feed />} />
-          <Route path='/calendar' element={<Calendar />} />
+          <Route path='/lawyers/:lawyerId/bookings' element={<Calendar />} />
+          <Route path='/lawyers/' element={<LawyersPage />} />
           
           {/* <Route path='/signup/credsverification' element={<Step1 />} />
           <Route path='/signup/idverification' element={<Step2 />} />
