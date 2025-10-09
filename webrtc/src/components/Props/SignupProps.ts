@@ -14,5 +14,7 @@ export interface SignupIDProps {
 }
 
 export interface SignupFaceProps {
-    face: string
+    isExisting: boolean;
+    onNext?: () => void;
+    onPrev?: () => void;
 }
