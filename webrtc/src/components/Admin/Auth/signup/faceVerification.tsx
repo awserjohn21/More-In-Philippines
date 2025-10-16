@@ -12,13 +12,18 @@ import {
     isLookingRight,
     isEyebrowsRaised,
     isSmiling
-  } from '../../Utils/LivenessUtils';
+  } from '../../../Utils/LivenessUtils';
 import axios from 'axios';
 import { Camera, CameraType } from 'react-camera-pro';
-import {verifyFaces} from '../../Utils/FaceMatch';
-import { useIdState, useRegisterState } from '../../States/AuthStates';
+import {verifyFaces} from '../../../Utils/FaceMatch';
+import { useIdState, useLoginState } from '../../../States/AuthStates';
+import { SignupFaceProps } from '../../../Props/SignupProps';
+import { API_URL } from '../../../../config/api';
+import { nip19, getPublicKey } from "nostr-tools";
+import { bytesToHex } from "@noble/hashes/utils"; // used to convert challenge to bytes
 
-const Step3: React.FC = () => {
+
+const Step3: React.FC<SignupFaceProps> = ({isExisting, onNext}) => {
   const videoRef = useRef<CameraType>(null);
   const navigate = useNavigate();
   const realVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -32,6 +37,7 @@ const Step3: React.FC = () => {
   const lastPassedRef = useRef<number>(0);
 
   const {formData} = useIdState((state) => state);
+  const {formData: loginData} = useLoginState((state) => state);
   // const {formData: registerData, clearFormData} = useRegisterState((state) => state);
 
   useEffect(() => {
@@ -174,21 +180,41 @@ const Step3: React.FC = () => {
   }, [image])
 
   const handleSubmit = async() => {
+    console.log("isfaceVerified", isfaceVerified)
     if (isfaceVerified) {
       try{
-        // const userinfo = await axios.post('http://localhost:6969/api/signup', {
-        //     name: registerData.name,
-        //     credentials: {
-        //         email: registerData.email,
-        //         password: registerData.password
-        //     }
-            
-        // })
-        // console.log(userinfo.data)
-        // alert('Signup successful')
-        // clearFormData()
-        navigate('/admin')
-      }catch{
+        console.log("isExisting", isExisting)
+        if(isExisting){
+          console.log("handling is existing")
+          console.log("loginData", loginData.nsec)
+          const decodedNsec = nip19.decode(loginData.nsec);
+          console.log("decodedNsec", decodedNsec.data)
+
+          if (decodedNsec.type !== "nsec") {
+            alert("Invalid Nsec");
+            return;
+          }
+          
+
+          const privKeyRaw = decodedNsec.data;
+          const privKeyHex = typeof privKeyRaw === "string" ? privKeyRaw : bytesToHex(privKeyRaw);
+          const pubkeyHex = getPublicKey(privKeyRaw);
+          const npub = nip19.npubEncode(pubkeyHex);
+
+          console.log("npub", npub)
+
+          const response = await axios.post(`${API_URL}/api/user_promote`, {
+            npub,
+          })
+
+          console.log("response", response.data)
+        }
+        else{
+          console.log("handling is existing")
+          onNext?.();
+        }
+      }catch (error){
+        console.error("Signup failed:", error);
         alert('Signup failed')
       }
     }
