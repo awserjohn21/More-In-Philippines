@@ -1,11 +1,11 @@
 import React, {useState} from "react";
-import Step1 from "./credsVerification";
+import Step1 from "../signup/credsVerification";
 import Step2 from "./idVerification";
-import Step3 from "./faceVerification";
-import Step4 from "./generateKey";
+import Step3 from "../signup/faceVerification";
+import Step4 from "../signup/generateKey";
 
-import { isStep1Valid, isStep2Valid, isStep3Valid, isAllStepsValid } from "../../Utils/GlobalUtils";
-import { useRegisterState, useIdState } from "../../States/AuthStates";
+import { isStep1Valid, isStep2Valid, isStep3Valid, isAllStepsValid } from "../../../Utils/GlobalUtils";
+import { useRegisterState, useIdState } from "../../../States/AuthStates";
 
 
 const Signup = () => {
@@ -44,7 +44,7 @@ const Signup = () => {
         <>
         {step === 1 && <Step1 onNext={moveToNextStep}/>}
         {step === 2 && <Step2 onNext={moveToNextStep} onPrev={prev}/>}
-        {step === 3 && <Step3 />}
+        {step === 3 && <Step3 isExisting={false} onNext={moveToNextStep} onPrev={prev}/>}
         {step === 4 && <Step4 />}
         </>
     )
