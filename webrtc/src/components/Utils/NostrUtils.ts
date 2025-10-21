@@ -20,8 +20,6 @@ export const convertToHex = (npub: string): string | null => {
   }
 };
 
-
-
 export const fetchMetadata = async (pubkey: string): Promise<any | null> => {
   return new Promise((resolve, reject) => {
     // getSigningKey();
