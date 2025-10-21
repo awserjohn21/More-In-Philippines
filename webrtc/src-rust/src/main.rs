@@ -14,9 +14,12 @@ use crate::components::api::ai_chat::handle_chat;
 use crate::components::structs::auth::ChallengeStore;
 use crate::components::websockets::video_conference::{ws_index, WebSocketManager};
 
-use crate::components::authentication::auth::{get_challenge, logout_user, register_user, verify_id, verify_login, verify_lawyer_login, verify_token};
+use crate::components::authentication::global_auth::{get_challenge, logout_user, register_user, verify_token};
+use crate::components::authentication::client_auth::verify_login;
+use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promote_user, verify_id};
+
 use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table};
-use crate::components::authentication::database_admin::{get_user_room, get_user_info, get_data};
+use crate::components::database::database_admin::{get_user_room, get_user_info, get_data};
 
 //use crate::components::userchat::{ws_chat, ChatManager};
 
@@ -64,16 +67,19 @@ async fn main() -> std::io::Result<()> {
             //WebSockets
             .route("/ws/{room_id}", web::get().to(ws_index)) // VideoConference
 
-            //Authentication
-            .route("/api/signup", web::post().to(register_user))
-            
-            .route("/api/login/verify", web::post().to(verify_login))
-            .route("/api/login/verify_lawyer", web::post().to(verify_lawyer_login))
+            //Global Authentication
             .route("/api/login/challenge", web::get().to(get_challenge))
-
-            .route("api/logout", web::post().to(logout_user))
-            .route("/api/idp_verify", web::post().to(verify_id))
+            .route("/api/signup", web::post().to(register_user))
             .route("/api/verify", web::get().to(verify_token))
+            .route("api/logout", web::post().to(logout_user))
+
+            //Client Authentication
+            .route("/api/login/verify", web::post().to(verify_login))
+            
+            //Lawyer Authentication
+            .route("/api/login/verify_lawyer", web::post().to(verify_lawyer_login))
+            .route("/api/user_promote", web::post().to(promote_user))
+            .route("/api/idp_verify", web::post().to(verify_id))
 
             //Database
             .route("/db_api/users", web::get().to(get_users_table))

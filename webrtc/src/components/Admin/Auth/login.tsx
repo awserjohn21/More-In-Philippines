@@ -33,7 +33,7 @@ function Login() {
       { withCredentials: true }
     );
 
-    clearFormData();
+    
 
     if (verifyResp.data.status === "needs_verification") {
       alert(verifyResp.data.message || "Verification required");
@@ -52,7 +52,7 @@ function Login() {
       const challengeResp = await axios.get(`${API_URL}/api/login/challenge?npub=${npub}`);
       
       console.log("Challenge API response:", challengeResp.data);
-
+      console.log("nsec", formData.nsec)
       // ✅ Validate response structure
       if (!challengeResp.data || typeof challengeResp.data.challenge !== "string") {
         throw new Error("Invalid challenge format from server.");
@@ -149,7 +149,7 @@ function Login() {
               type="text"
               className="form-control mb-2"
               onChange={(event) => handleInputChange("nsec", event)}
-              value={formData.nsec || ""}
+              value={formData.nsec}
             />
             <button type="submit" className="btn btn-primary w-100">
               Login
