@@ -7,8 +7,10 @@ export default defineConfig({
   plugins: [react()],
   server: {
     host: true,
-    https: false
-
+    https: {
+      key: fs.readFileSync('./localhost+2-key.pem'),
+      cert: fs.readFileSync('./localhost+2.pem'),
+    }
   }
 })
 

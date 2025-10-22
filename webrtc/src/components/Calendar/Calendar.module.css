@@ -107,9 +107,11 @@
   cursor: pointer;
   transition: all 0.2s ease;
   display: flex;
-  align-items: flex-start;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
   position: relative;
+  gap: 0.25rem;
 }
 
 .dayCell:hover {
@@ -137,6 +139,26 @@
 
 .otherMonth .dayNumber {
   color: #9ca3af; /* gray-400 */
+}
+
+/* Availability indicators */
+.indicator {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  margin-top: 0.25rem;
+}
+
+.indicator.green {
+  background-color: #22c55e; /* green-500 */
+}
+
+.indicator.yellow {
+  background-color: #eab308; /* yellow-500 */
+}
+
+.indicator.red {
+  background-color: #ef4444; /* red-500 */
 }
 
 .hasEvent::after {
@@ -266,7 +288,107 @@
 
 .noSlots p {
   font-size: 1rem;
+  margin: 0 0 0.5rem 0;
+}
+
+.noSlotsSubtext {
+  font-size: 0.875rem;
+  color: #9ca3af; /* gray-400 */
+  margin-top: 0.5rem;
+}
+
+/* Time slot dropdown */
+.selectContainer {
+  margin-bottom: 1.5rem;
+}
+
+.timeSlotSelect {
+  width: 100%;
+  padding: 0.875rem 1rem;
+  font-size: 1rem;
+  border: 2px solid #d1d5db; /* gray-300 */
+  border-radius: 0.5rem;
+  background-color: white;
+  color: #1f2937; /* gray-800 */
+  cursor: pointer;
+  transition: all 0.2s ease;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3E%3Cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3E%3C/svg%3E");
+  background-position: right 0.75rem center;
+  background-repeat: no-repeat;
+  background-size: 1.5rem;
+  padding-right: 2.5rem;
+}
+
+.timeSlotSelect:hover {
+  border-color: #9ca3af; /* gray-400 */
+}
+
+.timeSlotSelect:focus {
+  outline: none;
+  border-color: #2563eb; /* blue-600 */
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1);
+}
+
+/* Confirmation box */
+.confirmationBox {
+  background-color: #eff6ff; /* blue-50 */
+  border: 1px solid #bfdbfe; /* blue-200 */
+  border-radius: 0.5rem;
+  padding: 1.5rem;
+  margin-bottom: 1.5rem;
+}
+
+.confirmationText {
+  font-size: 1rem;
+  color: #1f2937; /* gray-800 */
+  margin: 0 0 1rem 0;
+}
+
+.confirmationText strong {
+  color: #2563eb; /* blue-600 */
+}
+
+.bookButton {
+  background-color: #2563eb; /* blue-600 */
+  color: white;
+  border: none;
+  border-radius: 0.5rem;
+  padding: 0.75rem 1.5rem;
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  width: 100%;
+}
+
+.bookButton:hover {
+  background-color: #1d4ed8; /* blue-700 */
+  transform: translateY(-1px);
+  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+}
+
+.bookButton:active {
+  transform: translateY(0);
+}
+
+/* Availability info */
+.availabilityInfo {
+  background-color: #f9fafb; /* gray-50 */
+  border-left: 4px solid #22c55e; /* green-500 */
+  padding: 1rem;
+  border-radius: 0.25rem;
+}
+
+.infoText {
+  font-size: 0.875rem;
+  color: #374151; /* gray-700 */
   margin: 0;
+}
+
+.infoText strong {
+  color: #22c55e; /* green-500 */
+  font-weight: 700;
 }
 
 /* Responsive design */

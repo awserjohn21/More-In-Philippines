@@ -50,23 +50,13 @@ const LawyersPage: React.FC = () => {
         "wss://relay.damus.io",
         "wss://eden.nostr.land",
         "wss://nos.lol",
-        "wss://snort.social",
-        "wss://relay.current.fyi",
-        "wss://brb.io",
-        "wss://nostr.orangepill.dev",
         "wss://nostr.wine",
         "wss://nostr.bitcoiner.social",
-        "wss://relay.nostr.info",
-        "wss://bostr.bitcointxoko.com",
         "wss://feeds.nostr.band",
-        "wss://relays.diggoo.com",
         "wss://relay.snort.social",
-        "wss://nostr.net",
-        "wss://relay.nostr.net",
         "wss://nos.lol",
         "wss://nostr.oxtr.dev",
         "wss://purplerelay.com",
-        "wss://relay.spore.ws",
       ];
 
       try {

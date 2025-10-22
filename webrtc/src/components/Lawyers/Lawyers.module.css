@@ -34,7 +34,6 @@
   flex-direction: column;
 }
 
-
 .imageContainer {
   width: 100%;
   height: 200px;
@@ -62,10 +61,10 @@
   margin-bottom: 0.5rem;
 }
 
-.about {
-  font-size: 0.850rem;
-  color: #111827; /* gray-900 */
-  font-weight: 400;
+.specialization {
+  font-size: 0.875rem;
+  color: #2563eb; /* blue-600 */
+  font-weight: 500;
   margin-bottom: 0.25rem;
 }
 
