@@ -1,4 +1,6 @@
 import { BrowserRouter as Router, Routes, Route} from 'react-router-dom';
+import ProtectedRoute from './ProtectedRoute';
+import { useLoginState } from '../States/AuthStates';
 
 import App from '../../App';
 import SessionPage from '../SessionPage';
@@ -16,6 +18,7 @@ import CHome from '../Client/Home';
 
 
 function Main() {
+  const { formData } = useLoginState((state) => state);
     return (
       <Router>
         <Routes>
@@ -23,9 +26,19 @@ function Main() {
           <Route path="/:room" element={<SessionPage />} />
           <Route path="/admin" element={<Login />} />
           <Route path="/admin/signup" element={<Signup />} />
-          <Route path="/admin/verification" element={<Verification />} />
           <Route path='/admin/dashboard' element={<AdminMain />} />
-          
+
+          <Route
+            path="/admin/verification"
+            element={
+              <ProtectedRoute condition={!!formData?.nsec}>
+                <Verification />
+              </ProtectedRoute>
+            }
+          />
+
+
+
           {/* <Route path='/signup/credsverification' element={<Step1 />} />
           <Route path='/signup/idverification' element={<Step2 />} />
           <Route path='/signup/faceverification' element={<Step3 />} /> */}
