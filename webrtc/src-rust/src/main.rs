@@ -16,7 +16,7 @@ use crate::components::websockets::video_conference::{ws_index, WebSocketManager
 
 use crate::components::authentication::auth::{get_challenge, logout_user, register_user, verify_id, verify_login, verify_lawyer_login, verify_token, sign_lawyer, verify_attribute};
 
-use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyer_available_slots, get_lawyers};
+use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyer_available_slots, get_lawyers, get_lawyer_calendar, get_all_lawyer_slots, get_lawyer_unavailable_slots};
 use crate::components::authentication::database_admin::{get_user_room, get_user_info, get_data};
 
 //use crate::components::userchat::{ws_chat, ChatManager};
@@ -38,13 +38,13 @@ async fn main() -> std::io::Result<()> {
         .expect("DB connection failed");
 
     // 🔥 Setup HTTPS with mkcert
-    // let mut builder = SslAcceptor::mozilla_intermediate(SslMethod::tls()).unwrap();
-    // builder
-    //     .set_private_key_file("~/Documents/GitHub/MIL-Online/webrtc/192.168.1.105+1-key.pem", SslFiletype::PEM)
-    //     .unwrap();
-    // builder
-    //     .set_certificate_chain_file("~/Documents/GitHub/MIL-Online/webrtc/192.168.1.105+1.pem")
-    //     .unwrap();
+    let mut builder = SslAcceptor::mozilla_intermediate(SslMethod::tls()).unwrap();
+    builder
+        .set_private_key_file("~/Desktop/webrtc-test-branch/MIL-Online/webrtc/localhost+2-key.pem", SslFiletype::PEM)
+        .unwrap();
+    builder
+        .set_certificate_chain_file("~/Desktop/webrtc-test-branch/MIL-Online/webrtc/localhost+2.pem")
+        .unwrap();
 
     // println!("Serving HTTPS at https://192.168.1.100:6969");
 
@@ -52,6 +52,7 @@ async fn main() -> std::io::Result<()> {
         let cors = Cors::default()
             .allow_any_origin()
             // .allowed_origin("http://127.0.0.1:5173")
+            // .allowed_origin("http://localhost:5173")
             .allowed_methods(vec!["GET", "POST"])
             .allowed_headers(vec!["Content-Type"])
             .supports_credentials();
@@ -85,6 +86,8 @@ async fn main() -> std::io::Result<()> {
 
             //Database
             .route("/bookings/{lawyer_id}", web::get().to(get_lawyer_available_slots))
+            .route("/lawyer_unavailable_slots/{lawyer_id}", web::get().to(get_lawyer_unavailable_slots))
+            .route("/lawyer_all_slots", web::get().to(get_all_lawyer_slots))
             .route("/lawyers", web::get().to(get_lawyers))
             .route("/db_api/users", web::get().to(get_users_table))
             .route("/db_api/user", web::get().to(get_user_info))
@@ -93,14 +96,14 @@ async fn main() -> std::io::Result<()> {
             .route("/db_api/leave_room/{room_id}", web::post().to(leave_room))
             .route("/db_api/user_room", web::get().to(get_user_room))
             .route("/db_api/data", web::get().to(get_data))
-            
+            // .route("/get_lawyer_calendar", web::get().to(get_lawyer_calendar))
             
             //.app_data(web::Data::new(chat_server.clone()))
             .route("/ai_chat", web::post().to(handle_chat)) // Chat API
             //.route("/chat", web::get().to(ws_chat)) // WebSocket route
             
     })
-    .bind(("0.0.0.0", 6969))?
+    .bind_openssl(("0.0.0.0", 6969), builder)?
     .run()
     .await
 }

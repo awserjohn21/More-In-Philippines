@@ -29,3 +29,14 @@ pub struct CalendarSlot {
     pub start_time: chrono::NaiveDateTime,
     pub status: String,
 }
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct LawyerTimeSlot {
+    pub id: i64,
+    pub lawyer_id: i64,
+    pub client_id: Option<i64>,
+    pub start_time: chrono::NaiveDateTime,
+    pub end_time: chrono::NaiveDateTime,
+    pub status: String,
+    pub reason: Option<String>,
+}

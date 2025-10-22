@@ -121,7 +121,7 @@ pub struct NostrEventPayload {
 }
 
 // JWT TOKEN
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct Claims {
     pub sub: String,
     pub user_id: i32,
