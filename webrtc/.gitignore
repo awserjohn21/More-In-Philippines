@@ -24,4 +24,5 @@ dist-ssr
 *.sw?
 .env
 
-src/components/Auth/stash.md
+
+src/components/Admin/Auth/stash.md
