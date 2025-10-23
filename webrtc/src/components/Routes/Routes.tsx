@@ -12,6 +12,10 @@ import CLogin from '../Client/Auth/CLogin';
 import CSignup from '../Client/Auth/CSignup';
 import CGenerateKey from '../Client/Auth/CGenerateKey';
 import CHome from '../Client/Home';
+import Feed from '../Feed/feed';
+import Calendar from '../Calendar/calendar';
+import LawyersPage from '../Lawyers/lawyers';
+import LawyerCalendar from '../Admin/Calendar/LawyerCalendar';
 // import Step1 from '../components/Auth/credsVerification';
 // import Step2 from '../components/Auth/idVerification';
 // import Step3 from '../components/Auth/faceVerification';
@@ -24,9 +28,14 @@ function Main() {
         <Routes>
           <Route path="/" element={<App />} />
           <Route path="/:room" element={<SessionPage />} />
+          <Route path="/admin/calendar" element={<LawyerCalendar />} />
           <Route path="/admin" element={<Login />} />
           <Route path="/admin/signup" element={<Signup />} />
           <Route path='/admin/dashboard' element={<AdminMain />} />
+          <Route path='/feed' element={<Feed />} />
+          <Route path='/lawyers/:lawyerId/bookings' element={<Calendar />} />
+          <Route path='/lawyers/' element={<LawyersPage />} />
+          
 
           <Route
             path="/admin/verification"

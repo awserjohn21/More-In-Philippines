@@ -1,0 +1,336 @@
+import { useState, useEffect } from "react";
+import { useParams } from "react-router-dom";
+import { format, startOfMonth, endOfMonth, eachDayOfInterval, isSameMonth, isToday, addMonths, subMonths, parseISO, setHours, setMinutes, startOfDay, endOfDay, isBefore } from "date-fns";
+import styles from "./Calendar.module.css";
+import { API_URL } from "../../config/api";
+
+interface TimeSlot {
+  id: string;
+  startTime: Date;
+  endTime: Date;
+  display: string;
+  available: boolean;
+}
+
+interface UnavailableSlot {
+  id: number;
+  lawyer_id: number;
+  client_id: number | null;
+  start_time: string;
+  end_time: string;
+  status: 'booked' | 'unavailable' | 'cancelled';
+  reason: string | null;
+}
+
+export default function Calendar() {
+  const { lawyerId } = useParams<{ lawyerId: string }>();
+  const [currentDate, setCurrentDate] = useState(new Date());
+  const [selectedDate, setSelectedDate] = useState<Date | null>(null);
+  const [selectedTimeSlot, setSelectedTimeSlot] = useState<string>("");
+  const [unavailableSlots, setUnavailableSlots] = useState<UnavailableSlot[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Generate time slots for a day (8 AM to 5 PM, 1 hr slots with 30 min break)
+  const generateDayTimeSlots = (date: Date): TimeSlot[] => {
+    const slots: TimeSlot[] = [];
+    const hours = [
+      { start: 8, end: 9 },
+      { start: 9, startMin: 30, end: 10, endMin: 30 },
+      { start: 11, end: 12 },
+      { start: 12, startMin: 30, end: 13, endMin: 30 },
+      { start: 14, end: 15 },
+      { start: 15, startMin: 30, end: 16, endMin: 30 },
+    ];
+
+    hours.forEach((slot, index) => {
+      const startTime = setMinutes(setHours(date, slot.start), slot.startMin || 0);
+      const endTime = setMinutes(setHours(date, slot.end), slot.endMin || 0);
+      
+      const formatTime = (d: Date) => {
+        const h = d.getHours();
+        const m = d.getMinutes();
+        const period = h >= 12 ? 'PM' : 'AM';
+        const hour12 = h > 12 ? h - 12 : h === 0 ? 12 : h;
+        return m > 0 ? `${hour12}:${m.toString().padStart(2, '0')} ${period}` : `${hour12} ${period}`;
+      };
+
+      slots.push({
+        id: `slot-${index}`,
+        startTime,
+        endTime,
+        display: `${formatTime(startTime)} - ${formatTime(endTime)}`,
+        available: true,
+      });
+    });
+
+    return slots;
+  };
+
+  // Check if a specific time slot is unavailable
+  const isSlotUnavailable = (slotStart: Date, slotEnd: Date): boolean => {
+    return unavailableSlots.some(unavailable => {
+      const unavailableStart = parseISO(unavailable.start_time);
+      const unavailableEnd = parseISO(unavailable.end_time);
+      
+      // Check if the slot overlaps with any unavailable period
+      return slotStart < unavailableEnd && slotEnd > unavailableStart;
+    });
+  };
+
+  // Check if a whole day is unavailable
+  const isDayCompletelyUnavailable = (date: Date): boolean => {
+    const dayStart = startOfDay(date);
+    const dayEnd = endOfDay(date);
+    
+    return unavailableSlots.some(unavailable => {
+      const unavailableStart = parseISO(unavailable.start_time);
+      const unavailableEnd = parseISO(unavailable.end_time);
+      
+      // Check if unavailable slot covers the entire day
+      return unavailableStart <= dayStart && unavailableEnd >= dayEnd;
+    });
+  };
+
+  // Get available slots for a specific date
+  const getAvailableSlotsForDate = (date: Date): TimeSlot[] => {
+    if (isDayCompletelyUnavailable(date)) {
+      return [];
+    }
+
+    const allSlots = generateDayTimeSlots(date);
+    return allSlots.filter(slot => !isSlotUnavailable(slot.startTime, slot.endTime));
+  };
+
+  // Get availability indicator for a date (green, yellow, red)
+  const getAvailabilityIndicator = (date: Date): 'green' | 'yellow' | 'red' => {
+    if (isDayCompletelyUnavailable(date)) {
+      return 'red';
+    }
+
+    const availableSlots = getAvailableSlotsForDate(date);
+    
+    if (availableSlots.length === 0) {
+      return 'red';
+    } else if (availableSlots.length <= 2) {
+      return 'yellow';
+    } else {
+      return 'green';
+    }
+  };
+
+  // Fetch unavailable slots from the API
+  const fetchUnavailableSlots = async () => {
+    if (!lawyerId) return;
+    
+    setLoading(true);
+    setError(null);
+    
+    try {
+      const response = await fetch(`${API_URL}/lawyer_unavailable_slots/${lawyerId}`);
+      if (!response.ok) {
+        throw new Error(`Failed to fetch unavailable slots: ${response.statusText}`);
+      }
+      const slots: UnavailableSlot[] = await response.json();
+      setUnavailableSlots(slots);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to fetch unavailable slots');
+      console.error('Error fetching unavailable slots:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchUnavailableSlots();
+  }, [lawyerId]);
+
+  const monthStart = startOfMonth(currentDate);
+  const monthEnd = endOfMonth(currentDate);
+  const monthDays = eachDayOfInterval({ start: monthStart, end: monthEnd });
+
+  const goToPreviousMonth = () => {
+    setCurrentDate(subMonths(currentDate, 1));
+  };
+
+  const goToNextMonth = () => {
+    setCurrentDate(addMonths(currentDate, 1));
+  };
+
+  const handleDayClick = (day: Date) => {
+    setSelectedDate(day);
+    setSelectedTimeSlot(""); // Reset selected time slot
+  };
+
+  const handleTimeSlotSelect = (value: string) => {
+    setSelectedTimeSlot(value);
+    // TODO: Handle booking logic here
+    console.log('Selected time slot:', value);
+  };
+
+  const renderMonthView = () => {
+    const daysOfWeek = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    
+    return (
+      <div className={styles.monthView}>
+        <div className={styles.monthHeader}>
+          <button onClick={goToPreviousMonth} className={styles.navButton}>
+            &#8249;
+          </button>
+          <h2 className={styles.monthTitle}>
+            {format(currentDate, 'MMMM yyyy')}
+          </h2>
+          <button onClick={goToNextMonth} className={styles.navButton}>
+            &#8250;
+          </button>
+        </div>
+        
+        <div className={styles.weekDays}>
+          {daysOfWeek.map(day => (
+            <div key={day} className={styles.weekDay}>
+              {day}
+            </div>
+          ))}
+        </div>
+        
+        <div className={styles.daysGrid}>
+          {monthDays.map(day => {
+            const indicator = getAvailabilityIndicator(day);
+            const isPastDate = isBefore(startOfDay(day), startOfDay(new Date()));
+            return (
+              <div
+                key={day.toISOString()}
+                className={`${styles.dayCell} ${
+                  isToday(day) ? styles.today : ''
+                } ${!isSameMonth(day, currentDate) ? styles.otherMonth : ''}`}
+                onClick={() => handleDayClick(day)}
+              >
+                <span className={styles.dayNumber}>
+                  {format(day, 'd')}
+                </span>
+                {isSameMonth(day, currentDate) && !isPastDate && (
+                  <span className={`${styles.indicator} ${styles[indicator]}`}></span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
+  const renderDayView = () => {
+    if (!selectedDate) return null;
+    
+    const availableSlots = getAvailableSlotsForDate(selectedDate);
+    const isCompletelyUnavailable = isDayCompletelyUnavailable(selectedDate);
+    
+    return (
+      <div className={styles.dayView}>
+        <div className={styles.dayHeader}>
+          <button 
+            onClick={() => {
+              setSelectedDate(null);
+              setSelectedTimeSlot("");
+            }} 
+            className={styles.backButton}
+          >
+            &#8249; Back to Calendar
+          </button>
+          <h2 className={styles.dayTitle}>
+            {format(selectedDate, 'EEEE, MMMM d, yyyy')}
+          </h2>
+        </div>
+        
+        <div className={styles.slotsContainer}>
+          {isCompletelyUnavailable ? (
+            <div className={styles.noSlots}>
+              <p>No appointment slots available for this date.</p>
+              <p className={styles.noSlotsSubtext}>The lawyer is unavailable for the entire day.</p>
+            </div>
+          ) : availableSlots.length > 0 ? (
+            <>
+              <h3 className={styles.slotsTitle}>Select an Appointment Time</h3>
+              <div className={styles.selectContainer}>
+                <select 
+                  className={styles.timeSlotSelect}
+                  value={selectedTimeSlot}
+                  onChange={(e) => handleTimeSlotSelect(e.target.value)}
+                >
+                  <option value="">-- Select a time slot --</option>
+                  {availableSlots.map(slot => (
+                    <option key={slot.id} value={slot.id}>
+                      {slot.display}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              
+              {selectedTimeSlot && (
+                <div className={styles.confirmationBox}>
+                  <p className={styles.confirmationText}>
+                    Selected: <strong>{availableSlots.find(s => s.id === selectedTimeSlot)?.display}</strong>
+                  </p>
+                  <button className={styles.bookButton}>
+                    Book Appointment
+                  </button>
+                </div>
+              )}
+              
+              <div className={styles.availabilityInfo}>
+                <p className={styles.infoText}>
+                  <strong>{availableSlots.length}</strong> time slot{availableSlots.length !== 1 ? 's' : ''} available on this date
+                </p>
+              </div>
+            </>
+          ) : (
+            <div className={styles.noSlots}>
+              <p>No appointment slots available for this date.</p>
+              <p className={styles.noSlotsSubtext}>All time slots are currently booked or unavailable.</p>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  if (loading) {
+    return (
+      <div className={styles.wrapper}>
+        <div className={styles.container}>
+          <h1 className={styles.title}>Calendar</h1>
+          <div className={styles.card}>
+            <p>Loading appointments...</p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className={styles.wrapper}>
+        <div className={styles.container}>
+          <h1 className={styles.title}>Calendar</h1>
+          <div className={styles.card}>
+            <p>Error: {error}</p>
+            <button onClick={fetchUnavailableSlots} style={{ marginTop: '10px' }}>
+              Retry
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className={styles.wrapper}>
+      <div className={styles.container}>
+        <h1 className={styles.title}>Calendar</h1>
+        <div className={styles.card}>
+          {selectedDate ? renderDayView() : renderMonthView()}
+        </div>
+      </div>
+    </div>
+  );
+}
