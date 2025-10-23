@@ -124,7 +124,7 @@ pub async fn verify_lawyer_login(
         .execute(pool.get_ref())
         .await;
 
-    match create_jwt(user.npub.clone(), user.id) {
+    match create_jwt(user.npub.clone(), user.id, "lawyer".to_string()) {
         Ok(token) => {
             let cookie = Cookie::build("auth_token", token)
                 .path("/")
