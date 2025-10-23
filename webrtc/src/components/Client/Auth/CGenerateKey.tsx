@@ -1,23 +1,27 @@
 import { useState } from "react";
-import { Container, Row, Col, Form } from "react-bootstrap";
+import {
+    Container, Row, Col, Form, Button, InputGroup, FormControl
+} from "react-bootstrap";
 import { Link, useNavigate } from "react-router-dom";
 import axios from "axios";
 import { API_URL } from "../../../config/api";
 import { generateSecretKey, getPublicKey, nip19 } from "nostr-tools";
 import { useRegisterState } from '../../States/AuthStates';
+import { publishMetadata } from "../../Utils/NostrUtils";
 
 function CGenerateKey() {
-      const {formData: registerData, clearFormData} = useRegisterState((state) => state);
+    const { formData: registerData, clearFormData } = useRegisterState((state) => state);
 
     const [npub, setNpub] = useState("");
     const [nsec, setNsec] = useState("");
-    const navigate = useNavigate();
+    const [showNsec, setShowNsec] = useState(false);
+    const [signupComplete, setSignupComplete] = useState(false);
 
+    const navigate = useNavigate();
 
     const handleSignup = async (e: React.FormEvent) => {
         e.preventDefault();
 
-        // 1. Generate keypair
         const privateKey = generateSecretKey();
         const publicKey = getPublicKey(privateKey);
 
@@ -27,24 +31,25 @@ function CGenerateKey() {
         setNpub(newNpub);
         setNsec(newNsec);
 
-        console.log("New Npub:", newNpub);
-        console.log("New Nsec:", newNsec);
-        // 2. Send npub to backend for registration (never send nsec!)
         try {
-
             const userinfo = await axios.post(`${API_URL}/api/signup`, {
                 npub: newNpub,
                 is_lawyer: false
-            })
+            });
 
             console.log(userinfo.data);
+            await publishMetadata(newNsec, registerData.name);
             clearFormData();
-            alert("Signup successful! Please save your nsec safely.");
-            navigate("/login");
+            setSignupComplete(true);
         } catch (err) {
             console.error(err);
-            alert("Signup failed");
+            // Optionally, you can show some UI message here
         }
+    };
+
+    const copyToClipboard = (text: string) => {
+        navigator.clipboard.writeText(text);
+        alert("Copied to clipboard!"); // Let me know if you'd like to remove this too
     };
 
     return (
@@ -53,18 +58,54 @@ function CGenerateKey() {
                 <Col className="border border-dark rounded p-4">
                     <Form onSubmit={handleSignup} className="d-flex flex-column align-items-center">
                         <h1>Signup (Nostr)</h1>
-                        <button type="submit">Generate Keys</button>
+                        <Button type="submit" className="mb-3">Generate Keys</Button>
                     </Form>
 
                     {npub && nsec && (
                         <div className="mt-3">
-                            <p><strong>Your npub:</strong> {npub}</p>
-                            <p><strong>Your nsec:</strong> {nsec}</p>
-                            <p className="text-danger">⚠️ Save your nsec somewhere safe! It’s your private key and cannot be recovered if lost.</p>
+                            <Form.Group className="mb-3">
+                                <Form.Label><strong>Your npub:</strong></Form.Label>
+                                <InputGroup>
+                                    <FormControl value={npub} readOnly />
+                                    <Button variant="outline-secondary" onClick={() => copyToClipboard(npub)}>Copy</Button>
+                                </InputGroup>
+                            </Form.Group>
+
+                            <Form.Group className="mb-3">
+                                <Form.Label><strong>Your nsec:</strong></Form.Label>
+                                <InputGroup>
+                                    <FormControl
+                                        type={showNsec ? "text" : "password"}
+                                        value={nsec}
+                                        readOnly
+                                    />
+                                    <Button variant="outline-secondary" onClick={() => setShowNsec(!showNsec)}>
+                                        {showNsec ? "Hide" : "Show"}
+                                    </Button>
+                                    <Button variant="outline-secondary" onClick={() => copyToClipboard(nsec)}>Copy</Button>
+                                </InputGroup>
+                                <Form.Text className="text-danger">
+                                    ⚠️ Save your nsec somewhere safe! It’s your private key and cannot be recovered if lost.
+                                </Form.Text>
+                            </Form.Group>
+
+                            {signupComplete && (
+                                <div className="text-success mb-3">
+                                    ✅ Signup successful. You can now proceed to login.
+                                </div>
+                            )}
+
+                            {signupComplete && (
+                                <Button variant="primary" onClick={() => navigate("/login")}>
+                                    Go to Login
+                                </Button>
+                            )}
                         </div>
                     )}
 
-                    <Link to="/login">Already have keys? Login</Link>
+                    <div className="mt-3">
+                        <Link to="/login">Already have keys? Login</Link>
+                    </div>
                 </Col>
             </Row>
         </Container>

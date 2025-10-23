@@ -2,7 +2,7 @@ use actix_web::{web, HttpResponse, Responder, HttpRequest};
 
 use crate::components::structs::auth::UserInfo; 
 use crate::components::structs::database::{RoomInfo, DataInfo};
-use crate::components::authentication::auth::check_auth;
+use crate::components::authentication::global_auth::check_auth;
 
 
 

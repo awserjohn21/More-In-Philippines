@@ -1,9 +1,9 @@
 import { Container, Row, Col, Form } from "react-bootstrap"
 import axios from "axios"
 
-import { API_URL } from "../../../config/api";
-import { SignupProps } from "../../Props/SignupProps";
-import {useIdState} from "../../States/AuthStates"
+import { API_URL } from "../../../../config/api";
+import { SignupProps } from "../../../Props/SignupProps";
+import {useIdState} from "../../../States/AuthStates"
 
 
 const Step2 = ({onNext, onPrev}: SignupProps) => {
