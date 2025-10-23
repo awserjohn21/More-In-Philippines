@@ -14,10 +14,12 @@ use crate::components::api::ai_chat::handle_chat;
 use crate::components::structs::auth::ChallengeStore;
 use crate::components::websockets::video_conference::{ws_index, WebSocketManager};
 
-use crate::components::authentication::auth::{get_challenge, logout_user, register_user, verify_id, verify_login, verify_lawyer_login, verify_token, sign_lawyer, verify_attribute};
+use crate::components::authentication::global_auth::{get_challenge, logout_user, register_user, verify_token};
+use crate::components::authentication::client_auth::verify_login;
+use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promote_user, verify_id, sign_lawyer, verify_attribute};
 
 use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyer_available_slots, get_lawyers, get_lawyer_calendar, get_all_lawyer_slots, get_lawyer_unavailable_slots};
-use crate::components::authentication::database_admin::{get_user_room, get_user_info, get_data};
+use crate::components::database::database_admin::{get_user_room, get_user_info, get_data};
 
 //use crate::components::userchat::{ws_chat, ChatManager};
 
@@ -40,10 +42,10 @@ async fn main() -> std::io::Result<()> {
     // 🔥 Setup HTTPS with mkcert
     let mut builder = SslAcceptor::mozilla_intermediate(SslMethod::tls()).unwrap();
     builder
-        .set_private_key_file("~/Desktop/webrtc-test-branch/MIL-Online/webrtc/localhost+2-key.pem", SslFiletype::PEM)
+        .set_private_key_file("../localhost+2-key.pem", SslFiletype::PEM)
         .unwrap();
     builder
-        .set_certificate_chain_file("~/Desktop/webrtc-test-branch/MIL-Online/webrtc/localhost+2.pem")
+        .set_certificate_chain_file("../localhost+2.pem")
         .unwrap();
 
     // println!("Serving HTTPS at https://192.168.1.100:6969");
@@ -63,26 +65,23 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::new(server.clone()))
             .app_data(web::Data::new(pool.clone()))
             
-            
-
             //WebSockets
             .route("/ws/{room_id}", web::get().to(ws_index)) // VideoConference
 
-            //Authentication
-            .route("/api/signup", web::post().to(register_user))
-            
-            .route("/api/login/verify", web::post().to(verify_login))
-            .route("/api/login/verify_lawyer", web::post().to(verify_lawyer_login))
+            //Global Authentication
             .route("/api/login/challenge", web::get().to(get_challenge))
-
+            .route("/api/signup", web::post().to(register_user))
+            .route("/api/verify", web::get().to(verify_token))
             .route("api/logout", web::post().to(logout_user))
+
+            //Client Authentication
+            .route("/api/login/verify", web::post().to(verify_login))
+            
+            //Lawyer Authentication
+            .route("/api/login/verify_lawyer", web::post().to(verify_lawyer_login))
+            .route("/api/user_promote", web::post().to(promote_user))
             .route("/api/idp_verify", web::post().to(verify_id))
             .route("/api/verify", web::get().to(verify_token))
-
-            // Nostr custom event verification
-            .route("/sign_lawyer", web::post().to(sign_lawyer))
-            .route("/verify_attribute", web::post().to(verify_attribute))
-
 
             //Database
             .route("/bookings/{lawyer_id}", web::get().to(get_lawyer_available_slots))
@@ -96,7 +95,7 @@ async fn main() -> std::io::Result<()> {
             .route("/db_api/leave_room/{room_id}", web::post().to(leave_room))
             .route("/db_api/user_room", web::get().to(get_user_room))
             .route("/db_api/data", web::get().to(get_data))
-            // .route("/get_lawyer_calendar", web::get().to(get_lawyer_calendar))
+            
             
             //.app_data(web::Data::new(chat_server.clone()))
             .route("/ai_chat", web::post().to(handle_chat)) // Chat API

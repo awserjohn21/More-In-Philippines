@@ -20,11 +20,9 @@ export const convertToHex = (npub: string): string | null => {
   }
 };
 
-
-
 export const fetchMetadata = async (pubkey: string): Promise<any | null> => {
   return new Promise((resolve, reject) => {
-    getSigningKey();
+    // getSigningKey();
     try {
       const sub = pool.subscribeMany(
         RELAYS,
@@ -63,6 +61,42 @@ export const fetchMetadata = async (pubkey: string): Promise<any | null> => {
   });
 };
 
+export const publishMetadata = async (seckey: string, displayName: string) => {
+  const metadata ={
+    displayName: displayName,
+    display_name: displayName,
+  }
+
+  const { type, data: sk } = nip19.decode(seckey);
+  if (type !== "nsec") {
+    throw new Error("Not a valid nsec key");
+  }
+
+  const pubkey = getPublicKey(sk);
+
+  const event = {
+    kind: 0,
+    created_at: Math.floor(Date.now() / 1000),
+    tags: [],
+    content: JSON.stringify(metadata),
+    pubkey: pubkey,
+  };
+
+  const signedEvent =  finalizeEvent(event, sk);
+
+  // Publish to all relays and log results
+  const publishPromises = RELAYS.map(async (url) => {
+    try {
+      await pool.publish([url], signedEvent);
+      console.log(`✅ Published to ${url}`);
+    } catch (err) {
+      console.error(`❌ Failed to publish to ${url}:`, err);
+    }
+  });
+
+  // Wait for all relay results
+  await Promise.all(publishPromises);
+}
 
 
 // testing only
@@ -90,3 +124,41 @@ const unsignedEvent = {
 const event = finalizeEvent(unsignedEvent, sk);
 console.log(JSON.stringify(["EVENT", event]));
 }
+
+// const publishMetadata = async (displayName: string) => {
+//   if (!window.nostr) {
+//     throw new Error("NIP-07 signer not found. Install Alby or another extension.");
+//   }
+
+//   const pubkey = await window.nostr.getPublicKey();
+
+//   const event = {
+//     kind: 0,
+//     created_at: Math.floor(Date.now() / 1000),
+//     tags: [],
+//     content: JSON.stringify({
+//       name: displayName,
+//     }),
+//     pubkey,
+//   };
+
+//   // Ask the extension to sign the event
+//   const signedEvent = await window.nostr.signEvent(event);
+
+//   // Publish to relays
+//   const relays = ['wss://relay.damus.io', 'wss://relay.snort.social'];
+//   for (const url of relays) {
+//     const relay = relayInit(url);
+//     await relay.connect();
+
+//     relay.on('connect', () => {
+//       const pub = relay.publish(signedEvent);
+//       pub.on('ok', () => console.log(`Published to ${url}`));
+//       pub.on('failed', (reason) => console.error(`Failed to publish to ${url}:`, reason));
+//     });
+
+//     relay.on('error', () => {
+//       console.error(`Failed to connect to ${url}`);
+//     });
+//   }
+// };

@@ -3,7 +3,7 @@ use actix_web::{web, HttpResponse, Responder, HttpRequest};
 
 use crate::components::structs::auth::{UserInfo, LawyerInfo};
 use crate::components::structs::database::{RoomInfo, CalendarSlot, LawyerTimeSlot}; 
-use crate::components::authentication::auth::check_auth;
+use crate::components::authentication::global_auth::check_auth;
 
 // pub async fn get_data(
 //     pool: web::Data<sqlx::PgPool>

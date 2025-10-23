@@ -29,6 +29,11 @@ pub struct VerifyLoginRequest {
 }
 
 #[derive(Deserialize)]
+pub struct PromotionRequest {
+    pub npub: String,
+}
+
+#[derive(Deserialize)]
 pub struct ChallengeQuery {
     pub npub: String
 }

@@ -1,10 +1,13 @@
 import { BrowserRouter as Router, Routes, Route} from 'react-router-dom';
+import ProtectedRoute from './ProtectedRoute';
+import { useLoginState } from '../States/AuthStates';
 
 import App from '../../App';
 import SessionPage from '../SessionPage';
 import Login from '../Admin/Auth/login';
 import AdminMain from '../Admin/AdminMain';
-import Signup from '../Admin/Auth/signup';
+import Signup from '../Admin/Auth/signup/signup';
+import Verification from '../Admin/Auth/verification/verifcation';
 import CLogin from '../Client/Auth/CLogin';
 import CSignup from '../Client/Auth/CSignup';
 import CGenerateKey from '../Client/Auth/CGenerateKey';
@@ -19,6 +22,7 @@ import LawyerCalendar from '../Admin/Calendar/LawyerCalendar';
 
 
 function Main() {
+  const { formData } = useLoginState((state) => state);
     return (
       <Router>
         <Routes>
@@ -32,6 +36,18 @@ function Main() {
           <Route path='/lawyers/:lawyerId/bookings' element={<Calendar />} />
           <Route path='/lawyers/' element={<LawyersPage />} />
           
+
+          <Route
+            path="/admin/verification"
+            element={
+              <ProtectedRoute condition={!!formData?.nsec}>
+                <Verification />
+              </ProtectedRoute>
+            }
+          />
+
+
+
           {/* <Route path='/signup/credsverification' element={<Step1 />} />
           <Route path='/signup/idverification' element={<Step2 />} />
           <Route path='/signup/faceverification' element={<Step3 />} /> */}

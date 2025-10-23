@@ -1,9 +1,9 @@
 import { Container, Row, Col, Form } from "react-bootstrap"
 import { Link } from "react-router-dom"
 
-import { SignupProps } from "../../Props/SignupProps";
-import { isStep1Valid } from "../../Utils/GlobalUtils";
-import { useRegisterState } from "../../States/AuthStates"
+import { SignupProps } from "../../../Props/SignupProps";
+import { isStep1Valid } from "../../../Utils/GlobalUtils";
+import { useRegisterState } from "../../../States/AuthStates"
 
 const Step1 = ({onNext}: SignupProps) => {
     const {formData, setFormData} = useRegisterState((state) => state)
