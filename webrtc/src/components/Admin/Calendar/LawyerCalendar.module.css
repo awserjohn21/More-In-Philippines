@@ -166,16 +166,16 @@
   transform: scale(1.05);
 }
 
-.available {
-  background: #d1fae5; /* green-100 */
-  color: #065f46; /* green-800 */
-  border: 1px solid #6ee7b7; /* green-300 */
+.booked {
+  background: #fee2e2; /* red-100 */
+  color: #991b1b; /* red-800 */
+  border: 1px solid #fca5a5; /* red-300 */
 }
 
-.booked {
-  background: #dbeafe; /* blue-100 */
-  color: #1e40af; /* blue-800 */
-  border: 1px solid #93c5fd; /* blue-300 */
+.unavailable {
+  background: #f3f4f6; /* gray-100 */
+  color: #4b5563; /* gray-600 */
+  border: 1px solid #d1d5db; /* gray-300 */
 }
 
 .eventTime {
@@ -311,14 +311,14 @@
   border-radius: 0.25rem;
 }
 
-.availableColor {
-  background: #d1fae5; /* green-100 */
-  border: 1px solid #6ee7b7; /* green-300 */
+.bookedColor {
+  background: #fee2e2;
+  border: 1px solid #fca5a5;
 }
 
-.bookedColor {
-  background: #dbeafe; /* blue-100 */
-  border: 1px solid #93c5fd; /* blue-300 */
+.unavailableColor {
+  background: #f3f4f6;
+  border: 1px solid #d1d5db;
 }
 
 /* Custom Date and Time Picker Styles */

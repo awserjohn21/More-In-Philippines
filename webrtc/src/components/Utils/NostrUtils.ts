@@ -3,10 +3,10 @@ import { SimplePool, nip19, kinds, type Event, getPublicKey, finalizeEvent } fro
 const pool = new SimplePool();
 const RELAYS = [
   "wss://relay.damus.io",
-  // "wss://relay.snort.social",
-  // "wss://relay.primal.net",
-  // "wss://nos.lol/",
-  // "wss://nostr.wine/"
+  "wss://relay.snort.social",
+  "wss://relay.primal.net",
+  "wss://nos.lol/",
+  "wss://nostr.wine/"
 ];
 
 export const convertToHex = (npub: string): string | null => {
@@ -26,13 +26,13 @@ export const fetchMetadata = async (pubkey: string): Promise<any | null> => {
     try {
       const sub = pool.subscribeMany(
         RELAYS,
-        [
+        
           {
             kinds: [kinds.Metadata],
             authors: [pubkey],
             limit: 1,
           },
-        ],
+        
         {
           onevent(event: Event, relayUrl?: string) {
             console.log(`✅ Received event from relay: ${relayUrl}`);
