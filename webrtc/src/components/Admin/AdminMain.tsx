@@ -30,7 +30,7 @@ const AdminMain = () => {
                 const metadata = await fetchMetadata(pubkey as string);
                 const md = metadata as any;
                 console.log("md", md);
-                db_result.data.user.name = md?.display_name || "Unknown";
+                db_result.data.user.name = md?.display_name || md?.name || npub;
                 setName(db_result.data.user.name);
 
             } catch (error) {
@@ -51,7 +51,7 @@ const AdminMain = () => {
                 const metadata = await fetchMetadata(pubkey as string);
                 const md = metadata as any;
                 console.log("md", md);
-                room_result.data.host = md?.display_name || "Unknown";
+                room_result.data.host = md?.display_name || md?.name || npub;
 
                 setRoom(room_result.data,);
             } catch (error) {
