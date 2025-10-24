@@ -26,13 +26,13 @@ export const fetchMetadata = async (pubkey: string): Promise<any | null> => {
     try {
       const sub = pool.subscribeMany(
         RELAYS,
-        [
+        
           {
             kinds: [kinds.Metadata],
             authors: [pubkey],
             limit: 1,
           },
-        ],
+        
         {
           onevent(event: Event, relayUrl?: string) {
             console.log(`✅ Received event from relay: ${relayUrl}`);

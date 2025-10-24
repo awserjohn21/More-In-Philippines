@@ -42,10 +42,10 @@ async fn main() -> std::io::Result<()> {
     // 🔥 Setup HTTPS with mkcert
     let mut builder = SslAcceptor::mozilla_intermediate(SslMethod::tls()).unwrap();
     builder
-        .set_private_key_file("../localhost+2-key.pem", SslFiletype::PEM)
+        .set_private_key_file("../192.168.1.105+1-key.pem", SslFiletype::PEM)
         .unwrap();
     builder
-        .set_certificate_chain_file("../localhost+2.pem")
+        .set_certificate_chain_file("../192.168.1.105+1.pem")
         .unwrap();
 
     // println!("Serving HTTPS at https://192.168.1.100:6969");
@@ -102,7 +102,8 @@ async fn main() -> std::io::Result<()> {
             //.route("/chat", web::get().to(ws_chat)) // WebSocket route
             
     })
-    .bind_openssl(("0.0.0.0", 6969), builder)?
+    // .bind_openssl(("0.0.0.0", 6969), builder)?
+    .bind(("0.0.0.0", 6969))?
     .run()
     .await
 }

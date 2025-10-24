@@ -7,6 +7,7 @@ import axios from "axios";
 import { API_URL } from "../../../../config/api";
 import { generateSecretKey, getPublicKey, nip19 } from "nostr-tools";
 import { useRegisterState } from '../../../States/AuthStates';
+import { publishMetadata } from "../../../Utils/NostrUtils";
 
 function step4() {
     const { formData: registerData, clearFormData } = useRegisterState((state) => state);
@@ -37,6 +38,7 @@ function step4() {
             });
 
             console.log(userinfo.data);
+            await publishMetadata(newNsec, registerData.name);
             clearFormData();
             setSignupComplete(true);
         } catch (err) {
