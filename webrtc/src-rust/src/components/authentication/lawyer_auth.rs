@@ -138,8 +138,8 @@ pub async fn verify_lawyer_login(
             let cookie = Cookie::build("auth_token", token)
                 .path("/")
                 .http_only(true)
-                .same_site(SameSite::Lax)
-                .secure(false) // set to true in prod
+                .same_site(SameSite::None)
+                .secure(true) // set to true in prod
                 .expires(OffsetDateTime::now_utc() + Duration::hours(1))
                 .finish();
 

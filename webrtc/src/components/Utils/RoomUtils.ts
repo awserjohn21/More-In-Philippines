@@ -35,7 +35,7 @@ export const generateRooms = async (
         return {
           id: room.room_id,
           roomName: room.room_id,
-          host: metadata?.display_name || metadata?.name || room.room_name || "Unknown",
+          host: metadata?.display_name || metadata?.name || room.room_name,
           isActive: room.active,
           userCount: room.user_count,
         };
