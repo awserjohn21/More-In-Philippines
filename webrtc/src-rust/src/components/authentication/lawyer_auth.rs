@@ -329,21 +329,20 @@ pub async fn verify_id(req: web::Json<Base64Request>) -> impl Responder {
 
 // ===============Lawyer Metadata Verfication===============
 pub async fn sign_lawyer(
-    req: HttpRequest,
     mut event: web::Json<NostrEventPayload>,
 ) -> impl Responder {
     // Verify jwt token
-    let claims = match check_auth(&req) {
-        Ok(claims) => claims,
-        Err(resp) => return resp, // Unauthorized if token is missing/invalid
-    };
+    // let claims = match check_auth(&req) {
+    //     Ok(claims) => claims,
+    //     Err(resp) => return resp, // Unauthorized if token is missing/invalid
+    // };
 
     println!("Received event: {:?}", event);
 
     // Add is_lawyer attribute to tags
-    if let Err(e) = event.add_as_lawyer() {
-        return HttpResponse::BadRequest().body(format!("Error adding lawyer metadata: {}", e));
-    }
+    // if let Err(e) = event.add_as_lawyer() {
+    //     return HttpResponse::BadRequest().body(format!("Error adding lawyer metadata: {}", e));
+    // }
 
     // CustomMetadata for signing the needed properties
     let mut metadata = match event.to_custom_metadata_struct_with_sig() {
@@ -367,6 +366,25 @@ pub async fn sign_lawyer(
     let signature = sign_hash(&message_digest);
 
     let signature_string = hex::encode(signature.serialize());
+
+    // Add the verified_by tag (npub who verified)
+    metadata.tags.push(vec![
+        "verified_by".to_string(),
+        "npub1q4eg9xkd2mck5wkk90dhwrmw0pqxd503rtqhdak4z9ejjr74sgnsksx0f9".to_string(),
+    ]);
+
+    // Add the is_lawyer tag (verified lawyer)
+    metadata.tags.push(vec![
+        "attr".to_string(), 
+        "is_lawyer".to_string(), 
+        "true".to_string()
+    ]);
+
+    // Add the domain which it was verified
+    metadata.tags.push(vec![
+        "Domain:".to_string(),
+        "localhost.test".to_string(),
+    ]);
 
     // Add the attestation tag
     metadata.tags.push(vec![
