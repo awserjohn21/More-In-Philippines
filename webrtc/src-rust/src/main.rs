@@ -82,6 +82,7 @@ async fn main() -> std::io::Result<()> {
             .route("/api/user_promote", web::post().to(promote_user))
             .route("/api/idp_verify", web::post().to(verify_id))
             .route("/api/verify", web::get().to(verify_token))
+            .route("/api/badge", web::post().to(sign_lawyer))            
 
             //Database
             .route("/bookings/{lawyer_id}", web::get().to(get_lawyer_available_slots))
