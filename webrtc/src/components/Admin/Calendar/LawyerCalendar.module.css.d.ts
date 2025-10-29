@@ -54,5 +54,13 @@ declare const styles: {
   readonly timePickerList: string;
   readonly timeSlot: string;
   readonly timeSlotSelected: string;
+  readonly allDayOverlay: string;
+  readonly allDayNumber: string;
+  readonly allDayEventTag: string;
+  readonly allDayEventTitle: string;
+  readonly allDayEventReason: string;
+  readonly allDayLegendColor: string;
+  readonly unavailable: string;
+  readonly unavailableColor: string;
 };
 export default styles;

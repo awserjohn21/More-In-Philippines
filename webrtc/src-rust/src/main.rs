@@ -18,7 +18,7 @@ use crate::components::authentication::global_auth::{get_challenge, logout_user,
 use crate::components::authentication::client_auth::verify_login;
 use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promote_user, verify_id, sign_lawyer, verify_attribute};
 
-use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyers, get_lawyer_calendar, get_all_lawyer_slots, get_lawyer_unavailable_slots, get_my_unavailable_slots};
+use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyers, get_lawyer_calendar, get_lawyer_unavailable_slots, get_my_unavailable_slots, add_unavailable_slot};
 use crate::components::database::database_admin::{get_user_room, get_user_info, get_data};
 
 //use crate::components::userchat::{ws_chat, ChatManager};
@@ -73,7 +73,8 @@ async fn main() -> std::io::Result<()> {
             .route("/api/signup", web::post().to(register_user))
             .route("/api/verify", web::get().to(verify_token))
             .route("api/logout", web::post().to(logout_user))
-
+            .route("sign_lawyer", web::post().to(sign_lawyer))
+            
             //Client Authentication
             .route("/api/login/verify", web::post().to(verify_login))
             
@@ -87,7 +88,7 @@ async fn main() -> std::io::Result<()> {
             // .route("/bookings/{lawyer_id}", web::get().to(get_lawyer_available_slots))
             .route("/lawyer_unavailable_slots", web::get().to(get_my_unavailable_slots))
             .route("/lawyer_unavailable_slots/{lawyer_id}", web::get().to(get_lawyer_unavailable_slots))
-            .route("/lawyer_all_slots", web::get().to(get_all_lawyer_slots))
+            // .route("/lawyer_all_slots", web::get().to(get_all_lawyer_slots))
             .route("/lawyers", web::get().to(get_lawyers))
             .route("/db_api/users", web::get().to(get_users_table))
             .route("/db_api/user", web::get().to(get_user_info))
@@ -96,8 +97,10 @@ async fn main() -> std::io::Result<()> {
             .route("/db_api/leave_room/{room_id}", web::post().to(leave_room))
             .route("/db_api/user_room", web::get().to(get_user_room))
             .route("/db_api/data", web::get().to(get_data))
-            
-            
+            .route("/add_unavailable_slot", web::post().to(add_unavailable_slot))
+
+
+
             //.app_data(web::Data::new(chat_server.clone()))
             .route("/ai_chat", web::post().to(handle_chat)) // Chat API
             //.route("/chat", web::get().to(ws_chat)) // WebSocket route
