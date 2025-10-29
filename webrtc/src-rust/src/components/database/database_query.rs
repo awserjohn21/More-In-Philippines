@@ -2,7 +2,7 @@ use actix_web::{web, HttpResponse, Responder, HttpRequest};
 
 
 use crate::components::structs::auth::{UserInfo, LawyerInfo};
-use crate::components::structs::database::{RoomInfo, CalendarSlot, LawyerTimeSlot}; 
+use crate::components::structs::database::{RoomInfo, CalendarSlot, LawyerTimeSlot, NewUnavailableSlot}; 
 use crate::components::authentication::global_auth::check_auth;
 
 // pub async fn get_data(
@@ -212,59 +212,59 @@ pub async fn get_lawyer_calendar(
     HttpResponse::Ok().body("API test endpoint")
 }
 
-pub async fn get_all_lawyer_slots(
-    req: HttpRequest,
-    pool: web::Data<sqlx::PgPool>,
-) -> impl Responder {
-    let _claims = match check_auth(&req) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
+// pub async fn get_all_lawyer_slots(
+//     req: HttpRequest,
+//     pool: web::Data<sqlx::PgPool>,
+// ) -> impl Responder {
+//     let _claims = match check_auth(&req) {
+//         Ok(c) => c,
+//         Err(resp) => return resp,
+//     };
 
-    println!("lawyer claims: {:?}", _claims);
+//     println!("lawyer claims: {:?}", _claims);
 
-    let lawyer_id = _claims.user_id;
-    println!("Fetching available slots for lawyer ID: {}", lawyer_id);
+//     let lawyer_id = _claims.user_id;
+//     println!("Fetching available slots for lawyer ID: {}", lawyer_id);
 
-    // Verify the lawyer exists
-    let lawyer_check = sqlx::query!(
-        "SELECT id FROM users WHERE id = $1 AND is_lawyer = true",
-        lawyer_id
-    )
-    .fetch_optional(pool.get_ref())
-    .await;
+//     // Verify the lawyer exists
+//     let lawyer_check = sqlx::query!(
+//         "SELECT id FROM users WHERE id = $1 AND is_lawyer = true",
+//         lawyer_id
+//     )
+//     .fetch_optional(pool.get_ref())
+//     .await;
 
-    match lawyer_check {
-        Ok(Some(_)) => {}, // Lawyer exists and is a lawyer
-        Ok(None) => {
-            return HttpResponse::NotFound().body("Lawyer not found or user is not a lawyer");
-        }
-        Err(e) => {
-            eprintln!("Failed to verify lawyer: {:?}", e);
-            return HttpResponse::InternalServerError().body("Database error");
-        }
-    }
+//     match lawyer_check {
+//         Ok(Some(_)) => {}, // Lawyer exists and is a lawyer
+//         Ok(None) => {
+//             return HttpResponse::NotFound().body("Lawyer not found or user is not a lawyer");
+//         }
+//         Err(e) => {
+//             eprintln!("Failed to verify lawyer: {:?}", e);
+//             return HttpResponse::InternalServerError().body("Database error");
+//         }
+//     }
 
-    // Fetch available slots for the lawyer
-    let result = sqlx::query_as!(
-        CalendarSlot,
-        "SELECT id, lawyer_id, client_id, start_time, status 
-         FROM calendar_slots 
-         WHERE lawyer_id = $1
-         ORDER BY start_time ASC",
-        lawyer_id
-    )
-    .fetch_all(pool.get_ref())
-    .await;
+//     // Fetch available slots for the lawyer
+//     let result = sqlx::query_as!(
+//         CalendarSlot,
+//         "SELECT id, lawyer_id, client_id, start_time, status 
+//          FROM calendar_slots 
+//          WHERE lawyer_id = $1
+//          ORDER BY start_time ASC",
+//         lawyer_id
+//     )
+//     .fetch_all(pool.get_ref())
+//     .await;
 
-    match result {
-        Ok(slots) => HttpResponse::Ok().json(slots),
-        Err(e) => {
-            eprintln!("Database query failed: {:?}", e);
-            HttpResponse::InternalServerError().body("Database error")
-        }
-    }
-}
+//     match result {
+//         Ok(slots) => HttpResponse::Ok().json(slots),
+//         Err(e) => {
+//             eprintln!("Database query failed: {:?}", e);
+//             HttpResponse::InternalServerError().body("Database error")
+//         }
+//     }
+// }
 
 pub async fn get_lawyer_unavailable_slots(
     pool: web::Data<sqlx::PgPool>,
@@ -368,6 +368,40 @@ pub async fn get_my_unavailable_slots(
         Err(e) => {
             eprintln!("Database query failed: {:?}", e);
             HttpResponse::InternalServerError().body("Database error")
+        }
+    }
+}
+
+pub async fn add_unavailable_slot(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+    slot: web::Json<NewUnavailableSlot>,
+) -> impl Responder {
+    let _claims = match check_auth(&req) {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+
+    let lawyer_id = f64::from(_claims.user_id) as i64;
+
+    // Insert the unavailable slot into the database
+    let result = sqlx::query!(
+        "INSERT INTO lawyer_time_slots (lawyer_id, start_time, end_time, status, reason) 
+         VALUES ($1, $2, $3, $4, $5)",
+        lawyer_id,
+        slot.start_time,
+        slot.end_time,
+        "unavailable",
+        slot.reason
+    )
+    .execute(pool.get_ref())
+    .await;
+
+    match result {
+        Ok(_) => HttpResponse::Ok().body("Unavailable slot added successfully"),
+        Err(e) => {
+            eprintln!("Failed to add unavailable slot: {:?}", e);
+            HttpResponse::InternalServerError().body("Could not add unavailable slot")
         }
     }
 }
