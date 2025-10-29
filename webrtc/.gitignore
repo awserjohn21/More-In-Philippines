@@ -25,4 +25,5 @@ dist-ssr
 .env
 
 
+/target
 src/components/Admin/Auth/stash.md
