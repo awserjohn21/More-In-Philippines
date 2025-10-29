@@ -57,9 +57,9 @@ export const joinRoom = async (
   try {
     await axios.post(`${API_URL}/db_api/join_room/${roomId}`);
     if (isAdmin) {
-      navigate(`/${roomId}?role=admin`);
+      navigate(`/session/${roomId}?role=admin`);
     }else{
-      navigate(`/${roomId}`);
+      navigate(`/session/${roomId}`);
     }
   } catch (error) {
     console.error("Error joining room:", error);
@@ -165,7 +165,7 @@ export function useEndCall() {
       leaveRoomFn(room, () => {
         clearYjsContent();
         if (role === "admin") navigate("/admin/dashboard");
-        else navigate("/");
+        else navigate("/home");
       });
     }
   };
