@@ -2,14 +2,8 @@ import './App.css'
 import { Container, Row, Col, Navbar, Nav } from 'react-bootstrap';
 import { useNavigate } from 'react-router-dom';
 
-
-
-
-
 function App() {
   const navigate = useNavigate();
-
-
 
   return (
     <>

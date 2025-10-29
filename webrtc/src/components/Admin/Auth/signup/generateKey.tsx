@@ -7,7 +7,7 @@ import axios from "axios";
 import { API_URL } from "../../../../config/api";
 import { generateSecretKey, getPublicKey, nip19 } from "nostr-tools";
 import { useRegisterState } from '../../../States/AuthStates';
-import { publishMetadata } from "../../../Utils/NostrUtils";
+import { publishBadge, publishMetadata } from "../../../Utils/NostrUtils";
 
 function step4() {
     const { formData: registerData, clearFormData } = useRegisterState((state) => state);
@@ -28,22 +28,38 @@ function step4() {
         const newNsec = nip19.nsecEncode(privateKey);
         const newNpub = nip19.npubEncode(publicKey);
 
+        const pubkeyHex = getPublicKey(privateKey);
+
         setNpub(newNpub);
         setNsec(newNsec);
 
         try {
+
+            const badge = await axios.post(`${API_URL}/api/badge`, {
+                content: "",
+                kind: 10777,
+                created_at: Math.floor(Date.now() / 1000),
+                pubkey: pubkeyHex,
+                tags: [],
+            })
+
             const userinfo = await axios.post(`${API_URL}/api/signup`, {
                 npub: newNpub,
                 is_lawyer: true
             });
 
-            console.log(userinfo.data);
+            console.log(badge.data)
+            console.log(userinfo.data)
             await publishMetadata(newNsec, registerData.name);
+            await publishBadge(newNsec, badge.data);
             clearFormData();
             setSignupComplete(true);
+
         } catch (err) {
+
             console.error(err);
             // Optionally, you can show some UI message here
+            
         }
     };
 

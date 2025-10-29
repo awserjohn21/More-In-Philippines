@@ -56,10 +56,13 @@ function CGenerateKey() {
         <Container fluid className="d-flex align-items-center justify-content-center vh-100">
             <Row>
                 <Col className="border border-dark rounded p-4">
-                    <Form onSubmit={handleSignup} className="d-flex flex-column align-items-center">
-                        <h1>Signup (Nostr)</h1>
+                <Form onSubmit={handleSignup} className="d-flex flex-column align-items-center">
+                    <h1>Signup (Nostr)</h1>
+                    {!npub && !nsec && (
                         <Button type="submit" className="mb-3">Generate Keys</Button>
-                    </Form>
+                    )}
+                </Form>
+
 
                     {npub && nsec && (
                         <div className="mt-3">

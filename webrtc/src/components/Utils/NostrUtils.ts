@@ -99,6 +99,29 @@ export const publishMetadata = async (seckey: string, displayName: string) => {
 }
 
 
+export const publishBadge = async (seckey: string, badge: any) => {
+  
+  const { type, data: sk } = nip19.decode(seckey);
+  if (type !== "nsec") {
+    throw new Error("Not a valid nsec key");
+  }
+
+  const signedEvent =  finalizeEvent(badge, sk);
+
+  // Publish to all relays and log results
+  const publishPromises = RELAYS.map(async (url) => {
+    try {
+      await pool.publish([url], signedEvent);
+      console.log(`✅ Published to ${url}`);
+    } catch (err) {
+      console.error(`❌ Failed to publish to ${url}:`, err);
+    }
+  });
+
+  // Wait for all relay results
+  await Promise.all(publishPromises);
+}
+
 // testing only
 export const getSigningKey = async () => {
 const nsec = "[redacted]";
