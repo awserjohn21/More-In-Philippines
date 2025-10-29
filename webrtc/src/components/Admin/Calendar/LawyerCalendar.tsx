@@ -1,11 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { API_URL } from "../../../config/api";
 import styles from './LawyerCalendar.module.css';
-import { get } from 'http';
+import { start } from 'repl';
 
 interface BookingResponse {
   id: number;
-  lawyer_id: number;
+  // lawyer_id: number;
   client_id: number | null;
   start_time: string;
   end_time: string;
@@ -15,7 +15,7 @@ interface BookingResponse {
 
 interface CalendarEvent {
   id: number;
-  lawyer_id: number;
+  // lawyer_id: number;
   client_id: number | null;
   start_time: string;
   end_time: string;
@@ -29,10 +29,19 @@ const LawyerCalendar: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [showAddModal, setShowAddModal] = useState(false);
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
-  const [selectedTime, setSelectedTime] = useState('09:00');
   const [showDatePicker, setShowDatePicker] = useState(false);
-  const [showTimePicker, setShowTimePicker] = useState(false);
   const [pickerMonth, setPickerMonth] = useState(new Date());
+  const [isWholeDay, setIsWholeDay] = useState(false);
+  
+  // Start time inputs
+  const [startHour, setStartHour] = useState('09');
+  const [startMinute, setStartMinute] = useState('00');
+  const [startPeriod, setStartPeriod] = useState<'AM' | 'PM'>('AM');
+  
+  // End time inputs
+  const [endHour, setEndHour] = useState('10');
+  const [endMinute, setEndMinute] = useState('00');
+  const [endPeriod, setEndPeriod] = useState<'AM' | 'PM'>('AM');
 
   // Fetch unavailable slots from the database
   useEffect(() => {
@@ -54,7 +63,7 @@ const LawyerCalendar: React.FC = () => {
         // Transform BookingResponse to CalendarEvent
         const calendarEvents: CalendarEvent[] = bookings.map(booking => ({
           id: booking.id,
-          lawyer_id: booking.lawyer_id,
+          // lawyer_id: booking.lawyer_id,
           client_id: booking.client_id,
           start_time: booking.start_time,
           end_time: booking.end_time,
@@ -74,11 +83,21 @@ const LawyerCalendar: React.FC = () => {
     fetchUnavailableSlots();
   }, []);
 
-  // Generate hourly time slots from 6 AM to 10 PM
-  const timeSlots = Array.from({ length: 17 }, (_, i) => {
-    const hour = i + 6; // Start from 6 AM
-    return `${hour.toString().padStart(2, '0')}:00`;
-  });
+  // Check if an event represents a whole day
+  const isWholeDayEvent = (event: CalendarEvent): boolean => {
+    const start = new Date(event.start_time);
+    const end = new Date(event.end_time);
+    
+    // Check if start is at 00:00:00 and end is at 23:59:59
+    return (
+      start.getHours() === 0 && 
+      start.getMinutes() === 0 && 
+      start.getSeconds() === 0 &&
+      end.getHours() === 23 && 
+      end.getMinutes() === 59 && 
+      end.getSeconds() === 59
+    );
+  };
 
   const daysOfWeek = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const monthNames = [
@@ -135,45 +154,104 @@ const LawyerCalendar: React.FC = () => {
     setShowAddModal(true);
   };
 
+  function toLocalISOString(date: Date) {
+    const localDate = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+    return localDate.toISOString().slice(0, -1); // remove 'Z'
+  }
+
+  // Convert 12-hour format to 24-hour format
+  const convertTo24Hour = (hour: string, period: 'AM' | 'PM'): number => {
+    let hourNum = parseInt(hour);
+    if (hourNum === 12) {
+      hourNum = period === 'AM' ? 0 : 12;
+    } else if (period === 'PM') {
+      hourNum += 12;
+    }
+    return hourNum;
+  };
+
   // Handle add unavailable slot
-  const handleAddUnavailable = () => {
+  const handleAddUnavailable = async () => {
     if (!selectedDate) return;
 
-    const [hours, minutes] = selectedTime.split(':').map(Number);
-    const startTime = new Date(selectedDate);
-    startTime.setHours(hours, minutes, 0, 0);
-    
-    const endTime = new Date(startTime);
-    endTime.setHours(hours + 1, minutes, 0, 0);
+    let startTime: Date;
+    let endTime: Date;
+
+    if (isWholeDay) {
+      // Whole day: 00:00:00 to 23:59:59
+      startTime = new Date(selectedDate);
+      startTime.setHours(0, 0, 0, 0);
+      
+      endTime = new Date(selectedDate);
+      endTime.setHours(23, 59, 59, 999);
+    } else {
+      // Specific time range
+      const startHour24 = convertTo24Hour(startHour, startPeriod);
+      const endHour24 = convertTo24Hour(endHour, endPeriod);
+
+      startTime = new Date(selectedDate);
+      startTime.setHours(startHour24, parseInt(startMinute), 0, 0);
+      
+      endTime = new Date(selectedDate);
+      endTime.setHours(endHour24, parseInt(endMinute), 0, 0);
+    }
 
     const newEvent: CalendarEvent = {
       id: events.length + 1,
-      lawyer_id: 24, // TODO: Replace with actual lawyer_id from context/props
       client_id: null,
       start_time: startTime.toISOString(),
       end_time: endTime.toISOString(),
       status: 'unavailable',
-      reason: 'Personal time off' // You might want to add a reason input field
+      reason: isWholeDay ? 'All day unavailable' : 'Personal time off'
     };
+
+    // send to backend using post request
+    const response = await fetch(`${API_URL}/add_unavailable_slot`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(
+        {
+          start_time: toLocalISOString(startTime),
+          end_time: toLocalISOString(endTime),
+          reason: newEvent.reason,
+          status: newEvent.status
+        }
+      ),
+    });
+
+    if (!response.ok) {
+      console.error('Failed to add unavailable slot:', response.statusText);
+      return;
+    }
 
     setEvents([...events, newEvent]);
     setShowAddModal(false);
-    setSelectedTime('09:00');
-    setShowDatePicker(false);
-    setShowTimePicker(false);
+    resetModalState();
   };
+
+  // Reset modal state
+  const resetModalState = () => {
+    setShowDatePicker(false);
+    setIsWholeDay(false);
+    setStartHour('09');
+    setStartMinute('00');
+    setStartPeriod('AM');
+    setEndHour('10');
+    setEndMinute('00');
+    setEndPeriod('AM');
+  };
+
+  // Note: hour/minute inputs set state directly to allow empty values; validation
+  // is handled inline on change/blur for each input.
 
   // Handle date selection from custom picker
   const handleDateSelect = (day: number) => {
     const date = new Date(pickerMonth.getFullYear(), pickerMonth.getMonth(), day);
     setSelectedDate(date);
     setShowDatePicker(false);
-  };
-
-  // Handle time selection
-  const handleTimeSelect = (time: string) => {
-    setSelectedTime(time);
-    setShowTimePicker(false);
   };
 
   // Render date picker calendar
@@ -225,6 +303,9 @@ const LawyerCalendar: React.FC = () => {
     // Cells for each day of the month
     for (let day = 1; day <= daysInMonth; day++) {
       const dayEvents = getEventsForDay(day);
+      const wholeDayEvent = dayEvents.find(e => isWholeDayEvent(e));
+      const regularEvents = dayEvents.filter(e => !isWholeDayEvent(e));
+      
       const isToday = 
         day === new Date().getDate() &&
         currentDate.getMonth() === new Date().getMonth() &&
@@ -236,9 +317,33 @@ const LawyerCalendar: React.FC = () => {
           className={`${styles.dayCell} ${isToday ? styles.today : ''}`}
           onClick={() => handleDayClick(day)}
         >
-          <div className={styles.dayNumber}>{day}</div>
+          {/* Whole-day unavailable overlay */}
+          {wholeDayEvent && (
+            <div className={styles.allDayOverlay} />
+          )}
+          
+          <div className={`${styles.dayNumber} ${wholeDayEvent ? styles.allDayNumber : ''}`}>
+            {day}
+          </div>
+          
           <div className={styles.eventsList}>
-            {dayEvents.map(event => (
+            {/* Show whole-day event with special styling */}
+            {wholeDayEvent && (
+              <div 
+                className={`${styles.eventTag} ${styles.unavailable} ${styles.allDayEventTag}`}
+                title={`All Day Unavailable${wholeDayEvent.reason ? ` - ${wholeDayEvent.reason}` : ''}`}
+              >
+                <div className={styles.allDayEventTitle}>
+                  ALL DAY
+                </div>
+                <div className={styles.allDayEventReason}>
+                  {wholeDayEvent.reason || 'Unavailable'}
+                </div>
+              </div>
+            )}
+            
+            {/* Show regular events */}
+            {regularEvents.map(event => (
               <div 
                 key={event.id} 
                 className={`${styles.eventTag} ${
@@ -278,7 +383,7 @@ const LawyerCalendar: React.FC = () => {
 
         {loading ? (
           <div className={styles.calendarCard}>
-            <div style={{ padding: '2rem', textAlign: 'center' }}>
+            <div className={styles.calendarCard}>
               Loading calendar...
             </div>
           </div>
@@ -315,8 +420,7 @@ const LawyerCalendar: React.FC = () => {
         {showAddModal && (
           <div className={styles.modalOverlay} onClick={() => {
             setShowAddModal(false);
-            setShowDatePicker(false);
-            setShowTimePicker(false);
+            resetModalState();
           }}>
             <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
               <h3 className={styles.modalTitle}>Mark Time as Unavailable</h3>
@@ -334,7 +438,6 @@ const LawyerCalendar: React.FC = () => {
                     }) : ''}
                     onClick={() => {
                       setShowDatePicker(!showDatePicker);
-                      setShowTimePicker(false);
                       setPickerMonth(selectedDate || new Date());
                     }}
                     readOnly
@@ -363,7 +466,7 @@ const LawyerCalendar: React.FC = () => {
                             setPickerMonth(new Date(pickerMonth.getFullYear(), pickerMonth.getMonth() + 1, 1));
                           }}
                         >
-                      
+                          →
                         </button>
                       </div>
                       <div className={styles.datePickerWeekDays}>
@@ -379,57 +482,211 @@ const LawyerCalendar: React.FC = () => {
                 </div>
               </div>
 
+              {/* Whole Day Checkbox */}
               <div className={styles.formGroup}>
-                <label className={styles.label}>Time (1-hour slot)</label>
-                <div className={styles.pickerContainer}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
                   <input
-                    type="text"
-                    className={styles.input}
-                    value={selectedTime ? new Date(`2000-01-01T${selectedTime}`).toLocaleTimeString('en-US', {
-                      hour: 'numeric',
-                      minute: '2-digit',
-                      hour12: true
-                    }) : ''}
-                    onClick={() => {
-                      setShowTimePicker(!showTimePicker);
-                      setShowDatePicker(false);
-                    }}
-                    readOnly
-                    placeholder="Click to select time"
+                    type="checkbox"
+                    checked={isWholeDay}
+                    onChange={(e) => setIsWholeDay(e.target.checked)}
+                    style={{ cursor: 'pointer', width: '16px', height: '16px' }}
                   />
-                  
-                  {showTimePicker && (
-                    <div className={styles.timePickerDropdown}>
-                      <div className={styles.timePickerList}>
-                        {timeSlots.map(time => {
-                          const displayTime = new Date(`2000-01-01T${time}`).toLocaleTimeString('en-US', {
-                            hour: 'numeric',
-                            minute: '2-digit',
-                            hour12: true
-                          });
-                          return (
-                            <div
-                              key={time}
-                              className={`${styles.timeSlot} ${time === selectedTime ? styles.timeSlotSelected : ''}`}
-                              onClick={() => handleTimeSelect(time)}
-                            >
-                              {displayTime}
-                            </div>
-                          );
-                        })}
+                  <span>Mark entire day as unavailable</span>
+                </label>
+              </div>
+
+              {/* Time Inputs - Only show if not whole day */}
+              {!isWholeDay && (
+                <>
+                  {/* Start Time */}
+                  <div className={styles.formGroup}>
+                    <label className={styles.label}>Start Time</label>
+                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                      <input
+                        type="number"
+                        min="1"
+                        max="12"
+                        value={startHour}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          // Allow empty string so Backspace works
+                          setStartHour(val === "" ? "" : val);
+                          console.log("Start Hour set to:", val);
+                        }}
+                        onBlur={() => {
+                          if (startHour !== "") {
+                            setStartHour(startHour.padStart(2, '0'));
+                          }
+                        }}
+                        style={{
+                          width: '60px',
+                          padding: '8px',
+                          fontSize: '14px',
+                          border: '1px solid #ddd',
+                          borderRadius: '4px',
+                          textAlign: 'center'
+                        }}
+                        placeholder="HH"
+                      />
+                      <span style={{ fontSize: '18px', fontWeight: 'bold' }}>:</span>
+                      <input
+                        type="number"
+                        min="0"
+                        max="59"
+                        value={startMinute}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          // Allow empty string so Backspace works
+                          setStartMinute(val === "" ? "" : val);
+                        }}
+                        onBlur={() => {
+                          if (startMinute !== "") {
+                            setStartMinute(startMinute.padStart(2, '0'));
+                          }
+                        }}
+                        style={{
+                          width: '60px',
+                          padding: '8px',
+                          fontSize: '14px',
+                          border: '1px solid #ddd',
+                          borderRadius: '4px',
+                          textAlign: 'center'
+                        }}
+                        placeholder="MM"
+                      />
+                      <div style={{ display: 'flex', gap: '4px' }}>
+                        <button
+                          onClick={() => setStartPeriod('AM')}
+                          style={{
+                            padding: '8px 16px',
+                            fontSize: '14px',
+                            border: '1px solid #ddd',
+                            borderRadius: '4px',
+                            backgroundColor: startPeriod === 'AM' ? '#007bff' : '#fff',
+                            color: startPeriod === 'AM' ? '#fff' : '#333',
+                            cursor: 'pointer',
+                            fontWeight: startPeriod === 'AM' ? 'bold' : 'normal'
+                          }}
+                        >
+                          AM
+                        </button>
+                        <button
+                          onClick={() => setStartPeriod('PM')}
+                          style={{
+                            padding: '8px 16px',
+                            fontSize: '14px',
+                            border: '1px solid #ddd',
+                            borderRadius: '4px',
+                            backgroundColor: startPeriod === 'PM' ? '#007bff' : '#fff',
+                            color: startPeriod === 'PM' ? '#fff' : '#333',
+                            cursor: 'pointer',
+                            fontWeight: startPeriod === 'PM' ? 'bold' : 'normal'
+                          }}
+                        >
+                          PM
+                        </button>
                       </div>
                     </div>
-                  )}
-                </div>
-              </div>
+                  </div>
+
+                  {/* End Time */}
+                  <div className={styles.formGroup}>
+                    <label className={styles.label}>End Time</label>
+                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                      <input
+                        type="number"
+                        min="1"
+                        max="12"
+                        value={endHour}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          // Allow empty string so Backspace works
+                          setEndHour(val === "" ? "" : val);
+                        }}
+                        onBlur={() => {
+                          if (endHour !== "") {
+                            setEndHour(endHour.padStart(2, '0'));
+                          }
+                        }}
+                        style={{
+                          width: '60px',
+                          padding: '8px',
+                          fontSize: '14px',
+                          border: '1px solid #ddd',
+                          borderRadius: '4px',
+                          textAlign: 'center'
+                        }}
+                        placeholder="HH"
+                      />
+                      <span style={{ fontSize: '18px', fontWeight: 'bold' }}>:</span>
+                      <input
+                        type="number"
+                        min="0"
+                        max="59"
+                        value={endMinute}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          // Allow empty string so Backspace works
+                          setEndMinute(val === "" ? "" : val);
+                        }}
+                        onBlur={() => {
+                          if (endMinute !== "") {
+                            setEndMinute(endMinute.padStart(2, '0'));
+                          }
+                        }}
+                        style={{
+                          width: '60px',
+                          padding: '8px',
+                          fontSize: '14px',
+                          border: '1px solid #ddd',
+                          borderRadius: '4px',
+                          textAlign: 'center'
+                        }}
+                        placeholder="MM"
+                      />
+                      <div style={{ display: 'flex', gap: '4px' }}>
+                        <button
+                          onClick={() => setEndPeriod('AM')}
+                          style={{
+                            padding: '8px 16px',
+                            fontSize: '14px',
+                            border: '1px solid #ddd',
+                            borderRadius: '4px',
+                            backgroundColor: endPeriod === 'AM' ? '#007bff' : '#fff',
+                            color: endPeriod === 'AM' ? '#fff' : '#333',
+                            cursor: 'pointer',
+                            fontWeight: endPeriod === 'AM' ? 'bold' : 'normal'
+                          }}
+                        >
+                          AM
+                        </button>
+                        <button
+                          onClick={() => setEndPeriod('PM')}
+                          style={{
+                            padding: '8px 16px',
+                            fontSize: '14px',
+                            border: '1px solid #ddd',
+                            borderRadius: '4px',
+                            backgroundColor: endPeriod === 'PM' ? '#007bff' : '#fff',
+                            color: endPeriod === 'PM' ? '#fff' : '#333',
+                            cursor: 'pointer',
+                            fontWeight: endPeriod === 'PM' ? 'bold' : 'normal'
+                          }}
+                        >
+                          PM
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </>
+              )}
 
               <div className={styles.modalActions}>
                 <button 
                   className={styles.cancelButton}
                   onClick={() => {
                     setShowAddModal(false);
-                    setShowDatePicker(false);
-                    setShowTimePicker(false);
+                    resetModalState();
                   }}
                 >
                   Cancel
@@ -455,6 +712,10 @@ const LawyerCalendar: React.FC = () => {
           <div className={styles.legendItem}>
             <div className={`${styles.legendColor} ${styles.unavailableColor}`}></div>
             <span>Unavailable</span>
+          </div>
+          <div className={styles.legendItem}>
+            <div className={styles.allDayLegendColor}></div>
+            <span>Unavailable (All Day)</span>
           </div>
         </div>
       </div>

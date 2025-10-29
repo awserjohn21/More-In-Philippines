@@ -2,7 +2,7 @@ use actix_web::{web, HttpResponse, Responder, HttpRequest};
 
 
 use crate::components::structs::auth::{UserInfo, LawyerInfo};
-use crate::components::structs::database::{RoomInfo, CalendarSlot, LawyerTimeSlot}; 
+use crate::components::structs::database::{RoomInfo, CalendarSlot, LawyerTimeSlot, NewUnavailableSlot}; 
 use crate::components::authentication::global_auth::check_auth;
 
 // pub async fn get_data(
@@ -368,6 +368,40 @@ pub async fn get_my_unavailable_slots(
         Err(e) => {
             eprintln!("Database query failed: {:?}", e);
             HttpResponse::InternalServerError().body("Database error")
+        }
+    }
+}
+
+pub async fn add_unavailable_slot(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+    slot: web::Json<NewUnavailableSlot>,
+) -> impl Responder {
+    let _claims = match check_auth(&req) {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+
+    let lawyer_id = f64::from(_claims.user_id) as i64;
+
+    // Insert the unavailable slot into the database
+    let result = sqlx::query!(
+        "INSERT INTO lawyer_time_slots (lawyer_id, start_time, end_time, status, reason) 
+         VALUES ($1, $2, $3, $4, $5)",
+        lawyer_id,
+        slot.start_time,
+        slot.end_time,
+        "unavailable",
+        slot.reason
+    )
+    .execute(pool.get_ref())
+    .await;
+
+    match result {
+        Ok(_) => HttpResponse::Ok().body("Unavailable slot added successfully"),
+        Err(e) => {
+            eprintln!("Failed to add unavailable slot: {:?}", e);
+            HttpResponse::InternalServerError().body("Could not add unavailable slot")
         }
     }
 }

@@ -94,8 +94,6 @@ pub struct NostrEventPayload {
             Ok((attr, signature)) => (attr, signature),
             Err(e) => return Err(e)
         };
-
-
         return Ok((
             CustomMetadata {
                 pubkey: self.pubkey.clone(),
