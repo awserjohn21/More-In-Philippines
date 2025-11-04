@@ -2,7 +2,6 @@ import { Container, Row, Col, Form } from "react-bootstrap"
 import { Link } from "react-router-dom"
 
 import { SignupProps } from "../../../Props/SignupProps";
-import { isStep1Valid } from "../../../Utils/GlobalUtils";
 import { useRegisterState } from "../../../States/AuthStates"
 
 const Step1 = ({onNext}: SignupProps) => {
@@ -38,7 +37,7 @@ const Step1 = ({onNext}: SignupProps) => {
                             className="form-control mb-2"
                             value={formData.name}
                             onChange={(event) => handleInputChange('name', event)}/>
-                        <button type="submit" disabled={!isStep1Valid(formData)}>Next</button>
+                        <button type="submit">Next</button>
                     </Form>
                     <Link to="/admin">Already have an account?</Link>
                 </Col>
