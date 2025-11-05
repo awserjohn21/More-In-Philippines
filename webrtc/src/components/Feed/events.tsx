@@ -1,6 +1,6 @@
 import { SimplePool, Event } from "nostr-tools";
 import { useEffect, useRef } from "react";
-import { useUserStore } from "../../store/userStore";
+import { useUserStore } from "../States/FeedStates";
 
 export const useFeedSocket = (onNewEvent: (post: Event) => void) => {
     const pubkeyBatchRef = useRef<Set<string>>(new Set());
