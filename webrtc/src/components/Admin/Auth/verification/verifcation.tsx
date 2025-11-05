@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import { useState } from "react";
 import Step2 from "../signup/idVerification";
 import Step3 from "../signup/faceVerification";
 

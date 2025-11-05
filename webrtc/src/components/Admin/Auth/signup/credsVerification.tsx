@@ -37,6 +37,8 @@ const Step1 = ({onNext}: SignupProps) => {
                             className="form-control mb-2"
                             value={formData.name}
                             onChange={(event) => handleInputChange('name', event)}/>
+
+                        
                         <button type="submit">Next</button>
                     </Form>
                     <Link to="/admin">Already have an account?</Link>
