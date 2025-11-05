@@ -13,7 +13,7 @@ import CSignup from '../Client/Auth/CSignup';
 import CGenerateKey from '../Client/Auth/CGenerateKey';
 import CHome from '../Client/Home';
 import Feed from '../Feed/feed';
-import Calendar from '../Calendar/calendar';
+import Calendar from '../Client/Calendar/calendar';
 import LawyersPage from '../Client/Lawyers/lawyers';
 import LawyerCalendar from '../Admin/Calendar/LawyerCalendar';
 import { getCookie } from '../Utils/GlobalUtils';
@@ -73,4 +73,5 @@ function Main() {
   }
   
 export default Main;
-  
+
+
