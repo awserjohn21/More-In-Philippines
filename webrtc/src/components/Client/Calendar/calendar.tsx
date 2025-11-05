@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { useParams } from "react-router-dom";
 import { format, startOfMonth, endOfMonth, eachDayOfInterval, isSameMonth, isToday, addMonths, subMonths, parseISO, setHours, setMinutes, startOfDay, endOfDay, isBefore } from "date-fns";
 import styles from "./Calendar.module.css";
-import { API_URL } from "../../config/api";
+import { API_URL } from "../../../config/api";
 
 interface TimeSlot {
   id: string;
