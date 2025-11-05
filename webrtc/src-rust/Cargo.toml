@@ -48,3 +48,7 @@ sha2 = "0.10"
 
 openssl = "0.10"
 watch = "0.2.3"
+
+# AWS Dependencies
+aws-config = "1"
+aws-sdk-s3 = "1"

@@ -22,21 +22,6 @@ const Step2 = ({onNext, onPrev}: SignupProps) => {
         }
     };
 
-    const verifyStep2 =  (e: React.FormEvent) => {
-        e.preventDefault();
-        try{
-            if (!formData.id.trim()) {
-                alert('Please fill in all fields')
-                return;
-            }
-            console.log("Moving to next step...")
-            onNext();
-        }catch{
-            alert('Signup failed')
-        }
-
-    }
-
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
 
