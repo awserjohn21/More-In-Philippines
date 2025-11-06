@@ -6,11 +6,12 @@ import { Link, useNavigate } from "react-router-dom";
 import axios from "axios";
 import { API_URL } from "../../../../config/api";
 import { generateSecretKey, getPublicKey, nip19 } from "nostr-tools";
-import { useRegisterState } from '../../../States/AuthStates';
+import { useRegisterState, useProfileState } from '../../../States/AuthStates';
 import { publishBadge, publishMetadata } from "../../../Utils/NostrUtils";
 
 function step4() {
     const { formData: registerData, clearFormData } = useRegisterState((state) => state);
+    const { formData: profileData, setFormData } = useProfileState((state) => state);
 
     const [npub, setNpub] = useState("");
     const [nsec, setNsec] = useState("");
@@ -34,6 +35,24 @@ function step4() {
         setNsec(newNsec);
 
         try {
+            
+            const imageupload = await axios.post(`${API_URL}/api/upload`, {
+                file_type:  profileData.profilePic?.type
+            });
+            const uploadUrl = imageupload.data.upload_url
+            const fileUrl = imageupload.data.file_url
+    
+            console.log("imageupload_data", imageupload.data);
+            console.log("imageupload_url", imageupload.data.upload_url);
+            console.log("imageupload_file", imageupload.data.file_url);
+
+            await axios.put(uploadUrl, profileData.profilePic, {
+                headers: {
+                    "Content-Type": profileData.profilePic?.type,
+                }
+            })
+    
+            console.log("✅ Uploaded successfully! Public URL:", fileUrl);
 
             const badge = await axios.post(`${API_URL}/api/badge`, {
                 content: "",
@@ -50,7 +69,7 @@ function step4() {
 
             console.log(badge.data)
             console.log(userinfo.data)
-            await publishMetadata(newNsec, registerData.name);
+            await publishMetadata(newNsec, registerData.name, imageupload.data.file_url);
             await publishBadge(newNsec, badge.data);
             clearFormData();
             setSignupComplete(true);

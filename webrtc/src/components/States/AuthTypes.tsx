@@ -16,6 +16,14 @@ export type RegisterType = {
     clearFormData: () => void
 }
 
+export type ProfileType = {
+    formData: {
+        profilePic: File | null
+    }
+    setFormData: (key: string, value: File | null) => void
+    clearFormData: () => void
+}
+
 export type IdType = {
     formData:{
         id: string
