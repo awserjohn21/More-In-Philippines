@@ -2,14 +2,27 @@ import { Container, Row, Col, Form } from "react-bootstrap"
 import { Link } from "react-router-dom"
 
 import { SignupProps } from "../../../Props/SignupProps";
-import { useRegisterState } from "../../../States/AuthStates"
+import { useRegisterState, useProfileState } from "../../../States/AuthStates"
 
 const Step1 = ({onNext}: SignupProps) => {
     const {formData, setFormData} = useRegisterState((state) => state)
+    const { formData: profileData, setFormData: setProfileData} = useProfileState((state) => state)
 
     const handleInputChange = (key: string, event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
         setFormData(key, event.target.value);
     }
+
+    const handleImageUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
+        const file = event.target.files?.[0];
+        if (file) {
+            const reader = new FileReader();
+            reader.onload = () => {
+                setProfileData('profilePic', file);
+            };
+            reader.readAsDataURL(file);
+        }
+    }
+
 
     const verifyStep1 =  (e: React.FormEvent) => {
         e.preventDefault();
@@ -38,7 +51,10 @@ const Step1 = ({onNext}: SignupProps) => {
                             value={formData.name}
                             onChange={(event) => handleInputChange('name', event)}/>
 
-                        
+                        <input type="file" accept="image/*"
+                            className="form-control mb-2"
+                            // value={profileData.profilePic}
+                            onChange={handleImageUpload}/>
                         <button type="submit">Next</button>
                     </Form>
                     <Link to="/admin">Already have an account?</Link>

@@ -16,6 +16,7 @@ import Feed from '../Feed/feed';
 import Calendar from '../Calendar/calendar';
 import LawyersPage from '../Lawyers/lawyers';
 import LawyerCalendar from '../Admin/Calendar/LawyerCalendar';
+import Profile from '../Client/Settings/Profile';
 // import Step1 from '../components/Auth/credsVerification';
 // import Step2 from '../components/Auth/idVerification';
 // import Step3 from '../components/Auth/faceVerification';
@@ -53,6 +54,7 @@ function Main() {
           <Route path='/signup/faceverification' element={<Step3 />} /> */}
           
           <Route path='/home' element={<CHome />} />
+          <Route path='/profile' element={<Profile />} />
           <Route path='/login' element={<CLogin />}/>
           <Route path='/signup' element={<CSignup />} />
           <Route path='/generatekey' element={<CGenerateKey />} />

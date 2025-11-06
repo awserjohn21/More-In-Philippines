@@ -1,19 +1,21 @@
 import { SimplePool, nip19, kinds, type Event, getPublicKey, finalizeEvent } from "nostr-tools";
+import { FaSmokingBan } from "react-icons/fa";
 
 const pool = new SimplePool();
 const RELAYS = [
   "wss://relay.damus.io",
-  // "wss://relay.snort.social",
-  // "wss://relay.primal.net",
-  // "wss://nos.lol/",
-  // "wss://nostr.wine/"
+  "wss://relay.snort.social",
+  "wss://relay.primal.net",
+  "wss://nos.lol/",
+  "wss://nostr.wine/"
 ];
 
 export const convertToHex = (npub: string): string | null => {
   try {
     const decoded = nip19.decode(npub);
-    // console.log(npub, ": ", decoded);
+    // console.log(decoded.data);
     return decoded.type === 'npub' ? decoded.data : null;
+    
   } catch (error) {
     console.error("Invalid npub", error);
     return null;
@@ -61,10 +63,11 @@ export const fetchMetadata = async (pubkey: string): Promise<any | null> => {
   });
 };
 
-export const publishMetadata = async (seckey: string, displayName: string) => {
-  const metadata ={
+export const publishMetadata = async (seckey: string, displayName: string, profilePicture: string) => {
+  const metadata ={ 
     displayName: displayName,
     display_name: displayName,
+    picture: profilePicture,
   }
 
   const { type, data: sk } = nip19.decode(seckey);
@@ -85,17 +88,28 @@ export const publishMetadata = async (seckey: string, displayName: string) => {
   const signedEvent =  finalizeEvent(event, sk);
 
   // Publish to all relays and log results
-  const publishPromises = RELAYS.map(async (url) => {
+  // const publishPromises = RELAYS.map(async (url) => {
+  //   try {
+  //     await pool.publish([url], signedEvent);
+  //     console.log(`✅ Published to ${url}`);
+  //   } catch (err) {
+  //     console.error(`❌ Failed to publish to ${url}:`, err);
+  //   }
+  // });
+
+  const publishPromises = async () => {
     try {
-      await pool.publish([url], signedEvent);
-      console.log(`✅ Published to ${url}`);
-    } catch (err) {
-      console.error(`❌ Failed to publish to ${url}:`, err);
+      await pool.publish(RELAYS, signedEvent)
+      console.log(`✅ Published to ${RELAYS}`);
+    } catch (error) {
+      console.error(`❌ Failed to publish:`, error);
     }
-  });
+  }
+
+  await (publishPromises)
 
   // Wait for all relay results
-  await Promise.all(publishPromises);
+  // await Promise.all(publishPromises);
 }
 
 
