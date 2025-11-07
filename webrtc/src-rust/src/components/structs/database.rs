@@ -42,6 +42,17 @@ pub struct LawyerTimeSlot {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+pub struct LawyerNpub {
+    pub npub: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct LawyerTimeSlotWithNpub {
+    pub npub: LawyerNpub,
+    pub slots: Vec<LawyerTimeSlot>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub struct NewUnavailableSlot {
     pub start_time: chrono::NaiveDateTime,
     pub end_time: chrono::NaiveDateTime,
