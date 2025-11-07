@@ -1,9 +1,10 @@
-use actix_web::{web, HttpResponse, Responder, HttpRequest};
+use actix_web::{web, HttpRequest, HttpResponse, Responder};
 
-
-use crate::components::structs::auth::{UserInfo, LawyerInfo};
-use crate::components::structs::database::{RoomInfo, CalendarSlot, LawyerTimeSlot, NewUnavailableSlot}; 
 use crate::components::authentication::global_auth::check_auth;
+use crate::components::structs::auth::{LawyerInfo, UserInfo};
+use crate::components::structs::database::{
+    CalendarSlot, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithNpub, NewUnavailableSlot, RoomInfo,
+};
 
 // pub async fn get_data(
 //     pool: web::Data<sqlx::PgPool>
@@ -25,15 +26,10 @@ use crate::components::authentication::global_auth::check_auth;
 // }
 
 // User Queries
-pub async fn get_users_table(
-    pool: web::Data<sqlx::PgPool>,
-) -> impl Responder {
-    let result = sqlx::query_as!(
-        UserInfo,
-        "SELECT id, npub, is_lawyer FROM users"
-    )
-    .fetch_all(pool.get_ref())
-    .await;
+pub async fn get_users_table(pool: web::Data<sqlx::PgPool>) -> impl Responder {
+    let result = sqlx::query_as!(UserInfo, "SELECT id, npub, is_lawyer FROM users")
+        .fetch_all(pool.get_ref())
+        .await;
 
     match result {
         Ok(users) => HttpResponse::Ok().json(users),
@@ -43,7 +39,6 @@ pub async fn get_users_table(
         }
     }
 }
-
 
 // Room Queries
 pub async fn create_room_for_user(
@@ -64,10 +59,7 @@ pub async fn create_room_for_user(
     Ok(())
 }
 
-pub async fn get_rooms(
-    req: HttpRequest,
-    pool: web::Data<sqlx::PgPool>,
-) -> impl Responder {
+pub async fn get_rooms(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
     let _claims = match check_auth(&req) {
         Ok(c) => c,
         Err(resp) => return resp,
@@ -89,19 +81,13 @@ pub async fn get_rooms(
     }
 }
 
-pub async fn join_room(
-    pool: web::Data<sqlx::PgPool>,
-    room_id: web::Path<i32>,
-) -> impl Responder {
+pub async fn join_room(pool: web::Data<sqlx::PgPool>, room_id: web::Path<i32>) -> impl Responder {
     println!("Joining Room {}", room_id);
 
     // Check current user_count
-    let room = sqlx::query!(
-        "SELECT user_count FROM rooms WHERE room_id = $1",
-        *room_id
-    )
-    .fetch_one(pool.get_ref())
-    .await;
+    let room = sqlx::query!("SELECT user_count FROM rooms WHERE room_id = $1", *room_id)
+        .fetch_one(pool.get_ref())
+        .await;
 
     if let Ok(r) = room {
         if r.user_count >= 5 {
@@ -110,7 +96,6 @@ pub async fn join_room(
     } else {
         return HttpResponse::InternalServerError().body("Failed to fetch room info");
     }
-
 
     let result = sqlx::query!(
         "UPDATE rooms SET user_count = user_count + 1 WHERE room_id = $1",
@@ -128,19 +113,13 @@ pub async fn join_room(
     }
 }
 
-pub async fn leave_room(
-    pool: web::Data<sqlx::PgPool>,
-    room_id: web::Path<i32>,
-) -> impl Responder {
+pub async fn leave_room(pool: web::Data<sqlx::PgPool>, room_id: web::Path<i32>) -> impl Responder {
     println!("Leaving Room {}", room_id);
 
     // Fetch current user count
-    let room = sqlx::query!(
-        "SELECT user_count FROM rooms WHERE room_id = $1",
-        *room_id
-    )
-    .fetch_one(pool.get_ref())
-    .await;
+    let room = sqlx::query!("SELECT user_count FROM rooms WHERE room_id = $1", *room_id)
+        .fetch_one(pool.get_ref())
+        .await;
 
     let user_count = match room {
         Ok(r) => r.user_count,
@@ -160,7 +139,7 @@ pub async fn leave_room(
         *room_id
     )
     .execute(pool.get_ref())
-    .await; 
+    .await;
 
     match result {
         Ok(_) => HttpResponse::Ok().body("Left room successfully"),
@@ -171,10 +150,7 @@ pub async fn leave_room(
     }
 }
 
-pub async fn get_lawyers(
-    req: HttpRequest,
-    pool: web::Data<sqlx::PgPool>,
-) -> impl Responder {
+pub async fn get_lawyers(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
     // let _claims = match check_auth(&req) {
     //     Ok(c) => c,
     //     Err(resp) => return resp,
@@ -204,8 +180,6 @@ pub async fn get_lawyer_calendar(
         Ok(c) => c,
         Err(resp) => return resp,
     };
-
-    
 
     // println!("lawyer claims: {:?}", _claims);
 
@@ -248,8 +222,8 @@ pub async fn get_lawyer_calendar(
 //     // Fetch available slots for the lawyer
 //     let result = sqlx::query_as!(
 //         CalendarSlot,
-//         "SELECT id, lawyer_id, client_id, start_time, status 
-//          FROM calendar_slots 
+//         "SELECT id, lawyer_id, client_id, start_time, status
+//          FROM calendar_slots
 //          WHERE lawyer_id = $1
 //          ORDER BY start_time ASC",
 //         lawyer_id
@@ -281,7 +255,7 @@ pub async fn get_lawyer_unavailable_slots(
     .await;
 
     match lawyer_check {
-        Ok(Some(_)) => {}, // Lawyer exists and is a lawyer
+        Ok(Some(_)) => {} // Lawyer exists and is a lawyer
         Ok(None) => {
             return HttpResponse::NotFound().body("Lawyer not found or user is not a lawyer");
         }
@@ -297,8 +271,8 @@ pub async fn get_lawyer_unavailable_slots(
     // Fetch unavailable and booked slots for the lawyer
     let result = sqlx::query_as!(
         LawyerTimeSlot,
-        r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason
-         FROM lawyer_time_slots 
+        r#"SELECT id, lawyer_id, client_id, start_time, end_time,status, reason
+         FROM lawyer_time_slots ts
          WHERE lawyer_id = $1 AND status IN ('unavailable', 'booked')
          ORDER BY start_time ASC"#,
         lawyer_id_i64
@@ -307,14 +281,35 @@ pub async fn get_lawyer_unavailable_slots(
     .await;
 
     match result {
-        Ok(slots) => HttpResponse::Ok().json(slots),
+        Ok(slots) => {
+            let npub = sqlx::query_as!(
+                LawyerNpub,
+                r#"SELECT npub from users where id = $1 LIMIT 1"#,
+                *lawyer_id
+            )
+            .fetch_one(pool.get_ref())
+            .await;
+
+            match npub {
+                Ok(npub) => {
+                    let slots_with_npub = LawyerTimeSlotWithNpub {
+                        npub: npub,
+                        slots: slots,
+                    };
+                    HttpResponse::Ok().json(slots_with_npub)
+                }
+                Err(e) => {
+                    eprintln!("Database query failed: {:?}", e);
+                    HttpResponse::InternalServerError().body("Database error")
+                }
+            }
+        }
         Err(e) => {
             eprintln!("Database query failed: {:?}", e);
             HttpResponse::InternalServerError().body("Database error")
         }
     }
 }
-
 
 // unavailable timeslot from authenticated lawyer request
 pub async fn get_my_unavailable_slots(
@@ -327,7 +322,10 @@ pub async fn get_my_unavailable_slots(
     };
     let lawyer_id = _claims.user_id;
 
-    println!("Fetching unavailable slots for authenticated lawyer ID: {}", lawyer_id);
+    println!(
+        "Fetching unavailable slots for authenticated lawyer ID: {}",
+        lawyer_id
+    );
 
     // Verify the lawyer exists
     let lawyer_check = sqlx::query!(
@@ -338,7 +336,7 @@ pub async fn get_my_unavailable_slots(
     .await;
 
     match lawyer_check {
-        Ok(Some(_)) => {}, // Lawyer exists and is a lawyer
+        Ok(Some(_)) => {} // Lawyer exists and is a lawyer
         Ok(None) => {
             return HttpResponse::NotFound().body("User is not a lawyer");
         }
@@ -355,7 +353,7 @@ pub async fn get_my_unavailable_slots(
     let result = sqlx::query_as!(
         LawyerTimeSlot,
         r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason
-         FROM lawyer_time_slots 
+         FROM lawyer_time_slots ts
          WHERE lawyer_id = $1 AND status IN ('unavailable', 'booked')
          ORDER BY start_time ASC"#,
         lawyer_id_i64
