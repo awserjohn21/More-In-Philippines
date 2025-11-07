@@ -143,8 +143,9 @@ pub async fn verify_lawyer_login(
             let user_cookie = Cookie::build("npub", user.npub.clone())
                 .path("/")
                 .http_only(false) // JS can read this
-                .same_site(SameSite::Lax)
+                .same_site(SameSite::None)
                 .secure(true)
+                .domain("localhost")
                 .expires(OffsetDateTime::now_utc() + Duration::hours(1))
                 .finish();
 

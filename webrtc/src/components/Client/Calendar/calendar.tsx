@@ -3,6 +3,8 @@ import { useParams } from "react-router-dom";
 import { format, startOfMonth, endOfMonth, eachDayOfInterval, isSameMonth, isToday, addMonths, subMonths, parseISO, setHours, setMinutes, startOfDay, endOfDay, isBefore } from "date-fns";
 import styles from "./Calendar.module.css";
 import { API_URL } from "../../../config/api";
+import type { UnavailableSlotsWithNpub, UnavailableSlot } from "./NostrCalendar";
+import { fetchLawyerNostrCalendarEvents } from "./NostrCalendar";
 
 interface TimeSlot {
   id: string;
@@ -12,15 +14,7 @@ interface TimeSlot {
   available: boolean;
 }
 
-interface UnavailableSlot {
-  id: number;
-  lawyer_id: number;
-  client_id: number | null;
-  start_time: string;
-  end_time: string;
-  status: 'booked' | 'unavailable' | 'cancelled';
-  reason: string | null;
-}
+
 
 export default function Calendar() {
   const { lawyerId } = useParams<{ lawyerId: string }>();
@@ -121,25 +115,46 @@ export default function Calendar() {
 
   // Fetch unavailable slots from the API
   const fetchUnavailableSlots = async () => {
-    if (!lawyerId) return;
+  if (!lawyerId) return;
+  
+  setLoading(true);
+  setError(null);
+  
+  try {
     
-    setLoading(true);
-    setError(null);
-    
-    try {
-      const response = await fetch(`${API_URL}/lawyer_unavailable_slots/${lawyerId}`);
-      if (!response.ok) {
-        throw new Error(`Failed to fetch unavailable slots: ${response.statusText}`);
-      }
-      const slots: UnavailableSlot[] = await response.json();
-      setUnavailableSlots(slots);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to fetch unavailable slots');
-      console.error('Error fetching unavailable slots:', err);
-    } finally {
-      setLoading(false);
+    // Fetch from both sources in parallel
+    // 1. Fetch unavailable slots first
+    const response = await fetch(`${API_URL}/lawyer_unavailable_slots/${lawyerId}`);
+    if (!response.ok) {
+      throw new Error(`Failed to fetch unavailable slots: ${response.statusText}`);
     }
-  };
+    const apiSlots = await response.json() as UnavailableSlotsWithNpub;
+
+    // 2. Then fetch nostr events using npub from API response
+    const nostrSlots = await fetchLawyerNostrCalendarEvents({
+      relays: ['wss://relay.damus.io', 'wss://relay.nostr.band', 'wss://nos.lol'],
+      lawyerPublicKey: apiSlots.npub.npub,  // use npub from API response
+      lawyerId: +lawyerId
+    });
+
+    console.log('lawyer npub', apiSlots.npub);
+
+    // Combined result
+    console.log('api slotts and nostr slots', apiSlots.slots, nostrSlots);
+
+    
+    // Combine slots from both sources
+    const combinedSlots = [...(apiSlots.slots ?? []) , ...nostrSlots];
+    console.log('nostr slots', nostrSlots);
+    setUnavailableSlots(combinedSlots);
+    
+  } catch (err) {
+    setError(err instanceof Error ? err.message : 'Failed to fetch unavailable slots');
+    console.error('Error fetching unavailable slots:', err);
+  } finally {
+    setLoading(false);
+  }
+};
 
   useEffect(() => {
     fetchUnavailableSlots();

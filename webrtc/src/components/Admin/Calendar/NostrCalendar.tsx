@@ -24,6 +24,27 @@ export function getCookie(name: string): string | null {
   return null;
 }
 
+export function waitForCookie(name: string, interval = 100, timeout = 5000): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const start = Date.now();
+
+    const check = () => {
+      const value = getCookie(name);
+      if (value) {
+        clearInterval(timer);
+        resolve(value);
+      } else if (Date.now() - start > timeout) {
+        clearInterval(timer);
+        reject(new Error(`Cookie "${name}" not found within timeout`));
+      }
+    };
+
+    const timer = setInterval(check, interval);
+    check(); // run immediately too
+  });
+}
+
+
 
 /**
  * Fetches calendar events from Nostr relays and transforms them into CalendarEvent format

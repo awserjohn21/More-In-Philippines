@@ -75,7 +75,7 @@ function Login() {
   
     // ✅ Construct event safely
     const eventToSign = {
-      kind: 22242,
+      kind: 42069,
       created_at: Math.floor(Date.now() / 1000),
       tags: [],
       content: challenge,
