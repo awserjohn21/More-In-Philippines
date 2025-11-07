@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { API_URL } from "../../../config/api";
 import styles from './LawyerCalendar.module.css';
 import { start } from 'repl';
-import { type CalendarEvent, fetchNostrCalendarEvents, getCookie } from './NostrCalendar';
+import { type CalendarEvent, fetchNostrCalendarEvents, waitForCookie } from './NostrCalendar';
 import { nip19 } from 'nostr-tools';
 
 interface BookingResponse {
@@ -51,6 +51,7 @@ const LawyerCalendar: React.FC = () => {
     try {
       setLoading(true);
       
+      const npub = await waitForCookie('npub');
       // Fetch from both sources in parallel
       const [apiEvents, nostrEvents] = await Promise.all([
         // API fetch
@@ -74,11 +75,10 @@ const LawyerCalendar: React.FC = () => {
             reason: booking.reason
           }));
         })(),
-        
         // Nostr fetch
         fetchNostrCalendarEvents({
           relays: ['wss://relay.damus.io', 'wss://relay.nostr.band'],
-          userPublicKey: nip19.decode(getCookie('npub')!).data as string
+          userPublicKey: nip19.decode(npub!).data as string
         })
       ]);
       
