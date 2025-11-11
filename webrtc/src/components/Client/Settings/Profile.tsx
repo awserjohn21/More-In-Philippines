@@ -1,19 +1,63 @@
-import { useEffect, useState } from "react";
-import { Container, Accordion, Button, Form, InputGroup } from "react-bootstrap";
+import { useEffect, useState, ChangeEvent, FormEvent } from "react";
+import { Container, Accordion, Button, Form, InputGroup, Image } from "react-bootstrap";
 import { FaUserCog, FaPlug, FaKey, FaBolt, FaCheck, FaRegClipboard } from "react-icons/fa";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
 
 import { API_URL } from "../../../config/api";
-import { convertToHex, fetchMetadata } from "../../Utils/NostrUtils";
+import { convertToHex, fetchMetadata, publishMetadata } from "../../Utils/NostrUtils";
 
 function Profile() {
     const navigate = useNavigate();
     const [npub, setNpub] = useState("");
+    const [profilePic, setProfilePic] = useState<File | null>(null);
+    const [preview, setPreview] = useState<string | null>(null);
+
     const [name, setName] = useState("");
-    const [isCopied, setIsCopied] = useState(false);
+    const [isCopied, setIsCopied] = useState(false)
 
+    const handleImageChange = (e: ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (file) {
+          setProfilePic(file);
+          setPreview(URL.createObjectURL(file)); // live preview
+        }
+      };
 
+      const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
+        e.preventDefault();
+    
+        try {
+            let fileUrl = preview; // default to current preview if no new file
+    
+            if (profilePic) {
+                // upload new file
+                const imageupload = await axios.post(`${API_URL}/api/upload`, {
+                    file_type: profilePic.type
+                });
+    
+                const uploadUrl = imageupload.data.upload_url;
+                fileUrl = imageupload.data.file_url;
+    
+                await axios.put(uploadUrl, profilePic, {
+                    headers: {
+                        "Content-Type": profilePic.type,
+                    }
+                });
+            }
+    
+            const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
+            const nsec = accountInfo.nsec;
+    
+            await publishMetadata(nsec, name, fileUrl??undefined);
+    
+            alert("Profile updated successfully!");
+        } catch (error) {
+            console.error("Failed to update profile", error);
+            alert("Error updating profile!");
+        }
+    };
+    
     useEffect(() => {
         const fetchUser = async () => {
             try {
@@ -28,8 +72,12 @@ function Profile() {
                 const metadata = await fetchMetadata(pubkey as string);
                 const md = metadata as any;
                 console.log("md", md);
-                db_result.data.user.name = md?.display_name || md?.name || npub;
-                setName(db_result.data.user.name);
+
+                const username = md?.display_name || md?.name || npub;
+                const picture = md.picture || "https://www.pngall.com/wp-content/uploads/5/Profile-Male-PNG.png";
+
+                setName(username);
+                if (picture) setPreview(picture);
 
             } catch (error) {
                 console.error("Not Authenticated", error)
@@ -62,11 +110,40 @@ function Profile() {
                         </div>
                     </Accordion.Header>
                     <Accordion.Body className="bg-light">
-                        <Form>
+                        <Form onSubmit={handleSubmit}>
                             <Form.Group className="mb-3" controlId="formUsername">
                                 <Form.Label>Username</Form.Label>
-                                <Form.Control type="text" value={name} onChange={(e) => setName(e.target.value)}/>
+                                <Form.Control
+                                type="text"
+                                value={name}
+                                onChange={(e) => setName(e.target.value)}
+                                placeholder="Enter new username"
+                                />
                             </Form.Group>
+
+                            <Form.Group className="mb-3" controlId="formProfilePic">
+                                <Form.Label>Profile Picture</Form.Label>
+                                <Form.Control
+                                type="file"
+                                accept="image/*"
+                                onChange={handleImageChange}
+                                />
+                            </Form.Group>
+
+                            {preview && (
+                                <div className="mb-3 text-center">
+                                <Form.Label>Preview:</Form.Label>
+                                <br />
+                                <Image
+                                    src={preview}
+                                    alt="Profile Preview"
+                                    roundedCircle
+                                    width={120}
+                                    height={120}
+                                />
+                                </div>
+                            )}
+
                             <Button variant="primary" type="submit">
                                 Update Account
                             </Button>
