@@ -63,7 +63,7 @@ export const fetchMetadata = async (pubkey: string): Promise<any | null> => {
   });
 };
 
-export const publishMetadata = async (seckey: string, displayName: string, profilePicture: string) => {
+export const publishMetadata = async (seckey: string, displayName: string, profilePicture?: string) => {
   const metadata ={ 
     displayName: displayName,
     display_name: displayName,
@@ -97,16 +97,18 @@ export const publishMetadata = async (seckey: string, displayName: string, profi
   //   }
   // });
 
-  const publishPromises = async () => {
-    try {
-      await pool.publish(RELAYS, signedEvent)
-      console.log(`✅ Published to ${RELAYS}`);
-    } catch (error) {
-      console.error(`❌ Failed to publish:`, error);
-    }
-  }
+  // const publishPromises = async () => {
+  //   try {
+  //     await pool.publish(RELAYS, signedEvent)
+  //     console.log(`✅ Published to ${RELAYS}`);
+  //   } catch (error) {
+  //     console.error(`❌ Failed to publish:`, error);
+  //   }
+  // }
 
-  await (publishPromises)
+  console.log("Metadata Published");
+  await pool.publish(RELAYS, signedEvent)
+  // await (publishPromises)
 
   // Wait for all relay results
   // await Promise.all(publishPromises);

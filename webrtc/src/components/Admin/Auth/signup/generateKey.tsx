@@ -8,10 +8,11 @@ import { API_URL } from "../../../../config/api";
 import { generateSecretKey, getPublicKey, nip19 } from "nostr-tools";
 import { useRegisterState, useProfileState } from '../../../States/AuthStates';
 import { publishBadge, publishMetadata } from "../../../Utils/NostrUtils";
+import { clear } from "console";
 
 function step4() {
     const { formData: registerData, clearFormData } = useRegisterState((state) => state);
-    const { formData: profileData, setFormData } = useProfileState((state) => state);
+    const { formData: profileData, clearFormData: clearProfileData } = useProfileState((state) => state);
 
     const [npub, setNpub] = useState("");
     const [nsec, setNsec] = useState("");
@@ -72,6 +73,7 @@ function step4() {
             await publishMetadata(newNsec, registerData.name, imageupload.data.file_url);
             await publishBadge(newNsec, badge.data);
             clearFormData();
+            clearProfileData();
             setSignupComplete(true);
 
         } catch (err) {
