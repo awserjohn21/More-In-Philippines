@@ -2,7 +2,7 @@ import { SimplePool, nip19, kinds, type Event, getPublicKey, finalizeEvent } fro
 import { FaSmokingBan } from "react-icons/fa";
 
 const pool = new SimplePool();
-const RELAYS = [
+export const RELAYS = [
   "wss://relay.damus.io",
   "wss://relay.snort.social",
   "wss://relay.primal.net",
@@ -63,19 +63,26 @@ export const fetchMetadata = async (pubkey: string): Promise<any | null> => {
   });
 };
 
-export const publishMetadata = async (seckey: string, displayName: string, profilePicture?: string) => {
+export const publishMetadata = async (displayName: string, profilePicture?: string) => {
+  const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
+  const nsec = accountInfo.nsec
+  console.log(typeof nsec);
+
   const metadata ={ 
     displayName: displayName,
     display_name: displayName,
     picture: profilePicture,
   }
 
-  const { type, data: sk } = nip19.decode(seckey);
-  if (type !== "nsec") {
-    throw new Error("Not a valid nsec key");
-  }
+  if (!nsec) throw new Error("No private key found in localStorage")
 
-  const pubkey = getPublicKey(sk);
+  const{type, data} = nip19.decode(nsec);
+
+  if (type !== "nsec") {
+    throw new Error("Invalid nsec key format");
+  }
+  
+  const pubkey = getPublicKey(data);
 
   const event = {
     kind: 0,
@@ -85,7 +92,7 @@ export const publishMetadata = async (seckey: string, displayName: string, profi
     pubkey: pubkey,
   };
 
-  const signedEvent =  finalizeEvent(event, sk);
+  const signedEvent =  finalizeEvent(event, data);
 
   // Publish to all relays and log results
   // const publishPromises = RELAYS.map(async (url) => {
@@ -113,6 +120,54 @@ export const publishMetadata = async (seckey: string, displayName: string, profi
   // Wait for all relay results
   // await Promise.all(publishPromises);
 }
+
+export const publishMetadataExtension = async (displayName: string, fileUrl?: string) => {
+  try {
+      const nostrExtension = (window as any).nostr;
+
+      if (!nostrExtension || typeof nostrExtension.signEvent !== "function") {
+          console.error("Nostr extension not found or doesn't support signEvent");
+          return;
+      }
+
+      console.log("Nostr extension found");
+
+      // Get the public key from the extension
+      const pubkey = await nostrExtension.getPublicKey();
+
+      // Prepare metadata
+      const metadata = {
+          display_name: displayName,
+          DisplayName: displayName, // consider if both are necessary
+          picture: fileUrl ?? undefined,
+      };
+
+      // Prepare event object
+      const event = {
+          kind: 0, // kind 0 = metadata
+          created_at: Math.floor(Date.now() / 1000),
+          tags: [],
+          content: JSON.stringify(metadata),
+          pubkey,
+      };
+
+      // Sign the event
+      const signedEvent = await nostrExtension.signEvent(event);
+
+      console.log("Signed metadata event:", signedEvent);
+
+      // Optionally, publish the event using nostrExtension.publishEvent
+      if (typeof nostrExtension.publishEvent === "function") {
+          const result = await nostrExtension.publishEvent(signedEvent);
+          await pool.publish(RELAYS, signedEvent)
+          console.log("Event published:", result);
+      }
+
+  } catch (err) {
+      console.error("Error publishing metadata:", err);
+  }
+};
+
 
 
 export const publishBadge = async (seckey: string, badge: any) => {

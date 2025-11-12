@@ -2,10 +2,12 @@ import { useEffect, useState, ChangeEvent, FormEvent } from "react";
 import { Container, Accordion, Button, Form, InputGroup, Image } from "react-bootstrap";
 import { FaUserCog, FaPlug, FaKey, FaBolt, FaCheck, FaRegClipboard } from "react-icons/fa";
 import { useNavigate } from "react-router-dom";
+import { nip19, finalizeEvent, getPublicKey } from "nostr-tools";
 import axios from "axios";
 
 import { API_URL } from "../../../config/api";
-import { convertToHex, fetchMetadata, publishMetadata } from "../../Utils/NostrUtils";
+import { convertToHex, fetchMetadata, publishMetadata, publishMetadataExtension} from "../../Utils/NostrUtils";
+
 
 function Profile() {
     const navigate = useNavigate();
@@ -45,11 +47,18 @@ function Profile() {
                     }
                 });
             }
-    
-            const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
-            const nsec = accountInfo.nsec;
-    
-            await publishMetadata(nsec, name, fileUrl??undefined);
+
+            // Publish via extension if available
+            if (window.nostr && typeof (window as any).nostr.signEvent === "function") {
+                await publishMetadataExtension(name, fileUrl ?? undefined);
+                console.log("Metadata published via Nostr extension.");
+            } else {
+                // Fallback: publish manually
+                const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
+                const nsec = accountInfo.nsec
+                await publishMetadata(name, fileUrl ?? undefined);
+                console.log("Metadata published manually.");
+            }
     
             alert("Profile updated successfully!");
         } catch (error) {
