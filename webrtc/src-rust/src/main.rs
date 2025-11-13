@@ -18,7 +18,7 @@ use crate::components::authentication::global_auth::{get_challenge, logout_user,
 use crate::components::authentication::client_auth::verify_login;
 use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promote_user, verify_id, sign_lawyer, verify_attribute};
 
-use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyers, get_lawyer_calendar, get_lawyer_unavailable_slots, get_my_unavailable_slots, add_unavailable_slot};
+use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyers, get_lawyer_calendar, get_lawyer_unavailable_slots, get_my_unavailable_slots, add_unavailable_slot, add_booked_slot, get_user_bookings_from_a_lawyer};
 use crate::components::database::database_admin::{get_user_room, get_user_info, get_data};
 
 //use crate::components::userchat::{ws_chat, ChatManager};
@@ -88,6 +88,9 @@ async fn main() -> std::io::Result<()> {
             // .route("/bookings/{lawyer_id}", web::get().to(get_lawyer_available_slots))
             .route("/lawyer_unavailable_slots", web::get().to(get_my_unavailable_slots))
             .route("/lawyer_unavailable_slots/{lawyer_id}", web::get().to(get_lawyer_unavailable_slots))
+            .route("/add_booked_slot", web::post().to(add_booked_slot))
+            .route("/get_my_bookings/{lawyer_id}", web::get().to(get_user_bookings_from_a_lawyer))
+
             // .route("/lawyer_all_slots", web::get().to(get_all_lawyer_slots))
             .route("/lawyers", web::get().to(get_lawyers))
             .route("/db_api/users", web::get().to(get_users_table))
