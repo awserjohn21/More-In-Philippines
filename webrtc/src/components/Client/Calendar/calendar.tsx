@@ -5,6 +5,7 @@ import styles from "./Calendar.module.css";
 import { API_URL } from "../../../config/api";
 import type { UnavailableSlotsWithNpub, UnavailableSlot } from "./NostrCalendar";
 import { fetchLawyerNostrCalendarEvents } from "./NostrCalendar";
+import LightningPaymentModal from "./LightningPaymentModal";
 
 interface TimeSlot {
   id: string;
@@ -14,8 +15,6 @@ interface TimeSlot {
   available: boolean;
 }
 
-
-
 export default function Calendar() {
   const { lawyerId } = useParams<{ lawyerId: string }>();
   const [currentDate, setCurrentDate] = useState(new Date());
@@ -24,6 +23,13 @@ export default function Calendar() {
   const [unavailableSlots, setUnavailableSlots] = useState<UnavailableSlot[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showPaymentModal, setShowPaymentModal] = useState(false);
+
+  // booking records
+  const [myBookings, setMyBookings] = useState<any[]>([]);
+  const [bookingsLoading, setBookingsLoading] = useState(false);
+  const [bookingsError, setBookingsError] = useState<string | null>(null);
+
 
   // Generate time slots for a day (8 AM to 5 PM, 1 hr slots with 30 min break)
   const generateDayTimeSlots = (date: Date): TimeSlot[] => {
@@ -60,6 +66,39 @@ export default function Calendar() {
 
     return slots;
   };
+
+  const fetchMyBookings = async () => {
+    if (!lawyerId) return;
+
+    setBookingsLoading(true);
+    setBookingsError(null);
+
+    try {
+      const response = await fetch(`${API_URL}/get_my_bookings/${lawyerId}`, {
+        method: "GET",
+        credentials: "include",
+      });
+      if (!response.ok) throw new Error("Failed to fetch bookings");
+
+      const data = await response.json();
+
+      // Filter out past bookings
+      const upcoming = data.filter((b: any) => {
+        const start = new Date(b.start_time);
+        return start >= new Date(); // only future or ongoing
+      });
+
+      // Sort ascending by date
+      upcoming.sort((a: any, b: any) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime());
+
+      setMyBookings(upcoming);
+    } catch (err) {
+      setBookingsError(err instanceof Error ? err.message : "Failed to load bookings");
+    } finally {
+      setBookingsLoading(false);
+    }
+  };
+
 
   // Check if a specific time slot is unavailable
   const isSlotUnavailable = (slotStart: Date, slotEnd: Date): boolean => {
@@ -115,49 +154,49 @@ export default function Calendar() {
 
   // Fetch unavailable slots from the API
   const fetchUnavailableSlots = async () => {
-  if (!lawyerId) return;
-  
-  setLoading(true);
-  setError(null);
-  
-  try {
+    if (!lawyerId) return;
     
-    // Fetch from both sources in parallel
-    // 1. Fetch unavailable slots first
-    const response = await fetch(`${API_URL}/lawyer_unavailable_slots/${lawyerId}`);
-    if (!response.ok) {
-      throw new Error(`Failed to fetch unavailable slots: ${response.statusText}`);
+    setLoading(true);
+    setError(null);
+    
+    try {
+      // Fetch from both sources in parallel
+      // 1. Fetch unavailable slots first
+      const response = await fetch(`${API_URL}/lawyer_unavailable_slots/${lawyerId}`, {
+        method: 'GET',
+        credentials: 'include',
+      });
+      if (!response.ok) {
+        throw new Error(`Failed to fetch unavailable slots: ${response.statusText}`);
+      }
+      const apiSlots = await response.json() as UnavailableSlotsWithNpub;
+
+      // 2. Then fetch nostr events using npub from API response
+      const nostrSlots = await fetchLawyerNostrCalendarEvents({
+        relays: ['wss://relay.damus.io', 'wss://relay.nostr.band', 'wss://nos.lol'],
+        lawyerPublicKey: apiSlots.npub.npub,
+        lawyerId: +lawyerId
+      });
+
+      console.log('lawyer npub', apiSlots.npub);
+      console.log('api slotts and nostr slots', apiSlots.slots, nostrSlots);
+      
+      // Combine slots from both sources
+      const combinedSlots = [...(apiSlots.slots ?? []), ...nostrSlots];
+      console.log('nostr slots', nostrSlots);
+      setUnavailableSlots(combinedSlots);
+      
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to fetch unavailable slots');
+      console.error('Error fetching unavailable slots:', err);
+    } finally {
+      setLoading(false);
     }
-    const apiSlots = await response.json() as UnavailableSlotsWithNpub;
-
-    // 2. Then fetch nostr events using npub from API response
-    const nostrSlots = await fetchLawyerNostrCalendarEvents({
-      relays: ['wss://relay.damus.io', 'wss://relay.nostr.band', 'wss://nos.lol'],
-      lawyerPublicKey: apiSlots.npub.npub,  // use npub from API response
-      lawyerId: +lawyerId
-    });
-
-    console.log('lawyer npub', apiSlots.npub);
-
-    // Combined result
-    console.log('api slotts and nostr slots', apiSlots.slots, nostrSlots);
-
-    
-    // Combine slots from both sources
-    const combinedSlots = [...(apiSlots.slots ?? []) , ...nostrSlots];
-    console.log('nostr slots', nostrSlots);
-    setUnavailableSlots(combinedSlots);
-    
-  } catch (err) {
-    setError(err instanceof Error ? err.message : 'Failed to fetch unavailable slots');
-    console.error('Error fetching unavailable slots:', err);
-  } finally {
-    setLoading(false);
-  }
-};
+  };
 
   useEffect(() => {
     fetchUnavailableSlots();
+    fetchMyBookings();
   }, [lawyerId]);
 
   const monthStart = startOfMonth(currentDate);
@@ -174,13 +213,37 @@ export default function Calendar() {
 
   const handleDayClick = (day: Date) => {
     setSelectedDate(day);
-    setSelectedTimeSlot(""); // Reset selected time slot
+    setSelectedTimeSlot("");
   };
 
   const handleTimeSlotSelect = (value: string) => {
     setSelectedTimeSlot(value);
-    // TODO: Handle booking logic here
-    console.log('Selected time slot:', value);
+  };
+
+  const handleBookAppointment = () => {
+    if (!lawyerId || !selectedDate || !selectedTimeSlot) return;
+    setShowPaymentModal(true);
+  };
+
+  const handleCloseModal = () => {
+    setShowPaymentModal(false);
+  };
+
+  const getSelectedTimeSlotDisplay = (): string => {
+    if (!selectedDate) return "";
+    const availableSlots = getAvailableSlotsForDate(selectedDate);
+    const slot = availableSlots.find(s => s.id === selectedTimeSlot);
+    return slot?.display || "";
+  };
+
+  const getSelectedTimeSlotTimes = (): { start: Date | null; end: Date | null } => {
+    if (!selectedDate) return { start: null, end: null };
+    const availableSlots = getAvailableSlotsForDate(selectedDate);
+    const slot = availableSlots.find(s => s.id === selectedTimeSlot);
+    return {
+      start: slot?.startTime || null,
+      end: slot?.endTime || null,
+    };
   };
 
   const renderMonthView = () => {
@@ -286,7 +349,10 @@ export default function Calendar() {
                   <p className={styles.confirmationText}>
                     Selected: <strong>{availableSlots.find(s => s.id === selectedTimeSlot)?.display}</strong>
                   </p>
-                  <button className={styles.bookButton}>
+                  <button 
+                    className={styles.bookButton}
+                    onClick={handleBookAppointment}
+                  >
                     Book Appointment
                   </button>
                 </div>
@@ -346,6 +412,53 @@ export default function Calendar() {
           {selectedDate ? renderDayView() : renderMonthView()}
         </div>
       </div>
+
+      {/* Current Bookings Section */}
+      <div className={styles.container}>
+        <h2 className={styles.subTitle}>My Current Bookings</h2>
+        <div className={styles.card}>
+          {bookingsLoading ? (
+            <p>Loading your bookings...</p>
+          ) : bookingsError ? (
+            <p>Error loading bookings: {bookingsError}</p>
+          ) : myBookings.length === 0 ? (
+            <div className={styles.noSlots}>
+              <p>You have no upcoming bookings.</p>
+            </div>
+          ) : (
+            <ul className={styles.bookingsList}>
+              {myBookings.map((booking) => (
+                <li key={booking.id} className={styles.bookingItem}>
+                  <div>
+                    <strong>{format(new Date(booking.start_time), "EEEE, MMMM d, yyyy")}</strong>
+                    <p className={styles.bookingTime}>
+                      {format(new Date(booking.start_time), "h:mm a")} – {format(new Date(booking.end_time), "h:mm a")}
+                    </p>
+                  </div>
+                  <span className={`${styles.statusTag} ${styles[booking.status]}`}>
+                    {booking.status}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+
+
+      {/* Lightning Payment Modal */}
+      {lawyerId && (
+        <LightningPaymentModal
+          isOpen={showPaymentModal}
+          onClose={handleCloseModal}
+          lawyerId={lawyerId}
+          selectedDate={selectedDate}
+          selectedTimeSlot={selectedTimeSlot}
+          timeSlotDisplay={getSelectedTimeSlotDisplay()}
+          slotStartTime={getSelectedTimeSlotTimes().start}
+          slotEndTime={getSelectedTimeSlotTimes().end}      
+        />
+      )}
     </div>
   );
 }

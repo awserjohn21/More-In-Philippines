@@ -59,3 +59,10 @@ pub struct NewUnavailableSlot {
     pub reason: Option<String>,
     pub status: String
 }
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct NewBookedSlot {
+    pub start_time: chrono::NaiveDateTime,
+    pub end_time: chrono::NaiveDateTime,
+    pub lawyer_id: i32
+}
