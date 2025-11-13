@@ -56,7 +56,7 @@ function Profile() {
                 // Fallback: publish manually
                 const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
                 const nsec = accountInfo.nsec
-                await publishMetadata(name, fileUrl ?? undefined);
+                await publishMetadata(nsec, name, fileUrl ?? undefined);
                 console.log("Metadata published manually.");
             }
     

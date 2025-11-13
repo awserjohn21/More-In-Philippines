@@ -1,14 +1,15 @@
 import { SimplePool, nip19, kinds, type Event, getPublicKey, finalizeEvent } from "nostr-tools";
-import { FaSmokingBan } from "react-icons/fa";
+import { Relay, Filter } from 'nostr-tools';
+import { useNostrState } from "../States/NostrStates";
 
 const pool = new SimplePool();
-export const RELAYS = [
-  "wss://relay.damus.io",
-  "wss://relay.snort.social",
-  "wss://relay.primal.net",
-  "wss://nos.lol/",
-  "wss://nostr.wine/"
-];
+// export const RELAYS = [
+//   "wss://relay.damus.io",
+//   "wss://relay.snort.social",
+//   "wss://relay.primal.net",
+//   "wss://nos.lol/",
+//   "wss://nostr.wine/"
+// ];
 
 export const convertToHex = (npub: string): string | null => {
   try {
@@ -23,6 +24,7 @@ export const convertToHex = (npub: string): string | null => {
 };
 
 export const fetchMetadata = async (pubkey: string): Promise<any | null> => {
+  const RELAYS = useNostrState.getState().relays;
   return new Promise((resolve, reject) => {
     // getSigningKey();
     try {
@@ -63,9 +65,9 @@ export const fetchMetadata = async (pubkey: string): Promise<any | null> => {
   });
 };
 
-export const publishMetadata = async (displayName: string, profilePicture?: string) => {
-  const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
-  const nsec = accountInfo.nsec
+// publish metadata manually using nsec
+export const publishMetadata = async (nsec: string, displayName: string, profilePicture?: string) => {
+  const RELAYS = useNostrState.getState().relays;
   console.log(typeof nsec);
 
   const metadata ={ 
@@ -94,34 +96,13 @@ export const publishMetadata = async (displayName: string, profilePicture?: stri
 
   const signedEvent =  finalizeEvent(event, data);
 
-  // Publish to all relays and log results
-  // const publishPromises = RELAYS.map(async (url) => {
-  //   try {
-  //     await pool.publish([url], signedEvent);
-  //     console.log(`✅ Published to ${url}`);
-  //   } catch (err) {
-  //     console.error(`❌ Failed to publish to ${url}:`, err);
-  //   }
-  // });
-
-  // const publishPromises = async () => {
-  //   try {
-  //     await pool.publish(RELAYS, signedEvent)
-  //     console.log(`✅ Published to ${RELAYS}`);
-  //   } catch (error) {
-  //     console.error(`❌ Failed to publish:`, error);
-  //   }
-  // }
-
   console.log("Metadata Published");
   await pool.publish(RELAYS, signedEvent)
-  // await (publishPromises)
+};
 
-  // Wait for all relay results
-  // await Promise.all(publishPromises);
-}
-
+// publish metadata using extension
 export const publishMetadataExtension = async (displayName: string, fileUrl?: string) => {
+  const RELAYS = useNostrState.getState().relays;
   try {
       const nostrExtension = (window as any).nostr;
 
@@ -169,8 +150,9 @@ export const publishMetadataExtension = async (displayName: string, fileUrl?: st
 };
 
 
-
+// publish badge manually
 export const publishBadge = async (seckey: string, badge: any) => {
+  const RELAYS = useNostrState.getState().relays;
   
   const { type, data: sk } = nip19.decode(seckey);
   if (type !== "nsec") {
@@ -192,6 +174,31 @@ export const publishBadge = async (seckey: string, badge: any) => {
   // Wait for all relay results
   await Promise.all(publishPromises);
 }
+
+export const fetchRelays = async () => {
+    const accountInfo = localStorage.getItem("accountInfo");
+    const pk = accountInfo ? JSON.parse(accountInfo) : null;
+    const authors = [pk.pubkey];
+    const relay = await Relay.connect("wss://relay.damus.io");
+    const allRelays = new Set<string>();
+    const filter: Filter = { kinds: [10002], authors, limit: 10 };
+    const sub = relay.subscribe([filter], {
+      onevent(event){
+        const urlTags = event.tags
+          .filter(tag => tag[0] === 'r')
+          .map(tag => tag[1]);
+        urlTags.forEach((url) => allRelays.add(url));
+        useNostrState.getState().setRelays(urlTags);
+      }
+    });
+
+    // setTimeout(() => {
+    //   sub.close();
+    //   relay.close();
+    // }, 5000);
+
+    console.log("List of Relays found:", useNostrState.getState().relays);
+  };
 
 // testing only
 export const getSigningKey = async () => {
