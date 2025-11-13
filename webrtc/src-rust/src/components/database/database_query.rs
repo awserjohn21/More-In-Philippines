@@ -3,7 +3,7 @@ use actix_web::{web, HttpRequest, HttpResponse, Responder};
 use crate::components::authentication::global_auth::check_auth;
 use crate::components::structs::auth::{LawyerInfo, UserInfo};
 use crate::components::structs::database::{
-    CalendarSlot, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithNpub, NewUnavailableSlot, RoomInfo,
+    CalendarSlot, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithNpub, NewUnavailableSlot, RoomInfo, NewBookedSlot
 };
 
 // pub async fn get_data(
@@ -400,6 +400,80 @@ pub async fn add_unavailable_slot(
         Err(e) => {
             eprintln!("Failed to add unavailable slot: {:?}", e);
             HttpResponse::InternalServerError().body("Could not add unavailable slot")
+        }
+    }
+}
+
+pub async fn add_booked_slot(
+    req: HttpRequest,
+    slot: web::Json<NewBookedSlot>,
+    pool: web::Data<sqlx::PgPool>,
+) -> impl Responder {
+
+    let _claims = match check_auth(&req) {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+
+    let client_id = f64::from(_claims.user_id) as i64;
+
+    let result = sqlx::query!(
+        "INSERT INTO lawyer_time_slots (lawyer_id, client_id, start_time, end_time, status) 
+         VALUES ($1, $2, $3, $4, $5)",
+        slot.lawyer_id as i64,
+        client_id as i64,
+        slot.start_time,
+        slot.end_time,
+        "booked"
+    )
+    .execute(pool.get_ref())
+    .await;
+
+    match result {
+        Ok(_) => HttpResponse::Ok().body("Booked slot added successfully"),
+        Err(e) => {
+            eprintln!("Failed to add booked slot: {:?}", e);
+            HttpResponse::InternalServerError().body("Could not add booked slot")
+        }
+    }
+
+   
+}
+
+pub async fn get_user_bookings_from_a_lawyer(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+    lawyer_id: web::Path<i32>,
+) -> impl Responder {
+    let _claims = match check_auth(&req) {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+
+    let client_id = _claims.user_id;
+
+    println!(
+        "Fetching booked slots for lawyer ID: {} and client ID: {}",
+        *lawyer_id, client_id
+    );
+
+    let result = sqlx::query_as!(
+        LawyerTimeSlot,
+        r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason
+         FROM lawyer_time_slots
+         WHERE lawyer_id = $1 AND client_id = $2 AND status = 'booked'
+         ORDER BY start_time ASC"#,
+        *lawyer_id as i64,
+        client_id as i64
+    )
+    .fetch_all(pool.get_ref())
+    .await;
+
+    match result {
+        Ok(slots) => HttpResponse::Ok().json(slots),
+        Err(e) => {
+            eprintln!("Database query failed: {:?}", e);
+            HttpResponse::InternalServerError().body("Database error")
         }
     }
 }
