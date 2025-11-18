@@ -1,4 +1,4 @@
-use actix_web::{post, web, HttpResponse};
+use actix_web::{web, HttpResponse};
 use aws_config::meta::region::RegionProviderChain;
 use aws_sdk_s3::{Client, presigning::PresigningConfig};
 use std::time::Duration;

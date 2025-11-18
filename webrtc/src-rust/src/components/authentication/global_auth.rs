@@ -4,31 +4,17 @@ use actix_web::{web, HttpResponse, Responder, HttpRequest};
 use jsonwebtoken::{encode, EncodingKey, Header, decode, DecodingKey, Validation};
 use chrono;
 use dotenv::dotenv;
-
 use std::{env, str::FromStr};
-use actix_web::cookie::{Cookie, SameSite, time::{OffsetDateTime, Duration}};
-use bardecoder::{default_decoder};
-use reqwest::{dns::Resolve, Client};
+use actix_web::cookie::{Cookie, SameSite, time::{Duration}};
 use rand::{distributions::Alphanumeric, Rng};
-use base64::{engine::general_purpose, Engine as _};
-
 use nostr::prelude::*;
 
-
 use crate::components::structs::auth::{
-    Base64Request, 
-    VerifyLoginRequest,
     ChallengeStore, 
     ChallengeQuery,
-    Claims, 
-    InnerData, 
-    // LoginRequest, 
-    OuterResponse, 
-    Payload, 
+    Claims,  
     NostrEventPayload,
     SignupRequest, 
-    VerificationResponse,
-    UserInfo
 }; 
 use crate::components::database::database_query::create_room_for_user;
 
