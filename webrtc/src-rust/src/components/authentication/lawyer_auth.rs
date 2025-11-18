@@ -14,7 +14,7 @@ use base64::{engine::general_purpose, Engine as _};
 use nostr::prelude::*;
 
 use secp256k1::{
-    schnorr::Signature as SchnorrSignature, All, Keypair, Message, Secp256k1,
+    All, Keypair, Message, Secp256k1,
     SecretKey as SecpSecretKey, XOnlyPublicKey,
 };
 
@@ -27,20 +27,16 @@ use crate::components::structs::auth::{
     CustomMetadata,
     VerifyLoginRequest,
     ChallengeStore, 
-    ChallengeQuery,
-    Claims, 
     InnerData, 
-    // LoginRequest, 
     OuterResponse, 
     Payload, 
     NostrEventPayload,
-    SignupRequest, 
     VerificationResponse,
     UserInfo,
     PromotionRequest
 }; 
 use crate::components::database::database_query::create_room_for_user;
-use crate::components::authentication::global_auth::{verify_signature, create_jwt, check_auth};
+use crate::components::authentication::global_auth::{verify_signature, create_jwt};
 
 pub async fn verify_lawyer_login(
     pool: web::Data<sqlx::PgPool>,
