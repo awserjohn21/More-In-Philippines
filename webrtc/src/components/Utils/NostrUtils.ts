@@ -1,16 +1,27 @@
 import { SimplePool, nip19, kinds, type Event, getPublicKey, finalizeEvent } from "nostr-tools";
-import { Relay, Filter } from 'nostr-tools';
+import { Relay, Filter} from 'nostr-tools';
 import { useNostrState } from "../States/NostrStates";
 
 const pool = new SimplePool();
-// export const RELAYS = [
-//   "wss://relay.damus.io",
-//   "wss://relay.snort.social",
-//   "wss://relay.primal.net",
-//   "wss://nos.lol/",
-//   "wss://nostr.wine/"
-// ];
+export const DEFUALT_RELAYS = [
+  "wss://relay.damus.io",
+  "wss://relay.snort.social",
+  "wss://relay.primal.net",
+  "wss://nos.lol/",
+  "wss://nostr.wine/"
+];
 
+const PRIMARY_RELAYS = useNostrState.getState().relays;
+const BACKUP_RELAYS = JSON.parse(localStorage.getItem("relays") || "[]");
+
+const relaysToUse: string[] =
+PRIMARY_RELAYS && PRIMARY_RELAYS.length > 0
+  ? PRIMARY_RELAYS
+  : BACKUP_RELAYS;
+
+// ===============================================================================
+// ====================== **Convert npub to hex** ================================
+// ===============================================================================
 export const convertToHex = (npub: string): string | null => {
   try {
     const decoded = nip19.decode(npub);
@@ -23,14 +34,16 @@ export const convertToHex = (npub: string): string | null => {
   }
 };
 
+// ===============================================================================
+// ========================== ** Fetch Metadata ** ===============================
+// ===============================================================================
 export const fetchMetadata = async (pubkey: string): Promise<any | null> => {
-  const RELAYS = useNostrState.getState().relays;
+
   return new Promise((resolve, reject) => {
     // getSigningKey();
     try {
       const sub = pool.subscribeMany(
-        RELAYS,
-        
+        relaysToUse,
           {
             kinds: [kinds.Metadata],
             authors: [pubkey],
@@ -65,9 +78,10 @@ export const fetchMetadata = async (pubkey: string): Promise<any | null> => {
   });
 };
 
-// publish metadata manually using nsec
+// ===============================================================================
+// ============= ** Publish Metadata Manually using nsec ** ======================
+// ===============================================================================
 export const publishMetadata = async (nsec: string, displayName: string, profilePicture?: string) => {
-  const RELAYS = useNostrState.getState().relays;
   console.log(typeof nsec);
 
   const metadata ={ 
@@ -97,12 +111,14 @@ export const publishMetadata = async (nsec: string, displayName: string, profile
   const signedEvent =  finalizeEvent(event, data);
 
   console.log("Metadata Published");
-  await pool.publish(RELAYS, signedEvent)
+  await pool.publish(relaysToUse, signedEvent)
 };
 
-// publish metadata using extension
+// ===============================================================================
+// ================= ** Publish Metadata Using Extension ** ======================
+// ===============================================================================
 export const publishMetadataExtension = async (displayName: string, fileUrl?: string) => {
-  const RELAYS = useNostrState.getState().relays;
+  // const RELAYS = useNostrState.getState().relays;
   try {
       const nostrExtension = (window as any).nostr;
 
@@ -137,12 +153,7 @@ export const publishMetadataExtension = async (displayName: string, fileUrl?: st
 
       console.log("Signed metadata event:", signedEvent);
 
-      // Optionally, publish the event using nostrExtension.publishEvent
-      if (typeof nostrExtension.publishEvent === "function") {
-          const result = await nostrExtension.publishEvent(signedEvent);
-          await pool.publish(RELAYS, signedEvent)
-          console.log("Event published:", result);
-      }
+      await pool.publish(DEFUALT_RELAYS, signedEvent)
 
   } catch (err) {
       console.error("Error publishing metadata:", err);
@@ -150,9 +161,11 @@ export const publishMetadataExtension = async (displayName: string, fileUrl?: st
 };
 
 
-// publish badge manually
+// ===============================================================================
+// ==================  ** Publish Badge to confirm is lawyer ** ==================
+// ===============================================================================
 export const publishBadge = async (seckey: string, badge: any) => {
-  const RELAYS = useNostrState.getState().relays;
+  // const RELAYS: string[] = useNostrState.getState().relays;
   
   const { type, data: sk } = nip19.decode(seckey);
   if (type !== "nsec") {
@@ -162,7 +175,7 @@ export const publishBadge = async (seckey: string, badge: any) => {
   const signedEvent =  finalizeEvent(badge, sk);
 
   // Publish to all relays and log results
-  const publishPromises = RELAYS.map(async (url) => {
+  const publishPromises = relaysToUse.map(async (url) => {
     try {
       await pool.publish([url], signedEvent);
       console.log(`✅ Published to ${url}`);
@@ -175,32 +188,79 @@ export const publishBadge = async (seckey: string, badge: any) => {
   await Promise.all(publishPromises);
 }
 
+// ===============================================================================
+// ===================== ** Fetch List of Relays ** ==============================
+// ===============================================================================
 export const fetchRelays = async () => {
-    const accountInfo = localStorage.getItem("accountInfo");
-    const pk = accountInfo ? JSON.parse(accountInfo) : null;
-    const authors = [pk.pubkey];
-    const relay = await Relay.connect("wss://relay.damus.io");
-    const allRelays = new Set<string>();
-    const filter: Filter = { kinds: [10002], authors, limit: 10 };
-    const sub = relay.subscribe([filter], {
-      onevent(event){
-        const urlTags = event.tags
-          .filter(tag => tag[0] === 'r')
-          .map(tag => tag[1]);
-        urlTags.forEach((url) => allRelays.add(url));
-        useNostrState.getState().setRelays(urlTags);
-      }
-    });
+  const accountInfo = localStorage.getItem("accountInfo");
+  const pk = accountInfo ? JSON.parse(accountInfo) : null;
+  const authors = [pk.pubkey];
+  const relay = await Relay.connect(DEFUALT_RELAYS[0]);
+  const allRelays = new Set<string>();
+  const filter: Filter = { kinds: [10002], authors, limit: 10 };
+  const sub = relay.subscribe([filter], {
+    onevent(event){
+      const urlTags = event.tags
+        .filter(tag => tag[0] === 'r')
+        .map(tag => tag[1]);
+      urlTags.forEach((url) => allRelays.add(url));
+      useNostrState.getState().setRelays(urlTags);
+    }
+  });
 
-    // setTimeout(() => {
-    //   sub.close();
-    //   relay.close();
-    // }, 5000);
+  setTimeout(() => {
+    sub.close();
+    relay.close();
+  }, 5000);
+  // localStorage.setItem("relays", JSON.stringify(useNostrState.getState().relays));
+  console.log("List of Relays found:", useNostrState.getState().relays);
+};
 
-    console.log("List of Relays found:", useNostrState.getState().relays);
+// ===============================================================================
+// ====================== **Publish Relay List** =================================
+// ===============================================================================
+export async function publishRelayList(relays: string[]) {
+  const nostr = (window as any).nostr;
+  if (!nostr) throw new Error("NIP-07 extension not available.");
+
+  const pubkey = await nostr.getPublicKey();
+
+  const unsignedEvent = {
+    kind: 10002,
+    content: "",
+    pubkey,
+    created_at: Math.floor(Date.now() / 1000),
+    tags: relays.map(r => ["r", r]),
   };
 
-// testing only
+  const signedEvent = await nostr.signEvent(unsignedEvent);
+
+  // Publish to each relay in the list
+  await Promise.all(
+    relays.map(async (url) => {
+      try {
+        const relay = await Relay.connect(url);
+        await relay.publish(signedEvent);
+        relay.close();
+      } catch (e) {
+        console.warn("Failed to publish to relay:", url, e);
+      }
+    })
+  );
+
+  // ✅ Save relays to localStorage after publish attempt
+  try {
+    localStorage.setItem("relays", JSON.stringify(relays));
+    console.log("📦 Saved relay list to localStorage:", relays);
+  } catch (err) {
+    console.error("Failed to save relays to localStorage:", err);
+  }
+}
+
+
+// ===============================================================================
+// ===============================================================================
+// ===============================================================================
 export const getSigningKey = async () => {
 const nsec = "[redacted]";
 
