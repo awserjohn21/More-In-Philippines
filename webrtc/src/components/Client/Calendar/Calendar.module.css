@@ -514,5 +514,36 @@
   }
 }
 
+/* Disabled past day styles */
+.disabledDay {
+  opacity: 0.35;
+  pointer-events: none; /* prevents clicks */
+  background-color: #ffffff; /* keep background consistent */
+}
+
+/* Disabled nav button when cannot go back */
+.navButton[disabled],
+.navButton[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+  background-color: #ffffff;
+  color: #9ca3af; /* muted */
+}
+
+/* Disabled option styling (visual - browsers may or may not apply) */
+.timeSlotSelect option[disabled] {
+  color: #9ca3af;
+}
+
+/* If you want a visible disabled slot block (unused here but useful for list UI) */
+.disabledSlot {
+  opacity: 0.6;
+  pointer-events: none;
+  background-color: #f3f4f6;
+  border-color: #e5e7eb;
+}
+
 
 
