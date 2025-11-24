@@ -6,6 +6,8 @@ use crate::components::structs::database::{
     CalendarSlot, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithNpub, NewUnavailableSlot, RoomInfo, NewBookedSlot
 };
 
+use chrono::Local;
+
 // pub async fn get_data(
 //     pool: web::Data<sqlx::PgPool>
 // ) -> impl Responder {
@@ -417,14 +419,18 @@ pub async fn add_booked_slot(
 
     let client_id = f64::from(_claims.user_id) as i64;
 
+    let now = Local::now().naive_local();
+
     let result = sqlx::query!(
-        "INSERT INTO lawyer_time_slots (lawyer_id, client_id, start_time, end_time, status) 
-         VALUES ($1, $2, $3, $4, $5)",
+        "INSERT INTO lawyer_time_slots (lawyer_id, client_id, start_time, end_time, status, created_at, updated_at) 
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
         slot.lawyer_id as i64,
         client_id as i64,
         slot.start_time,
         slot.end_time,
-        "booked"
+        "booked",
+        now,
+        now
     )
     .execute(pool.get_ref())
     .await;
