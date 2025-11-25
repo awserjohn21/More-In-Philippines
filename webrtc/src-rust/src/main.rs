@@ -21,6 +21,7 @@ use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promot
 use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyers, get_lawyer_calendar, get_lawyer_unavailable_slots, get_my_unavailable_slots, add_unavailable_slot, add_booked_slot, get_user_bookings_from_a_lawyer};
 use crate::components::database::database_admin::{get_user_room, get_user_info, get_data};
 
+use crate::components::api::aws::get_upload_url;
 //use crate::components::userchat::{ws_chat, ChatManager};
 
 #[actix_web::main]
@@ -55,7 +56,7 @@ async fn main() -> std::io::Result<()> {
             .allow_any_origin()
             // .allowed_origin("http://127.0.0.1:5173")
             // .allowed_origin("http://localhost:5173")
-            .allowed_methods(vec!["GET", "POST"])
+            .allowed_methods(vec!["GET", "POST", "PUT"])
             .allowed_headers(vec!["Content-Type"])
             .supports_credentials();
 
@@ -65,6 +66,8 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::new(server.clone()))
             .app_data(web::Data::new(pool.clone()))
             
+            .route("/api/upload", web::post().to(get_upload_url))
+
             //WebSockets
             .route("/ws/{room_id}", web::get().to(ws_index)) // VideoConference
 
@@ -83,6 +86,7 @@ async fn main() -> std::io::Result<()> {
             .route("/api/user_promote", web::post().to(promote_user))
             .route("/api/idp_verify", web::post().to(verify_id))
             .route("/api/verify", web::get().to(verify_token))
+            .route("/api/badge", web::post().to(sign_lawyer))            
 
             //Database
             // .route("/bookings/{lawyer_id}", web::get().to(get_lawyer_available_slots))
@@ -110,6 +114,7 @@ async fn main() -> std::io::Result<()> {
             
     })
     .bind_openssl(("0.0.0.0", 6969), builder)?
+    // .bind(("0.0.0.0", 6969))?
     .run()
     .await
 }

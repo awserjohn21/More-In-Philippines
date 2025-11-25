@@ -17,6 +17,7 @@ import Calendar from '../Client/Calendar/calendar';
 import LawyersPage from '../Client/Lawyers/lawyers';
 import LawyerCalendar from '../Admin/Calendar/LawyerCalendar';
 import { getCookie } from '../Utils/GlobalUtils';
+import Profile from '../Client/Settings/Profile';
 // import Step1 from '../components/Auth/credsVerification';
 // import Step2 from '../components/Auth/idVerification';
 // import Step3 from '../components/Auth/faceVerification';
@@ -28,7 +29,7 @@ function Main() {
       <Router>
         <Routes>
           <Route path="/" element={<App />} />
-          <Route path="/:room" element={<SessionPage />} />
+          <Route path="/session/:room" element={<SessionPage />} />
           <Route path="/admin/calendar" element={<LawyerCalendar />} />
           <Route path="/admin" element={<Login />} />
           <Route path="/admin/signup" element={<Signup />} />
@@ -63,6 +64,7 @@ function Main() {
           <Route path='/signup/faceverification' element={<Step3 />} /> */}
           
           <Route path='/home' element={<CHome />} />
+          <Route path='/profile' element={<Profile />} />
           <Route path='/login' element={<CLogin />}/>
           <Route path='/signup' element={<CSignup />} />
           <Route path='/generatekey' element={<CGenerateKey />} />

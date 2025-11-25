@@ -87,6 +87,14 @@ function CLogin() {
       const privKeyHex = typeof privKeyRaw === "string" ? privKeyRaw : bytesToHex(privKeyRaw);
       const pubkeyHex = getPublicKey(privKeyRaw);
       const npub = nip19.npubEncode(pubkeyHex);
+
+      const accountInfo = {
+        pubkey: pubkeyHex,
+        nsec: formData.nsec,
+        signerType: "nsec"
+      }
+
+      localStorage.setItem("accountInfo", JSON.stringify(accountInfo));
   
       const unsignedEvent = await eventBuilder(pubkeyHex, npub)
       const eventId = getEventHash(unsignedEvent);

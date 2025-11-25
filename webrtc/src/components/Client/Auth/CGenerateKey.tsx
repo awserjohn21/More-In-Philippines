@@ -6,11 +6,12 @@ import { Link, useNavigate } from "react-router-dom";
 import axios from "axios";
 import { API_URL } from "../../../config/api";
 import { generateSecretKey, getPublicKey, nip19 } from "nostr-tools";
-import { useRegisterState } from '../../States/AuthStates';
+import { useRegisterState, useProfileState } from '../../States/AuthStates';
 import { publishMetadata } from "../../Utils/NostrUtils";
 
 function CGenerateKey() {
     const { formData: registerData, clearFormData } = useRegisterState((state) => state);
+    const { formData: profileData, setFormData } = useProfileState((state) => state);
 
     const [npub, setNpub] = useState("");
     const [nsec, setNsec] = useState("");
@@ -31,6 +32,25 @@ function CGenerateKey() {
         setNpub(newNpub);
         setNsec(newNsec);
 
+        console.log("registerData", registerData);
+        const imageupload = await axios.post(`${API_URL}/api/upload`, {
+            file_type:  profileData.profilePic?.type
+        });
+        const uploadUrl = imageupload.data.upload_url
+        const fileUrl = imageupload.data.file_url
+
+        console.log("imageupload_data", imageupload.data);
+        console.log("imageupload_url", imageupload.data.upload_url);
+        console.log("imageupload_file", imageupload.data.file_url);
+
+        await axios.put(uploadUrl, profileData.profilePic, {
+            headers: {
+                "Content-Type": profileData.profilePic?.type,
+            }
+        })
+
+        console.log("✅ Uploaded successfully! Public URL:", fileUrl);
+
         try {
             const userinfo = await axios.post(`${API_URL}/api/signup`, {
                 npub: newNpub,
@@ -38,7 +58,7 @@ function CGenerateKey() {
             });
 
             console.log(userinfo.data);
-            await publishMetadata(newNsec, registerData.name);
+            await publishMetadata(newNsec, registerData.name, imageupload.data.file_url);
             clearFormData();
             setSignupComplete(true);
         } catch (err) {
@@ -56,10 +76,13 @@ function CGenerateKey() {
         <Container fluid className="d-flex align-items-center justify-content-center vh-100">
             <Row>
                 <Col className="border border-dark rounded p-4">
-                    <Form onSubmit={handleSignup} className="d-flex flex-column align-items-center">
-                        <h1>Signup (Nostr)</h1>
+                <Form onSubmit={handleSignup} className="d-flex flex-column align-items-center">
+                    <h1>Signup (Nostr)</h1>
+                    {!npub && !nsec && (
                         <Button type="submit" className="mb-3">Generate Keys</Button>
-                    </Form>
+                    )}
+                </Form>
+
 
                     {npub && nsec && (
                         <div className="mt-3">

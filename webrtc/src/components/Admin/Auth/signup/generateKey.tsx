@@ -6,10 +6,13 @@ import { Link, useNavigate } from "react-router-dom";
 import axios from "axios";
 import { API_URL } from "../../../../config/api";
 import { generateSecretKey, getPublicKey, nip19 } from "nostr-tools";
-import { useRegisterState } from '../../../States/AuthStates';
+import { useRegisterState, useProfileState } from '../../../States/AuthStates';
+import { publishBadge, publishMetadata } from "../../../Utils/NostrUtils";
+import { clear } from "console";
 
 function step4() {
     const { formData: registerData, clearFormData } = useRegisterState((state) => state);
+    const { formData: profileData, clearFormData: clearProfileData } = useProfileState((state) => state);
 
     const [npub, setNpub] = useState("");
     const [nsec, setNsec] = useState("");
@@ -27,21 +30,57 @@ function step4() {
         const newNsec = nip19.nsecEncode(privateKey);
         const newNpub = nip19.npubEncode(publicKey);
 
+        const pubkeyHex = getPublicKey(privateKey);
+
         setNpub(newNpub);
         setNsec(newNsec);
 
         try {
+            
+            const imageupload = await axios.post(`${API_URL}/api/upload`, {
+                file_type:  profileData.profilePic?.type
+            });
+            const uploadUrl = imageupload.data.upload_url
+            const fileUrl = imageupload.data.file_url
+    
+            console.log("imageupload_data", imageupload.data);
+            console.log("imageupload_url", imageupload.data.upload_url);
+            console.log("imageupload_file", imageupload.data.file_url);
+
+            await axios.put(uploadUrl, profileData.profilePic, {
+                headers: {
+                    "Content-Type": profileData.profilePic?.type,
+                }
+            })
+    
+            console.log("✅ Uploaded successfully! Public URL:", fileUrl);
+
+            const badge = await axios.post(`${API_URL}/api/badge`, {
+                content: "",
+                kind: 10777,
+                created_at: Math.floor(Date.now() / 1000),
+                pubkey: pubkeyHex,
+                tags: [],
+            })
+
             const userinfo = await axios.post(`${API_URL}/api/signup`, {
                 npub: newNpub,
                 is_lawyer: true
             });
 
-            console.log(userinfo.data);
+            console.log(badge.data)
+            console.log(userinfo.data)
+            await publishMetadata(newNsec, registerData.name, imageupload.data.file_url);
+            await publishBadge(newNsec, badge.data);
             clearFormData();
+            clearProfileData();
             setSignupComplete(true);
+
         } catch (err) {
+
             console.error(err);
             // Optionally, you can show some UI message here
+            
         }
     };
 
@@ -111,3 +150,4 @@ function step4() {
 }
 
 export default step4;
+

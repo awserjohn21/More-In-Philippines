@@ -24,6 +24,12 @@ const Step2 = ({onNext, onPrev}: SignupProps) => {
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
+
+        if (!formData.id.trim()) {
+            alert('Please fill in all fields')
+            return;
+        }
+
         try{
             const response = await axios.post(`${API_URL}/api/idp_verify`, {
                 data: formData.id

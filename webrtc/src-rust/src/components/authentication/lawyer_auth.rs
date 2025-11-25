@@ -14,7 +14,7 @@ use base64::{engine::general_purpose, Engine as _};
 use nostr::prelude::*;
 
 use secp256k1::{
-    schnorr::Signature as SchnorrSignature, All, Keypair, Message, Secp256k1,
+    All, Keypair, Message, Secp256k1,
     SecretKey as SecpSecretKey, XOnlyPublicKey,
 };
 
@@ -27,20 +27,16 @@ use crate::components::structs::auth::{
     CustomMetadata,
     VerifyLoginRequest,
     ChallengeStore, 
-    ChallengeQuery,
-    Claims, 
     InnerData, 
-    // LoginRequest, 
     OuterResponse, 
     Payload, 
     NostrEventPayload,
-    SignupRequest, 
     VerificationResponse,
     UserInfo,
     PromotionRequest
 }; 
 use crate::components::database::database_query::create_room_for_user;
-use crate::components::authentication::global_auth::{verify_signature, create_jwt, check_auth};
+use crate::components::authentication::global_auth::{verify_signature, create_jwt};
 
 pub async fn verify_lawyer_login(
     pool: web::Data<sqlx::PgPool>,
@@ -133,7 +129,7 @@ pub async fn verify_lawyer_login(
         .execute(pool.get_ref())
         .await;
 
-    match create_jwt(user.npub.clone(), user.id) {
+    match create_jwt(user.npub.clone(), user.id, "lawyer".to_string()) {
         Ok(token) => {
             let cookie = Cookie::build("auth_token", token)
                 .path("/")
@@ -342,21 +338,20 @@ pub async fn verify_id(req: web::Json<Base64Request>) -> impl Responder {
 
 // ===============Lawyer Metadata Verfication===============
 pub async fn sign_lawyer(
-    req: HttpRequest,
     mut event: web::Json<NostrEventPayload>,
 ) -> impl Responder {
     // Verify jwt token
-    let claims = match check_auth(&req) {
-        Ok(claims) => claims,
-        Err(resp) => return resp, // Unauthorized if token is missing/invalid
-    };
+    // let claims = match check_auth(&req) {
+    //     Ok(claims) => claims,
+    //     Err(resp) => return resp, // Unauthorized if token is missing/invalid
+    // };
 
     println!("Received event: {:?}", event);
 
     // Add is_lawyer attribute to tags
-    if let Err(e) = event.add_as_lawyer() {
-        return HttpResponse::BadRequest().body(format!("Error adding lawyer metadata: {}", e));
-    }
+    // if let Err(e) = event.add_as_lawyer() {
+    //     return HttpResponse::BadRequest().body(format!("Error adding lawyer metadata: {}", e));
+    // }
 
     // CustomMetadata for signing the needed properties
     let mut metadata = match event.to_custom_metadata_struct_with_sig() {
@@ -380,6 +375,25 @@ pub async fn sign_lawyer(
     let signature = sign_hash(&message_digest);
 
     let signature_string = hex::encode(signature.serialize());
+
+    // Add the verified_by tag (npub who verified)
+    metadata.tags.push(vec![
+        "verified_by".to_string(),
+        "npub1q4eg9xkd2mck5wkk90dhwrmw0pqxd503rtqhdak4z9ejjr74sgnsksx0f9".to_string(),
+    ]);
+
+    // Add the is_lawyer tag (verified lawyer)
+    metadata.tags.push(vec![
+        "attr".to_string(), 
+        "is_lawyer".to_string(), 
+        "true".to_string()
+    ]);
+
+    // Add the domain which it was verified
+    metadata.tags.push(vec![
+        "Domain:".to_string(),
+        "localhost.test".to_string(),
+    ]);
 
     // Add the attestation tag
     metadata.tags.push(vec![
