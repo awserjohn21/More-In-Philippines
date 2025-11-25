@@ -1,0 +1,76 @@
+import { useEffect, useState } from "react";
+import { Container, Accordion } from "react-bootstrap";
+import { useNavigate } from "react-router-dom";
+import axios from "axios";
+
+import { API_URL } from "../../../config/api";
+import { convertToHex, fetchMetadata } from "../../Utils/NostrUtils";
+
+import AccountSettings from "./components/Account";
+import RelaySettings from "./components/Relays";
+import AccountKeys from "./components/Keys";
+import LightningSettings from "./components/Lightning";
+import { profile } from "console";
+import { set } from "date-fns";
+
+function Profile() {
+    const navigate = useNavigate();
+    const [npub, setNpub] = useState("");
+    const [name, setName] = useState("");
+    const [picture, setPicture] = useState<string | null>(null);
+    const [preview, setPreview] = useState<string | null>(null);
+
+    useEffect(() => {
+        const fetchUser = async () => {
+            try {
+                const db_result = await axios.get(`${API_URL}/db_api/user`, {
+                    withCredentials: true
+                });
+
+                const npub = db_result.data.user.npub;
+                setNpub(npub);
+
+                const pubkey = convertToHex(npub);
+                const metadata = await fetchMetadata(pubkey as string);
+
+                const username = metadata?.display_name || metadata?.name || npub;
+                const profilePic = metadata?.picture 
+                    || "https://www.pngall.com/wp-content/uploads/5/Profile-Male-PNG.png";
+
+                setName(username);
+                setPicture(profilePic);
+                setPreview(profilePic);
+                
+            } catch (err) {
+                console.error(err);
+                navigate("/");
+            }
+        };
+        fetchUser();
+    }, []);
+
+    return (
+        <Container className="bg-white border border-2 border-dark rounded-4 shadow-sm mt-5 p-4"
+                   style={{ maxWidth: "800px" }}>
+            
+            <h1 className="mb-4 text-center fw-bold">Profile Settings</h1>
+
+            <Accordion defaultActiveKey="0" flush>
+                <AccountSettings
+                    name={name}
+                    setName={setName}
+                    picture={picture}
+                    setPicture={setPicture}
+                    preview={preview}
+                    setPreview={setPreview}
+                />
+                <RelaySettings />
+                <AccountKeys npub={npub} />
+                <LightningSettings />
+
+            </Accordion>
+        </Container>
+    );
+}
+
+export default Profile;

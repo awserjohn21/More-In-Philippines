@@ -3,11 +3,11 @@ import '../../App.css'
 import { Container, Row, Col, Navbar, Nav } from 'react-bootstrap';
 import { useNavigate } from 'react-router-dom';
 import { generateRooms, joinRoom } from '../../components/Utils/RoomUtils';
+import { fetchRelays } from '../Utils/NostrUtils';
 import axios from 'axios';
 import { API_URL } from '../../config/api';
 
 const MAX_USERS = 5;
-
 function CHome() {
   const [rooms, setRooms] = useState<any[]>([])
   const navigate = useNavigate();
@@ -17,9 +17,10 @@ function CHome() {
   // }
 
   useEffect(() => {
-    const fetchRooms = async () => {
+    const init = async () => {
       try {
-        // Pass navigate into generateRooms so it can redirect on 401
+        const relays = await fetchRelays();
+        console.log("relays", relays);
         await generateRooms(setRooms);
       } catch (error) {
         console.error("Unexpected error generating rooms:", error);
@@ -27,9 +28,9 @@ function CHome() {
       }
     };
 
-    fetchRooms();
-  }, []);
-  
+    init();
+  }, []);  
+
 
   const onLogout = async () => {
     try {
@@ -42,9 +43,7 @@ function CHome() {
       navigate("/");
     }
   };
-
-
-
+  
   return (
     <>
       <Navbar bg="light" expand="lg" className='shadow-sm px-5' fixed='top'>
@@ -52,6 +51,7 @@ function CHome() {
         <Navbar.Toggle aria-controls='basic-navbar-nav'/>
         <Navbar.Collapse id='basic-navbar-nav'>
           <Nav className='ms-auto'>
+            <Nav.Link onClick={() => navigate('/profile')}>Profile</Nav.Link>
             <Nav.Link onClick={onLogout}>Logout</Nav.Link>
           </Nav>
         </Navbar.Collapse>

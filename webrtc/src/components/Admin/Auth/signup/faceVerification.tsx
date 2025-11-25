@@ -21,6 +21,7 @@ import { SignupFaceProps } from '../../../Props/SignupProps';
 import { API_URL } from '../../../../config/api';
 import { nip19, getPublicKey } from "nostr-tools";
 import { bytesToHex } from "@noble/hashes/utils"; // used to convert challenge to bytes
+import { publishBadge } from '../../../Utils/NostrUtils';
 
 
 const Step3: React.FC<SignupFaceProps> = ({isExisting, onNext}) => {
@@ -203,11 +204,25 @@ const Step3: React.FC<SignupFaceProps> = ({isExisting, onNext}) => {
 
           console.log("npub", npub)
 
+          const badge = await axios.post(`${API_URL}/api/badge`, {
+            content: "",
+            kind: 10777,
+            created_at: Math.floor(Date.now() / 1000),
+            pubkey: pubkeyHex,
+            tags: [],
+          })
+
           const response = await axios.post(`${API_URL}/api/user_promote`, {
             npub,
           })
 
+
+          console.log("badge", badge.data)
           console.log("response", response.data)
+
+          await publishBadge(loginData.nsec, badge.data)
+
+          // navigate("/admin");
         }
         else{
           console.log("handling is existing")

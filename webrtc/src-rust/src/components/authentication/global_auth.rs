@@ -4,31 +4,17 @@ use actix_web::{web, HttpResponse, Responder, HttpRequest};
 use jsonwebtoken::{encode, EncodingKey, Header, decode, DecodingKey, Validation};
 use chrono;
 use dotenv::dotenv;
-
 use std::{env, str::FromStr};
-use actix_web::cookie::{Cookie, SameSite, time::{OffsetDateTime, Duration}};
-use bardecoder::{default_decoder};
-use reqwest::Client;
+use actix_web::cookie::{Cookie, SameSite, time::{Duration}};
 use rand::{distributions::Alphanumeric, Rng};
-use base64::{engine::general_purpose, Engine as _};
-
 use nostr::prelude::*;
 
-
 use crate::components::structs::auth::{
-    Base64Request, 
-    VerifyLoginRequest,
     ChallengeStore, 
     ChallengeQuery,
-    Claims, 
-    InnerData, 
-    // LoginRequest, 
-    OuterResponse, 
-    Payload, 
+    Claims,  
     NostrEventPayload,
     SignupRequest, 
-    VerificationResponse,
-    UserInfo
 }; 
 use crate::components::database::database_query::create_room_for_user;
 
@@ -74,7 +60,7 @@ pub async fn register_user(
 }
 
 // ====================JWT TOKEN===================
-pub fn create_jwt(npub: String, user_id: i32) -> Result<String, jsonwebtoken::errors::Error> {
+pub fn create_jwt(npub: String, user_id: i32, role: String) -> Result<String, jsonwebtoken::errors::Error> {
     dotenv().ok();
     let jwt_secret_key = env::var("JWT_SECRET").expect("JWT_SECRET not set");
     println!("Using JWT_SECRET: {}", jwt_secret_key);
@@ -84,12 +70,30 @@ pub fn create_jwt(npub: String, user_id: i32) -> Result<String, jsonwebtoken::er
         .unwrap()
         .timestamp() as usize;
 
-    let claims = Claims {
-        sub: npub,
-        user_id: user_id,
-        role: "admin".to_string(),
-        exp: expiration,
+
+
+    let claims: Claims = match role.as_str() {
+        "client" => Claims {
+            sub: npub,
+            user_id: user_id,
+            role: "client".to_string(),
+            exp: expiration,
+        },
+        "lawyer" => Claims {
+            sub: npub,
+            user_id: user_id,
+            role: "lawyer".to_string(),
+            exp: expiration,
+        },
+        _ => Claims {
+            sub: npub,
+            user_id: user_id,
+            role: "guest".to_string(),
+            exp: expiration,
+        },
     };
+
+
 
     match encode(
         &Header::default(),
