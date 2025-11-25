@@ -12,7 +12,7 @@ export default function AccountKeys({ npub }: { npub: string }) {
     };
 
     return (
-        <Accordion.Item eventKey="2" className="border rounded-3">
+        <Accordion.Item eventKey="3" className="border rounded-3">
             <Accordion.Header className="pe-4 fw-semibold">
                 <FaKey className="me-2 text-primary" /> Account Keys
             </Accordion.Header>

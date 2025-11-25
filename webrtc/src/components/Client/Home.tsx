@@ -3,7 +3,7 @@ import '../../App.css'
 import { Container, Row, Col, Navbar, Nav } from 'react-bootstrap';
 import { useNavigate } from 'react-router-dom';
 import { generateRooms, joinRoom } from '../../components/Utils/RoomUtils';
-import { fetchRelays } from '../Utils/NostrUtils';
+import { fetchRelays, fetchServers } from '../Utils/NostrUtils';
 import axios from 'axios';
 import { API_URL } from '../../config/api';
 
@@ -20,6 +20,8 @@ function CHome() {
     const init = async () => {
       try {
         const relays = await fetchRelays();
+        const servers = await fetchServers();
+        console.log("servers", servers)
         console.log("relays", relays);
         await generateRooms(setRooms);
       } catch (error) {
