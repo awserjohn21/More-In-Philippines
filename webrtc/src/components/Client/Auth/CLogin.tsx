@@ -68,6 +68,13 @@ function CLogin() {
     const npub = nip19.npubEncode(pubkeyHex);
     const eventToSign = await eventBuilder(pubkeyHex, npub)
     const signedEvent = await window.nostr.signEvent(eventToSign);
+
+    const accountInfo = {
+      pubkey: pubkeyHex,
+      signerType: "nip-07"
+    }
+
+    localStorage.setItem("accountInfo", JSON.stringify(accountInfo));
     
     await verifyLogin(npub, signedEvent.sig, eventToSign);
 
@@ -127,8 +134,8 @@ function CLogin() {
             <button type="submit" className="btn btn-primary w-100">
               Login
             </button>
-            <button onClick={handleLoginExtension} className="btn btn-primary w-100">USE LOGIN EXTENSION</button>
           </Form>
+          <button onClick={handleLoginExtension} className="btn btn-primary w-100">USE LOGIN EXTENSION</button>
           <Link to="/signup">No account? Sign up here</Link>
         </Col>
       </Row>
