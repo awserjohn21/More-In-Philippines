@@ -153,7 +153,7 @@ export const publishMetadataExtension = async (displayName: string, fileUrl?: st
 
       console.log("Signed metadata event:", signedEvent);
 
-      await pool.publish(DEFUALT_RELAYS, signedEvent)
+      await pool.publish(relaysToUse, signedEvent)
 
   } catch (err) {
       console.error("Error publishing metadata:", err);
@@ -175,17 +175,19 @@ export const publishBadge = async (seckey: string, badge: any) => {
   const signedEvent =  finalizeEvent(badge, sk);
 
   // Publish to all relays and log results
-  const publishPromises = relaysToUse.map(async (url) => {
-    try {
-      await pool.publish([url], signedEvent);
-      console.log(`✅ Published to ${url}`);
-    } catch (err) {
-      console.error(`❌ Failed to publish to ${url}:`, err);
-    }
-  });
+  // const publishPromises = relaysToUse.map(async (url) => {
+  //   try {
+  //     await pool.publish([url], signedEvent);
+  //     console.log(`✅ Published to ${url}`);
+  //   } catch (err) {
+  //     console.error(`❌ Failed to publish to ${url}:`, err);
+  //   }
+  // });
+
+  await pool.publish(relaysToUse, signedEvent)
 
   // Wait for all relay results
-  await Promise.all(publishPromises);
+  // await Promise.all(publishPromises);
 }
 
 // ===============================================================================
@@ -236,17 +238,19 @@ export async function publishRelayList(relays: string[]) {
   const signedEvent = await nostr.signEvent(unsignedEvent);
 
   // Publish to each relay in the list
-  await Promise.all(
-    relays.map(async (url) => {
-      try {
-        const relay = await Relay.connect(url);
-        await relay.publish(signedEvent);
-        relay.close();
-      } catch (e) {
-        console.warn("Failed to publish to relay:", url, e);
-      }
-    })
-  );
+  // await Promise.all(
+  //   relays.map(async (url) => {
+  //     try {
+  //       const relay = await Relay.connect(url);
+  //       await relay.publish(signedEvent);
+  //       relay.close();
+  //     } catch (e) {
+  //       console.warn("Failed to publish to relay:", url, e);
+  //     }
+  //   })
+  // );
+
+  await pool.publish(DEFUALT_RELAYS, signedEvent)
 
   // ✅ Save relays to localStorage after publish attempt
   try {
@@ -256,6 +260,78 @@ export async function publishRelayList(relays: string[]) {
     console.error("Failed to save relays to localStorage:", err);
   }
 }
+
+// ===============================================================================
+// ===================== ** Fetch List of Media Servers ** ==============================
+// ===============================================================================
+export const fetchServers = async () => {
+  const accountInfo = localStorage.getItem("accountInfo");
+  const pk = accountInfo ? JSON.parse(accountInfo) : null;
+  const authors = [pk.pubkey];
+  const relay = await Relay.connect(DEFUALT_RELAYS[0]);
+  const allRelays = new Set<string>();
+  const filter: Filter = { kinds: [10063], authors, limit: 10 };
+  const sub = relay.subscribe([filter], {
+    onevent(event){
+      const urlTags = event.tags
+        .filter(tag => tag[0] === 'server')
+        .map(tag => tag[1]);
+      urlTags.forEach((url) => allRelays.add(url));
+      useNostrState.getState().setServers(urlTags);
+    }
+  });
+
+  setTimeout(() => {
+    sub.close();
+    relay.close();
+  }, 5000);
+  // localStorage.setItem("relays", JSON.stringify(useNostrState.getState().relays));
+  console.log("List of Servers found:", useNostrState.getState().relays);
+};
+
+// ===============================================================================
+// ====================== **Publish Media Server List** =================================
+// ===============================================================================
+export async function publishServerList(servers: string[]) {
+  const nostr = (window as any).nostr;
+  if (!nostr) throw new Error("NIP-07 extension not available.");
+
+  const pubkey = await nostr.getPublicKey();
+
+  const unsignedEvent = {
+    kind: 10063,
+    content: "",
+    pubkey,
+    created_at: Math.floor(Date.now() / 1000),
+    tags: servers.map(server => ["server", server]),
+  };
+
+  const signedEvent = await nostr.signEvent(unsignedEvent);
+
+  // Publish to each relay in the list
+  // await Promise.all(
+  //   relays.map(async (url) => {
+  //     try {
+  //       const relay = await Relay.connect(url);
+  //       await relay.publish(signedEvent);
+  //       relay.close();
+  //     } catch (e) {
+  //       console.warn("Failed to publish to relay:", url, e);
+  //     }
+  //   })
+  // );
+
+  await pool.publish(DEFUALT_RELAYS, signedEvent)
+
+  // ✅ Save relays to localStorage after publish attempt
+  try {
+    localStorage.setItem("servers", JSON.stringify(servers));
+    console.log("📦 Saved relay list to localStorage:", servers);
+  } catch (err) {
+    console.error("Failed to save relays to localStorage:", err);
+  }
+}
+
 
 
 // ===============================================================================
