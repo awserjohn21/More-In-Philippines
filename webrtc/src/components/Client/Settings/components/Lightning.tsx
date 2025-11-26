@@ -3,7 +3,7 @@ import { FaBolt } from "react-icons/fa";
 
 export default function LightningSettings() {
     return (
-        <Accordion.Item eventKey="3" className="border rounded-3">
+        <Accordion.Item eventKey="4" className="border rounded-3">
             <Accordion.Header className="pe-4 fw-semibold">
                 <FaBolt className="me-2 text-primary" /> Lightning URL
             </Accordion.Header>
