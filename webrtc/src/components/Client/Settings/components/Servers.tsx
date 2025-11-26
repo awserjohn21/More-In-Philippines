@@ -12,7 +12,7 @@ function ServerSettings() {
   const handleAddRelay = (e: React.FormEvent) => {
     e.preventDefault();
     if (!serverInput.trim()) return;
-    addServer(serverInput.trim(), sk);
+    addServer(serverInput.trim());
     setServerInput("");
   };
 
@@ -60,7 +60,7 @@ function ServerSettings() {
               <Button
                 variant="danger"
                 size="sm"
-                onClick={() => removeServer(server, sk)}
+                onClick={() => removeServer(server)}
               >
                 <FaTrash size={14} />
               </Button>
