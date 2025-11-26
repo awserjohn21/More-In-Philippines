@@ -116,7 +116,10 @@ export default function AccountSettings({ name, setName, picture, setPicture, pr
                 // });
             }
 
-            if (window.nostr && typeof (window as any).nostr.signEvent === "function") {
+            const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
+            const signerType = accountInfo.signerType;
+            
+            if (signerType === "nip-07") {
                 await publishMetadataExtension(name, uploadedUrl || undefined);
             } else {
                 const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
