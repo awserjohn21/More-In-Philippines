@@ -3,7 +3,7 @@ import { Container, Row, Col, Card, Navbar, Nav, Button } from "react-bootstrap"
 import { useNavigate } from "react-router-dom"
 import axios from "axios"
 
-import { convertToHex, fetchMetadata } from "../Utils/NostrUtils"
+import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsExt"
 import { API_URL } from "../../config/api"
 import { joinRoom } from "../Utils/RoomUtils"
 
