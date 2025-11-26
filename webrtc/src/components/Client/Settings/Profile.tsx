@@ -10,8 +10,10 @@ import AccountSettings from "./components/Account";
 import RelaySettings from "./components/Relays";
 import AccountKeys from "./components/Keys";
 import LightningSettings from "./components/Lightning";
+import ServerSettings from "./components/Servers";
 import { profile } from "console";
 import { set } from "date-fns";
+import { Server } from "http";
 
 function Profile() {
     const navigate = useNavigate();
@@ -65,6 +67,7 @@ function Profile() {
                     setPreview={setPreview}
                 />
                 <RelaySettings />
+                <ServerSettings/>
                 <AccountKeys npub={npub} />
                 <LightningSettings />
 

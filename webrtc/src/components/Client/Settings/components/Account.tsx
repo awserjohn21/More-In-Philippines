@@ -1,6 +1,7 @@
 import { useState, ChangeEvent, FormEvent } from "react";
 import { Accordion, Button, Form, Image } from "react-bootstrap";
 import { FaUserCog } from "react-icons/fa";
+import { sha256 } from "@noble/hashes/sha256";
 import axios from "axios";
 
 import { API_URL } from "../../../../config/api";
@@ -19,23 +20,60 @@ interface Props {
 export default function AccountSettings({ name, setName, picture, setPicture, preview, setPreview }: Props) {
     const [file, setFile] = useState<File | null>(null);
 
-    const blossomUrl = "https://blossom.primal.net/upload";
+    const blossomUrl = "https://blossom.nostr.build/upload";
 
-    async function createNostrAuthHeader(url: string, method: string, contentType: string) {
-        const event = {
-            kind: 27235,
-            created_at: Math.floor(Date.now() / 1000),
-            tags: [
-                ["u", url],
-                ["method", method],
-                ["content-type", contentType],
-            ],
-            content: "",
-        };
+    const uploadBlossom = async (file: File) =>{
+        if (!window.nostr) {
+            alert("nos2x extension (NIP-07) not detected.");
+            return;
+        }
+
+        if (!file) {
+            alert("Please select a file first.");
+            return;
+        }
+
+        try {
+            const fileBytes = new Uint8Array(await file.arrayBuffer());
+
+            const sha = sha256(fileBytes);
+            const shaHex = Array.from(sha).map((b) => b.toString(16).padStart(2, "0")).join("");
+
+            const pubkey = await window.nostr.getPublicKey();
+
+            const created_at = Math.floor(Date.now() / 1000);
+            const expiration = created_at + 3600;
+
+            const unsignedEvent = {
+                kind: 24242,
+                pubkey,
+                created_at,
+                content: `Upload ${file.name}`,
+                tags: [
+                    ["t", "upload"],
+                    ["x", shaHex],
+                    ["expiration", expiration.toString()],
+                ],
+            };
+
+            const signedEvent = await window.nostr.signEvent(unsignedEvent);
+            const authHeader = btoa(JSON.stringify(signedEvent));
+
+            const response = await axios.put(blossomUrl, file, {
+                headers: {
+                    "Content-Type": file.type || "application/octet-stream",
+                    Authorization: `Nostr ${authHeader}`,
+                },
+                maxBodyLength: Infinity,
+            }); 
+            console.log(response);
+
+            return response.data.url
+        } catch (error) {
+            console.error(error);
+        }
+
     
-        const signed = await (window as any).nostr.signEvent(event);
-    
-        return `Nostr ${btoa(JSON.stringify(signed))}`;
     }
 
     const handleImageChange = (e: ChangeEvent<HTMLInputElement>) => {
@@ -58,14 +96,17 @@ export default function AccountSettings({ name, setName, picture, setPicture, pr
                 
                 // const auth = await createNostrAuthHeader(blossomUrl, "POST", "multipart/form-data"); 
 
-                const uploadResp = await axios.post(`${API_URL}/api/upload`, formData, {
-                    headers: {
-                        "Content-Type": "multipart/form-data"
-                    },
-                    // withCredentials: true,
-                });
+                // const uploadResp = await axios.post(`${API_URL}/api/upload`, formData, {
+                //     headers: {
+                //         "Content-Type": "multipart/form-data"
+                //     },
+                //     // withCredentials: true,
+                // });
 
-                uploadedUrl = uploadResp.data.url
+                const uploadResp = await uploadBlossom(file);
+
+                console.log("uploadResp", uploadResp);
+                uploadedUrl = uploadResp
 
                 // const res = await axios.post(`${API_URL}/api/upload`, { file_type: file.type });
                 // uploadedUrl = res.data.file_url;
@@ -75,7 +116,10 @@ export default function AccountSettings({ name, setName, picture, setPicture, pr
                 // });
             }
 
-            if (window.nostr && typeof (window as any).nostr.signEvent === "function") {
+            const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
+            const signerType = accountInfo.signerType;
+            
+            if (signerType === "nip-07") {
                 await publishMetadataExtension(name, uploadedUrl || undefined);
             } else {
                 const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");

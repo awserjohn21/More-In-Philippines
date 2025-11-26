@@ -53,9 +53,9 @@ async fn main() -> std::io::Result<()> {
 
     HttpServer::new(move || {
         let cors = Cors::default()
-            .allow_any_origin()
+            // .allow_any_origin()
             // .allowed_origin("http://127.0.0.1:5173")
-            // .allowed_origin("http://localhost:5173")
+            .allowed_origin("http://localhost:5173")
             .allowed_methods(vec!["GET", "POST", "PUT"])
             .allowed_headers(vec!["Content-Type"])
             .supports_credentials();
@@ -67,6 +67,7 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::new(pool.clone()))
             
             .route("/api/upload", web::post().to(get_upload_url))
+            // .route("/api/upload", web::post().to(upload_to_blossom))
 
             //WebSockets
             .route("/ws/{room_id}", web::get().to(ws_index)) // VideoConference
