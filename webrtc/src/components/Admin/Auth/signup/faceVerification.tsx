@@ -21,7 +21,7 @@ import { SignupFaceProps } from '../../../Props/SignupProps';
 import { API_URL } from '../../../../config/api';
 import { nip19, getPublicKey } from "nostr-tools";
 import { bytesToHex } from "@noble/hashes/utils"; // used to convert challenge to bytes
-import { publishBadge } from '../../../Utils/NostrUtils';
+import { publishBadge } from '../../../Utils/NostrUtilsMan';
 
 
 const Step3: React.FC<SignupFaceProps> = ({isExisting, onNext}) => {

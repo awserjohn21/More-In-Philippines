@@ -1,6 +1,7 @@
 import {create} from "zustand";
 import { NostrType } from "./NostrTypes";
-import { publishRelayList, publishServerList } from "../Utils/NostrUtils";
+import { publishRelayListExt, publishServerListExt } from "../Utils/NostrUtilsExt";
+// import { publishRelayList } from "../Utils/NostrUtilsMan";
 
 
 export const useNostrState = create<NostrType & {
@@ -43,7 +44,13 @@ export const useNostrState = create<NostrType & {
                 localStorage.setItem("relays", JSON.stringify(updated));
 
                 // Publish relay list to network
-                await publishRelayList(updated);
+                const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
+                if (accountInfo.signerType === "nip-07") {
+                    await publishRelayListExt(updated);
+                } else {
+                    const { publishRelayList } = await import("../Utils/NostrUtilsMan");
+                    await publishRelayList(accountInfo.nsec, updated);
+                }
             }
         },
 
@@ -58,7 +65,13 @@ export const useNostrState = create<NostrType & {
                 localStorage.setItem("servers", JSON.stringify(updated));
     
                 // Publish relay list to network
-                await publishServerList(updated);
+                const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
+                if (accountInfo.signerType === "nip-07") {
+                    await publishServerListExt(updated);
+                } else {
+                    const { publishServerList } = await import("../Utils/NostrUtilsMan");
+                    await publishServerList(accountInfo.nsec, updated);
+                }
             }
         },
 
@@ -71,7 +84,13 @@ export const useNostrState = create<NostrType & {
             localStorage.setItem("relays", JSON.stringify(updated));
 
             // Publish updated list
-            await publishRelayList(updated);
+            const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
+            if (accountInfo.signerType === "nip-07") {
+                await publishRelayListExt(updated);
+            } else {
+                const { publishRelayList } = await import("../Utils/NostrUtilsMan");
+                await publishRelayList(accountInfo.nsec, updated);
+            }
         },
 
         removeServer: async (server: string) => {
@@ -83,7 +102,13 @@ export const useNostrState = create<NostrType & {
             localStorage.setItem("servers", JSON.stringify(updated));
     
             // Publish updated list
-            await publishServerList(updated);
+            const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
+            if (accountInfo.signerType === "nip-07") {
+                await publishServerListExt(updated);
+            } else {
+                const { publishServerList } = await import("../Utils/NostrUtilsMan");
+                await publishServerList(accountInfo.nsec, updated);
+            }
         },
     };
     });
