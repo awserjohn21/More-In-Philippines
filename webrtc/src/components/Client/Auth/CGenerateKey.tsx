@@ -4,6 +4,8 @@ import {
 } from "react-bootstrap";
 import { Link, useNavigate } from "react-router-dom";
 import axios from "axios";
+import { sha256 } from "@noble/hashes/sha256";
+
 import { API_URL } from "../../../config/api";
 import { generateSecretKey, getPublicKey, nip19 } from "nostr-tools";
 import { useRegisterState, useProfileState } from '../../States/AuthStates';
@@ -20,8 +22,67 @@ function CGenerateKey() {
 
     const navigate = useNavigate();
 
+    const blossomUrl = "https://blossom.nostr.build/upload";
+
+    const uploadBlossom = async (file: File) =>{
+        if (!window.nostr) {
+            alert("nos2x extension (NIP-07) not detected.");
+            return;
+        }
+
+        if (!file) {
+            alert("Please select a file first.");
+            return;
+        }
+
+        try {
+            const fileBytes = new Uint8Array(await file.arrayBuffer());
+
+            const sha = sha256(fileBytes);
+            const shaHex = Array.from(sha).map((b) => b.toString(16).padStart(2, "0")).join("");
+
+            const pubkey = await window.nostr.getPublicKey();
+
+            const created_at = Math.floor(Date.now() / 1000);
+            const expiration = created_at + 3600;
+
+            const unsignedEvent = {
+                kind: 24242,
+                pubkey,
+                created_at,
+                content: `Upload ${file.name}`,
+                tags: [
+                    ["t", "upload"],
+                    ["x", shaHex],
+                    ["expiration", expiration.toString()],
+                ],
+            };
+
+            const signedEvent = await window.nostr.signEvent(unsignedEvent);
+            const authHeader = btoa(JSON.stringify(signedEvent));
+
+            const response = await axios.put(blossomUrl, file, {
+                headers: {
+                    "Content-Type": file.type || "application/octet-stream",
+                    Authorization: `Nostr ${authHeader}`,
+                },
+                maxBodyLength: Infinity,
+            }); 
+            console.log(response);
+
+            return response
+        } catch (error) {
+            console.error(error);
+        }
+    }
+
     const handleSignup = async (e: React.FormEvent) => {
         e.preventDefault();
+
+        const defaultProfilePic = "https://www.pngall.com/wp-content/uploads/5/Profile-Male-PNG.png";
+        
+        let fileUrl = defaultProfilePic;
+    
 
         const privateKey = generateSecretKey();
         const publicKey = getPublicKey(privateKey);
@@ -33,21 +94,24 @@ function CGenerateKey() {
         setNsec(newNsec);
 
         console.log("registerData", registerData);
-        const imageupload = await axios.post(`${API_URL}/api/upload`, {
-            file_type:  profileData.profilePic?.type
-        });
-        const uploadUrl = imageupload.data.upload_url
-        const fileUrl = imageupload.data.file_url
+        // const imageupload = await axios.post(`${API_URL}/api/upload`, {
+        //     file_type:  profileData.profilePic?.type
+        // });
+        // const uploadUrl = imageupload.data.upload_url
+        // const fileUrl = imageupload.data.file_url
 
-        console.log("imageupload_data", imageupload.data);
-        console.log("imageupload_url", imageupload.data.upload_url);
-        console.log("imageupload_file", imageupload.data.file_url);
-
-        await axios.put(uploadUrl, profileData.profilePic, {
-            headers: {
-                "Content-Type": profileData.profilePic?.type,
+        if (profileData.profilePic) {
+            const imageupload = await uploadBlossom(profileData.profilePic);
+    
+            if (imageupload?.data?.file_url) {
+                fileUrl = imageupload.data.file_url;
             }
-        })
+        }
+        // await axios.put(uploadUrl, profileData.profilePic, {
+        //     headers: {
+        //         "Content-Type": profileData.profilePic?.type,
+        //     }
+        // })
 
         console.log("✅ Uploaded successfully! Public URL:", fileUrl);
 
@@ -58,7 +122,7 @@ function CGenerateKey() {
             });
 
             console.log(userinfo.data);
-            await publishMetadata(newNsec, registerData.name, imageupload.data.file_url);
+            await publishMetadata(newNsec, registerData.name, fileUrl);
             clearFormData();
             setSignupComplete(true);
         } catch (err) {
