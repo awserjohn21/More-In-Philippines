@@ -5,7 +5,8 @@ import { sha256 } from "@noble/hashes/sha256";
 import axios from "axios";
 
 import { API_URL } from "../../../../config/api";
-import { publishMetadata, publishMetadataExtension } from "../../../Utils/NostrUtils";
+import { publishMetadata } from "../../../Utils/NostrUtilsMan";
+import { publishMetadataExtension } from "../../../Utils/NostrUtilsExt";
 
 interface Props {
     name: string;
