@@ -12,7 +12,7 @@ function RelaySettings() {
   const handleAddRelay = (e: React.FormEvent) => {
     e.preventDefault();
     if (!relayInput.trim()) return;
-    addRelay(relayInput.trim(), sk);
+    addRelay(relayInput.trim());
     setRelayInput("");
   };
 
@@ -60,7 +60,7 @@ function RelaySettings() {
               <Button
                 variant="danger"
                 size="sm"
-                onClick={() => removeRelay(relay, sk)}
+                onClick={() => removeRelay(relay)}
               >
                 <FaTrash size={14} />
               </Button>

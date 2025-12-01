@@ -8,10 +8,10 @@ export type NostrType = {
     servers: string[];
     setServers: (servers: string[]) => void;
   
-    addRelay: (relay: string, sk: string) => Promise<void>;
-    removeRelay: (relay: string, sk: string) => Promise<void>;
+    addRelay: (relay: string) => Promise<void>;
+    removeRelay: (relay: string) => Promise<void>;
 
-    addServer: (server: string, sk: string) => Promise<void>;
-    removeServer: (server: string, sk: string) => Promise<void>;
+    addServer: (server: string) => Promise<void>;
+    removeServer: (server: string) => Promise<void>;
   };
   

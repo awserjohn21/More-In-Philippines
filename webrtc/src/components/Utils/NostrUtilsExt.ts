@@ -79,42 +79,6 @@ export const fetchMetadata = async (pubkey: string): Promise<any | null> => {
 };
 
 // ===============================================================================
-// ============= ** Publish Metadata Manually using nsec ** ======================
-// ===============================================================================
-export const publishMetadata = async (nsec: string, displayName: string, profilePicture?: string) => {
-  console.log(typeof nsec);
-
-  const metadata ={ 
-    displayName: displayName,
-    display_name: displayName,
-    picture: profilePicture,
-  }
-
-  if (!nsec) throw new Error("No private key found in localStorage")
-
-  const{type, data} = nip19.decode(nsec);
-
-  if (type !== "nsec") {
-    throw new Error("Invalid nsec key format");
-  }
-  
-  const pubkey = getPublicKey(data);
-
-  const event = {
-    kind: 0,
-    created_at: Math.floor(Date.now() / 1000),
-    tags: [],
-    content: JSON.stringify(metadata),
-    pubkey: pubkey,
-  };
-
-  const signedEvent =  finalizeEvent(event, data);
-
-  console.log("Metadata Published");
-  await pool.publish(relaysToUse, signedEvent)
-};
-
-// ===============================================================================
 // ================= ** Publish Metadata Using Extension ** ======================
 // ===============================================================================
 export const publishMetadataExtension = async (displayName: string, fileUrl?: string) => {
@@ -161,34 +125,7 @@ export const publishMetadataExtension = async (displayName: string, fileUrl?: st
 };
 
 
-// ===============================================================================
-// ==================  ** Publish Badge to confirm is lawyer ** ==================
-// ===============================================================================
-export const publishBadge = async (seckey: string, badge: any) => {
-  // const RELAYS: string[] = useNostrState.getState().relays;
-  
-  const { type, data: sk } = nip19.decode(seckey);
-  if (type !== "nsec") {
-    throw new Error("Not a valid nsec key");
-  }
 
-  const signedEvent =  finalizeEvent(badge, sk);
-
-  // Publish to all relays and log results
-  // const publishPromises = relaysToUse.map(async (url) => {
-  //   try {
-  //     await pool.publish([url], signedEvent);
-  //     console.log(`✅ Published to ${url}`);
-  //   } catch (err) {
-  //     console.error(`❌ Failed to publish to ${url}:`, err);
-  //   }
-  // });
-
-  await pool.publish(relaysToUse, signedEvent)
-
-  // Wait for all relay results
-  // await Promise.all(publishPromises);
-}
 
 // ===============================================================================
 // ===================== ** Fetch List of Relays ** ==============================
@@ -221,7 +158,7 @@ export const fetchRelays = async () => {
 // ===============================================================================
 // ====================== **Publish Relay List** =================================
 // ===============================================================================
-export async function publishRelayList(relays: string[]) {
+export async function publishRelayListExt(relays: string[]) {
   const nostr = (window as any).nostr;
   if (!nostr) throw new Error("NIP-07 extension not available.");
 
@@ -292,7 +229,7 @@ export const fetchServers = async () => {
 // ===============================================================================
 // ====================== **Publish Media Server List** =================================
 // ===============================================================================
-export async function publishServerList(servers: string[]) {
+export async function publishServerListExt(servers: string[]) {
   const nostr = (window as any).nostr;
   if (!nostr) throw new Error("NIP-07 extension not available.");
 
@@ -332,70 +269,3 @@ export async function publishServerList(servers: string[]) {
   }
 }
 
-
-
-// ===============================================================================
-// ===============================================================================
-// ===============================================================================
-export const getSigningKey = async () => {
-const nsec = "[redacted]";
-
-// Decode it → returns { type: "nsec", data: Uint8Array }
-const { type, data: sk } = nip19.decode(nsec);
-
-if (type !== "nsec") {
-  throw new Error("Not a valid nsec key");
-}
-
-const pk = getPublicKey(sk);
-
-const unsignedEvent = {
-  kind: 0,
-  created_at: Math.floor(Date.now() / 1000),
-  tags: [],
-  content: JSON.stringify({
-  }),
-  pubkey: pk,
-};
-
-const event = finalizeEvent(unsignedEvent, sk);
-console.log(JSON.stringify(["EVENT", event]));
-}
-
-// const publishMetadata = async (displayName: string) => {
-//   if (!window.nostr) {
-//     throw new Error("NIP-07 signer not found. Install Alby or another extension.");
-//   }
-
-//   const pubkey = await window.nostr.getPublicKey();
-
-//   const event = {
-//     kind: 0,
-//     created_at: Math.floor(Date.now() / 1000),
-//     tags: [],
-//     content: JSON.stringify({
-//       name: displayName,
-//     }),
-//     pubkey,
-//   };
-
-//   // Ask the extension to sign the event
-//   const signedEvent = await window.nostr.signEvent(event);
-
-//   // Publish to relays
-//   const relays = ['wss://relay.damus.io', 'wss://relay.snort.social'];
-//   for (const url of relays) {
-//     const relay = relayInit(url);
-//     await relay.connect();
-
-//     relay.on('connect', () => {
-//       const pub = relay.publish(signedEvent);
-//       pub.on('ok', () => console.log(`Published to ${url}`));
-//       pub.on('failed', (reason) => console.error(`Failed to publish to ${url}:`, reason));
-//     });
-
-//     relay.on('error', () => {
-//       console.error(`Failed to connect to ${url}`);
-//     });
-//   }
-// };
