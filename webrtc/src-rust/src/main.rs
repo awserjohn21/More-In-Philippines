@@ -41,13 +41,13 @@ async fn main() -> std::io::Result<()> {
         .expect("DB connection failed");
 
     // 🔥 Setup HTTPS with mkcert
-    let mut builder = SslAcceptor::mozilla_intermediate(SslMethod::tls()).unwrap();
-    builder
-        .set_private_key_file("../192.168.1.105+1-key.pem", SslFiletype::PEM)
-        .unwrap();
-    builder
-        .set_certificate_chain_file("../192.168.1.105+1.pem")
-        .unwrap();
+    // let mut builder = SslAcceptor::mozilla_intermediate(SslMethod::tls()).unwrap();
+    // builder
+    //     .set_private_key_file("../localhost+2-key.pem", SslFiletype::PEM)
+    //     .unwrap();
+    // builder
+    //     .set_certificate_chain_file("../localhost+2.pem")
+    //     .unwrap();
 
     // println!("Serving HTTPS at https://192.168.1.100:6969");
 
