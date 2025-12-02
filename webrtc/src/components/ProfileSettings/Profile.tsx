@@ -3,8 +3,8 @@ import { Container, Accordion } from "react-bootstrap";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
 
-import { API_URL } from "../../../config/api";
-import { convertToHex, fetchMetadata } from "../../Utils/NostrUtils";
+import { API_URL } from "../../config/api";
+import { convertToHex, fetchMetadata } from "../Utils/NostrUtils";
 
 import AccountSettings from "./components/Account";
 import RelaySettings from "./components/Relays";
