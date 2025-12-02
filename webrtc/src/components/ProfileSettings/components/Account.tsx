@@ -4,9 +4,9 @@ import { FaUserCog } from "react-icons/fa";
 import { sha256 } from "@noble/hashes/sha256";
 import axios from "axios";
 
-import { API_URL } from "../../../../config/api";
-import { publishMetadata } from "../../../Utils/NostrUtilsMan";
-import { publishMetadataExtension } from "../../../Utils/NostrUtilsExt";
+import { API_URL } from "../../../config/api";
+import { publishMetadata } from "../../Utils/NostrUtilsMan";
+import { publishMetadataExtension } from "../../Utils/NostrUtilsExt";
 
 interface Props {
     name: string;
@@ -22,6 +22,9 @@ export default function AccountSettings({ name, setName, picture, setPicture, pr
     const [file, setFile] = useState<File | null>(null);
 
     const blossomUrl = "https://blossom.nostr.build/upload";
+    const blossomUrls = [
+        
+    ]
 
     const uploadBlossom = async (file: File) =>{
         if (!window.nostr) {
@@ -73,8 +76,6 @@ export default function AccountSettings({ name, setName, picture, setPicture, pr
         } catch (error) {
             console.error(error);
         }
-
-    
     }
 
     const handleImageChange = (e: ChangeEvent<HTMLInputElement>) => {

@@ -96,7 +96,8 @@ const AdminMain = () => {
                 <Container fluid>
                     <Navbar.Brand>My App</Navbar.Brand>
                     <Nav className="ms-auto">
-                        <Button variant="outline-light" onClick={onLogout}>Logout</Button>
+                        <Nav.Link onClick={() => navigate('/profile')}>Profile</Nav.Link>
+                        <Nav.Link onClick={onLogout}>Logout</Nav.Link>
                     </Nav>
                 </Container>
             </Navbar>
