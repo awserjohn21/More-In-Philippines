@@ -545,5 +545,45 @@
   border-color: #e5e7eb;
 }
 
+.chatPanel {
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 12px;
+  background: #fff;
+}
+
+.header {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  margin-bottom:8px;
+}
+
+.messages {
+  max-height: 320px;
+  overflow-y: auto;
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+  padding:8px 0;
+}
+
+.empty { color:#666; padding:12px 0; }
+
+.messageRow { display:flex; }
+.mine { justify-content:flex-end; }
+.theirs { justify-content:flex-start; }
+
+.messageBubble {
+  max-width: 75%;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #f3f4f6;
+}
+.mine .messageBubble { background: #2563eb; color: white; }
+.messageMeta { margin-top:6px; font-size: 11px; color: rgba(0,0,0,0.6); }
+.composer { margin-top: 10px; }
+
+
 
 

@@ -9,7 +9,7 @@ import { sha256 } from "@noble/hashes/sha256";
 import { API_URL } from "../../../config/api";
 import { generateSecretKey, getPublicKey, nip19 } from "nostr-tools";
 import { useRegisterState, useProfileState } from '../../States/AuthStates';
-import { publishMetadata } from "../../Utils/NostrUtils";
+import { publishMetadata } from "../../Utils/NostrUtilsMan";
 
 function CGenerateKey() {
     const { formData: registerData, clearFormData } = useRegisterState((state) => state);

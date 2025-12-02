@@ -7,7 +7,7 @@ import axios from "axios";
 import { API_URL } from "../../../../config/api";
 import { generateSecretKey, getPublicKey, nip19 } from "nostr-tools";
 import { useRegisterState, useProfileState } from '../../../States/AuthStates';
-import { publishBadge, publishMetadata } from "../../../Utils/NostrUtils";
+import { publishBadge, publishMetadata } from "../../../Utils/NostrUtilsMan";
 import { clear } from "console";
 
 function step4() {
