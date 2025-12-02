@@ -36,7 +36,8 @@ function Main() {
           <Route path='/feed' element={<Feed />} />
           {/* <Route path='/admin' element={<AdminMain />} /> */}
           <Route path='/lawyers/:lawyerId/bookings' element={<Calendar />} />
-          <Route path='/lawyers/' element={<LawyersPage />} />
+          <Route path='/lawyers' element={<LawyersPage />} />
+          {/* <Route path='/admin/dashboard' element={<AdminMain />} /> */}
           
 
           <Route
@@ -51,7 +52,7 @@ function Main() {
           <Route
             path="/admin/dashboard"
             element={
-              <ProtectedRoute condition={getCookie('npub') !== null} fallbackPath='/admin'>
+              <ProtectedRoute condition={getCookie('npub') !== undefined} fallbackPath='/admin'>
                 <AdminMain />
               </ProtectedRoute>
             }
