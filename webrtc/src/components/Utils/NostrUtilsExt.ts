@@ -125,8 +125,6 @@ export const publishMetadataExtension = async (displayName: string, fileUrl?: st
 };
 
 
-
-
 // ===============================================================================
 // ===================== ** Fetch List of Relays ** ==============================
 // ===============================================================================
@@ -199,7 +197,7 @@ export async function publishRelayListExt(relays: string[]) {
 }
 
 // ===============================================================================
-// ===================== ** Fetch List of Media Servers ** ==============================
+// ===================== ** Fetch List of Media Servers ** =======================
 // ===============================================================================
 export const fetchServers = async () => {
   const accountInfo = localStorage.getItem("accountInfo");
@@ -227,7 +225,7 @@ export const fetchServers = async () => {
 };
 
 // ===============================================================================
-// ====================== **Publish Media Server List** =================================
+// ====================== **Publish Media Server List** ==========================
 // ===============================================================================
 export async function publishServerListExt(servers: string[]) {
   const nostr = (window as any).nostr;
