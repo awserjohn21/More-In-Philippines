@@ -87,7 +87,9 @@ export const publishBadge = async (seckey: string, badge: any) => {
   // await Promise.all(publishPromises);
 }
 
-
+// ===============================================================================
+// ========= ** Publish Relay List (NIP65) Manually using nsec ** ================
+// ===============================================================================
 export const publishRelayList = async (nsec: string, relays: string[]) => {
 
   const{type, data} = nip19.decode(nsec);
@@ -112,6 +114,9 @@ export const publishRelayList = async (nsec: string, relays: string[]) => {
   await pool.publish(relaysToUse, signedEvent)
 };
 
+// ===============================================================================
+// =========== ** Publish Server List Manually using nsec ** =====================
+// ===============================================================================
 export const publishServerList = async (nsec: string, servers: string[]) => {
 
   const{type, data} = nip19.decode(nsec);
