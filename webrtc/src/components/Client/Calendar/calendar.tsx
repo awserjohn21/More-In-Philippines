@@ -1,5 +1,5 @@
-import { useState, useEffect, useCallback } from "react";
-import { useParams } from "react-router-dom";
+import { useState, useEffect, useCallback, useRef } from "react";
+import { useParams, useLocation } from "react-router-dom";
 import {
   format,
   startOfMonth,
@@ -22,6 +22,8 @@ import type { UnavailableSlotsWithNpub, UnavailableSlot } from "./NostrCalendar"
 import { fetchLawyerNostrCalendarEvents } from "./NostrCalendar";
 import LightningPaymentModal from "./LightningPaymentModal";
 import { sendNip17DM } from "../../Utils/senddm";
+import { subscribeToNip17DMs, fetchHistoricalDMs } from "../../Utils/receivedm";
+import { getPublicKey, nip19 } from "nostr-tools";
 
 // Relay list centralized
 const RELAYS = [
@@ -38,14 +40,29 @@ interface TimeSlot {
   available: boolean;
 }
 
+interface ChatMessage {
+  id: string;
+  content: string;
+  timestamp: number;
+  isMe: boolean;
+}
+
 export default function Calendar() {
+  const { state } = useLocation()
+  const lawyer = state?.lawyer;
   const { lawyerId } = useParams<{ lawyerId: string }>();
+  const [showLawyerDetails, setShowLawyerDetails] = useState(false);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const chatMessagesRef = useRef<HTMLDivElement>(null);
 
   // -- UI state
   const [currentDate, setCurrentDate] = useState(new Date());
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
   const [selectedTimeSlot, setSelectedTimeSlot] = useState<string>("");
   const [customDM, setCustomDM] = useState("");
+  const [chatOpen, setChatOpen] = useState(false);
+  const [hover, setHover] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   // -- data state
   const [unavailableSlots, setUnavailableSlots] = useState<UnavailableSlot[]>([]);
@@ -58,9 +75,9 @@ export default function Calendar() {
   const [bookingsLoading, setBookingsLoading] = useState(false);
   const [bookingsError, setBookingsError] = useState<string | null>(null);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [loadingMessages, setLoadingMessages] = useState(false);
 
   // ---------------------- helpers ----------------------
-  // Generate time slots for a date; IDs include date to keep them unique
   const generateDayTimeSlots = (date: Date): TimeSlot[] => {
     const slots: TimeSlot[] = [];
     const hours = [
@@ -96,7 +113,6 @@ export default function Calendar() {
     return slots;
   };
 
-  // Check if a specific time slot overlaps unavailable slots
   const isSlotUnavailable = (slotStart: Date, slotEnd: Date): boolean => {
     return unavailableSlots.some((unavailable) => {
       const unavailableStart = parseISO(unavailable.start_time);
@@ -130,6 +146,94 @@ export default function Calendar() {
     return "green";
   };
 
+  // ---------------------- Chat functions ----------------------
+  const scrollToBottom = () => {
+    if (chatMessagesRef.current) {
+      chatMessagesRef.current.scrollTop = chatMessagesRef.current.scrollHeight;
+    }
+  };
+
+  useEffect(() => {
+    scrollToBottom();
+  }, [messages]);
+
+  // Load historical messages and subscribe to new ones
+  useEffect(() => {
+    if (!chatOpen || !lawyerNpub) return;
+
+    const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
+    const userNsec = accountInfo.nsec;
+
+    if (!userNsec) return;
+
+    let unsubscribe: (() => void) | undefined;
+
+    const initChat = async () => {
+      setLoadingMessages(true);
+
+      try {
+        // Get lawyer's pubkey for filtering
+        const { type: npubType, data: npubData } = nip19.decode(lawyerNpub);
+        if (npubType !== "npub") {
+          throw new Error("Invalid lawyer npub");
+        }
+        const lawyerPubkey = npubData as string;
+
+        // Fetch historical messages
+        const historical = await fetchHistoricalDMs({
+          relays: RELAYS,
+          userNsec,
+          lawyerNpub,
+          limit: 100
+        });
+
+        // Convert to ChatMessage format
+        const historicalMessages: ChatMessage[] = historical.map(msg => ({
+          id: msg.id,
+          content: msg.content,
+          timestamp: msg.created_at,
+          isMe: (msg as any).isMe || false // Use isMe flag from fetched data
+        }));
+
+        setMessages(historicalMessages);
+
+        // Subscribe to new messages
+        unsubscribe = subscribeToNip17DMs({
+          relays: RELAYS,
+          userNsec,
+          onMessage: (msg) => {
+            // Only add messages from this specific lawyer
+            if (msg.sender === lawyerPubkey) {
+              setMessages(prev => {
+                // Avoid duplicates
+                if (prev.some(m => m.id === msg.id)) return prev;
+                
+                return [...prev, {
+                  id: msg.id,
+                  content: msg.content,
+                  timestamp: msg.created_at,
+                  isMe: false
+                }];
+              });
+            }
+          }
+        });
+
+      } catch (err) {
+        console.error("Failed to initialize chat:", err);
+      } finally {
+        setLoadingMessages(false);
+      }
+    };
+
+    initChat();
+
+    // Cleanup subscription on unmount or when chat closes
+    return () => {
+      if (unsubscribe) unsubscribe();
+    };
+  }, [chatOpen, lawyerNpub]);
+
   // ---------------------- fetchers ----------------------
   const fetchUnavailableSlots = useCallback(async () => {
     if (!lawyerId) return;
@@ -147,13 +251,11 @@ export default function Calendar() {
 
       const apiSlots = (await response.json()) as UnavailableSlotsWithNpub;
 
-      // fetch nostr events using npub if available
       const nostrSlots = await fetchLawyerNostrCalendarEvents({
         relays: RELAYS,
         lawyerPublicKey: apiSlots.npub?.npub,
         lawyerId: +lawyerId,
       }).catch((e) => {
-        // don't fail the whole flow if nostr fetch fails
         console.warn("fetchLawyerNostrCalendarEvents failed", e);
         return [] as UnavailableSlot[];
       });
@@ -240,7 +342,6 @@ export default function Calendar() {
       return;
     }
 
-    // use accountInfo in localStorage (consistent key)
     const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
     const userNsec = accountInfo.nsec;
 
@@ -298,8 +399,15 @@ Time: ${slot.display}`,
         message: customDM.trim(),
       });
 
-      alert("Custom DM sent!");
-      setCustomDM("");
+      // Add message to chat (as sent by me)
+      setMessages((prev) => [...prev, {
+        id: `temp-${Date.now()}`,
+        content: customDM.trim(),
+        timestamp: Math.floor(Date.now() / 1000),
+        isMe: true
+      }]);
+
+      setCustomDM(""); // clear textarea
     } catch (err) {
       console.error(err);
       alert("Failed to send custom DM.");
@@ -487,47 +595,95 @@ Time: ${slot.display}`,
 
   return (
     <div className={styles.wrapper}>
+
       <div className={styles.container}>
         <h1 className={styles.title}>Calendar</h1>
+        <div className={styles.card}>{selectedDate ? renderDayView() : renderMonthView()}</div>
+        <button
+          className={styles.chatToggleButton}
+          onClick={() => setChatOpen(true)}
+        >
+          💬 Open Chat
+        </button>
 
-        {lawyerNpub && (
-          <div style={{ margin: "20px 0", padding: "15px", border: "1px solid #ccc", borderRadius: "8px" }}>
-            <p>
-              <strong>LAWYER'S NPUB:</strong>
-            </p>
-            <p style={{ wordBreak: "break-all", background: "#eee", padding: "10px", borderRadius: "6px" }}>{lawyerNpub}</p>
+        {/* --- CHAT PANEL / IMESSAGE STYLE --- */}
+        <div className={`${styles.chatPanel} ${chatOpen ? styles.chatPanelOpen : ""}`}>
+          {/* Header */}
+          <div className={styles.chatHeader}>
+            <button className={styles.chatCloseButton} onClick={() => setChatOpen(false)}>
+              Close
+            </button>
 
-            <div style={{ marginTop: "20px" }}>
-              <p>
-                <strong>Send Custom Encrypted Message</strong>
-              </p>
+            <div className={styles.chatHeaderLeft}>
+              {/* Lawyer image */}
+              {lawyer.image && (
+                <img
+                  src={lawyer.image}
+                  alt={lawyer.name}
+                  className={styles.chatLawyerImage}
+                  onClick={() => setShowLawyerDetails(true)}
+                  style={{ cursor: "pointer" }}
+                />
+              )}
 
-              <textarea
-                value={customDM}
-                onChange={(e) => setCustomDM(e.target.value)}
-                placeholder="Type your message here..."
-                style={{ width: "100%", minHeight: "80px", padding: "10px", borderRadius: "6px", border: "1px solid #ccc", resize: "vertical", background: "#fff" }}
-              />
-
-              <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-                <button
-                  onClick={handleSendCustomDM}
-                  style={{ padding: "10px 15px", background: "#2563eb", color: "white", border: "none", borderRadius: "6px", cursor: "pointer" }}
-                >
-                  Send
-                </button>
-                <button
-                  onClick={() => setCustomDM("")}
-                  style={{ padding: "10px 15px", background: "#e5e7eb", color: "#111", border: "none", borderRadius: "6px", cursor: "pointer" }}
-                >
-                  Clear
-                </button>
-              </div>
+              {/* Lawyer name */}
+              <span
+                className={styles.chatHeaderTitle}
+                onClick={() => setShowLawyerDetails(true)}
+                style={{ cursor: "pointer" }}
+              >
+                {lawyer.name}
+              </span>
             </div>
           </div>
-        )}
 
-        <div className={styles.card}>{selectedDate ? renderDayView() : renderMonthView()}</div>
+          {/* Chat Messages Area (scrollable) */}
+          <div className={styles.chatMessages} ref={chatMessagesRef}>
+            {loadingMessages ? (
+              <div className={styles.loadingMessages}>Loading messages...</div>
+            ) : (
+              <>
+                <div className={styles.messageBubbleOther}>
+                  Here you can send encrypted messages to your lawyer.
+                </div>
+
+                {messages.map((msg) => (
+                  <div 
+                    key={msg.id} 
+                    className={msg.isMe ? styles.messageBubbleMe : styles.messageBubbleOther}
+                  >
+                    {msg.content}
+                    <div className={styles.messageTimestamp}>
+                      {format(new Date(msg.timestamp * 1000), "h:mm a")}
+                    </div>
+                  </div>
+                ))}
+              </>
+            )}
+          </div>
+
+          {/* Composer */}
+          <div className={styles.chatComposer}>
+            <textarea
+              value={customDM}
+              onChange={(e) => setCustomDM(e.target.value)}
+              placeholder="Send a message"
+              className={styles.chatTextarea}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  handleSendCustomDM();
+                }
+              }}
+            />
+
+            <button className={styles.sendButton} onClick={handleSendCustomDM}>
+              Send
+            </button>
+          </div>
+        </div>
+
+
       </div>
 
       <div className={styles.container}>
@@ -571,7 +727,52 @@ Time: ${slot.display}`,
           slotEndTime={getSelectedTimeSlotTimes().end}
         />
       )}
+
+      {/* Lawyer Details Bottom Sheet */}
+      {showLawyerDetails && (
+        <div
+          className={styles.lawyerSheetOverlay}
+          onClick={() => setShowLawyerDetails(false)}
+        ></div>
+      )}
+      <div className={`${styles.lawyerSheet} ${showLawyerDetails ? styles.lawyerSheetOpen : ""}`}>
+        <div className={styles.lawyerSheetHeader}>
+          <span></span>
+          <button className={styles.doneButton}
+            onClick={() => setShowLawyerDetails(false)}>Done</button>
+        </div>
+
+        <div className={styles.lawyerSheetContent}>
+          <img src={lawyer.image} alt={lawyer.name} className={styles.lawyerSheetImage} />
+          <h3>{lawyer.name}</h3>
+          <p>{lawyer.about}</p>
+          <p
+            style={{ cursor: "pointer", fontWeight: "500" }}
+            onClick={() => {
+              navigator.clipboard.writeText(lawyer.npub);
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1500);
+            }}
+            onMouseEnter={() => setHover(true)}
+            onMouseLeave={() => setHover(false)}
+          >
+            {hover ? "Tap to copy lawyer's npub" : lawyer.npub}
+          </p>
+
+          {copied && (
+            <div style={{
+              textAlign: 'center',
+              fontSize: '14px',
+              color: '#007AFF',
+              fontWeight: 'bold',
+            }}>
+              Successfully Copied!
+            </div>
+          )}
+
+        </div>
+      </div>
+
     </div>
   );
 }
-
