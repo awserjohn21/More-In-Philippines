@@ -134,7 +134,8 @@ const LawyersPage: React.FC = () => {
 
   const handleSelectLawyer = (lawyer: Lawyer) => {
     const currentPath = window.location.pathname;
-    navigate(`${currentPath}/${lawyer.id}/bookings`);
+    console.log("lawyer: ", lawyer)
+    navigate(`${currentPath}/${lawyer.id}/bookings` , {state: {lawyer}});
   };
 
   return (
