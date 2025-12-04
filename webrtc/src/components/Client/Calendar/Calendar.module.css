@@ -545,13 +545,6 @@
   border-color: #e5e7eb;
 }
 
-.chatPanel {
-  border: 1px solid #e5e7eb;
-  border-radius: 8px;
-  padding: 12px;
-  background: #fff;
-}
-
 .header {
   display:flex;
   align-items:center;
@@ -584,6 +577,269 @@
 .messageMeta { margin-top:6px; font-size: 11px; color: rgba(0,0,0,0.6); }
 .composer { margin-top: 10px; }
 
+<<<<<<< HEAD
 
 
 
+=======
+/* ----------------------------- */
+/* OPEN CHAT BUTTON              */
+/* ----------------------------- */
+.chatToggleButton {
+  position: fixed;
+  bottom: 90px;
+  right: 35px;
+  background: #0b93f6;
+  color: white;
+  border: none;
+  padding: 14px 20px;
+  border-radius: 25px;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+  z-index: 2000;
+}
+
+/* ----------------------------- */
+/* CHAT PANEL (BOTTOM SLIDE)     */
+/* ----------------------------- */
+.chatPanel {
+  position: fixed;
+  bottom: -100%;
+  right: 0;
+  width: 31%;
+  height: 79vh;
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(20px);
+  box-shadow: 0 -2px 20px rgba(0, 0, 0, 0.2);
+  transition: bottom 0.35s ease;
+  display: flex;
+  flex-direction: column;
+  z-index: 2000;
+}
+
+/* OPEN STATE */
+.chatPanelOpen {
+  bottom: 100px;
+  right: 30px;
+}
+
+/* ----------------------------- */
+/* HEADER                        */
+/* ----------------------------- */
+.chatHeader {
+  display: flex;
+  align-items: center;
+  padding: 14px 18px;
+  font-weight: 600;
+  font-size: 18px;
+  border-bottom: 1px solid rgba(0,0,0,0.1);
+  justify-content: space-between;
+}
+
+.chatHeaderTitle {
+  flex: 1;
+  text-align: center;
+}
+
+.chatCloseButton {
+  background: none;
+  border: none;
+  color: #0b93f6;
+  font-weight: 600;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+/* ----------------------------- */
+/* MESSAGES AREA                 */
+/* ----------------------------- */
+.chatMessages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Scrollbar */
+.chatMessages::-webkit-scrollbar {
+  width: 20px;
+}
+.chatMessages::-webkit-scrollbar-thumb {
+  background: #ccc;
+  border-radius: 3px;
+}
+
+/* ----------------------------- */
+/* MESSAGE BUBBLES               */
+/* ----------------------------- */
+.messageBubbleMe {
+  align-self: flex-end;
+  background: #0b93f6;
+  color: white;
+  padding: 12px 16px;
+  border-radius: 20px;
+  max-width: 75%;
+  border-bottom-right-radius: 6px;
+  word-wrap: break-word;
+}
+
+.messageBubbleOther {
+  align-self: flex-start;
+  background: #e9e9eb;
+  color: #111;
+  padding: 12px 16px;
+  border-radius: 20px;
+  max-width: 75%;
+  border-bottom-left-radius: 6px;
+  word-wrap: break-word;
+}
+
+/* Timestamp */
+.messageTimestamp {
+  font-size: 11px;
+  color: #888;
+  margin-top: 4px;
+}
+
+/* ----------------------------- */
+/* COMPOSER / INPUT AREA          */
+/* ----------------------------- */
+.chatComposer {
+  padding: 12px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-top: 1px solid rgba(0,0,0,0.1);
+  background: rgba(255,255,255,0.85);
+  backdrop-filter: blur(15px);
+}
+
+.chatTextarea {
+  flex: 1;
+  padding-top: 10px;
+  padding-left: 10px;
+  border: none;
+  outline: none;
+  resize: none;
+  font-size: 16px;
+  background: #f2f2f7;
+  border-radius: 5px;
+}
+
+.sendButton {
+  background: #0b93f6;
+  border: none;
+  padding: 17px 22px;
+  color: white;
+  font-weight: 600;
+  cursor: pointer;
+  font-size: 16px;
+  white-space: nowrap;
+}
+
+/* Chat header left column for image + name */
+.chatHeaderLeft {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+}
+
+/* Lawyer profile image */
+.chatLawyerImage {
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  object-fit: cover;
+  margin-bottom: 4px;
+  padding: 2px;
+  border: 2px solid #0b93f6; /* optional accent */
+}
+
+/* Bottom sheet base */
+.lawyerSheet {
+  position: fixed;
+  bottom: -100%;
+  left: 0;
+  width: 100%;
+  max-height: 60%;
+  background: white;
+  box-shadow: 0 -2px 15px rgba(0,0,0,0.25);
+  transition: bottom 0.35s ease;
+  z-index: 2500;
+  display: flex;
+  flex-direction: column;
+}
+
+/* When open */
+.lawyerSheetOpen {
+  bottom: 0;
+}
+
+/* Header */
+.lawyerSheetHeader {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* Done button */
+.doneButton {
+  background: none;
+  border: none;
+  color: #0b93f6;
+  font-weight: 600;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+/* Content */
+.lawyerSheetContent {
+  text-align: center;
+  font-size: 14px;
+  overflow-y: auto;
+  padding-top: 10px;
+  padding-bottom: 60px;
+}
+
+/* Image */
+.lawyerSheetImage {
+  width: 80px;
+  height: 80px;
+  border-radius: 50%;
+  object-fit: cover;
+  margin-bottom: 12px;
+}
+
+.lawyerSheetOverlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: rgba(0,0,0,0.25); /* dark semi-transparent overlay */
+  backdrop-filter: blur(8px); /* blur the background */
+  z-index: 2400; /* below sheet (2500) */
+}
+
+
+/* Centered container (image + name) */
+.chatHeaderCenter {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+/* Lawyer name */
+.chatHeaderTitle {
+  font-size: 16px;
+  font-weight: 600;
+  text-align: center;
+}
+>>>>>>> origin/messagebox

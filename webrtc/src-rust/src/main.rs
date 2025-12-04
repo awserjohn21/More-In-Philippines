@@ -41,13 +41,13 @@ async fn main() -> std::io::Result<()> {
         .expect("DB connection failed");
 
     // 🔥 Setup HTTPS with mkcert
-    // let mut builder = SslAcceptor::mozilla_intermediate(SslMethod::tls()).unwrap();
-    // builder
-    //     .set_private_key_file("../localhost+2-key.pem", SslFiletype::PEM)
-    //     .unwrap();
-    // builder
-    //     .set_certificate_chain_file("../localhost+2.pem")
-    //     .unwrap();
+    let mut builder = SslAcceptor::mozilla_intermediate(SslMethod::tls()).unwrap();
+    builder
+        .set_private_key_file("../localhost+2-key.pem", SslFiletype::PEM)
+        .unwrap();
+    builder
+        .set_certificate_chain_file("../localhost+2.pem")
+        .unwrap();
 
     // println!("Serving HTTPS at https://192.168.1.100:6969");
 
@@ -91,6 +91,7 @@ async fn main() -> std::io::Result<()> {
 
             //Database
             // .route("/bookings/{lawyer_id}", web::get().to(get_lawyer_available_slots))
+            .route("/lawyer_unavailable_slots", web::get().to(get_my_unavailable_slots))
             .route("/lawyer_unavailable_slots/{lawyer_id}", web::get().to(get_lawyer_unavailable_slots))
             .route("/add_booked_slot", web::post().to(add_booked_slot))
             .route("/get_my_bookings/{lawyer_id}", web::get().to(get_user_bookings_from_a_lawyer))
@@ -113,8 +114,8 @@ async fn main() -> std::io::Result<()> {
             //.route("/chat", web::get().to(ws_chat)) // WebSocket route
             
     })
-    // .bind_openssl(("0.0.0.0", 6969), builder)?
-    .bind(("0.0.0.0", 6969))?
+    .bind_openssl(("0.0.0.0", 6969), builder)?
+    // .bind(("0.0.0.0", 6969))?
     .run()
     .await
 }
