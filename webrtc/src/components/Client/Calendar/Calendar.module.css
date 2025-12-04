@@ -1,11 +1,152 @@
-/* Base layout - consistent with feed styling */
+/* -------------------------------------------
+   Calendly-style Page + your existing styles
+   ------------------------------------------- */
+
+/* Page background wrapper for centered card */
+.pageWrapper {
+  background: #f7f9fc;
+  min-height: 100vh;
+  padding: 40px;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  box-sizing: border-box;
+}
+
+/* Main 2-column booking card */
+.bookingCard {
+  width: 100%;
+  max-width: 1100px;
+  background: white;
+  border-radius: 14px;
+  box-shadow: 0 10px 30px rgba(0,0,0,0.06);
+  display: flex;
+  overflow: hidden;
+  border: 1px solid #eee;
+}
+
+/* Left & Right panes */
+.leftPane {
+  width: 42%;
+  padding: 36px 28px;
+  border-right: 1px solid #ececec;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-sizing: border-box;
+}
+
+.rightPane {
+  width: 58%;
+  padding: 28px 36px;
+  box-sizing: border-box;
+}
+
+/* small back button top-left */
+.backBtn {
+  background: none;
+  border: 1px solid #e6eefc;
+  border-radius: 50%;
+  width: 40px;
+  height: 40px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #2563eb;
+  font-size: 18px;
+  margin-bottom: 6px;
+}
+
+/* avatar + name */
+.avatar {
+  width: 72px;
+  height: 72px;
+  border-radius: 9999px;
+  object-fit: cover;
+  margin-top: 8px;
+  margin-bottom: 8px;
+}
+
+.personName {
+  font-size: 16px;
+  font-weight: 600;
+  color: #374151;
+  margin-bottom: 6px;
+}
+
+.meetingTitle {
+  font-size: 28px;
+  font-weight: 700;
+  color: #111827;
+  margin-bottom: 14px;
+}
+
+/* info rows */
+.infoRow {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  color: #6b7280;
+  font-size: 15px;
+  margin-bottom: 10px;
+  line-height: 1.4;
+}
+
+.icon {
+  width: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* chat button */
+.chatBtn {
+  margin-top: 8px;
+  background: #2563eb;
+  color: white;
+  padding: 12px 16px;
+  border: none;
+  border-radius: 10px;
+  cursor: pointer;
+  font-size: 15px;
+  width: fit-content;
+}
+
+.chatBtn:hover {
+  background: #1e4ec9;
+}
+
+/* Calendar right heading */
+.sectionTitle {
+  font-size: 20px;
+  font-weight: 700;
+  margin-bottom: 16px;
+  color: #111827;
+}
+
+/* small timezone row at bottom of calendar card */
+.timezoneRow {
+  margin-top: 20px;
+  font-size: 14px;
+  color: #374151;
+  display: flex;
+  align-items: center;
+}
+
+/* bookings section (under the calendar) */
+.bookingsSection {
+  margin-top: 22px;
+}
+
+/* keep your old .card styling for boxes inside */
 .wrapper {
   background: white;
   min-height: 100vh;
 }
 
 .container {
-  max-width: 42rem; /* same as Tailwind max-w-2xl */
+  max-width: 42rem; /* unused for new layout but preserved */
   margin: 0 auto;
   padding: 2rem 1rem;
 }
@@ -18,20 +159,17 @@
   text-align: center;
 }
 
+/* Your existing card used for inner boxes */
 .card {
   background: white;
   border: 1px solid #e5e7eb; /* gray-200 */
-  border-radius: 0.5rem;
-  padding: 1.5rem;
+  border-radius: 0.75rem;
+  padding: 1.25rem;
   box-shadow: 0 1px 2px rgba(0,0,0,0.05);
   transition: box-shadow 0.2s ease;
 }
 
-.card:hover {
-  box-shadow: 0 4px 6px rgba(0,0,0,0.1);
-}
-
-/* Month View */
+/* Month View (re-using your previous styles) */
 .monthView {
   width: 100%;
 }
@@ -40,7 +178,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 1.5rem;
+  margin-bottom: 1rem;
   padding: 0 0.5rem;
 }
 
@@ -66,7 +204,7 @@
 }
 
 .monthTitle {
-  font-size: 1.5rem;
+  font-size: 1.25rem;
   font-weight: 600;
   color: #1f2937; /* gray-800 */
   margin: 0;
@@ -84,10 +222,10 @@
 
 .weekDay {
   background-color: #f9fafb; /* gray-50 */
-  padding: 0.75rem 0.5rem;
+  padding: 0.6rem 0.5rem;
   text-align: center;
   font-weight: 600;
-  font-size: 0.875rem;
+  font-size: 0.8rem;
   color: #374151; /* gray-700 */
 }
 
@@ -98,55 +236,95 @@
   background-color: #e5e7eb; /* gray-200 */
   border-radius: 0 0 0.375rem 0.375rem;
   overflow: hidden;
+  padding: 8px;
 }
 
+/* day cell updated for circle layout */
 .dayCell {
   background-color: white;
-  padding: 1rem 0.5rem;
-  min-height: 3rem;
+  padding: 6px 4px;
+  min-height: 72px;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: all 0.12s ease;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: flex-start;
   position: relative;
-  gap: 0.25rem;
+  gap: 6px;
 }
 
+/* hover shows slight background */
 .dayCell:hover {
-  background-color: #f3f4f6; /* gray-100 */
+  background-color: #f8fafc;
 }
 
+/* default day number (text) */
 .dayNumber {
-  font-size: 0.875rem;
-  font-weight: 500;
+  font-size: 0.95rem;
+  font-weight: 600;
   color: #374151; /* gray-700 */
+  z-index: 20;
+  position: relative;
 }
 
+/* when selected, text becomes white (we'll use .dateCircleActive to show blue circle under it) */
+.selectedDayNumber {
+  color: white;
+}
+
+/* available day text color when circle present */
+.availableDayNumber {
+  color: #2563eb;
+}
+
+/* Calendly-like circle behind day number */
+.dateCircle {
+  width: 38px;
+  height: 38px;
+  border-radius: 9999px;
+  background: rgba(37,99,235,0.08);
+  position: absolute;
+  top: 8px;
+  z-index: 10;
+  transition: transform 0.12s ease, background 0.12s ease;
+  display: none; /* shown if available via JS classes */
+}
+
+.dateCircleActive {
+  display: block;
+  background: #2563eb;
+  transform: scale(1);
+}
+
+/* for available but not selected show subtle fill */
+.dayCell .dateCircle:not(.dateCircleActive) {
+  display: block;
+  background: rgba(37,99,235,0.12);
+}
+
+/* today style */
 .today {
-  background-color: #eff6ff; /* blue-50 */
+  /* subtle ring maybe */
 }
 
 .today .dayNumber {
-  color: #2563eb; /* blue-600 */
+  color: #2563eb;
   font-weight: 700;
 }
 
-.otherMonth {
-  background-color: #f9fafb; /* gray-50 */
-}
-
+/* otherMonth */
 .otherMonth .dayNumber {
-  color: #9ca3af; /* gray-400 */
+  color: #9ca3af;
 }
 
-/* Availability indicators */
+/* Availability indicators (small dots under date) */
 .indicator {
   width: 0.5rem;
   height: 0.5rem;
   border-radius: 50%;
-  margin-top: 0.25rem;
+  margin-top: 4px;
+  z-index: 30;
 }
 
 .indicator.green {
@@ -161,18 +339,6 @@
   background-color: #ef4444; /* red-500 */
 }
 
-.hasEvent::after {
-  content: '';
-  position: absolute;
-  bottom: 0.5rem;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 0.5rem;
-  height: 0.5rem;
-  background-color: #2563eb; /* blue-600 */
-  border-radius: 50%;
-}
-
 /* Day View */
 .dayView {
   width: 100%;
@@ -181,7 +347,7 @@
 .dayHeader {
   display: flex;
   align-items: center;
-  margin-bottom: 2rem;
+  margin-bottom: 1rem;
   gap: 1rem;
 }
 
@@ -205,7 +371,7 @@
 }
 
 .dayTitle {
-  font-size: 1.25rem;
+  font-size: 1.125rem;
   font-weight: 600;
   color: #1f2937; /* gray-800 */
   margin: 0;
@@ -222,82 +388,7 @@
   margin-bottom: 1rem;
 }
 
-.slotsList {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-}
-
-.slot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 1rem 1.5rem;
-  border: 1px solid #e5e7eb; /* gray-200 */
-  border-radius: 0.5rem;
-  transition: all 0.2s ease;
-}
-
-.available {
-  background-color: #f0fdf4; /* green-50 */
-  border-color: #bbf7d0; /* green-200 */
-  cursor: pointer;
-}
-
-.available:hover {
-  background-color: #dcfce7; /* green-100 */
-  border-color: #86efac; /* green-300 */
-  transform: translateY(-1px);
-  box-shadow: 0 2px 4px rgba(0,0,0,0.1);
-}
-
-.unavailable {
-  background-color: #fef2f2; /* red-50 */
-  border-color: #fecaca; /* red-200 */
-  opacity: 0.7;
-}
-
-.slotTime {
-  font-weight: 600;
-  font-size: 1.125rem;
-  color: #1f2937; /* gray-800 */
-}
-
-.slotStatus {
-  font-size: 0.75rem;
-  font-weight: 500;
-  padding: 0.25rem 0.5rem;
-  border-radius: 0.25rem;
-}
-
-.available .slotStatus {
-  background-color: #22c55e; /* green-500 */
-  color: white;
-}
-
-.unavailable .slotStatus {
-  background-color: #ef4444; /* red-500 */
-  color: white;
-}
-
-.noSlots {
-  text-align: center;
-  padding: 3rem 1rem;
-  color: #6b7280; /* gray-500 */
-}
-
-.noSlots p {
-  font-size: 1rem;
-  margin: 0 0 0.5rem 0;
-}
-
-.noSlotsSubtext {
-  font-size: 0.875rem;
-  color: #9ca3af; /* gray-400 */
-  margin-top: 0.5rem;
-}
-
-/* Time slot dropdown */
+/* keep your slot dropdown styles */
 .selectContainer {
   margin-bottom: 1.5rem;
 }
@@ -327,26 +418,16 @@
 .timeSlotSelect:focus {
   outline: none;
   border-color: #2563eb; /* blue-600 */
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.08);
 }
 
-/* Confirmation box */
+/* Confirmation + book button (reused) */
 .confirmationBox {
   background-color: #eff6ff; /* blue-50 */
   border: 1px solid #bfdbfe; /* blue-200 */
   border-radius: 0.5rem;
-  padding: 1.5rem;
-  margin-bottom: 1.5rem;
-}
-
-.confirmationText {
-  font-size: 1rem;
-  color: #1f2937; /* gray-800 */
-  margin: 0 0 1rem 0;
-}
-
-.confirmationText strong {
-  color: #2563eb; /* blue-600 */
+  padding: 1rem;
+  margin-bottom: 1rem;
 }
 
 .bookButton {
@@ -363,13 +444,7 @@
 }
 
 .bookButton:hover {
-  background-color: #1d4ed8; /* blue-700 */
-  transform: translateY(-1px);
-  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
-}
-
-.bookButton:active {
-  transform: translateY(0);
+  background-color: #1d4ed8;
 }
 
 /* Availability info */
@@ -380,27 +455,13 @@
   border-radius: 0.25rem;
 }
 
-.infoText {
-  font-size: 0.875rem;
-  color: #374151; /* gray-700 */
-  margin: 0;
-}
-
-.infoText strong {
-  color: #22c55e; /* green-500 */
-  font-weight: 700;
-}
-
-
-
-/* my bookings */
+/* My bookings (re-used styles) */
 .subTitle {
-  font-size: 1.25rem;
+  font-size: 1.125rem;
   font-weight: 600;
   color: #1f2937;
-  margin-top: 2rem;
-  margin-bottom: 1rem;
-  text-align: center;
+  margin-top: 0;
+  margin-bottom: 0.75rem;
 }
 
 .bookingsList {
@@ -409,7 +470,7 @@
   margin: 0;
   display: flex;
   flex-direction: column;
-  gap: 1rem;
+  gap: 0.75rem;
 }
 
 .bookingItem {
@@ -418,140 +479,12 @@
   align-items: center;
   border: 1px solid #e5e7eb;
   border-radius: 0.5rem;
-  padding: 1rem;
+  padding: 0.85rem;
   background-color: #f9fafb;
-  transition: all 0.2s ease;
+  transition: all 0.12s ease;
 }
 
-.bookingItem:hover {
-  background-color: #f3f4f6;
-}
-
-.bookingTime {
-  font-size: 0.875rem;
-  color: #6b7280;
-  margin: 0.25rem 0 0;
-}
-
-.statusTag {
-  font-size: 0.875rem;
-  font-weight: 600;
-  padding: 0.25rem 0.75rem;
-  border-radius: 9999px;
-  text-transform: capitalize;
-}
-
-.statusTag.booked {
-  background-color: #dbeafe;
-  color: #1d4ed8;
-}
-
-.statusTag.cancelled {
-  background-color: #fee2e2;
-  color: #b91c1c;
-}
-
-.statusTag.completed {
-  background-color: #dcfce7;
-  color: #15803d;
-}
-
-
-
-
-
-
-
-
-
-/* Responsive design */
-@media (max-width: 768px) {
-  .container {
-    padding: 1rem 0.5rem;
-  }
-  
-  .title {
-    font-size: 1.5rem;
-    margin-bottom: 1.5rem;
-  }
-  
-  .card {
-    padding: 1rem;
-  }
-  
-  .monthTitle {
-    font-size: 1.25rem;
-  }
-  
-  .dayCell {
-    padding: 0.75rem 0.25rem;
-    min-height: 2.5rem;
-  }
-  
-  .dayNumber {
-    font-size: 0.75rem;
-  }
-  
-  .dayHeader {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0.5rem;
-  }
-  
-  .dayTitle {
-    font-size: 1.125rem;
-  }
-  
-  .slot {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0.5rem;
-    padding: 1rem;
-  }
-  
-  .slotTime {
-    font-size: 1rem;
-  }
-}
-
-/* Disabled past day styles */
-.disabledDay {
-  opacity: 0.35;
-  pointer-events: none; /* prevents clicks */
-  background-color: #ffffff; /* keep background consistent */
-}
-
-/* Disabled nav button when cannot go back */
-.navButton[disabled],
-.navButton[aria-disabled="true"] {
-  opacity: 0.45;
-  cursor: not-allowed;
-  transform: none;
-  box-shadow: none;
-  background-color: #ffffff;
-  color: #9ca3af; /* muted */
-}
-
-/* Disabled option styling (visual - browsers may or may not apply) */
-.timeSlotSelect option[disabled] {
-  color: #9ca3af;
-}
-
-/* If you want a visible disabled slot block (unused here but useful for list UI) */
-.disabledSlot {
-  opacity: 0.6;
-  pointer-events: none;
-  background-color: #f3f4f6;
-  border-color: #e5e7eb;
-}
-
-.header {
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  margin-bottom:8px;
-}
-
+/* Chat & message styles (kept from your CSS) */
 .messages {
   max-height: 320px;
   overflow-y: auto;
@@ -577,9 +510,7 @@
 .messageMeta { margin-top:6px; font-size: 11px; color: rgba(0,0,0,0.6); }
 .composer { margin-top: 10px; }
 
-/* ----------------------------- */
-/* OPEN CHAT BUTTON              */
-/* ----------------------------- */
+/* OPEN CHAT BUTTON (floating) */
 .chatToggleButton {
   position: fixed;
   bottom: 90px;
@@ -587,26 +518,24 @@
   background: #0b93f6;
   color: white;
   border: none;
-  padding: 14px 20px;
+  padding: 12px 14px;
   border-radius: 25px;
-  font-size: 16px;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
   z-index: 2000;
 }
 
-/* ----------------------------- */
-/* CHAT PANEL (BOTTOM SLIDE)     */
-/* ----------------------------- */
+/* CHAT PANEL (BOTTOM SLIDE) */
 .chatPanel {
   position: fixed;
   bottom: -100%;
-  right: 0;
-  width: 31%;
-  height: 79vh;
-  background: rgba(255, 255, 255, 0.88);
-  backdrop-filter: blur(20px);
-  box-shadow: 0 -2px 20px rgba(0, 0, 0, 0.2);
+  right: 30px;
+  width: 340px;
+  height: 78vh;
+  background: rgba(255, 255, 255, 0.98);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 -2px 20px rgba(0, 0, 0, 0.15);
   transition: bottom 0.35s ease;
   display: flex;
   flex-direction: column;
@@ -615,25 +544,24 @@
 
 /* OPEN STATE */
 .chatPanelOpen {
-  bottom: 100px;
-  right: 30px;
+  bottom: 40px;
 }
 
-/* ----------------------------- */
-/* HEADER                        */
-/* ----------------------------- */
+/* CHAT HEADER */
 .chatHeader {
   display: flex;
   align-items: center;
-  padding: 14px 18px;
+  padding: 12px 14px;
   font-weight: 600;
-  font-size: 18px;
-  border-bottom: 1px solid rgba(0,0,0,0.1);
+  font-size: 16px;
+  border-bottom: 1px solid rgba(0,0,0,0.06);
   justify-content: space-between;
+  position: relative;
 }
 
 .chatHeaderTitle {
-  flex: 1;
+  font-size: 15px;
+  font-weight: 600;
   text-align: center;
 }
 
@@ -642,34 +570,29 @@
   border: none;
   color: #0b93f6;
   font-weight: 600;
-  font-size: 16px;
+  font-size: 14px;
   cursor: pointer;
 }
 
-/* ----------------------------- */
-/* MESSAGES AREA                 */
-/* ----------------------------- */
+/* CHAT MESSAGES */
 .chatMessages {
   flex: 1;
   overflow-y: auto;
-  padding: 20px 16px;
+  padding: 14px 12px;
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
-/* Scrollbar */
 .chatMessages::-webkit-scrollbar {
-  width: 20px;
+  width: 12px;
 }
 .chatMessages::-webkit-scrollbar-thumb {
   background: #ccc;
   border-radius: 3px;
 }
 
-/* ----------------------------- */
-/* MESSAGE BUBBLES               */
-/* ----------------------------- */
+/* MESSAGE BUBBLES */
 .messageBubbleMe {
   align-self: flex-end;
   background: #0b93f6;
@@ -696,20 +619,17 @@
 .messageTimestamp {
   font-size: 11px;
   color: #888;
-  margin-top: 4px;
+  margin-top: 6px;
 }
 
-/* ----------------------------- */
-/* COMPOSER / INPUT AREA          */
-/* ----------------------------- */
+/* COMPOSER / INPUT AREA */
 .chatComposer {
   padding: 12px;
   display: flex;
   align-items: center;
-  gap: 12px;
-  border-top: 1px solid rgba(0,0,0,0.1);
-  background: rgba(255,255,255,0.85);
-  backdrop-filter: blur(15px);
+  gap: 10px;
+  border-top: 1px solid rgba(0,0,0,0.06);
+  background: rgba(255,255,255,0.98);
 }
 
 .chatTextarea {
@@ -719,43 +639,43 @@
   border: none;
   outline: none;
   resize: none;
-  font-size: 16px;
+  font-size: 15px;
   background: #f2f2f7;
-  border-radius: 5px;
+  border-radius: 6px;
+  min-height: 44px;
 }
 
 .sendButton {
   background: #0b93f6;
   border: none;
-  padding: 17px 22px;
+  padding: 12px 14px;
   color: white;
   font-weight: 600;
   cursor: pointer;
-  font-size: 16px;
-  white-space: nowrap;
+  font-size: 14px;
 }
 
-/* Chat header left column for image + name */
-.chatHeaderLeft {
+/* Chat header center (avatar + title) */
+.chatHeaderCenter {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
-  flex: 1;
 }
 
-/* Lawyer profile image */
 .chatLawyerImage {
-  width: 50px;
-  height: 50px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
   object-fit: cover;
   margin-bottom: 4px;
   padding: 2px;
-  border: 2px solid #0b93f6; /* optional accent */
+  border: 2px solid #0b93f6;
 }
 
-/* Bottom sheet base */
+/* Bottom sheet */
 .lawyerSheet {
   position: fixed;
   bottom: -100%;
@@ -770,18 +690,15 @@
   flex-direction: column;
 }
 
-/* When open */
 .lawyerSheetOpen {
   bottom: 0;
 }
 
-/* Header */
 .lawyerSheetHeader {
   display: flex;
   justify-content: flex-end;
 }
 
-/* Done button */
 .doneButton {
   background: none;
   border: none;
@@ -791,7 +708,6 @@
   cursor: pointer;
 }
 
-/* Content */
 .lawyerSheetContent {
   text-align: center;
   font-size: 14px;
@@ -800,7 +716,6 @@
   padding-bottom: 60px;
 }
 
-/* Image */
 .lawyerSheetImage {
   width: 80px;
   height: 80px;
@@ -815,25 +730,32 @@
   left: 0;
   width: 100%;
   height: 100%;
-  background: rgba(0,0,0,0.25); /* dark semi-transparent overlay */
-  backdrop-filter: blur(8px); /* blur the background */
-  z-index: 2400; /* below sheet (2500) */
+  background: rgba(0,0,0,0.25);
+  backdrop-filter: blur(6px);
+  z-index: 2400;
 }
 
-
-/* Centered container (image + name) */
-.chatHeaderCenter {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
+/* Responsive */
+@media (max-width: 900px) {
+  .bookingCard {
+    flex-direction: column;
+    max-width: 700px;
+  }
+  .leftPane, .rightPane {
+    width: 100%;
+  }
+  .dateCircle { top: 12px; }
+  .daysGrid { padding: 6px; }
+  .dayCell { min-height: 64px; padding: 8px 4px; }
+  .chatPanel {
+    right: 12px;
+    width: 92%;
+  }
 }
 
-/* Lawyer name */
-.chatHeaderTitle {
-  font-size: 16px;
-  font-weight: 600;
-  text-align: center;
+@media (max-width: 480px) {
+  .meetingTitle { font-size: 20px; }
+  .avatar { width: 56px; height: 56px; }
+  .dateCircle { width: 32px; height: 32px; top: 12px; }
+  .dayNumber { font-size: 0.85rem; }
 }

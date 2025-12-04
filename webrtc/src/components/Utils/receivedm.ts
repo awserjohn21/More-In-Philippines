@@ -1,18 +1,12 @@
-import {
-  Relay,
-  getPublicKey,
-  nip19,
-  nip44,
-  type Event
-} from "nostr-tools";
+import { Relay, getPublicKey, nip19, nip44, type Event } from "nostr-tools";
 import type { Filter } from "nostr-tools";
 
-interface DecryptedMessage {
+export interface DecryptedMessage {
   id: string;
   content: string;
   created_at: number;
   sender: string;
-  isMe: Boolean;
+  isMe: boolean;
 }
 
 function tryParseJSON<T>(str: string): T | null {
@@ -23,6 +17,7 @@ function tryParseJSON<T>(str: string): T | null {
   }
 }
 
+// ---------------------- Subscribe to new messages ----------------------
 export function subscribeToNip17DMs({
   relays,
   userNsec,
@@ -40,11 +35,8 @@ export function subscribeToNip17DMs({
   const filter = {
     kinds: [14],
     "#p": [userPubkey],
-    since: Math.floor(Date.now() / 1000) - 86400
-    
+    since: Math.floor(Date.now() / 1000) - 86400,
   };
-
-  console.log("Subscribe filter:", JSON.stringify(filter, null, 2));
 
   const relayConnections: Relay[] = [];
   const subs: any[] = [];
@@ -55,52 +47,21 @@ export function subscribeToNip17DMs({
       relayConnections.push(relay);
 
       const sub = relay.subscribe([filter], {
-        async onevent(event: Event) {
+        onevent(event: Event) {
           try {
-            console.log("📨 Received gift wrap event:", event.id);
-
-            const conversationKey = nip44.getConversationKey(privateKey, event.pubkey);
-            const decryptedSeal = nip44.decrypt(event.content, conversationKey);
             const isMe = event.pubkey === userPubkey;
 
-            console.log("🔓 Decrypted seal:", decryptedSeal);
+            // ---------------------- SINGLE DECRYPTION ----------------------
+            const convKey = nip44.getConversationKey(privateKey, event.pubkey);
+            const decrypted = nip44.decrypt(event.content, convKey);
 
-            const sealEvent = tryParseJSON<Event>(decryptedSeal);
-
-            if (!sealEvent) {
-              // Plain text message
-              onMessage({
-                id: event.id,
-                content: decryptedSeal,
-                created_at: event.created_at,
-                sender: event.pubkey,
-                isMe
-              });
-              return;
-            }
-
-            const messageKey = nip44.getConversationKey(privateKey, sealEvent.pubkey);
-            const decryptedRumor = nip44.decrypt(sealEvent.content, messageKey);
-            const rumorEvent = tryParseJSON<Event>(decryptedRumor);
-
-            if (rumorEvent) {
-              onMessage({
-                id: event.id,
-                content: rumorEvent.content,
-                created_at: rumorEvent.created_at,
-                sender: sealEvent.pubkey,
-                isMe
-              });
-            } else {
-              // If rumor is plain text
-              onMessage({
-                id: event.id,
-                content: decryptedRumor,
-                created_at: sealEvent.created_at || event.created_at,
-                sender: sealEvent.pubkey,
-                isMe
-              });
-            }
+            onMessage({
+              id: event.id,
+              content: decrypted,
+              created_at: event.created_at,
+              sender: event.pubkey,
+              isMe,
+            });
           } catch (error) {
             console.error("Failed to decrypt message:", error);
           }
@@ -117,11 +78,12 @@ export function subscribeToNip17DMs({
   });
 
   return () => {
-    subs.forEach(sub => sub.close());
-    relayConnections.forEach(relay => relay.close());
+    subs.forEach((sub) => sub.close());
+    relayConnections.forEach((relay) => relay.close());
   };
 }
 
+// ---------------------- Fetch historical messages ----------------------
 export async function fetchHistoricalDMs({
   relays,
   userNsec,
@@ -149,8 +111,6 @@ export async function fetchHistoricalDMs({
     { kinds: [14], authors: [userPubkey], "#p": [lawyerPubkey], limit } // messages I sent
   ];
 
-  console.log("Query filter:", JSON.stringify(filters, null, 2));
-
   for (const relayUrl of relays) {
     try {
       const relay = await Relay.connect(relayUrl);
@@ -167,37 +127,29 @@ export async function fetchHistoricalDMs({
 
       await new Promise(resolve => setTimeout(resolve, 3000));
 
-for (const event of events) {
-  try {
-    const isSentByMe = event.pubkey === userPubkey;
+      for (const event of events) {
+        try {
+          const isSentByMe = event.pubkey === userPubkey;
+          const partnerKey = isSentByMe
+            ? event.tags.find(t => t[0] === "p")?.[1]
+            : event.pubkey;
 
-    const partnerKey = isSentByMe
-      ? event.tags.find(t => t[0] === "p")?.[1]
-      : event.pubkey;
+          if (!partnerKey) continue;
 
-    if (!partnerKey) continue;
+          const convKey = nip44.getConversationKey(privateKey, partnerKey);
+          const decrypted = nip44.decrypt(event.content, convKey);
 
-    const convKey = nip44.getConversationKey(privateKey, partnerKey);
-
-    const decrypted = nip44.decrypt(event.content, convKey);
-    const inner = tryParseJSON<Event>(decrypted);
-
-    let finalContent = inner?.content ?? decrypted;
-    let finalCreatedAt = inner?.created_at ?? event.created_at;
-
-    messages.push({
-      id: event.id,
-      content: finalContent,
-      created_at: finalCreatedAt,
-      sender: isSentByMe ? userPubkey : lawyerPubkey,
-      isMe: isSentByMe            // ✅ REQUIRED BY CALENDAR.TSX
-    });
-
-  } catch (e) {
-    console.warn("Skipping non-NIP44 or corrupted message", event.id, e);
-  }
-}
-
+          messages.push({
+            id: event.id,
+            content: decrypted,
+            created_at: event.created_at,
+            sender: event.pubkey,
+            isMe: isSentByMe
+          });
+        } catch (e) {
+          console.warn("Skipping corrupted message", event.id, e);
+        }
+      }
 
       await relay.close();
     } catch (error) {
