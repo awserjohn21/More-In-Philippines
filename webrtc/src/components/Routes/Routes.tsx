@@ -14,9 +14,10 @@ import CGenerateKey from '../Client/Auth/CGenerateKey';
 import CHome from '../Client/Home';
 import Feed from '../Feed/feed';
 import Calendar from '../Calendar/calendar';
-import LawyersPage from '../Lawyers/lawyers';
+import LawyersPage from '../Client/Lawyers/lawyers';
 import LawyerCalendar from '../Admin/Calendar/LawyerCalendar';
 import Profile from '../Client/Settings/Profile';
+import { getCookie } from '../Utils/GlobalUtils';
 // import Step1 from '../components/Auth/credsVerification';
 // import Step2 from '../components/Auth/idVerification';
 // import Step3 from '../components/Auth/faceVerification';
@@ -32,8 +33,8 @@ function Main() {
           <Route path="/admin/calendar" element={<LawyerCalendar />} />
           <Route path="/admin" element={<Login />} />
           <Route path="/admin/signup" element={<Signup />} />
-          <Route path='/admin/dashboard' element={<AdminMain />} />
           <Route path='/feed' element={<Feed />} />
+          {/* <Route path='/admin' element={<AdminMain />} /> */}
           <Route path='/lawyers/:lawyerId/bookings' element={<Calendar />} />
           <Route path='/lawyers/' element={<LawyersPage />} />
           
@@ -41,8 +42,17 @@ function Main() {
           <Route
             path="/admin/verification"
             element={
-              <ProtectedRoute condition={!!formData?.nsec}>
+              <ProtectedRoute condition={!!formData?.nsec} fallbackPath='/admin'>
                 <Verification />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/admin/dashboard"
+            element={
+              <ProtectedRoute condition={getCookie('npub') !== null} fallbackPath='/admin'>
+                <AdminMain />
               </ProtectedRoute>
             }
           />

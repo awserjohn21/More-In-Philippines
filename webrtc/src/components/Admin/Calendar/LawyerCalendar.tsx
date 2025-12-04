@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { API_URL } from "../../../config/api";
 import styles from './LawyerCalendar.module.css';
 import { start } from 'repl';
+import { type CalendarEvent, fetchNostrCalendarEvents, getCookie } from './NostrCalendar';
+import { nip19 } from 'nostr-tools';
 
 interface BookingResponse {
   id: number;
@@ -13,18 +15,18 @@ interface BookingResponse {
   reason: string | null;
 }
 
-interface CalendarEvent {
-  id: number;
-  // lawyer_id: number;
-  client_id: number | null;
-  start_time: string;
-  end_time: string;
-  status: 'booked' | 'unavailable';
-  reason: string | null;
-}
+// interface CalendarEvent {
+//   id: number;
+//   // lawyer_id: number;
+//   client_id: number | null;
+//   start_time: string;
+//   end_time: string;
+//   status: 'booked' | 'unavailable';
+//   reason: string | null;
+// }
 
 const LawyerCalendar: React.FC = () => {
-  const [currentDate, setCurrentDate] = useState(new Date(2025, 9, 15)); // October 2025
+  const [currentDate, setCurrentDate] = useState(new Date()); 
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [showAddModal, setShowAddModal] = useState(false);
@@ -45,43 +47,55 @@ const LawyerCalendar: React.FC = () => {
 
   // Fetch unavailable slots from the database
   useEffect(() => {
-    const fetchUnavailableSlots = async () => {
-      try {
-        setLoading(true);
-        // TODO: Replace 24 with actual lawyer_id from context/props
-        const response = await fetch(`${API_URL}/lawyer_unavailable_slots`, {
-          method: 'GET',
-          credentials: 'include'
-        });
+  const fetchAllCalendarEvents = async () => {
+    try {
+      setLoading(true);
+      
+      // Fetch from both sources in parallel
+      const [apiEvents, nostrEvents] = await Promise.all([
+        // API fetch
+        (async () => {
+          const response = await fetch(`${API_URL}/lawyer_unavailable_slots`, {
+            method: 'GET',
+            credentials: 'include'
+          });
+          
+          if (!response.ok) {
+            throw new Error('Failed to fetch unavailable slots');
+          }
+          const bookings: BookingResponse[] = await response.json();
+          
+          return bookings.map(booking => ({
+            id: booking.id,
+            client_id: booking.client_id,
+            start_time: booking.start_time,
+            end_time: booking.end_time,
+            status: booking.status,
+            reason: booking.reason
+          }));
+        })(),
         
-        if (!response.ok) {
-          throw new Error('Failed to fetch unavailable slots');
-        }
-
-        const bookings: BookingResponse[] = await response.json();
-        
-        // Transform BookingResponse to CalendarEvent
-        const calendarEvents: CalendarEvent[] = bookings.map(booking => ({
-          id: booking.id,
-          // lawyer_id: booking.lawyer_id,
-          client_id: booking.client_id,
-          start_time: booking.start_time,
-          end_time: booking.end_time,
-          status: booking.status,
-          reason: booking.reason
-        }));
-        
-        setEvents(calendarEvents);
-      } catch (error) {
-        console.error('Error fetching unavailable slots:', error);
-        setEvents([]);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchUnavailableSlots();
-  }, []);
+        // Nostr fetch
+        fetchNostrCalendarEvents({
+          relays: ['wss://relay.damus.io', 'wss://relay.nostr.band'],
+          userPublicKey: nip19.decode(getCookie('npub')!).data as string
+        })
+      ]);
+      
+      // Combine events from both sources
+      const combinedEvents = [...apiEvents, ...nostrEvents];
+      setEvents(combinedEvents);
+      
+    } catch (error) {
+      console.error('Error fetching calendar events:', error);
+      setEvents([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+  
+  fetchAllCalendarEvents();
+}, []);
 
   // Check if an event represents a whole day
   const isWholeDayEvent = (event: CalendarEvent): boolean => {
