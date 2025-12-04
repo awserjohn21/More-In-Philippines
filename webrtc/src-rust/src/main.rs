@@ -18,7 +18,7 @@ use crate::components::authentication::global_auth::{get_challenge, logout_user,
 use crate::components::authentication::client_auth::verify_login;
 use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promote_user, verify_id, sign_lawyer, verify_attribute};
 
-use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyers, get_lawyer_calendar, get_lawyer_unavailable_slots};
+use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyers, get_lawyer_calendar, get_all_lawyer_slots, get_lawyer_unavailable_slots, get_my_unavailable_slots};
 use crate::components::database::database_admin::{get_user_room, get_user_info, get_data};
 
 use crate::components::api::aws::get_upload_url;

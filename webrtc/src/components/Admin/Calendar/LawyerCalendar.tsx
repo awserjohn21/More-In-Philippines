@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { API_URL } from "../../../config/api";
 import styles from './LawyerCalendar.module.css';
+import { get } from 'http';
 
 interface BookingResponse {
   id: number;
@@ -8,15 +9,18 @@ interface BookingResponse {
   client_id: number | null;
   start_time: string;
   end_time: string;
-  status: string;
+  status: 'booked' | 'unavailable';
+  reason: string | null;
 }
 
 interface CalendarEvent {
   id: number;
   lawyer_id: number;
   client_id: number | null;
-  start_time: string; // ISO timestamp string
-  status: 'Available' | 'Booked';
+  start_time: string;
+  end_time: string;
+  status: 'booked' | 'unavailable';
+  reason: string | null;
 }
 
 const LawyerCalendar: React.FC = () => {
@@ -30,18 +34,19 @@ const LawyerCalendar: React.FC = () => {
   const [showTimePicker, setShowTimePicker] = useState(false);
   const [pickerMonth, setPickerMonth] = useState(new Date());
 
-  // Fetch bookings from the database
+  // Fetch unavailable slots from the database
   useEffect(() => {
-    const fetchBookings = async () => {
+    const fetchUnavailableSlots = async () => {
       try {
         setLoading(true);
-        const response = await fetch(`${API_URL}/lawyer_all_slots`, {
+        // TODO: Replace 24 with actual lawyer_id from context/props
+        const response = await fetch(`${API_URL}/lawyer_unavailable_slots`, {
           method: 'GET',
           credentials: 'include'
         });
         
         if (!response.ok) {
-          throw new Error('Failed to fetch bookings');
+          throw new Error('Failed to fetch unavailable slots');
         }
 
         const bookings: BookingResponse[] = await response.json();
@@ -52,19 +57,21 @@ const LawyerCalendar: React.FC = () => {
           lawyer_id: booking.lawyer_id,
           client_id: booking.client_id,
           start_time: booking.start_time,
-          status: booking.client_id === null ? 'Available' : 'Booked'
+          end_time: booking.end_time,
+          status: booking.status,
+          reason: booking.reason
         }));
         
         setEvents(calendarEvents);
       } catch (error) {
-        console.error('Error fetching bookings:', error);
+        console.error('Error fetching unavailable slots:', error);
         setEvents([]);
       } finally {
         setLoading(false);
       }
     };
 
-    fetchBookings();
+    fetchUnavailableSlots();
   }, []);
 
   // Generate hourly time slots from 6 AM to 10 PM
@@ -128,20 +135,25 @@ const LawyerCalendar: React.FC = () => {
     setShowAddModal(true);
   };
 
-  // Handle add availability
-  const handleAddAvailability = () => {
+  // Handle add unavailable slot
+  const handleAddUnavailable = () => {
     if (!selectedDate) return;
 
     const [hours, minutes] = selectedTime.split(':').map(Number);
     const startTime = new Date(selectedDate);
     startTime.setHours(hours, minutes, 0, 0);
+    
+    const endTime = new Date(startTime);
+    endTime.setHours(hours + 1, minutes, 0, 0);
 
     const newEvent: CalendarEvent = {
       id: events.length + 1,
-      lawyer_id: 1, // Current lawyer ID
+      lawyer_id: 24, // TODO: Replace with actual lawyer_id from context/props
       client_id: null,
       start_time: startTime.toISOString(),
-      status: 'Available'
+      end_time: endTime.toISOString(),
+      status: 'unavailable',
+      reason: 'Personal time off' // You might want to add a reason input field
     };
 
     setEvents([...events, newEvent]);
@@ -230,12 +242,14 @@ const LawyerCalendar: React.FC = () => {
               <div 
                 key={event.id} 
                 className={`${styles.eventTag} ${
-                  event.status === 'Available' ? styles.available : styles.booked
+                  event.status === 'booked' ? styles.booked : styles.unavailable
                 }`}
-                title={`${event.status} - ${formatTime(event.start_time)}`}
+                title={`${event.status}${event.reason ? ` - ${event.reason}` : ''} (${formatTime(event.start_time)} - ${formatTime(event.end_time)})`}
               >
                 <span className={styles.eventTime}>{formatTime(event.start_time)}</span>
-                <span className={styles.eventStatus}>{event.status}</span>
+                <span className={styles.eventStatus}>
+                  {event.status === 'booked' ? 'Booked' : event.reason || 'Unavailable'}
+                </span>
               </div>
             ))}
           </div>
@@ -258,7 +272,7 @@ const LawyerCalendar: React.FC = () => {
               setShowAddModal(true);
             }}
           >
-            + Add Availability
+            + Mark Unavailable
           </button>
         </div>
 
@@ -305,7 +319,7 @@ const LawyerCalendar: React.FC = () => {
             setShowTimePicker(false);
           }}>
             <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
-              <h3 className={styles.modalTitle}>Add Availability Slot</h3>
+              <h3 className={styles.modalTitle}>Mark Time as Unavailable</h3>
               
               <div className={styles.formGroup}>
                 <label className={styles.label}>Date</label>
@@ -349,7 +363,7 @@ const LawyerCalendar: React.FC = () => {
                             setPickerMonth(new Date(pickerMonth.getFullYear(), pickerMonth.getMonth() + 1, 1));
                           }}
                         >
-                          →
+                      
                         </button>
                       </div>
                       <div className={styles.datePickerWeekDays}>
@@ -422,10 +436,10 @@ const LawyerCalendar: React.FC = () => {
                 </button>
                 <button 
                   className={styles.submitButton}
-                  onClick={handleAddAvailability}
+                  onClick={handleAddUnavailable}
                   disabled={!selectedDate}
                 >
-                  Add Slot
+                  Mark as Unavailable
                 </button>
               </div>
             </div>
@@ -435,12 +449,12 @@ const LawyerCalendar: React.FC = () => {
         {/* Legend */}
         <div className={styles.legend}>
           <div className={styles.legendItem}>
-            <div className={`${styles.legendColor} ${styles.availableColor}`}></div>
-            <span>Available</span>
-          </div>
-          <div className={styles.legendItem}>
             <div className={`${styles.legendColor} ${styles.bookedColor}`}></div>
             <span>Booked</span>
+          </div>
+          <div className={styles.legendItem}>
+            <div className={`${styles.legendColor} ${styles.unavailableColor}`}></div>
+            <span>Unavailable</span>
           </div>
         </div>
       </div>
