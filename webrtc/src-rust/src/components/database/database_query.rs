@@ -171,60 +171,6 @@ pub async fn leave_room(
     }
 }
 
-
-// Calendar/Booking Queries
-// pub async fn get_lawyer_available_slots(
-//     req: HttpRequest,
-//     pool: web::Data<sqlx::PgPool>,
-//     lawyer_id: web::Path<i32>,
-// ) -> impl Responder {
-//     // let _claims = match check_auth(&req) {
-//     //     Ok(c) => c,
-//     //     Err(resp) => return resp,
-//     // };
-
-//     println!("Fetching available slots for lawyer ID: {}", lawyer_id);
-
-//     // Verify the lawyer exists
-//     let lawyer_check = sqlx::query!(
-//         "SELECT id FROM users WHERE id = $1 AND is_lawyer = true",
-//         *lawyer_id
-//     )
-//     .fetch_optional(pool.get_ref())
-//     .await;
-
-//     match lawyer_check {
-//         Ok(Some(_)) => {}, // Lawyer exists and is a lawyer
-//         Ok(None) => {
-//             return HttpResponse::NotFound().body("Lawyer not found or user is not a lawyer");
-//         }
-//         Err(e) => {
-//             eprintln!("Failed to verify lawyer: {:?}", e);
-//             return HttpResponse::InternalServerError().body("Database error");
-//         }
-//     }
-
-//     // Fetch available slots for the lawyer
-//     let result = sqlx::query_as!(
-//         CalendarSlot,
-//         "SELECT id, lawyer_id, client_id, start_time, status 
-//          FROM calendar_slots 
-//          WHERE lawyer_id = $1 AND status = 'available' 
-//          ORDER BY start_time ASC",
-//         *lawyer_id
-//     )
-//     .fetch_all(pool.get_ref())
-//     .await;
-
-//     match result {
-//         Ok(slots) => HttpResponse::Ok().json(slots),
-//         Err(e) => {
-//             eprintln!("Database query failed: {:?}", e);
-//             HttpResponse::InternalServerError().body("Database error")
-//         }
-//     }
-// }
-
 pub async fn get_lawyers(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
@@ -347,6 +293,63 @@ pub async fn get_lawyer_unavailable_slots(
 
     // Convert i32 to i64 for the query
     let lawyer_id_i64 = *lawyer_id as i64;
+
+    // Fetch unavailable and booked slots for the lawyer
+    let result = sqlx::query_as!(
+        LawyerTimeSlot,
+        r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason
+         FROM lawyer_time_slots 
+         WHERE lawyer_id = $1 AND status IN ('unavailable', 'booked')
+         ORDER BY start_time ASC"#,
+        lawyer_id_i64
+    )
+    .fetch_all(pool.get_ref())
+    .await;
+
+    match result {
+        Ok(slots) => HttpResponse::Ok().json(slots),
+        Err(e) => {
+            eprintln!("Database query failed: {:?}", e);
+            HttpResponse::InternalServerError().body("Database error")
+        }
+    }
+}
+
+
+// unavailable timeslot from authenticated lawyer request
+pub async fn get_my_unavailable_slots(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+) -> impl Responder {
+    let _claims = match check_auth(&req) {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+    let lawyer_id = _claims.user_id;
+
+    println!("Fetching unavailable slots for authenticated lawyer ID: {}", lawyer_id);
+
+    // Verify the lawyer exists
+    let lawyer_check = sqlx::query!(
+        "SELECT id FROM users WHERE id = $1 AND is_lawyer = true",
+        lawyer_id
+    )
+    .fetch_optional(pool.get_ref())
+    .await;
+
+    match lawyer_check {
+        Ok(Some(_)) => {}, // Lawyer exists and is a lawyer
+        Ok(None) => {
+            return HttpResponse::NotFound().body("User is not a lawyer");
+        }
+        Err(e) => {
+            eprintln!("Failed to verify lawyer: {:?}", e);
+            return HttpResponse::InternalServerError().body("Database error");
+        }
+    }
+
+    // Convert i32 to i64 for the query
+    let lawyer_id_i64 = lawyer_id as i64;
 
     // Fetch unavailable and booked slots for the lawyer
     let result = sqlx::query_as!(
