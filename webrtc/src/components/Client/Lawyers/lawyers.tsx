@@ -3,7 +3,7 @@ import styles from './Lawyers.module.css';
 import { useNavigate } from 'react-router-dom';
 import { SimplePool } from "nostr-tools";
 import { nip19 } from "nostr-tools";
-import { API_URL } from '../../config/api';
+import { API_URL } from '../../../config/api';
 interface Lawyer {
   id: string;
   name: string;

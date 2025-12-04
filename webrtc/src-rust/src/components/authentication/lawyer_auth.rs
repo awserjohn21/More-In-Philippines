@@ -139,11 +139,23 @@ pub async fn verify_lawyer_login(
                 .expires(OffsetDateTime::now_utc() + Duration::hours(1))
                 .finish();
 
-            HttpResponse::Ok().cookie(cookie).json(serde_json::json!({
-                "status": "ok",
-                "message": "Lawyer login successful",
-                "npub": user.npub
-            }))
+            // added another cookie for npub extraction used for calendar - nostr integration
+            let user_cookie = Cookie::build("npub", user.npub.clone())
+                .path("/")
+                .http_only(false) // JS can read this
+                .same_site(SameSite::Lax)
+                .secure(true)
+                .expires(OffsetDateTime::now_utc() + Duration::hours(1))
+                .finish();
+
+            HttpResponse::Ok()
+                .cookie(cookie)
+                .cookie(user_cookie)
+                .json(serde_json::json!({
+                    "status": "ok",
+                    "message": "Lawyer login successful",
+                    "npub": user.npub
+                }))
         }
         Err(_) => HttpResponse::InternalServerError().json(serde_json::json!({
             "status": "error",

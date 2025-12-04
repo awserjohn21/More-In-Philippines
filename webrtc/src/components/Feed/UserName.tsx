@@ -1,5 +1,6 @@
 // components/UserName.tsx
-import { useUserStore } from "../../store/userStore";
+import { useUserStore } from "../States/FeedStates"
+
 import styles from "./Feed.module.css";
 import { nip19 } from "nostr-tools";
 
