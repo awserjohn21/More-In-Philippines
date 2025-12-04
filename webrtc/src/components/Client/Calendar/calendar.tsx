@@ -603,39 +603,43 @@ Time: ${slot.display}`,
           className={styles.chatToggleButton}
           onClick={() => setChatOpen(true)}
         >
-          💬 Open Chat
+          NIP-17 <br></br>
+          Message your lawyer
         </button>
 
         {/* --- CHAT PANEL / IMESSAGE STYLE --- */}
         <div className={`${styles.chatPanel} ${chatOpen ? styles.chatPanelOpen : ""}`}>
           {/* Header */}
-          <div className={styles.chatHeader}>
-            <button className={styles.chatCloseButton} onClick={() => setChatOpen(false)}>
-              Close
-            </button>
+<div className={styles.chatHeader}>
+  
+  {/* LEFT: Close button */}
+  <button 
+    className={styles.chatCloseButton} 
+    onClick={() => setChatOpen(false)}
+  >
+    Close
+  </button>
 
-            <div className={styles.chatHeaderLeft}>
-              {/* Lawyer image */}
-              {lawyer.image && (
-                <img
-                  src={lawyer.image}
-                  alt={lawyer.name}
-                  className={styles.chatLawyerImage}
-                  onClick={() => setShowLawyerDetails(true)}
-                  style={{ cursor: "pointer" }}
-                />
-              )}
+  {/* CENTERED: lawyer image + name */}
+  <div 
+    className={styles.chatHeaderCenter}
+    onClick={() => setShowLawyerDetails(true)}
+    style={{ cursor: "pointer" }}
+  >
+    {lawyer.image && (
+      <img
+        src={lawyer.image}
+        alt={lawyer.name}
+        className={styles.chatLawyerImage}
+      />
+    )}
 
-              {/* Lawyer name */}
-              <span
-                className={styles.chatHeaderTitle}
-                onClick={() => setShowLawyerDetails(true)}
-                style={{ cursor: "pointer" }}
-              >
-                {lawyer.name}
-              </span>
-            </div>
-          </div>
+    <span className={styles.chatHeaderTitle}>
+      {lawyer.name}
+    </span>
+  </div>
+
+</div>
 
           {/* Chat Messages Area (scrollable) */}
           <div className={styles.chatMessages} ref={chatMessagesRef}>
@@ -667,7 +671,7 @@ Time: ${slot.display}`,
             <textarea
               value={customDM}
               onChange={(e) => setCustomDM(e.target.value)}
-              placeholder="Send a message"
+              placeholder="Aa"
               className={styles.chatTextarea}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
