@@ -1,4 +1,4 @@
-import { Relay, getPublicKey, nip19, nip44, type Event } from "nostr-tools";
+import { Relay, getPublicKey, nip19, nip04, type Event } from "nostr-tools";
 import type { Filter } from "nostr-tools";
 
 export interface DecryptedMessage {
@@ -18,7 +18,7 @@ function tryParseJSON<T>(str: string): T | null {
 }
 
 // ---------------------- Subscribe to new messages ----------------------
-export function subscribeToNip17DMs({
+export function subscribeToNip04DMs({
   relays,
   userNsec,
   onMessage
@@ -33,7 +33,7 @@ export function subscribeToNip17DMs({
   const userPubkey = getPublicKey(privateKey);
 
   const filter = {
-    kinds: [14],
+    kinds: [4],
     "#p": [userPubkey],
     since: Math.floor(Date.now() / 1000) - 86400,
   };
@@ -52,8 +52,7 @@ export function subscribeToNip17DMs({
             const isMe = event.pubkey === userPubkey;
 
             // ---------------------- SINGLE DECRYPTION ----------------------
-            const convKey = nip44.getConversationKey(privateKey, event.pubkey);
-            const decrypted = nip44.decrypt(event.content, convKey);
+            const decrypted = nip04.decrypt(privateKey, event.pubkey, event.content);
 
             onMessage({
               id: event.id,
@@ -107,8 +106,8 @@ export async function fetchHistoricalDMs({
   const messages: DecryptedMessage[] = [];
 
   const filters: Filter[] = [
-    { kinds: [14], "#p": [userPubkey], limit },               // messages sent to me
-    { kinds: [14], authors: [userPubkey], "#p": [lawyerPubkey], limit } // messages I sent
+    { kinds: [4], "#p": [userPubkey], limit },               // messages sent to me
+    { kinds: [4], authors: [userPubkey], "#p": [lawyerPubkey], limit } // messages I sent
   ];
 
   for (const relayUrl of relays) {
@@ -136,8 +135,7 @@ export async function fetchHistoricalDMs({
 
           if (!partnerKey) continue;
 
-          const convKey = nip44.getConversationKey(privateKey, partnerKey);
-          const decrypted = nip44.decrypt(event.content, convKey);
+          const decrypted = nip04.decrypt(privateKey, partnerKey, event.content);
 
           messages.push({
             id: event.id,
