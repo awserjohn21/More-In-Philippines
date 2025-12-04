@@ -41,6 +41,7 @@ export function subscribeToNip17DMs({
     kinds: [14],
     "#p": [userPubkey],
     since: Math.floor(Date.now() / 1000) - 86400
+    
   };
 
   console.log("Subscribe filter:", JSON.stringify(filter, null, 2));
