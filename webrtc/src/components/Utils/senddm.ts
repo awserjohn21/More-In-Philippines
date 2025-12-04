@@ -3,7 +3,8 @@ import {
   getPublicKey,
   finalizeEvent,
   nip19,
-  nip44
+  nip44,
+  nip04
 } from "nostr-tools";
 
 export async function sendNip17DM({
@@ -30,13 +31,14 @@ export async function sendNip17DM({
   const recipientDecoded = nip19.decode(recipientNpub).data as string;
 
   // Encrypt with NIP-04
-  const encrypted = await nip44.encrypt(
-  message,
-  nip44.getConversationKey(data, recipientDecoded)
-);
+  const encrypted = await nip04.encrypt(
+    data,
+    recipientDecoded,
+    message
+  );
 
   const event = {
-    kind: 14,
+    kind: 4,
     pubkey,
     content: encrypted,
     created_at: Math.floor(Date.now() / 1000),

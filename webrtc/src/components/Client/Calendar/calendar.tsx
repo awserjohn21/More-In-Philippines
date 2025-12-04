@@ -22,7 +22,7 @@ import type { UnavailableSlotsWithNpub, UnavailableSlot } from "./NostrCalendar"
 import { fetchLawyerNostrCalendarEvents } from "./NostrCalendar";
 import LightningPaymentModal from "./LightningPaymentModal";
 import { sendNip17DM } from "../../Utils/senddm";
-import { subscribeToNip17DMs, fetchHistoricalDMs } from "../../Utils/receivedm";
+import { subscribeToNip04DMs, fetchHistoricalDMs } from "../../Utils/receivedm";
 import { getPublicKey, nip19 } from "nostr-tools";
 
 // Relay list centralized
@@ -201,7 +201,7 @@ export default function Calendar() {
         setMessages(filteredHistorical);
 
         // subscribe to new messages for this lawyer only
-        unsubscribe = subscribeToNip17DMs({
+        unsubscribe = subscribeToNip04DMs({
           relays: RELAYS,
           userNsec,
           onMessage: (msg) => {
