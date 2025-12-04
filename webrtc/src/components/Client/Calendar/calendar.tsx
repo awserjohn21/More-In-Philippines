@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import { useParams, useLocation } from "react-router-dom";
+import { useParams, useLocation, useNavigate } from "react-router-dom";
 import {
   format,
   startOfMonth,
@@ -48,8 +48,9 @@ interface ChatMessage {
 }
 
 export default function Calendar() {
-  const { state } = useLocation()
-  const lawyer = state?.lawyer;
+  const navigate = useNavigate();
+  const { state } = useLocation();
+  const lawyer = state?.lawyer ?? { name: "Unknown", image: "", about: "", npub: "" };
   const { lawyerId } = useParams<{ lawyerId: string }>();
   const [showLawyerDetails, setShowLawyerDetails] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -161,25 +162,24 @@ export default function Calendar() {
   useEffect(() => {
     if (!chatOpen || !lawyerNpub) return;
 
+    let isMounted = true; // prevent state update if component unmounts
+    setMessages([]);       // clear old messages immediately
+
     const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
     const userNsec = accountInfo.nsec;
-
     if (!userNsec) return;
 
     let unsubscribe: (() => void) | undefined;
 
     const initChat = async () => {
-      setLoadingMessages(true);
-
       try {
-        // Get lawyer's pubkey for filtering
+        setLoadingMessages(true);
+
         const { type: npubType, data: npubData } = nip19.decode(lawyerNpub);
-        if (npubType !== "npub") {
-          throw new Error("Invalid lawyer npub");
-        }
+        if (npubType !== "npub") throw new Error("Invalid lawyer npub");
         const lawyerPubkey = npubData as string;
 
-        // Fetch historical messages
+        // fetch historical DMs only for this lawyer
         const historical = await fetchHistoricalDMs({
           relays: RELAYS,
           userNsec,
@@ -187,50 +187,54 @@ export default function Calendar() {
           limit: 100
         });
 
-        // Convert to ChatMessage format
-        const historicalMessages: ChatMessage[] = historical.map(msg => ({
-          id: msg.id,
-          content: msg.content,
-          timestamp: msg.created_at,
-          isMe: (msg as any).isMe || false // Use isMe flag from fetched data
-        }));
+        if (!isMounted) return;
 
-        setMessages(historicalMessages);
+        const filteredHistorical = historical
+          .filter(msg => msg.sender === lawyerPubkey || (msg as any).isMe)
+          .map(msg => ({
+            id: msg.id,
+            content: msg.content,
+            timestamp: msg.created_at,
+            isMe: (msg as any).isMe || false
+          }));
 
-        // Subscribe to new messages
+        setMessages(filteredHistorical);
+
+        // subscribe to new messages for this lawyer only
         unsubscribe = subscribeToNip17DMs({
           relays: RELAYS,
           userNsec,
           onMessage: (msg) => {
-            // Only add messages from this specific lawyer
-            if (msg.sender === lawyerPubkey) {
-              setMessages(prev => {
-                // Avoid duplicates
-                if (prev.some(m => m.id === msg.id)) return prev;
-                
-                return [...prev, {
-                  id: msg.id,
-                  content: msg.content,
-                  timestamp: msg.created_at,
-                  isMe: false
-                }];
-              });
-            }
+            const isFromCurrentLawyer = msg.sender === lawyerPubkey;
+            const isSentByMe = msg.isMe;
+
+            if (!isFromCurrentLawyer && !isSentByMe) return; // ignore unrelated messages
+
+            setMessages(prev => {
+              if (prev.some(m => m.id === msg.id)) return prev;
+              return [...prev, {
+                id: msg.id,
+                content: msg.content,
+                timestamp: msg.created_at,
+                isMe: !!msg.isMe
+              }];
+            });
           }
         });
 
       } catch (err) {
         console.error("Failed to initialize chat:", err);
       } finally {
-        setLoadingMessages(false);
+        if (isMounted) setLoadingMessages(false);
       }
     };
 
     initChat();
 
-    // Cleanup subscription on unmount or when chat closes
     return () => {
-      if (unsubscribe) unsubscribe();
+      isMounted = false;
+      if (unsubscribe) unsubscribe();  // unsubscribe from old lawyer
+      setMessages([]);                // clear old messages on lawyer switch or chat close
     };
   }, [chatOpen, lawyerNpub]);
 
@@ -432,7 +436,7 @@ Time: ${slot.display}`,
 
   // ---------------------- render helpers ----------------------
   const renderMonthView = () => {
-    const daysOfWeek = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const daysOfWeek = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
     return (
       <div className={styles.monthView}>
@@ -468,6 +472,10 @@ Time: ${slot.display}`,
             const isPastDate = isBefore(startOfDay(day), startOfDay(new Date()));
             const isOtherMonth = !isSameMonth(day, currentDate);
 
+            // Determine circle classes (Calendly style)
+            const isAvailable = !isDayCompletelyUnavailable(day) && getAvailableSlotsForDate(day).length > 0;
+            const isSelected = selectedDate && format(selectedDate, "yyyy-MM-dd") === format(day, "yyyy-MM-dd");
+
             return (
               <div
                 key={day.toISOString()}
@@ -476,11 +484,18 @@ Time: ${slot.display}`,
                   if (!isPastDate) handleDayClick(day);
                 }}
               >
-                <span className={styles.dayNumber}>{format(day, "d")}</span>
+                <span className={`${styles.dayNumber} ${isSelected ? styles.selectedDayNumber : ""} ${isAvailable ? styles.availableDayNumber : ""}`}>
+                  {format(day, "d")}
+                </span>
 
                 {isSameMonth(day, currentDate) && !isPastDate && (
                   <span className={`${styles.indicator} ${styles[indicator]}`}></span>
                 )}
+
+                {/* Calendly-style circle */}
+                {isAvailable ? (
+                  <div className={`${styles.dateCircle} ${isSelected ? styles.dateCircleActive : ""}`} />
+                ) : null}
               </div>
             );
           })}
@@ -566,11 +581,17 @@ Time: ${slot.display}`,
 
   if (loading) {
     return (
-      <div className={styles.wrapper}>
-        <div className={styles.container}>
-          <h1 className={styles.title}>Calendar</h1>
-          <div className={styles.card}>
-            <p>Loading appointments...</p>
+      <div className={styles.pageWrapper}>
+        <div className={styles.bookingCard}>
+          <div className={styles.leftPane}>
+            <div className={styles.card}>
+              <p>Loading appointments...</p>
+            </div>
+          </div>
+          <div className={styles.rightPane}>
+            <div className={styles.card}>
+              <p>Loading calendar...</p>
+            </div>
           </div>
         </div>
       </div>
@@ -579,14 +600,20 @@ Time: ${slot.display}`,
 
   if (error) {
     return (
-      <div className={styles.wrapper}>
-        <div className={styles.container}>
-          <h1 className={styles.title}>Calendar</h1>
-          <div className={styles.card}>
-            <p>Error: {error}</p>
-            <button onClick={fetchUnavailableSlots} style={{ marginTop: "10px" }}>
-              Retry
-            </button>
+      <div className={styles.pageWrapper}>
+        <div className={styles.bookingCard}>
+          <div className={styles.leftPane}>
+            <div className={styles.card}>
+              <p>Error: {error}</p>
+              <button onClick={fetchUnavailableSlots} style={{ marginTop: "10px" }}>
+                Retry
+              </button>
+            </div>
+          </div>
+          <div className={styles.rightPane}>
+            <div className={styles.card}>
+              <p>Calendar unavailable.</p>
+            </div>
           </div>
         </div>
       </div>
@@ -594,128 +621,171 @@ Time: ${slot.display}`,
   }
 
   return (
-    <div className={styles.wrapper}>
+    <div className={styles.pageWrapper}>
 
-      <div className={styles.container}>
-        <h1 className={styles.title}>Calendar</h1>
-        <div className={styles.card}>{selectedDate ? renderDayView() : renderMonthView()}</div>
-        <button
-          className={styles.chatToggleButton}
-          onClick={() => setChatOpen(true)}
-        >
-          NIP-17 <br></br>
-          Message your lawyer
-        </button>
+      <div className={styles.bookingCard}>
 
-        {/* --- CHAT PANEL / IMESSAGE STYLE --- */}
-        <div className={`${styles.chatPanel} ${chatOpen ? styles.chatPanelOpen : ""}`}>
-          {/* Header */}
-<div className={styles.chatHeader}>
-  
-  {/* LEFT: Close button */}
-  <button 
-    className={styles.chatCloseButton} 
-    onClick={() => setChatOpen(false)}
-  >
-    Close
-  </button>
+        {/* LEFT: Lawyer info */}
+        <div className={styles.leftPane}>
+          <button className={styles.backBtn} onClick={() => navigate(-1)}>←</button>
 
-  {/* CENTERED: lawyer image + name */}
-  <div 
-    className={styles.chatHeaderCenter}
-    onClick={() => setShowLawyerDetails(true)}
-    style={{ cursor: "pointer" }}
-  >
-    {lawyer.image && (
-      <img
-        src={lawyer.image}
-        alt={lawyer.name}
-        className={styles.chatLawyerImage}
-      />
-    )}
+          <img src={lawyer.image} alt={lawyer.name} className={styles.avatar} />
 
-    <span className={styles.chatHeaderTitle}>
-      {lawyer.name}
-    </span>
-  </div>
+          <div className={styles.personName}>{lawyer.name}</div>
+          <div className={styles.meetingTitle}>Consultation</div>
 
-</div>
-
-          {/* Chat Messages Area (scrollable) */}
-          <div className={styles.chatMessages} ref={chatMessagesRef}>
-            {loadingMessages ? (
-              <div className={styles.loadingMessages}>Loading messages...</div>
-            ) : (
-              <>
-                <div className={styles.messageBubbleOther}>
-                  Here you can send encrypted messages to your lawyer.
-                </div>
-
-                {messages.map((msg) => (
-                  <div 
-                    key={msg.id} 
-                    className={msg.isMe ? styles.messageBubbleMe : styles.messageBubbleOther}
-                  >
-                    {msg.content}
-                    <div className={styles.messageTimestamp}>
-                      {format(new Date(msg.timestamp * 1000), "h:mm a")}
-                    </div>
-                  </div>
-                ))}
-              </>
-            )}
+          <div className={styles.infoRow}>
+            <span className={styles.icon}>⏱</span>
+            <div>30 min</div>
           </div>
 
-          {/* Composer */}
-          <div className={styles.chatComposer}>
-            <textarea
-              value={customDM}
-              onChange={(e) => setCustomDM(e.target.value)}
-              placeholder="Aa"
-              className={styles.chatTextarea}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  handleSendCustomDM();
-                }
-              }}
-            />
+          <div className={styles.infoRow}>
+            <span className={styles.icon}>💬</span>
+            <div>Web conferencing details provided upon confirmation.</div>
+          </div>
 
-            <button className={styles.sendButton} onClick={handleSendCustomDM}>
-              Send
-            </button>
+          <button
+            className={styles.chatBtn}
+            onClick={() => setChatOpen(true)}
+          >
+            Message Lawyer
+          </button>
+
+          {/* footer small links */}
+          <div style={{ marginTop: 24, fontSize: 13, color: "#2563eb" }}>
+            <a href="#" onClick={(e) => e.preventDefault()}>Cookie settings</a>
+            <span style={{ margin: "0 8px", color: "#9ca3af" }}>|</span>
+            <a href="#" onClick={(e) => e.preventDefault()}>Report abuse</a>
           </div>
         </div>
 
+        {/* RIGHT: Calendar */}
+        <div className={styles.rightPane}>
+          <div className={styles.sectionTitle}>Select a Date &amp; Time</div>
 
+          <div className={styles.card}>
+            {selectedDate ? renderDayView() : renderMonthView()}
+
+            <div className={styles.timezoneRow}>
+              <span style={{ marginRight: 8 }}>🌐</span>
+              Philippine Standard Time (UTC+8)
+            </div>
+          </div>
+
+          {/* Bookings list below calendar */}
+          <div className={styles.bookingsSection}>
+            <h3 className={styles.subTitle}>My Current Bookings</h3>
+            <div className={styles.card}>
+              {bookingsLoading ? (
+                <p>Loading your bookings...</p>
+              ) : bookingsError ? (
+                <p>Error loading bookings: {bookingsError}</p>
+              ) : myBookings.length === 0 ? (
+                <div className={styles.noSlots}>
+                  <p>You have no upcoming bookings.</p>
+                </div>
+              ) : (
+                <ul className={styles.bookingsList}>
+                  {myBookings.map((booking) => (
+                    <li key={booking.id} className={styles.bookingItem}>
+                      <div>
+                        <strong>{format(new Date(booking.start_time), "EEEE, MMMM d, yyyy")}</strong>
+                        <p className={styles.bookingTime}>
+                          {format(new Date(booking.start_time), "h:mm a")} – {format(new Date(booking.end_time), "h:mm a")}
+                        </p>
+                      </div>
+                      <span className={`${styles.statusTag} ${styles[booking.status]}`}>{booking.status}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        </div>
       </div>
 
-      <div className={styles.container}>
-        <h2 className={styles.subTitle}>My Current Bookings</h2>
-        <div className={styles.card}>
-          {bookingsLoading ? (
-            <p>Loading your bookings...</p>
-          ) : bookingsError ? (
-            <p>Error loading bookings: {bookingsError}</p>
-          ) : myBookings.length === 0 ? (
-            <div className={styles.noSlots}>
-              <p>You have no upcoming bookings.</p>
-            </div>
+      {/* Chat toggle (floating) */}
+      <button
+        className={styles.chatToggleButton}
+        onClick={() => setChatOpen(true)}
+      >
+        NIP-17
+        <br />
+        Message your lawyer
+      </button>
+
+      {/* Chat Panel (keeps existing chat UI but not altering logic) */}
+      <div className={`${styles.chatPanel} ${chatOpen ? styles.chatPanelOpen : ""}`}>
+        <div className={styles.chatHeader}>
+
+          <button
+            className={styles.chatCloseButton}
+            onClick={() => setChatOpen(false)}
+          >
+            Close
+          </button>
+
+          <div
+            className={styles.chatHeaderCenter}
+            onClick={() => setShowLawyerDetails(true)}
+            style={{ cursor: "pointer" }}
+          >
+            {lawyer.image && (
+              <img
+                src={lawyer.image}
+                alt={lawyer.name}
+                className={styles.chatLawyerImage}
+              />
+            )}
+
+            <span className={styles.chatHeaderTitle}>
+              {lawyer.name}
+            </span>
+          </div>
+
+        </div>
+
+        <div className={styles.chatMessages} ref={chatMessagesRef}>
+          {loadingMessages ? (
+            <div className={styles.loadingMessages}>Loading messages...</div>
           ) : (
-            <ul className={styles.bookingsList}>
-              {myBookings.map((booking) => (
-                <li key={booking.id} className={styles.bookingItem}>
-                  <div>
-                    <strong>{format(new Date(booking.start_time), "EEEE, MMMM d, yyyy")}</strong>
-                    <p className={styles.bookingTime}>
-                      {format(new Date(booking.start_time), "h:mm a")} – {format(new Date(booking.end_time), "h:mm a")}
-                    </p>
+            <>
+              <div className={styles.messageBubbleOther}>
+                Here you can send encrypted messages to your lawyer.
+              </div>
+
+              {messages.map((msg) => (
+                <div
+                  key={msg.id}
+                  className={msg.isMe ? styles.messageBubbleMe : styles.messageBubbleOther}
+                >
+                  {msg.content}
+                  <div className={styles.messageTimestamp}>
+                    {format(new Date(msg.timestamp * 1000), "h:mm a")}
                   </div>
-                  <span className={`${styles.statusTag} ${styles[booking.status]}`}>{booking.status}</span>
-                </li>
+                </div>
               ))}
-            </ul>
+            </>
           )}
+        </div>
+
+        <div className={styles.chatComposer}>
+          <textarea
+            value={customDM}
+            onChange={(e) => setCustomDM(e.target.value)}
+            placeholder="Aa"
+            className={styles.chatTextarea}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                handleSendCustomDM();
+              }
+            }}
+          />
+
+          <button className={styles.sendButton} onClick={handleSendCustomDM}>
+            Send
+          </button>
         </div>
       </div>
 
