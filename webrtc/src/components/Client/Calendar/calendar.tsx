@@ -21,7 +21,7 @@ import { API_URL } from "../../../config/api";
 import type { UnavailableSlotsWithNpub, UnavailableSlot } from "./NostrCalendar";
 import { fetchLawyerNostrCalendarEvents } from "./NostrCalendar";
 import LightningPaymentModal from "./LightningPaymentModal";
-import { sendNip17DM } from "../../Utils/senddm";
+import { sendNip04DM } from "../../Utils/senddm";
 import { subscribeToNip04DMs, fetchHistoricalDMs } from "../../Utils/receivedm";
 import { getPublicKey, nip19 } from "nostr-tools";
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
@@ -362,7 +362,7 @@ export default function Calendar() {
     }
 
     try {
-      await sendNip17DM({
+      await sendNip04DM({
         relays: RELAYS,
         senderNsec: userNsec,
         recipientNpub: lawyerNpub,
@@ -398,7 +398,7 @@ Time: ${slot.display}`,
     }
 
     try {
-      await sendNip17DM({
+      await sendNip04DM({
         relays: RELAYS,
         senderNsec: userNsec,
         recipientNpub: lawyerNpub,
