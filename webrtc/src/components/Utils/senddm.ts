@@ -7,7 +7,7 @@ import {
   nip04
 } from "nostr-tools";
 
-export async function sendNip17DM({
+export async function sendNip04DM({
   relays,
   senderNsec,
   recipientNpub,
