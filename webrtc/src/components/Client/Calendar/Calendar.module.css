@@ -11,6 +11,7 @@
   justify-content: center;
   align-items: flex-start;
   box-sizing: border-box;
+  position: relative;
 }
 
 /* Main 2-column booking card */
@@ -18,7 +19,6 @@
   width: 100%;
   max-width: 1100px;
   background: white;
-  border-radius: 14px;
   box-shadow: 0 10px 30px rgba(0,0,0,0.06);
   display: flex;
   overflow: hidden;
@@ -44,18 +44,25 @@
 
 /* small back button top-left */
 .backBtn {
+  position: absolute;
+  bottom: 50%;
+  left: 16%;
+  font-size: 10px;
   background: none;
-  border: 1px solid #e6eefc;
+  border: 1px solid #2563eb;
   border-radius: 50%;
-  width: 40px;
-  height: 40px;
+  padding: 6px 12px;
   cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  z-index: 9999;
+  transition: background 0.2s ease;
+  width: 45px;
+  height: 45px;
   color: #2563eb;
-  font-size: 18px;
-  margin-bottom: 6px;
+}
+
+.backBtn:hover {
+  background: #2563eb;
+  color: whitesmoke;
 }
 
 /* avatar + name */
@@ -66,6 +73,8 @@
   object-fit: cover;
   margin-top: 8px;
   margin-bottom: 8px;
+  border: 2px solid #2563eb;
+  padding: 2px;
 }
 
 .personName {
@@ -75,11 +84,18 @@
   margin-bottom: 6px;
 }
 
-.meetingTitle {
-  font-size: 28px;
-  font-weight: 700;
-  color: #111827;
-  margin-bottom: 14px;
+.avatarNameWrapper {
+  display: flex;
+  flex-direction: column;
+  align-items: left;
+  cursor: pointer;
+  padding: 2px;
+}
+
+.avatarNameWrapper .avatar:hover,
+.avatarNameWrapper .personName:hover {
+  opacity: 0.85;
+  transition: opacity 0.2s ease;
 }
 
 /* info rows */
@@ -89,28 +105,41 @@
   align-items: flex-start;
   color: #6b7280;
   font-size: 15px;
-  margin-bottom: 10px;
+  margin-bottom: -5px;
   line-height: 1.4;
 }
 
-.icon {
-  width: 28px;
-  display: inline-flex;
+.Cert {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   align-items: center;
-  justify-content: center;
+  font-size: 13px;
+  color: #6b7280;
+  line-height: 1.4;
+  border: 1px solid #d1d5db;
+  text-align: center; /* center all text */
+  justify-content: center; /* center flex items horizontally */
+  padding: 20px;
 }
+
+.certImage {
+  width: 100%;
+  max-width: 400px; /* adjust size */
+} 
 
 /* chat button */
 .chatBtn {
-  margin-top: 8px;
+  margin-top: 15px;
   background: #2563eb;
   color: white;
   padding: 12px 16px;
   border: none;
-  border-radius: 10px;
+  border-radius: 0px;
   cursor: pointer;
   font-size: 15px;
   width: fit-content;
+  margin-left: -2px;
 }
 
 .chatBtn:hover {
@@ -119,10 +148,11 @@
 
 /* Calendar right heading */
 .sectionTitle {
-  font-size: 20px;
+  font-size: 16px;
   font-weight: 700;
   margin-bottom: 16px;
   color: #111827;
+  text-align: center;
 }
 
 /* small timezone row at bottom of calendar card */
@@ -163,7 +193,6 @@
 .card {
   background: white;
   border: 1px solid #e5e7eb; /* gray-200 */
-  border-radius: 0.75rem;
   padding: 1.25rem;
   box-shadow: 0 1px 2px rgba(0,0,0,0.05);
   transition: box-shadow 0.2s ease;
@@ -204,7 +233,7 @@
 }
 
 .monthTitle {
-  font-size: 1.25rem;
+  font-size: 16px;
   font-weight: 600;
   color: #1f2937; /* gray-800 */
   margin: 0;
@@ -455,15 +484,6 @@
   border-radius: 0.25rem;
 }
 
-/* My bookings (re-used styles) */
-.subTitle {
-  font-size: 1.125rem;
-  font-weight: 600;
-  color: #1f2937;
-  margin-top: 0;
-  margin-bottom: 0.75rem;
-}
-
 .bookingsList {
   list-style: none;
   padding: 0;
@@ -477,11 +497,18 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  border: 1px solid #e5e7eb;
-  border-radius: 0.5rem;
-  padding: 0.85rem;
-  background-color: #f9fafb;
+  padding-top: 5px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #e5e7eb;
   transition: all 0.12s ease;
+  font-size: 14px;
+}
+
+.statusTag {
+  font-size: 14px;
+  margin-bottom: 20px;
+  text-transform: uppercase;
+  color: #2563eb;
 }
 
 /* Chat & message styles (kept from your CSS) */
@@ -514,7 +541,7 @@
 .chatToggleButton {
   position: fixed;
   bottom: 90px;
-  right: 35px;
+  left: 35px;
   background: #0b93f6;
   color: white;
   border: none;
@@ -530,12 +557,12 @@
 .chatPanel {
   position: fixed;
   bottom: -100%;
-  right: 30px;
-  width: 340px;
-  height: 78vh;
+  left: 22.75%;
+  width: 410px;
+  height: 53.6vh;
   background: rgba(255, 255, 255, 0.98);
   backdrop-filter: blur(8px);
-  box-shadow: 0 -2px 20px rgba(0, 0, 0, 0.15);
+  border: 1px solid #e5e7eb;
   transition: bottom 0.35s ease;
   display: flex;
   flex-direction: column;
@@ -544,7 +571,7 @@
 
 /* OPEN STATE */
 .chatPanelOpen {
-  bottom: 40px;
+  bottom: 160px;
 }
 
 /* CHAT HEADER */
@@ -735,6 +762,45 @@
   z-index: 2400;
 }
 
+.footerLinks {
+  margin-top: 35%;
+  font-size: 13px;
+  color: #2563eb;
+  display: flex;
+  align-items: center;
+}
+
+.footerLinks a {
+  color: #2563eb;
+  text-decoration: none;
+}
+
+.footerLinks a:hover {
+  text-decoration: underline;
+}
+
+.separator {
+  margin: 0 8px;
+  color: #9ca3af;
+}
+
+/* Scrollable bookings list showing 1 item height */
+.bookingsSection .card {
+  max-height: 90px; /* approximate height of 1 bookingItem */
+  overflow-y: auto;  /* enable vertical scroll if more bookings */
+  padding-right: 18px; /* optional, prevent scrollbar overlap */
+}
+
+/* Optional: custom scrollbar */
+.bookingsSection .card::-webkit-scrollbar {
+  width: 6px;
+}
+
+.bookingsSection .card::-webkit-scrollbar-thumb {
+  background-color: rgba(0,0,0,0.2);
+  border-radius: 3px;
+}
+
 /* Responsive */
 @media (max-width: 900px) {
   .bookingCard {
@@ -754,7 +820,6 @@
 }
 
 @media (max-width: 480px) {
-  .meetingTitle { font-size: 20px; }
   .avatar { width: 56px; height: 56px; }
   .dateCircle { width: 32px; height: 32px; top: 12px; }
   .dayNumber { font-size: 0.85rem; }
