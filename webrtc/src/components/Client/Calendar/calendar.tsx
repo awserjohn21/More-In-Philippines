@@ -24,6 +24,8 @@ import LightningPaymentModal from "./LightningPaymentModal";
 import { sendNip17DM } from "../../Utils/senddm";
 import { subscribeToNip17DMs, fetchHistoricalDMs } from "../../Utils/receivedm";
 import { getPublicKey, nip19 } from "nostr-tools";
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
+import { faClock, faComment } from '@fortawesome/free-solid-svg-icons';
 
 // Relay list centralized
 const RELAYS = [
@@ -622,25 +624,24 @@ Time: ${slot.display}`,
 
   return (
     <div className={styles.pageWrapper}>
-
+      <button className={styles.backBtn} onClick={() => navigate(-1)}>Back</button>
       <div className={styles.bookingCard}>
 
         {/* LEFT: Lawyer info */}
         <div className={styles.leftPane}>
-          <button className={styles.backBtn} onClick={() => navigate(-1)}>←</button>
-
-          <img src={lawyer.image} alt={lawyer.name} className={styles.avatar} />
-
-          <div className={styles.personName}>{lawyer.name}</div>
-          <div className={styles.meetingTitle}>Consultation</div>
-
-          <div className={styles.infoRow}>
-            <span className={styles.icon}>⏱</span>
-            <div>30 min</div>
+          <div
+            className={styles.avatarNameWrapper}
+            onClick={() => setShowLawyerDetails(true)}
+          >
+            <img src={lawyer.image} alt={lawyer.name} className={styles.avatar} />
+            <div className={styles.personName}>{lawyer.name}</div>
           </div>
 
           <div className={styles.infoRow}>
-            <span className={styles.icon}>💬</span>
+            <div>1 hour duration</div>
+          </div>
+
+          <div className={styles.infoRow}>
             <div>Web conferencing details provided upon confirmation.</div>
           </div>
 
@@ -648,20 +649,32 @@ Time: ${slot.display}`,
             className={styles.chatBtn}
             onClick={() => setChatOpen(true)}
           >
-            Message Lawyer
+            Send encrypted message
           </button>
 
+          <div className={styles.Cert}>
+            <div>Here’s why I’m the GOAT</div>
+
+            <img
+              src="/src/static/6AMJLM4.jpg"
+              alt="Lawyer Information"
+              className={styles.certImage}
+            />
+
+            <div>and that’s why I’m your GOAT — today, tomorrow, and every time you need someone who delivers.</div>
+          </div>
+
           {/* footer small links */}
-          <div style={{ marginTop: 24, fontSize: 13, color: "#2563eb" }}>
+          <div className={styles.footerLinks}>
             <a href="#" onClick={(e) => e.preventDefault()}>Cookie settings</a>
-            <span style={{ margin: "0 8px", color: "#9ca3af" }}>|</span>
+            <span className={styles.separator}>|</span>
             <a href="#" onClick={(e) => e.preventDefault()}>Report abuse</a>
           </div>
         </div>
 
         {/* RIGHT: Calendar */}
         <div className={styles.rightPane}>
-          <div className={styles.sectionTitle}>Select a Date &amp; Time</div>
+          <h4 className={styles.sectionTitle}>Select Video Conference Date &amp; Time</h4>
 
           <div className={styles.card}>
             {selectedDate ? renderDayView() : renderMonthView()}
@@ -674,7 +687,7 @@ Time: ${slot.display}`,
 
           {/* Bookings list below calendar */}
           <div className={styles.bookingsSection}>
-            <h3 className={styles.subTitle}>My Current Bookings</h3>
+            <h4 className={styles.sectionTitle}>My Scheduled Video Conferences</h4>
             <div className={styles.card}>
               {bookingsLoading ? (
                 <p>Loading your bookings...</p>
@@ -704,16 +717,6 @@ Time: ${slot.display}`,
         </div>
       </div>
 
-      {/* Chat toggle (floating) */}
-      <button
-        className={styles.chatToggleButton}
-        onClick={() => setChatOpen(true)}
-      >
-        NIP-17
-        <br />
-        Message your lawyer
-      </button>
-
       {/* Chat Panel (keeps existing chat UI but not altering logic) */}
       <div className={`${styles.chatPanel} ${chatOpen ? styles.chatPanelOpen : ""}`}>
         <div className={styles.chatHeader}>
@@ -727,20 +730,8 @@ Time: ${slot.display}`,
 
           <div
             className={styles.chatHeaderCenter}
-            onClick={() => setShowLawyerDetails(true)}
-            style={{ cursor: "pointer" }}
           >
-            {lawyer.image && (
-              <img
-                src={lawyer.image}
-                alt={lawyer.name}
-                className={styles.chatLawyerImage}
-              />
-            )}
-
-            <span className={styles.chatHeaderTitle}>
-              {lawyer.name}
-            </span>
+            <span className={styles.chatHeaderTitle}>NIP-17</span>
           </div>
 
         </div>
