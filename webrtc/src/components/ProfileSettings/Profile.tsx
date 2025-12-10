@@ -11,9 +11,7 @@ import RelaySettings from "./components/Relays";
 import AccountKeys from "./components/Keys";
 import LightningSettings from "./components/Lightning";
 import ServerSettings from "./components/Servers";
-import { profile } from "console";
-import { set } from "date-fns";
-import { Server } from "http";
+
 
 function Profile() {
     const navigate = useNavigate();
@@ -21,6 +19,8 @@ function Profile() {
     const [name, setName] = useState("");
     const [picture, setPicture] = useState<string | null>(null);
     const [preview, setPreview] = useState<string | null>(null);
+    const [lnUrl, setLnUrl] = useState("");
+    const [bio, setBio] = useState("");
 
     useEffect(() => {
         const fetchUser = async () => {
@@ -65,11 +65,15 @@ function Profile() {
                     setPicture={setPicture}
                     preview={preview}
                     setPreview={setPreview}
+                    lnUrl={lnUrl}
+                    setLnUrl={setLnUrl}
+                    bio={bio}
+                    setBio={setBio}
                 />
                 <RelaySettings />
                 <ServerSettings/>
                 <AccountKeys npub={npub} />
-                <LightningSettings />
+                {/* <LightningSettings /> */}
 
             </Accordion>
         </Container>

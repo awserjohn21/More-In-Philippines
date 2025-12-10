@@ -16,10 +16,14 @@ interface Props {
     setPicture: (v: string | null) => void;
     preview: string | null;
     setPreview: (v: string | null) => void;
+    lnUrl: string;
+    setLnUrl: (v: string) => void;
+    bio: string;
+    setBio: (v: string) => void;
 }
 
 
-export default function AccountSettings({ name, setName, picture, setPicture, preview, setPreview }: Props) {
+export default function AccountSettings({ name, setName, picture, setPicture, preview, setPreview, bio, setBio, lnUrl, setLnUrl }: Props) {
     const {serverType} = useNostrState();
     const [file, setFile] = useState<File | null>(null);
 
@@ -77,10 +81,10 @@ export default function AccountSettings({ name, setName, picture, setPicture, pr
             const signerType = accountInfo.signerType;
             
             if (signerType === "nip-07") {
-                await publishMetadataExtension(name, uploadedUrl || undefined);
+                await publishMetadataExtension(name, bio, lnUrl, uploadedUrl || undefined);
             } else {
                 const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
-                await publishMetadata(accountInfo.nsec, name, uploadedUrl || undefined);
+                await publishMetadata(accountInfo.nsec, name, bio, lnUrl, uploadedUrl || undefined);
             }
 
             alert("Profile updated!");
@@ -116,6 +120,16 @@ export default function AccountSettings({ name, setName, picture, setPicture, pr
                             <Image src={preview} roundedCircle width={120} height={120} />
                         </div>
                     )}
+
+                    <Form.Group className="mb-3">
+                        <Form.Label>About me</Form.Label>
+                        <Form.Control value={bio} onChange={(e) => setBio(e.target.value)} />
+                    </Form.Group>
+
+                    <Form.Group className="mb-3">
+                        <Form.Label>Lightning URL</Form.Label>
+                        <Form.Control value={lnUrl} onChange={(e) => setLnUrl(e.target.value)} />
+                    </Form.Group>
 
                     <Button type="submit">Update Account</Button>
                 </Form>
