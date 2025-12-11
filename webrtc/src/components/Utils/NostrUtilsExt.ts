@@ -92,7 +92,7 @@ export const fetchMetadata = async (pubkey: string): Promise<any | null> => {
 // ===============================================================================
 // ================= ** Publish Metadata Using Extension ** ======================
 // ===============================================================================
-export const publishMetadataExtension = async (displayName: string, fileUrl?: string) => {
+export const publishMetadataExtension = async (displayName: string, bio: string, lnUrl: string, fileUrl?: string ) => {
   // const RELAYS = useNostrState.getState().relays;
   try {
       const nostrExtension = (window as any).nostr;
@@ -111,6 +111,8 @@ export const publishMetadataExtension = async (displayName: string, fileUrl?: st
       const metadata = {
           display_name: displayName,
           DisplayName: displayName, // consider if both are necessary
+          about: bio,
+          lud16: lnUrl,
           picture: fileUrl ?? undefined,
       };
 
@@ -313,9 +315,10 @@ export const publishServerListExt = async (servers: string[])  => {
 
 export const uploadBlossomExt = async(file: File) => {
     const blossomBaseUrl = serversToUse[0];
-    const blossomUrl = blossomBaseUrl.endsWith('/')
-        ? `${blossomBaseUrl}upload`
-        : `${blossomBaseUrl}/upload`;
+
+    // Normalize URL: trim spaces + remove trailing slashes
+    const base = blossomBaseUrl.trim().replace(/\/+$/, "");
+    const blossomUrl = `${base}/upload`;
     
     if (!window.nostr) {
       alert("nos2x extension (NIP-07) not detected.");

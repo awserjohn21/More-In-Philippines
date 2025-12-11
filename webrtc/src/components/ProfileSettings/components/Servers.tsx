@@ -1,19 +1,38 @@
-import { Accordion, Form, Button, ListGroup, InputGroup } from "react-bootstrap";
-import { FaPlug, FaTrash, FaServer } from "react-icons/fa";
+import { Accordion, Form, Button, ListGroup, InputGroup, Badge } from "react-bootstrap";
+import { FaTrash, FaServer, FaArrowUp } from "react-icons/fa";
 import { useState } from "react";
 import { useNostrState } from "../../States/NostrStates";
+import { publishServerListExt } from "../../Utils/NostrUtilsExt";
 
 function ServerSettings() {
-  const { servers, addServer, removeServer } = useNostrState();
+  const {
+    servers,
+    addServer,
+    removeServer,
+    setServers,
+    serverType,
+    setServerType
+  } = useNostrState();
+
   const [serverInput, setServerInput] = useState("");
 
-  const accountInfo = localStorage.getItem("accountInfo");
-  const sk = accountInfo ? JSON.parse(accountInfo).sk : null;
-  const handleAddRelay = (e: React.FormEvent) => {
+  const handleAddServer = (e: React.FormEvent) => {
     e.preventDefault();
     if (!serverInput.trim()) return;
     addServer(serverInput.trim());
     setServerInput("");
+  };
+
+  const makePreferred = async (server: string) => {
+    const newList = [server, ...servers.filter((s) => s !== server)];
+    setServers(newList);
+
+    try {
+      await publishServerListExt(newList);
+      console.log("Published server list with new preferred:", newList);
+    } catch (error) {
+      console.error("Failed to publish server list:", error);
+    }
   };
 
   return (
@@ -27,46 +46,85 @@ function ServerSettings() {
 
       <Accordion.Body className="bg-light">
 
-        {/* Add Relay */}
-        <Form onSubmit={handleAddRelay} className="mb-3">
-          <Form.Label>Add Relay</Form.Label>
+        {/* SELECT SERVER TYPE */}
+        <Form.Group className="mb-3">
+          <Form.Label>Select Media Server Type</Form.Label>
+          <Form.Select
+            value={serverType}
+            onChange={(e) => {
+              const newType = e.target.value as "s3" | "blossom";
+              setServerType(newType);
+            }}
+          >
+            <option value="s3">AWS S3</option>
+            <option value="blossom">Blossom Server</option>
+          </Form.Select>
+        </Form.Group>
 
-          <InputGroup>
-            <Form.Control
-              type="text"
-              placeholder="wss://example.com"
-              value={serverInput}
-              onChange={(e) => setServerInput(e.target.value)}
-            />
-            <Button type="submit" variant="primary">Add</Button>
-          </InputGroup>
-        </Form>
+        {/* BLOSSOM UI */}
+        {serverType === "blossom" && (
+          <>
+            {/* Add Blossom Server */}
+            <Form onSubmit={handleAddServer} className="mb-3">
+              <Form.Label>Add Blossom Server</Form.Label>
+              <InputGroup>
+                <Form.Control
+                  type="text"
+                  placeholder="https://example.com/upload"
+                  value={serverInput}
+                  onChange={(e) => setServerInput(e.target.value)}
+                />
+                <Button type="submit" variant="primary">
+                  Add
+                </Button>
+              </InputGroup>
+            </Form>
 
-        {/* List Relays */}
-        <ListGroup>
-          {servers.length === 0 && (
-            <ListGroup.Item className="text-muted">
-              No relays added yet.
-            </ListGroup.Item>
-          )}
+            {/* Server List */}
+            <ListGroup>
+              {servers.length === 0 && (
+                <ListGroup.Item className="text-muted">
+                  No Blossom servers added yet.
+                </ListGroup.Item>
+              )}
 
-          {servers.map((server) => (
-            <ListGroup.Item
-              key={server}
-              className="d-flex justify-content-between align-items-center"
-            >
-              {server}
+              {servers.map((server, index) => (
+                <ListGroup.Item
+                  key={server}
+                  className="d-flex justify-content-between align-items-center"
+                >
+                  <div>
+                    {server}
+                    {index === 0 && (
+                      <Badge bg="success" className="ms-2">
+                        Preferred
+                      </Badge>
+                    )}
+                  </div>
 
-              <Button
-                variant="danger"
-                size="sm"
-                onClick={() => removeServer(server)}
-              >
-                <FaTrash size={14} />
-              </Button>
-            </ListGroup.Item>
-          ))}
-        </ListGroup>
+                  <div className="d-flex gap-2">
+                    {index > 0 && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => makePreferred(server)}
+                      >
+                        <FaArrowUp size={14} />
+                      </Button>
+                    )}
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      onClick={() => removeServer(server)}
+                    >
+                      <FaTrash size={14} />
+                    </Button>
+                  </div>
+                </ListGroup.Item>
+              ))}
+            </ListGroup>
+          </>
+        )}
       </Accordion.Body>
     </Accordion.Item>
   );
