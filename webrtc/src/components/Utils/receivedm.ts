@@ -53,7 +53,7 @@ export function subscribeToNip04DMs({
 
             // ---------------------- SINGLE DECRYPTION ----------------------
             const decrypted = nip04.decrypt(privateKey, event.pubkey, event.content);
-
+ 
             onMessage({
               id: event.id,
               content: decrypted,
