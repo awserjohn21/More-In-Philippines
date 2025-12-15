@@ -6,6 +6,7 @@ import { generateRooms, joinRoom } from '../../components/Utils/RoomUtils';
 import { fetchRelays, fetchServers } from '../Utils/NostrUtilsExt';
 import axios from 'axios';
 import { API_URL } from '../../config/api';
+import { useNostrState } from '../States/NostrStates';
 
 const MAX_USERS = 5;
 function CHome() {
@@ -20,9 +21,11 @@ function CHome() {
     const init = async () => {
       try {
         const relays = await fetchRelays();
+        useNostrState.getState().setRelays(relays);
+        
         const servers = await fetchServers();
-        console.log("servers", servers)
-        console.log("relays", relays);
+        useNostrState.getState().setServers(servers);
+        
         await generateRooms(setRooms);
       } catch (error) {
         console.error("Unexpected error generating rooms:", error);

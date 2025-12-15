@@ -6,8 +6,6 @@ import { NavigateFunction } from "react-router-dom";
 import { fetchMetadata, convertToHex } from './NostrUtilsExt';
 import axios from "axios";
 
-
-
 // Only utility, no React hook
 
 export const generateRooms = async (

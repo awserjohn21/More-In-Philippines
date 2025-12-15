@@ -1,0 +1,19 @@
+version: "3.9"
+
+services:
+  test-db:
+    image: postgres:16
+    container_name: auto_drafter_test_db
+    ports:
+      - "5433:5432"
+    environment:
+      POSTGRES_DB: auto_drafter_test
+      POSTGRES_USER: test_user
+      POSTGRES_PASSWORD: test_pass
+    volumes:
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U test_user -d auto_drafter_test"]
+      interval: 5s
+      timeout: 5s
+      retries: 5

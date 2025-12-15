@@ -19,17 +19,17 @@ PRIMARY_RELAYS && PRIMARY_RELAYS.length > 0
   ? PRIMARY_RELAYS
   : BACKUP_RELAYS;
 
-
-
 // ===============================================================================
 // ============= ** Publish Metadata Manually using nsec ** ======================
 // ===============================================================================
-export const publishMetadata = async (nsec: string, displayName: string, profilePicture?: string) => {
+export const publishMetadata = async (nsec: string, displayName: string, bio: string, lnUrl: string, profilePicture?: string) => {
   console.log(typeof nsec);
 
   const metadata ={ 
     displayName: displayName,
     display_name: displayName,
+    about: bio,
+    lud16: lnUrl,
     picture: profilePicture,
   }
 

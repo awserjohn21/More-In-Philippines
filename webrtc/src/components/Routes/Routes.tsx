@@ -59,7 +59,7 @@ function Main() {
           <Route
             path="/admin/profile"
             element={
-              <ProtectedRoute condition={getCookie('npub') !== null} fallbackPath='/admin'>
+              <ProtectedRoute condition={getCookie('npub') !== undefined} fallbackPath='/admin'>
                 <Profile />
               </ProtectedRoute>
             }
@@ -67,7 +67,7 @@ function Main() {
           <Route
             path="/profile"
             element={
-              <ProtectedRoute condition={getCookie('npub') !== null} fallbackPath='/admin'>
+              <ProtectedRoute condition={getCookie('auth_token') !== undefined} fallbackPath='/login'>
                 <Profile />
               </ProtectedRoute>
             }

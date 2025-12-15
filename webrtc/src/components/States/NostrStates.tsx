@@ -3,25 +3,44 @@ import { NostrType } from "./NostrTypes";
 import { publishRelayListExt, publishServerListExt } from "../Utils/NostrUtilsExt";
 // import { publishRelayList } from "../Utils/NostrUtilsMan";
 
+export const DEFAULT_RELAYS = [
+    "wss://relay.damus.io",
+    "wss://relay.snort.social",
+    "wss://relay.primal.net",
+    "wss://nos.lol",
+    "wss://nostr.wine",
+];
 
-export const useNostrState = create<NostrType & {
-    addRelay: (relay: string) => void;
-    removeRelay: (relay: string) => void;
-    addServer: (servers: string) => void;
-    removeServer: (servers: string) => void;
-    }>((set, get) => {
+// ✅ Safe JSON array loader that ignores empty arrays.
+function loadArray(key: string, fallback: string[] = []) {
+    try {
+        const raw = localStorage.getItem(key);
+        if (!raw) return fallback;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    } catch {}
+    return fallback;
+}
+
+export const useNostrState = create<
+    NostrType
+    >((set, get) => {
 
     // 🔥 Load backup relays from localStorage on startup
-    const backupRelays: string[] = JSON.parse(localStorage.getItem("relays") || "[]");
-    const backupServers: string[] = JSON.parse(localStorage.getItem("servers") || "[]" )
+    const initialRelays = loadArray("relays", DEFAULT_RELAYS);
+    const initialServers = loadArray("servers", []); // servers can be empty
+
+    console.log("backupRelays (loaded)", initialRelays);
+    console.log("backupServers (loaded)", initialServers);
 
     return {
         pubkey: null,
         setPubkey: (pk) => set({ pubkey: pk }),
 
         // 🔥 If no relays in state, initialize with backup relays
-        relays: backupRelays,
-        servers: backupServers,
+        relays: initialRelays,
+        servers: initialServers,
+
 
         setRelays: (relays) => {
         set({ relays });
@@ -31,6 +50,13 @@ export const useNostrState = create<NostrType & {
         setServers: (servers) => {
             set({ servers });
             localStorage.setItem("servers", JSON.stringify(servers)); // keep synced
+        },
+
+        serverType: localStorage.getItem("serverType") || "s3",
+
+        setServerType: (type: string) => {
+            set({ serverType: type });
+            localStorage.setItem("serverType", type);
         },
 
         addRelay: async (relay: string) => {
