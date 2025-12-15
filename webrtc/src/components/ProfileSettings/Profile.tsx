@@ -39,6 +39,12 @@ function Profile() {
                 const profilePic = metadata?.picture 
                     || "https://www.pngall.com/wp-content/uploads/5/Profile-Male-PNG.png";
 
+                const bio = metadata?.about || "";
+                const lnUrl = metadata?.lud16 || "";
+
+                setBio(bio);
+                setLnUrl(lnUrl);
+
                 setName(username);
                 setPicture(profilePic);
                 setPreview(profilePic);
