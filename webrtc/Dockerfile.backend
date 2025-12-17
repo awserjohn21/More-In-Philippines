@@ -1,0 +1,44 @@
+# Stage 1: Build the Rust application
+FROM rust:slim-bookworm AS builder
+
+ENV DATABASE_URL=${DATABASE_URL}
+
+ENV SQLX_OFFLINE=true
+
+# Set the working directory
+WORKDIR /app
+
+# Install build dependencies:
+RUN apt-get update && \
+    apt-get install -y \
+    pkg-config \
+    libssl-dev \
+    gcc \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy the source code
+COPY ./src-rust .
+
+# Build the release version
+# Assuming you have a standard Cargo.toml and src directory
+RUN cargo build --release
+
+# Stage 2: Create the final, smaller runtime image
+FROM debian:bookworm-slim
+
+# Install the runtime OpenSSL library and CA certificates
+RUN apt-get update && \
+    apt-get install -y libssl3 openssl ca-certificates curl && \
+    rm -rf /var/lib/apt/lists/*
+
+# Set the working directory
+WORKDIR /usr/local/bin
+
+# Copy the compiled binary from the builder stage
+COPY --from=builder /app/target/release/src-rust .
+
+# Expose the port your server listens on
+EXPOSE 6969
+
+# The command to run your server
+CMD ["./src-rust"]

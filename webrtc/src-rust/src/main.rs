@@ -23,99 +23,111 @@ use crate::components::database::database_admin::{get_user_room, get_user_info, 
 
 use crate::components::api::aws::get_upload_url;
 //use crate::components::userchat::{ws_chat, ChatManager};
+async fn health() -> actix_web::HttpResponse {
+    actix_web::HttpResponse::Ok().body("ok")
+}
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
+    // Load .env files
     dotenv().ok();
-    let server = WebSocketManager::new().start();
-    let db_url = std::env::var("DATABASE_URL").expect("DATABASE_URL not set");
-    let store = web::Data::new(ChallengeStore{
-        challenges: Mutex::new(HashMap::new()),
-    });
-    //let chat_server = ChatManager::new().start();
 
+    // Determine if HTTPS should be used
+    let use_https = std::env::var("USE_HTTPS")
+        .unwrap_or_else(|_| "true".to_string()) == "true";
+
+    // Initialize WebSocket server
+    let server = WebSocketManager::new().start();
+
+    // Initialize database pool
+    let db_url = std::env::var("DATABASE_URL").expect("DATABASE_URL not set");
     let pool = PgPoolOptions::new()
         .max_connections(5)
         .connect(&db_url)
         .await
         .expect("DB connection failed");
 
-    // 🔥 Setup HTTPS with mkcert
-    let mut builder = SslAcceptor::mozilla_intermediate(SslMethod::tls()).unwrap();
-    builder
-        .set_private_key_file("../localhost+2-key.pem", SslFiletype::PEM)
-        .unwrap();
-    builder
-        .set_certificate_chain_file("../localhost+2.pem")
-        .unwrap();
+    // Initialize challenge store
+    let store = web::Data::new(ChallengeStore {
+        challenges: Mutex::new(HashMap::new()),
+    });
 
-    // println!("Serving HTTPS at https://192.168.1.100:6969");
-
-    HttpServer::new(move || {
+    // App factory closure
+    let app_factory = move || {
         let cors = Cors::default()
-            // .allow_any_origin()
-            // .allowed_origin("http://127.0.0.1:5173")
             .allowed_origin("http://localhost:5173")
             .allowed_methods(vec!["GET", "POST", "PUT"])
             .allowed_headers(vec!["Content-Type"])
             .supports_credentials();
 
         App::new()
-            .wrap(cors) // 🔥 Enable CORS
+            .wrap(cors)
             .app_data(store.clone())
             .app_data(web::Data::new(server.clone()))
             .app_data(web::Data::new(pool.clone()))
+            // Health Check
+            .route("/health", web::get().to(health))
             
             .route("/api/upload", web::post().to(get_upload_url))
-            // .route("/api/upload", web::post().to(upload_to_blossom))
-
-            //WebSockets
+            
+            // WebSockets
             .route("/ws/{room_id}", web::get().to(ws_index)) // VideoConference
 
-            //Global Authentication
+            // Global Authentication
             .route("/api/login/challenge", web::get().to(get_challenge))
             .route("/api/signup", web::post().to(register_user))
             .route("/api/verify", web::get().to(verify_token))
-            .route("api/logout", web::post().to(logout_user))
-            .route("sign_lawyer", web::post().to(sign_lawyer))
+            .route("/api/logout", web::post().to(logout_user))
+            .route("/sign_lawyer", web::post().to(sign_lawyer))
             
-            //Client Authentication
+            // Client Authentication
             .route("/api/login/verify", web::post().to(verify_login))
             
-            //Lawyer Authentication
+            // Lawyer Authentication
             .route("/api/login/verify_lawyer", web::post().to(verify_lawyer_login))
             .route("/api/user_promote", web::post().to(promote_user))
             .route("/api/idp_verify", web::post().to(verify_id))
-            .route("/api/verify", web::get().to(verify_token))
             .route("/api/badge", web::post().to(sign_lawyer))            
 
-            //Database
-            // .route("/bookings/{lawyer_id}", web::get().to(get_lawyer_available_slots))
+            // Database
             .route("/lawyer_unavailable_slots", web::get().to(get_my_unavailable_slots))
             .route("/lawyer_unavailable_slots/{lawyer_id}", web::get().to(get_lawyer_unavailable_slots))
             .route("/add_booked_slot", web::post().to(add_booked_slot))
             .route("/get_my_bookings/{lawyer_id}", web::get().to(get_user_bookings_from_a_lawyer))
-
-            // .route("/lawyer_all_slots", web::get().to(get_all_lawyer_slots))
             .route("/lawyers", web::get().to(get_lawyers))
             .route("/db_api/users", web::get().to(get_users_table))
             .route("/db_api/user", web::get().to(get_user_info))
-            .route("db_api/rooms", web::get().to(get_rooms))
-            .route("db_api/join_room/{room_id}", web::post().to(join_room))
+            .route("/db_api/rooms", web::get().to(get_rooms))
+            .route("/db_api/join_room/{room_id}", web::post().to(join_room))
             .route("/db_api/leave_room/{room_id}", web::post().to(leave_room))
             .route("/db_api/user_room", web::get().to(get_user_room))
             .route("/db_api/data", web::get().to(get_data))
             .route("/add_unavailable_slot", web::post().to(add_unavailable_slot))
-
-
-
-            //.app_data(web::Data::new(chat_server.clone()))
-            .route("/ai_chat", web::post().to(handle_chat)) // Chat API
-            //.route("/chat", web::get().to(ws_chat)) // WebSocket route
             
-    })
-    .bind_openssl(("0.0.0.0", 6969), builder)?
-    // .bind(("0.0.0.0", 6969))?
-    .run()
-    .await
+            // AI Chat
+            .route("/ai_chat", web::post().to(handle_chat))
+    };
+
+    // Start HTTP or HTTPS server depending on USE_HTTPS
+    if use_https {
+        println!("Starting HTTPS server on 0.0.0.0:6969");
+        let mut builder = SslAcceptor::mozilla_intermediate(SslMethod::tls()).unwrap();
+        builder
+            .set_private_key_file("../localhost+2-key.pem", SslFiletype::PEM)
+            .unwrap();
+        builder
+            .set_certificate_chain_file("../localhost+2.pem")
+            .unwrap();
+
+        HttpServer::new(app_factory)
+            .bind_openssl(("0.0.0.0", 6969), builder)?
+            .run()
+            .await
+    } else {
+        println!("Starting HTTP server on 0.0.0.0:6969");
+        HttpServer::new(app_factory)
+            .bind(("0.0.0.0", 6969))?
+            .run()
+            .await
+    }
 }
