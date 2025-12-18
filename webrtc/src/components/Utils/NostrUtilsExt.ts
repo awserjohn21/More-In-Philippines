@@ -92,7 +92,7 @@ export const fetchMetadata = async (pubkey: string): Promise<any | null> => {
 // ===============================================================================
 // ================= ** Publish Metadata Using Extension ** ======================
 // ===============================================================================
-export const publishMetadataExtension = async (displayName: string, bio: string, lnUrl: string, fileUrl?: string ) => {
+export const publishMetadataExtension = async (displayName: string, bio: string, lnUrl: string, fileUrl?: string, bannerUrl?: string ) => {
   // const RELAYS = useNostrState.getState().relays;
   try {
       const nostrExtension = (window as any).nostr;
@@ -114,6 +114,7 @@ export const publishMetadataExtension = async (displayName: string, bio: string,
           about: bio,
           lud16: lnUrl,
           picture: fileUrl ?? undefined,
+          banner: bannerUrl ?? undefined
       };
 
       // Prepare event object

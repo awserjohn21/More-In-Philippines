@@ -26,6 +26,7 @@ function CGenerateKey() {
         e.preventDefault();
     
         const defaultProfilePic = "https://www.pngall.com/wp-content/uploads/5/Profile-Male-PNG.png";
+        const defaultBannerPic = "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTK1t1LCBqSBTxyrVY0xy_7fXXi9Sn1GdaSJQ&s";
     
         const privateKey = generateSecretKey();
         const publicKey = getPublicKey(privateKey);
@@ -68,7 +69,7 @@ function CGenerateKey() {
             console.log(userinfo.data);
     
             // Publish metadata to Nostr with the correct profile pic URL
-            await publishMetadata(newNsec, registerData.name, fileUrl);
+            await publishMetadata(newNsec, registerData.name, fileUrl, defaultBannerPic);
     
             clearFormData();
             setSignupComplete(true);

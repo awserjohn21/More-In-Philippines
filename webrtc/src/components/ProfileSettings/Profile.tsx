@@ -21,6 +21,8 @@ function Profile() {
     const [preview, setPreview] = useState<string | null>(null);
     const [lnUrl, setLnUrl] = useState("");
     const [bio, setBio] = useState("");
+    const [banner , setBanner] = useState<string | null>(null);
+    const [bannerPreview, setBannerPreview] = useState<string | null>(null);
 
     useEffect(() => {
         const fetchUser = async () => {
@@ -41,6 +43,9 @@ function Profile() {
 
                 const bio = metadata?.about || "";
                 const lnUrl = metadata?.lud16 || "";
+
+                const banner = metadata?.banner || "";
+                setBanner(banner);
 
                 setBio(bio);
                 setLnUrl(lnUrl);
@@ -75,6 +80,10 @@ function Profile() {
                     setLnUrl={setLnUrl}
                     bio={bio}
                     setBio={setBio}
+                    banner={banner}
+                    setBanner={setBanner}
+                    bannerPreview={bannerPreview}
+                    setBannerPreview={setBannerPreview}
                 />
                 <RelaySettings />
                 <ServerSettings/>
