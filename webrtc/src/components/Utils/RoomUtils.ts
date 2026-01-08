@@ -3,7 +3,7 @@ import { useQuillState } from "../States/QuillStates";
 import { useCallTypes } from "../States/GlobalTypes";
 import * as Y from "yjs";
 import { NavigateFunction } from "react-router-dom";
-import { fetchMetadata, convertToHex } from './NostrUtilsExt';
+import { fetchMetadata, convertToHex } from './NostrUtilsGlobal';
 import axios from "axios";
 
 // Only utility, no React hook

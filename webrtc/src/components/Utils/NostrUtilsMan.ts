@@ -1,5 +1,8 @@
-import { SimplePool, nip19, kinds, type Event, getPublicKey, finalizeEvent } from "nostr-tools";
-import { Relay, Filter} from 'nostr-tools';
+import { SimplePool, nip19, getPublicKey, finalizeEvent } from "nostr-tools";
+import { sha256 } from "@noble/hashes/sha256";
+import axios from "axios";
+
+
 import { useNostrState } from "../States/NostrStates";
 
 const pool = new SimplePool();
@@ -10,6 +13,14 @@ export const DEFUALT_RELAYS = [
   "wss://nos.lol/",
   "wss://nostr.wine/"
 ];
+
+const PRIMARY_SERVERS = useNostrState.getState().servers;
+const BACKUP_SERVERS = JSON.parse(localStorage.getItem("servers") || "[]");
+
+const serversToUse: string[] =
+PRIMARY_SERVERS && PRIMARY_SERVERS.length > 0
+  ? PRIMARY_SERVERS
+  : BACKUP_SERVERS;
 
 const PRIMARY_RELAYS = useNostrState.getState().relays;
 const BACKUP_RELAYS = JSON.parse(localStorage.getItem("relays") || "[]");
@@ -22,7 +33,7 @@ PRIMARY_RELAYS && PRIMARY_RELAYS.length > 0
 // ===============================================================================
 // ============= ** Publish Metadata Manually using nsec ** ======================
 // ===============================================================================
-export const publishMetadata = async (nsec: string, displayName: string, bio: string, lnUrl: string, profilePicture?: string, banner?: string) => {
+export const publishMetadata = async (nsec: string, displayName: string, bio?: string, lnUrl?: string, profilePicture?: string, banner?: string) => {
   console.log(typeof nsec);
 
   const metadata ={ 
@@ -72,20 +83,8 @@ export const publishBadge = async (seckey: string, badge: any) => {
 
   const signedEvent =  finalizeEvent(badge, sk);
 
-  // Publish to all relays and log results
-  // const publishPromises = relaysToUse.map(async (url) => {
-  //   try {
-  //     await pool.publish([url], signedEvent);
-  //     console.log(`✅ Published to ${url}`);
-  //   } catch (err) {
-  //     console.error(`❌ Failed to publish to ${url}:`, err);
-  //   }
-  // });
-
   await pool.publish(relaysToUse, signedEvent)
 
-  // Wait for all relay results
-  // await Promise.all(publishPromises);
 }
 
 // ===============================================================================
@@ -141,3 +140,70 @@ export const publishServerList = async (nsec: string, servers: string[]) => {
   console.log("Server List Published");
   await pool.publish(relaysToUse, signedEvent)
 };
+
+export const uploadBlossom = async(file: File, nsec: string) => {
+  const blossomBaseUrl = serversToUse[0];
+
+  const base = blossomBaseUrl.trim().replace(/\/+$/, "");
+  const blossomUrl = `${base}/upload`;
+
+  const {type, data} = nip19.decode(nsec);
+
+  if(!file) {
+    alert("Please select a file first.");
+    return;
+  }
+
+  if (type !== "nsec") {
+    throw new Error("Invalid nsec key format");
+  }
+
+  try {
+    // Convert file to bytes
+    const fileBytes = new Uint8Array(await file.arrayBuffer());
+
+    // Compute SHA-256 hash
+    const sha = sha256(fileBytes);
+    const shaHex = Array.from(sha)
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
+
+    // Get Nostr pubkey via nsec
+    const pubkey = getPublicKey(data);
+    const created_at = Math.floor(Date.now() / 1000);
+    const expiration = created_at + 3600;
+    
+    // Create the unsigned event
+    const unsignedEvent = {
+      kind: 24242,
+      pubkey,
+      created_at,
+      content: `Upload ${file.name}`,
+      tags: [
+          ["t", "upload"],
+          ["x", shaHex],
+          ["expiration", expiration.toString()],
+      ],
+    };
+
+    // Sign manually
+    const signedEvent = finalizeEvent(unsignedEvent, data);
+
+    // Create AuthHeader
+    const authHeader = btoa(JSON.stringify(signedEvent));
+
+    // Upload to Blossom
+    const response = await axios.put(blossomUrl, file, {
+      headers: {
+        "Content-Type": file.type || "application/octet-stream",
+        Authorization: `Nostr ${authHeader}`,
+      },
+      maxBodyLength: Infinity,
+    });
+
+    return response.data.url    
+  } catch (error) {
+    console.error("Blossm Upload Error", error);
+    throw error
+  }
+}

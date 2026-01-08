@@ -3,7 +3,7 @@ import '../../App.css'
 import { Container, Row, Col, Navbar, Nav } from 'react-bootstrap';
 import { useNavigate } from 'react-router-dom';
 import { generateRooms, joinRoom } from '../../components/Utils/RoomUtils';
-import { fetchRelays, fetchServers } from '../Utils/NostrUtilsExt';
+import { fetchRelays, fetchServers } from '../Utils/NostrUtilsGlobal';
 import axios from 'axios';
 import { API_URL } from '../../config/api';
 import { useNostrState } from '../States/NostrStates';

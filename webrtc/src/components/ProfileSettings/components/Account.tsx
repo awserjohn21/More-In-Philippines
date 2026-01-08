@@ -4,7 +4,7 @@ import { FaUserCog } from "react-icons/fa";
 import axios from "axios";
 
 import { API_URL } from "../../../config/api";
-import { publishMetadata } from "../../Utils/NostrUtilsMan";
+import { publishMetadata, uploadBlossom } from "../../Utils/NostrUtilsMan";
 import { publishMetadataExtension, uploadBlossomExt } from "../../Utils/NostrUtilsExt";
 import { useNostrState } from "../../States/NostrStates";
 
@@ -77,20 +77,23 @@ export default function AccountSettings({
       let uploadedUrl = picture;
       let uploadedBanner = banner;
 
+      const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
+      const signerType = accountInfo.signerType;
+
       // Upload profile picture
       if (file) {
-        if (serverType === "blossom") uploadedUrl = await uploadBlossomExt(file);
+        if (serverType === "blossom" && signerType === "nip-07") uploadedUrl = await uploadBlossomExt(file);
+        else if (serverType === "blossom" && signerType === "nsec") uploadedUrl = await uploadBlossom(file, accountInfo.nsec);
         else if (serverType === "s3") uploadedUrl = await uploadS3(file);
       }
 
       // Upload banner
       if (bannerFile) {
-        if (serverType === "blossom") uploadedBanner = await uploadBlossomExt(bannerFile);
+        if (serverType === "blossom" && signerType === "nip-07") uploadedBanner = await uploadBlossomExt(bannerFile);
+        else if (serverType === "blossom" && signerType === "nsec") uploadedBanner = await uploadBlossom(bannerFile, accountInfo.nsec);
         else if (serverType === "s3") uploadedBanner = await uploadS3(bannerFile);
       }
 
-      const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
-      const signerType = accountInfo.signerType;
 
       if (signerType === "nip-07") {
         await publishMetadataExtension(name, bio, lnUrl, uploadedUrl || undefined, uploadedBanner || undefined);

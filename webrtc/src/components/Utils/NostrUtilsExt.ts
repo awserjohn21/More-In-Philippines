@@ -1,5 +1,4 @@
-import { SimplePool, nip19, kinds, type Event, getPublicKey, finalizeEvent } from "nostr-tools";
-import { Relay, Filter} from 'nostr-tools';
+import { SimplePool } from "nostr-tools";
 import { sha256 } from "@noble/hashes/sha256";
 import axios from "axios";
 
@@ -14,80 +13,20 @@ export const DEFAULT_RELAYS = [
   "wss://nostr.wine/"
 ];
 
-const PRIMARY_SERVERS = useNostrState.getState().servers;
-const BACKUP_SERVERS = JSON.parse(localStorage.getItem("servers") || "[]");
+function getServers(): string[] {
+  const state = useNostrState.getState();
+  const backup = JSON.parse(localStorage.getItem("servers") || "[]");
 
-const serversToUse: string[] =
-PRIMARY_SERVERS && PRIMARY_SERVERS.length > 0
-  ? PRIMARY_SERVERS
-  : BACKUP_SERVERS;
+  return state.servers.length > 0 ? state.servers : backup;
+}
 
-const PRIMARY_RELAYS = useNostrState.getState().relays;
-const BACKUP_RELAYS = JSON.parse(localStorage.getItem("relays") || "[]");
+function getRelays(): string[] {
+  const state = useNostrState.getState();
+  const backup = JSON.parse(localStorage.getItem("relays") || "[]");
 
-const relaysToUse: string[] =
-PRIMARY_RELAYS && PRIMARY_RELAYS.length > 0
-  ? PRIMARY_RELAYS
-  : BACKUP_RELAYS;
+  return state.relays.length > 0 ? state.relays : backup;
+}
 
-// ===============================================================================
-// ====================== **Convert npub to hex** ================================
-// ===============================================================================
-export const convertToHex = (npub: string): string | null => {
-  try {
-    const decoded = nip19.decode(npub);
-    // console.log(decoded.data);
-    return decoded.type === 'npub' ? decoded.data : null;
-    
-  } catch (error) {
-    console.error("Invalid npub", error);
-    return null;
-  }
-};
-
-// ===============================================================================
-// ========================== ** Fetch Metadata ** ===============================
-// ===============================================================================
-export const fetchMetadata = async (pubkey: string): Promise<any | null> => {
-
-  return new Promise((resolve, reject) => {
-    // getSigningKey();
-    try {
-      const sub = pool.subscribeMany(
-        relaysToUse,
-          {
-            kinds: [kinds.Metadata],
-            authors: [pubkey],
-            limit: 1,
-          },
-        
-        {
-          onevent(event: Event, relayUrl?: string) {
-            console.log(`✅ Received event from relay: ${relayUrl}`);
-            try {
-              const metadata = JSON.parse(event.content);
-              resolve(metadata); // ✅ raw JSON object
-              sub.close();
-            } catch (err) {
-              console.error("Failed to parse metadata", err);
-              resolve(null);
-            }
-          },
-          oneose(relayUrl?: string) {
-            console.log(`🔒 End of stream from relay: ${relayUrl}`);
-            setTimeout(() => {
-              sub.close();
-              resolve(null); // resolve null if nothing was found
-            }, 1000);
-          },
-        }
-      );
-    } catch (error) {
-      console.error("Failed to connect to relay", error);
-      reject(error);
-    }
-  });
-};
 
 // ===============================================================================
 // ================= ** Publish Metadata Using Extension ** ======================
@@ -95,6 +34,7 @@ export const fetchMetadata = async (pubkey: string): Promise<any | null> => {
 export const publishMetadataExtension = async (displayName: string, bio: string, lnUrl: string, fileUrl?: string, bannerUrl?: string ) => {
   // const RELAYS = useNostrState.getState().relays;
   try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const nostrExtension = (window as any).nostr;
 
       if (!nostrExtension || typeof nostrExtension.signEvent !== "function") {
@@ -131,7 +71,9 @@ export const publishMetadataExtension = async (displayName: string, bio: string,
 
       console.log("Signed metadata event:", signedEvent);
 
-      await pool.publish(relaysToUse, signedEvent)
+      const relays = getRelays();
+
+      await pool.publish(relays, signedEvent)
 
   } catch (err) {
       console.error("Error publishing metadata:", err);
@@ -140,48 +82,10 @@ export const publishMetadataExtension = async (displayName: string, bio: string,
 
 
 // ===============================================================================
-// ===================== ** Fetch List of Relays ** ==============================
-// ===============================================================================
-export const fetchRelays = async () => {
-  const accountInfo = localStorage.getItem("accountInfo");
-  const pk = accountInfo ? JSON.parse(accountInfo) : null;
-  const authors = [pk.pubkey];
-
-  const relay = await Relay.connect(DEFAULT_RELAYS[0]);
-  const allRelays = new Set<string>();
-  const filter: Filter = { kinds: [10002], authors, limit: 10 };
-
-  const sub = relay.subscribe([filter], {
-    onevent(event) {
-      const urlTags = event.tags
-        .filter(tag => tag[0] === "r")
-        .map(tag => tag[1]);
-
-      urlTags.forEach((url) => allRelays.add(url));
-
-      // ❗ fix: only update if non-empty
-      if (urlTags.length > 0) {
-        useNostrState.getState().setRelays(urlTags);
-      }
-    },
-  });
-
-  await new Promise((res) => setTimeout(res, 3000));
-
-  sub.close();
-  relay.close();
-
-  const finalList = Array.from(allRelays);
-
-  // ❗ Return the relays properly
-  return finalList.length > 0 ? finalList : DEFAULT_RELAYS;
-};
-
-
-// ===============================================================================
 // ====================== **Publish Relay List** =================================
 // ===============================================================================
 export const publishRelayListExt =  async(relays: string[]) => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const nostr = (window as any).nostr;
   if (!nostr) throw new Error("NIP-07 extension not available.");
 
@@ -221,60 +125,12 @@ export const publishRelayListExt =  async(relays: string[]) => {
   }
 }
 
-// ===============================================================================
-// ===================== ** Fetch List of Media Servers ** =======================
-// ===============================================================================
-export const fetchServers = async (): Promise<string[]> => {
-  const accountInfo = localStorage.getItem("accountInfo");
-  const pk = accountInfo ? JSON.parse(accountInfo) : null;
-  const authors = [pk.pubkey];
-
-  const relay = await Relay.connect(DEFAULT_RELAYS[0]);
-  const foundServers = new Set<string>();
-
-  const filter: Filter = { kinds: [10063], authors, limit: 10 };
-
-  const sub = relay.subscribe([filter], {
-    onevent(event) {
-      const urlTags = event.tags
-        .filter(tag => tag[0] === "server")
-        .map(tag => tag[1]);
-
-      urlTags.forEach(url => foundServers.add(url));
-    }
-  });
-
-  await new Promise(res => setTimeout(res, 5000));
-
-  sub.close();
-  relay.close();
-
-  const finalList = Array.from(foundServers);
-
-  // ❗ If nothing found → force AWS mode
-  if (finalList.length === 0) {
-    useNostrState.getState().setServerType("aws");
-    localStorage.setItem("serverType", "aws");
-    return [];
-  }
-
-  // Otherwise → Blossom mode
-  useNostrState.getState().setServerType("blossom");
-  localStorage.setItem("serverType", "blossom");
-
-  // Also update servers list
-  useNostrState.getState().setServers(finalList);
-  localStorage.setItem("servers", JSON.stringify(finalList));
-
-  return finalList;
-};
-
-
 
 // ===============================================================================
 // ====================== **Publish Media Server List** ==========================
 // ===============================================================================
 export const publishServerListExt = async (servers: string[])  => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const nostr = (window as any).nostr;
   if (!nostr) throw new Error("NIP-07 extension not available.");
 
@@ -315,7 +171,8 @@ export const publishServerListExt = async (servers: string[])  => {
 }
 
 export const uploadBlossomExt = async(file: File) => {
-    const blossomBaseUrl = serversToUse[0];
+  const servers = getServers();
+    const blossomBaseUrl = servers[0];
 
     // Normalize URL: trim spaces + remove trailing slashes
     const base = blossomBaseUrl.trim().replace(/\/+$/, "");

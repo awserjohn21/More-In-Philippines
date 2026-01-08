@@ -4,12 +4,12 @@ import { useNavigate } from "react-router-dom";
 import axios from "axios";
 
 import { API_URL } from "../../config/api";
-import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsExt";
+import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal";
 
 import AccountSettings from "./components/Account";
 import RelaySettings from "./components/Relays";
 import AccountKeys from "./components/Keys";
-import LightningSettings from "./components/Lightning";
+// import LightningSettings from "./components/Lightning";
 import ServerSettings from "./components/Servers";
 
 
@@ -60,7 +60,7 @@ function Profile() {
             }
         };
         fetchUser();
-    }, []);
+    },);
 
     return (
         <Container className="bg-white border border-2 border-dark rounded-4 shadow-sm mt-5 p-4"
