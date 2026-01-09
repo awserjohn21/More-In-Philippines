@@ -89,8 +89,28 @@ const QuillEditor: React.FC = () => {
     }
   }, [selectedQuill]);
   
+  const handleDownload = () => {
+    
+  }
+
   return (
-    <div ref={editorContainerRef} style={{ height: "75vh", width: "100%" }} />
+    <div style={{ width: "100%" }}>
+    <button
+      onClick={handleDownload}
+      style={{
+        marginBottom: "10px",
+        padding: "6px 12px",
+        cursor: "pointer",
+      }}
+    >
+      Download
+    </button>
+
+    <div
+      ref={editorContainerRef}
+      style={{ height: "75vh", width: "100%" }}
+    />
+  </div>
   );
 };
 
