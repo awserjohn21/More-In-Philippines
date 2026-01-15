@@ -66,3 +66,14 @@ pub struct NewBookedSlot {
     pub end_time: chrono::NaiveDateTime,
     pub lawyer_id: i32
 }
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RequestApproval {
+    pub id: i64,
+    pub lawyer_id: i64,
+    pub document1: Option<String>,
+    pub document2: Option<String>,
+    pub status: String,
+    pub created_at: Option<NaiveDate>,
+    pub updated_at:Option<NaiveDate>
+}

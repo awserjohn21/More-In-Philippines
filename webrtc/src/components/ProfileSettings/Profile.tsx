@@ -11,6 +11,7 @@ import RelaySettings from "./components/Relays";
 import AccountKeys from "./components/Keys";
 // import LightningSettings from "./components/Lightning";
 import ServerSettings from "./components/Servers";
+import ApprovalRequests from "./components/ApprovalRequests";
 
 
 function Profile() {
@@ -21,8 +22,9 @@ function Profile() {
     const [preview, setPreview] = useState<string | null>(null);
     const [lnUrl, setLnUrl] = useState("");
     const [bio, setBio] = useState("");
-    const [banner , setBanner] = useState<string | null>(null);
+    const [banner, setBanner] = useState<string | null>(null);
     const [bannerPreview, setBannerPreview] = useState<string | null>(null);
+    const [isLawyer, setIsLawyer] = useState(false);
 
     useEffect(() => {
         const fetchUser = async () => {
@@ -33,12 +35,13 @@ function Profile() {
 
                 const npub = db_result.data.user.npub;
                 setNpub(npub);
+                setIsLawyer(db_result.data.user.is_lawyer || false);
 
                 const pubkey = convertToHex(npub);
                 const metadata = await fetchMetadata(pubkey as string);
 
                 const username = metadata?.display_name || metadata?.name || npub;
-                const profilePic = metadata?.picture 
+                const profilePic = metadata?.picture
                     || "https://www.pngall.com/wp-content/uploads/5/Profile-Male-PNG.png";
 
                 const bio = metadata?.about || "";
@@ -53,7 +56,7 @@ function Profile() {
                 setName(username);
                 setPicture(profilePic);
                 setPreview(profilePic);
-                
+
             } catch (err) {
                 console.error(err);
                 navigate("/");
@@ -64,8 +67,8 @@ function Profile() {
 
     return (
         <Container className="bg-white border border-2 border-dark rounded-4 shadow-sm mt-5 p-4"
-                   style={{ maxWidth: "800px" }}>
-            
+            style={{ maxWidth: "800px" }}>
+
             <h1 className="mb-4 text-center fw-bold">Profile Settings</h1>
 
             <Accordion defaultActiveKey="0" flush>
@@ -86,7 +89,8 @@ function Profile() {
                     setBannerPreview={setBannerPreview}
                 />
                 <RelaySettings />
-                <ServerSettings/>
+                <ServerSettings />
+                {isLawyer && <ApprovalRequests />}
                 <AccountKeys npub={npub} />
                 {/* <LightningSettings /> */}
 

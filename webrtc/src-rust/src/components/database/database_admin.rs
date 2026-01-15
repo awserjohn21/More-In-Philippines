@@ -1,7 +1,7 @@
 use actix_web::{web, HttpResponse, Responder, HttpRequest};
 
 use crate::components::structs::auth::UserInfo; 
-use crate::components::structs::database::{RoomInfo, DataInfo};
+use crate::components::structs::database::{RoomInfo, DataInfo, RequestApproval};
 use crate::components::authentication::global_auth::check_auth;
 
 
@@ -71,6 +71,32 @@ pub async fn get_data(
 
     match result {
         Ok(tickets) => HttpResponse::Ok().json(tickets),
+        Err(e) => {
+            eprintln!("Database query failed: {:?}", e);
+            HttpResponse::InternalServerError().body("Database error")
+        }
+    }
+}
+
+pub async fn fetch_approvals (
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>
+) -> impl Responder {
+    let claims = match check_auth(&req) {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+    
+    let result = sqlx::query_as!(
+        RequestApproval,
+        "Select id, lawyer_id, document1, document2, status, created_at::date as created_at, updated_at::date as updated_at from approval WHERE lawyer_id = $1",
+        claims.user_id
+    ).
+    fetch_all(pool.get_ref())
+    .await;
+
+    match result {
+        Ok(approvals) => HttpResponse::Ok().json(approvals),
         Err(e) => {
             eprintln!("Database query failed: {:?}", e);
             HttpResponse::InternalServerError().body("Database error")
