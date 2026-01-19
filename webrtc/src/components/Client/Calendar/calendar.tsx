@@ -440,6 +440,16 @@ Time: ${slot.display}`,
   const renderMonthView = () => {
     const daysOfWeek = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
+    // Calculate the day of the week the month starts on (0 = Monday, 6 = Sunday)
+    const firstDayOfMonth = monthStart.getDay();
+    // Adjust so Monday = 0, Sunday = 6 (since getDay() returns 0 = Sunday)
+    const startDayOffset = firstDayOfMonth === 0 ? 6 : firstDayOfMonth - 1;
+
+    // Create empty cells for days before the month starts
+    const emptyCells = Array.from({ length: startDayOffset }, (_, i) => (
+      <div key={`empty-${i}`} className={styles.dayCell} style={{ visibility: 'hidden' }}></div>
+    ));
+
     return (
       <div className={styles.monthView}>
         <div className={styles.monthHeader}>
@@ -469,6 +479,7 @@ Time: ${slot.display}`,
         </div>
 
         <div className={styles.daysGrid}>
+          {emptyCells}
           {monthDays.map((day) => {
             const indicator = getAvailabilityIndicator(day);
             const isPastDate = isBefore(startOfDay(day), startOfDay(new Date()));
