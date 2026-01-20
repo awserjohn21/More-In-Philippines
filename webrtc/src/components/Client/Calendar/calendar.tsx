@@ -50,7 +50,6 @@ interface ChatMessage {
 }
 
 export default function Calendar() {
-  const navigate = useNavigate();
   const { state } = useLocation();
   const lawyer = state?.lawyer ?? { name: "Unknown", image: "", about: "", npub: "" };
   const { lawyerId } = useParams<{ lawyerId: string }>();
@@ -66,6 +65,9 @@ export default function Calendar() {
   const [chatOpen, setChatOpen] = useState(false);
   const [hover, setHover] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [isProBonoOpen, setIsProBonoOpen] = useState(false);
+  const [declarationFile, setDeclarationFile] = useState<File | null>(null);
+  const [indigencyFile, setIndigencyFile] = useState<File | null>(null);
 
   // -- data state
   const [unavailableSlots, setUnavailableSlots] = useState<UnavailableSlot[]>([]);
@@ -327,6 +329,7 @@ export default function Calendar() {
   const goToNextMonth = () => setCurrentDate((d) => addMonths(d, 1));
 
   // ---------------------- handlers ----------------------
+
   const handleDayClick = (day: Date) => {
     const isPastDate = isBefore(startOfDay(day), startOfDay(new Date()));
     if (isPastDate) return;
@@ -361,21 +364,10 @@ export default function Calendar() {
       return;
     }
 
-    try {
-      await sendNip04DM({
-        relays: RELAYS,
-        senderNsec: userNsec,
-        recipientNpub: lawyerNpub,
-        message: `New appointment request:
-Date: ${format(selectedDate, "MMMM d, yyyy")}
-Time: ${slot.display}`,
-      });
+    setChatOpen(false);
 
-      setShowPaymentModal(true);
-    } catch (err) {
-      console.error("Failed to send NIP-17 DM:", err);
-      alert("Failed to send appointment request. Check console for details.");
-    }
+    setShowPaymentModal(true);
+
   };
 
   const handleSendCustomDM = async () => {
@@ -635,7 +627,7 @@ Time: ${slot.display}`,
 
   return (
     <div className={styles.pageWrapper}>
-      <button className={styles.backBtn} onClick={() => navigate(-1)}>Back</button>
+      {/* <button className={styles.backBtn} onClick={() => navigate(-1)}>Back</button> */}
       <div className={styles.bookingCard}>
 
         {/* LEFT: Lawyer info */}
@@ -656,15 +648,35 @@ Time: ${slot.display}`,
             <div>Web conferencing details provided upon confirmation.</div>
           </div>
 
-          <button
-            className={styles.chatBtn}
-            onClick={() => setChatOpen(true)}
-          >
-            Send encrypted message
-          </button>
+          <div className={styles.buttonGroup}>
+            <button
+              className={styles.chatBtn}
+              onClick={() => setChatOpen(true)}
+            >
+              Send encrypted message
+            </button>
 
+            <div className={styles.probonoWrapper}>
+              <button
+                className={styles.submitDocs}
+                onClick={() => setIsProBonoOpen(true)}
+              >
+                Apply for Pro bono
+              </button>
+
+              <span className={styles.infoWrapper}>
+                <span className={styles.infoIcon}>?</span>
+                <span className={styles.tooltip}>
+                  Pro bono means free legal services provided to those who cannot afford them.
+                </span>
+              </span>
+            </div>
+          </div>
+
+
+          {/* LEFT PANE - Add this after the Cert section */}
           <div className={styles.Cert}>
-            <div>Here’s why I’m the GOAT</div>
+            <div>Here's why I'm the GOAT</div>
 
             <img
               src="/src/static/6AMJLM4.jpg"
@@ -672,8 +684,9 @@ Time: ${slot.display}`,
               className={styles.certImage}
             />
 
-            <div>and that’s why I’m your GOAT — today, tomorrow, and every time you need someone who delivers.</div>
+            <div>and that's why I'm your GOAT — today, tomorrow, and every time you need someone who delivers.</div>
           </div>
+
 
           {/* footer small links */}
           <div className={styles.footerLinks}>
@@ -691,8 +704,11 @@ Time: ${slot.display}`,
             {selectedDate ? renderDayView() : renderMonthView()}
 
             <div className={styles.timezoneRow}>
-              <span style={{ marginRight: 8 }}>🌐</span>
-              Philippine Standard Time (UTC+8)
+              <span style={{ color: "#22c55e", fontWeight: 600, fontSize: "20px", marginRight: 4, marginBottom: 4 }}>●</span> Slots available
+              &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+              <span style={{ color: "#eab308", fontWeight: 600, fontSize: "20px", marginRight: 4, marginBottom: 4 }}>●</span> Limited availability
+              &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+              <span style={{ color: "#ef4444", fontWeight: 600, fontSize: "20px", marginRight: 4, marginBottom: 4 }}>●</span> Fully booked
             </div>
           </div>
 
@@ -801,7 +817,118 @@ Time: ${slot.display}`,
           timeSlotDisplay={getSelectedTimeSlotDisplay()}
           slotStartTime={getSelectedTimeSlotTimes().start}
           slotEndTime={getSelectedTimeSlotTimes().end}
+          onPaymentSuccess={async () => {
+            console.log('Payment succeeded! Notify lawyer or refresh UI here.');
+            const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
+            const userNsec = accountInfo.nsec;
+
+            if (!userNsec || !lawyerNpub) return;
+
+            const availableSlots = getAvailableSlotsForDate(selectedDate!);
+            const slot = availableSlots.find((s) => s.id === selectedTimeSlot);
+            if (!slot) return;
+
+            try {
+              await sendNip04DM({
+                relays: RELAYS,
+                senderNsec: userNsec,
+                recipientNpub: lawyerNpub,
+                message: `New video conference:
+Date: ${format(selectedDate!, "MMMM d, yyyy")}
+Time: ${slot.display}`,
+              });
+
+            } catch (err) {
+              console.error("Failed to send DM after payment:", err);
+              alert("Payment successful, but failed to notify lawyer.");
+            }
+          }}
         />
+      )}
+
+
+
+      {isProBonoOpen && (
+        <div className={styles.modalOverlay} onClick={() => setIsProBonoOpen(false)}>
+          <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
+            <p className={styles.instructions}>
+              To apply for pro bono legal services, please follow these steps:
+            </p>
+            <ol className={styles.instructionList}>
+              <li>
+                Download the form: <strong>Qualified Beneficiary Declaration</strong>
+              </li>
+              <li>Fill out and notarize the declaration</li>
+              <li>Upload the completed declaration along with your <strong>Certificate of Indigency</strong> below</li>
+            </ol>
+
+            <div className={styles.downloadSection}>
+              <a
+                href="/Qualified-Beneficiary-Declaration.pdf"
+                download
+                className={styles.downloadBtn}
+              >
+                Download Form
+              </a>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!declarationFile || !indigencyFile) {
+                  alert("Please upload both the completed declaration and certificate of indigency.");
+                  return;
+                }
+
+                // TODO: submit files to backend
+                console.log("Declaration:", declarationFile);
+                console.log("Certificate of Indigency:", indigencyFile);
+
+                setIsProBonoOpen(false);
+              }}
+            >
+              <label>
+                Upload Completed Declaration (PDF only)
+                <input
+                  type="file"
+                  accept=".pdf"
+                  onChange={(e) =>
+                    e.target.files && setDeclarationFile(e.target.files[0])
+                  }
+                  required
+                />
+              </label>
+
+              {declarationFile && <p>Uploaded: {declarationFile.name}</p>}
+
+              <label>
+                Upload Certificate of Indigency (PDF only)
+                <input
+                  type="file"
+                  accept=".pdf"
+                  onChange={(e) =>
+                    e.target.files && setIndigencyFile(e.target.files[0])
+                  }
+                  required
+                />
+              </label>
+
+              {indigencyFile && <p>Uploaded: {indigencyFile.name}</p>}
+
+              <button type="submit" className={styles.submitBtn}>
+                Submit Application
+              </button>
+
+              <button
+                type="button"
+                className={styles.cancelBtn}
+                onClick={() => setIsProBonoOpen(false)}
+              >
+                Close
+              </button>
+            </form>
+          </div>
+        </div>
       )}
 
       {/* Lawyer Details Bottom Sheet */}
@@ -848,7 +975,8 @@ Time: ${slot.display}`,
 
         </div>
       </div>
-
     </div>
+
+
   );
 }

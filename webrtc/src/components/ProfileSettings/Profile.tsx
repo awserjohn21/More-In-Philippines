@@ -11,7 +11,10 @@ import RelaySettings from "./components/Relays";
 import AccountKeys from "./components/Keys";
 import LightningSettings from "./components/Lightning";
 import ServerSettings from "./components/Servers";
-
+import ProBonoCodeManager from "./components/ProBonoCodeManager";
+import { profile } from "console";
+import { set } from "date-fns";
+import { Server } from "http";
 
 function Profile() {
     const navigate = useNavigate();
@@ -21,6 +24,7 @@ function Profile() {
     const [preview, setPreview] = useState<string | null>(null);
     const [lnUrl, setLnUrl] = useState("");
     const [bio, setBio] = useState("");
+    const [lawyerId, setLawyerId] = useState<number | null>(null);
 
     useEffect(() => {
         const fetchUser = async () => {
@@ -28,6 +32,10 @@ function Profile() {
                 const db_result = await axios.get(`${API_URL}/db_api/user`, {
                     withCredentials: true
                 });
+
+                const user = db_result.data.user;
+                setNpub(user.npub);
+                setLawyerId(user.id);
 
                 const npub = db_result.data.user.npub;
                 setNpub(npub);
@@ -80,6 +88,8 @@ function Profile() {
                 <ServerSettings/>
                 <AccountKeys npub={npub} />
                 {/* <LightningSettings /> */}
+                <LightningSettings />
+                {lawyerId !== null && <ProBonoCodeManager lawyerId={lawyerId} />}
 
             </Accordion>
         </Container>
