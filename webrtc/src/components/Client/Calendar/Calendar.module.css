@@ -55,8 +55,8 @@
   cursor: pointer;
   z-index: 9999;
   transition: background 0.2s ease;
-  width: 45px;
-  height: 45px;
+  width: 47px;
+  height: 47px;
   color: #2563eb;
 }
 
@@ -128,37 +128,204 @@
   max-width: 400px; /* adjust size */
 } 
 
+.buttonGroup {
+  display: flex;
+  gap: 10px;
+  margin-top: 15px;
+  align-items: center;
+}
+
+.probonoWrapper {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Wraps icon + tooltip */
+.infoWrapper {
+  position: relative;
+  display: inline-flex;
+}
+
+/* Question mark icon */
+.infoIcon {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #e5e7eb;
+  color: #111827;
+  font-size: 12px;
+  font-weight: bold;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: help;
+}
+
+/* Tooltip hidden by default */
+.tooltip {
+  position: absolute;
+  bottom: 130%;
+  right: 0;
+  background: #111827;
+  color: white;
+  padding: 8px 10px;
+  font-size: 12px;
+  border-radius: 6px;
+  width: 220px;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(4px);
+  transition: all 0.2s ease;
+  z-index: 10;
+}
+
+.infoWrapper:hover .tooltip {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.buttonGroup {
+  display: flex;
+  gap: 0px;           /* space between buttons */
+  margin-top: 15px;
+}
+
 /* chat button */
 .chatBtn {
-  margin-top: 15px;
   background: #2563eb;
   color: white;
   padding: 12px 16px;
   border: none;
-  border-radius: 0px;
+  border-radius: 0;
   cursor: pointer;
-  font-size: 15px;
-  width: fit-content;
-  margin-left: -2px;
+  font-size: 13px;
+  margin-left: 0;
 }
 
 .chatBtn:hover {
   background: #1e4ec9;
 }
 
+/* docs button */
+.submitDocs {
+  background: #2563eb;
+  color: white;
+  padding: 12px 16px;
+  border: none;
+  border-radius: 0;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.submitDocs:hover {
+  background: #1e4ec9;
+}
+
+/* probono modal */
+.modalOverlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.4);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+}
+
+.modal {
+  background: white;
+  padding: 20px;
+  width: 100%;
+  max-width: 420px;
+}
+
+.instructions {
+  font-size: 14px;
+  margin-bottom: 10px;
+}
+
+.instructionList {
+  font-size: 13px;
+  margin-bottom: 15px;
+  padding-left: 18px;
+}
+
+.modal label {
+  display: block;
+  font-size: 13px;
+  margin-bottom: 10px;
+  margin-left: 0;
+}
+
+.modal input,
+.modal textarea {
+  width: 100%;
+  margin-top: 4px;
+  padding: 8px;
+  border-radius: 0;
+  font-size: 13px;
+  margin-left: 0;
+}
+
+.submitBtn {
+  background: #2563eb;
+  color: white;
+  padding: 10px;
+  border: none;
+  width: 100%;
+  margin-top: 10px;
+  font-size: 13px;
+  border-radius: 0px;
+  margin-left: 0;
+}
+
+.cancelBtn {
+  background: #2563eb;
+  border: none;
+  margin-top: 8px;
+  width: 100%;
+  cursor: pointer;
+  font-size: 13px;
+  border-radius: 0px;
+  margin-left: 0;
+}
+
+.downloadSection {
+  margin-bottom: 15px;
+}
+
+.downloadBtn {
+  background: #2563eb;
+  color: white;
+  padding: 10px 14px;
+  text-decoration: none;
+  font-size: 13px;
+  display: inline-block;
+  margin-bottom: 10px;
+}
+
+.downloadBtn:hover {
+  background: #1e4ec9;
+}
+
+
+
+
 /* Calendar right heading */
 .sectionTitle {
   font-size: 16px;
-  font-weight: 700;
-  margin-bottom: 16px;
+  font-weight: 600;
+  margin-bottom: 20px;
   color: #111827;
   text-align: center;
 }
 
 /* small timezone row at bottom of calendar card */
 .timezoneRow {
-  margin-top: 20px;
-  font-size: 14px;
+  margin-left: 1px;
+  margin-top: 17px;
+  font-size: 12px;
   color: #374151;
   display: flex;
   align-items: center;
@@ -290,7 +457,7 @@
 
 /* default day number (text) */
 .dayNumber {
-  font-size: 0.95rem;
+  font-size: 12px;
   font-weight: 600;
   color: #374151; /* gray-700 */
   z-index: 20;
@@ -338,8 +505,8 @@
 }
 
 .today .dayNumber {
-  color: #2563eb;
-  font-weight: 700;
+  color: red;
+  font-weight: 1000;
 }
 
 /* otherMonth */
@@ -763,7 +930,7 @@
 }
 
 .footerLinks {
-  margin-top: 35%;
+  margin-top: 38%;
   font-size: 13px;
   color: #2563eb;
   display: flex;
@@ -823,4 +990,30 @@
   .avatar { width: 56px; height: 56px; }
   .dateCircle { width: 32px; height: 32px; top: 12px; }
   .dayNumber { font-size: 0.85rem; }
+}
+
+
+/* Add these styles to your Calendar.module.css file */
+
+/* ====================================
+   RETAINER PAYMENT SECTION STYLES
+   ==================================== */
+
+.retainerButton {
+  background: transparent;
+  color: #2563eb;
+  padding: 12px 16px;
+  border: none;
+  border-radius: 0;
+  cursor: pointer;
+  font-size: 13px;
+  width: 50%;
+  display: block;       /* Allows margin auto to work */
+  margin: 0 auto;       /* Centers the button horizontally */
+  text-align: center;    /* Ensures text inside is centered */
+}
+
+.retainerButton:hover {
+  background: transparent;
+  text-decoration: underline;
 }
