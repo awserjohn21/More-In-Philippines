@@ -9,7 +9,7 @@ import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal";
 import AccountSettings from "./components/Account";
 import RelaySettings from "./components/Relays";
 import AccountKeys from "./components/Keys";
-// import LightningSettings from "./components/Lightning";
+import LightningSettings from "./components/Lightning";
 import ServerSettings from "./components/Servers";
 import ProBonoCodeManager from "./components/ProBonoCodeManager";
 import { profile } from "console";

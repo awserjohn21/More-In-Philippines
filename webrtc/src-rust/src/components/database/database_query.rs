@@ -152,9 +152,6 @@ pub async fn leave_room(pool: web::Data<sqlx::PgPool>, room_id: web::Path<i32>) 
     }
 }
 
-
-
-
 // Calendar/Booking Queries
 // pub async fn get_lawyer_available_slots(
 //     req: HttpRequest,

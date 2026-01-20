@@ -54,21 +54,7 @@ async fn main() -> std::io::Result<()> {
 
     // App factory closure
     let app_factory = move || {
-    // 🔥 Setup HTTPS with mkcert
-    // let mut builder = SslAcceptor::mozilla_intermediate(SslMethod::tls()).unwrap();
-    // builder
-    //     .set_private_key_file("../192.168.1.105+1-key.pem", SslFiletype::PEM)
-    //     .unwrap();
-    // builder
-    //     .set_certificate_chain_file("../192.168.1.105+1.pem")
-    //     .unwrap();
-
-    // println!("Serving HTTPS at https://192.168.1.100:6969");
-
-    HttpServer::new(move || {
         let cors = Cors::default()
-            // .allow_any_origin()
-            // .allowed_origin("http://192.168.1.105:5173")
             .allowed_origin("http://localhost:5173")
             .allowed_methods(vec!["GET", "POST", "PUT"])
             .allowed_headers(vec!["Content-Type"])
