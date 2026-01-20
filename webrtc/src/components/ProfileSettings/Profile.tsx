@@ -11,7 +11,6 @@ import RelaySettings from "./components/Relays";
 import AccountKeys from "./components/Keys";
 // import LightningSettings from "./components/Lightning";
 import ServerSettings from "./components/Servers";
-import ApprovalRequests from "./components/ApprovalRequests";
 
 
 function Profile() {
@@ -24,7 +23,7 @@ function Profile() {
     const [bio, setBio] = useState("");
     const [banner, setBanner] = useState<string | null>(null);
     const [bannerPreview, setBannerPreview] = useState<string | null>(null);
-    const [isLawyer, setIsLawyer] = useState(false);
+
 
     useEffect(() => {
         const fetchUser = async () => {
@@ -35,7 +34,6 @@ function Profile() {
 
                 const npub = db_result.data.user.npub;
                 setNpub(npub);
-                setIsLawyer(db_result.data.user.is_lawyer || false);
 
                 const pubkey = convertToHex(npub);
                 const metadata = await fetchMetadata(pubkey as string);
@@ -90,7 +88,6 @@ function Profile() {
                 />
                 <RelaySettings />
                 <ServerSettings />
-                {isLawyer && <ApprovalRequests />}
                 <AccountKeys npub={npub} />
                 {/* <LightningSettings /> */}
 
