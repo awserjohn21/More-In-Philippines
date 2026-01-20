@@ -2,6 +2,7 @@ import { BrowserRouter as Router, Routes, Route} from 'react-router-dom';
 import ProtectedRoute from './ProtectedRoute';
 import { useLoginState } from '../States/AuthStates';
 
+import { getCookie } from '../Utils/GlobalUtils';
 import App from '../../App';
 import SessionPage from '../SessionPage';
 import Login from '../Admin/Auth/login';
@@ -16,7 +17,7 @@ import Feed from '../Feed/feed';
 import Calendar from '../Client/Calendar/calendar';
 import LawyersPage from '../Client/Lawyers/lawyers';
 import LawyerCalendar from '../Admin/Calendar/LawyerCalendar';
-import { getCookie } from '../Utils/GlobalUtils';
+import ApprovalRequests from '../Admin/Approvals/ApprovalRequestsPage';
 import Profile from '../ProfileSettings/Profile';
 // import Step1 from '../components/Auth/credsVerification';
 // import Step2 from '../components/Auth/idVerification';
@@ -51,7 +52,7 @@ function Main() {
           <Route
             path="/admin/dashboard"
             element={
-              <ProtectedRoute condition={getCookie('npub') !== undefined} fallbackPath='/admin'>
+              <ProtectedRoute condition={getCookie('auth_token') !== undefined} fallbackPath='/admin'>
                 <AdminMain />
               </ProtectedRoute>
             }
@@ -59,7 +60,7 @@ function Main() {
           <Route
             path="/admin/profile"
             element={
-              <ProtectedRoute condition={getCookie('npub') !== undefined} fallbackPath='/admin'>
+              <ProtectedRoute condition={getCookie('auth_token') !== undefined} fallbackPath='/admin'>
                 <Profile />
               </ProtectedRoute>
             }
@@ -72,6 +73,16 @@ function Main() {
               </ProtectedRoute>
             }
           />
+
+          <Route
+            path="/admin/approvals"
+            element={
+              <ProtectedRoute condition={getCookie('auth_token') !== undefined} fallbackPath='/admin'>
+                <ApprovalRequests />
+              </ProtectedRoute>
+            }
+          />
+
 
 
           {/* <Route path='/signup/credsverification' element={<Step1 />} />

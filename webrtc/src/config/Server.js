@@ -2,10 +2,13 @@ import https from "https";
 import http from "http";
 import fs from "fs";
 import WebSocket, { WebSocketServer } from "ws";
+// import { createRequire } from "module";
+// const require = createRequire(import.meta.url);
+// const { setupWSConnection } = require("y-websocket/bin/utils.js");
 import { setupWSConnection } from "y-websocket/bin/utils.js";
 
 
-const port = 1234;
+const port = 1234;  
 
 // const server = https.createServer({
 //   key: fs.readFileSync("~/Documents/GitHub/MIL-Online/webrtc/192.168.1.105+1-key.pem"),

@@ -7,8 +7,8 @@ function RelaySettings() {
   const { relays, addRelay, removeRelay } = useNostrState();
   const [relayInput, setRelayInput] = useState("");
 
-  const accountInfo = localStorage.getItem("accountInfo");
-  const sk = accountInfo ? JSON.parse(accountInfo).sk : null;
+  // const accountInfo = localStorage.getItem("accountInfo");
+  // const sk = accountInfo ? JSON.parse(accountInfo).sk : null;
   const handleAddRelay = (e: React.FormEvent) => {
     e.preventDefault();
     if (!relayInput.trim()) return;

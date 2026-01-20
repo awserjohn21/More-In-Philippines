@@ -152,7 +152,66 @@ pub async fn leave_room(pool: web::Data<sqlx::PgPool>, room_id: web::Path<i32>) 
     }
 }
 
-pub async fn get_lawyers(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
+
+
+
+// Calendar/Booking Queries
+// pub async fn get_lawyer_available_slots(
+//     req: HttpRequest,
+//     pool: web::Data<sqlx::PgPool>,
+//     lawyer_id: web::Path<i32>,
+// ) -> impl Responder {
+//     // let _claims = match check_auth(&req) {
+//     //     Ok(c) => c,
+//     //     Err(resp) => return resp,
+//     // };
+
+//     println!("Fetching available slots for lawyer ID: {}", lawyer_id);
+
+//     // Verify the lawyer exists
+//     let lawyer_check = sqlx::query!(
+//         "SELECT id FROM users WHERE id = $1 AND is_lawyer = true",
+//         *lawyer_id
+//     )
+//     .fetch_optional(pool.get_ref())
+//     .await;
+
+//     match lawyer_check {
+//         Ok(Some(_)) => {}, // Lawyer exists and is a lawyer
+//         Ok(None) => {
+//             return HttpResponse::NotFound().body("Lawyer not found or user is not a lawyer");
+//         }
+//         Err(e) => {
+//             eprintln!("Failed to verify lawyer: {:?}", e);
+//             return HttpResponse::InternalServerError().body("Database error");
+//         }
+//     }
+
+//     // Fetch available slots for the lawyer
+//     let result = sqlx::query_as!(
+//         CalendarSlot,
+//         "SELECT id, lawyer_id, client_id, start_time, status 
+//          FROM calendar_slots 
+//          WHERE lawyer_id = $1 AND status = 'available' 
+//          ORDER BY start_time ASC",
+//         *lawyer_id
+//     )
+//     .fetch_all(pool.get_ref())
+//     .await;
+
+//     match result {
+//         Ok(slots) => HttpResponse::Ok().json(slots),
+//         Err(e) => {
+//             eprintln!("Database query failed: {:?}", e);
+//             HttpResponse::InternalServerError().body("Database error")
+//         }
+//     }
+// }
+
+pub async fn get_lawyers(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+) -> impl Responder {
     // let _claims = match check_auth(&req) {
     //     Ok(c) => c,
     //     Err(resp) => return resp,

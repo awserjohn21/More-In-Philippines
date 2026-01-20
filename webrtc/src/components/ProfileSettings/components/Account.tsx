@@ -1,129 +1,171 @@
 import { useState, ChangeEvent, FormEvent } from "react";
-import { Accordion, Button, Form, Image } from "react-bootstrap";
+import { Accordion, Button, Form, Image, Row, Col, Card } from "react-bootstrap";
 import { FaUserCog } from "react-icons/fa";
-// import { sha256 } from "@noble/hashes/sha256";
 import axios from "axios";
 
 import { API_URL } from "../../../config/api";
-import { publishMetadata } from "../../Utils/NostrUtilsMan";
+import { publishMetadata, uploadBlossom } from "../../Utils/NostrUtilsMan";
 import { publishMetadataExtension, uploadBlossomExt } from "../../Utils/NostrUtilsExt";
 import { useNostrState } from "../../States/NostrStates";
 
 interface Props {
-    name: string;
-    setName: (v: string) => void;
-    picture: string | null;
-    setPicture: (v: string | null) => void;
-    preview: string | null;
-    setPreview: (v: string | null) => void;
-    lnUrl: string;
-    setLnUrl: (v: string) => void;
-    bio: string;
-    setBio: (v: string) => void;
+  name: string;
+  setName: (v: string) => void;
+  picture: string | null;
+  setPicture: (v: string | null) => void;
+  preview: string | null;
+  setPreview: (v: string | null) => void;
+  banner: string | null;
+  setBanner: (v: string | null) => void;
+  bannerPreview: string | null;
+  setBannerPreview: (v: string | null) => void;
+  lnUrl: string;
+  setLnUrl: (v: string) => void;
+  bio: string;
+  setBio: (v: string) => void;
 }
 
+export default function AccountSettings({
+  name,
+  setName,
+  picture,
+  setPicture,
+  preview,
+  setPreview,
+  banner,
+  setBanner,
+  bannerPreview,
+  setBannerPreview,
+  bio,
+  setBio,
+  lnUrl,
+  setLnUrl,
+}: Props) {
+  const { serverType } = useNostrState();
+  const [file, setFile] = useState<File | null>(null);
+  const [bannerFile, setBannerFile] = useState<File | null>(null);
 
-export default function AccountSettings({ name, setName, picture, setPicture, preview, setPreview, bio, setBio, lnUrl, setLnUrl }: Props) {
-    const {serverType} = useNostrState();
-    const [file, setFile] = useState<File | null>(null);
+  const defaultProfilePic = "https://i.pinimg.com/736x/90/05/ef/9005ef6f70bb2a49db4c7c60e0185d3e.jpg";
+  const defaultBannerPic = "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTK1t1LCBqSBTxyrVY0xy_7fXXi9Sn1GdaSJQ&s";
 
-    const handleImageChange = (e: ChangeEvent<HTMLInputElement>) => {
-        const f = e.target.files?.[0];
-        if (f) {
-            setFile(f);
-            setPreview(URL.createObjectURL(f));
-        }
-    };
+  const handleImageChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (f) {
+      setFile(f);
+      setPreview(URL.createObjectURL(f));
+    }
+  };
 
-    const uploadS3 = async (file: File) => {
-        // 1️⃣ STEP 1 — Get the presigned upload URL
-        const res = await axios.post(`${API_URL}/api/upload`, { file_type: file.type }, {
-            withCredentials: true,
-        });
-    
-        const { upload_url, file_url } = res.data;
-    
-        // 2️⃣ STEP 2 — Upload to S3 using the signed URL
-        await axios.put(upload_url, file, {
-            headers: {
-                "Content-Type": file.type,
-            },
-        });
-    
-        // 3️⃣ STEP 3 — Return final URL stored in S3
-        return file_url;
-    };
-    
-    
+  const handleBannerChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (f) {
+      setBannerFile(f);
+      setBannerPreview(URL.createObjectURL(f));
+    }
+  };
 
-    const handleSubmit = async (e: FormEvent) => {
-        e.preventDefault();
+  const uploadS3 = async (file: File) => {
+    const res = await axios.post(`${API_URL}/api/upload`, { file_type: file.type }, { withCredentials: true });
+    const { upload_url, file_url } = res.data;
+    await axios.put(upload_url, file, { headers: { "Content-Type": file.type } });
+    return file_url;
+  };
 
-        try {
-            let uploadedUrl = picture;
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      let uploadedUrl = picture;
+      let uploadedBanner = banner;
 
-            if (file) {
-                const formData = new FormData();
-                formData.append("file", file);
-                
-                if(serverType == 'blossom'){
-                    console.log("Uploading via blossom");
-                    uploadedUrl = await uploadBlossomExt(file);
-                    console.log("UploadedURL");
-                }else if(serverType == 's3'){
-                    console.log("Uploading via s3");
-                    uploadedUrl = await uploadS3(file);
-                    console.log("UploadedURL");
-                }
-            }
+      const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
+      const signerType = accountInfo.signerType;
 
-            const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
-            const signerType = accountInfo.signerType;
-            
-            if (signerType === "nip-07") {
-                await publishMetadataExtension(name, bio, lnUrl, uploadedUrl || undefined);
-            } else {
-                const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
-                await publishMetadata(accountInfo.nsec, name, bio, lnUrl, uploadedUrl || undefined);
-            }
+      // Upload profile picture
+      if (file) {
+        if (serverType === "blossom" && signerType === "nip-07") uploadedUrl = await uploadBlossomExt(file);
+        else if (serverType === "blossom" && signerType === "nsec") uploadedUrl = await uploadBlossom(file, accountInfo.nsec);
+        else if (serverType === "s3") uploadedUrl = await uploadS3(file);
+      }
 
-            alert("Profile updated!");
-            setPicture(uploadedUrl || null);
+      // Upload banner
+      if (bannerFile) {
+        if (serverType === "blossom" && signerType === "nip-07") uploadedBanner = await uploadBlossomExt(bannerFile);
+        else if (serverType === "blossom" && signerType === "nsec") uploadedBanner = await uploadBlossom(bannerFile, accountInfo.nsec);
+        else if (serverType === "s3") uploadedBanner = await uploadS3(bannerFile);
+      }
 
-        } catch (err) {
-            console.error(err);
-            alert("Error updating profile!");
-        }
-    };
 
-    return (
-        <Accordion.Item eventKey="0" className="border rounded-3">
-            <Accordion.Header className="pe-4 fw-semibold">
-                <FaUserCog className="me-2 text-primary" /> Account Settings
-            </Accordion.Header>
+      if (signerType === "nip-07") {
+        await publishMetadataExtension(name, bio, lnUrl, uploadedUrl || undefined, uploadedBanner || undefined);
+      } else {
+        await publishMetadata(accountInfo.nsec, name, bio, lnUrl, uploadedUrl || undefined, uploadedBanner || undefined);
+      }
 
-            <Accordion.Body className="bg-light">
+      alert("Profile updated!");
+      setPicture(uploadedUrl || null);
+      setBanner(uploadedBanner || null);
+    } catch (err) {
+      console.error(err);
+      alert("Error updating profile!");
+    }
+  };
+
+  return (
+    <Accordion.Item eventKey="0" className="border rounded-3">
+      <Accordion.Header className="pe-4 fw-semibold">
+        <FaUserCog className="me-2 text-primary" /> Account Settings
+      </Accordion.Header>
+
+      <Accordion.Body className="bg-light">
+          <Card className="shadow-sm border-0">
+            {/* Banner */}
+            <div className="position-relative">
+                <Image
+                src={bannerPreview || banner || defaultBannerPic}
+                fluid
+                className="w-100 rounded-top"
+                style={{ maxHeight: "180px", objectFit: "cover" }}
+                />
+                <Form.Group className="position-absolute top-0 end-0 m-2">
+                <Form.Label className="btn btn-sm btn-outline-light">
+                    Change Banner
+                    <Form.Control type="file" accept="image/*" onChange={handleBannerChange} hidden />
+                </Form.Label>
+                </Form.Group>
+
+                {/* Profile Picture Overlapping Banner */}
+                <div
+                className="position-absolute start-50 translate-middle"
+                style={{ bottom: -200 }} // Adjust -70 to move it more or less
+                >
+                <Image
+                    src={preview || picture || defaultProfilePic}
+                    roundedCircle
+                    width={140}
+                    height={140}
+                    className="border border-3 border-primary"
+                />
+                <Form.Group className="mt-2 text-center">
+                    <Form.Label className="btn btn-outline-primary btn-sm mb-0">
+                    Change Picture
+                    <Form.Control type="file" accept="image/*" onChange={handleImageChange} hidden />
+                    </Form.Label>
+                </Form.Group>
+                </div>
+            </div>
+
+            <Card.Body style={{ paddingTop: "120px" }}> {/* Add padding to account for the overlapping profile picture */}
                 <Form onSubmit={handleSubmit}>
-
+                <Row>
+                    <Col md={12}>
                     <Form.Group className="mb-3">
                         <Form.Label>Username</Form.Label>
                         <Form.Control value={name} onChange={(e) => setName(e.target.value)} />
                     </Form.Group>
 
                     <Form.Group className="mb-3">
-                        <Form.Label>Profile Picture</Form.Label>
-                        <Form.Control type="file" accept="image/*" onChange={handleImageChange} />
-                    </Form.Group>
-
-                    {preview && (
-                        <div className="mb-3 text-center">
-                            <Image src={preview} roundedCircle width={120} height={120} />
-                        </div>
-                    )}
-
-                    <Form.Group className="mb-3">
-                        <Form.Label>About me</Form.Label>
-                        <Form.Control value={bio} onChange={(e) => setBio(e.target.value)} />
+                        <Form.Label>About Me</Form.Label>
+                        <Form.Control value={bio} onChange={(e) => setBio(e.target.value)} as="textarea" rows={3} />
                     </Form.Group>
 
                     <Form.Group className="mb-3">
@@ -131,9 +173,16 @@ export default function AccountSettings({ name, setName, picture, setPicture, pr
                         <Form.Control value={lnUrl} onChange={(e) => setLnUrl(e.target.value)} />
                     </Form.Group>
 
-                    <Button type="submit">Update Account</Button>
+                    <Button type="submit" variant="primary">
+                        Update Profile
+                    </Button>
+                    </Col>
+                </Row>
                 </Form>
-            </Accordion.Body>
-        </Accordion.Item>
-    );
+            </Card.Body>
+            </Card>
+
+      </Accordion.Body>
+    </Accordion.Item>
+  );
 }

@@ -19,7 +19,7 @@ use crate::components::authentication::client_auth::verify_login;
 use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promote_user, verify_id, sign_lawyer, verify_attribute};
 
 use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyers, get_lawyer_calendar, get_lawyer_unavailable_slots, get_my_unavailable_slots, add_unavailable_slot, add_booked_slot, get_user_bookings_from_a_lawyer};
-use crate::components::database::database_admin::{get_user_room, get_user_info, get_data};
+use crate::components::database::database_admin::{get_user_room, get_user_info, get_data, fetch_approvals};
 
 use crate::components::api::aws::get_upload_url;
 //use crate::components::userchat::{ws_chat, ChatManager};
@@ -54,7 +54,21 @@ async fn main() -> std::io::Result<()> {
 
     // App factory closure
     let app_factory = move || {
+    // 🔥 Setup HTTPS with mkcert
+    // let mut builder = SslAcceptor::mozilla_intermediate(SslMethod::tls()).unwrap();
+    // builder
+    //     .set_private_key_file("../192.168.1.105+1-key.pem", SslFiletype::PEM)
+    //     .unwrap();
+    // builder
+    //     .set_certificate_chain_file("../192.168.1.105+1.pem")
+    //     .unwrap();
+
+    // println!("Serving HTTPS at https://192.168.1.100:6969");
+
+    HttpServer::new(move || {
         let cors = Cors::default()
+            // .allow_any_origin()
+            // .allowed_origin("http://192.168.1.105:5173")
             .allowed_origin("http://localhost:5173")
             .allowed_methods(vec!["GET", "POST", "PUT"])
             .allowed_headers(vec!["Content-Type"])
@@ -102,6 +116,7 @@ async fn main() -> std::io::Result<()> {
             .route("/db_api/leave_room/{room_id}", web::post().to(leave_room))
             .route("/db_api/user_room", web::get().to(get_user_room))
             .route("/db_api/data", web::get().to(get_data))
+            .route("/db_api/approvals", web::get().to(fetch_approvals))
             .route("/add_unavailable_slot", web::post().to(add_unavailable_slot))
             
             // AI Chat
