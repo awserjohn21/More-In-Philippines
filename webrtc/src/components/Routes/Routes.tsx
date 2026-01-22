@@ -49,6 +49,25 @@ function Main() {
               </ProtectedRoute>
             }
           />
+
+          <Route
+            path="/user/lawyers"
+            element={
+              <ProtectedRoute fallbackPath='/login'>
+                <LawyersPage />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/user/lawyers/:lawyerId/bookings"
+            element={
+              <ProtectedRoute fallbackPath='/login'>
+                <Calendar />
+              </ProtectedRoute>
+            }
+          />
+
           <Route
             path="/admin/dashboard"
             element={
