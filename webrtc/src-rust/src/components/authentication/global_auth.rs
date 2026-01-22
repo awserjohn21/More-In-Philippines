@@ -262,10 +262,14 @@ pub async fn logout_user(
 pub fn check_auth(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> {
     let cookie = match req.cookie("auth_token") {
         Some(c) => c,
-        None => return Err(actix_web::HttpResponse::Unauthorized().body("No auth token")),
+        None => {
+            println!("No auth_token cookie found");
+            return Err(actix_web::HttpResponse::Unauthorized().body("No auth token"))
+        },
     };
 
     let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| "secret".into());
+
 
     let claims = match decode::<Claims>(
         cookie.value(),
@@ -273,7 +277,10 @@ pub fn check_auth(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> 
         &Validation::default(),
     ) {
         Ok(token) => token.claims,
-        Err(_) => return Err(actix_web::HttpResponse::Unauthorized().body("Invalid token")),
+        Err(e) => {
+            println!("Failed to decode JWT: {:?}", e);
+            return Err(actix_web::HttpResponse::Unauthorized().body("Invalid token"))
+        },
     };
 
     Ok(claims)

@@ -22,7 +22,10 @@ const LawyersPage: React.FC = () => {
   useEffect(() => {
     const fetchLawyers = async () => {
       try {
-        const response = await fetch(`${API_URL}/lawyers`);
+        const response = await fetch(`${API_URL}/lawyers`, {
+          method: 'GET',
+          credentials: 'include'
+        });
         if (response.ok) {
           const data = await response.json();
           const transformedLawyers: Lawyer[] = data.map((lawyer: { npub: string; id: number }) => ({

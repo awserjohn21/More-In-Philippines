@@ -209,10 +209,13 @@ pub async fn get_lawyers(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
 ) -> impl Responder {
-    // let _claims = match check_auth(&req) {
-    //     Ok(c) => c,
-    //     Err(resp) => return resp,
-    // };
+    let _claims = match check_auth(&req) {
+        Ok(c) => c,
+        Err(resp) => {
+            println!("Failed to authenticate user: {:?}", resp);
+            return resp
+        },
+    };
 
     let result = sqlx::query_as!(
         LawyerInfo,
