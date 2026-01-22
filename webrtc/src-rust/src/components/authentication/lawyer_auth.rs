@@ -114,55 +114,51 @@ pub async fn verify_lawyer_login(
         }
     };
 
+    let token = match create_jwt(user.npub.clone(), user.id, "lawyer".to_string()) {
+        Ok(token) => token,
+        Err(_) => {
+            return HttpResponse::InternalServerError().json(serde_json::json!({
+                "status": "error",
+                "message": "Failed to generate token"
+            }));
+        }
+    };
+    
+    // Always set cookie
+    let cookie = Cookie::build("auth_token", token.clone())
+        .path("/")
+        .http_only(true)
+        .same_site(SameSite::None)
+        .secure(true) // true in prod
+        .expires(OffsetDateTime::now_utc() + Duration::hours(1))
+        .finish();
+
     // 🚨 Check lawyer status
     if !user.is_lawyer {
-        return HttpResponse::Ok().json(serde_json::json!({
-            "status": "needs_verification",
-            "message": "Lawyer verification required",
-            "redirect_to": "/admin/verification",
-            "npub": user.npub
-        }));
+        // User exists but needs verification
+        return HttpResponse::Ok()
+            .cookie(cookie)
+            .json(serde_json::json!({
+                "status": "needs_verification",
+                "message": "Lawyer verification required",
+                "redirect_to": "/admin/verification",
+                "npub": user.npub,
+                "token": token
+            }));
     }
-
-    // ✅ Normal lawyer login
+    // ✅ Verified lawyer login
     let _ = sqlx::query!("UPDATE rooms SET active = TRUE WHERE room_id = $1", user.id)
         .execute(pool.get_ref())
         .await;
 
-    match create_jwt(user.npub.clone(), user.id, "lawyer".to_string()) {
-        Ok(token) => {
-            let cookie = Cookie::build("auth_token", token)
-                .path("/")
-                .http_only(true)
-                .same_site(SameSite::None)
-                .secure(true) // set to true in prod
-                .expires(OffsetDateTime::now_utc() + Duration::hours(1))
-                .finish();
-
-            // added another cookie for npub extraction used for calendar - nostr integration
-            let user_cookie = Cookie::build("npub", user.npub.clone())
-                .path("/")
-                .http_only(false) // JS can read this
-                .same_site(SameSite::None)
-                .secure(true)
-                .domain("localhost")
-                .expires(OffsetDateTime::now_utc() + Duration::hours(1))
-                .finish();
-
-            HttpResponse::Ok()
-                .cookie(cookie)
-                .cookie(user_cookie)
-                .json(serde_json::json!({
-                    "status": "ok",
-                    "message": "Lawyer login successful",
-                    "npub": user.npub
-                }))
-        }
-        Err(_) => HttpResponse::InternalServerError().json(serde_json::json!({
-            "status": "error",
-            "message": "Failed to generate token"
-        })),
-    }
+    HttpResponse::Ok()
+        .cookie(cookie)
+        .json(serde_json::json!({
+            "status": "ok",
+            "message": "Lawyer login successful",
+            "npub": user.npub,
+            "token": token
+        }))
 }
 
 pub async fn promote_user(

@@ -39,12 +39,12 @@ function Main() {
           <Route path='/lawyers/:lawyerId/bookings' element={<Calendar />} />
           <Route path='/lawyers' element={<LawyersPage />} />
           {/* <Route path='/admin/dashboard' element={<AdminMain />} /> */}
-          
+          {/* <Route path='/admin/verification' element={<Verification />} /> */}
 
           <Route
             path="/admin/verification"
             element={
-              <ProtectedRoute condition={!!formData?.nsec} fallbackPath='/admin'>
+              <ProtectedRoute fallbackPath='/admin'>
                 <Verification />
               </ProtectedRoute>
             }
@@ -68,7 +68,7 @@ function Main() {
           <Route
             path="/profile"
             element={
-              <ProtectedRoute condition={getCookie('auth_token') !== undefined} fallbackPath='/login'>
+              <ProtectedRoute fallbackPath='/admin'>
                 <Profile />
               </ProtectedRoute>
             }
