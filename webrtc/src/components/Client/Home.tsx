@@ -29,7 +29,7 @@ function CHome() {
         await generateRooms(setRooms);
       } catch (error) {
         console.error("Unexpected error generating rooms:", error);
-        navigate("/");
+        // navigate("/");
       }
     };
 

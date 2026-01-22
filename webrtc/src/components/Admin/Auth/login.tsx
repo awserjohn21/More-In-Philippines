@@ -98,6 +98,13 @@ function Login() {
       const eventToSign = await eventBuilder(pubkeyHex, npub);
   
       const signedEvent = await window.nostr.signEvent(eventToSign); // 🔥 this was causing the error
+
+      const accountInfo = {
+        pubkey: pubkeyHex,
+        signerType: "nip-07"
+      }
+  
+      localStorage.setItem("accountInfo", JSON.stringify(accountInfo));
   
       await verifyLogin(npub, signedEvent.sig, signedEvent);
     } catch (err) {
@@ -121,6 +128,14 @@ function Login() {
       const privKeyHex = typeof privKeyRaw === "string" ? privKeyRaw : bytesToHex(privKeyRaw);
       const pubkeyHex = getPublicKey(privKeyRaw);
       const npub = nip19.npubEncode(pubkeyHex);
+
+      const accountInfo = {
+        pubkey: pubkeyHex,
+        nsec: formData.nsec,
+        signerType: "nsec"
+      }
+
+      localStorage.setItem("accountInfo", JSON.stringify(accountInfo));
 
 
       const unsignedEvent = await eventBuilder(pubkeyHex, npub)

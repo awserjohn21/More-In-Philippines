@@ -187,19 +187,9 @@ const Step3: React.FC<SignupFaceProps> = ({isExisting, onNext}) => {
         console.log("isExisting", isExisting)
         if(isExisting){
           console.log("handling is existing")
-          console.log("loginData", loginData.nsec)
-          const decodedNsec = nip19.decode(loginData.nsec);
-          console.log("decodedNsec", decodedNsec.data)
 
-          if (decodedNsec.type !== "nsec") {
-            alert("Invalid Nsec");
-            return;
-          }
-          
-
-          const privKeyRaw = decodedNsec.data;
-          const privKeyHex = typeof privKeyRaw === "string" ? privKeyRaw : bytesToHex(privKeyRaw);
-          const pubkeyHex = getPublicKey(privKeyRaw);
+          const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
+          const pubkeyHex = accountInfo.pubkey
           const npub = nip19.npubEncode(pubkeyHex);
 
           console.log("npub", npub)
@@ -216,11 +206,10 @@ const Step3: React.FC<SignupFaceProps> = ({isExisting, onNext}) => {
             npub,
           })
 
-
           console.log("badge", badge.data)
           console.log("response", response.data)
 
-          await publishBadge(loginData.nsec, badge.data)
+          await publishBadge(accountInfo.seckey, badge.data)
 
           // navigate("/admin");
         }
