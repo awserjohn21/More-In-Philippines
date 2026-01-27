@@ -3,7 +3,7 @@ use actix_web::{web, HttpRequest, HttpResponse, Responder};
 use crate::components::authentication::global_auth::check_auth;
 use crate::components::structs::auth::{LawyerInfo, UserInfo};
 use crate::components::structs::database::{
-    CalendarSlot, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithNpub, NewUnavailableSlot, RoomInfo, NewBookedSlot
+    CalendarSlot, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithNpub, NewUnavailableSlot, RoomInfo, NewBookedSlot, ProBonoDocs
 };
 
 use chrono::Local;
@@ -536,6 +536,40 @@ pub async fn get_user_bookings_from_a_lawyer(
         Err(e) => {
             eprintln!("Database query failed: {:?}", e);
             HttpResponse::InternalServerError().body("Database error")
+        }
+    }
+}
+
+
+pub async fn store_probono_docs(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+    docs: web::Json<ProBonoDocs>,
+) -> impl Responder {
+    let _claims = match check_auth(&req) {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+
+    print!("lawyer_id: {}", docs.lawyer_id);
+    print!("document1: {:?}", docs.document1);
+    print!("document2: {:?}", docs.document2);
+
+    let result = sqlx::query!(
+        "INSERT INTO approval (lawyer_id, document1, document2, status) VALUES ($1, $2, $3, $4)",
+        docs.lawyer_id as i64,
+        docs.document1,
+        docs.document2,
+        "pending"
+    )
+    .execute(pool.get_ref())
+    .await;
+
+    match result {
+        Ok(_) => HttpResponse::Ok().json("Documents stored successfully"),
+        Err(e) => {
+            eprintln!("Failed to store documents: {:?}", e);
+            HttpResponse::InternalServerError().json("Failed to store documents")
         }
     }
 }

@@ -129,6 +129,8 @@ pub struct Claims {
     pub sub: String,
     pub user_id: i32,
     pub role: String,
+    pub token_type: String,
+    pub jti: Option<String>,
     pub exp: usize,
 }
 
@@ -171,6 +173,11 @@ pub struct OuterResponse {
 #[derive(Deserialize)]
 pub struct InnerData {
     pub access_token: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct DocSigning {
+    pub key_file: String
 }
 
 

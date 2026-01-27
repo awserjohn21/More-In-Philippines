@@ -77,3 +77,10 @@ pub struct RequestApproval {
     pub created_at: Option<NaiveDate>,
     pub updated_at:Option<NaiveDate>
 }
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ProBonoDocs {
+    pub lawyer_id: i64,
+    pub document1: Option<String>,
+    pub document2: Option<String>,
+}

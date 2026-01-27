@@ -16,6 +16,7 @@ import {
   endOfDay,
   isBefore
 } from "date-fns";
+import axios from "axios";
 import styles from "./Calendar.module.css";
 import { API_URL } from "../../../config/api";
 import type { UnavailableSlotsWithNpub, UnavailableSlot } from "./NostrCalendar";
@@ -414,6 +415,62 @@ export default function Calendar() {
 
   const handleCloseModal = () => setShowPaymentModal(false);
 
+  const uploadProBonoS3 = async (file: File) => {
+    const fileType = file.type || "application/pdf";
+    console.log(`Uploading file: ${file.name}, detected type: ${file.type}, using type: ${fileType}`);
+    const res = await axios.post(`${API_URL}/api/pro_bono_upload`, { file_type: fileType }, { withCredentials: true });
+    const { upload_url, file_key } = res.data;
+    await axios.put(upload_url, file, { headers: { "Content-Type": fileType } });
+    return file_key;
+  };
+
+  const handleSubmitProBono = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!declarationFile || !indigencyFile) {
+      alert("Please upload both the completed declaration and certificate of indigency.");
+      return;
+    }
+
+    try {
+      console.log("Uploading pro bono files...");
+
+      const [declarationKey, indigencyKey] = await Promise.all([
+        uploadProBonoS3(declarationFile),
+        uploadProBonoS3(indigencyFile),
+      ]);
+
+      // const declarationUrl = await uploadProBonoS3(declarationFile);
+      // const indigencyUrl = await uploadProBonoS3(indigencyFile);
+
+      console.log("Uploaded Declaration:", declarationKey);
+      console.log("Uploaded Certificate of Indigency:", indigencyKey);
+
+      storeProBonoDb(declarationKey, indigencyKey);
+
+      alert("Pro bono application submitted successfully!");
+      setIsProBonoOpen(false);
+    } catch (err) {
+      console.error("Upload failed:", err);
+      alert("Failed to upload pro bono documents. Please try again.");
+    }
+  };
+
+  const storeProBonoDb = async (declarationKey: string, indigencyKey: string) => {
+    try {
+      const res = await axios.post(`${API_URL}/db_api/pro_bono_store`, {
+        lawyer_id: Number(lawyerId),
+        document1: declarationKey,
+        document2: indigencyKey,
+      },
+        {withCredentials: true});
+      
+      console.log("Pro bono stored in db:", res.data);
+      }catch (err) {
+        console.error("Error storing pro bono documents:", err);
+        alert("Failed to store pro bono documents. Please try again.");
+    }
+  }
+
   const getSelectedTimeSlotDisplay = (): string => {
     if (!selectedDate) return "";
     const availableSlots = getAvailableSlotsForDate(selectedDate);
@@ -441,6 +498,8 @@ export default function Calendar() {
     const emptyCells = Array.from({ length: startDayOffset }, (_, i) => (
       <div key={`empty-${i}`} className={styles.dayCell} style={{ visibility: 'hidden' }}></div>
     ));
+
+
 
     return (
       <div className={styles.monthView}>
@@ -873,19 +932,7 @@ Time: ${slot.display}`,
             </div>
 
             <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!declarationFile || !indigencyFile) {
-                  alert("Please upload both the completed declaration and certificate of indigency.");
-                  return;
-                }
-
-                // TODO: submit files to backend
-                console.log("Declaration:", declarationFile);
-                console.log("Certificate of Indigency:", indigencyFile);
-
-                setIsProBonoOpen(false);
-              }}
+              onSubmit={handleSubmitProBono}
             >
               <label>
                 Upload Completed Declaration (PDF only)

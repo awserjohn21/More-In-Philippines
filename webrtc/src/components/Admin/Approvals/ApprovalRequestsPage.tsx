@@ -4,12 +4,13 @@ import { FaFileAlt, FaCheck, FaTimes } from "react-icons/fa";
 import axios from "axios";
 
 import { API_URL } from "../../../config/api";
+import { data } from "react-router-dom";
 
 interface ApprovalRequest {
     id: number;
     lawyer_id: number;
-    document1: string | null;
-    document2: string | null;
+    document1?: string | null;
+    document2?: string | null;
     status: string;
     created_at: string | null;
     updated_at: string | null;
@@ -80,6 +81,28 @@ export default function ApprovalRequests() {
         }
     };
 
+    const openDocument = async (fileKey: string) => {
+        try {
+            const res = await axios.post(
+                `${API_URL}/api/get_document`,
+                {key_file: fileKey},
+                {withCredentials: true}
+            );
+
+            const presignedUrl = res.data?.url;
+            if(!presignedUrl){
+                alert("Failed to load PDF");
+                return;
+            }
+
+            window.open(presignedUrl, "_blank", "noopener, noreferrer");
+            
+        } catch (error) {
+            console.error("Error fetching presigned URL:", error);
+            alert("Unable to open document.");
+        }
+    }
+
     return (
         <Container className="py-4">
             <div className="d-flex align-items-center mb-3">
@@ -137,10 +160,24 @@ export default function ApprovalRequests() {
                                     </div>
 
                                     <div className="mb-2">
-                                        <strong>Document 1:</strong> {request.document1 || "N/A"}
+                                        <strong>Document 1:</strong>{" "} 
+                                        {request.document1 ? (
+                                            <Button variant='link'
+                                                className="p-0"
+                                                onClick={() => request.document1 && openDocument(request.document1)}>
+                                                    ViewFile
+                                                </Button>
+                                        ) : "N/A"}
                                     </div>
                                     <div className="mb-2">
-                                        <strong>Document 2:</strong> {request.document2 || "N/A"}
+                                        <strong>Document 2:</strong>{" "}                                    
+                                        {request.document2 ? (
+                                            <Button variant='link'
+                                                className="p-0"
+                                                onClick={() => request.document2 && openDocument(request.document2)}>
+                                                    ViewFile
+                                                </Button>
+                                        ) : "N/A"}
                                     </div>
                                     <div className="mb-2">
                                         <strong>Status:</strong> {request.status}

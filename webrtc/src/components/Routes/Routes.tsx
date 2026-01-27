@@ -25,7 +25,7 @@ import Profile from '../ProfileSettings/Profile';
 
 
 function Main() {
-  const { formData } = useLoginState((state) => state);
+  // const { formData } = useLoginState((state) => state);
     return (
       <Router>
         <Routes>
@@ -52,7 +52,7 @@ function Main() {
           <Route
             path="/admin/dashboard"
             element={
-              <ProtectedRoute condition={getCookie('auth_token') !== undefined} fallbackPath='/admin'>
+              <ProtectedRoute fallbackPath='/admin'>
                 <AdminMain />
               </ProtectedRoute>
             }
@@ -60,7 +60,7 @@ function Main() {
           <Route
             path="/admin/profile"
             element={
-              <ProtectedRoute condition={getCookie('auth_token') !== undefined} fallbackPath='/admin'>
+              <ProtectedRoute fallbackPath='/admin'>
                 <Profile />
               </ProtectedRoute>
             }
@@ -77,7 +77,7 @@ function Main() {
           <Route
             path="/admin/approvals"
             element={
-              <ProtectedRoute condition={getCookie('auth_token') !== undefined} fallbackPath='/admin'>
+              <ProtectedRoute fallbackPath='/admin'>
                 <ApprovalRequests />
               </ProtectedRoute>
             }
