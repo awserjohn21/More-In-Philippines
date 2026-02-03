@@ -1,6 +1,7 @@
 import { SimplePool } from "nostr-tools";
 import { sha256 } from "@noble/hashes/sha256";
 import axios from "axios";
+import { API_URL } from "../../config/api";
 
 import { useNostrState } from "../States/NostrStates";
 
@@ -31,7 +32,7 @@ function getRelays(): string[] {
 // ===============================================================================
 // ================= ** Publish Metadata Using Extension ** ======================
 // ===============================================================================
-export const publishMetadataExtension = async (displayName: string, bio: string, lnUrl: string, fileUrl?: string, bannerUrl?: string ) => {
+export const publishMetadataExtension = async (displayName: string, bio: string, lnUrl: string, fileUrl?: string, bannerUrl?: string , address?: string, geohash?: string) => {
   // const RELAYS = useNostrState.getState().relays;
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -47,6 +48,7 @@ export const publishMetadataExtension = async (displayName: string, bio: string,
       // Get the public key from the extension
       const pubkey = await nostrExtension.getPublicKey();
 
+
       // Prepare metadata
       const metadata = {
           display_name: displayName,
@@ -54,7 +56,9 @@ export const publishMetadataExtension = async (displayName: string, bio: string,
           about: bio,
           lud16: lnUrl,
           picture: fileUrl ?? undefined,
-          banner: bannerUrl ?? undefined
+          banner: bannerUrl ?? undefined,
+          address: address ?? undefined,
+          geohash: geohash ?? undefined
       };
 
       // Prepare event object

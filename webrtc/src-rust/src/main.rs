@@ -21,7 +21,7 @@ use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promot
 use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyers, get_lawyer_calendar, get_lawyer_unavailable_slots, get_my_unavailable_slots, add_unavailable_slot, add_booked_slot, get_user_bookings_from_a_lawyer};
 use crate::components::database::database_admin::{get_user_room, get_user_info, get_data, fetch_approvals};
 
-use crate::components::api::aws::get_upload_url;
+use crate::components::api::aws::{get_upload_url, get_geocode_address};
 //use crate::components::userchat::{ws_chat, ChatManager};
 async fn health() -> actix_web::HttpResponse {
     actix_web::HttpResponse::Ok().body("ok")
@@ -104,7 +104,10 @@ async fn main() -> std::io::Result<()> {
             .route("/db_api/data", web::get().to(get_data))
             .route("/db_api/approvals", web::get().to(fetch_approvals))
             .route("/add_unavailable_slot", web::post().to(add_unavailable_slot))
-            
+
+            // AWS services
+            .route("/api/geocode", web::post().to(get_geocode_address))
+
             // AI Chat
             .route("/ai_chat", web::post().to(handle_chat))
     };

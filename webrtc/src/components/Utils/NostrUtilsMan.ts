@@ -33,7 +33,7 @@ PRIMARY_RELAYS && PRIMARY_RELAYS.length > 0
 // ===============================================================================
 // ============= ** Publish Metadata Manually using nsec ** ======================
 // ===============================================================================
-export const publishMetadata = async (nsec: string, displayName: string, bio?: string, lnUrl?: string, profilePicture?: string, banner?: string) => {
+export const publishMetadata = async (nsec: string, displayName: string, bio?: string, lnUrl?: string, profilePicture?: string, banner?: string, address?: string, geohash?: string) => {
   console.log(typeof nsec);
 
   const metadata ={ 
@@ -42,7 +42,9 @@ export const publishMetadata = async (nsec: string, displayName: string, bio?: s
     about: bio,
     lud16: lnUrl,
     picture: profilePicture,
-    banner: banner
+    banner: banner,
+    address: address ?? undefined,
+    geohash: geohash ?? undefined
   }
 
   if (!nsec) throw new Error("No private key found in localStorage")
