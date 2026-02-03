@@ -1,0 +1,103 @@
+import axios, { AxiosResponse } from 'axios';
+import { API_URL } from '../../config/api';
+import { useTokenState } from '../States/AuthStates';
+
+// Create an axios instance for API calls. We don't set withCredentials here because
+// normal API calls should use the in-memory access token. Only the refresh call uses
+// the HTTP-only refresh cookie and sets withCredentials: true.
+const api = axios.create({
+  baseURL: API_URL,
+  withCredentials: false,
+});
+
+// Attach access token from in-memory Zustand store on every request
+api.interceptors.request.use((config: any) => {
+  const token = useTokenState.getState().accessToken;
+  if (token) {
+    if (!config.headers) config.headers = {};
+    config.headers['Authorization'] = `Bearer ${token}`;
+  }
+  return config;
+});
+
+// Response interceptor: if we get 401, try to refresh using the refresh cookie.
+// The refresh endpoint must be implemented server-side to read the HTTP-only
+// refresh cookie and return a new access token in JSON { token: "..." }.
+let isRefreshing = false;
+let pendingRequests: Array<(token?: string | null) => void> = [];
+
+async function attemptRefresh(): Promise<string | null> {
+  try {
+    // Use a plain axios call that does not use this interceptor to avoid loops.
+    const resp = await axios.post(
+      `${API_URL}/api/login/refresh`,
+      {},
+      { withCredentials: true }
+    );
+
+    // Expect { token: string }
+    const newToken = resp.data?.token;
+    if (newToken) {
+      useTokenState.getState().setAccessToken(newToken);
+      return newToken;
+    }
+  } catch (_err) {
+    // refresh failed (refresh cookie expired or invalid)
+    useTokenState.getState().clearAccessToken();
+    return null;
+  }
+  return null;
+}
+
+api.interceptors.response.use(
+  (response: AxiosResponse) => response,
+  async (error) => {
+    const originalRequest = error.config;
+    if (!originalRequest) return Promise.reject(error);
+
+    // If 401 and we haven't tried refresh yet, try refresh
+    if (error.response?.status === 401) {
+      if (!isRefreshing) {
+        isRefreshing = true;
+        const newToken = await attemptRefresh();
+        isRefreshing = false;
+
+        // Resolve pending requests
+  pendingRequests.forEach((cb) => cb(newToken));
+        pendingRequests = [];
+
+        if (newToken) {
+          // retry original request with new token
+          originalRequest.headers = originalRequest.headers || {};
+          originalRequest.headers['Authorization'] = `Bearer ${newToken}`;
+          return axios(originalRequest);
+        }
+
+        // no new token -> reject and let caller handle (likely redirect to login)
+        return Promise.reject(error);
+      }
+
+      // If a refresh is already in progress, queue the request
+      return new Promise((resolve, reject) => {
+        pendingRequests.push(async (token?: string | null) => {
+          if (token) {
+            originalRequest.headers = originalRequest.headers || {};
+            originalRequest.headers['Authorization'] = `Bearer ${token}`;
+            try {
+              const resp = await axios(originalRequest);
+              resolve(resp);
+            } catch (e) {
+              reject(e);
+            }
+          } else {
+            reject(error);
+          }
+        });
+      });
+    }
+
+    return Promise.reject(error);
+  }
+);
+
+export default api;
