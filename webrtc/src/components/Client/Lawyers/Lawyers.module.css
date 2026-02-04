@@ -51,7 +51,7 @@
 
 .lawyerInfo {
   flex: 1;
-  margin-bottom: 1rem;
+  /* margin-bottom: 0.5rem; */
 }
 
 .lawyerName {
@@ -79,6 +79,28 @@
   align-items: center;
   gap: 0.25rem;
   font-size: 0.875rem;
+}
+
+.about {
+  font-size: 0.875rem;
+  color: #6b7280; /* gray-500 */
+  margin-bottom: 0.5rem;
+  line-height: 1.4;
+}
+
+.address {
+  font-size: 0.875rem;
+  color: #4b5563; /* gray-600 */
+  display: flex;
+  align-items: flex-start;
+  gap: 0.375rem;
+  margin-top: 0.5rem;
+  line-height: 1.4;
+}
+
+.addressIcon {
+  flex-shrink: 0;
+  font-size: 1rem;
 }
 
 .stars {

@@ -12,6 +12,7 @@ interface Lawyer {
   yearsExperience?: number;
   rating?: number;
   npub?: string; // Temporary for profile fetching
+  address?: string;
 }
 
 
@@ -103,7 +104,9 @@ const LawyersPage: React.FC = () => {
                         ...lawyer,
                         name: meta.displayName || meta.name || meta.username || lawyer.name,
                         image: meta.picture || meta.profileUrl || lawyer.image,
-                        about: meta.about || meta.bio || lawyer.about
+                        about: meta.about || meta.bio || lawyer.about,
+                        address: meta.address || undefined,
+                        geohash: meta.geohash || undefined
                       };
                     }
                     return lawyer;
@@ -173,6 +176,12 @@ const LawyersPage: React.FC = () => {
                   <h3 className={styles.lawyerName}>{lawyer.name}</h3>
                   {lawyer.about && (
                     <p className={styles.about}>{lawyer.about}</p>
+                  )}
+                  {lawyer.address && (
+                    <p className={styles.address}>
+                      <span className={styles.addressIcon}>📍</span>
+                      {lawyer.address}
+                    </p>
                   )}
                 </div>
                 <button
