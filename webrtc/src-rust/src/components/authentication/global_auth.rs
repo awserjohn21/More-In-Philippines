@@ -1,13 +1,17 @@
 
 use actix_web::{web, HttpResponse, Responder, HttpRequest};
 
+use aws_config::default_provider::token;
 use jsonwebtoken::{encode, EncodingKey, Header, decode, DecodingKey, Validation};
 use chrono;
 use dotenv::dotenv;
+use uuid::Uuid;
 use std::{env, str::FromStr};
-use actix_web::cookie::{Cookie, SameSite, time::{Duration}};
+use actix_web::cookie::{Cookie, SameSite, time::{Duration, OffsetDateTime}};
 use rand::{distributions::Alphanumeric, Rng};
 use nostr::prelude::*;
+
+use crate::components::enums::auth::TokenType;
 
 use crate::components::structs::auth::{
     ChallengeStore, 
@@ -60,40 +64,43 @@ pub async fn register_user(
 }
 
 // ====================JWT TOKEN===================
-pub fn create_jwt(npub: String, user_id: i32, role: String) -> Result<String, jsonwebtoken::errors::Error> {
+pub fn create_jwt(
+    npub: String, 
+    user_id: i32, 
+    role: String, 
+    token_type: TokenType
+) -> Result<String, jsonwebtoken::errors::Error> {
     dotenv().ok();
     let jwt_secret_key = env::var("JWT_SECRET").expect("JWT_SECRET not set");
     println!("Using JWT_SECRET: {}", jwt_secret_key);
 
+    let exp_hours = match token_type {
+        TokenType::Access => 1,
+        TokenType::Refresh => 24 * 30,
+    };
+
     let expiration = chrono::Utc::now()
-        .checked_add_signed(chrono::Duration::hours(1))
+        .checked_add_signed(chrono::Duration::hours(exp_hours))
         .unwrap()
         .timestamp() as usize;
 
 
-
-    let claims: Claims = match role.as_str() {
-        "client" => Claims {
-            sub: npub,
-            user_id: user_id,
-            role: "client".to_string(),
-            exp: expiration,
+    let claims = Claims {
+        sub: npub,
+        user_id: user_id,
+        role: role,
+        token_type: match token_type {
+            TokenType::Access => "access".to_string(),
+            TokenType::Refresh => "refresh".to_string(),
         },
-        "lawyer" => Claims {
-            sub: npub,
-            user_id: user_id,
-            role: "lawyer".to_string(),
-            exp: expiration,
+        jti: match token_type {
+            TokenType::Access => None,
+            TokenType::Refresh => Some(Uuid::new_v4().to_string())
         },
-        _ => Claims {
-            sub: npub,
-            user_id: user_id,
-            role: "guest".to_string(),
-            exp: expiration,
-        },
+        exp: expiration,
     };
 
-
+    println!("claims {:?}", claims);
 
     match encode(
         &Header::default(),
@@ -245,7 +252,7 @@ pub async fn logout_user(
             .body("Failed to update user status.");
     }
 
-    let end_cookie = Cookie::build("auth_token", "")
+    let end_cookie = Cookie::build("refresh_token", "")
         .path("/")
         .http_only(true)
         .secure(false)
@@ -260,9 +267,10 @@ pub async fn logout_user(
 
 // ==============Check/Verify JWT Cookies==============
 pub fn check_auth(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> {
-    let cookie = match req.cookie("auth_token") {
+    // Fallback to cookie-based token (legacy / cookie flows)
+    let cookie = match req.cookie("refresh_token") {
         Some(c) => c,
-        None => return Err(actix_web::HttpResponse::Unauthorized().body("No auth token")),
+        None => return Err(actix_web::HttpResponse::Unauthorized().body("No authorization token")),
     };
 
     let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| "secret".into());
@@ -279,6 +287,30 @@ pub fn check_auth(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> 
     Ok(claims)
 }
 
+// Header-only check: validate Authorization: Bearer <token> header and return Claims.
+// This enforces bearer-token-only authentication (no cookie fallback).
+pub fn check_auth_bearer(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> {
+    if let Some(auth_header) = req.headers().get("Authorization") {
+        if let Ok(auth_str) = auth_header.to_str() {
+            if auth_str.to_lowercase().starts_with("bearer ") {
+                let token = auth_str[7..].trim();
+                let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| "secret".into());
+                if let Ok(token_data) = decode::<Claims>(
+                    token,
+                    &DecodingKey::from_secret(secret.as_bytes()),
+                    &Validation::default(),
+                ) {
+                    return Ok(token_data.claims);
+                } else {
+                    return Err(actix_web::HttpResponse::Unauthorized().body("Invalid token"));
+                }
+            }
+        }
+    }
+
+    Err(actix_web::HttpResponse::Unauthorized().body("Missing Authorization bearer token"))
+}
+
 pub async fn verify_token(req: HttpRequest) -> impl Responder {
     let claims = match check_auth(&req) {
         Ok(claims) => claims,
@@ -290,6 +322,201 @@ pub async fn verify_token(req: HttpRequest) -> impl Responder {
         "user_id": claims.sub,
         "role": claims.role
     }))
+}
+
+pub async fn verify_bearer(req: HttpRequest) -> impl Responder {
+    let claims = match check_auth_bearer(&req) {
+        Ok(claims) => claims,
+        Err(resp) => return resp,
+    };
+
+    HttpResponse::Ok().json(serde_json::json!({
+        "message": "Authorized access",
+        "user_id": claims.sub,
+        "role": claims.role
+    }))
+}
+
+pub async fn extract_jti(token: &str) -> Option<String> {
+    println!("Extracting JTI from token: {}", token); // Debugging: Print the token
+    
+    let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| "secret".into());
+
+    // Attempt to decode the JWT
+    let decoded = decode::<Claims>(
+        token,
+        &DecodingKey::from_secret(secret.as_bytes()),  // Ensure this matches the key used to sign the token
+        &Validation::default(),
+    );
+    
+    match decoded {
+        Ok(token_data) => {
+            // If decoding was successful, return the JTI claim
+            println!("Decoded claims: {:?}", token_data.claims);  // Debugging: Print decoded claims
+            token_data.claims.jti
+        },
+        Err(e) => {
+            // If decoding failed, log the error
+            eprintln!("Failed to decode token: {:?}", e);
+            None
+        }
+    }
+}
+
+// Refresh handler: reads refresh_token cookie, validates JTI against DB, rotates refresh token,
+// issues a new access token and sets a new refresh cookie.
+pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
+    
+    // Read cookie
+    let cookie = match req.cookie("refresh_token") {
+        Some(c) => c,
+        None => return HttpResponse::Unauthorized().body("No refresh token cookie"),
+    };
+
+    let token_str = cookie.value();
+
+    println!("Refreshing token: {}", token_str);
+
+    // Decode the token and validate
+    let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| "secret".into());
+
+    let token_data = match decode::<Claims>(
+        token_str,
+        &DecodingKey::from_secret(secret.as_bytes()),
+        &Validation::default(),
+    ) {
+        Ok(td) => td,
+        Err(_) => return HttpResponse::Unauthorized().body("Invalid refresh token"),
+    };
+
+    let claims = token_data.claims;
+
+    // Ensure this is a refresh token
+    if claims.token_type != "refresh" {
+        return HttpResponse::Unauthorized().body("Not a refresh token");
+    }
+
+    let user_id = claims.user_id;
+
+    // Ensure JTI exists in token
+    let jti = match claims.jti.clone() {
+        Some(j) => j,
+        None => return HttpResponse::Unauthorized().body("Missing JTI in token"),
+    };
+
+    // Verify JTI in DB
+    let db_row = match sqlx::query!(
+        "SELECT token_hash, expires_at FROM refresh_tokens WHERE user_id = $1",
+        user_id as i64
+    )
+    .fetch_optional(pool.get_ref())
+    .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("DB error when checking refresh token: {:?}", e);
+            return HttpResponse::InternalServerError().body("DB error");
+        }
+    };
+
+    let row = match db_row {
+        Some(r) => r,
+        None => return HttpResponse::Unauthorized().body("No refresh token stored"),
+    };
+
+    // compare jti
+    if row.token_hash != jti {
+        return HttpResponse::Unauthorized().body("Refresh token mismatch");
+    }
+
+    // check expiration using epoch to avoid sqlx mapping issues
+    let now_ts = chrono::Utc::now().timestamp();
+    // Fetch expires_at as epoch seconds (bigint) to avoid numeric mapping issues
+    let expires_epoch_opt: Option<i64> = match sqlx::query_scalar!(
+        "SELECT (EXTRACT(EPOCH FROM expires_at))::bigint FROM refresh_tokens WHERE user_id = $1",
+        user_id as i64
+    )
+    .fetch_optional(pool.get_ref())
+    .await
+    {
+        Ok(opt) => opt.flatten(),
+        Err(e) => {
+            eprintln!("DB error when reading expires_at: {:?}", e);
+            return HttpResponse::InternalServerError().body("DB error");
+        }
+    };
+
+    if let Some(exp_secs) = expires_epoch_opt {
+        if exp_secs < now_ts {
+            return HttpResponse::Unauthorized().body("Refresh token expired");
+        }
+    } else {
+        return HttpResponse::Unauthorized().body("Refresh token expired");
+    }
+
+    // At this point, the refresh token is valid. Issue a new access token (and rotate refresh token).
+    let npub = claims.sub.clone();
+    let role = claims.role.clone();
+
+    let new_access = match create_jwt(npub.clone(), user_id, role.clone(), crate::components::enums::auth::TokenType::Access) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("Failed to create access token: {:?}", e);
+            return HttpResponse::InternalServerError().body("Failed to create access token");
+        }
+    };
+
+    // Rotate refresh token: create new refresh JWT with new JTI
+    let new_refresh = match create_jwt(npub.clone(), user_id, role.clone(), crate::components::enums::auth::TokenType::Refresh) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("Failed to create refresh token: {:?}", e);
+            return HttpResponse::InternalServerError().body("Failed to create refresh token");
+        }
+    };
+
+    let new_jti = match extract_jti(&new_refresh).await {
+        Some(j) => j,
+        None => {
+            eprintln!("Failed to extract jti from new refresh token");
+            return HttpResponse::InternalServerError().body("Failed to create refresh token");
+        }
+    };
+
+    let expiration = chrono::Utc::now() + chrono::Duration::days(30);
+    let created_at = chrono::Utc::now();
+
+    // Update DB
+    match sqlx::query!(
+        "INSERT INTO refresh_tokens (user_id, token_hash, created_at, expires_at) VALUES ($1, $2, $3, $4) ON CONFLICT (user_id) DO UPDATE SET token_hash = EXCLUDED.token_hash, created_at = EXCLUDED.created_at, expires_at = EXCLUDED.expires_at",
+        user_id as i64,
+        new_jti,
+        created_at,
+        expiration
+    )
+    .execute(pool.get_ref())
+    .await
+    {
+        Ok(_) => {}
+        Err(e) => {
+            eprintln!("Failed to update refresh token in DB: {:?}", e);
+            return HttpResponse::InternalServerError().body("DB error");
+        }
+    }
+
+    // Build refresh cookie
+    // let use_https = std::env::var("USE_HTTPS").unwrap_or_else(|_| "true".into()) == "true";
+    let refresh_cookie = Cookie::build("refresh_token", new_refresh.clone())
+        .path("/")
+        .http_only(true)
+        .same_site(SameSite::None)
+        .secure(true)
+        .expires(OffsetDateTime::now_utc() + Duration::days(30))
+        .finish();
+
+    HttpResponse::Ok()
+        .cookie(refresh_cookie)
+        .json(serde_json::json!({"token": new_access}))
 }
 
 

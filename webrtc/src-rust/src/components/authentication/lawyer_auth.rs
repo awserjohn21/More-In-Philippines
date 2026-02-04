@@ -10,6 +10,7 @@ use bardecoder::{default_decoder};
 use reqwest::Client;
 use rand::{distributions::Alphanumeric, Rng};
 use base64::{engine::general_purpose, Engine as _};
+use chrono::{DateTime, Utc, Duration as ChronoDuration};
 
 use nostr::prelude::*;
 
@@ -36,7 +37,8 @@ use crate::components::structs::auth::{
     PromotionRequest
 }; 
 use crate::components::database::database_query::create_room_for_user;
-use crate::components::authentication::global_auth::{verify_signature, create_jwt};
+use crate::components::authentication::global_auth::{verify_signature, create_jwt, extract_jti};
+use crate::components::enums::auth::TokenType;
 
 pub async fn verify_lawyer_login(
     pool: web::Data<sqlx::PgPool>,
@@ -114,36 +116,82 @@ pub async fn verify_lawyer_login(
         }
     };
 
-    let token = match create_jwt(user.npub.clone(), user.id, "lawyer".to_string()) {
+    let access_token = match create_jwt (user.npub.clone(), user.id, "lawyer".to_string(), TokenType::Access) {
         Ok(token) => token,
-        Err(_) => {
-            return HttpResponse::InternalServerError().json(serde_json::json!({
-                "status": "error",
-                "message": "Failed to generate token"
-            }));
-        }
+        Err(_) => return HttpResponse::InternalServerError().body("Failed to create access token"),
+    };
+
+    let refresh_token = match create_jwt(user.npub.clone(), user.id, "lawyer".to_string(), TokenType::Refresh) {
+        Ok(token) => token,
+        Err(_) => return HttpResponse::InternalServerError().body("Failed to create refresh token"),
     };
     
+    let jti = match extract_jti(&refresh_token).await {
+        Some(jti) => jti,
+        None => {
+            eprintln!("Failed to extract JTI from refresh token");
+            return HttpResponse::InternalServerError().body("Failed to extract JTI from refresh token");
+        }
+    };
+
     // Always set cookie
-    let cookie = Cookie::build("auth_token", token.clone())
+    let access_cookie = Cookie::build("access_token", access_token.clone())
         .path("/")
         .http_only(true)
         .same_site(SameSite::None)
         .secure(true) // true in prod
         .expires(OffsetDateTime::now_utc() + Duration::hours(1))
         .finish();
+    
+    let refresh_cookie = Cookie::build("refresh_token", refresh_token.clone())
+        .path("/")
+        .http_only(true)
+        .same_site(SameSite::None)
+        .secure(true) // true in prod
+        .expires(OffsetDateTime::now_utc() + Duration::days(30))
+        .finish();
+    
+    let expiration = Utc::now() + ChronoDuration::days(30);
+    let created_at = Utc::now();
+
+    match sqlx::query!(
+        "
+        INSERT INTO refresh_tokens (user_id, token_hash, created_at, expires_at) 
+        VALUES ($1, $2, $3, $4)
+        ON CONFLICT (user_id) 
+        DO UPDATE SET 
+            token_hash = EXCLUDED.token_hash, 
+            created_at = EXCLUDED.created_at, 
+            expires_at = EXCLUDED.expires_at
+        ",
+        user.id as i64,
+        jti,
+        created_at,
+        expiration
+    )
+    .execute(pool.get_ref())
+    .await
+    {
+        Ok(_) => {
+            println!("Access token stored successfully for user_id: {}", user.id);
+        },
+        Err(e) => {
+            eprintln!("Failed to insert refresh token: {}", e);
+            return HttpResponse::InternalServerError().body("Failed to insert refresh token");
+        }
+    }
 
     // 🚨 Check lawyer status
     if !user.is_lawyer {
         // User exists but needs verification
         return HttpResponse::Ok()
-            .cookie(cookie)
+            .cookie(access_cookie)
             .json(serde_json::json!({
                 "status": "needs_verification",
                 "message": "Lawyer verification required",
                 "redirect_to": "/admin/verification",
                 "npub": user.npub,
-                "token": token
+                "token": access_token
             }));
     }
     // ✅ Verified lawyer login
@@ -152,12 +200,12 @@ pub async fn verify_lawyer_login(
         .await;
 
     HttpResponse::Ok()
-        .cookie(cookie)
+        .cookie(refresh_cookie)
         .json(serde_json::json!({
             "status": "ok",
             "message": "Lawyer login successful",
             "npub": user.npub,
-            "token": token
+            "token": access_token
         }))
 }
 
