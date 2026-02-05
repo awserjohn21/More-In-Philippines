@@ -3,12 +3,24 @@ use aws_config::meta::region::RegionProviderChain;
 use aws_sdk_s3::{Client, presigning::PresigningConfig};
 use std::time::Duration;
 use serde::{Deserialize, Serialize};
-use crate::components::structs::aws::{GeocodeRequest, GeocodeResponse};
+use crate::components::structs::aws::{GeocodeRequest, GeocodeResponse, PlaceType};
 #[derive(Serialize, Deserialize, Debug)]
 pub struct File {
     pub file_type: String,
 }
 
+fn map_place_type(place: &aws_sdk_location::types::Place) -> PlaceType {
+    PlaceType {
+        country: place.country().map(|s| s.to_string()),
+        region: place.region().map(|s| s.to_string()),
+        sub_region: place.sub_region().map(|s| s.to_string()),
+        municipality: place.municipality().map(|s| s.to_string()),
+        neighborhood: place.neighborhood().map(|s| s.to_string()),
+        street: place.street().map(|s| s.to_string()),
+    }
+}
+
+    
 pub async fn get_upload_url(file: web::Json<File>) -> HttpResponse {
     let file_type = &file.file_type;
     println!("file_type: {}", file_type);
@@ -67,6 +79,7 @@ pub async fn get_geocode_address(request: web::Json<GeocodeRequest>) -> HttpResp
             let results = output.results();
             if let Some(first_result) = results.first() {
                 if let Some(place) = first_result.place() {
+
                     if let Some(geometry) = place.geometry() {
                         let point = geometry.point();
                         if point.len() >= 2 {
@@ -81,7 +94,7 @@ pub async fn get_geocode_address(request: web::Json<GeocodeRequest>) -> HttpResp
                             return HttpResponse::Ok().json(GeocodeResponse {
                                 latitude,
                                 longitude,
-                                label: place.label().unwrap_or("").to_string(),
+                                label: map_place_type(place),
                                 geohash: geohash_str,
                             });
                         }

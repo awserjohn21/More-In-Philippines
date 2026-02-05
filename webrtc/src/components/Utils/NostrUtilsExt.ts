@@ -32,7 +32,7 @@ function getRelays(): string[] {
 // ===============================================================================
 // ================= ** Publish Metadata Using Extension ** ======================
 // ===============================================================================
-export const publishMetadataExtension = async (displayName: string, bio: string, lnUrl: string, fileUrl?: string, bannerUrl?: string , address?: string, geohash?: string) => {
+export const publishMetadataExtension = async (displayName: string, bio: string, lnUrl: string, fileUrl?: string, bannerUrl?: string , address?: string, geohash?: string, label?: any) => {
   // const RELAYS = useNostrState.getState().relays;
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -58,7 +58,8 @@ export const publishMetadataExtension = async (displayName: string, bio: string,
           picture: fileUrl ?? undefined,
           banner: bannerUrl ?? undefined,
           address: address ?? undefined,
-          geohash: geohash ?? undefined
+          geohash: geohash ?? undefined,
+          label: label ?? undefined
       };
 
       // Prepare event object
