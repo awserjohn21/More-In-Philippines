@@ -14,7 +14,7 @@ use crate::components::api::ai_chat::handle_chat;
 use crate::components::structs::auth::ChallengeStore;
 use crate::components::websockets::video_conference::{ws_index, WebSocketManager};
 
-use crate::components::authentication::global_auth::{get_challenge, logout_user, register_user, verify_token};
+use crate::components::authentication::global_auth::{get_challenge, logout_user, register_user, verify_token, verify_bearer, refresh_token};
 use crate::components::authentication::client_auth::verify_login;
 use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promote_user, verify_id, sign_lawyer, verify_attribute};
 
@@ -55,10 +55,15 @@ async fn main() -> std::io::Result<()> {
     // App factory closure
     let app_factory = move || {
         let cors = Cors::default()
+            // Allow the frontend origin (adjust for production)
             .allowed_origin("http://localhost:5173")
-            .allowed_methods(vec!["GET", "POST", "PUT"])
-            .allowed_headers(vec!["Content-Type"])
-            .supports_credentials();
+            // Allow common methods including OPTIONS for preflight
+            .allowed_methods(vec!["GET", "POST", "PUT", "OPTIONS"])
+            // Allow Authorization so bearer tokens can be sent in headers
+            .allowed_headers(vec!["Content-Type", "Authorization"])
+            // Allow credentials if you still use cookie-based flows for refresh
+            .supports_credentials()
+            .max_age(3600);
 
         App::new()
             .wrap(cors)
@@ -79,6 +84,8 @@ async fn main() -> std::io::Result<()> {
             .route("/api/login/challenge", web::get().to(get_challenge))
             .route("/api/signup", web::post().to(register_user))
             .route("/api/verify", web::get().to(verify_token))
+            .route("/api/verify_bearer", web::get().to(verify_bearer))
+            .route("/api/login/refresh", web::post().to(refresh_token))
             .route("/api/logout", web::post().to(logout_user))
             .route("/sign_lawyer", web::post().to(sign_lawyer))
             
