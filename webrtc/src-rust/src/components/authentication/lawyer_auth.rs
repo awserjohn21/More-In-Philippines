@@ -11,17 +11,12 @@ use reqwest::Client;
 use rand::{distributions::Alphanumeric, Rng};
 use base64::{engine::general_purpose, Engine as _};
 use chrono::{DateTime, Utc, Duration as ChronoDuration};
-
 use nostr::prelude::*;
-
 use secp256k1::{
     All, Keypair, Message, Secp256k1,
     SecretKey as SecpSecretKey, XOnlyPublicKey,
 };
-
 use sha2::{Digest, Sha256};
-
-
 
 use crate::components::structs::auth::{
     Base64Request, 

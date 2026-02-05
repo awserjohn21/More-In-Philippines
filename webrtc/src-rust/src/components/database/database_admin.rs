@@ -2,13 +2,13 @@ use actix_web::{web, HttpResponse, Responder, HttpRequest};
 
 use crate::components::structs::auth::UserInfo; 
 use crate::components::structs::database::{RoomInfo, DataInfo, RequestApproval};
-use crate::components::authentication::global_auth::check_auth;
+use crate::components::authentication::global_auth::check_auth_bearer;
 
 
 
 // Get User Info Authentication
 pub async fn get_user_info(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
-    let claims = match check_auth(&req) {
+    let claims = match check_auth_bearer(&req) {
         Ok(c) => c,
         Err(resp) => return resp,
     };
@@ -30,7 +30,7 @@ pub async fn get_user_info(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
 
 // Get User Room
 pub async fn get_user_room(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
-    let claims = match check_auth(&req) {
+    let claims = match check_auth_bearer(&req) {
         Ok(c) => c,
         Err(resp) => return resp,
     };
@@ -55,7 +55,7 @@ pub async fn get_data(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>
 ) -> impl Responder {
-    let claims = match check_auth(&req) {
+    let claims = match check_auth_bearer(&req) {
         Ok(c) => c,
         Err(resp) => return resp,
     };
@@ -82,7 +82,7 @@ pub async fn fetch_approvals (
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>
 ) -> impl Responder {
-    let claims = match check_auth(&req) {
+    let claims = match check_auth_bearer(&req) {
         Ok(c) => c,
         Err(resp) => return resp,
     };

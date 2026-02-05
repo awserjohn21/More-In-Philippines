@@ -1,5 +1,5 @@
 import {create} from 'zustand';
-import { LoginType, RegisterType, IdType, SignupType, ProfileType } from './AuthTypes';
+import { LoginType, RegisterType, IdType, SignupType, ProfileType, TokenType } from './AuthTypes';
 import { profile } from 'console';
 
 export const useLoginState = create<LoginType>((set) => ({
@@ -72,4 +72,12 @@ export const useSignupState = create<SignupType>((set) => ({
         }
     })),
     clearFormData: () => set({formData: {name: "", email: "", password: "", id: "", face: ""}})
+}))
+
+// In-memory auth store: keeps access token in memory only (not persisted). This is useful
+// for single-page usage where you don't want tokens in cookies/localStorage.
+export const useTokenState = create<TokenType>((set) => ({
+    accessToken: null,
+    setAccessToken: (token) => set({ accessToken: token }),
+    clearAccessToken: () => set({ accessToken: null })
 }))

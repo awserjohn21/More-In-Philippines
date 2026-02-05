@@ -4,14 +4,14 @@ import { bytesToHex } from "@noble/hashes/utils"; // used to convert challenge t
 
 import { nip19, getPublicKey, getEventHash } from "nostr-tools";
 import { schnorr } from "@noble/curves/secp256k1";
-import axios from "axios";
-import { API_URL } from "../../../config/api";
+import api from "../../Utils/apiClient";
 
-import { useLoginState } from "../../States/AuthStates";
+import { useLoginState, useTokenState } from "../../States/AuthStates";
 import { hexToBytes } from "nostr-tools/utils";
 
 function Login() {
   const { formData, setFormData, clearFormData } = useLoginState((state) => state);
+  const setAccessToken = useTokenState((state) => state.setAccessToken);
   const navigate = useNavigate();
 
   const handleInputChange = (
@@ -23,17 +23,22 @@ function Login() {
 
   const verifyLogin = async (npub: string, signature: string, eventToSign: any) => {
     
-    const verifyResp = await axios.post(
-      `${API_URL}/api/login/verify_lawyer`,
-      {
-        npub,
-        signature: signature,
-        event: eventToSign
-      },
-      { withCredentials: true }
-    );
+    const verifyResp = await api.post(`/api/login/verify_lawyer`, {
+      npub,
+      signature: signature,
+      event: eventToSign
+    }, { withCredentials: true });
 
     
+
+    // Store access token in memory (Zustand store). The token is returned by the server
+    // and clients should keep it in-memory (not in cookies) per your requirement.
+    if (verifyResp?.data?.token) {
+      setAccessToken(verifyResp.data.token);
+      // We no longer set cookies for access tokens. Use the in-memory token and
+      // the shared API client (with interceptor) to attach the Authorization header.
+      // Example: import api from '../../Utils/apiClient' and call api.get(...)
+    }
 
     if (verifyResp.data.status === "needs_verification") {
       alert(verifyResp.data.message || "Verification required");
@@ -49,7 +54,7 @@ function Login() {
     let challenge: string;
   
     try {
-      const challengeResp = await axios.get(`${API_URL}/api/login/challenge?npub=${npub}`);
+  const challengeResp = await api.get(`/api/login/challenge?npub=${npub}`);
       
       console.log("Challenge API response:", challengeResp.data);
       console.log("nsec", formData.nsec)

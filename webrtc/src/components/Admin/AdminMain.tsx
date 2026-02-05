@@ -1,11 +1,10 @@
 import { useEffect, useState } from "react"
 import { Container, Row, Col, Card, Navbar, Nav, Button, Badge } from "react-bootstrap"
 import { useNavigate } from "react-router-dom"
-import axios from "axios"
-
+import api from "../Utils/apiClient"
 import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal"
-import { API_URL } from "../../config/api"
 import { joinRoom } from "../Utils/RoomUtils"
+import { useTokenState } from "../States/AuthStates"
 
 
 const MAX_USERS = 5;
@@ -13,6 +12,7 @@ const MAX_USERS = 5;
 
 const AdminMain = () => {
     const navigate = useNavigate()
+    const { accessToken } = useTokenState((state) => state);
     const [name, setName] = useState("");
     const [room, setRoom] = useState<any>(null);
     const [data, setData] = useState<any>(null);
@@ -23,9 +23,7 @@ const AdminMain = () => {
         let mounted = true;
         const fetchPendingCount = async () => {
             try {
-                const resp = await axios.get(`${API_URL}/db_api/approvals`, {
-                    withCredentials: true,
-                });
+                const resp = await api.get(`/db_api/approvals`);
                 const list = Array.isArray(resp.data) ? resp.data : resp.data?.approvals || [];
                 // count items that are not approved/rejected (assumed pending)
                 const count = list.filter((a: any) => a.status !== 'approved' && a.status !== 'rejected').length;
@@ -38,9 +36,7 @@ const AdminMain = () => {
         const interval = setInterval(fetchPendingCount, 30000);
         const fetchUser = async () => {
             try {
-                const db_result = await axios.get(`${API_URL}/db_api/user`, {
-                    withCredentials: true
-                });
+                const db_result = await api.get(`/db_api/user`);
                 console.log("db_user", db_result.data);
 
                 const npub = db_result.data.user.npub;
@@ -59,9 +55,7 @@ const AdminMain = () => {
 
         const fetchUserRoom = async () => {
             try {
-                const room_result = await axios.get(`${API_URL}/db_api/user_room`, {
-                    withCredentials: true
-                })
+                const room_result = await api.get(`/db_api/user_room`)
                 console.log("room_result", room_result.data);
 
                 const npub = room_result.data.room_name;
@@ -80,9 +74,7 @@ const AdminMain = () => {
 
         const fecthData = async () => {
             try {
-                const data_result = await axios.get(`${API_URL}/db_api/data`, {
-                    withCredentials: true
-                })
+                const data_result = await api.get(`/db_api/data`)
                 console.log("data_tickets", data_result.data);
                 setData(data_result.data);
             } catch (error) {
@@ -96,16 +88,15 @@ const AdminMain = () => {
                 return () => { mounted = false; clearInterval(interval); };
       }, []);
 
-      const onLogout = async () => {
-        try {
-          await axios.post(`${API_URL}/api/logout`, {}, {
-            withCredentials: true
-          });
-          navigate("/admin");
-        } catch (error) {
-          console.error("Logout failed:", error);
-        }
-      };
+            const onLogout = async () => {
+                try {
+                    // logout uses the refresh cookie on the server side so keep withCredentials here
+                    await api.post(`/api/logout`, {}, { withCredentials: true });
+                    navigate("/admin");
+                } catch (error) {
+                    console.error("Logout failed:", error);
+                }
+            };
 
 
     return (

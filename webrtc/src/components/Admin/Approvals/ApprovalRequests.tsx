@@ -1,9 +1,7 @@
 import { useState, useEffect } from "react";
 import { Accordion, Card, ListGroup, Button, Badge, Spinner, Alert } from "react-bootstrap";
 import { FaFileAlt, FaCheck, FaTimes } from "react-icons/fa";
-import axios from "axios";
-
-import { API_URL } from "../../../config/api";
+import api from "../../Utils/apiClient";
 
 interface ApprovalRequest {
     id: number;
@@ -29,9 +27,7 @@ export default function ApprovalRequests() {
         try {
             setLoading(true);
             setError(null);
-            const response = await axios.get(`${API_URL}/db_api/approvals`, {
-                withCredentials: true,
-            });
+            const response = await api.get(`/db_api/approvals`);
             const incoming = Array.isArray(response.data)
                 ? response.data
                 : response.data?.approvals || [];
@@ -47,11 +43,7 @@ export default function ApprovalRequests() {
     const handleApprove = async (approvalId: number) => {
         try {
             setProcessingId(approvalId);
-            await axios.post(
-                `${API_URL}/db_api/approvals/${approvalId}/approve`,
-                {},
-                { withCredentials: true }
-            );
+            await api.post(`/db_api/approvals/${approvalId}/approve`, {});
             setApprovals((prev) => prev.filter((item) => item.id !== approvalId));
             alert("Request approved successfully!");
         } catch (err) {
@@ -65,11 +57,7 @@ export default function ApprovalRequests() {
     const handleReject = async (approvalId: number) => {
         try {
             setProcessingId(approvalId);
-            await axios.post(
-                `${API_URL}/db_api/approvals/${approvalId}/reject`,
-                {},
-                { withCredentials: true }
-            );
+            await api.post(`/db_api/approvals/${approvalId}/reject`, {});
             setApprovals((prev) => prev.filter((item) => item.id !== approvalId));
             alert("Request rejected successfully!");
         } catch (err) {

@@ -1,6 +1,6 @@
 use actix_web::{web, HttpRequest, HttpResponse, Responder};
 
-use crate::components::authentication::global_auth::check_auth;
+use crate::components::authentication::global_auth::check_auth_bearer;
 use crate::components::structs::auth::{LawyerInfo, UserInfo};
 use crate::components::structs::database::{
     CalendarSlot, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithNpub, NewUnavailableSlot, RoomInfo, NewBookedSlot, ProBonoDocs
@@ -62,7 +62,7 @@ pub async fn create_room_for_user(
 }
 
 pub async fn get_rooms(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
-    let _claims = match check_auth(&req) {
+    let _claims = match check_auth_bearer(&req) {
         Ok(c) => c,
         Err(resp) => return resp,
     };
@@ -234,7 +234,7 @@ pub async fn get_lawyer_calendar(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
 ) -> impl Responder {
-    let _claims = match check_auth(&req) {
+    let _claims = match check_auth_bearer(&req) {
         Ok(c) => c,
         Err(resp) => return resp,
     };
@@ -374,7 +374,7 @@ pub async fn get_my_unavailable_slots(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
 ) -> impl Responder {
-    let _claims = match check_auth(&req) {
+    let _claims = match check_auth_bearer(&req) {
         Ok(c) => c,
         Err(resp) => return resp,
     };
@@ -433,7 +433,7 @@ pub async fn add_unavailable_slot(
     pool: web::Data<sqlx::PgPool>,
     slot: web::Json<NewUnavailableSlot>,
 ) -> impl Responder {
-    let _claims = match check_auth(&req) {
+    let _claims = match check_auth_bearer(&req) {
         Ok(c) => c,
         Err(resp) => return resp,
     };
@@ -468,7 +468,7 @@ pub async fn add_booked_slot(
     pool: web::Data<sqlx::PgPool>,
 ) -> impl Responder {
 
-    let _claims = match check_auth(&req) {
+    let _claims = match check_auth_bearer(&req) {
         Ok(c) => c,
         Err(resp) => return resp,
     };
@@ -507,7 +507,7 @@ pub async fn get_user_bookings_from_a_lawyer(
     pool: web::Data<sqlx::PgPool>,
     lawyer_id: web::Path<i32>,
 ) -> impl Responder {
-    let _claims = match check_auth(&req) {
+    let _claims = match check_auth_bearer(&req) {
         Ok(c) => c,
         Err(resp) => return resp,
     };
@@ -546,7 +546,7 @@ pub async fn store_probono_docs(
     pool: web::Data<sqlx::PgPool>,
     docs: web::Json<ProBonoDocs>,
 ) -> impl Responder {
-    let _claims = match check_auth(&req) {
+    let _claims = match check_auth_bearer(&req) {
         Ok(c) => c,
         Err(resp) => return resp,
     };

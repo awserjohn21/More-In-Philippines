@@ -2,8 +2,7 @@ import { useState, ChangeEvent, FormEvent } from "react";
 import { Accordion, Button, Form, Image, Row, Col, Card } from "react-bootstrap";
 import { FaUserCog } from "react-icons/fa";
 import axios from "axios";
-
-import { API_URL } from "../../../config/api";
+import api from "../../Utils/apiClient";
 import { publishMetadata, uploadBlossom } from "../../Utils/NostrUtilsMan";
 import { publishMetadataExtension, uploadBlossomExt } from "../../Utils/NostrUtilsExt";
 import { useNostrState } from "../../States/NostrStates";
@@ -65,7 +64,7 @@ export default function AccountSettings({
   };
 
   const uploadS3 = async (file: File) => {
-    const res = await axios.post(`${API_URL}/api/upload`, { file_type: file.type }, { withCredentials: true });
+    const res = await api.post(`/api/upload`, { file_type: file.type });
     const { upload_url, file_url } = res.data;
     await axios.put(upload_url, file, { headers: { "Content-Type": file.type } });
     return file_url;

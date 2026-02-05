@@ -4,8 +4,7 @@ import { Container, Row, Col, Navbar, Nav } from 'react-bootstrap';
 import { useNavigate } from 'react-router-dom';
 import { generateRooms, joinRoom } from '../../components/Utils/RoomUtils';
 import { fetchRelays, fetchServers } from '../Utils/NostrUtilsGlobal';
-import axios from 'axios';
-import { API_URL } from '../../config/api';
+import api from '../Utils/apiClient';
 import { useNostrState } from '../States/NostrStates';
 
 const MAX_USERS = 5;
@@ -39,9 +38,7 @@ function CHome() {
 
   const onLogout = async () => {
     try {
-      await axios.post(`${API_URL}/api/logout`, {}, {
-        withCredentials: true
-      });
+      await api.post(`/api/logout`, {}, { withCredentials: true });
       navigate("/");
     } catch (error) {
       console.error("Logout failed:", error);

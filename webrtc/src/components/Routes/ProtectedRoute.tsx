@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Navigate, useLocation } from "react-router-dom";
-import axios from "axios";
-import { API_URL } from "../../config/api";
+import api from "../Utils/apiClient";
 
 interface ProtectedRouteProps {
   children: React.ReactElement;
@@ -17,9 +16,9 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   const [isAuth, setIsAuth] = useState<boolean | null>(null); // null = loading
 
   useEffect(() => {
-    // Call backend to verify HttpOnly JWT
-    axios
-      .get(`${API_URL}/api/verify`, { withCredentials: true }) // 🔥 important
+    // Verify access using bearer token (in-memory). `api` attaches Authorization header.
+    api
+      .get(`/api/verify_bearer`)
       .then(() => setIsAuth(true))
       .catch(() => setIsAuth(false));
   }, []);

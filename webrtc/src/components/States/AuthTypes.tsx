@@ -43,3 +43,9 @@ export type SignupType = {
     setFormData: (key: string, value: string) => void
     clearFormData: () => void
 }
+
+export type TokenType = {
+    accessToken: string | null;
+    setAccessToken: (token: string | null) => void;
+    clearAccessToken: () => void;
+}

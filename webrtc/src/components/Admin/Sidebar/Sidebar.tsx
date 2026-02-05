@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button, Offcanvas, Card } from "react-bootstrap";
 import { useNavigate } from "react-router-dom";
-import axios from "axios";
+import api from "../../Utils/apiClient";
 
 import { useQuillState } from "../../States/QuillStates";
 
@@ -21,11 +21,9 @@ const AdminSidebar = () => {
   useEffect(() => {
     const fetchData = async () => {
       try {
-          const data_result = await axios.get("http://localhost:6969/db_api/data", {
-              withCredentials: true
-          })
-          console.log("data_result", data_result.data);
-          setData(data_result.data);
+      const data_result = await api.get(`/db_api/data`);
+      console.log("data_result", data_result.data);
+      setData(data_result.data);
       } catch (error) {
           console.error("Not Authenticated", error)
           navigate("/admin");

@@ -17,8 +17,8 @@ import {
   isBefore
 } from "date-fns";
 import axios from "axios";
+import api from "../../Utils/apiClient";
 import styles from "./Calendar.module.css";
-import { API_URL } from "../../../config/api";
 import type { UnavailableSlotsWithNpub, UnavailableSlot } from "./NostrCalendar";
 import { fetchLawyerNostrCalendarEvents } from "./NostrCalendar";
 import LightningPaymentModal from "./LightningPaymentModal";
@@ -251,14 +251,8 @@ export default function Calendar() {
     setError(null);
 
     try {
-      const response = await fetch(`${API_URL}/lawyer_unavailable_slots/${lawyerId}`, {
-        method: "GET",
-        credentials: "include",
-      });
-
-      if (!response.ok) throw new Error(`Failed to fetch unavailable slots: ${response.statusText}`);
-
-      const apiSlots = (await response.json()) as UnavailableSlotsWithNpub;
+      const response = await api.get(`/lawyer_unavailable_slots/${lawyerId}`);
+      const apiSlots = response.data as UnavailableSlotsWithNpub;
 
       const nostrSlots = await fetchLawyerNostrCalendarEvents({
         relays: RELAYS,
@@ -288,14 +282,8 @@ export default function Calendar() {
     setBookingsError(null);
 
     try {
-      const response = await fetch(`${API_URL}/get_my_bookings/${lawyerId}`, {
-        method: "GET",
-        credentials: "include",
-      });
-
-      if (!response.ok) throw new Error("Failed to fetch bookings");
-
-      const data = await response.json();
+      const response = await api.get(`/get_my_bookings/${lawyerId}`);
+      const data = response.data;
 
       const upcoming = (data || []).filter((b: any) => new Date(b.start_time) >= new Date());
 
@@ -418,7 +406,7 @@ export default function Calendar() {
   const uploadProBonoS3 = async (file: File) => {
     const fileType = file.type || "application/pdf";
     console.log(`Uploading file: ${file.name}, detected type: ${file.type}, using type: ${fileType}`);
-    const res = await axios.post(`${API_URL}/api/pro_bono_upload`, { file_type: fileType }, { withCredentials: true });
+  const res = await api.post(`/api/pro_bono_upload`, { file_type: fileType });
     const { upload_url, file_key } = res.data;
     await axios.put(upload_url, file, { headers: { "Content-Type": fileType } });
     return file_key;
@@ -457,12 +445,12 @@ export default function Calendar() {
 
   const storeProBonoDb = async (declarationKey: string, indigencyKey: string) => {
     try {
-      const res = await axios.post(`${API_URL}/db_api/pro_bono_store`, {
+      const res = await api.post(`/db_api/pro_bono_store`, {
         lawyer_id: Number(lawyerId),
         document1: declarationKey,
         document2: indigencyKey,
       },
-        {withCredentials: true});
+        );
       
       console.log("Pro bono stored in db:", res.data);
       }catch (err) {

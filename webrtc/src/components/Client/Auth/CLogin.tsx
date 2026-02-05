@@ -4,8 +4,7 @@ import { bytesToHex } from "@noble/hashes/utils"; // used to convert challenge t
 import { nip19, getPublicKey, getEventHash } from "nostr-tools";
 // import { WindowNostr } from 'nostr-tools/nip07'
 import { schnorr } from "@noble/curves/secp256k1";
-import axios from "axios";
-import { API_URL } from "../../../config/api";
+import api from "../../Utils/apiClient";
 
 import { useLoginState } from "../../States/AuthStates";
 import { hexToBytes } from "nostr-tools/utils";
@@ -23,15 +22,7 @@ function CLogin() {
 
   const verifyLogin = async (npub: string, signature: string, eventToSign: any) => {
     
-    const verifyResp = await axios.post(
-      `${API_URL}/api/login/verify`,
-      {
-        npub,
-        signature: signature,
-        event: eventToSign
-      },
-      { withCredentials: true }
-    );
+    const verifyResp = await api.post(`/api/login/verify`, { npub, signature: signature, event: eventToSign }, { withCredentials: true });
 
     clearFormData();
     alert(verifyResp.data.message || "Login successful");
@@ -40,8 +31,8 @@ function CLogin() {
 
   const eventBuilder = async (pubkeyHex: string, npub: string) => {
     // Request challenge from backend
-    const challengeResp = await axios.get(`${API_URL}/api/login/challenge?npub=${npub}`);
-    const challenge: string = challengeResp.data.challenge;
+  const challengeResp = await api.get(`/api/login/challenge?npub=${npub}`);
+  const challenge: string = challengeResp.data.challenge;
 
 
     // Create event object for signing

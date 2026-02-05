@@ -1,7 +1,5 @@
 import { Container, Row, Col, Form } from "react-bootstrap"
-import axios from "axios"
-
-import { API_URL } from "../../../../config/api";
+import api from "../../../Utils/apiClient";
 import { SignupProps } from "../../../Props/SignupProps";
 import {useIdState} from "../../../States/AuthStates"
 
@@ -31,7 +29,7 @@ const Step2 = ({onNext, onPrev}: SignupProps) => {
         }
 
         try{
-            const response = await axios.post(`${API_URL}/api/idp_verify`, {
+            const response = await api.post(`/api/idp_verify`, {
                 data: formData.id
             })
             console.log(response.data)

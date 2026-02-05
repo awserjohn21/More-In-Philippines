@@ -1,10 +1,10 @@
-import { API_URL} from '../../config/api';
 import { useQuillState } from "../States/QuillStates";
 import { useCallTypes } from "../States/GlobalTypes";
 import * as Y from "yjs";
 import { NavigateFunction } from "react-router-dom";
 import { fetchMetadata, convertToHex } from './NostrUtilsGlobal';
-import axios from "axios";
+import api from "../Utils/apiClient";
+import { stopAllLocalMediaTracks } from "./MediaTrackUtils";
 
 // Only utility, no React hook
 
@@ -13,10 +13,8 @@ export const generateRooms = async (
 ) => {
 
   // const navigate = useNavigate();
-  try {
-    const db_result = await axios.get(`${API_URL}/db_api/rooms`, {
-      withCredentials: true
-    });
+    try {
+    const db_result = await api.get(`/db_api/rooms`);
     const roomsFromDB = db_result.data;
     console.log("roomsFromDB", roomsFromDB);
 
@@ -53,7 +51,7 @@ export const joinRoom = async (
   isAdmin: boolean
 ) => {
   try {
-    await axios.post(`${API_URL}/db_api/join_room/${roomId}`);
+  await api.post(`/db_api/join_room/${roomId}`);
     if (isAdmin) {
       navigate(`/session/${roomId}?role=admin`);
     }else{
@@ -69,7 +67,7 @@ export const leaveRoom = async (
   onSuccess: () => void,
 ) => {
   try {
-    await axios.post(`${API_URL}/db_api/leave_room/${roomId}`);
+  await api.post(`/db_api/leave_room/${roomId}`);
     onSuccess();
   } catch (error) {
     console.error("Failed to leave room", error);
@@ -87,19 +85,63 @@ export const registerClearYjsContent = (ytext: Y.Text | null) => {
   });
 };
 
-// Utils/CallUtils.ts
+
+
 export function useEndCall() {
   const {
     localVideoRef,
     videoRefs,
     peerRef,
     socketRef,
-    localStreamRef,
     peers,
     setPeers,
     setRemotePeerIds,
     setLocalPeerId,
   } = useCallTypes();
+
+  const cleanUpUI = () => {
+    // Stop the local video element
+    if (localVideoRef.current) {
+      localVideoRef.current.pause();
+      localVideoRef.current.srcObject = null; // Make sure no stream is being displayed
+    }
+
+    // Check if videoRefs.current is not null before cleaning up remote video elements
+    if (videoRefs.current) {
+      Object.values(videoRefs.current).forEach((videoEl) => {
+        if (videoEl) {
+          videoEl.pause();
+          videoEl.srcObject = null; // Remove any streams from remote peers
+        }
+      });
+    }
+  };
+
+  const closePeerConnections = () => {
+    // Close all PeerJS connections
+    Object.entries(peers).forEach(([peerId, conn]) => {
+      const mediaConn = conn as { close: () => void };
+      try {
+        mediaConn.close(); // Close each peer connection
+      } catch (e) {
+        console.warn("❌ Failed to close connection with peer:", e);
+      }
+    });
+
+    // Destroy PeerJS instance
+    if (peerRef?.current) {
+      peerRef.current.destroy();
+      peerRef.current = null; // Nullify to prevent further access
+    }
+  };
+
+  const closeWebSocket = () => {
+    // Close WebSocket connection
+    if (socketRef?.current) {
+      socketRef.current.close();
+      socketRef.current = null; // Nullify WebSocket reference
+    }
+  };
 
   const handleEndCall = (
     room: string | undefined,
@@ -110,58 +152,32 @@ export function useEndCall() {
   ) => {
     console.log("🔚 Ending call...");
 
-    // Stop local media tracks
-    if (localStreamRef.current) {
-      localStreamRef.current.getTracks().forEach((track) => track.stop());
-      localStreamRef.current = null;
-    }
+    // Stop all camera/mic tracks and clear store ref (handles Strict Mode orphaned streams too)
+    stopAllLocalMediaTracks();
 
-    // Clear local video
-    if (localVideoRef.current) {
-      localVideoRef.current.pause();
-      localVideoRef.current.srcObject = null;
-    }
+    // Clean up the UI (remove video sources and stop playback)
+    cleanUpUI();
 
-    // Close remote peers
-    Object.entries(peers).forEach(([peerId, conn]) => {
-      const mediaConn = conn as {close: () => void};
-      try {
-        mediaConn.close();
-      } catch (e) {
-        console.warn("❌ Failed to close connection", e);
-      }
+    // Close all remote peer connections (PeerJS)
+    closePeerConnections();
 
-      const remoteVideoEl = videoRefs.current?.[peerId];
-      if (remoteVideoEl) {
-        remoteVideoEl.pause();
-        remoteVideoEl.srcObject = null;
-      }
-    });
-
-    // Destroy PeerJS
-    if (peerRef?.current) {
-      peerRef.current.destroy();
-      peerRef.current = null;
-    }
-
-    // Close WebSocket
-    if (socketRef?.current) {
-      socketRef.current.close();
-      socketRef.current = null;
-    }
+    // Close the WebSocket connection
+    closeWebSocket();
 
     // Reset state
     setPeers({});
     setRemotePeerIds([]);
     setLocalPeerId("");
+
+    // Clear video refs
     if (videoRefs?.current) {
-      videoRefs.current = {};
+      videoRefs.current = {}; // Clear the video refs object
     }
 
-    // Leave room + navigate
+    // Leave the room and navigate
     if (room) {
       leaveRoomFn(room, () => {
-        clearYjsContent();
+        clearYjsContent(); // Clear shared Yjs and local state
         if (role === "admin") navigate("/admin/dashboard");
         else navigate("/home");
       });
