@@ -27,3 +27,18 @@ dist-ssr
 .env
 /target
 src/components/Admin/Auth/stash.md
+
+# Rust
+target/
+**/target/
+
+# LDK / Bitcoin
+ldk_node_*/
+ldk_data/
+bitcoin/
+
+# Logs & binaries
+*.log
+*.a
+*.so
+*.rlib
