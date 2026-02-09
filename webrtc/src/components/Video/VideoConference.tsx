@@ -1,34 +1,39 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import Peer from "peerjs";
 import { v4 as uuidv4 } from "uuid";
 import { Container, Row, Col } from "react-bootstrap";
-import axios from "axios";
+import api from "../Utils/apiClient";
 import { useCallTypes } from "../States/GlobalTypes";
-import { API_URL } from "../../config/api";
 import { WS_URL_PEER } from "../../config/api";
+import { stopAllLocalMediaTracks } from "../Utils/MediaTrackUtils";
 
 
 const VideoChat: React.FC = () => {
   const { room } = useParams();
   const location = useLocation();
   const navigate = useNavigate();
-  const socketRef = useRef<WebSocket | null>(null);
-  const peerRef = useRef<Peer | null>(null);
-  // const [peers, setPeers] = useState<{ [id: string]: MediaConnection }>({});
   const query = new URLSearchParams(location.search);
   const role = query.get("role");
-  
-  const {localVideoRef, remotePeerIds, localStreamRef,videoRefs, localPeerId, setRemotePeerIds, setLocalPeerId, setPeers} = useCallTypes();
+
+  const {
+    localVideoRef,
+    remotePeerIds,
+    localStreamRef,
+    videoRefs,
+    localPeerId,
+    peerRef,
+    socketRef,
+    setRemotePeerIds,
+    setLocalPeerId,
+    setPeers,
+  } = useCallTypes();
 
   const verifyAdmin = async (): Promise<boolean> => {
     try {
-      const response = await axios.get(`${API_URL}/api/verify`, {
-        withCredentials: true,
-      });
+      const response = await api.get(`/api/verify`);
       console.log("Admin verification successful:", response.data);
       return response.data.role === "admin";
-      
     } catch (error) {
       console.error("Admin verification failed:", error);
       return false;
@@ -112,6 +117,10 @@ const VideoChat: React.FC = () => {
   // };
 
   useEffect(() => {
+    // Stop any existing stream from a previous run (e.g. React Strict Mode double-mount)
+    // so we never leave orphaned tracks keeping the camera/mic on.
+    stopAllLocalMediaTracks();
+
     const init = async () => {
       if (role === "admin") {
         const isAdmin = await verifyAdmin();
@@ -175,6 +184,11 @@ const VideoChat: React.FC = () => {
 
     navigator.mediaDevices.getUserMedia({ video: true, audio: true })
       .then(stream => {
+        // If ref already had a stream (e.g. Strict Mode), stop it so we don't leave tracks running
+        const existing = localStreamRef.current;
+        if (existing) {
+          existing.getTracks().forEach((t) => t.stop());
+        }
         localStreamRef.current = stream;
 
         if (localVideoRef.current) {
@@ -218,8 +232,16 @@ const VideoChat: React.FC = () => {
 
     return () => {
       console.log("🧹 cleanup");
-      peerRef.current?.destroy();
-      ws.close();
+      // Always stop camera/mic on unmount (use central helper so we clear store ref)
+      stopAllLocalMediaTracks();
+      if (peerRef?.current) {
+        peerRef.current.destroy();
+        peerRef.current = null;
+      }
+      if (socketRef?.current) {
+        socketRef.current.close();
+        socketRef.current = null;
+      }
     };
   }, [room]);
 
