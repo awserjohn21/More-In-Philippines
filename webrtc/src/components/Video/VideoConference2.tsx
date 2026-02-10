@@ -2,7 +2,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { Container, Row, Col } from "react-bootstrap";
-import axios from "axios";
+import api from "../Utils/apiClient";
 import { leaveRoom } from '../Utils/RoomUtils';
 import { useQuillState } from "../States/QuillStates";
 
@@ -61,7 +61,7 @@ const VideoChat: React.FC = () => {
   // Admin verify (unchanged)
   const verifyAdmin = async (): Promise<boolean> => {
     try {
-      const response = await axios.get("http://localhost:6969/api/verify", { withCredentials: true });
+      const response = await api.get(`/api/verify`);
       console.log("Admin verification successful:", response.data);
       return response.data.role === "admin";
     } catch (error) {

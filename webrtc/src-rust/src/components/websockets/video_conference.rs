@@ -84,21 +84,40 @@ impl Handler<RegisterSession> for WebSocketManager {
         let mut sessions = self.sessions.lock().unwrap();
         let mut rooms = self.rooms.lock().unwrap();
 
-        sessions.insert(msg.id.clone(), msg.addr);
+        // Get existing peers BEFORE adding the new user
+        let existing_peers: Vec<String> = rooms
+            .get(&msg.room_id)
+            .map(|room| room.iter().cloned().collect())
+            .unwrap_or_default();
+
+        // Now add the new session
+        sessions.insert(msg.id.clone(), msg.addr.clone());
         rooms.entry(msg.room_id.clone()).or_insert_with(HashSet::new).insert(msg.id.clone());
 
-        let others = rooms.get(&msg.room_id).unwrap().clone();
-        for peer_id in others.into_iter().filter(|id| id != &msg.id) {
-            if let Some(addr) = sessions.get(&peer_id) {
+        // 1. Notify existing peers about the NEW user
+        for peer_id in existing_peers.iter() {
+            if let Some(addr) = sessions.get(peer_id) {
                 let content = json!({ "type": "new-user", "from": msg.id }).to_string();
-                println!("Notifying session {} about new user {}", peer_id, msg.id);
+                println!("Notifying existing peer {} about new user {}", peer_id, msg.id);
                 let _ = addr.try_send(WebRTCMessage {
                     from: msg.id.clone(),
-                    to: Some(peer_id),
+                    to: Some(peer_id.clone()),
                     room_id: msg.room_id.clone(),
                     content,
                 });
             }
+        }
+
+        // 2. Notify the NEW user about all EXISTING peers
+        for peer_id in existing_peers.iter() {
+            let content = json!({ "type": "new-user", "from": peer_id }).to_string();
+            println!("Notifying new user {} about existing peer {}", msg.id, peer_id);
+            let _ = msg.addr.try_send(WebRTCMessage {
+                from: peer_id.clone(),
+                to: Some(msg.id.clone()),
+                room_id: msg.room_id.clone(),
+                content,
+            });
         }
     }
 }

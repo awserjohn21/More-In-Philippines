@@ -115,8 +115,11 @@ pub async fn join_room(pool: web::Data<sqlx::PgPool>, room_id: web::Path<i32>) -
     }
 }
 
-pub async fn leave_room(pool: web::Data<sqlx::PgPool>, room_id: web::Path<i32>) -> impl Responder {
-    println!("Leaving Room {}", room_id);
+pub async fn leave_room(
+    pool: web::Data<sqlx::PgPool>, 
+    room_id: web::Path<i32>
+) -> impl Responder {
+    println!("🔹 leave_room endpoint hit for room_id: {}", room_id);
 
     // Fetch current user count
     let room = sqlx::query!("SELECT user_count FROM rooms WHERE room_id = $1", *room_id)
@@ -124,15 +127,19 @@ pub async fn leave_room(pool: web::Data<sqlx::PgPool>, room_id: web::Path<i32>) 
         .await;
 
     let user_count = match room {
-        Ok(r) => r.user_count,
+        Ok(r) => {
+            println!("🔹 Current user count: {}", r.user_count);
+            r.user_count
+        },
         Err(e) => {
-            eprintln!("Failed to fetch room info: {:?}", e);
+            eprintln!("❌ Failed to fetch room info: {:?}", e);
             return HttpResponse::InternalServerError().body("Room not found");
         }
     };
 
     // Prevent negative user count
     if user_count <= 0 {
+        println!("⚠️ User count already 0, nothing to decrement");
         return HttpResponse::BadRequest().body("No users in the room");
     }
 
@@ -144,13 +151,17 @@ pub async fn leave_room(pool: web::Data<sqlx::PgPool>, room_id: web::Path<i32>) 
     .await;
 
     match result {
-        Ok(_) => HttpResponse::Ok().body("Left room successfully"),
+        Ok(_) => {
+            println!("✅ Successfully decremented user_count for room {}", room_id);
+            HttpResponse::Ok().body("Left room successfully")
+        },
         Err(e) => {
-            eprintln!("Failed to leave room: {:?}", e);
+            eprintln!("❌ Failed to leave room: {:?}", e);
             HttpResponse::InternalServerError().body("Could not leave room")
         }
     }
 }
+
 
 // Calendar/Booking Queries
 // pub async fn get_lawyer_available_slots(
