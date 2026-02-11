@@ -222,6 +222,20 @@
   background: #1e4ec9;
 }
 
+/* docs button */
+.hireBtn {
+  background: transparent;
+  color: #2563eb;
+  font-size: 13px;
+  margin-top: 0;
+  font-weight: bold;
+}
+
+.hireBtn:hover {
+  background: transparent;
+  text-decoration: underline;
+}
+
 /* probono modal */
 .modalOverlay {
   position: fixed;
@@ -738,7 +752,7 @@
 
 /* OPEN STATE */
 .chatPanelOpen {
-  bottom: 160px;
+  bottom: 150px;
 }
 
 /* CHAT HEADER */
@@ -930,7 +944,7 @@
 }
 
 .footerLinks {
-  margin-top: 38%;
+  margin-top: 22%;
   font-size: 13px;
   color: #2563eb;
   display: flex;
@@ -1017,3 +1031,4 @@
   background: transparent;
   text-decoration: underline;
 }
+

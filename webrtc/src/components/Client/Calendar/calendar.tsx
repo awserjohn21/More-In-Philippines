@@ -26,6 +26,7 @@ import { subscribeToNip04DMs, fetchHistoricalDMs } from "../../Utils/receivedm";
 import { getPublicKey, nip19 } from "nostr-tools";
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faClock, faComment } from '@fortawesome/free-solid-svg-icons';
+import OnchainPaymentModal from './OnchainPaymentModal';
 
 // Relay list centralized
 const RELAYS = [
@@ -47,6 +48,28 @@ interface ChatMessage {
   content: string;
   timestamp: number;
   isMe: boolean;
+}
+
+interface TimeSlot {
+  id: string;
+  startTime: Date;
+  endTime: Date;
+  display: string;
+  available: boolean;
+}
+
+interface ChatMessage {
+  id: string;
+  content: string;
+  timestamp: number;
+  isMe: boolean;
+}
+
+interface OnchainPaymentSuccessData {
+  incoming_txid: string;        // Transaction from user to platform
+  forward_txid: string | null;  // Transaction from platform to lawyer (THE IMPORTANT ONE!)
+  amount_sats: number;
+  confirmations: number;
 }
 
 export default function Calendar() {
@@ -81,6 +104,9 @@ export default function Calendar() {
   const [bookingsError, setBookingsError] = useState<string | null>(null);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [loadingMessages, setLoadingMessages] = useState(false);
+
+  // -- onchain state
+  const [showOnchainModal, setShowOnchainModal] = useState(false);
 
   // ---------------------- helpers ----------------------
   const generateDayTimeSlots = (date: Date): TimeSlot[] => {
@@ -432,16 +458,6 @@ export default function Calendar() {
   const renderMonthView = () => {
     const daysOfWeek = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-    // Calculate the day of the week the month starts on (0 = Monday, 6 = Sunday)
-    const firstDayOfMonth = monthStart.getDay();
-    // Adjust so Monday = 0, Sunday = 6 (since getDay() returns 0 = Sunday)
-    const startDayOffset = firstDayOfMonth === 0 ? 6 : firstDayOfMonth - 1;
-
-    // Create empty cells for days before the month starts
-    const emptyCells = Array.from({ length: startDayOffset }, (_, i) => (
-      <div key={`empty-${i}`} className={styles.dayCell} style={{ visibility: 'hidden' }}></div>
-    ));
-
     return (
       <div className={styles.monthView}>
         <div className={styles.monthHeader}>
@@ -471,7 +487,6 @@ export default function Calendar() {
         </div>
 
         <div className={styles.daysGrid}>
-          {emptyCells}
           {monthDays.map((day) => {
             const indicator = getAvailabilityIndicator(day);
             const isPastDate = isBefore(startOfDay(day), startOfDay(new Date()));
@@ -686,6 +701,15 @@ export default function Calendar() {
 
             <div>and that's why I'm your GOAT — today, tomorrow, and every time you need someone who delivers.</div>
           </div>
+
+
+              <button
+                className={styles.hireBtn}
+                onClick={() => setShowOnchainModal(true)}
+              >
+                Hire this lawyer?
+              </button>
+
 
 
           {/* footer small links */}
@@ -930,6 +954,80 @@ Time: ${slot.display}`,
           </div>
         </div>
       )}
+
+{lawyerId && lawyerNpub && (
+  <OnchainPaymentModal
+    isOpen={showOnchainModal}
+    onClose={() => setShowOnchainModal(false)}
+    lawyerId={lawyerId}
+    lawyerNpub={lawyerNpub}
+    onPaymentSuccess={async (paymentData?: OnchainPaymentSuccessData) => {
+      console.log('✅ On-chain payment succeeded! Notifying lawyer...');
+      
+      const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
+      const userNsec = accountInfo.nsec;
+      
+      if (!userNsec || !lawyerNpub) {
+        console.error('Missing nsec or lawyer npub');
+        alert('Unable to send notification. Please contact the lawyer directly.');
+        return;
+      }
+
+      try {
+        // ✅ FIXED: Use forward_txid (the transaction lawyer will receive)
+        const message = paymentData?.forward_txid 
+          ? `Bitcoin payment Received!
+
+Transaction ID: ${paymentData.forward_txid}
+Amount: ${paymentData.amount_sats?.toLocaleString() || 'N/A'} sats
+
+This transaction has been sent directly to your wallet!`
+          : `⚠️ Bitcoin payment received but forwarding incomplete
+
+Payment received but forward transaction not yet available.
+Original TXID: ${paymentData?.incoming_txid || 'N/A'}
+Amount: ${paymentData?.amount_sats?.toLocaleString() || 'N/A'} sats
+
+Please check your wallet or contact support.`;
+
+        await sendNip04DM({
+          relays: RELAYS,
+          senderNsec: userNsec,
+          recipientNpub: lawyerNpub,
+          message: message,
+        });
+        
+        console.log('✅ Notification sent to lawyer via Nostr DM');
+        
+        // Show success message to user
+        if (paymentData?.forward_txid) {
+          alert(`Payment successful! Your lawyer has been notified and will receive ${paymentData.amount_sats?.toLocaleString()} sats.`);
+        } else {
+          alert('Payment received but forwarding is still processing. Your lawyer will be notified once complete.');
+        }
+        
+      } catch (err) {
+        console.error("Failed to send DM after on-chain payment:", err);
+        const errorMessage = err instanceof Error ? err.message : 'Unknown error';
+        const txidToShow = paymentData?.forward_txid || paymentData?.incoming_txid || 'N/A';  // ✅ MOVED INSIDE catch block
+        alert(
+          `Payment successful! However, we couldn't send an automatic notification to the lawyer.\n\n` +
+          `Error: ${errorMessage}\n\n` +
+          `Transaction ID: ${txidToShow}\n\n` +
+          `Please contact the lawyer directly to confirm they received the payment.`
+        );
+      }
+    }}
+  />
+)}
+
+{/* Optional: Add a tooltip explaining the button */}
+{!lawyerId || !lawyerNpub ? (
+  <div className={styles.hireButtonTooltip}>
+    ℹ️ Please select a lawyer to hire
+  </div>
+) : null}
+
 
       {/* Lawyer Details Bottom Sheet */}
       {showLawyerDetails && (
