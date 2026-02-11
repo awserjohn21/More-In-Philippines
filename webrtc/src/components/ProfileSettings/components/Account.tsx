@@ -1,170 +1,206 @@
 import { useState, ChangeEvent, FormEvent } from "react";
-import { Accordion, Button, Form, Image } from "react-bootstrap";
+import { Accordion, Button, Form, Image, Row, Col, Card } from "react-bootstrap";
 import { FaUserCog } from "react-icons/fa";
-import { sha256 } from "@noble/hashes/sha256";
 import axios from "axios";
 
 import { API_URL } from "../../../config/api";
-import { publishMetadata } from "../../Utils/NostrUtilsMan";
-import { publishMetadataExtension } from "../../Utils/NostrUtilsExt";
+import { publishMetadata, uploadBlossom } from "../../Utils/NostrUtilsMan";
+import { publishMetadataExtension, uploadBlossomExt } from "../../Utils/NostrUtilsExt";
+import { useNostrState } from "../../States/NostrStates";
 
 interface Props {
-    name: string;
-    setName: (v: string) => void;
-    picture: string | null;
-    setPicture: (v: string | null) => void;
-    preview: string | null;
-    setPreview: (v: string | null) => void;
+  name: string;
+  setName: (v: string) => void;
+  picture: string | null;
+  setPicture: (v: string | null) => void;
+  preview: string | null;
+  setPreview: (v: string | null) => void;
+  banner: string | null;
+  setBanner: (v: string | null) => void;
+  bannerPreview: string | null;
+  setBannerPreview: (v: string | null) => void;
+  lnUrl: string;
+  setLnUrl: (v: string) => void;
+  bio: string;
+  setBio: (v: string) => void;
+  address: string;
+  setAddress: (v: string) => void;
 }
 
+export default function AccountSettings({
+  name,
+  setName,
+  picture,
+  setPicture,
+  preview,
+  setPreview,
+  banner,
+  setBanner,
+  bannerPreview,
+  setBannerPreview,
+  bio,
+  setBio,
+  lnUrl,
+  setLnUrl,
+  address,
+  setAddress,
+}: Props) {
+  const { serverType } = useNostrState();
+  const [file, setFile] = useState<File | null>(null);
+  const [bannerFile, setBannerFile] = useState<File | null>(null);
 
-export default function AccountSettings({ name, setName, picture, setPicture, preview, setPreview }: Props) {
-    const [file, setFile] = useState<File | null>(null);
+  const defaultProfilePic = "https://i.pinimg.com/736x/90/05/ef/9005ef6f70bb2a49db4c7c60e0185d3e.jpg";
+  const defaultBannerPic = "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTK1t1LCBqSBTxyrVY0xy_7fXXi9Sn1GdaSJQ&s";
 
-    const blossomUrl = "https://blossom.nostr.build/upload";
-    const blossomUrls = [
-        
-    ]
-
-    const uploadBlossom = async (file: File) =>{
-        if (!window.nostr) {
-            alert("nos2x extension (NIP-07) not detected.");
-            return;
-        }
-
-        if (!file) {
-            alert("Please select a file first.");
-            return;
-        }
-
-        try {
-            const fileBytes = new Uint8Array(await file.arrayBuffer());
-
-            const sha = sha256(fileBytes);
-            const shaHex = Array.from(sha).map((b) => b.toString(16).padStart(2, "0")).join("");
-
-            const pubkey = await window.nostr.getPublicKey();
-
-            const created_at = Math.floor(Date.now() / 1000);
-            const expiration = created_at + 3600;
-
-            const unsignedEvent = {
-                kind: 24242,
-                pubkey,
-                created_at,
-                content: `Upload ${file.name}`,
-                tags: [
-                    ["t", "upload"],
-                    ["x", shaHex],
-                    ["expiration", expiration.toString()],
-                ],
-            };
-
-            const signedEvent = await window.nostr.signEvent(unsignedEvent);
-            const authHeader = btoa(JSON.stringify(signedEvent));
-
-            const response = await axios.put(blossomUrl, file, {
-                headers: {
-                    "Content-Type": file.type || "application/octet-stream",
-                    Authorization: `Nostr ${authHeader}`,
-                },
-                maxBodyLength: Infinity,
-            }); 
-            console.log(response);
-
-            return response.data.url
-        } catch (error) {
-            console.error(error);
-        }
+  const handleImageChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (f) {
+      setFile(f);
+      setPreview(URL.createObjectURL(f));
     }
+  };
 
-    const handleImageChange = (e: ChangeEvent<HTMLInputElement>) => {
-        const f = e.target.files?.[0];
-        if (f) {
-            setFile(f);
-            setPreview(URL.createObjectURL(f));
-        }
-    };
+  const handleBannerChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (f) {
+      setBannerFile(f);
+      setBannerPreview(URL.createObjectURL(f));
+    }
+  };
 
-    const handleSubmit = async (e: FormEvent) => {
-        e.preventDefault();
+  const uploadS3 = async (file: File) => {
+    const res = await axios.post(`${API_URL}/api/upload`, { file_type: file.type }, { withCredentials: true });
+    const { upload_url, file_url } = res.data;
+    await axios.put(upload_url, file, { headers: { "Content-Type": file.type } });
+    return file_url;
+  };
 
-        try {
-            let uploadedUrl = picture;
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      let uploadedUrl = picture;
+      let uploadedBanner = banner;
 
-            if (file) {
-                const formData = new FormData();
-                formData.append("file", file);
-                
-                // const auth = await createNostrAuthHeader(blossomUrl, "POST", "multipart/form-data"); 
+      const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
+      const signerType = accountInfo.signerType;
 
-                // const uploadResp = await axios.post(`${API_URL}/api/upload`, formData, {
-                //     headers: {
-                //         "Content-Type": "multipart/form-data"
-                //     },
-                //     // withCredentials: true,
-                // });
+      // Upload profile picture
+      if (file) {
+        if (serverType === "blossom" && signerType === "nip-07") uploadedUrl = await uploadBlossomExt(file);
+        else if (serverType === "blossom" && signerType === "nsec") uploadedUrl = await uploadBlossom(file, accountInfo.nsec);
+        else if (serverType === "s3") uploadedUrl = await uploadS3(file);
+      }
 
-                const uploadResp = await uploadBlossom(file);
+      // Upload banner
+      if (bannerFile) {
+        if (serverType === "blossom" && signerType === "nip-07") uploadedBanner = await uploadBlossomExt(bannerFile);
+        else if (serverType === "blossom" && signerType === "nsec") uploadedBanner = await uploadBlossom(bannerFile, accountInfo.nsec);
+        else if (serverType === "s3") uploadedBanner = await uploadS3(bannerFile);
+      }
 
-                console.log("uploadResp", uploadResp);
-                uploadedUrl = uploadResp
+      let geocode;
+      if (address) {
+        geocode = await axios.post(`${API_URL}/api/geocode`, { 
+          address: address
+         });
+      }
+      else {
+        geocode = null;
+      }
 
-                // const res = await axios.post(`${API_URL}/api/upload`, { file_type: file.type });
-                // uploadedUrl = res.data.file_url;
+      if (signerType === "nip-07") {
+        await publishMetadataExtension(name, bio, lnUrl, uploadedUrl || undefined, uploadedBanner || undefined, address, geocode?.data.geohash, geocode?.data.label);
+      } else {
+        await publishMetadata(accountInfo.nsec, name, bio, lnUrl, uploadedUrl || undefined, uploadedBanner || undefined, address, geocode?.data.geohash, geocode?.data.label);
+      }
 
-                // await axios.put(res.data.upload_url, file, {
-                //     headers: { "Content-Type": file.type }
-                // });
-            }
+      alert("Profile updated!");
+      setPicture(uploadedUrl || null);
+      setBanner(uploadedBanner || null);
+    } catch (err) {
+      console.error(err);
+      alert("Error updating profile!");
+    }
+  };
 
-            const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
-            const signerType = accountInfo.signerType;
-            
-            if (signerType === "nip-07") {
-                await publishMetadataExtension(name, uploadedUrl || undefined);
-            } else {
-                const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
-                await publishMetadata(accountInfo.nsec, name, uploadedUrl || undefined);
-            }
+  return (
+    <Accordion.Item eventKey="0" className="border rounded-3">
+      <Accordion.Header className="pe-4 fw-semibold">
+        <FaUserCog className="me-2 text-primary" /> Account Settings
+      </Accordion.Header>
 
-            alert("Profile updated!");
-            setPicture(uploadedUrl || null);
+      <Accordion.Body className="bg-light">
+          <Card className="shadow-sm border-0">
+            {/* Banner */}
+            <div className="position-relative">
+                <Image
+                src={bannerPreview || banner || defaultBannerPic}
+                fluid
+                className="w-100 rounded-top"
+                style={{ maxHeight: "180px", objectFit: "cover" }}
+                />
+                <Form.Group className="position-absolute top-0 end-0 m-2">
+                <Form.Label className="btn btn-sm btn-outline-light">
+                    Change Banner
+                    <Form.Control type="file" accept="image/*" onChange={handleBannerChange} hidden />
+                </Form.Label>
+                </Form.Group>
 
-        } catch (err) {
-            console.error(err);
-            alert("Error updating profile!");
-        }
-    };
+                {/* Profile Picture Overlapping Banner */}
+                <div
+                className="position-absolute start-50 translate-middle"
+                style={{ bottom: -200 }} // Adjust -70 to move it more or less
+                >
+                <Image
+                    src={preview || picture || defaultProfilePic}
+                    roundedCircle
+                    width={140}
+                    height={140}
+                    className="border border-3 border-primary"
+                />
+                <Form.Group className="mt-2 text-center">
+                    <Form.Label className="btn btn-outline-primary btn-sm mb-0">
+                    Change Picture
+                    <Form.Control type="file" accept="image/*" onChange={handleImageChange} hidden />
+                    </Form.Label>
+                </Form.Group>
+                </div>
+            </div>
 
-    return (
-        <Accordion.Item eventKey="0" className="border rounded-3">
-            <Accordion.Header className="pe-4 fw-semibold">
-                <FaUserCog className="me-2 text-primary" /> Account Settings
-            </Accordion.Header>
-
-            <Accordion.Body className="bg-light">
+            <Card.Body style={{ paddingTop: "120px" }}> {/* Add padding to account for the overlapping profile picture */}
                 <Form onSubmit={handleSubmit}>
-
+                <Row>
+                    <Col md={12}>
                     <Form.Group className="mb-3">
                         <Form.Label>Username</Form.Label>
                         <Form.Control value={name} onChange={(e) => setName(e.target.value)} />
                     </Form.Group>
 
                     <Form.Group className="mb-3">
-                        <Form.Label>Profile Picture</Form.Label>
-                        <Form.Control type="file" accept="image/*" onChange={handleImageChange} />
+                        <Form.Label>About Me</Form.Label>
+                        <Form.Control value={bio} onChange={(e) => setBio(e.target.value)} as="textarea" rows={3} />
                     </Form.Group>
 
-                    {preview && (
-                        <div className="mb-3 text-center">
-                            <Image src={preview} roundedCircle width={120} height={120} />
-                        </div>
-                    )}
+                    <Form.Group className="mb-3">
+                        <Form.Label>Address</Form.Label>
+                        <Form.Control value={address} onChange={(e) => setAddress(e.target.value)} />
+                    </Form.Group>
 
-                    <Button type="submit">Update Account</Button>
+                    <Form.Group className="mb-3">
+                        <Form.Label>Lightning URL</Form.Label>
+                        <Form.Control value={lnUrl} onChange={(e) => setLnUrl(e.target.value)} />
+                    </Form.Group>
+
+                    <Button type="submit" variant="primary">
+                        Update Profile
+                    </Button>
+                    </Col>
+                </Row>
                 </Form>
-            </Accordion.Body>
-        </Accordion.Item>
-    );
+            </Card.Body>
+            </Card>
+
+      </Accordion.Body>
+    </Accordion.Item>
+  );
 }

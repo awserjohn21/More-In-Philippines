@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react"
-import { Container, Row, Col, Card, Navbar, Nav, Button } from "react-bootstrap"
+import { Container, Row, Col, Card, Navbar, Nav, Button, Badge } from "react-bootstrap"
 import { useNavigate } from "react-router-dom"
 import axios from "axios"
 
-import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsExt"
+import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal"
 import { API_URL } from "../../config/api"
 import { joinRoom } from "../Utils/RoomUtils"
 
@@ -16,8 +16,26 @@ const AdminMain = () => {
     const [name, setName] = useState("");
     const [room, setRoom] = useState<any>(null);
     const [data, setData] = useState<any>(null);
+    const [pendingApprovals, setPendingApprovals] = useState<number>(0);
 
     useEffect(() => {
+        // fetch pending approvals count and poll every 30s
+        let mounted = true;
+        const fetchPendingCount = async () => {
+            try {
+                const resp = await axios.get(`${API_URL}/db_api/approvals`, {
+                    withCredentials: true,
+                });
+                const list = Array.isArray(resp.data) ? resp.data : resp.data?.approvals || [];
+                // count items that are not approved/rejected (assumed pending)
+                const count = list.filter((a: any) => a.status !== 'approved' && a.status !== 'rejected').length;
+                if (mounted) setPendingApprovals(count);
+            } catch (err) {
+                console.warn('Could not fetch approvals count', err);
+            }
+        };
+        fetchPendingCount();
+        const interval = setInterval(fetchPendingCount, 30000);
         const fetchUser = async () => {
             try {
                 const db_result = await axios.get(`${API_URL}/db_api/user`, {
@@ -72,9 +90,10 @@ const AdminMain = () => {
                 navigate("/admin");
             }
         }
-        fecthData();
+                fecthData();
         fetchUserRoom();
         fetchUser();
+                return () => { mounted = false; clearInterval(interval); };
       }, []);
 
       const onLogout = async () => {
@@ -96,6 +115,12 @@ const AdminMain = () => {
                 <Container fluid>
                     <Navbar.Brand>My App</Navbar.Brand>
                     <Nav className="ms-auto">
+                        <Nav.Link onClick={() => navigate('/admin/approvals')}>
+                            Approvals
+                            {pendingApprovals > 0 && (
+                                <Badge bg="danger" className="ms-2">{pendingApprovals}</Badge>
+                            )}
+                        </Nav.Link>
                         <Nav.Link onClick={() => navigate('/profile')}>Profile</Nav.Link>
                         <Nav.Link onClick={onLogout}>Logout</Nav.Link>
                     </Nav>
