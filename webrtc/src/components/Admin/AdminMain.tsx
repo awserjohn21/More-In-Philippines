@@ -153,7 +153,7 @@ const AdminMain = () => {
                                     <p>Status: {room.active ? 'Active 🟢' : 'Inactive 🔴'}</p>
                                     <p>Users: {room.user_count} / {MAX_USERS}</p>
                                     <Button
-                                        onClick={() => joinRoom(room.room_id.toString(), navigate, true)}
+                                        onClick={() => navigate(`/session/${room.room_id.toString()}?role=admin`)}
                                         disabled={room.user_count >= MAX_USERS}
                                     >
                                         {room.user_count >= MAX_USERS ? 'Full' : 'Join'}

@@ -69,7 +69,7 @@ function CHome() {
                     <p>{room.host}</p>
                     <p>Status: {room.isActive ? 'Active 🟢' : 'Inactive 🔴'}</p>
                     <p>Users: {room.userCount} / {MAX_USERS}</p>
-                    <button onClick={() => joinRoom(room.id, navigate, false)}
+                    <button onClick={() => navigate(`/session/${room.id}`)}
                             disabled={room.userCount>=MAX_USERS}>
                             {room.userCount >= MAX_USERS ? 'Full' : 'Join'}
                     </button>
