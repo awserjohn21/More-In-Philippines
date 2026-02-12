@@ -5,6 +5,8 @@ import { NavigateFunction } from "react-router-dom";
 import { fetchMetadata, convertToHex } from './NostrUtilsGlobal';
 import api from "../Utils/apiClient";
 import { stopAllLocalMediaTracks } from "./MediaTrackUtils";
+import { useRef } from "react";
+import { API_URL } from "../../config/api";
 
 // Only utility, no React hook
 
@@ -13,7 +15,7 @@ export const generateRooms = async (
 ) => {
 
   // const navigate = useNavigate();
-    try {
+  try {
     const db_result = await api.get(`/db_api/rooms`);
     const roomsFromDB = db_result.data;
     console.log("roomsFromDB", roomsFromDB);
@@ -47,27 +49,43 @@ export const generateRooms = async (
 
 export const joinRoom = async (
   roomId: string,
-  navigate: (path: string) => void,
-  isAdmin: boolean
 ) => {
   try {
-  await api.post(`/db_api/join_room/${roomId}`);
-    if (isAdmin) {
-      navigate(`/session/${roomId}?role=admin`);
-    }else{
-      navigate(`/session/${roomId}`);
-    }
+    await api.post(`/db_api/join_room/${roomId}`);
   } catch (error) {
     console.error("Error joining room:", error);
   }
 };
+
+export const leaveRoomBeacon = (roomId: string) => {
+  const url = `${API_URL}/db_api/leave_room/${roomId}`;
+  const blob = new Blob([JSON.stringify({})], { type: "application/json" }); // empty JSON payload
+
+  console.log("🔹 Sending leaveRoomBeacon", { url });
+
+  const success = navigator.sendBeacon(url, blob);
+
+  if (!success) {
+    // Fallback to fetch with keepalive if beacon fails
+    console.warn("⚠️ Beacon failed, trying fetch with keepalive");
+    fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+      keepalive: true, // Ensures request completes even if page unloads
+    }).catch(err => console.error("❌ Fetch keepalive also failed:", err));
+  } else {
+    console.log("✅ Beacon sent successfully");
+  }
+};
+
 
 export const leaveRoom = async (
   roomId: string,
   onSuccess: () => void,
 ) => {
   try {
-  await api.post(`/db_api/leave_room/${roomId}`);
+    await api.post(`/db_api/leave_room/${roomId}`);
     onSuccess();
   } catch (error) {
     console.error("Failed to leave room", error);
@@ -88,6 +106,8 @@ export const registerClearYjsContent = (ytext: Y.Text | null) => {
 
 
 export function useEndCall() {
+  const hasEndedCall = useRef(false);
+
   const {
     localVideoRef,
     videoRefs,
@@ -150,6 +170,9 @@ export function useEndCall() {
     clearYjsContent: () => void,
     leaveRoomFn: (room: string, cb: () => void) => void
   ) => {
+
+    if (hasEndedCall.current) return;
+    hasEndedCall.current = true;
     console.log("🔚 Ending call...");
 
     // Stop all camera/mic tracks and clear store ref (handles Strict Mode orphaned streams too)

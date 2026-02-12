@@ -1,41 +1,94 @@
-import { useState, useEffect } from "react";
-import { useParams } from "react-router-dom";
+import { useState, useEffect, useRef } from "react";
+import { useParams, useNavigate } from "react-router-dom";
+import { Container, Row, Col, Modal, Button, Form } from "react-bootstrap";
+
 import QuillEditor from "./Quill/QuillEditor";
 import VideoConference from "./Video/VideoConference";
-// import VideoConference2 from "./Video/VideoConference2";
 import AdminSidebar from "./Admin/Sidebar/Sidebar";
 import ChatSidebar from "./Chat/Chat";
-import AiChatSidebar from "./Chat/AiChat";
-import { Container, Row, Col, Modal, Button, Form } from "react-bootstrap";
-import { useEndCall } from "./Utils/RoomUtils";
-import { leaveRoom } from "./Utils/RoomUtils";
-import { useQuillState } from "./States/QuillStates"; 
-import { useNavigate } from "react-router-dom";
+
+import { useEndCall, leaveRoomBeacon, leaveRoom, joinRoom } from "./Utils/RoomUtils";
+import { useQuillState } from "./States/QuillStates";
 
 function SessionPage() {
   const navigate = useNavigate();
   const { room } = useParams();
   const queryParams = new URLSearchParams(window.location.search);
   const role = queryParams.get("role");
+
   const [showModal, setShowModal] = useState(true);
   const [username, setUsername] = useState("");
-  
-  const {handleEndCall} = useEndCall();
-  const clearYjsContent = useQuillState(state => state.clearYjsContent);
 
-  // If admin, skip modal
+  const hasJoinedCall = useRef(false);
+  const hasJoinedRoom = useRef(false);
+  const hasLeftRoom = useRef(false); // Prevent multiple leave calls
+
+  const { handleEndCall } = useEndCall();
+  const clearYjsContent = useQuillState((state) => state.clearYjsContent);
+
+  // Ensure both explicit "End Call" and unload/unmount beacons only leave once.
+  const leaveRoomOnce = (roomId: string, onSuccess: () => void) => {
+    if (hasLeftRoom.current) return;
+    hasLeftRoom.current = true;
+    leaveRoom(roomId, onSuccess);
+  };
+
+  // Skip modal for admin
   useEffect(() => {
     if (role === "admin") {
+      setUsername("Admin");
       setShowModal(false);
-      setUsername("Admin"); // Default name for admin
+      hasJoinedCall.current = true;
+      hasJoinedRoom.current = true;
     }
   }, [role]);
 
-  const EnterSession = () => {
-    if (username.trim()) {
-      setShowModal(false);
+
+  const EnterSession = async () => {
+    if (!username.trim() || !room) return;
+
+    setShowModal(false);
+
+    if (!hasJoinedRoom.current) {
+      try {
+        await joinRoom(room);
+        hasJoinedRoom.current = true;
+        hasJoinedCall.current = true; // for leaveRoomBeacon
+      } catch (err) {
+        console.error("Failed to join room:", err);
+      }
     }
   };
+
+  // Automatic leave on tab close / refresh / back button / component unmount
+  useEffect(() => {
+    const handleLeave = () => {
+      if (hasJoinedCall.current && room && !hasLeftRoom.current) {
+        hasLeftRoom.current = true; // Mark as left to prevent duplicate calls
+        leaveRoomBeacon(room); // beacon, no callback
+      }
+    };
+
+    // Handle page refresh/close (traditional)
+    window.addEventListener("beforeunload", handleLeave);
+
+    // Handle page hide (more reliable, especially on mobile)
+    window.addEventListener("pagehide", handleLeave);
+
+    // Handle browser back button navigation
+    const handlePopState = () => {
+      handleLeave();
+    };
+    window.addEventListener("popstate", handlePopState);
+
+    // Cleanup: remove listeners and call handleLeave on component unmount
+    return () => {
+      handleLeave(); // Ensure we leave the room when component unmounts
+      window.removeEventListener("beforeunload", handleLeave);
+      window.removeEventListener("pagehide", handleLeave);
+      window.removeEventListener("popstate", handlePopState);
+    };
+  }, [room]);
 
   return (
     <>
@@ -65,7 +118,6 @@ function SessionPage() {
       {!showModal && (
         <Container fluid>
           <ChatSidebar userName={username} />
-          {/* <AiChatSidebar userName={username} /> */}
           {role === "admin" && <AdminSidebar />}
           <Row className="pt-3">
             <Col md={6}>
@@ -78,13 +130,24 @@ function SessionPage() {
             </Col>
             <Col md={6}>
               <VideoConference />
-                <Row className="text-center">
-                  <Col>
-                  <button onClick={() => handleEndCall(room, role, navigate, clearYjsContent, leaveRoom)} className="btn btn-danger">
-                    End Call 
-                  </button>
-                  </Col>
-                </Row>
+              <Row className="text-center pt-3">
+                <Col>
+                  <Button
+                    variant="danger"
+                    onClick={() =>
+                      handleEndCall(
+                        room,
+                        role,
+                        navigate,
+                        clearYjsContent,
+                        leaveRoomOnce
+                      )
+                    }
+                  >
+                    End Call
+                  </Button>
+                </Col>
+              </Row>
             </Col>
           </Row>
         </Container>

@@ -3,7 +3,7 @@ import { CallState } from "./GlobalStates";
 import { createRef } from "react";
 
 export const useCallTypes = create<CallState>((set) => ({
-  peerRef: null,
+  peerRef: { current: null },
   socketRef: { current: null },
   localStreamRef: { current: null },
   localVideoRef: createRef<HTMLVideoElement>(),   // 👈 ref object
@@ -33,9 +33,9 @@ export const useCallTypes = create<CallState>((set) => ({
       peers: {},
       remotePeerIds: [],
       localPeerId: "",
-      peerRef: null,
-      socketRef: createRef<WebSocket>(),
-      localStreamRef: createRef<MediaStream>(),
+      peerRef: { current: null },
+      socketRef: { current: null },
+      localStreamRef: { current: null },
       localVideoRef: createRef<HTMLVideoElement>(),  // reset
       videoRefs: createRef<{ [id: string]: HTMLVideoElement | null }>(), // reset
     }),
