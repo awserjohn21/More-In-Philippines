@@ -15,6 +15,8 @@ import {
   startOfDay,
   endOfDay,
   isBefore
+  ,
+  getISODay
 } from "date-fns";
 import styles from "./Calendar.module.css";
 import { API_URL } from "../../../config/api";
@@ -23,9 +25,7 @@ import { fetchLawyerNostrCalendarEvents } from "./NostrCalendar";
 import LightningPaymentModal from "./LightningPaymentModal";
 import { sendNip04DM } from "../../Utils/senddm";
 import { subscribeToNip04DMs, fetchHistoricalDMs } from "../../Utils/receivedm";
-import { getPublicKey, nip19 } from "nostr-tools";
-import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faClock, faComment } from '@fortawesome/free-solid-svg-icons';
+import { nip19 } from "nostr-tools";
 import OnchainPaymentModal from './OnchainPaymentModal';
 
 // Relay list centralized
@@ -458,7 +458,11 @@ export default function Calendar() {
   const renderMonthView = () => {
     const daysOfWeek = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-    return (
+  // Calculate how many empty cells to prepend so the 1st of the month
+  // appears under the correct weekday column. getISODay returns 1..7 (Mon..Sun)
+  const leadingEmptyCount = getISODay(monthStart) - 1; // 0..6
+
+  return (
       <div className={styles.monthView}>
         <div className={styles.monthHeader}>
           <button
@@ -487,6 +491,11 @@ export default function Calendar() {
         </div>
 
         <div className={styles.daysGrid}>
+          {/* leading empty cells for days before the 1st of the month */}
+          {Array.from({ length: leadingEmptyCount }).map((_, i) => (
+            <div key={`empty-${i}`} className={`${styles.dayCell} ${styles.otherMonth}`} />
+          ))}
+
           {monthDays.map((day) => {
             const indicator = getAvailabilityIndicator(day);
             const isPastDate = isBefore(startOfDay(day), startOfDay(new Date()));
