@@ -1,4 +1,7 @@
 use actix_web::{web, HttpRequest, HttpResponse, Responder};
+use maxminddb::{Reader, geoip2};
+use std::net::IpAddr;
+use serde::Deserialize;
 
 use crate::components::authentication::global_auth::check_auth;
 use crate::components::structs::auth::{LawyerInfo, UserInfo};
@@ -205,6 +208,37 @@ pub async fn leave_room(pool: web::Data<sqlx::PgPool>, room_id: web::Path<i32>) 
 //     }
 // }
 
+
+fn ip_to_country(ip_str: &str) -> String {
+    let default_country = "Philippines".to_string();
+
+    let reader = match Reader::open_readfile("data/GeoLite2-Country.mmdb") {
+        Ok(r) => r,
+        Err(_) => return default_country,
+    };
+
+    let ip: IpAddr = match ip_str.parse() {
+        Ok(ip) => ip,
+        Err(_) => return default_country,
+    };
+
+    let result = match reader.lookup(ip) {
+        Ok(res) => res,
+        Err(_) => return default_country,
+    };
+
+    let city = match result.decode::<geoip2::City>() {
+        Ok(Some(city)) => city,
+        _ => return default_country,
+    };
+
+    city.country
+        .names
+        .english
+        .unwrap_or( "Philippines")
+        .to_string()
+}
+
 pub async fn get_lawyers(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
@@ -216,6 +250,19 @@ pub async fn get_lawyers(
             return resp
         },
     };
+    let ip = req
+        .headers()
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.split(',').next())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| {
+            req.peer_addr()
+                .map(|addr| addr.ip().to_string())
+                .unwrap_or_else(|| "0.0.0.0".to_string())
+        });
+
+    println!("IP Country: {}", ip_to_country(&ip));
 
     let result = sqlx::query_as!(
         LawyerInfo,
