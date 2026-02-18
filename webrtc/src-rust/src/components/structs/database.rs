@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use chrono::{NaiveDate};
+use crate::components::structs::auth::LawyerInfo;
 
 #[derive(Serialize, Deserialize)]
 pub struct RoomInfo {
@@ -76,4 +77,10 @@ pub struct RequestApproval {
     pub status: String,
     pub created_at: Option<NaiveDate>,
     pub updated_at:Option<NaiveDate>
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct GetLawyersResult {
+    pub lawyers: Vec<LawyerInfo>,
+    pub country: String
 }

@@ -7,6 +7,7 @@ import { API_URL } from '../../../config/api';
 import axios from 'axios';
 import * as geohash from 'ngeohash';
 
+
 interface PlaceType {
   country?: string;
   region?: string;
@@ -52,7 +53,8 @@ const LawyersPage: React.FC = () => {
         });
         if (response.ok) {
           const data = await response.json();
-          const transformedLawyers: Lawyer[] = data.map((lawyer: { npub: string; id: number }) => ({
+          let data_lawyers = data.lawyers || [];
+          const transformedLawyers: Lawyer[] = data_lawyers.map((lawyer: { npub: string; id: number }) => ({
             id: lawyer.id.toString(),
             name: lawyer.npub.length > 12 ? `${lawyer.npub.slice(0, 8)}....${lawyer.npub.slice(-5)}` : lawyer.npub,
             image: 'https://www.creativefabrica.com/wp-content/uploads/2019/05/Lawyer-icon-by-hellopixelzstudio.jpg',
@@ -60,9 +62,33 @@ const LawyersPage: React.FC = () => {
             npub: lawyer.npub // Store full npub for profile fetching
           }));
           setLawyers(transformedLawyers);
+
+          // Get client location
+          if (!navigator.geolocation) {
+            console.log("Geolocation not supported");
+            return;
+          }
+
+          navigator.geolocation.getCurrentPosition(
+            (position) => {
+              console.log("Latitude:", position.coords.latitude);
+              console.log("Longitude:", position.coords.longitude);
+              console.log("Accuracy:", position.coords.accuracy);
+            },
+            (error) => {
+              console.error("Error:", error.message);
+            },
+            {
+              enableHighAccuracy: true,
+              timeout: 10000,
+            }
+          );
           
           // Fetch Nostr profiles for all lawyers
-          await fetchNostrProfiles(data);
+          await fetchNostrProfiles(data_lawyers);
+          if (data.country) {
+            handleLocationSearch(data.country);
+          }
         } else {
           console.error('Failed to fetch lawyers:', response.statusText);
         }

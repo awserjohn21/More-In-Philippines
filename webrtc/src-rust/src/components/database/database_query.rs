@@ -6,7 +6,8 @@ use serde::Deserialize;
 use crate::components::authentication::global_auth::check_auth;
 use crate::components::structs::auth::{LawyerInfo, UserInfo};
 use crate::components::structs::database::{
-    CalendarSlot, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithNpub, NewUnavailableSlot, RoomInfo, NewBookedSlot
+    CalendarSlot, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithNpub, NewUnavailableSlot, RoomInfo, NewBookedSlot,
+    GetLawyersResult
 };
 
 use chrono::Local;
@@ -263,6 +264,7 @@ pub async fn get_lawyers(
         });
 
     println!("IP Country: {}", ip_to_country(&ip));
+    let ip_country = ip_to_country(&ip);
 
     let result = sqlx::query_as!(
         LawyerInfo,
@@ -272,7 +274,9 @@ pub async fn get_lawyers(
     .await;
 
     match result {
-        Ok(lawyers) => HttpResponse::Ok().json(lawyers),
+        Ok(lawyers) => {
+            HttpResponse::Ok().json(GetLawyersResult { lawyers, country: ip_country })
+        },
         Err(e) => {
             eprintln!("Database query failed: {:?}", e);
             HttpResponse::InternalServerError().body("Database error")
