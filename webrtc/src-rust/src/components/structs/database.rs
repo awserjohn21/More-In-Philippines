@@ -78,9 +78,3 @@ pub struct RequestApproval {
     pub created_at: Option<NaiveDate>,
     pub updated_at:Option<NaiveDate>
 }
-
-#[derive(Serialize, Deserialize)]
-pub struct GetLawyersResult {
-    pub lawyers: Vec<LawyerInfo>,
-    pub country: String
-}

@@ -43,6 +43,27 @@ const LawyersPage: React.FC = () => {
   const [searchTimeout, setSearchTimeout] = useState<NodeJS.Timeout | null>(null);
   const [showingNearestLawyers, setShowingNearestLawyers] = useState(false);
   const [exactMatchCount, setExactMatchCount] = useState(0);
+  const [clientGeohash, setClientGeohash] = useState<string | null>(null);
+
+
+  useEffect(() => {
+    if (!clientGeohash || lawyers.length === 0) return;
+
+    // Only sort if no active search
+    if (searchLabel) return;
+
+    const sorted = [...lawyers]
+      .map(lawyer => ({
+        ...lawyer,
+        distance: lawyer.geohash
+          ? getDistanceBetweenGeohashes(clientGeohash, lawyer.geohash)
+          : Infinity
+      }))
+      .sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity));
+
+    setLawyers(sorted);
+  }, [clientGeohash]);
+
 
   useEffect(() => {
     const fetchLawyers = async () => {
@@ -53,8 +74,7 @@ const LawyersPage: React.FC = () => {
         });
         if (response.ok) {
           const data = await response.json();
-          let data_lawyers = data.lawyers || [];
-          const transformedLawyers: Lawyer[] = data_lawyers.map((lawyer: { npub: string; id: number }) => ({
+          const transformedLawyers: Lawyer[] = data.map((lawyer: { npub: string; id: number }) => ({
             id: lawyer.id.toString(),
             name: lawyer.npub.length > 12 ? `${lawyer.npub.slice(0, 8)}....${lawyer.npub.slice(-5)}` : lawyer.npub,
             image: 'https://www.creativefabrica.com/wp-content/uploads/2019/05/Lawyer-icon-by-hellopixelzstudio.jpg',
@@ -69,11 +89,25 @@ const LawyersPage: React.FC = () => {
             return;
           }
 
+          // navigator.geolocation.getCurrentPosition(
+          //   (position) => {
+          //     console.log("Latitude:", position.coords.latitude);
+          //     console.log("Longitude:", position.coords.longitude);
+          //     console.log("Accuracy:", position.coords.accuracy);
+          //   },
+          //   (error) => {
+          //     console.error("Error:", error.message);
+          //   },
+          //   {
+          //     enableHighAccuracy: true,
+          //     timeout: 10000,
+          //   }
+          // );
           navigator.geolocation.getCurrentPosition(
             (position) => {
-              console.log("Latitude:", position.coords.latitude);
-              console.log("Longitude:", position.coords.longitude);
-              console.log("Accuracy:", position.coords.accuracy);
+              const { latitude, longitude } = position.coords;
+              const clientHash = geohash.encode(latitude, longitude, 7); // precision 7 ≈ 150m accuracy
+              setClientGeohash(clientHash);
             },
             (error) => {
               console.error("Error:", error.message);
@@ -83,12 +117,11 @@ const LawyersPage: React.FC = () => {
               timeout: 10000,
             }
           );
+
+
           
           // Fetch Nostr profiles for all lawyers
-          await fetchNostrProfiles(data_lawyers);
-          if (data.country) {
-            handleLocationSearch(data.country);
-          }
+          await fetchNostrProfiles(data);
         } else {
           console.error('Failed to fetch lawyers:', response.statusText);
         }
@@ -221,7 +254,7 @@ const LawyersPage: React.FC = () => {
         ...lawyer,
         distance: getDistanceBetweenGeohashes(searchGeohash, lawyer.geohash!)
       }))
-      .filter(lawyer => lawyer.distance <= radiusKm)
+      // .filter(lawyer => lawyer.distance <= radiusKm)
       .sort((a, b) => a.distance - b.distance);
     
     return lawyersWithDistance;
@@ -423,12 +456,12 @@ const LawyersPage: React.FC = () => {
           )}
         </div>
 
-        {/* Show message when displaying nearest lawyers */}
+        {/* Show message when displaying nearest lawyers
         {showingNearestLawyers && filteredLawyers.length > 0 && (
           <div className={styles.searchInfo} style={{ backgroundColor: '#e3f2fd', marginBottom: '24px' }}>
             Showing lawyers in your area and nearby lawyers.
           </div>
-        )}
+        )} */}
 
         {displayedLawyers.length === 0 ? (
           <div className={styles.emptyState}>
@@ -441,7 +474,18 @@ const LawyersPage: React.FC = () => {
             {showingNearestLawyers && exactMatchCount > 0 && (
               <div style={{ marginBottom: '16px' }}>
                 <h2 style={{ fontSize: '1.5rem', fontWeight: '600', color: '#333' }}>
-                  In Your Area ({exactMatchCount})
+                  In {searchLabel && (<span>
+                    {[
+                      searchLabel.street,
+                      searchLabel.neighborhood,
+                      searchLabel.municipality,
+                      searchLabel.sub_region,
+                      searchLabel.region,
+                      searchLabel.country,
+                    ]
+                      .filter(Boolean)
+                      .join(", ")}
+                  </span>)} ({exactMatchCount})
                 </h2>
               </div>
             )}
@@ -472,7 +516,7 @@ const LawyersPage: React.FC = () => {
                       <p className={styles.address}>
                         <span className={styles.addressIcon}>📍</span>
                         {lawyer.address}
-                        {lawyer.distance && (
+                        {lawyer.distance && lawyer.distance < 100 &&(
                           <span style={{ fontWeight: 'bold', marginLeft: '8px' }}>
                             ({lawyer.distance.toFixed(1)} km away)
                           </span>
@@ -497,7 +541,7 @@ const LawyersPage: React.FC = () => {
             {showingNearestLawyers && exactMatchCount > 0 && displayedLawyers.length > exactMatchCount && (
               <div style={{ marginTop: '48px', marginBottom: '16px' }}>
                 <h2 style={{ fontSize: '1.5rem', fontWeight: '600', color: '#333' }}>
-                  Nearby Lawyers ({displayedLawyers.length - exactMatchCount})
+                  Other Lawyers ({displayedLawyers.length - exactMatchCount})
                 </h2>
               </div>
             )}
@@ -530,7 +574,7 @@ const LawyersPage: React.FC = () => {
                         <p className={styles.address}>
                           <span className={styles.addressIcon}>📍</span>
                           {lawyer.address}
-                          {lawyer.distance && (
+                          {lawyer.distance && lawyer.distance < 100 && (
                             <span style={{ fontWeight: 'bold', marginLeft: '8px' }}>
                               ({lawyer.distance.toFixed(1)} km away)
                             </span>
