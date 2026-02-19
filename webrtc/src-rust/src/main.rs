@@ -19,7 +19,7 @@ use crate::components::authentication::client_auth::verify_login;
 use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promote_user, verify_id, sign_lawyer, verify_attribute};
 
 use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyers, get_lawyer_calendar, get_lawyer_unavailable_slots, get_my_unavailable_slots, add_unavailable_slot, add_booked_slot, get_user_bookings_from_a_lawyer, store_probono_docs};
-use crate::components::database::database_admin::{get_user_room, get_user_info, get_data, fetch_approvals};
+use crate::components::database::database_admin::{get_user_room, get_user_info, get_data, fetch_approvals, approve_request, reject_request};
 
 use crate::components::api::aws::{get_upload_url, get_pro_bono_upload_url, sign_url};
 //use crate::components::userchat::{ws_chat, ChatManager};
@@ -112,6 +112,8 @@ async fn main() -> std::io::Result<()> {
             .route("/db_api/user_room", web::get().to(get_user_room))
             .route("/db_api/data", web::get().to(get_data))
             .route("/db_api/approvals", web::get().to(fetch_approvals))
+            .route("/db_api/approvals/{id}/approve", web::post().to(approve_request))
+            .route("/db_api/approvals/{id}/reject", web::post().to(reject_request))
             .route("/add_unavailable_slot", web::post().to(add_unavailable_slot))
             .route("/db_api/pro_bono_store", web::post().to(store_probono_docs))
             

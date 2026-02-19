@@ -86,9 +86,11 @@ export const leaveRoom = async (
 ) => {
   try {
     await api.post(`/db_api/leave_room/${roomId}`);
-    onSuccess();
   } catch (error) {
     console.error("Failed to leave room", error);
+    // Still run onSuccess so the user leaves the UI even if the API failed
+  } finally {
+    onSuccess();
   }
 };
 
@@ -197,14 +199,21 @@ export function useEndCall() {
       videoRefs.current = {}; // Clear the video refs object
     }
 
-    // Leave the room and navigate
-    if (room) {
-      leaveRoomFn(room, () => {
+    const doNavigate = () => {
+      try {
         clearYjsContent(); // Clear shared Yjs and local state
-        if (role === "admin") navigate("/admin/dashboard");
-        else navigate("/home");
-      });
+      } catch (e) {
+        console.warn("clearYjsContent error (continuing to leave):", e);
+      }
+      const path = role === "admin" ? "/admin/dashboard" : "/home";
+      navigate(path, { replace: true });
+    };
+
+    // Notify backend first so hasLeftRoom is set before unmount (prevents cleanup from also sending leave)
+    if (room) {
+      leaveRoomFn(room, () => {});
     }
+    doNavigate();
   };
 
   return { handleEndCall };

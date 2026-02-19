@@ -115,6 +115,7 @@ pub async fn join_room(pool: web::Data<sqlx::PgPool>, room_id: web::Path<i32>) -
     }
 }
 
+
 pub async fn leave_room(
     pool: web::Data<sqlx::PgPool>, 
     room_id: web::Path<i32>

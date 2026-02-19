@@ -21,16 +21,21 @@ function SessionPage() {
 
   const hasJoinedCall = useRef(false);
   const hasJoinedRoom = useRef(false);
+  const hasCalledJoinApi = useRef(false); // True only after join_room API succeeded (not set for admin)
   const hasLeftRoom = useRef(false); // Prevent multiple leave calls
 
   const { handleEndCall } = useEndCall();
   const clearYjsContent = useQuillState((state) => state.clearYjsContent);
 
-  // Ensure both explicit "End Call" and unload/unmount beacons only leave once.
+  // Ensure we only call leave API if we actually joined via the API (avoids admin decrementing without having joined).
   const leaveRoomOnce = (roomId: string, onSuccess: () => void) => {
     if (hasLeftRoom.current) return;
     hasLeftRoom.current = true;
-    leaveRoom(roomId, onSuccess);
+    if (hasCalledJoinApi.current) {
+      leaveRoom(roomId, onSuccess);
+    } else {
+      onSuccess();
+    }
   };
 
   // Skip modal for admin
@@ -54,6 +59,7 @@ function SessionPage() {
         await joinRoom(room);
         hasJoinedRoom.current = true;
         hasJoinedCall.current = true; // for leaveRoomBeacon
+        hasCalledJoinApi.current = true; // so we call leave_room when leaving
       } catch (err) {
         console.error("Failed to join room:", err);
       }
@@ -63,7 +69,7 @@ function SessionPage() {
   // Automatic leave on tab close / refresh / back button / component unmount
   useEffect(() => {
     const handleLeave = () => {
-      if (hasJoinedCall.current && room && !hasLeftRoom.current) {
+      if (hasJoinedCall.current && hasCalledJoinApi.current && room && !hasLeftRoom.current) {
         hasLeftRoom.current = true; // Mark as left to prevent duplicate calls
         leaveRoomBeacon(room); // beacon, no callback
       }

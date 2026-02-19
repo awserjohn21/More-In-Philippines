@@ -103,3 +103,69 @@ pub async fn fetch_approvals (
         }
     }
 }
+
+
+// Approve a lawyer's approval request
+pub async fn approve_request(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+    path: web::Path<i64>,
+) -> impl Responder {
+    let _claims = match check_auth_bearer(&req) {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+
+    let approval_id = path.into_inner();
+
+    let result = sqlx::query!(
+        "UPDATE approval SET status = 'approved', updated_at = NOW() WHERE id = $1",
+        approval_id
+    )
+    .execute(pool.get_ref())
+    .await;
+
+    match result {
+        Ok(res) if res.rows_affected() == 0 => {
+            HttpResponse::NotFound().body("Approval request not found")
+        }
+        Ok(_) => HttpResponse::Ok().json(serde_json::json!({ "message": "Approved" })),
+        Err(e) => {
+            eprintln!("Failed to approve request: {:?}", e);
+            HttpResponse::InternalServerError().body("Database error")
+        }
+    }
+}
+
+
+// Reject a lawyer's approval request
+pub async fn reject_request(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+    path: web::Path<i64>,
+) -> impl Responder {
+    let _claims = match check_auth_bearer(&req) {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+
+    let approval_id = path.into_inner();
+
+    let result = sqlx::query!(
+        "UPDATE approval SET status = 'rejected', updated_at = NOW() WHERE id = $1",
+        approval_id
+    )
+    .execute(pool.get_ref())
+    .await;
+
+    match result {
+        Ok(res) if res.rows_affected() == 0 => {
+            HttpResponse::NotFound().body("Approval request not found")
+        }
+        Ok(_) => HttpResponse::Ok().json(serde_json::json!({ "message": "Rejected" })),
+        Err(e) => {
+            eprintln!("Failed to reject request: {:?}", e);
+            HttpResponse::InternalServerError().body("Database error")
+        }
+    }
+}
