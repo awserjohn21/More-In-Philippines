@@ -428,7 +428,7 @@ const LawyersPage: React.FC = () => {
             className={styles.searchInput}
           />
           {isSearching && <div className={styles.searchLoader}>Searching...</div>}
-          {searchLabel && (
+          {/* {searchLabel && (
             <div className={styles.searchInfo}>
               Showing lawyers in: {' '}
               {[
@@ -453,11 +453,11 @@ const LawyersPage: React.FC = () => {
                 ✕
               </button>
             </div>
-          )}
+          )} */}
         </div>
 
-        {/* Show message when displaying nearest lawyers
-        {showingNearestLawyers && filteredLawyers.length > 0 && (
+        {/* Show message when displaying nearest lawyers */}
+        {/* {showingNearestLawyers && filteredLawyers.length > 0 && (
           <div className={styles.searchInfo} style={{ backgroundColor: '#e3f2fd', marginBottom: '24px' }}>
             Showing lawyers in your area and nearby lawyers.
           </div>
@@ -491,7 +491,9 @@ const LawyersPage: React.FC = () => {
             )}
             
             <div className={styles.grid}>
-              {displayedLawyers.slice(0, exactMatchCount > 0 ? exactMatchCount : displayedLawyers.length).map((lawyer) => (
+              {displayedLawyers.slice(0, exactMatchCount > 0 ? exactMatchCount : displayedLawyers.length)
+              // .filter((lawyer) =>   (lawyer.geohash && lawyer.distance && lawyer.distance < 100))
+              .map((lawyer) => (
                 <div
                   key={lawyer.id}
                   className={styles.card}
@@ -549,7 +551,9 @@ const LawyersPage: React.FC = () => {
             {/* Nearby lawyers grid */}
             {showingNearestLawyers && exactMatchCount > 0 && displayedLawyers.length > exactMatchCount && (
               <div className={styles.grid}>
-                {displayedLawyers.slice(exactMatchCount).map((lawyer) => (
+                {displayedLawyers.slice(exactMatchCount)
+                // .filter((lawyer) => lawyer.distance && lawyer.distance < 100)
+                .map((lawyer) => (
                   <div
                     key={lawyer.id}
                     className={styles.card}
@@ -569,7 +573,7 @@ const LawyersPage: React.FC = () => {
                       <h3 className={styles.lawyerName}>{lawyer.name}</h3>
                       {lawyer.about && (
                         <p className={styles.about}>{lawyer.about}</p>
-                      )}
+                      )}``
                       {lawyer.address && (
                         <p className={styles.address}>
                           <span className={styles.addressIcon}>📍</span>
