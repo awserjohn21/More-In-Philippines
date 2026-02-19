@@ -573,7 +573,7 @@ const LawyersPage: React.FC = () => {
                       <h3 className={styles.lawyerName}>{lawyer.name}</h3>
                       {lawyer.about && (
                         <p className={styles.about}>{lawyer.about}</p>
-                      )}``
+                      )}
                       {lawyer.address && (
                         <p className={styles.address}>
                           <span className={styles.addressIcon}>📍</span>
