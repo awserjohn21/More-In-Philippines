@@ -3,24 +3,27 @@ import { Container, Row, Col, Card, Navbar, Nav, Button, Badge } from "react-boo
 import { useNavigate } from "react-router-dom"
 import api from "../Utils/apiClient"
 import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal"
-import { joinRoom } from "../Utils/RoomUtils"
-import { useTokenState } from "../States/AuthStates"
 
 
 const MAX_USERS = 5;
 
-
+/** Admin dashboard: user info, room card (join session), data tickets, pending approvals count, logout. */
 const AdminMain = () => {
     const navigate = useNavigate()
-    const { accessToken } = useTokenState((state) => state);
+    /** State for the user's display name (from Nostr metadata). */
     const [name, setName] = useState("");
+    /** State for the administrator's room information. */
     const [room, setRoom] = useState<any>(null);
+    /** State for the fetched ticket/data records. */
     const [data, setData] = useState<any>(null);
+    /** State for the count of pending lawyer approvals. */
     const [pendingApprovals, setPendingApprovals] = useState<number>(0);
 
+    /** Fetches user, user room, data; polls pending approvals every 30s; redirects to /admin on auth error. */
     useEffect(() => {
         // fetch pending approvals count and poll every 30s
         let mounted = true;
+        /** Fetches approvals list and sets count of non-approved/rejected. */
         const fetchPendingCount = async () => {
             try {
                 const resp = await api.get(`/db_api/approvals`);
@@ -34,6 +37,7 @@ const AdminMain = () => {
         };
         fetchPendingCount();
         const interval = setInterval(fetchPendingCount, 30000);
+        /** Fetches current user and display name from Nostr metadata. */
         const fetchUser = async () => {
             try {
                 const db_result = await api.get(`/db_api/user`);
@@ -53,6 +57,7 @@ const AdminMain = () => {
             }
         }
 
+        /** Fetches user's room and host metadata. */
         const fetchUserRoom = async () => {
             try {
                 const room_result = await api.get(`/db_api/user_room`)
@@ -72,6 +77,7 @@ const AdminMain = () => {
             }
         }
 
+        /** Fetches ticket/data list from the database. */
         const fecthData = async () => {
             try {
                 const data_result = await api.get(`/db_api/data`)
@@ -82,25 +88,26 @@ const AdminMain = () => {
                 navigate("/admin");
             }
         }
-                fecthData();
+        fecthData();
         fetchUserRoom();
         fetchUser();
-                return () => { mounted = false; clearInterval(interval); };
-      }, []);
+        return () => { mounted = false; clearInterval(interval); };
+    }, []);
 
-            const onLogout = async () => {
-                try {
-                    // logout uses the refresh cookie on the server side so keep withCredentials here
-                    await api.post(`/api/logout`, {}, { withCredentials: true });
-                    navigate("/admin");
-                } catch (error) {
-                    console.error("Logout failed:", error);
-                }
-            };
+    /** Calls logout API and navigates to /admin. */
+    const onLogout = async () => {
+        try {
+            // logout uses the refresh cookie on the server side so keep withCredentials here
+            await api.post(`/api/logout`, {}, { withCredentials: true });
+            navigate("/admin");
+        } catch (error) {
+            console.error("Logout failed:", error);
+        }
+    };
 
 
     return (
-<div style={{ height: '100vh', display: 'flex', flexDirection: 'column' }}>
+        <div style={{ height: '100vh', display: 'flex', flexDirection: 'column' }}>
             {/* Sticky Navbar */}
             <Navbar bg="dark" variant="dark" expand="lg" sticky="top">
                 <Container fluid>
@@ -120,22 +127,22 @@ const AdminMain = () => {
 
             {/* Horizontal scrollable card container */}
             <div
-            style={{
-                display: 'flex',
-                overflowX: 'auto',
-                gap: '1rem',
-                paddingBottom: '1rem',
-                paddingRight: '1rem',
-            }}
+                style={{
+                    display: 'flex',
+                    overflowX: 'auto',
+                    gap: '1rem',
+                    paddingBottom: '1rem',
+                    paddingRight: '1rem',
+                }}
             >
                 {data?.map((item: any, index: number) => (
                     <Card key={index} style={{ minWidth: '18rem', flex: '0 0 auto' }} className="shadow-sm text-center">
-                    <Card.Body>
-                        <Card.Title>{item.ticket_number}</Card.Title>
-                        <Card.Text>{item.name}</Card.Text>
-                        <Card.Text>{item.description}</Card.Text>
-                        <Card.Text>{item.created_at}</Card.Text>
-                    </Card.Body>
+                        <Card.Body>
+                            <Card.Title>{item.ticket_number}</Card.Title>
+                            <Card.Text>{item.name}</Card.Text>
+                            <Card.Text>{item.description}</Card.Text>
+                            <Card.Text>{item.created_at}</Card.Text>
+                        </Card.Body>
                     </Card>
                 ))}
             </div>

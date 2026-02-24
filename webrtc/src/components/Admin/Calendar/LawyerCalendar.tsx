@@ -25,6 +25,7 @@ interface BookingResponse {
 //   reason: string | null;
 // }
 
+/** Admin calendar: unavailable slots from API + Nostr, add/delete slots, date picker, whole-day toggle. */
 const LawyerCalendar: React.FC = () => {
   const [currentDate, setCurrentDate] = useState(new Date()); 
   const [events, setEvents] = useState<CalendarEvent[]>([]);
@@ -45,7 +46,7 @@ const LawyerCalendar: React.FC = () => {
   const [endMinute, setEndMinute] = useState('00');
   const [endPeriod, setEndPeriod] = useState<'AM' | 'PM'>('AM');
 
-  // Fetch unavailable slots from the database
+  /** Fetches unavailable slots from API and Nostr, merges and sets events. */
   useEffect(() => {
   const fetchAllCalendarEvents = async () => {
     try {

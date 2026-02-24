@@ -24,6 +24,7 @@ import Profile from '../ProfileSettings/Profile';
 // import Step3 from '../components/Auth/faceVerification';
 
 
+/** Root router: defines all app routes and wraps protected routes with ProtectedRoute. */
 function Main() {
   // const { formData } = useLoginState((state) => state);
   return (

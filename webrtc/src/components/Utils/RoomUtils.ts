@@ -10,6 +10,7 @@ import { API_URL } from "../../config/api";
 
 // Only utility, no React hook
 
+/** Fetches rooms from the API and enriches them with Nostr metadata. */
 export const generateRooms = async (
   setRooms: React.Dispatch<React.SetStateAction<any[]>>
 ) => {
@@ -47,6 +48,7 @@ export const generateRooms = async (
   }
 };
 
+/** Notifies the backend that the current user joined a room. */
 export const joinRoom = async (
   roomId: string,
 ) => {
@@ -57,6 +59,7 @@ export const joinRoom = async (
   }
 };
 
+/** Sends a leave-room request via sendBeacon for reliable delivery on unload. */
 export const leaveRoomBeacon = (roomId: string) => {
   const url = `${API_URL}/db_api/leave_room/${roomId}`;
   const blob = new Blob([JSON.stringify({})], { type: "application/json" }); // empty JSON payload
@@ -80,6 +83,7 @@ export const leaveRoomBeacon = (roomId: string) => {
 };
 
 
+/** Calls the leave-room API and executes a callback. */
 export const leaveRoom = async (
   roomId: string,
   onSuccess: () => void,
@@ -94,6 +98,7 @@ export const leaveRoom = async (
   }
 };
 
+/** Registers a global clear function for Yjs and local Quill state. */
 export const registerClearYjsContent = (ytext: Y.Text | null) => {
   useQuillState.setState({
     clearYjsContent: () => {
@@ -107,6 +112,7 @@ export const registerClearYjsContent = (ytext: Y.Text | null) => {
 
 
 
+/** Hook providing the end-call flow: stops media, cleans UI, and closes connections. */
 export function useEndCall() {
   const hasEndedCall = useRef(false);
 
@@ -121,6 +127,10 @@ export function useEndCall() {
     setLocalPeerId,
   } = useCallTypes();
 
+  /** 
+   * Stops local and remote video elements and clears their srcObject. 
+   * Ensures that video playback is paused and memory is freed.
+   */
   const cleanUpUI = () => {
     // Stop the local video element
     if (localVideoRef.current) {
@@ -139,9 +149,13 @@ export function useEndCall() {
     }
   };
 
+  /** 
+   * Closes all PeerJS media connections and destroys the Peer instance. 
+   * Effectively terminates all active WebRTC calls.
+   */
   const closePeerConnections = () => {
     // Close all PeerJS connections
-    Object.entries(peers).forEach(([peerId, conn]) => {
+    Object.entries(peers).forEach(([, conn]) => {
       const mediaConn = conn as { close: () => void };
       try {
         mediaConn.close(); // Close each peer connection
@@ -157,6 +171,10 @@ export function useEndCall() {
     }
   };
 
+  /** 
+   * Closes the signaling WebSocket and nulls the ref. 
+   * Prevents further signaling messages from being processed.
+   */
   const closeWebSocket = () => {
     // Close WebSocket connection
     if (socketRef?.current) {
@@ -165,6 +183,7 @@ export function useEndCall() {
     }
   };
 
+  /** Full end-call flow: stop media, clean UI, close peers/WS, and navigate. */
   const handleEndCall = (
     room: string | undefined,
     role: string | null,
@@ -199,6 +218,7 @@ export function useEndCall() {
       videoRefs.current = {}; // Clear the video refs object
     }
 
+    /** Clears Yjs content and navigates to admin dashboard or home. */
     const doNavigate = () => {
       try {
         clearYjsContent(); // Clear shared Yjs and local state
@@ -211,7 +231,7 @@ export function useEndCall() {
 
     // Notify backend first so hasLeftRoom is set before unmount (prevents cleanup from also sending leave)
     if (room) {
-      leaveRoomFn(room, () => {});
+      leaveRoomFn(room, () => { });
     }
     doNavigate();
   };

@@ -28,6 +28,7 @@ type StreamMap = { [peerId: string]: MediaStream | null };
 // <<<--- Set your hardcoded private key here (hex or bech32) ---<<<
 const HARD_CODED_PRIVATE_KEY = "A51594F9F12CDD0E65E99A0E599E74E63E60C00F17486C9C110A11C5497D215D";
 
+/** Video conference using Nostr (NDK) for signaling and native WebRTC; admin verification, join/offer/answer/ICE. */
 const VideoChat: React.FC = () => {
   const { room } = useParams<{ room?: string }>();
   const location = useLocation();
@@ -58,7 +59,7 @@ const VideoChat: React.FC = () => {
   // Track if redirect happened to avoid running handleEndCall unnecessarily
   const redirectedRef = useRef(false);
 
-  // Admin verify (unchanged)
+  /** Calls API to verify admin role; returns true if role is admin. */
   const verifyAdmin = async (): Promise<boolean> => {
     try {
       const response = await api.get(`/api/verify`);
@@ -70,7 +71,7 @@ const VideoChat: React.FC = () => {
     }
   };
 
-  // Publish a signaling message via NDK
+  /** Publishes a signaling message as a Nostr event (kind 30000) with room tag. */
   const publishSignal = async (ndk: NDK, payload: any) => {
     try {
       const ev = new NDKEvent(ndk);
@@ -84,7 +85,7 @@ const VideoChat: React.FC = () => {
     }
   };
 
-  // Create RTCPeerConnection for a remote peer
+  /** Creates an RTCPeerConnection for peerId, adds local tracks, wires ICE/ontrack/connectionstate; returns the PC. */
   const createPeerConnection = (peerId: string, ndk: NDK) => {
     const pc = new RTCPeerConnection(ICE_CONFIG);
 
@@ -136,7 +137,7 @@ const VideoChat: React.FC = () => {
     return pc;
   };
 
-  // Create offer, set local desc, and publish offer
+  /** Creates PC for peerId if not present, creates offer, sets local description, publishes offer via Nostr. */
   const createAndSendOffer = async (peerId: string, ndk: NDK) => {
     if (pcMapRef.current[peerId]) return; // already exists
     const pc = createPeerConnection(peerId, ndk);
@@ -157,7 +158,7 @@ const VideoChat: React.FC = () => {
     }
   };
 
-  // Handle incoming offer: create pc, setRemote, create answer, send answer
+  /** Handles incoming offer: creates PC, setRemoteDescription, createAnswer, flush pending ICE, publish answer. */
   const handleOffer = async (from: string, sdp: RTCSessionDescriptionInit, ndk: NDK) => {
     if (pcMapRef.current[from]) {
       console.warn("Already have pc for", from);
@@ -191,7 +192,7 @@ const VideoChat: React.FC = () => {
     }
   };
 
-  // Handle incoming answer: setRemote
+  /** Handles incoming answer: setRemoteDescription on existing PC and flushes pending ICE candidates. */
   const handleAnswer = async (from: string, sdp: RTCSessionDescriptionInit) => {
     const pc = pcMapRef.current[from];
     if (!pc) {
@@ -212,7 +213,7 @@ const VideoChat: React.FC = () => {
     }
   };
 
-  // Handle incoming ICE candidate
+  /** Adds ICE candidate to PC for from; if PC not ready yet, stores candidate in pendingCandidatesRef. */
   const handleRemoteIce = async (from: string, candidate: RTCIceCandidateInit) => {
     const pc = pcMapRef.current[from];
     if (!pc) {
@@ -228,7 +229,7 @@ const VideoChat: React.FC = () => {
     }
   };
 
-  // Nostr subscription event handler
+  /** Handles Nostr signaling events: join (create offer), offer (handleOffer), answer (handleAnswer), ice-candidate (handleRemoteIce). */
   const handleNDKEvent = async (ndk: NDK, ev: any) => {
     if (!ev || !ev.content) return;
     try {
@@ -252,6 +253,7 @@ const VideoChat: React.FC = () => {
         } else {
           // wait up to a few seconds for stream (simple retry)
           let retries = 10;
+          /** Retries createAndSendOffer when local stream becomes available (up to 10 times, 300ms apart). */
           const tryLater = async () => {
             if (localStreamRef.current) {
               await createAndSendOffer(peerId, ndk);
@@ -290,10 +292,12 @@ const VideoChat: React.FC = () => {
     }
   };
 
+  /** On mount: verify admin if role=admin, connect NDK, subscribe to room signals, get local media, announce join; cleanup on unmount calls handleEndCall and unsubscribes. */
   useEffect(() => {
     let mounted = true;
     redirectedRef.current = false;
 
+    /** Initializes NDK, subscription, local stream, and join announcement. */
     const init = async () => {
       console.log("VideoChat: init start");
       if (role === "admin") {
@@ -394,7 +398,7 @@ const VideoChat: React.FC = () => {
 // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [room]);
 
-  // End call behavior (stops tracks, closes PCs, unsubscribes)
+  /** Stops local/remote media, closes all PeerConnections, clears refs, unsubscribes NDK, calls leaveRoom and navigates. */
   const handleEndCall = async () => {
     console.log("🔚 Ending call...");
 
@@ -444,7 +448,7 @@ const VideoChat: React.FC = () => {
     }
   };
 
-  // helper to attach remote stream when element mounts
+  /** Returns a ref callback that assigns the element to videoRefs[peerId] and attaches streamsRef[peerId] if present. */
   const setRemoteVideoRef = (peerId: string) => (el: HTMLVideoElement | null) => {
     videoRefs.current[peerId] = el;
     const stream = streamsRef.current[peerId];

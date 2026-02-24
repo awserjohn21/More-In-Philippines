@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { type UserStore } from './FeedTypes';
 
+/** Zustand store for global user metadata caching. */
 export const useUserStore = create<UserStore>((set) => ({
   users: {},
   setUser: (pubkey, info) =>

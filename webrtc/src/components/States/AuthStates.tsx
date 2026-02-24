@@ -1,62 +1,67 @@
-import {create} from 'zustand';
+import { create } from 'zustand';
 import { LoginType, RegisterType, IdType, SignupType, ProfileType, TokenType } from './AuthTypes';
-import { profile } from 'console';
 
+
+/** Zustand store for login form (email, password, nsec) and setters/clear. */
 export const useLoginState = create<LoginType>((set) => ({
     formData: {
-        email:"",
-        password:"",
-        nsec:""
+        email: "",
+        password: "",
+        nsec: ""
     },
-    setFormData:(key, value) => set((state) => ({
-        formData:{
+    setFormData: (key, value) => set((state) => ({
+        formData: {
             ...state.formData,
             [key]: value
         }
     })),
-    clearFormData: () => set({formData: {email: "", password: "", nsec: ""}})
+    clearFormData: () => set({ formData: { email: "", password: "", nsec: "" } })
 }))
 
+/** Zustand store for registration form (name, profile file) and setters/clear. */
 export const useRegisterState = create<RegisterType>((set) => ({
     formData: {
-        name:"",  
+        name: "",
         profile: File
     },
-    setFormData:(key, value) => set((state) => ({
-        formData:{
+    setFormData: (key, value) => set((state) => ({
+        formData: {
             ...state.formData,
             [key]: value
         }
     })),
-    clearFormData: () => set({formData: {name: ""}})
+    clearFormData: () => set({ formData: { name: "" } })
 }))
 
+/** Zustand store for profile form (profilePic) and setters/clear. */
 export const useProfileState = create<ProfileType>((set) => ({
     formData: {
         profilePic: null
     },
-    setFormData:(key, value) => set((state) => ({
-        formData:{
+    setFormData: (key, value) => set((state) => ({
+        formData: {
             ...state.formData,
             [key]: value
         }
     })),
-    clearFormData: () => set({formData: {profilePic: null}})
+    clearFormData: () => set({ formData: { profilePic: null } })
 }))
 
+/** Zustand store for ID form (id) and setters/clear. */
 export const useIdState = create<IdType>((set) => ({
     formData: {
-        id:""
+        id: ""
     },
-    setFormData:(key, value) => set((state) => ({
-        formData:{
+    setFormData: (key, value) => set((state) => ({
+        formData: {
             ...state.formData,
             [key]: value
         }
     })),
-    clearFormData: () => set({formData: {id: ""}})
+    clearFormData: () => set({ formData: { id: "" } })
 }))
 
+/** Zustand store for signup form (name, email, password, id, face) and setters/clear. */
 export const useSignupState = create<SignupType>((set) => ({
     formData: {
         name: "",
@@ -65,17 +70,16 @@ export const useSignupState = create<SignupType>((set) => ({
         id: "",
         face: ""
     },
-    setFormData:(key, value) => set((state) => ({
-        formData:{
+    setFormData: (key, value) => set((state) => ({
+        formData: {
             ...state.formData,
             [key]: value
         }
     })),
-    clearFormData: () => set({formData: {name: "", email: "", password: "", id: "", face: ""}})
+    clearFormData: () => set({ formData: { name: "", email: "", password: "", id: "", face: "" } })
 }))
 
-// In-memory auth store: keeps access token in memory only (not persisted). This is useful
-// for single-page usage where you don't want tokens in cookies/localStorage.
+/** In-memory auth store: access token only (not persisted). Used for Bearer auth and refresh. */
 export const useTokenState = create<TokenType>((set) => ({
     accessToken: null,
     setAccessToken: (token) => set({ accessToken: token }),

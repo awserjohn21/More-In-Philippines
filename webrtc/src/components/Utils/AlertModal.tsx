@@ -2,10 +2,18 @@ import React from "react";
 import { Button } from "react-bootstrap";
 import { FaCheckCircle, FaExclamationCircle, FaInfoCircle } from "react-icons/fa";
 
+/**
+ * Supported visual themes for the alert modal.
+ */
 export type AlertVariant = "success" | "danger" | "warning" | "info";
 
+/**
+ * Represents the current state of an active alert.
+ */
 export interface AlertState {
+    /** The alert message body. */
     message: string;
+    /** The visual variant to use. */
     variant: AlertVariant;
 }
 
@@ -35,6 +43,7 @@ interface Props {
     onClose: () => void;
 }
 
+/** Full-screen modal that displays an alert message with icon and title by variant; click outside or button to close. */
 export default function AlertModal({ alert, onClose }: Props) {
     if (!alert) return null;
 

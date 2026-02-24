@@ -1,7 +1,17 @@
 import Swal from "sweetalert2";
 
+/**
+ * Possible visual variants for an alert modal.
+ */
 export type AlertVariant = "success" | "danger" | "warning" | "info";
 
+/** Represents the current state of an active alert. */
+export interface AlertState {
+    message: string;
+    variant: AlertVariant;
+}
+
+/** Shows a SweetAlert2 modal with the given message and variant. */
 export function showAlert(message: string, variant: AlertVariant = "info") {
     const iconMap: Record<AlertVariant, "success" | "error" | "warning" | "info"> = {
         success: "success",
@@ -18,6 +28,7 @@ export function showAlert(message: string, variant: AlertVariant = "info") {
     });
 }
 
+/** Shows a SweetAlert2 confirm dialog. */
 export async function showConfirm(title: string, text: string, confirmButtonText: string = "Yes", cancelButtonText: string = "No") {
     const result = await Swal.fire({
         title,
@@ -33,8 +44,7 @@ export async function showConfirm(title: string, text: string, confirmButtonText
     return result.isConfirmed;
 }
 
-// Keeping this for components that might still be using the Provider/Hook pattern
-// but redirecting it to search for sweetalert2
+/** Retrieves the value of a specific cookie by name. */
 export const AlertProvider = ({ children }: { children: React.ReactNode }) => <>{children}</>;
+/** Returns showAlert and showConfirm for use in components. */
 export const useAlert = () => ({ showAlert, showConfirm });
-

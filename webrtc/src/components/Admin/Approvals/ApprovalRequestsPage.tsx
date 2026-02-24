@@ -23,6 +23,7 @@ const STATUS_TABS: { key: StatusFilter; label: string; variant: string }[] = [
     { key: "all", label: "All", variant: "secondary" },
 ];
 
+/** Admin page listing approval requests with approve/reject and document preview; filterable by status. */
 export default function ApprovalRequests() {
     const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
     const [loading, setLoading] = useState(true);
@@ -30,10 +31,12 @@ export default function ApprovalRequests() {
     const [processingId, setProcessingId] = useState<number | null>(null);
     const [activeTab, setActiveTab] = useState<StatusFilter>("pending");
 
+    /** Loads approvals on mount. */
     useEffect(() => {
         fetchApprovals();
     }, []);
 
+    /** Fetches approval requests from API and updates state. */
     const fetchApprovals = async () => {
         try {
             setLoading(true);
@@ -51,6 +54,7 @@ export default function ApprovalRequests() {
         }
     };
 
+    /** Confirms then calls approve API and updates local state. */
     const handleApprove = async (approvalId: number) => {
         const confirmed = await showConfirm(
             "Approve Request?",
@@ -78,6 +82,7 @@ export default function ApprovalRequests() {
         }
     };
 
+    /** Confirms then calls reject API and updates local state. */
     const handleReject = async (approvalId: number) => {
         const confirmed = await showConfirm(
             "Reject Request?",
@@ -105,6 +110,7 @@ export default function ApprovalRequests() {
         }
     };
 
+    /** Fetches presigned URL for document key and opens in new tab. */
     const openDocument = async (fileKey: string) => {
         try {
             const res = await api.post(`/api/get_document`, { key_file: fileKey });
@@ -120,6 +126,7 @@ export default function ApprovalRequests() {
         }
     };
 
+    /** Returns count of approvals matching the given status filter. */
     const countFor = (status: StatusFilter) =>
         status === "all"
             ? approvals.length

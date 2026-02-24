@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { CallState } from "./GlobalStates";
 import { createRef } from "react";
 
+/** Zustand store for managing WebRTC call lifecycle, media refs, and peer connections. */
 export const useCallTypes = create<CallState>((set) => ({
   peerRef: { current: null },
   socketRef: { current: null },
@@ -12,7 +13,8 @@ export const useCallTypes = create<CallState>((set) => ({
   remotePeerIds: [],
   localPeerId: "",
 
-  
+
+  /** Set or update the peers map. */
   setPeers: (updater) =>
     set((state) => ({
       peers:
@@ -20,6 +22,7 @@ export const useCallTypes = create<CallState>((set) => ({
           ? updater(state.peers)
           : updater,
     })),
+  /** Set or update the list of remote peer IDs. */
   setRemotePeerIds: (updater) =>
     set((state) => ({
       remotePeerIds:
@@ -27,7 +30,9 @@ export const useCallTypes = create<CallState>((set) => ({
           ? (updater as (prev: string[]) => string[])(state.remotePeerIds)
           : updater,
     })),
+  /** Set the local PeerJS id. */
   setLocalPeerId: (id) => set({ localPeerId: id }),
+  /** Reset all call state and refs. */
   reset: () =>
     set({
       peers: {},

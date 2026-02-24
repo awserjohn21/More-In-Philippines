@@ -5,12 +5,18 @@ import { useTokenState } from '../States/AuthStates';
 // Create an axios instance for API calls. We don't set withCredentials here because
 // normal API calls should use the in-memory access token. Only the refresh call uses
 // the HTTP-only refresh cookie and sets withCredentials: true.
+/**
+ * Axios instance for API calls.
+ * 
+ * Configured with a base URL and default `withCredentials: false`.
+ * Authentication is handled via a request interceptor that attaches the Bearer token.
+ */
 const api = axios.create({
   baseURL: API_URL,
   withCredentials: false,
 });
 
-// Attach access token from in-memory Zustand store on every request
+/** Request interceptor: attaches Bearer token from Zustand store when present. */
 api.interceptors.request.use((config: any) => {
   const token = useTokenState.getState().accessToken;
   if (token) {
@@ -26,6 +32,10 @@ api.interceptors.request.use((config: any) => {
 let isRefreshing = false;
 let pendingRequests: Array<(token?: string | null) => void> = [];
 
+/**
+ * Calls the refresh endpoint with HTTP-only cookie; on success stores new access token in Zustand and returns it.
+ * @returns New access token or null if refresh failed
+ */
 async function attemptRefresh(): Promise<string | null> {
   try {
     // Use a plain axios call that does not use this interceptor to avoid loops.
@@ -49,6 +59,7 @@ async function attemptRefresh(): Promise<string | null> {
   return null;
 }
 
+/** Response interceptor: on 401 attempts token refresh, queues concurrent requests, retries with new token or rejects. */
 api.interceptors.response.use(
   (response: AxiosResponse) => response,
   async (error) => {
@@ -63,7 +74,7 @@ api.interceptors.response.use(
         isRefreshing = false;
 
         // Resolve pending requests
-  pendingRequests.forEach((cb) => cb(newToken));
+        pendingRequests.forEach((cb) => cb(newToken));
         pendingRequests = [];
 
         if (newToken) {

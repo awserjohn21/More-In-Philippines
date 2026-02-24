@@ -10,13 +10,19 @@ import ChatSidebar from "./Chat/Chat";
 import { useEndCall, leaveRoomBeacon, leaveRoom, joinRoom } from "./Utils/RoomUtils";
 import { useQuillState } from "./States/QuillStates";
 
+/**
+ * Main session page: name entry modal, collaborative Quill editor, video conference, and chat.
+ * Handles join/leave room lifecycle and admin vs participant behavior.
+ */
 function SessionPage() {
   const navigate = useNavigate();
   const { room } = useParams();
   const queryParams = new URLSearchParams(window.location.search);
   const role = queryParams.get("role");
 
+  /** State for the name entry modal visibility. */
   const [showModal, setShowModal] = useState(true);
+  /** State for the user's display name. */
   const [username, setUsername] = useState("");
 
   const hasJoinedCall = useRef(false);
@@ -27,7 +33,7 @@ function SessionPage() {
   const { handleEndCall } = useEndCall();
   const clearYjsContent = useQuillState((state) => state.clearYjsContent);
 
-  // Ensure we only call leave API if we actually joined via the API (avoids admin decrementing without having joined).
+  /** Calls leaveRoom API only if this user joined via join_room API, then runs onSuccess. Prevents duplicate or admin-only leave. */
   const leaveRoomOnce = (roomId: string, onSuccess: () => void) => {
     if (hasLeftRoom.current) return;
     hasLeftRoom.current = true;
@@ -38,7 +44,7 @@ function SessionPage() {
     }
   };
 
-  // Skip modal for admin
+  /** Skip name modal and mark admin as already joined. */
   useEffect(() => {
     if (role === "admin") {
       setUsername("Admin");
@@ -49,6 +55,7 @@ function SessionPage() {
   }, [role]);
 
 
+  /** Enters the session: hides modal, joins room via API if not already joined. */
   const EnterSession = async () => {
     if (!username.trim() || !room) return;
 
@@ -66,7 +73,7 @@ function SessionPage() {
     }
   };
 
-  // Automatic leave on tab close / refresh / back button / component unmount
+  /** Sends leave beacon on beforeunload/pagehide/popstate and on unmount; only if user joined via API. */
   useEffect(() => {
     const handleLeave = () => {
       if (hasJoinedCall.current && hasCalledJoinApi.current && room && !hasLeftRoom.current) {
@@ -81,7 +88,7 @@ function SessionPage() {
     // Handle page hide (more reliable, especially on mobile)
     window.addEventListener("pagehide", handleLeave);
 
-    // Handle browser back button navigation
+    /** Fires leave beacon when user navigates back. */
     const handlePopState = () => {
       handleLeave();
     };
@@ -89,7 +96,8 @@ function SessionPage() {
 
     // Cleanup: remove listeners and call handleLeave on component unmount
     return () => {
-      handleLeave(); // Ensure we leave the room when component unmounts
+      /** Ensures the user leaves the room when the component is destroyed. */
+      handleLeave();
       window.removeEventListener("beforeunload", handleLeave);
       window.removeEventListener("pagehide", handleLeave);
       window.removeEventListener("popstate", handlePopState);

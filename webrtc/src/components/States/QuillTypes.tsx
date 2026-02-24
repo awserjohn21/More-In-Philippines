@@ -1,6 +1,13 @@
+/**
+ * Represents the state and actions for the collaborative Quill editor.
+ */
 export type DocType = {
-    selectedQuill: string;   
+    /** The current selected document ID or room name. */
+    selectedQuill: string;
+    /** Sets the active document ID. */
     setSelectedQuill: (docs: string) => void;
+    /** Clears the selected document ID. */
     clearQuill: () => void;
-    clearYjsContent: () => void; // New action
+    /** Resets the Yjs collaborative content (typically assigned by RoomUtils). */
+    clearYjsContent: () => void;
 };

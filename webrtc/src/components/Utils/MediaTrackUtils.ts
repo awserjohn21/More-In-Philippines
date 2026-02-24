@@ -1,8 +1,8 @@
 import { useCallTypes } from "../States/GlobalTypes";
 
 /**
- * Stop all local camera/mic tracks and clear the store ref.
- * Call from End Call handler or on unmount so the browser stops the camera/mic indicators.
+ * Stops all tracks (camera and microphone) in the local media stream.
+ * Also clears the localStreamRef in the global state to ensure browser indicators are turned off.
  */
 export function stopAllLocalMediaTracks(): void {
   const ref = useCallTypes.getState().localStreamRef;

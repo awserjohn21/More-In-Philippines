@@ -1,28 +1,31 @@
 import React, { useEffect } from "react";
-import { useParams, useNavigate, useLocation } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import Peer from "peerjs";
 import { v4 as uuidv4 } from "uuid";
 import { Container, Row, Col } from "react-bootstrap";
-import api from "../Utils/apiClient";
 import { useCallTypes } from "../States/GlobalTypes";
 import { WS_URL_PEER } from "../../config/api";
 import { stopAllLocalMediaTracks } from "../Utils/MediaTrackUtils";
 
 
+/** Video conference UI: WebSocket + PeerJS signaling, getUserMedia, and attach local/remote streams to video elements. */
 const VideoChat: React.FC = () => {
   const { room } = useParams();
-  const location = useLocation();
-  const navigate = useNavigate();
-  const query = new URLSearchParams(location.search);
-  const role = query.get("role");
 
   const {
+    /** Reference to the local video element. */
     localVideoRef,
+    /** List of peer IDs for remote participants. */
     remotePeerIds,
+    /** Reference to the local media stream. */
     localStreamRef,
+    /** Map of video elements for remote peers. */
     videoRefs,
+    /** The local peer's unique identifier. */
     localPeerId,
+    /** Reference to the PeerJS instance. */
     peerRef,
+    /** Reference to the signaling WebSocket. */
     socketRef,
     setRemotePeerIds,
     setLocalPeerId,
@@ -41,6 +44,7 @@ const VideoChat: React.FC = () => {
   // };
 
 
+  /** Sends a string message over the signaling WebSocket if it is open. */
   const sendMessage = (message: string) => {
     if (socketRef.current?.readyState === WebSocket.OPEN) {
       console.log("📤 WS →", message);
@@ -50,6 +54,7 @@ const VideoChat: React.FC = () => {
     }
   };
 
+  /** Sets up WebSocket and PeerJS, gets local stream, handles new-user and call/answer; cleanup on unmount stops media and closes connections. */
   useEffect(() => {
     // Stop any existing stream from a previous run (e.g. React Strict Mode double-mount)
     // so we never leave orphaned tracks keeping the camera/mic on.
@@ -93,6 +98,7 @@ const VideoChat: React.FC = () => {
     peer.on("call", call => {
       console.log("📞 peer.on('call') from", call.peer);
 
+      /** Retries until local stream is available, then answers the call and attaches remote stream. */
       const waitForLocalStream = () => {
         if (localStreamRef?.current) {
           console.log("✅ Local stream available, answering call from", call.peer);
@@ -179,7 +185,9 @@ const VideoChat: React.FC = () => {
     };
   }, [room]);
 
+  /** Assigns the remote MediaStream to the video element for peerId; retries until the ref is mounted. */
   const attachStream = (peerId: string, stream: MediaStream) => {
+    /** Retries until video element for peerId exists, then sets srcObject and plays. */
     const tryAttach = () => {
       const videoEl = videoRefs.current?.[peerId];
       if (videoEl) {

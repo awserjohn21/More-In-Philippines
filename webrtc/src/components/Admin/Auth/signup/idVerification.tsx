@@ -4,10 +4,11 @@ import { SignupProps } from "../../../Props/SignupProps";
 import {useIdState} from "../../../States/AuthStates"
 
 
+/** Signup step 2: ID document upload and IDP verification; on success calls onNext. */
 const Step2 = ({onNext, onPrev}: SignupProps) => {
     const {formData, setFormData} = useIdState((state) => state)
     
-
+    /** Reads selected file as data URL and sets formData.id. */
     const handleImageUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
         const file = event.target.files?.[0];
         if (file) {
@@ -20,6 +21,7 @@ const Step2 = ({onNext, onPrev}: SignupProps) => {
         }
     };
 
+    /** Submits ID image to api idp_verify; on valid calls onNext. */
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
 

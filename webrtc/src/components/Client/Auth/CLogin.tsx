@@ -9,10 +9,12 @@ import api from "../../Utils/apiClient";
 import { useLoginState } from "../../States/AuthStates";
 import { hexToBytes } from "nostr-tools/utils";
 
+/** Client login: extension (NIP-07) or manual nsec; verifies with backend and redirects to /home. */
 function CLogin() {
   const { formData, setFormData, clearFormData } = useLoginState((state) => state);
   const navigate = useNavigate();
 
+  /** Updates login form state by key. */
   const handleInputChange = (
     key: string,
     event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>
@@ -20,6 +22,7 @@ function CLogin() {
     setFormData(key, event.target.value);
   };
 
+  /** Sends npub/signature/event to backend, clears form, then navigates to /home. */
   const verifyLogin = async (npub: string, signature: string, eventToSign: any) => {
     
     const verifyResp = await api.post(`/api/login/verify`, { npub, signature: signature, event: eventToSign }, { withCredentials: true });
@@ -29,6 +32,7 @@ function CLogin() {
     navigate("/home");
   };
 
+  /** Fetches challenge and builds kind-22242 event for signing. */
   const eventBuilder = async (pubkeyHex: string, npub: string) => {
     // Request challenge from backend
   const challengeResp = await api.get(`/api/login/challenge?npub=${npub}`);
@@ -47,6 +51,7 @@ function CLogin() {
     return eventToSign
   };
 
+  /** Uses NIP-07 to get pubkey, build/sign event, then verifyLogin and store accountInfo. */
   const handleLoginExtension = async () => {
     console.log(window.nostr);
 
@@ -72,6 +77,7 @@ function CLogin() {
   };
   
 
+  /** Decodes nsec, builds/signs event with nostr-tools, verifyLogin, stores accountInfo. */
   const manualLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     try {

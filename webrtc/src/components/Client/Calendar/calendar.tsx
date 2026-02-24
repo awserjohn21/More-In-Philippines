@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import { useParams, useLocation, useNavigate } from "react-router-dom";
+import { useParams, useLocation } from "react-router-dom";
 import {
   format,
   startOfMonth,
@@ -24,9 +24,7 @@ import { fetchLawyerNostrCalendarEvents } from "./NostrCalendar";
 import LightningPaymentModal from "./LightningPaymentModal";
 import { sendNip04DM } from "../../Utils/senddm";
 import { subscribeToNip04DMs, fetchHistoricalDMs } from "../../Utils/receivedm";
-import { getPublicKey, nip19 } from "nostr-tools";
-import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faClock, faComment } from '@fortawesome/free-solid-svg-icons';
+import { nip19 } from "nostr-tools";
 
 // Relay list centralized
 const RELAYS = [
@@ -50,6 +48,7 @@ interface ChatMessage {
   isMe: boolean;
 }
 
+/** Client booking calendar: lawyer details, month/day views, unavailable slots, time slots, book flow (Lightning/Pro Bono), DM chat. */
 export default function Calendar() {
   const { state } = useLocation();
   const lawyer = state?.lawyer ?? { name: "Unknown", image: "", about: "", npub: "" };
@@ -76,14 +75,21 @@ export default function Calendar() {
   const [myBookings, setMyBookings] = useState<any[]>([]);
 
   // -- loading / error
+  /** Loading state for fetching unavailable slots. */
   const [loading, setLoading] = useState(false);
+  /** Error message if slot fetching fails. */
   const [error, setError] = useState<string | null>(null);
+  /** Loading state for fetching user's own bookings. */
   const [bookingsLoading, setBookingsLoading] = useState(false);
+  /** Error message if booking fetching fails. */
   const [bookingsError, setBookingsError] = useState<string | null>(null);
+  /** State for the payment modal visibility. */
   const [showPaymentModal, setShowPaymentModal] = useState(false);
+  /** Loading state for chat message history. */
   const [loadingMessages, setLoadingMessages] = useState(false);
 
   // ---------------------- helpers ----------------------
+  /** Builds list of time slots for the given date (fixed hourly/half-hour blocks). */
   const generateDayTimeSlots = (date: Date): TimeSlot[] => {
     const slots: TimeSlot[] = [];
     const hours = [
@@ -119,6 +125,7 @@ export default function Calendar() {
     return slots;
   };
 
+  /** Returns true if the slot overlaps any unavailable or booked slot. */
   const isSlotUnavailable = (slotStart: Date, slotEnd: Date): boolean => {
     return unavailableSlots.some((unavailable) => {
       const unavailableStart = parseISO(unavailable.start_time);
@@ -127,6 +134,7 @@ export default function Calendar() {
     });
   };
 
+  /** True if every slot on the date is unavailable. */
   const isDayCompletelyUnavailable = (date: Date): boolean => {
     const dayStart = startOfDay(date);
     const dayEnd = endOfDay(date);
@@ -138,6 +146,7 @@ export default function Calendar() {
     });
   };
 
+  /** Filters day slots to those not unavailable. */
   const getAvailableSlotsForDate = (date: Date): TimeSlot[] => {
     if (isDayCompletelyUnavailable(date)) return [];
     const allSlots = generateDayTimeSlots(date);
@@ -328,6 +337,7 @@ export default function Calendar() {
 
   const handleTimeSlotSelect = (value: string) => setSelectedTimeSlot(value);
 
+  /** Validates user/lawyer/slot, opens payment modal or Pro Bono flow. */
   const handleBookAppointment = async () => {
     if (!lawyerId || !selectedDate || !selectedTimeSlot) return;
 
@@ -406,12 +416,16 @@ export default function Calendar() {
   const uploadProBonoS3 = async (file: File) => {
     const fileType = file.type || "application/pdf";
     console.log(`Uploading file: ${file.name}, detected type: ${file.type}, using type: ${fileType}`);
-  const res = await api.post(`/api/pro_bono_upload`, { file_type: fileType });
+    const res = await api.post(`/api/pro_bono_upload`, { file_type: fileType });
     const { upload_url, file_key } = res.data;
     await axios.put(upload_url, file, { headers: { "Content-Type": fileType } });
     return file_key;
   };
 
+  /**
+   * Handles Pro Bono document submission: uploads files to S3 and stores keys in the database.
+   * @param e - Form submission event
+   */
   const handleSubmitProBono = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!declarationFile || !indigencyFile) {
@@ -443,6 +457,11 @@ export default function Calendar() {
     }
   };
 
+  /**
+   * Stores Pro Bono document keys in the database linked to the lawyer and current user.
+   * @param declarationKey - S3 key for the declaration of indigency
+   * @param indigencyKey - S3 key for the certificate of indigency
+   */
   const storeProBonoDb = async (declarationKey: string, indigencyKey: string) => {
     try {
       const res = await api.post(`/db_api/pro_bono_store`, {
@@ -450,12 +469,12 @@ export default function Calendar() {
         document1: declarationKey,
         document2: indigencyKey,
       },
-        );
-      
+      );
+
       console.log("Pro bono stored in db:", res.data);
-      }catch (err) {
-        console.error("Error storing pro bono documents:", err);
-        alert("Failed to store pro bono documents. Please try again.");
+    } catch (err) {
+      console.error("Error storing pro bono documents:", err);
+      alert("Failed to store pro bono documents. Please try again.");
     }
   }
 

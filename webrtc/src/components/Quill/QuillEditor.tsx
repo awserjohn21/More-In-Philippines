@@ -13,6 +13,7 @@ import { generateWord } from "quill-to-word";
 import "quill/dist/quill.snow.css"; // Import Quill styles
 import { registerClearYjsContent } from "../Utils/RoomUtils";
 
+/** Collaborative Quill editor bound to Yjs over WebSocket; supports selected doc delta and Word export. */
 const QuillEditor: React.FC = () => {
   const { room } = useParams(); // Get session key from URL
   const editorContainerRef = useRef<HTMLDivElement | null>(null);
@@ -22,6 +23,7 @@ const QuillEditor: React.FC = () => {
 
   const selectedQuill = useQuillState((state) => state.selectedQuill);
 
+  /** Creates Yjs doc, WebSocket provider, Quill instance, QuillBinding; registers clearYjsContent; cleanup on unmount. */
   useEffect(() => {
     if (!editorContainerRef.current || quillInstance.current) return;
 
@@ -66,6 +68,7 @@ const QuillEditor: React.FC = () => {
     };
   }, [room]);
 
+  /** When selectedQuill changes, applies its HTML-as-delta to Yjs text. */
   useEffect(() => {
     const ytext = ytextRef.current;
     if (!isQuillReady.current || !ytext || !selectedQuill) {
@@ -90,6 +93,7 @@ const QuillEditor: React.FC = () => {
     }
   }, [selectedQuill]);
 
+  /** Exports current Quill content as a DOCX file and triggers download. */
   const handleDownload = async () => {
     if (!quillInstance.current) {
       console.error("Quill instance not available");

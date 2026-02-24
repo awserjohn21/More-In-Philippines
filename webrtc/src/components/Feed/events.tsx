@@ -2,6 +2,7 @@ import { SimplePool, Event } from "nostr-tools";
 import { useEffect, useRef } from "react";
 import { useUserStore } from "../States/FeedStates";
 
+/** Subscribes to kind-1 notes from relays, fetches author metadata, and calls onNewEvent for each note. */
 export const useFeedSocket = (onNewEvent: (post: Event) => void) => {
     const pubkeyBatchRef = useRef<Set<string>>(new Set());
 
@@ -41,6 +42,7 @@ export const useFeedSocket = (onNewEvent: (post: Event) => void) => {
         // const allUsers = useUserStore.getState().users;
         const pubkeyBatch = pubkeyBatchRef.current;
 
+        /** Subscribes for kind-0 for given authors and updates user store with displayName/profileUrl. */
         const fetchMetadata = (authors: string[]) => {
             return pool.subscribeMany(relays, { kinds: [0], authors, limit: authors.length }, {
                 onevent: (metaEvent) => {

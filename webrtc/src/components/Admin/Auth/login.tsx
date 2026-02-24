@@ -9,11 +9,13 @@ import api from "../../Utils/apiClient";
 import { useLoginState, useTokenState } from "../../States/AuthStates";
 import { hexToBytes } from "nostr-tools/utils";
 
+/** Admin login page: extension (NIP-07) or manual nsec; verifies with backend and stores token, redirects to dashboard or verification. */
 function Login() {
   const { formData, setFormData, clearFormData } = useLoginState((state) => state);
   const setAccessToken = useTokenState((state) => state.setAccessToken);
   const navigate = useNavigate();
 
+  /** Updates login form state by key from input event. */
   const handleInputChange = (
     key: string,
     event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>
@@ -21,6 +23,7 @@ function Login() {
     setFormData(key, event.target.value);
   };
 
+  /** Sends npub + signature + event to backend; stores token and redirects to dashboard or verification. */
   const verifyLogin = async (npub: string, signature: string, eventToSign: any) => {
     
     const verifyResp = await api.post(`/api/login/verify_lawyer`, {
@@ -50,6 +53,7 @@ function Login() {
     
   };
 
+  /** Fetches challenge from API and builds the event to sign (kind 42069) for login. */
   const eventBuilder = async (pubkeyHex: string, npub: string) => {
     let challenge: string;
   
@@ -91,6 +95,7 @@ function Login() {
   };
   
 
+  /** Uses NIP-07 extension to get pubkey, build and sign event, then verifyLogin. */
   const handleLoginExtension = async () => {
     if (typeof window.nostr === "undefined") {
       alert("No Nostr extension found. Please install and enable nos2x or Alby.");
@@ -120,6 +125,7 @@ function Login() {
   
   
 
+  /** Decodes nsec from form, builds event with challenge, signs with nostr-tools, then verifyLogin. */
   const manualLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     try {

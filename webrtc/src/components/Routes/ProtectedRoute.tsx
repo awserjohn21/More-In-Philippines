@@ -8,6 +8,7 @@ interface ProtectedRouteProps {
   condition?: boolean;
 }
 
+/** Renders children only if /api/verify_bearer succeeds; otherwise redirects to fallbackPath with location state. */
 const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   children,
   fallbackPath = "/",
@@ -15,6 +16,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   const location = useLocation();
   const [isAuth, setIsAuth] = useState<boolean | null>(null); // null = loading
 
+  /** Verifies Bearer token via API and sets isAuth true/false. */
   useEffect(() => {
     // Verify access using bearer token (in-memory). `api` attaches Authorization header.
     api

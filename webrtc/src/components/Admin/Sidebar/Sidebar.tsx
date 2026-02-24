@@ -6,18 +6,22 @@ import api from "../../Utils/apiClient";
 import { useQuillState } from "../../States/QuillStates";
 
 
+/** Admin offcanvas sidebar: fetches documents from API and sets selected Quill doc on card click. */
 const AdminSidebar = () => {
   const navigate = useNavigate();
   const [show, setShow] = useState(false);
   const [data, setData] = useState<any>(null);
 
+  /** Toggles sidebar visibility. */
   const toggleSidebar = () => setShow(!show);
 
+  /** Sets the selected Quill document in global state and closes the sidebar. */
   const handleSelectDoc = (docs: string) => {
     useQuillState.getState().setSelectedQuill(docs);
     setShow(false); // close sidebar
   };
 
+  /** Fetches document list from API on mount; redirects to /admin on auth error. */
   useEffect(() => {
     const fetchData = async () => {
       try {

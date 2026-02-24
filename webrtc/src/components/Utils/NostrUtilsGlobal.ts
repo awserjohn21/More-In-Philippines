@@ -12,13 +12,15 @@ export const DEFAULT_RELAYS = [
   "wss://nostr.wine/"
 ];
 
-function getServers(): string[] {
+/** Fetches the list of media servers from the Nostr state or localStorage. */
+export function getServers(): string[] {
   const state = useNostrState.getState();
   const backup = JSON.parse(localStorage.getItem("servers") || "[]");
 
   return state.servers.length > 0 ? state.servers : backup;
 }
 
+/** Fetches the list of relays from the Nostr state or localStorage. */
 function getRelays(): string[] {
   const state = useNostrState.getState();
   const backup = JSON.parse(localStorage.getItem("relays") || "[]");
@@ -26,9 +28,7 @@ function getRelays(): string[] {
   return state.relays.length > 0 ? state.relays : backup;
 }
 
-// ===============================================================================
-// ====================== **Convert npub to hex** ================================
-// ===============================================================================
+/** Decodes bech32 npub to hex pubkey; returns null on invalid. */
 export const convertToHex = (npub: string): string | null => {
   try {
     const decoded = nip19.decode(npub);
@@ -53,17 +53,18 @@ interface Metadata {
   // Add other fields as needed
 }
 
+/** Fetches kind-0 metadata for pubkey from relays; returns parsed metadata or null. */
 export const fetchMetadata = async (pubkey: string): Promise<any | null> => {
   const relays = getRelays();
   return new Promise((resolve, reject) => {
     try {
       const sub = pool.subscribeMany(
         relays,
-          {
-            kinds: [kinds.Metadata],
-            authors: [pubkey],
-            limit: 1,
-          },
+        {
+          kinds: [kinds.Metadata],
+          authors: [pubkey],
+          limit: 1,
+        },
         {
           onevent(event: Event, relayUrl?: string) {
             console.log(`✅ Received event from relay: ${relayUrl}`);
@@ -92,9 +93,7 @@ export const fetchMetadata = async (pubkey: string): Promise<any | null> => {
   });
 };
 
-// ===============================================================================
-// ===================== ** Fetch List of Relays ** ==============================
-// ===============================================================================
+/** Fetches the user's relay list (kind 10002) from the primary relay. */
 export const fetchRelays = async () => {
   const accountInfo = localStorage.getItem("accountInfo");
   const pk = accountInfo ? JSON.parse(accountInfo) : null;
@@ -128,9 +127,7 @@ export const fetchRelays = async () => {
   return finalList.length > 0 ? finalList : DEFAULT_RELAYS;
 };
 
-// ===============================================================================
-// ===================== ** Fetch List of Media Servers ** =======================
-// ===============================================================================
+/** Fetches the user's media server list (kind 10063) from the primary relay. */
 export const fetchServers = async (): Promise<string[]> => {
   const accountInfo = localStorage.getItem("accountInfo");
   const pk = accountInfo ? JSON.parse(accountInfo) : null;

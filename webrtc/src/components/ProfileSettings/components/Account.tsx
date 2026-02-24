@@ -24,6 +24,7 @@ interface Props {
   setBio: (v: string) => void;
 }
 
+/** Profile account section: name, bio, lnUrl, profile/banner image upload (S3 or Blossom), publish to Nostr. */
 export default function AccountSettings({
   name,
   setName,
@@ -47,6 +48,7 @@ export default function AccountSettings({
   const defaultProfilePic = "https://i.pinimg.com/736x/90/05/ef/9005ef6f70bb2a49db4c7c60e0185d3e.jpg";
   const defaultBannerPic = "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTK1t1LCBqSBTxyrVY0xy_7fXXi9Sn1GdaSJQ&s";
 
+  /** Sets profile file and preview URL from input. */
   const handleImageChange = (e: ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     if (f) {
@@ -55,6 +57,7 @@ export default function AccountSettings({
     }
   };
 
+  /** Sets banner file and preview URL from input. */
   const handleBannerChange = (e: ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     if (f) {
@@ -70,6 +73,7 @@ export default function AccountSettings({
     return file_url;
   };
 
+  /** Uploads profile/banner (S3 or Blossom), then publishes kind-0 metadata (extension or nsec). */
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     try {

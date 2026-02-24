@@ -12,6 +12,7 @@ import ServerSettings from "./components/Servers";
 import ProBonoCodeManager from "./components/ProBonoCodeManager";
 
 
+/** Profile page: fetches user and Nostr metadata, shows accordion sections (Account, Relays, Keys, Lightning, Servers, Pro Bono). */
 function Profile() {
     const [npub, setNpub] = useState("");
     const [name, setName] = useState("");
@@ -24,6 +25,7 @@ function Profile() {
     const [bannerPreview, setBannerPreview] = useState<string | null>(null);
 
 
+    /** Fetches current user from API and Nostr metadata (name, picture, bio, lud16, banner). */
     useEffect(() => {
         const fetchUser = async () => {
             try {
