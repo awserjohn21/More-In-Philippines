@@ -1,4 +1,4 @@
-# How to update database on CI
+# How to update database entry point for database container on CI
 ## 1. Delete the old sql file
 select and delete dump.sql
 
