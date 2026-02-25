@@ -14,24 +14,29 @@ interface ChatSidebarProps {
   userName: string
 }
 
-const ChatSidebar = ({userName}: ChatSidebarProps ) => {
+/** Chat sidebar for session: Yjs array over WebSocket, sync on connect, observe for updates. */
+const ChatSidebar = ({ userName }: ChatSidebarProps) => {
   const { room } = useParams(); // Get session key from URL
+  /** State for the chat sidebar open/closed status. */
   const [isOpen, setIsOpen] = useState(false);
+  /** State for the list of chat messages. */
   const [messages, setMessages] = useState<Message[]>([]);
+  /** State for the current text input. */
   const [input, setInput] = useState("");
+  /** Reference to the shared Yjs array containing chat messages. */
   const yArrayRef = useRef<Y.Array<Message> | null>(null);
-  
+
   // WebSocket provider (Ensures persistence)
 
-
+  /** Connects Yjs doc to WebSocket, gets chat array, clears on sync, observes and cleans up on unmount. */
   useEffect(() => {
     if (!room) return;
-  
+
     const ydoc = new Y.Doc();
     const provider = new WebsocketProvider("ws://localhost:1234", room ?? "default-room", ydoc);
     const yArray = ydoc.getArray<Message>("chat");
     yArrayRef.current = yArray;
-  
+
     // Wait until the initial sync finishes
     provider.on("sync", (isSynced: boolean) => {
       if (isSynced) {
@@ -41,18 +46,18 @@ const ChatSidebar = ({userName}: ChatSidebarProps ) => {
         });
       }
     });
-  
+
     const updateMessages = () => setMessages([...yArray.toArray()]);
     yArray.observeDeep(updateMessages);
-  
+
     return () => {
       yArray.unobserve(updateMessages);
       provider.disconnect();
       yArrayRef.current = null;
     };
   }, [room]);
-  
 
+  /** Pushes a new message (id, text, sender) to the Yjs chat array and clears input. */
   const sendMessage = () => {
     if (input.trim() && userName.trim() && yArrayRef.current) {
       yArrayRef.current.push([{ id: Date.now(), text: input, sender: userName }]);

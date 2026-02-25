@@ -9,13 +9,19 @@ use serde_json::json;
 
 // Top-level imports and actor declarations stay the same
 
-// WebSocket Manager
+/// Actor that manages WebSocket sessions and room memberships.
+/// 
+/// It maintains a map of peer IDs to their message recipients and tracks 
+/// which peers are in which rooms to facilitate WebRTC signaling.
 pub struct WebSocketManager {
+    /// Active WebSocket sessions mapped by peer ID.
     sessions: Arc<Mutex<HashMap<String, Recipient<WebRTCMessage>>>>,
+    /// Room memberships mapped by room ID.
     rooms: Arc<Mutex<HashMap<String, HashSet<String>>>>,
 }
 
 impl WebSocketManager {
+    /// Creates a new manager with empty sessions and rooms.
     pub fn new() -> Self {
         Self {
             sessions: Arc::new(Mutex::new(HashMap::new())),
@@ -28,10 +34,16 @@ impl Actor for WebSocketManager {
     type Context = Context<Self>;
 }
 
-// WebSocket Session
+/// Individual WebSocket session actor for a specific connection.
+/// 
+/// Manages the lifecycle of a single WebSocket connection and communicates 
+/// with the `WebSocketManager` for signaling.
 pub struct WebSocketSession {
-    id: Option<String>, // Changed to Option<String> since it's assigned later
+    /// Peer ID assigned to this session.
+    id: Option<String>, 
+    /// Address of the central `WebSocketManager`.
     manager: Addr<WebSocketManager>,
+    /// ID of the room this session belongs to.
     room_id: String,
 }
 
@@ -50,28 +62,39 @@ impl Actor for WebSocketSession {
     }
 }
 
-// Messages
+/// Actix message to register a new session with the manager.
 #[derive(Message)]
 #[rtype(result = "()")]
 pub struct RegisterSession {
+    /// The unique peer ID.
     pub id: String,
+    /// The recipient address to send messages back to the session.
     pub addr: Recipient<WebRTCMessage>,
+    /// The room ID the session is joining.
     pub room_id: String,
 }
 
+/// Actix message to unregister a session when it disconnects.
 #[derive(Message)]
 #[rtype(result = "()")]
 pub struct UnregisterSession {
+    /// The unique peer ID.
     pub id: String,
+    /// The room ID the session is leaving.
     pub room_id: String,
 }
 
+/// Generic WebRTC signaling message.
 #[derive(Clone, Message, Debug)]
 #[rtype(result = "()")]
 pub struct WebRTCMessage {
+    /// Sender peer ID.
     pub from: String,
+    /// Recipient peer ID (if None, typically treated as broadcast).
     pub to: Option<String>,
+    /// Room context for the message.
     pub room_id: String,
+    /// JSON content of the signal (offer, answer, candidate).
     pub content: String,
 }
 
@@ -84,21 +107,40 @@ impl Handler<RegisterSession> for WebSocketManager {
         let mut sessions = self.sessions.lock().unwrap();
         let mut rooms = self.rooms.lock().unwrap();
 
-        sessions.insert(msg.id.clone(), msg.addr);
+        // Get existing peers BEFORE adding the new user
+        let existing_peers: Vec<String> = rooms
+            .get(&msg.room_id)
+            .map(|room| room.iter().cloned().collect())
+            .unwrap_or_default();
+
+        // Now add the new session
+        sessions.insert(msg.id.clone(), msg.addr.clone());
         rooms.entry(msg.room_id.clone()).or_insert_with(HashSet::new).insert(msg.id.clone());
 
-        let others = rooms.get(&msg.room_id).unwrap().clone();
-        for peer_id in others.into_iter().filter(|id| id != &msg.id) {
-            if let Some(addr) = sessions.get(&peer_id) {
+        // 1. Notify existing peers about the NEW user
+        for peer_id in existing_peers.iter() {
+            if let Some(addr) = sessions.get(peer_id) {
                 let content = json!({ "type": "new-user", "from": msg.id }).to_string();
-                println!("Notifying session {} about new user {}", peer_id, msg.id);
+                println!("Notifying existing peer {} about new user {}", peer_id, msg.id);
                 let _ = addr.try_send(WebRTCMessage {
                     from: msg.id.clone(),
-                    to: Some(peer_id),
+                    to: Some(peer_id.clone()),
                     room_id: msg.room_id.clone(),
                     content,
                 });
             }
+        }
+
+        // 2. Notify the NEW user about all EXISTING peers
+        for peer_id in existing_peers.iter() {
+            let content = json!({ "type": "new-user", "from": peer_id }).to_string();
+            println!("Notifying new user {} about existing peer {}", msg.id, peer_id);
+            let _ = msg.addr.try_send(WebRTCMessage {
+                from: peer_id.clone(),
+                to: Some(msg.id.clone()),
+                room_id: msg.room_id.clone(),
+                content,
+            });
         }
     }
 }
@@ -183,7 +225,9 @@ impl Handler<WebRTCMessage> for WebSocketSession {
     }
 }
 
-// WebSocket route
+/// Actix-web handler for upgrading HTTP requests to WebSockets.
+/// 
+/// Mounts at `/ws/{room_id}` and initializes a `WebSocketSession`.
 pub async fn ws_index(
     req: HttpRequest,
     stream: web::Payload,

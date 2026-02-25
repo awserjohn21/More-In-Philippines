@@ -61,6 +61,7 @@ type PaymentStep =
   | 'error' 
   | 'blocked';
 
+/** Modal for booking a slot: Lightning invoice (QR/verify) or Pro Bono code; fetches user, invoice, validates and books. */
 export default function LightningPaymentModal({
   isOpen,
   onClose,
@@ -86,8 +87,8 @@ export default function LightningPaymentModal({
   const [isProBono, setIsProBono] = useState(false);
   const [userId, setUserId] = useState<number | null>(null);
 
-  // Fetch the user ID when the modal opens
-useEffect(() => {
+  /** Fetches current user id when modal opens. */
+  useEffect(() => {
   const fetchUser = async () => {
     try {
       const response = await fetch(`${API_URL}/db_api/user`, { 
@@ -132,6 +133,7 @@ useEffect(() => {
   }, [closeTimer]);
 
   // Fetch invoice when modal opens
+  /** Requests Lightning invoice from API and sets invoice data for QR step. */
   const fetchInvoice = async () => {
     setStep('loading');
     setErrorMessage("");
@@ -331,6 +333,7 @@ useEffect(() => {
   };
 
   // Verify payment with preimage
+  /** Verifies payment with preimage via API; on success calls onPaymentSuccess and advances step. */
   const verifyPayment = async () => {
     if (!invoiceData) return;
     
@@ -415,6 +418,7 @@ useEffect(() => {
   };
 
   // Book the time slot in the database
+  /** Books the slot via API (add_booked_slot); on success calls onPaymentSuccess and sets success step. */
   const bookSlot = async () => {
     if (!slotStartTime || !slotEndTime) {
       console.error('Missing slot start or end time');
@@ -456,6 +460,7 @@ useEffect(() => {
     }
   };
 
+  /** Clears close timer and calls onClose. */
   const handleClose = () => {
     if (closeTimer) {
       clearTimeout(closeTimer);

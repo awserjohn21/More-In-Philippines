@@ -6,6 +6,7 @@ import { API_URL } from "../../config/api";
 import { useNostrState } from "../States/NostrStates";
 
 const pool = new SimplePool();
+/** Default list of Nostr relays used for backup and metadata publishing. */
 export const DEFAULT_RELAYS = [
   "wss://relay.damus.io",
   "wss://relay.snort.social",
@@ -14,6 +15,7 @@ export const DEFAULT_RELAYS = [
   "wss://nostr.wine/"
 ];
 
+/** Stops all tracks (camera and microphone) in the local media stream. */
 function getServers(): string[] {
   const state = useNostrState.getState();
   const backup = JSON.parse(localStorage.getItem("servers") || "[]");
@@ -21,6 +23,7 @@ function getServers(): string[] {
   return state.servers.length > 0 ? state.servers : backup;
 }
 
+/** Gets the current relay list from state or localStorage. */
 function getRelays(): string[] {
   const state = useNostrState.getState();
   const backup = JSON.parse(localStorage.getItem("relays") || "[]");
@@ -36,17 +39,17 @@ export const publishMetadataExtension = async (displayName: string, bio: string,
   // const RELAYS = useNostrState.getState().relays;
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const nostrExtension = (window as any).nostr;
+    const nostrExtension = (window as any).nostr;
 
-      if (!nostrExtension || typeof nostrExtension.signEvent !== "function") {
-          console.error("Nostr extension not found or doesn't support signEvent");
-          return;
-      }
+    if (!nostrExtension || typeof nostrExtension.signEvent !== "function") {
+      console.error("Nostr extension not found or doesn't support signEvent");
+      return;
+    }
 
-      console.log("Nostr extension found");
+    console.log("Nostr extension found");
 
-      // Get the public key from the extension
-      const pubkey = await nostrExtension.getPublicKey();
+    // Get the public key from the extension
+    const pubkey = await nostrExtension.getPublicKey();
 
 
       // Prepare metadata
@@ -62,26 +65,26 @@ export const publishMetadataExtension = async (displayName: string, bio: string,
           label: label ?? undefined
       };
 
-      // Prepare event object
-      const event = {
-          kind: 0, // kind 0 = metadata
-          created_at: Math.floor(Date.now() / 1000),
-          tags: [],
-          content: JSON.stringify(metadata),
-          pubkey,
-      };
+    // Prepare event object
+    const event = {
+      kind: 0, // kind 0 = metadata
+      created_at: Math.floor(Date.now() / 1000),
+      tags: [],
+      content: JSON.stringify(metadata),
+      pubkey,
+    };
 
-      // Sign the event
-      const signedEvent = await nostrExtension.signEvent(event);
+    // Sign the event
+    const signedEvent = await nostrExtension.signEvent(event);
 
-      console.log("Signed metadata event:", signedEvent);
+    console.log("Signed metadata event:", signedEvent);
 
-      const relays = getRelays();
+    const relays = getRelays();
 
-      await pool.publish(relays, signedEvent)
+    await pool.publish(relays, signedEvent)
 
   } catch (err) {
-      console.error("Error publishing metadata:", err);
+    console.error("Error publishing metadata:", err);
   }
 };
 
@@ -89,7 +92,8 @@ export const publishMetadataExtension = async (displayName: string, bio: string,
 // ===============================================================================
 // ====================== **Publish Relay List** =================================
 // ===============================================================================
-export const publishRelayListExt =  async(relays: string[]) => {
+/** Publishes user's preferred relay list (NIP-65) using NIP-07 extension. */
+export const publishRelayListExt = async (relays: string[]) => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const nostr = (window as any).nostr;
   if (!nostr) throw new Error("NIP-07 extension not available.");
@@ -134,7 +138,8 @@ export const publishRelayListExt =  async(relays: string[]) => {
 // ===============================================================================
 // ====================== **Publish Media Server List** ==========================
 // ===============================================================================
-export const publishServerListExt = async (servers: string[])  => {
+/** Publishes list of media servers using NIP-07 extension. */
+export const publishServerListExt = async (servers: string[]) => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const nostr = (window as any).nostr;
   if (!nostr) throw new Error("NIP-07 extension not available.");
@@ -175,68 +180,69 @@ export const publishServerListExt = async (servers: string[])  => {
   }
 }
 
-export const uploadBlossomExt = async(file: File) => {
+/** Uploads a file to a Blossom server using NIP-07 authentication. */
+export const uploadBlossomExt = async (file: File) => {
   const servers = getServers();
-    const blossomBaseUrl = servers[0];
+  const blossomBaseUrl = servers[0];
 
-    // Normalize URL: trim spaces + remove trailing slashes
-    const base = blossomBaseUrl.trim().replace(/\/+$/, "");
-    const blossomUrl = `${base}/upload`;
-    
-    if (!window.nostr) {
-      alert("nos2x extension (NIP-07) not detected.");
-      return;
+  // Normalize URL: trim spaces + remove trailing slashes
+  const base = blossomBaseUrl.trim().replace(/\/+$/, "");
+  const blossomUrl = `${base}/upload`;
+
+  if (!window.nostr) {
+    alert("nos2x extension (NIP-07) not detected.");
+    return;
   }
 
   if (!file) {
-      alert("Please select a file first.");
-      return;
+    alert("Please select a file first.");
+    return;
   }
 
   try {
-      // Convert file to bytes
-      const fileBytes = new Uint8Array(await file.arrayBuffer());
+    // Convert file to bytes
+    const fileBytes = new Uint8Array(await file.arrayBuffer());
 
-      // Compute SHA-256 hash
-      const sha = sha256(fileBytes);
-      const shaHex = Array.from(sha)
-          .map((b) => b.toString(16).padStart(2, "0"))
-          .join("");
+    // Compute SHA-256 hash
+    const sha = sha256(fileBytes);
+    const shaHex = Array.from(sha)
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
 
-      // Get Nostr pubkey via NIP-07
-      const pubkey = await window.nostr.getPublicKey();
-      const created_at = Math.floor(Date.now() / 1000);
-      const expiration = created_at + 3600;
+    // Get Nostr pubkey via NIP-07
+    const pubkey = await window.nostr.getPublicKey();
+    const created_at = Math.floor(Date.now() / 1000);
+    const expiration = created_at + 3600;
 
-      // Build unsigned event
-      const unsignedEvent = {
-          kind: 24242,
-          pubkey,
-          created_at,
-          content: `Upload ${file.name}`,
-          tags: [
-              ["t", "upload"],
-              ["x", shaHex],
-              ["expiration", expiration.toString()],
-          ],
-      };
+    // Build unsigned event
+    const unsignedEvent = {
+      kind: 24242,
+      pubkey,
+      created_at,
+      content: `Upload ${file.name}`,
+      tags: [
+        ["t", "upload"],
+        ["x", shaHex],
+        ["expiration", expiration.toString()],
+      ],
+    };
 
-      // Sign with nos2x
-      const signedEvent = await window.nostr.signEvent(unsignedEvent);
-      const authHeader = btoa(JSON.stringify(signedEvent));
+    // Sign with nos2x
+    const signedEvent = await window.nostr.signEvent(unsignedEvent);
+    const authHeader = btoa(JSON.stringify(signedEvent));
 
-      // Upload to Blossom endpoint
-      const response = await axios.put(blossomUrl, file, {
-          headers: {
-              "Content-Type": file.type || "application/octet-stream",
-              Authorization: `Nostr ${authHeader}`,
-          },
-          maxBodyLength: Infinity,
-      });
+    // Upload to Blossom endpoint
+    const response = await axios.put(blossomUrl, file, {
+      headers: {
+        "Content-Type": file.type || "application/octet-stream",
+        Authorization: `Nostr ${authHeader}`,
+      },
+      maxBodyLength: Infinity,
+    });
 
-      return response.data.url;
+    return response.data.url;
   } catch (error) {
-      console.error("Blossom upload error:", error);
-      throw error;
-  } 
+    console.error("Blossom upload error:", error);
+    throw error;
+  }
 }

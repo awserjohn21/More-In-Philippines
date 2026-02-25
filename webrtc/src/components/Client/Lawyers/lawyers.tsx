@@ -32,6 +32,7 @@ interface Lawyer {
 }
 
 
+/** Public lawyers list: fetches from API, enriches with Nostr metadata (name, picture), navigates to booking. */
 const LawyersPage: React.FC = () => {
   const navigate = useNavigate();
   const [lawyers, setLawyers] = useState<Lawyer[]>([]);
@@ -65,6 +66,7 @@ const LawyersPage: React.FC = () => {
   }, [clientGeohash]);
 
 
+  /** Fetches lawyers from API and then Nostr profiles; sets lawyers state. */
   useEffect(() => {
     const fetchLawyers = async () => {
       try {
@@ -130,6 +132,7 @@ const LawyersPage: React.FC = () => {
       }
     };
 
+    /** Fetches kind-0 metadata for each lawyer npub and updates lawyers state with name/picture. */
     const fetchNostrProfiles = async (apiData: { npub: string; id: number }[]) => {
       const pool = new SimplePool();
       const relays = [

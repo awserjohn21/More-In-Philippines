@@ -1,22 +1,23 @@
-import { API_URL} from '../../config/api';
 import { useQuillState } from "../States/QuillStates";
 import { useCallTypes } from "../States/GlobalTypes";
 import * as Y from "yjs";
 import { NavigateFunction } from "react-router-dom";
 import { fetchMetadata, convertToHex } from './NostrUtilsGlobal';
-import axios from "axios";
+import api from "../Utils/apiClient";
+import { stopAllLocalMediaTracks } from "./MediaTrackUtils";
+import { useRef } from "react";
+import { API_URL } from "../../config/api";
 
 // Only utility, no React hook
 
+/** Fetches rooms from the API and enriches them with Nostr metadata. */
 export const generateRooms = async (
   setRooms: React.Dispatch<React.SetStateAction<any[]>>
 ) => {
 
   // const navigate = useNavigate();
   try {
-    const db_result = await axios.get(`${API_URL}/db_api/rooms`, {
-      withCredentials: true
-    });
+    const db_result = await api.get(`/db_api/rooms`);
     const roomsFromDB = db_result.data;
     console.log("roomsFromDB", roomsFromDB);
 
@@ -47,35 +48,57 @@ export const generateRooms = async (
   }
 };
 
+/** Notifies the backend that the current user joined a room. */
 export const joinRoom = async (
   roomId: string,
-  navigate: (path: string) => void,
-  isAdmin: boolean
 ) => {
   try {
-    await axios.post(`${API_URL}/db_api/join_room/${roomId}`);
-    if (isAdmin) {
-      navigate(`/session/${roomId}?role=admin`);
-    }else{
-      navigate(`/session/${roomId}`);
-    }
+    await api.post(`/db_api/join_room/${roomId}`);
   } catch (error) {
     console.error("Error joining room:", error);
   }
 };
 
+/** Sends a leave-room request via sendBeacon for reliable delivery on unload. */
+export const leaveRoomBeacon = (roomId: string) => {
+  const url = `${API_URL}/db_api/leave_room/${roomId}`;
+  const blob = new Blob([JSON.stringify({})], { type: "application/json" }); // empty JSON payload
+
+  console.log("🔹 Sending leaveRoomBeacon", { url });
+
+  const success = navigator.sendBeacon(url, blob);
+
+  if (!success) {
+    // Fallback to fetch with keepalive if beacon fails
+    console.warn("⚠️ Beacon failed, trying fetch with keepalive");
+    fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+      keepalive: true, // Ensures request completes even if page unloads
+    }).catch(err => console.error("❌ Fetch keepalive also failed:", err));
+  } else {
+    console.log("✅ Beacon sent successfully");
+  }
+};
+
+
+/** Calls the leave-room API and executes a callback. */
 export const leaveRoom = async (
   roomId: string,
   onSuccess: () => void,
 ) => {
   try {
-    await axios.post(`${API_URL}/db_api/leave_room/${roomId}`);
-    onSuccess();
+    await api.post(`/db_api/leave_room/${roomId}`);
   } catch (error) {
     console.error("Failed to leave room", error);
+    // Still run onSuccess so the user leaves the UI even if the API failed
+  } finally {
+    onSuccess();
   }
 };
 
+/** Registers a global clear function for Yjs and local Quill state. */
 export const registerClearYjsContent = (ytext: Y.Text | null) => {
   useQuillState.setState({
     clearYjsContent: () => {
@@ -87,20 +110,80 @@ export const registerClearYjsContent = (ytext: Y.Text | null) => {
   });
 };
 
-// Utils/CallUtils.ts
+
+
+/** Hook providing the end-call flow: stops media, cleans UI, and closes connections. */
 export function useEndCall() {
+  const hasEndedCall = useRef(false);
+
   const {
     localVideoRef,
     videoRefs,
     peerRef,
     socketRef,
-    localStreamRef,
     peers,
     setPeers,
     setRemotePeerIds,
     setLocalPeerId,
   } = useCallTypes();
 
+  /** 
+   * Stops local and remote video elements and clears their srcObject. 
+   * Ensures that video playback is paused and memory is freed.
+   */
+  const cleanUpUI = () => {
+    // Stop the local video element
+    if (localVideoRef.current) {
+      localVideoRef.current.pause();
+      localVideoRef.current.srcObject = null; // Make sure no stream is being displayed
+    }
+
+    // Check if videoRefs.current is not null before cleaning up remote video elements
+    if (videoRefs.current) {
+      Object.values(videoRefs.current).forEach((videoEl) => {
+        if (videoEl) {
+          videoEl.pause();
+          videoEl.srcObject = null; // Remove any streams from remote peers
+        }
+      });
+    }
+  };
+
+  /** 
+   * Closes all PeerJS media connections and destroys the Peer instance. 
+   * Effectively terminates all active WebRTC calls.
+   */
+  const closePeerConnections = () => {
+    // Close all PeerJS connections
+    Object.entries(peers).forEach(([, conn]) => {
+      const mediaConn = conn as { close: () => void };
+      try {
+        mediaConn.close(); // Close each peer connection
+      } catch (e) {
+        console.warn("❌ Failed to close connection with peer:", e);
+      }
+    });
+
+    // Destroy PeerJS instance
+    if (peerRef?.current) {
+      peerRef.current.destroy();
+      peerRef.current = null; // Nullify to prevent further access
+    }
+  };
+
+  /** 
+   * Closes the signaling WebSocket and nulls the ref. 
+   * Prevents further signaling messages from being processed.
+   */
+  const closeWebSocket = () => {
+    // Close WebSocket connection
+    if (socketRef?.current) {
+      socketRef.current.close();
+      socketRef.current = null; // Nullify WebSocket reference
+    }
+  };
+
+  /** Full end-call flow: stop media, clean UI, close peers/WS, and navigate. */
   const handleEndCall = (
     room: string | undefined,
     role: string | null,
@@ -108,64 +191,49 @@ export function useEndCall() {
     clearYjsContent: () => void,
     leaveRoomFn: (room: string, cb: () => void) => void
   ) => {
+
+    if (hasEndedCall.current) return;
+    hasEndedCall.current = true;
     console.log("🔚 Ending call...");
 
-    // Stop local media tracks
-    if (localStreamRef.current) {
-      localStreamRef.current.getTracks().forEach((track) => track.stop());
-      localStreamRef.current = null;
-    }
+    // Stop all camera/mic tracks and clear store ref (handles Strict Mode orphaned streams too)
+    stopAllLocalMediaTracks();
 
-    // Clear local video
-    if (localVideoRef.current) {
-      localVideoRef.current.pause();
-      localVideoRef.current.srcObject = null;
-    }
+    // Clean up the UI (remove video sources and stop playback)
+    cleanUpUI();
 
-    // Close remote peers
-    Object.entries(peers).forEach(([peerId, conn]) => {
-      const mediaConn = conn as {close: () => void};
-      try {
-        mediaConn.close();
-      } catch (e) {
-        console.warn("❌ Failed to close connection", e);
-      }
+    // Close all remote peer connections (PeerJS)
+    closePeerConnections();
 
-      const remoteVideoEl = videoRefs.current?.[peerId];
-      if (remoteVideoEl) {
-        remoteVideoEl.pause();
-        remoteVideoEl.srcObject = null;
-      }
-    });
-
-    // Destroy PeerJS
-    if (peerRef?.current) {
-      peerRef.current.destroy();
-      peerRef.current = null;
-    }
-
-    // Close WebSocket
-    if (socketRef?.current) {
-      socketRef.current.close();
-      socketRef.current = null;
-    }
+    // Close the WebSocket connection
+    closeWebSocket();
 
     // Reset state
     setPeers({});
     setRemotePeerIds([]);
     setLocalPeerId("");
+
+    // Clear video refs
     if (videoRefs?.current) {
-      videoRefs.current = {};
+      videoRefs.current = {}; // Clear the video refs object
     }
 
-    // Leave room + navigate
+    /** Clears Yjs content and navigates to admin dashboard or home. */
+    const doNavigate = () => {
+      try {
+        clearYjsContent(); // Clear shared Yjs and local state
+      } catch (e) {
+        console.warn("clearYjsContent error (continuing to leave):", e);
+      }
+      const path = role === "admin" ? "/admin/dashboard" : "/home";
+      navigate(path, { replace: true });
+    };
+
+    // Notify backend first so hasLeftRoom is set before unmount (prevents cleanup from also sending leave)
     if (room) {
-      leaveRoomFn(room, () => {
-        clearYjsContent();
-        if (role === "admin") navigate("/admin/dashboard");
-        else navigate("/home");
-      });
+      leaveRoomFn(room, () => { });
     }
+    doNavigate();
   };
 
   return { handleEndCall };

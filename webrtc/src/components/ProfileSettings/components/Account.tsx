@@ -2,8 +2,7 @@ import { useState, ChangeEvent, FormEvent } from "react";
 import { Accordion, Button, Form, Image, Row, Col, Card } from "react-bootstrap";
 import { FaUserCog } from "react-icons/fa";
 import axios from "axios";
-
-import { API_URL } from "../../../config/api";
+import api from "../../Utils/apiClient";
 import { publishMetadata, uploadBlossom } from "../../Utils/NostrUtilsMan";
 import { publishMetadataExtension, uploadBlossomExt } from "../../Utils/NostrUtilsExt";
 import { useNostrState } from "../../States/NostrStates";
@@ -27,6 +26,7 @@ interface Props {
   setAddress: (v: string) => void;
 }
 
+/** Profile account section: name, bio, lnUrl, profile/banner image upload (S3 or Blossom), publish to Nostr. */
 export default function AccountSettings({
   name,
   setName,
@@ -52,6 +52,7 @@ export default function AccountSettings({
   const defaultProfilePic = "https://i.pinimg.com/736x/90/05/ef/9005ef6f70bb2a49db4c7c60e0185d3e.jpg";
   const defaultBannerPic = "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTK1t1LCBqSBTxyrVY0xy_7fXXi9Sn1GdaSJQ&s";
 
+  /** Sets profile file and preview URL from input. */
   const handleImageChange = (e: ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     if (f) {
@@ -60,6 +61,7 @@ export default function AccountSettings({
     }
   };
 
+  /** Sets banner file and preview URL from input. */
   const handleBannerChange = (e: ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     if (f) {
@@ -69,12 +71,13 @@ export default function AccountSettings({
   };
 
   const uploadS3 = async (file: File) => {
-    const res = await axios.post(`${API_URL}/api/upload`, { file_type: file.type }, { withCredentials: true });
+    const res = await api.post(`/api/upload`, { file_type: file.type });
     const { upload_url, file_url } = res.data;
     await axios.put(upload_url, file, { headers: { "Content-Type": file.type } });
     return file_url;
   };
 
+  /** Uploads profile/banner (S3 or Blossom), then publishes kind-0 metadata (extension or nsec). */
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     try {

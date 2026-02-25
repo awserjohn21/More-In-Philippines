@@ -8,43 +8,58 @@ use serde::{Deserialize, Serialize};
 // Login & Signup
 
 
+/// Request payload for user registration.
 #[derive(Deserialize)]
 pub struct SignupRequest {
+    /// Nostr public key (npub) of the user.
     pub npub: String,
+    /// Whether the user is registering as a lawyer.
     pub is_lawyer: bool
 }
 
+/// Request payload for initial login challenge request.
 #[derive(Deserialize)]
 pub struct LoginRequest {
     // pub credentials: Option<Credentials>,
+    /// Nostr secret key (nsec) - used locally for simulation or identification.
     pub nsec: String,
-    
 } 
 
+/// Request payload for verifying a login signature.
 #[derive(Deserialize)]
 pub struct VerifyLoginRequest {
+    /// Nostr public key (npub) of the user.
     pub npub: String,
+    /// Digital signature of the challenge.
     pub signature: String,
+    /// The event payload associated with the login.
     pub event: NostrEventPayload,
 }
 
+/// Request payload for promoting a user to lawyer status.
 #[derive(Deserialize)]
 pub struct PromotionRequest {
+    /// Nostr public key (npub) of the user to be promoted.
     pub npub: String,
 }
 
+/// Query parameters for requesting a login challenge.
 #[derive(Deserialize)]
 pub struct ChallengeQuery {
+    /// Nostr public key (npub) for which to generate a challenge.
     pub npub: String
 }
 
+/// Thread-safe in-memory store for login challenges.
 #[derive(Deserialize)]
 pub struct ChallengeStore {
+    /// Map of npub to their currently active challenge string.
     pub challenges: Mutex<HashMap<String, String>>
 }
 
 
 impl ChallengeStore {
+    /// Creates a new, empty `ChallengeStore`.
     pub fn new() -> Self {
         Self {
             challenges: Mutex::new(HashMap::new()),
@@ -52,30 +67,31 @@ impl ChallengeStore {
     }
 }
 
-/// Metadata used for digital signature
+/// Metadata used for digital signature verification.
 #[derive(Serialize, Deserialize, Debug)]
 pub struct CustomMetadata {
+    /// The public key associated with the metadata.
     pubkey: String,
+    /// A list of tags representing attributes (e.g., ["attr", "is_lawyer", "true"]).
     pub tags: Vec<Vec<String>>
-
-        // "pubkey": "userpubkey1",
-        // "tags": [
-        //     [
-        //         "attr",
-        //         "is_lawyer",
-        //         "true"
-        //     ],
-        // ]
 }
 
+/// Simplified Nostr event used for authentication and metadata exchange.
 #[derive(Serialize, Deserialize, Debug)]
 pub struct NostrEventPayload {
+    /// The event kind (e.g., 0 for metadata, 1 for short text note).
     pub kind: u32,
+    /// Unix timestamp of when the event was created.
     pub created_at: u64,
+    /// List of tags for additional context (e.g., p-tags, e-tags, custom attributes).
     pub tags: Vec<Vec<String>>,
+    /// The main content area of the event.
     pub content: String,
+    /// The public key of the event creator.
     pub pubkey: String,
-} impl NostrEventPayload {
+} 
+
+impl NostrEventPayload {
 
     /// Push lawyer metadata \["attr", "is_lawyer", "true"\] to event tags
     pub fn add_as_lawyer(&mut self) -> Result<String, Box<dyn std::error::Error>> {
@@ -123,54 +139,87 @@ pub struct NostrEventPayload {
 
 }
 
-// JWT TOKEN
+/// JWT Claims structure representing the token payload.
 #[derive(Serialize, Deserialize, Debug)]
 pub struct Claims {
+    /// Subject (usually the user's npub or unique identifier).
     pub sub: String,
+    /// Internal database ID of the user.
     pub user_id: i32,
+    /// User role (e.g., "user", "lawyer").
     pub role: String,
+    /// Type of token ("access" or "refresh").
+    pub token_type: String,
+    /// Unique identifier for the token.
+    pub jti: Option<String>,
+    /// Expiration time as a Unix timestamp.
     pub exp: usize,
 }
 
+/// Essential user information for session state.
 #[derive(Serialize, Deserialize)]
 pub struct UserInfo {
+    /// Database ID of the user.
     pub id: i32,
+    /// Nostr public key of the user.
     pub npub: String,
+    /// Whether the user has a lawyer role.
     pub is_lawyer: bool
 }
 
+/// Detailed information about a signed-up lawyer.
 #[derive(Serialize, Deserialize)]
 pub struct LawyerInfo {
+    /// Database ID of the lawyer.
     pub id: i32,
+    /// Nostr public key of the lawyer.
     pub npub: String,
 }
 
-// QR Verfication
+/// Request wrapper for base64 encoded data.
 #[derive(Deserialize)]
 pub struct Base64Request {
+    /// The base64-encoded string content.
     pub data: String,
 }
 
+/// Response indicating the result of a verification check.
 #[derive(Serialize)]
 pub struct VerificationResponse {
+    /// Whether the verification was successful.
     pub valid: bool,
 }
 
+/// Internal payload for QR code actions.
 #[derive(Serialize)]
 pub struct Payload {
+    /// ID of the user performing the action.
     pub user_id: u64,
+    /// URI relevant to the action.
     pub uri: String,
+    /// The specific action name.
     pub action: String,
 }
 
+/// Wrapper for external API responses containing data strings.
 #[derive(Deserialize)]
 pub struct OuterResponse {
+    /// The payload string from the response.
     pub data: String, 
 }
 
+/// Data nested inside API responses.
 #[derive(Deserialize)]
 pub struct InnerData {
+    /// The JWT access token.
     pub access_token: String,
+}
+
+/// Parameters for document signing operations.
+#[derive(Serialize, Deserialize)]
+pub struct DocSigning {
+    /// Path or identifier for the key file used for signing.
+    pub key_file: String
 }
 
 

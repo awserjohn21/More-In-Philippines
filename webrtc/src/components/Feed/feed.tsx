@@ -6,18 +6,20 @@ import { Event } from "nostr-tools";
 import { UserName } from "./UserName";
 
 
+/** Nostr feed: subscribes via useFeedSocket, appends events, renders with hashtags and images. */
 const Feed: React.FC = () => {
 
 
   const [events, setEvents] = useState<Event[]>([]);
 
+  /** Appends a new Nostr event to the feed state. */
   const handleNewPost = useCallback((newEvent: Event) => {
     setEvents((prev) => [...prev, newEvent]); // append at end
   }, []);
 
   useFeedSocket(handleNewPost);
 
-
+  /** Renders note content with image URLs as img, hashtags styled, and other URLs as links. */
   const renderContentWithHashtagsAndImages = (content: string) => {
     // Regular expression to match image URLs (common image extensions)
     const imageUrlRegex = /https?:\/\/[^\s]+\.(jpg|jpeg|png|gif|webp|bmp|svg)(\?[^\s]*)?/gi;

@@ -14,19 +14,22 @@ use crate::components::api::ai_chat::handle_chat;
 use crate::components::structs::auth::ChallengeStore;
 use crate::components::websockets::video_conference::{ws_index, WebSocketManager};
 
-use crate::components::authentication::global_auth::{get_challenge, logout_user, register_user, verify_token};
+use crate::components::authentication::global_auth::{get_challenge, logout_user, register_user, verify_token, verify_bearer, refresh_token};
 use crate::components::authentication::client_auth::verify_login;
 use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promote_user, verify_id, sign_lawyer, verify_attribute};
 
-use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyers, get_lawyer_calendar, get_lawyer_unavailable_slots, get_my_unavailable_slots, add_unavailable_slot, add_booked_slot, get_user_bookings_from_a_lawyer};
-use crate::components::database::database_admin::{get_user_room, get_user_info, get_data, fetch_approvals};
+use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyers, get_lawyer_calendar, get_lawyer_unavailable_slots, get_my_unavailable_slots, add_unavailable_slot, add_booked_slot, get_user_bookings_from_a_lawyer, store_probono_docs};
+use crate::components::database::database_admin::{get_user_room, get_user_info, get_data, fetch_approvals, approve_request, reject_request};
 
-use crate::components::api::aws::{get_upload_url, get_geocode_address};
+use crate::components::api::aws::{get_upload_url, get_pro_bono_upload_url, sign_url, get_geocode_address};
 //use crate::components::userchat::{ws_chat, ChatManager};
+
+/// Health check endpoint. Returns 200 with body "ok".
 async fn health() -> actix_web::HttpResponse {
     actix_web::HttpResponse::Ok().body("ok")
 }
 
+/// Entry point: loads env, initializes WebSocket manager, DB pool, challenge store; mounts routes; starts HTTP or HTTPS server on 6969.
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
     // Load .env files
@@ -55,10 +58,15 @@ async fn main() -> std::io::Result<()> {
     // App factory closure
     let app_factory = move || {
         let cors = Cors::default()
+            // Allow the frontend origin (adjust for production)
             .allowed_origin("http://localhost:5173")
-            .allowed_methods(vec!["GET", "POST", "PUT"])
-            .allowed_headers(vec!["Content-Type"])
-            .supports_credentials();
+            // Allow common methods including OPTIONS for preflight
+            .allowed_methods(vec!["GET", "POST", "PUT", "OPTIONS"])
+            // Allow Authorization so bearer tokens can be sent in headers
+            .allowed_headers(vec!["Content-Type", "Authorization"])
+            // Allow credentials if you still use cookie-based flows for refresh
+            .supports_credentials()
+            .max_age(3600);
 
         App::new()
             .wrap(cors)
@@ -69,6 +77,8 @@ async fn main() -> std::io::Result<()> {
             .route("/health", web::get().to(health))
             
             .route("/api/upload", web::post().to(get_upload_url))
+            .route("/api/pro_bono_upload", web::post().to(get_pro_bono_upload_url))
+            .route("/api/get_document", web::post().to(sign_url))
             
             // WebSockets
             .route("/ws/{room_id}", web::get().to(ws_index)) // VideoConference
@@ -77,6 +87,8 @@ async fn main() -> std::io::Result<()> {
             .route("/api/login/challenge", web::get().to(get_challenge))
             .route("/api/signup", web::post().to(register_user))
             .route("/api/verify", web::get().to(verify_token))
+            .route("/api/verify_bearer", web::get().to(verify_bearer))
+            .route("/api/login/refresh", web::post().to(refresh_token))
             .route("/api/logout", web::post().to(logout_user))
             .route("/sign_lawyer", web::post().to(sign_lawyer))
             
@@ -103,7 +115,11 @@ async fn main() -> std::io::Result<()> {
             .route("/db_api/user_room", web::get().to(get_user_room))
             .route("/db_api/data", web::get().to(get_data))
             .route("/db_api/approvals", web::get().to(fetch_approvals))
+            .route("/db_api/approvals/{id}/approve", web::post().to(approve_request))
+            .route("/db_api/approvals/{id}/reject", web::post().to(reject_request))
             .route("/add_unavailable_slot", web::post().to(add_unavailable_slot))
+            .route("/db_api/pro_bono_store", web::post().to(store_probono_docs))
+            
 
             // AWS services
             .route("/api/geocode", web::post().to(get_geocode_address))

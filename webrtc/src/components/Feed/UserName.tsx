@@ -4,6 +4,7 @@ import { useUserStore } from "../States/FeedStates"
 import styles from "./Feed.module.css";
 import { nip19 } from "nostr-tools";
 
+/** Formats a Unix timestamp (ms) as relative time: "Just now", "Xm ago", "Xh ago", "Xd ago". */
 const formatTimestamp = (timestamp: number): string => {
 
 
@@ -26,6 +27,7 @@ const formatTimestamp = (timestamp: number): string => {
   }
 }
 
+/** Renders feed author avatar, display name (from store or npub shorthand), and relative timestamp. */
 export function UserName({ pubkey, created_at }: { pubkey: string, created_at: number }) {
 
   // Use original pubkey for lookup, but encode for display

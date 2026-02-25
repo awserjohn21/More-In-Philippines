@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import { useParams, useLocation, useNavigate } from "react-router-dom";
+import { useParams, useLocation } from "react-router-dom";
 import {
   format,
   startOfMonth,
@@ -18,8 +18,9 @@ import {
   ,
   getISODay
 } from "date-fns";
+import axios from "axios";
+import api from "../../Utils/apiClient";
 import styles from "./Calendar.module.css";
-import { API_URL } from "../../../config/api";
 import type { UnavailableSlotsWithNpub, UnavailableSlot } from "./NostrCalendar";
 import { fetchLawyerNostrCalendarEvents } from "./NostrCalendar";
 import LightningPaymentModal from "./LightningPaymentModal";
@@ -98,17 +99,24 @@ export default function Calendar() {
   const [myBookings, setMyBookings] = useState<any[]>([]);
 
   // -- loading / error
+  /** Loading state for fetching unavailable slots. */
   const [loading, setLoading] = useState(false);
+  /** Error message if slot fetching fails. */
   const [error, setError] = useState<string | null>(null);
+  /** Loading state for fetching user's own bookings. */
   const [bookingsLoading, setBookingsLoading] = useState(false);
+  /** Error message if booking fetching fails. */
   const [bookingsError, setBookingsError] = useState<string | null>(null);
+  /** State for the payment modal visibility. */
   const [showPaymentModal, setShowPaymentModal] = useState(false);
+  /** Loading state for chat message history. */
   const [loadingMessages, setLoadingMessages] = useState(false);
 
   // -- onchain state
   const [showOnchainModal, setShowOnchainModal] = useState(false);
 
   // ---------------------- helpers ----------------------
+  /** Builds list of time slots for the given date (fixed hourly/half-hour blocks). */
   const generateDayTimeSlots = (date: Date): TimeSlot[] => {
     const slots: TimeSlot[] = [];
     const hours = [
@@ -144,6 +152,7 @@ export default function Calendar() {
     return slots;
   };
 
+  /** Returns true if the slot overlaps any unavailable or booked slot. */
   const isSlotUnavailable = (slotStart: Date, slotEnd: Date): boolean => {
     return unavailableSlots.some((unavailable) => {
       const unavailableStart = parseISO(unavailable.start_time);
@@ -152,6 +161,7 @@ export default function Calendar() {
     });
   };
 
+  /** True if every slot on the date is unavailable. */
   const isDayCompletelyUnavailable = (date: Date): boolean => {
     const dayStart = startOfDay(date);
     const dayEnd = endOfDay(date);
@@ -163,6 +173,7 @@ export default function Calendar() {
     });
   };
 
+  /** Filters day slots to those not unavailable. */
   const getAvailableSlotsForDate = (date: Date): TimeSlot[] => {
     if (isDayCompletelyUnavailable(date)) return [];
     const allSlots = generateDayTimeSlots(date);
@@ -276,14 +287,8 @@ export default function Calendar() {
     setError(null);
 
     try {
-      const response = await fetch(`${API_URL}/lawyer_unavailable_slots/${lawyerId}`, {
-        method: "GET",
-        credentials: "include",
-      });
-
-      if (!response.ok) throw new Error(`Failed to fetch unavailable slots: ${response.statusText}`);
-
-      const apiSlots = (await response.json()) as UnavailableSlotsWithNpub;
+      const response = await api.get(`/lawyer_unavailable_slots/${lawyerId}`);
+      const apiSlots = response.data as UnavailableSlotsWithNpub;
 
       const nostrSlots = await fetchLawyerNostrCalendarEvents({
         relays: RELAYS,
@@ -313,14 +318,8 @@ export default function Calendar() {
     setBookingsError(null);
 
     try {
-      const response = await fetch(`${API_URL}/get_my_bookings/${lawyerId}`, {
-        method: "GET",
-        credentials: "include",
-      });
-
-      if (!response.ok) throw new Error("Failed to fetch bookings");
-
-      const data = await response.json();
+      const response = await api.get(`/get_my_bookings/${lawyerId}`);
+      const data = response.data;
 
       const upcoming = (data || []).filter((b: any) => new Date(b.start_time) >= new Date());
 
@@ -365,6 +364,7 @@ export default function Calendar() {
 
   const handleTimeSlotSelect = (value: string) => setSelectedTimeSlot(value);
 
+  /** Validates user/lawyer/slot, opens payment modal or Pro Bono flow. */
   const handleBookAppointment = async () => {
     if (!lawyerId || !selectedDate || !selectedTimeSlot) return;
 
@@ -440,6 +440,71 @@ export default function Calendar() {
 
   const handleCloseModal = () => setShowPaymentModal(false);
 
+  const uploadProBonoS3 = async (file: File) => {
+    const fileType = file.type || "application/pdf";
+    console.log(`Uploading file: ${file.name}, detected type: ${file.type}, using type: ${fileType}`);
+    const res = await api.post(`/api/pro_bono_upload`, { file_type: fileType });
+    const { upload_url, file_key } = res.data;
+    await axios.put(upload_url, file, { headers: { "Content-Type": fileType } });
+    return file_key;
+  };
+
+  /**
+   * Handles Pro Bono document submission: uploads files to S3 and stores keys in the database.
+   * @param e - Form submission event
+   */
+  const handleSubmitProBono = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!declarationFile || !indigencyFile) {
+      alert("Please upload both the completed declaration and certificate of indigency.");
+      return;
+    }
+
+    try {
+      console.log("Uploading pro bono files...");
+
+      const [declarationKey, indigencyKey] = await Promise.all([
+        uploadProBonoS3(declarationFile),
+        uploadProBonoS3(indigencyFile),
+      ]);
+
+      // const declarationUrl = await uploadProBonoS3(declarationFile);
+      // const indigencyUrl = await uploadProBonoS3(indigencyFile);
+
+      console.log("Uploaded Declaration:", declarationKey);
+      console.log("Uploaded Certificate of Indigency:", indigencyKey);
+
+      storeProBonoDb(declarationKey, indigencyKey);
+
+      alert("Pro bono application submitted successfully!");
+      setIsProBonoOpen(false);
+    } catch (err) {
+      console.error("Upload failed:", err);
+      alert("Failed to upload pro bono documents. Please try again.");
+    }
+  };
+
+  /**
+   * Stores Pro Bono document keys in the database linked to the lawyer and current user.
+   * @param declarationKey - S3 key for the declaration of indigency
+   * @param indigencyKey - S3 key for the certificate of indigency
+   */
+  const storeProBonoDb = async (declarationKey: string, indigencyKey: string) => {
+    try {
+      const res = await api.post(`/db_api/pro_bono_store`, {
+        lawyer_id: Number(lawyerId),
+        document1: declarationKey,
+        document2: indigencyKey,
+      },
+      );
+
+      console.log("Pro bono stored in db:", res.data);
+    } catch (err) {
+      console.error("Error storing pro bono documents:", err);
+      alert("Failed to store pro bono documents. Please try again.");
+    }
+  }
+
   const getSelectedTimeSlotDisplay = (): string => {
     if (!selectedDate) return "";
     const availableSlots = getAvailableSlotsForDate(selectedDate);
@@ -462,7 +527,9 @@ export default function Calendar() {
   // appears under the correct weekday column. getISODay returns 1..7 (Mon..Sun)
   const leadingEmptyCount = getISODay(monthStart) - 1; // 0..6
 
-  return (
+
+
+    return (
       <div className={styles.monthView}>
         <div className={styles.monthHeader}>
           <button
@@ -906,19 +973,7 @@ Time: ${slot.display}`,
             </div>
 
             <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!declarationFile || !indigencyFile) {
-                  alert("Please upload both the completed declaration and certificate of indigency.");
-                  return;
-                }
-
-                // TODO: submit files to backend
-                console.log("Declaration:", declarationFile);
-                console.log("Certificate of Indigency:", indigencyFile);
-
-                setIsProBonoOpen(false);
-              }}
+              onSubmit={handleSubmitProBono}
             >
               <label>
                 Upload Completed Declaration (PDF only)

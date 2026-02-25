@@ -1,10 +1,8 @@
 import { useEffect, useState } from "react";
 import { Container, Accordion } from "react-bootstrap";
-import { useNavigate } from "react-router-dom";
-import axios from "axios";
 
-import { API_URL } from "../../config/api";
 import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal";
+import api from "../Utils/apiClient";
 
 import AccountSettings from "./components/Account";
 import RelaySettings from "./components/Relays";
@@ -12,12 +10,10 @@ import AccountKeys from "./components/Keys";
 import LightningSettings from "./components/Lightning";
 import ServerSettings from "./components/Servers";
 import ProBonoCodeManager from "./components/ProBonoCodeManager";
-import { profile } from "console";
-import { set } from "date-fns";
-import { Server } from "http";
 
+
+/** Profile page: fetches user and Nostr metadata, shows accordion sections (Account, Relays, Keys, Lightning, Servers, Pro Bono). */
 function Profile() {
-    const navigate = useNavigate();
     const [npub, setNpub] = useState("");
     const [name, setName] = useState("");
     const [picture, setPicture] = useState<string | null>(null);
@@ -30,12 +26,12 @@ function Profile() {
     const [address, setAddress] = useState<string>("");
 
 
+    /** Fetches current user from API and Nostr metadata (name, picture, bio, lud16, banner). */
     useEffect(() => {
         const fetchUser = async () => {
             try {
-                const db_result = await axios.get(`${API_URL}/db_api/user`, {
-                    withCredentials: true
-                });
+                const db_result = await api.get(`/db_api/user`);
+                console.log("db_user", db_result.data);
 
                 const user = db_result.data.user;
                 setNpub(user.npub);

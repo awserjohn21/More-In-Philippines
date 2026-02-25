@@ -2,6 +2,7 @@ import './App.css'
 import { Container, Row, Col, Navbar, Nav } from 'react-bootstrap';
 import { useNavigate } from 'react-router-dom';
 
+/** Landing page: nav with Login link and short Auto Drafter description. */
 function App() {
   const navigate = useNavigate();
 

@@ -44,6 +44,7 @@
     "react-icons": "^5.5.0",
     "react-router-dom": "^7.2.0",
     "simple-peer": "^9.11.1",
+    "sweetalert2": "^11.26.18",
     "uuid": "^11.1.0",
     "ws": "^8.18.3",
     "y-quill": "^1.0.0",

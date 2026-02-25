@@ -1,31 +1,33 @@
 import { useEffect, useState } from "react";
 import { Button, Offcanvas, Card } from "react-bootstrap";
 import { useNavigate } from "react-router-dom";
-import axios from "axios";
+import api from "../../Utils/apiClient";
 
 import { useQuillState } from "../../States/QuillStates";
 
 
+/** Admin offcanvas sidebar: fetches documents from API and sets selected Quill doc on card click. */
 const AdminSidebar = () => {
   const navigate = useNavigate();
   const [show, setShow] = useState(false);
   const [data, setData] = useState<any>(null);
 
+  /** Toggles sidebar visibility. */
   const toggleSidebar = () => setShow(!show);
 
+  /** Sets the selected Quill document in global state and closes the sidebar. */
   const handleSelectDoc = (docs: string) => {
     useQuillState.getState().setSelectedQuill(docs);
     setShow(false); // close sidebar
   };
 
+  /** Fetches document list from API on mount; redirects to /admin on auth error. */
   useEffect(() => {
     const fetchData = async () => {
       try {
-          const data_result = await axios.get("http://localhost:6969/db_api/data", {
-              withCredentials: true
-          })
-          console.log("data_result", data_result.data);
-          setData(data_result.data);
+      const data_result = await api.get(`/db_api/data`);
+      console.log("data_result", data_result.data);
+      setData(data_result.data);
       } catch (error) {
           console.error("Not Authenticated", error)
           navigate("/admin");
