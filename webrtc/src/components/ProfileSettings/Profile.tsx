@@ -23,6 +23,7 @@ function Profile() {
     const [lawyerId, setLawyerId] = useState<number | null>(null);
     const [banner, setBanner] = useState<string | null>(null);
     const [bannerPreview, setBannerPreview] = useState<string | null>(null);
+    const [address, setAddress] = useState<string>("");
 
 
     /** Fetches current user from API and Nostr metadata (name, picture, bio, lud16, banner). */
@@ -47,6 +48,7 @@ function Profile() {
                     || "https://www.pngall.com/wp-content/uploads/5/Profile-Male-PNG.png";
 
                 const bio = metadata?.about || "";
+                const address = metadata?.address || "";
                 const lnUrl = metadata?.lud16 || "";
 
                 const banner = metadata?.banner || "";
@@ -54,7 +56,7 @@ function Profile() {
 
                 setBio(bio);
                 setLnUrl(lnUrl);
-
+                setAddress(address);
                 setName(username);
                 setPicture(profilePic);
                 setPreview(profilePic);
@@ -65,7 +67,7 @@ function Profile() {
             }
         };
         fetchUser();
-    },);
+    }, []);
 
     return (
         <Container className="bg-white border border-2 border-dark rounded-4 shadow-sm mt-5 p-4"
@@ -89,6 +91,8 @@ function Profile() {
                     setBanner={setBanner}
                     bannerPreview={bannerPreview}
                     setBannerPreview={setBannerPreview}
+                    address={address}
+                    setAddress={setAddress}
                 />
                 <RelaySettings />
                 <ServerSettings />

@@ -290,13 +290,17 @@ pub fn check_auth(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> 
 
     let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| "secret".into());
 
+
     let claims = match decode::<Claims>(
         cookie.value(),
         &DecodingKey::from_secret(secret.as_bytes()),
         &Validation::default(),
     ) {
         Ok(token) => token.claims,
-        Err(_) => return Err(actix_web::HttpResponse::Unauthorized().body("Invalid token")),
+        Err(e) => {
+            println!("Failed to decode JWT: {:?}", e);
+            return Err(actix_web::HttpResponse::Unauthorized().body("Invalid token"))
+        },
     };
 
     Ok(claims)

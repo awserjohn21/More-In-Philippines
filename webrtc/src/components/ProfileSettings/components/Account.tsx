@@ -22,6 +22,8 @@ interface Props {
   setLnUrl: (v: string) => void;
   bio: string;
   setBio: (v: string) => void;
+  address: string;
+  setAddress: (v: string) => void;
 }
 
 /** Profile account section: name, bio, lnUrl, profile/banner image upload (S3 or Blossom), publish to Nostr. */
@@ -40,6 +42,8 @@ export default function AccountSettings({
   setBio,
   lnUrl,
   setLnUrl,
+  address,
+  setAddress,
 }: Props) {
   const { serverType } = useNostrState();
   const [file, setFile] = useState<File | null>(null);
@@ -97,11 +101,20 @@ export default function AccountSettings({
         else if (serverType === "s3") uploadedBanner = await uploadS3(bannerFile);
       }
 
+      let geocode;
+      if (address) {
+        geocode = await axios.post(`${API_URL}/api/geocode`, { 
+          address: address
+         });
+      }
+      else {
+        geocode = null;
+      }
 
       if (signerType === "nip-07") {
-        await publishMetadataExtension(name, bio, lnUrl, uploadedUrl || undefined, uploadedBanner || undefined);
+        await publishMetadataExtension(name, bio, lnUrl, uploadedUrl || undefined, uploadedBanner || undefined, address, geocode?.data.geohash, geocode?.data.label);
       } else {
-        await publishMetadata(accountInfo.nsec, name, bio, lnUrl, uploadedUrl || undefined, uploadedBanner || undefined);
+        await publishMetadata(accountInfo.nsec, name, bio, lnUrl, uploadedUrl || undefined, uploadedBanner || undefined, address, geocode?.data.geohash, geocode?.data.label);
       }
 
       alert("Profile updated!");
@@ -169,6 +182,11 @@ export default function AccountSettings({
                     <Form.Group className="mb-3">
                         <Form.Label>About Me</Form.Label>
                         <Form.Control value={bio} onChange={(e) => setBio(e.target.value)} as="textarea" rows={3} />
+                    </Form.Group>
+
+                    <Form.Group className="mb-3">
+                        <Form.Label>Address</Form.Label>
+                        <Form.Control value={address} onChange={(e) => setAddress(e.target.value)} />
                     </Form.Group>
 
                     <Form.Group className="mb-3">

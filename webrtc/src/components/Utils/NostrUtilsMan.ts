@@ -34,8 +34,7 @@ const relaysToUse: string[] =
 // ===============================================================================
 // ============= ** Publish Metadata Manually using nsec ** ======================
 // ===============================================================================
-/** Publishes user metadata (kind 0) manually using a private key (nsec). */
-export const publishMetadata = async (nsec: string, displayName: string, bio?: string, lnUrl?: string, profilePicture?: string, banner?: string) => {
+export const publishMetadata = async (nsec: string, displayName: string, bio?: string, lnUrl?: string, profilePicture?: string, banner?: string, address?: string, geohash?: string, label?: any) => {
   console.log(typeof nsec);
 
   const metadata = {
@@ -44,7 +43,10 @@ export const publishMetadata = async (nsec: string, displayName: string, bio?: s
     about: bio,
     lud16: lnUrl,
     picture: profilePicture,
-    banner: banner
+    banner: banner,
+    address: address ?? undefined,
+    geohash: geohash ?? undefined,
+    label: label ?? undefined
   }
 
   if (!nsec) throw new Error("No private key found in localStorage")
