@@ -17,6 +17,7 @@ Automatically generate legal documents such as pleadings, judicial affidavits, l
 5. [🧪 Tests](#tests)
     * [Overview](#tests-overview)
     * [Testing Prerequisites](#tests-prerequisites)
+    * [Postman Setup](#postman-setup)
     * [Local Integration Testing (Docker Compose)](#local-integration-testing)
     * [Simulating CI with Act](#simulating-ci-with-act)
     * [Database Updates & SQLx Cache](#database-updates-sqlx-cache)
@@ -154,7 +155,7 @@ Testing runs inside Docker using:
 
 1. PostgreSQL 16
 2. Rust backend (Actix Web)
-3. Newman test runner
+3. Postman & Newman test runner
 4. Act (local GitHub Actions simulation)
 
 ---
@@ -207,6 +208,116 @@ Verify:
 ```bash
 act --version
 ```
+
+---
+
+<a id="postman-setup"></a>
+### 👮 Postman
+
+
+You can use Postman to manually test and explore the API endpoints. The project provides ready-to-use Postman files:
+
+- **Collection:** `webrtc/postman/collection.json`
+- **Environment:** `webrtc/postman/environment.json`
+
+#### Importing Collection & Environment
+
+1. **Open Postman** (desktop or web).
+2. **Import the Collection:**
+   - Click **Import** > **Upload Files** > select `collection.json`.
+3. **Import the Environment:**
+   - Click **Environments** (gear icon) > **Import** > select `environment.json`.
+4. **Select the Environment** from the dropdown before sending requests.
+
+#### Exporting Collection & Environment
+
+1. Click the three dots (`...`) next to the collection or environment.
+2. Select **Export**.
+3. Choose the recommended format (v2.1 for collections).
+4. Save the file for sharing or version control.
+
+---
+
+#### JWT Token Generation in Pre-request Script
+
+This project uses a custom Postman pre-request script to generate a JWT token and set it as a cookie for authentication. The script is embedded in the collection and runs automatically before requests that require authentication.
+
+**How it works:**
+
+- The script generates a JWT token using the `CryptoJS` library and the secret from the environment variable `JWT_SECRET`.
+- The payload includes fields like `sub`, `user_id`, `role`, and an expiration (`exp`).
+- The JWT is signed using HMAC SHA256 and encoded in Base64url.
+- The token is set as a cookie (`auth_token`) in the request header.
+
+**Example Pre-request Script:**
+
+```javascript
+(function(){
+  // Postman pre-request script to generate a JWT token and set it as a cookie
+  const CryptoJS = require("crypto-js");
+  // Define the payload for your JWT token
+  const payload = {
+    "sub": "123", 
+    "user_id": 27,
+    "role": "client",
+    // "iat": Math.floor(Date.now() / 1000), // Unix timestamp (seconds)
+    "exp": Math.floor(Date.now() / 1000) + 3600 // Optional: Add expiration (1 hour from now)
+  };
+
+  // Secret key for generating jwt token
+  const secret = pm.environment.get("JWT_SECRET");
+
+  // --- JWT Token Generation Logic ---
+  // Convert the payload and header to Base64url strings
+  const header = {
+    "alg": "HS256",
+    "typ": "JWT"
+  };
+
+  // Helper function to properly encode to Base64url
+  function base64urlEncode(str) {
+    return Buffer.from(str).toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+  }
+
+  const encodedHeader = base64urlEncode(JSON.stringify(header));
+  const encodedPayload = base64urlEncode(JSON.stringify(payload));
+
+  // Create the signature input
+  const signatureInput = `${encodedHeader}.${encodedPayload}`;
+
+  // Use CryptoJS for HMAC SHA256 signing
+  const signature = CryptoJS.HmacSHA256(signatureInput, secret);
+
+  // ✅ FIXED: Proper Base64url encoding for signature
+  const encodedSignature = CryptoJS.enc.Base64.stringify(signature)
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+
+  // Combine to form the final JWT token
+  const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;
+
+  // --- Setting the Cookie ---
+  // Define the cookie key and value
+  const cookieKey = "auth_token";
+  const cookieValue = jwtToken;
+
+  // Set the cookie in the Postman environment variable
+  // pm.environment.set(cookieKey, cookieValue);
+
+  // Add the cookie to the request header
+  pm.request.headers.add({
+    key: "Cookie",
+    value: `${cookieKey}=${cookieValue}`
+  });
+})();
+```
+
+> **Note:**
+> - This approach is customized for the current setup. In the future, consider switching to the standard HTTP Authorization header for JWTs, which is more common and can be automated in Postman. This would be a major refactor.
 
 ---
 
