@@ -4,7 +4,7 @@ select and delete dump.sql
 
 ## 2. Extract latest schema and contents from the database
 ```bash
-pg_dump -U auto_admin -h 192.168.1.105 -p 5432 -d auto_db -F p -f dump.sql
+pg_dump -U auto_admin -h 192.168.1.74 -p 5432 -d auto_db -F p -f dump.sql
 ```
 
 ## 3. Replace user and role in sql file
