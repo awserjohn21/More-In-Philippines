@@ -8,6 +8,7 @@ use crate::components::structs::auth::{LawyerInfo, UserInfo};
 use crate::components::structs::database::{
     CalendarSlot, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithNpub, NewUnavailableSlot, RoomInfo, NewBookedSlot, ProBonoDocs
 };
+use crate::components::authentication::global_auth::check_auth;
 
 use chrono::Local;
 
