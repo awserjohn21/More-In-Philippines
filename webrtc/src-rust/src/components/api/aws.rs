@@ -6,11 +6,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::components::structs::auth::DocSigning;
 
+/// Request body for file upload: MIME type (e.g. image/png).
+/// Request body for file upload.
 #[derive(Serialize, Deserialize, Debug)]
 pub struct File {
+    /// The MIME type of the file (e.g., "image/png").
     pub file_type: String,
 }
 
+/// Returns a presigned PUT URL and final file URL for profile/images upload to the `autodrafter` S3 bucket (5 min expiry).
 pub async fn get_upload_url(file: web::Json<File>) -> HttpResponse {
     let file_type = &file.file_type;
     println!("file_type: {}", file_type);
@@ -45,6 +49,8 @@ pub async fn get_upload_url(file: web::Json<File>) -> HttpResponse {
         "file_url": format!("https://{}.s3.amazonaws.com/{}", bucket, key)
     }))
 }
+
+/// Returns a presigned PUT URL and file key for pro bono document upload to the `autodrafter-document` bucket (10 min expiry).
 pub async fn get_pro_bono_upload_url(file: web::Json<File>) -> HttpResponse {
     println!("Received pro_bono upload request: {:?}", file);
     let file_type = &file.file_type;
@@ -77,6 +83,7 @@ pub async fn get_pro_bono_upload_url(file: web::Json<File>) -> HttpResponse {
     }))
 }
 
+/// Returns a presigned GET URL for a document in `autodrafter-document` by key (10 min expiry).
 pub async fn sign_url (key_file: web::Json<DocSigning>) -> HttpResponse {
     
     let region_provider = RegionProviderChain::default_provider().or_else("ap-southeast-1");

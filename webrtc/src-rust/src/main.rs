@@ -23,10 +23,13 @@ use crate::components::database::database_admin::{get_user_room, get_user_info, 
 
 use crate::components::api::aws::{get_upload_url, get_pro_bono_upload_url, sign_url};
 //use crate::components::userchat::{ws_chat, ChatManager};
+
+/// Health check endpoint. Returns 200 with body "ok".
 async fn health() -> actix_web::HttpResponse {
     actix_web::HttpResponse::Ok().body("ok")
 }
 
+/// Entry point: loads env, initializes WebSocket manager, DB pool, challenge store; mounts routes; starts HTTP or HTTPS server on 6969.
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
     // Load .env files

@@ -12,6 +12,10 @@ use crate::components::structs::auth::{
 }; 
 use crate::components::authentication::global_auth::{verify_signature, create_jwt, extract_jti};
 
+/// Verifies a client login request.
+/// 
+/// Validates the challenge and Nostr signature, upserts the user in the database,
+/// activates their room, and issues access/refresh tokens.
 pub async fn verify_login(
     pool: web::Data<sqlx::PgPool>,
     store: web::Data<ChallengeStore>,

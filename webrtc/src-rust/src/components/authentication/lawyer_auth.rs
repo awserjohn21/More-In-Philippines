@@ -35,6 +35,10 @@ use crate::components::database::database_query::create_room_for_user;
 use crate::components::authentication::global_auth::{verify_signature, create_jwt, extract_jti};
 use crate::components::enums::auth::TokenType;
 
+/// Verifies a lawyer login request.
+/// 
+/// Similar to client login, but assigns the "lawyer" role. If the user is not 
+/// already marked as a lawyer in the DB, it returns a `needs_verification` status.
 pub async fn verify_lawyer_login(
     pool: web::Data<sqlx::PgPool>,
     store: web::Data<ChallengeStore>,
@@ -204,6 +208,10 @@ pub async fn verify_lawyer_login(
         }))
 }
 
+/// Promotes a user to lawyer status by their npub.
+/// 
+/// Sets `is_lawyer = true` in the DB and creates a dedicated room for them.
+/// Returns an error if the user is not found or is already a lawyer.
 pub async fn promote_user(
     pool: web::Data<sqlx::PgPool>,
     form: web::Json<PromotionRequest>,
@@ -277,7 +285,9 @@ pub async fn promote_user(
     }
 }
 
-// ===============QR ID Verfication===============
+/// Decodes a base64 image string and extracts QR code content.
+/// 
+/// Validates that the QR content matches the expected IBP verification URL.
 fn decode_qr(base64_str: &str) -> Result<String, Box<dyn std::error::Error>> {
     println!("Striping base64 prefix...");
 
@@ -309,11 +319,15 @@ fn decode_qr(base64_str: &str) -> Result<String, Box<dyn std::error::Error>> {
     Err("No valid QR code found".into())
 }
 
+/// Returns a random 5-digit number (10000..99999) for IBP API.
 fn generate_5_digits() -> u64 {
     let mut rng = rand::thread_rng();
     rng.gen_range(10000..99999)
 }
 
+/// Requests an access token from the IBP rest-api.
+/// 
+/// Used for subsequent ID verification requests.
 async fn request_api() -> Result<String, Box<dyn std::error::Error>> {
     println!("Requesting API...");
 
@@ -348,6 +362,9 @@ async fn request_api() -> Result<String, Box<dyn std::error::Error>> {
 
 }
 
+/// Verifies a user's IBP ID via a scanned QR code image.
+/// 
+/// Decodes the QR, obtains an API key from IBP, and performs the verification request.
 pub async fn verify_id(req: web::Json<Base64Request>) -> impl Responder {
     println!("Verifying ID...");
 
@@ -375,7 +392,9 @@ pub async fn verify_id(req: web::Json<Base64Request>) -> impl Responder {
     }
 }
 
-// ===============Lawyer Metadata Verfication===============
+/// Digitally signs lawyer metadata for Nostr.
+/// 
+/// Hashes the custom metadata, adds attestation and other tags, and sets the event kind to 10777.
 pub async fn sign_lawyer(
     mut event: web::Json<NostrEventPayload>,
 ) -> impl Responder {
@@ -449,6 +468,9 @@ pub async fn sign_lawyer(
     HttpResponse::Ok().json(event)
 }
 
+/// Verifies the attestation signature on a lawyer metadata event.
+/// 
+/// Checks the signature against the AUTODRAFTER_SECRET's public key.
 pub async fn verify_attribute(
     req: HttpRequest,
     mut event: web::Json<NostrEventPayload>,
@@ -491,6 +513,9 @@ pub async fn verify_attribute(
     };
 }
 
+/// Hashes custom metadata for signing.
+/// 
+/// Serializes the metadata to JSON and returns a SHA256 digest.
 fn hash_metadata(metadata: &CustomMetadata) -> Result<Message, Box<dyn std::error::Error>> {
     let metadata_string = match serde_json::to_string(metadata) {
         Ok(string) => string,
@@ -504,6 +529,7 @@ fn hash_metadata(metadata: &CustomMetadata) -> Result<Message, Box<dyn std::erro
     Ok(Message::from_digest(hashed_metadata))
 }
 
+/// Signs a message digest with the internal secret key.
 fn sign_hash(message_digest: &Message) -> secp256k1::schnorr::Signature {
     let (secp, key_pair) = create_secp();
 
@@ -511,6 +537,7 @@ fn sign_hash(message_digest: &Message) -> secp256k1::schnorr::Signature {
     secp.sign_schnorr(&message_digest, &key_pair)
 }
 
+/// Creates a Secp256k1 context and loads the keypair from environment variables.
 fn create_secp() -> (Secp256k1<All>, Keypair) {
     let secp = Secp256k1::new();
 

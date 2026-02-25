@@ -3,7 +3,10 @@ use reqwest::Client;
 
 use crate::components::structs::aichat::{ChatRequest, ChatResponse};
 
-
+/// Actix-web handler for AI chat requests.
+/// 
+/// It currently initializes an empty conversation history, sends the user message to the AI,
+/// and returns the model's response in a `ChatResponse` JSON.
 pub async fn handle_chat(chat_req: web::Json<ChatRequest>) -> impl Responder {
     // In a real app, history should be stored persistently (DB, in-memory, Yjs, etc.)
     // For now, just start empty for each request.
@@ -15,6 +18,10 @@ pub async fn handle_chat(chat_req: web::Json<ChatRequest>) -> impl Responder {
     HttpResponse::Ok().json(ChatResponse { response })
 }
 
+/// Communicates with the local Ollama API to generate a response.
+/// 
+/// Takes the current `input` and `history`, builds a prompt, and POSTs it to the 
+/// predefined Ollama endpoint. Returns the generated text or an error message.
 pub async fn query(input: &str, history: &[String]) -> String {
     let client = Client::new();
 

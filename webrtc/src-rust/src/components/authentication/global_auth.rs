@@ -22,7 +22,10 @@ use crate::components::structs::auth::{
 }; 
 use crate::components::database::database_query::create_room_for_user;
 
-// =================Signup==================
+/// Inserts a new user (npub, is_lawyer) into the database.
+/// 
+/// If the user is a lawyer, it also creates a dedicated room for them.
+/// Returns a JSON response with the user's ID, name, and lawyer status.
 pub async fn register_user(
     pool: web::Data<sqlx::PgPool>,
     form: web::Json<SignupRequest>,
@@ -63,7 +66,10 @@ pub async fn register_user(
     }
 }
 
-// ====================JWT TOKEN===================
+/// Builds and signs a JWT for a user.
+/// 
+/// The token includes the npub, user_id, role, and token_type.
+/// Access tokens expire in 1 hour, while refresh tokens expire in 30 days.
 pub fn create_jwt(
     npub: String, 
     user_id: i32, 
@@ -120,8 +126,7 @@ pub fn create_jwt(
 
 
 
-// ===============Login v1.2=====================
-
+/// Generates a random 32-char challenge, stores it by npub in ChallengeStore, returns `{ "challenge": "..." }`.
 pub async fn get_challenge(
     store: web::Data<ChallengeStore>,
     query: web::Query<ChallengeQuery>
@@ -144,7 +149,10 @@ pub async fn get_challenge(
     HttpResponse::Ok().json(serde_json::json!({"challenge": challenge}))
 }
 
-
+/// Verifies a Nostr event signature according to NIP-01.
+/// 
+/// Performs serialization, SHA256 hashing, and Schnorr verification.
+/// Returns `true` if the signature is valid for the given event and public key.
 pub fn verify_signature(event: &NostrEventPayload, sig_hex: &str) -> bool {
     use secp256k1::{Secp256k1, XOnlyPublicKey, Message, schnorr::Signature as SchnorrSignature};
     use sha2::{Sha256, Digest};
@@ -228,6 +236,10 @@ pub fn verify_signature(event: &NostrEventPayload, sig_hex: &str) -> bool {
     }
 }
 
+/// Deactivates the user's room and logs them out.
+/// 
+/// Extracts user identity from the JWT, sets their room to inactive in the DB,
+/// and clears the `refresh_token` cookie.
 pub async fn logout_user(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
@@ -265,7 +277,10 @@ pub async fn logout_user(
 }
 
 
-// ==============Check/Verify JWT Cookies==============
+/// Extracts and decodes JWT from refresh_token cookie. Returns Claims or Unauthorized response.
+/// Extracts and decodes JWT from the `refresh_token` cookie.
+/// 
+/// Returns the decoded `Claims` or an `Unauthorized` response if the token is missing or invalid.
 pub fn check_auth(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> {
     // Fallback to cookie-based token (legacy / cookie flows)
     let cookie = match req.cookie("refresh_token") {
@@ -287,8 +302,9 @@ pub fn check_auth(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> 
     Ok(claims)
 }
 
-// Header-only check: validate Authorization: Bearer <token> header and return Claims.
-// This enforces bearer-token-only authentication (no cookie fallback).
+/// Validates the `Authorization: Bearer <token>` header.
+/// 
+/// Decodes the JWT and returns the user `Claims`. This does not fall back to cookies.
 pub fn check_auth_bearer(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> {
     if let Some(auth_header) = req.headers().get("Authorization") {
         if let Ok(auth_str) = auth_header.to_str() {
@@ -311,6 +327,9 @@ pub fn check_auth_bearer(req: &HttpRequest) -> Result<Claims, actix_web::HttpRes
     Err(actix_web::HttpResponse::Unauthorized().body("Missing Authorization bearer token"))
 }
 
+/// Actix-web handler to verify a cookie-based JWT.
+/// 
+/// Returns a JSON response with user information if the token is valid.
 pub async fn verify_token(req: HttpRequest) -> impl Responder {
     let claims = match check_auth(&req) {
         Ok(claims) => claims,
@@ -324,6 +343,9 @@ pub async fn verify_token(req: HttpRequest) -> impl Responder {
     }))
 }
 
+/// Actix-web handler to verify a Bearer token.
+/// 
+/// Returns a JSON response with user information if the token is valid.
 pub async fn verify_bearer(req: HttpRequest) -> impl Responder {
     let claims = match check_auth_bearer(&req) {
         Ok(claims) => claims,
@@ -337,6 +359,7 @@ pub async fn verify_bearer(req: HttpRequest) -> impl Responder {
     }))
 }
 
+/// Decodes JWT and returns the `jti` claim if present (used for refresh token rotation).
 pub async fn extract_jti(token: &str) -> Option<String> {
     println!("Extracting JTI from token: {}", token); // Debugging: Print the token
     
@@ -363,8 +386,10 @@ pub async fn extract_jti(token: &str) -> Option<String> {
     }
 }
 
-// Refresh handler: reads refresh_token cookie, validates JTI against DB, rotates refresh token,
-// issues a new access token and sets a new refresh cookie.
+/// Handler for token refresh requests.
+/// 
+/// Validates the `refresh_token` cookie, checks its JTI against the database,
+/// issues a new pair of access and refresh tokens (rotation), and updates the DB.
 pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
     
     // Read cookie

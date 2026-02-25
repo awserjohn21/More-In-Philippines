@@ -4,9 +4,10 @@ use crate::components::structs::auth::UserInfo;
 use crate::components::structs::database::{RoomInfo, DataInfo, RequestApproval};
 use crate::components::authentication::global_auth::check_auth_bearer;
 
-
-
-// Get User Info Authentication
+/// Fetches information for the currently authenticated user.
+/// 
+/// Returns a JSON response containing the user's ID, npub, and lawyer status.
+/// Requires a valid Bearer token.
 pub async fn get_user_info(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
     let claims = match check_auth_bearer(&req) {
         Ok(c) => c,
@@ -27,8 +28,10 @@ pub async fn get_user_info(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
     }
 }
 
-
-// Get User Room
+/// Fetches the room associated with the authenticated user.
+/// 
+/// Returns room details (ID, name, user count, active status) in JSON format.
+/// Requires a valid Bearer token.
 pub async fn get_user_room(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
     let claims = match check_auth_bearer(&req) {
         Ok(c) => c,
@@ -49,8 +52,10 @@ pub async fn get_user_room(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
     }
 }
 
-
-// Get Ticket Specific to User
+/// Fetches ticket data associated with the authenticated lawyer.
+/// 
+/// Returns a list of `DataInfo` objects (tickets) in JSON format.
+/// Requires a valid Bearer token.
 pub async fn get_data(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>
@@ -78,6 +83,10 @@ pub async fn get_data(
     }
 }
 
+/// Fetches pending approval requests for the authenticated lawyer.
+/// 
+/// Returns a list of `RequestApproval` objects in JSON format.
+/// Requires a valid Bearer token.
 pub async fn fetch_approvals (
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>
@@ -104,8 +113,10 @@ pub async fn fetch_approvals (
     }
 }
 
-
-// Approve a lawyer's approval request
+/// Approves a specific approval request.
+/// 
+/// Updates the request status to 'approved' and sets the `updated_at` timestamp.
+/// Requires a valid Bearer token and an ID in the URL path.
 pub async fn approve_request(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
@@ -138,7 +149,10 @@ pub async fn approve_request(
 }
 
 
-// Reject a lawyer's approval request
+/// Rejects a specific approval request.
+/// 
+/// Updates the request status to 'rejected' and sets the `updated_at` timestamp.
+/// Requires a valid Bearer token and an ID in the URL path.
 pub async fn reject_request(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,

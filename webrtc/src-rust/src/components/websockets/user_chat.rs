@@ -6,8 +6,11 @@ use std::sync::{Arc, Mutex};
 use actix::ActorFutureExt;
 use actix::ContextFutureSpawner;
 
-// ✅ WebSocket Manager (Actor)
+/// Actor that manages chat sessions.
+/// 
+/// Maintains a registry of active chat sessions to facilitate message broadcasting.
 pub struct ChatManager {
+    /// Active chat sessions mapped by session ID.
     sessions: Arc<Mutex<HashMap<usize, Recipient<TextMessage>>>>,
 }
 
@@ -24,9 +27,11 @@ impl Actor for ChatManager {
     type Context = Context<Self>;
 }
 
-// Define a WebSocket session (Actor)
+/// Individual WebSocket session actor for a chat connection.
 struct WebSocketSession {
+    /// Unique ID for this chat session.
     id: usize,
+    /// Address of the central `ChatManager`.
     manager: Addr<ChatManager>,
 }
 
@@ -48,20 +53,25 @@ impl Actor for WebSocketSession {
     }
 }
 
-// Messages for managing WebSocket connections
+/// Actix message to register a new chat session.
 #[derive(Message)]
 #[rtype(result = "()")]
 struct RegisterSession {
+    /// The unique session ID.
     id: usize,
+    /// Recipient address for sending text messages to the session.
     addr: Recipient<TextMessage>,
 }
 
+/// Actix message to unregister a chat session.
 #[derive(Message)]
 #[rtype(result = "()")]
 struct UnregisterSession {
+    /// The unique session ID.
     id: usize,
 }
 
+/// Actix message containing a text message for broadcast.
 #[derive(Message)]
 #[rtype(result = "()")]
 struct TextMessage(pub String);
@@ -112,7 +122,9 @@ impl Handler<TextMessage> for WebSocketSession {
     }
 }
 
-// WebSocket route
+/// Actix-web handler for upgrading HTTP requests to chat WebSockets.
+/// 
+/// Randomly assigns a session ID and starts a `WebSocketSession`.
 pub async fn ws_chat(
     req: HttpRequest,
     stream: web::Payload,

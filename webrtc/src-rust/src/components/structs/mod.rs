@@ -1,3 +1,5 @@
+//! Shared request/response and DB structs: AI chat, auth (claims, challenges, Nostr events), database (rooms, slots, approvals).
+
 pub mod aichat;
 pub mod auth;
 pub mod database;
