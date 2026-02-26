@@ -8,7 +8,7 @@ use crate::components::structs::auth::{LawyerInfo, UserInfo};
 use crate::components::structs::database::{
     CalendarSlot, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithNpub, NewUnavailableSlot, RoomInfo, NewBookedSlot, ProBonoDocs
 };
-use crate::components::authentication::global_auth::check_auth;
+// use crate::components::authentication::global_auth::check_auth;
 
 use chrono::Local;
 
@@ -68,7 +68,7 @@ pub async fn create_room_for_user(
     .await?;
     Ok(())
 }
-
+ 
 /// Fetches a list of all existing rooms.
 /// 
 /// Returns a JSON array of `RoomInfo` objects. Requires a valid Bearer token.
@@ -183,7 +183,7 @@ pub async fn get_lawyers(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
 ) -> impl Responder {
-    let _claims = match check_auth(&req) {
+    let _claims = match check_auth_bearer(&req) {
         Ok(c) => c,
         Err(resp) => {
             println!("Failed to authenticate user: {:?}", resp);

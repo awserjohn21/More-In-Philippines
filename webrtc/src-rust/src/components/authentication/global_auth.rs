@@ -2,7 +2,7 @@
 use actix_web::{web, HttpResponse, Responder, HttpRequest};
 
 use aws_config::default_provider::token;
-use jsonwebtoken::{encode, EncodingKey, Header, decode, DecodingKey, Validation};
+use jsonwebtoken::{encode, EncodingKey, Header, decode, DecodingKey, Validation, errors::ErrorKind};
 use chrono;
 use dotenv::dotenv;
 use uuid::Uuid;
@@ -309,28 +309,101 @@ pub fn check_auth(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> 
 /// Validates the `Authorization: Bearer <token>` header.
 /// 
 /// Decodes the JWT and returns the user `Claims`. This does not fall back to cookies.
+// pub fn check_auth_bearer(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> {
+//     if let Some(auth_header) = req.headers().get("Authorization") {
+//         if let Ok(auth_str) = auth_header.to_str() {
+//             if auth_str.to_lowercase().starts_with("bearer ") {
+//                 let token = auth_str[7..].trim();
+//                 let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| "secret".into());
+//                 if let Ok(token_data) = decode::<Claims>(
+//                     token,
+//                     &DecodingKey::from_secret(secret.as_bytes()),
+//                     &Validation::default(),
+//                 ) {
+//                     return Ok(token_data.claims);
+//                 } else {
+//                     return Err(actix_web::HttpResponse::Unauthorized().body("Invalid token"));
+//                 }
+//             }
+//         }
+//     }
+
+//     Err(actix_web::HttpResponse::Unauthorized().body("Missing Authorization bearer token"))
+// }
+
 pub fn check_auth_bearer(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> {
     if let Some(auth_header) = req.headers().get("Authorization") {
         if let Ok(auth_str) = auth_header.to_str() {
             if auth_str.to_lowercase().starts_with("bearer ") {
                 let token = auth_str[7..].trim();
-                let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| "secret".into());
-                if let Ok(token_data) = decode::<Claims>(
+                let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| {
+                    println!("[AUTH] WARNING: JWT_SECRET not set, falling back to default secret");
+                    "secret".into()
+                });
+
+                match decode::<Claims>(
                     token,
                     &DecodingKey::from_secret(secret.as_bytes()),
                     &Validation::default(),
                 ) {
-                    return Ok(token_data.claims);
-                } else {
-                    return Err(actix_web::HttpResponse::Unauthorized().body("Invalid token"));
+                    Ok(token_data) => return Ok(token_data.claims),
+                    Err(e) => {
+                        match e.kind() {
+                            ErrorKind::ExpiredSignature => {
+                                println!("[AUTH] ERROR: token has expired");
+                            }
+                            ErrorKind::InvalidSignature => {
+                                println!("[AUTH] ERROR: invalid signature — JWT_SECRET may be mismatched");
+                            }
+                            ErrorKind::InvalidToken => {
+                                println!("[AUTH] ERROR: token is malformed — raw token: {:?}", token);
+                            }
+                            ErrorKind::InvalidIssuer => {
+                                println!("[AUTH] ERROR: invalid issuer");
+                            }
+                            ErrorKind::InvalidAudience => {
+                                println!("[AUTH] ERROR: invalid audience");
+                            }
+                            ErrorKind::InvalidSubject => {
+                                println!("[AUTH] ERROR: invalid subject");
+                            }
+                            ErrorKind::ImmatureSignature => {
+                                println!("[AUTH] ERROR: token not yet valid (nbf claim)");
+                            }
+                            ErrorKind::InvalidAlgorithm => {
+                                println!("[AUTH] ERROR: algorithm mismatch");
+                            }
+                            ErrorKind::MissingRequiredClaim(claim) => {
+                                println!("[AUTH] ERROR: missing required claim '{}'", claim);
+                            }
+                            ErrorKind::Base64(_) => {
+                                println!("[AUTH] ERROR: base64 decode error — token may be corrupted");
+                            }
+                            ErrorKind::Json(e) => {
+                                println!("[AUTH] ERROR: JSON deserialization error — {:?}", e);
+                            }
+                            ErrorKind::Utf8(e) => {
+                                println!("[AUTH] ERROR: UTF-8 decode error — {:?}", e);
+                            }
+                            _ => {
+                                println!("[AUTH] ERROR: unknown error — {:?}", e);
+                            }
+                        }
+                        return Err(actix_web::HttpResponse::Unauthorized().body("Invalid token"));
+                    }
                 }
+            } else {
+                println!("[AUTH] WARNING: Authorization header does not start with 'Bearer ': {:?}", auth_str);
             }
+        } else {
+            println!("[AUTH] ERROR: Authorization header contains non-visible ASCII characters");
         }
+    } else {
+        println!("[AUTH] WARNING: Request missing Authorization header entirely");
     }
 
     Err(actix_web::HttpResponse::Unauthorized().body("Missing Authorization bearer token"))
 }
-
 /// Actix-web handler to verify a cookie-based JWT.
 /// 
 /// Returns a JSON response with user information if the token is valid.

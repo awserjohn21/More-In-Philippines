@@ -6,6 +6,7 @@ import { nip19 } from "nostr-tools";
 import { API_URL } from '../../../config/api';
 import axios from 'axios';
 import * as geohash from 'ngeohash';
+import api from '../../Utils/apiClient';
 
 
 interface PlaceType {
@@ -287,10 +288,9 @@ const LawyersPage: React.FC = () => {
     // Debounce the API call
     const timeout = setTimeout(async () => {
       try {
-        const response = await axios.post(
-          `${API_URL}/api/geocode`,
+        const response = await api.post(
+          `/api/geocode`,
           { address: query },
-          { withCredentials: true }
         );
 
         if (response.data && response.data.label) {
