@@ -240,84 +240,73 @@ You can use Postman to manually test and explore the API endpoints. The project 
 
 #### JWT Token Generation in Pre-request Script
 
-This project uses a custom Postman pre-request script to generate a JWT token and set it as a cookie for authentication. The script is embedded in the collection and runs automatically before requests that require authentication.
+
+This project uses a custom Postman pre-request script to generate a JWT access token (and optionally a refresh token) and set it in the HTTP Authorization header for authentication. The script is embedded in the collection and runs automatically before requests that require authentication.
 
 **How it works:**
 
-- The script generates a JWT token using the `CryptoJS` library and the secret from the environment variable `JWT_SECRET`.
-- The payload includes fields like `sub`, `user_id`, `role`, and an expiration (`exp`).
+- The script generates a JWT access token using the `CryptoJS` library and the secret from the environment variable `JWT_SECRET`.
+- The payload includes fields like `sub`, `user_id`, `role`, `exp`, and `token_type` (either `access` or `refresh`).
 - The JWT is signed using HMAC SHA256 and encoded in Base64url.
-- The token is set as a cookie (`auth_token`) in the request header.
+- The token is set in the `Authorization` header as `Bearer <token>`.
 
 **Example Pre-request Script:**
 
 ```javascript
-(function(){
-  // Postman pre-request script to generate a JWT token and set it as a cookie
+(function () {
+  const now = Math.floor(Date.now() / 1000);
+
   const CryptoJS = require("crypto-js");
-  // Define the payload for your JWT token
+
   const payload = {
-    "sub": "123", 
-    "user_id": 27,
-    "role": "client",
-    // "iat": Math.floor(Date.now() / 1000), // Unix timestamp (seconds)
-    "exp": Math.floor(Date.now() / 1000) + 3600 // Optional: Add expiration (1 hour from now)
+    sub: "123",
+    user_id: 27,
+    role: "client",
+    exp: Math.floor(Date.now() / 1000) + 3600,
+    token_type: "access"
   };
 
-  // Secret key for generating jwt token
   const secret = pm.environment.get("JWT_SECRET");
 
-  // --- JWT Token Generation Logic ---
-  // Convert the payload and header to Base64url strings
-  const header = {
-    "alg": "HS256",
-    "typ": "JWT"
-  };
-
-  // Helper function to properly encode to Base64url
-  function base64urlEncode(str) {
-    return Buffer.from(str).toString('base64')
-      .replace(/\+/g, '-')
-      .replace(/\//g, '_')
-      .replace(/=+$/, '');
+  if (!secret) {
+    throw new Error("JWT_SECRET is not set in environment");
   }
 
-  const encodedHeader = base64urlEncode(JSON.stringify(header));
-  const encodedPayload = base64urlEncode(JSON.stringify(payload));
+  const header = {
+    alg: "HS256",
+    typ: "JWT"
+  };
 
-  // Create the signature input
-  const signatureInput = `${encodedHeader}.${encodedPayload}`;
+  function base64url(source) {
+    return CryptoJS.enc.Base64.stringify(source)
+      .replace(/=+$/, '')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_');
+  }
 
-  // Use CryptoJS for HMAC SHA256 signing
+  const encodedHeader = base64url(
+    CryptoJS.enc.Utf8.parse(JSON.stringify(header))
+  );
+
+  const encodedPayload = base64url(
+    CryptoJS.enc.Utf8.parse(JSON.stringify(payload))
+  );
+
+  const signatureInput = encodedHeader + "." + encodedPayload;
+
   const signature = CryptoJS.HmacSHA256(signatureInput, secret);
 
-  // ✅ FIXED: Proper Base64url encoding for signature
-  const encodedSignature = CryptoJS.enc.Base64.stringify(signature)
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
+  const encodedSignature = base64url(signature);
 
-  // Combine to form the final JWT token
   const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;
 
-  // --- Setting the Cookie ---
-  // Define the cookie key and value
-  const cookieKey = "auth_token";
-  const cookieValue = jwtToken;
-
-  // Set the cookie in the Postman environment variable
-  // pm.environment.set(cookieKey, cookieValue);
-
-  // Add the cookie to the request header
-  pm.request.headers.add({
-    key: "Cookie",
-    value: `${cookieKey}=${cookieValue}`
+  pm.request.headers.upsert({
+    key: "Authorization",
+    value: `Bearer ${jwtToken}`
   });
+
 })();
 ```
-
-> **Note:**
-> - This approach is customized for the current setup. In the future, consider switching to the standard HTTP Authorization header for JWTs, which is more common and can be automated in Postman. This would be a major refactor.
 
 ---
 
