@@ -2,30 +2,105 @@
 
 # MIL - Online
 
-Automatically generate legal documents such as pleadings, judicial affidavits, letters, and other court documents.
+**Auto Drafter** is an advanced document automation and collaboration platform for law firms and legal professionals. This repository contains the **frontend** and **real-time collaboration** layer: video conferencing, real-time document editing, chat, lawyer booking, and admin tools. It works with a Rust backend (in this repo) for API and database.
 
 ---
 
 ## 📑 Table of Contents
 
-1. [📘 About The Project](#about-the-project) #TODO
-2. [📡 Functional Capabilities](#functional-capabilities) #TODO
-3. [🔒 Security Design](#security-design) #TODO
-4. [⚙️ Setup](#setup)
+1. [📘 About The Project](#about-the-project)
+    * [💡 Description](#description)
+    * [🛠️ Tech Stack](#tech-stack)
+2. [🔒 Security Design](#security-design) #TODO
+3. [⚙️ Setup](#setup)
     * [✅ Prerequisites](#prerequisites)
     * [🚀 Installation](#installation)
-5. [🧪 Tests](#tests)
-    * [Overview](#tests-overview)
-    * [Testing Prerequisites](#tests-prerequisites)
-    * [Postman Setup](#postman-setup)
-    * [Local Integration Testing (Docker Compose)](#local-integration-testing)
-    * [Simulating CI with Act](#simulating-ci-with-act)
-    * [Database Updates & SQLx Cache](#database-updates-sqlx-cache)
-    * [Testing Methods Summary](#testing-methods-summary)
-6. [🗂️ File Tree](#file-tree) #TODO
-7. [👤 Author](#author) #TODO
-8. [🙏 Acknowledgments](#acknowledgments) #TODO
-9. [🧾 Version History](#version-history) #TODO
+4. [🧪 Tests](#tests)
+    * [🔎 Overview](#tests-overview)
+    * [🧪 Testing Prerequisites](#tests-prerequisites)
+    * [👮 Postman Setup](#postman-setup)
+    * [🐳 Local Integration Testing (Docker Compose)](#local-integration-testing)
+    * [🧪 Simulating CI with Act](#simulating-ci-with-act)
+    * [🗄 Database Updates & SQLx Cache](#database-updates-sqlx-cache)
+    * [📋 Testing Methods Summary](#testing-methods-summary)
+5. [🗂️ File Tree](#file-tree)
+6. [👤 Author](#author) #TODO
+7. [🙏 Acknowledgments](#acknowledgments) #TODO
+8. [🧾 Version History](#version-history)
+
+---
+
+<a id="about-the-project"></a>
+## About The Project 📘
+
+<a id="description"></a>
+### Description 💡
+
+Auto Drafter streamlines legal workflows by combining:
+
+- **Live video sessions** — WebRTC-based video calls per room
+- **Real-time document editing** — Collaborative Quill editor synced with Yjs
+- **Session management** — Join/leave rooms, name entry, admin vs participant roles
+- **Chat** — Sidebar chat during sessions
+- **Lawyer discovery & booking** — Public lawyer list, calendar, and booking (including Lightning payments)
+- **Admin features** — Calendar, unavailable slots, approvals, verification, profile settings
+- **Nostr integration** — Feed, DMs, and Nostr-related utilities
+- **Auth** — JWT-based login/signup, protected routes, optional face verification
+
+The app is built for legal practitioners who need to draft letters, affidavits, pleadings, and other documents while collaborating in real time over video and text.
+
+---
+
+<a id="tech-stack"></a>
+### Tech Stack 🛠️
+
+#### Frontend & build
+
+| Category        | Technology |
+|----------------|------------|
+| **Framework**  | React 18 |
+| **Language**   | TypeScript |
+| **Build**      | Vite 6 |
+| **Routing**    | React Router DOM 7 |
+| **State**      | Zustand |
+
+#### UI & styling
+
+| Category        | Technology |
+|----------------|------------|
+| **Components** | React Bootstrap 5 |
+| **Icons**      | Font Awesome, React Icons |
+| **Calendar**   | React Big Calendar, date-fns, Moment |
+| **Alerts**     | SweetAlert2 |
+
+#### Real-time & collaboration
+
+| Category        | Technology |
+|----------------|------------|
+| **Video / WebRTC** | Simple-Peer, PeerJS, `peer` (signaling) |
+| **Collaborative editor** | Quill, Quill Delta, Quill Cursors, y-quill |
+| **CRDT sync**  | Yjs, y-websocket, y-websocket-server |
+| **Export**     | quill-to-word |
+
+#### Backend & API
+
+The database is running in the server.
+
+| Category        | Technology |
+|----------------|------------|
+| **Backend**    | Rust (see `src-rust/`, `Dockerfile.backend`) |
+| **Database**   | PostgreSQL 16 (Running on Server) |
+| **HTTP client**| Axios |
+| **Auth**       | JWT (jwt-decode) |
+
+#### Other
+
+| Category        | Technology |
+|----------------|------------|
+| **Nostr**      | nostr-tools, @nostr-dev-kit/ndk, @noble/secp256k1 |
+| **Face / liveness** | face-api.js, react-camera-pro |
+| **Testing**    | Newman (Postman) in Docker |
+| **Lint**       | ESLint, TypeScript ESLint |
 
 ---
 
@@ -404,3 +479,35 @@ Failure to update `.sqlx` may cause compile-time errors.
 
 ---
 
+<a id="file-tree"></a>
+## File Tree 🗂️
+```
+webrtc/
+├── src/
+│   ├── main.tsx              # Entry, routes
+│   ├── App.tsx                # Landing / nav
+│   ├── config/
+│   │   └── api.ts             # VITE_* env (API_URL, WS URLs)
+│   ├── components/
+│   │   ├── Routes/            # Router, ProtectedRoute
+│   │   ├── SessionPage.tsx    # Session UI (Quill + Video + Chat)
+│   │   ├── Video/             # VideoConference, WebRTC
+│   │   ├── Quill/             # QuillEditor (Yjs)
+│   │   ├── Chat/              # Chat sidebar
+│   │   ├── Admin/             # Sidebar, Calendar, Auth, Approvals
+│   │   ├── Client/            # Home, Lawyers, Calendar, Auth
+│   │   ├── States/            # Zustand (Global, Auth, Quill, Nostr, Feed)
+│   │   ├── Utils/              # RoomUtils, apiClient, MediaTrack, Nostr, etc.
+│   │   └── ...
+│   └── ...
+├── src-rust/                  # Rust backend
+├── docs/                      # e.g. CAMERA_MIC_CLEANUP.md, TESTING.md
+├── postman/                   # Newman/Postman API tests
+├── docker-compose.yaml        # DB + backend + newman
+├── Dockerfile.backend         # Backend dockerfile
+├── vite.config.ts
+├── package.json
+└── README.md
+```
+
+---

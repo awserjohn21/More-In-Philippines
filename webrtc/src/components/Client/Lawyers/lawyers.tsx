@@ -71,12 +71,15 @@ const LawyersPage: React.FC = () => {
   useEffect(() => {
     const fetchLawyers = async () => {
       try {
-        const response = await fetch(`${API_URL}/lawyers`, {
-          method: 'GET',
-          credentials: 'include'
-        });
-        if (response.ok) {
-          const data = await response.json();
+        // const response = await fetch(`${API_URL}/lawyers`, {
+        //   method: 'GET',
+        //   credentials: 'include'
+        // });
+        const response = await api.get(
+          `/lawyers`,
+        );
+        if (response.status === 200) {
+          const data = await response.data;
           const transformedLawyers: Lawyer[] = data.map((lawyer: { npub: string; id: number }) => ({
             id: lawyer.id.toString(),
             name: lawyer.npub.length > 12 ? `${lawyer.npub.slice(0, 8)}....${lawyer.npub.slice(-5)}` : lawyer.npub,
