@@ -5,13 +5,23 @@
 **Auto Drafter** is an advanced document automation and collaboration platform for law firms and legal professionals. This repository contains the **frontend** and **real-time collaboration** layer: video conferencing, real-time document editing, chat, lawyer booking, and admin tools. It works with a Rust backend (in this repo) for API and database.
 
 ---
+TODO
+- Add explicit instruction for the needed database connection before running cargo build
+  - setup database connection string in .env for sqlx
+  - turn on database server before compiling
+---
 
 ## 📑 Table of Contents
 
 1. [📘 About The Project](#about-the-project)
     * [💡 Description](#description)
     * [🛠️ Tech Stack](#tech-stack)
-2. [🔒 Security Design](#security-design) #TODO
+2. [🔒 Security Design](#security-design)
+    * [🔑 Authentication](#authentication)
+    * [🪪 Authorization](#authorization)
+    * [🔁 Token Lifecycle & Rotation](#token-lifecycle-rotation)
+    * [🗄️ Refresh Token Storage Strategy](#refresh-token-storage)
+    * [🛡️ Security Principles Applied](#security-principles)
 3. [⚙️ Setup](#setup)
     * [✅ Prerequisites](#prerequisites)
     * [🚀 Installation](#installation)
@@ -24,17 +34,15 @@
     * [🗄 Database Updates & SQLx Cache](#database-updates-sqlx-cache)
     * [📋 Testing Methods Summary](#testing-methods-summary)
 5. [🗂️ File Tree](#file-tree)
-6. [👤 Author](#author) #TODO
-7. [🙏 Acknowledgments](#acknowledgments) #TODO
-8. [🧾 Version History](#version-history)
+6. [🧾 Version History](#version-history)
 
 ---
 
 <a id="about-the-project"></a>
-## About The Project 📘
+## 📘 About The Project 
 
 <a id="description"></a>
-### Description 💡
+### 💡 Description 
 
 Auto Drafter streamlines legal workflows by combining:
 
@@ -52,7 +60,7 @@ The app is built for legal practitioners who need to draft letters, affidavits, 
 ---
 
 <a id="tech-stack"></a>
-### Tech Stack 🛠️
+### 🛠️ Tech Stack 
 
 #### Frontend & build
 
@@ -102,7 +110,129 @@ The database is running in the server.
 | **Testing**    | Newman (Postman) in Docker |
 | **Lint**       | ESLint, TypeScript ESLint |
 
+
 ---
+
+<a id="security-design"></a>
+
+## 🔒 Security Design
+
+<a id="authentication"></a>
+### 🔑 Authentication (Nostr-Based Login)
+
+We use the **Nostr challenge-response model** for authentication.
+
+#### Supported Login Methods
+
+* **`nsec` (private key input)**
+* **Browser extensions** (e.g., nos2x)
+
+Private key operations (signing, encryption, decryption) are performed client-side.
+⚠️ The server **never receives or stores private keys**.
+
+#### Authentication Flow
+
+1. Client requests login.
+2. Server generates a **unique challenge string**.
+3. Client signs the challenge using:
+
+   * `nsec`, or
+   * a Nostr browser extension.
+4. Client sends:
+
+   * Public key
+   * Signature
+   * Challenge
+5. Server verifies the signature against the public key.
+6. If valid → authentication succeeds.
+
+This proves ownership of the private key **without exposing it**.
+
+---
+
+<a id="authorization"></a>
+### 🪪 Authorization (JWT-Based)
+
+After successful Nostr authentication, the system issues:
+
+* **Access Token (JWT)** – expires in **5 minutes**
+* **Refresh Token (JWT)** – expires in **30 days**
+
+These tokens are used for API authorization.
+
+#### Access Token
+
+* Short-lived
+* Sent in `Authorization: Bearer <token>`
+* Used for protected endpoints
+
+#### Refresh Token
+
+* Long-lived
+* Stored securely (HTTP-only cookie recommended)
+* Used only to obtain new access tokens
+
+---
+
+<a id="token-lifecycle-rotation"></a>
+### 🔁 Token Lifecycle & Rotation
+
+#### Normal Request Flow
+
+1. Client sends request with Access Token.
+2. Server verifies token signature & expiration.
+3. If valid → request proceeds.
+
+---
+
+#### Expired Access Token Flow
+
+1. Client detects expired Access Token.
+2. Client calls `/refresh` endpoint with Refresh Token.
+3. Server:
+
+   * Validates Refresh Token
+   * Checks database for token validity
+   * Rotates the Refresh Token (issues a new one)
+   * Issues a new Access Token
+4. Client replaces:
+
+   * Old Access Token
+   * Old Refresh Token
+
+🔁 **Refresh tokens are rotated on every use** to reduce replay attacks.
+
+---
+
+<a id="refresh-token-storage"></a>
+### 🗄️ Refresh Token Storage Strategy
+
+Refresh tokens are:
+
+* Persisted in the server database
+* Associated with a specific user
+* Invalidated upon rotation
+
+This enables:
+
+* Token revocation
+* Single-session enforcement (if needed)
+* Detection of reused/stolen refresh tokens
+
+---
+
+<a id="security-principles"></a>
+### 🛡️ Security Principles Applied
+
+* ✅ Private keys never leave the client
+* ✅ Short-lived Access Tokens (minimize exposure window)
+* ✅ Refresh Token Rotation
+* ✅ Server-side token validation
+* ✅ Challenge-response prevents replay attacks
+* ✅ Stateless access token verification (JWT)
+
+---
+
 
 <a id="setup"></a>
 
@@ -117,7 +247,8 @@ Ensure the following are installed:
 * **Node.js** (v18+ recommended)
 * **Docker** (with Compose v2)
 * **Rust** (for `src-rust` backend)
-* **mkcert** (for HTTPS local development)
+* **OpenSSL** (for HTTPS certificate generation and web server TLS configuration)
+* **mkcert** (for local trusted HTTPS development)
   👉 [https://github.com/FiloSottile/mkcert](https://github.com/FiloSottile/mkcert)
 
 ---
@@ -146,8 +277,8 @@ cd webrtc/
 Create a `.env` file:
 
 ```env
-DATABASE_URL=postgres://postgres:yourpassword@localhost:5432/your_db_name
-JWT_SECRET_KEY=[redacted]
+DATABASE_URL=postgres://auto_admin:<yourpassword>@192.168.1.74:5432/auto_db
+JWT_SECRET=[redacted]
 USE_HTTPS=true
 
 VITE_API_URL=https://localhost:6969
@@ -193,7 +324,72 @@ cargo build
 
 ---
 
-#### 5️⃣ Start Services
+#### 5️⃣ Connect to the Database
+
+Before starting the services, make sure you can connect to the PostgreSQL database.
+
+You may use **DBeaver** or any database management system (DBMS) of your choice.
+
+---
+
+##### 🔹 Option A: Connect Using DBeaver (GUI)
+
+1. Open **DBeaver**
+2. Click **New Database Connection**
+3. Select **PostgreSQL**
+4. Enter the following details:
+
+```
+Host: 192.168.1.74
+Port: 5432
+Database: auto_db
+Username: auto_admin
+Password: [redacted] password provided by James)
+```
+
+5. Click **Test Connection**
+6. Click **Finish**
+
+If successful, you should see the `auto_db` database in your navigator.
+
+---
+
+##### 🔹 Option B: Using JDBC URL (For DBeaver Advanced Config)
+
+You may also configure it using a JDBC URL:
+
+```
+jdbc:postgresql://192.168.1.74:5432/auto_db
+```
+
+Then provide:
+
+```
+Username: auto_admin
+Password: [redacted] password provided by James)
+```
+
+---
+
+##### 🔹 Option C: Using a Connection String (App Configuration)
+
+If connecting from your application (e.g., Rust, Node, etc.), use:
+
+```
+postgres://auto_admin:<yourpassword>@192.168.1.74:5432/auto_db
+```
+
+Example format:
+
+```
+postgres://postgres:yourpassword@localhost:5432/your_db_name
+```
+
+> ⚠️ Make sure the database server is running and accessible before starting the backend.
+
+---
+
+#### 6️⃣ Start Services
 
 **Frontend (inside `webrtc/`):**
 
@@ -406,6 +602,14 @@ POSTGRES_USER=test_user
 POSTGRES_PASSWORD=test_pass
 ```
 
+> **Note:** The initial database schema and test data are loaded from the SQL dump file located at:
+>
+> ```
+> webrtc/db/dump.sql
+> ```
+>
+> The DB container automatically uses this file to populate the database on startup.
+
 ---
 
 ### 2️⃣ Build Containers
@@ -480,7 +684,7 @@ Failure to update `.sqlx` may cause compile-time errors.
 ---
 
 <a id="file-tree"></a>
-## File Tree 🗂️
+## 🗂️ File Tree 
 ```
 webrtc/
 ├── src/
@@ -509,5 +713,10 @@ webrtc/
 ├── package.json
 └── README.md
 ```
+
+---
+
+<a id="version-history"></a>
+## 🧾 Version History #TODO
 
 ---
