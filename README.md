@@ -5,11 +5,6 @@
 **Auto Drafter** is an advanced document automation and collaboration platform for law firms and legal professionals. This repository contains the **frontend** and **real-time collaboration** layer: video conferencing, real-time document editing, chat, lawyer booking, and admin tools. It works with a Rust backend (in this repo) for API and database.
 
 ---
-TODO
-- Add explicit instruction for the needed database connection before running cargo build
-  - setup database connection string in .env for sqlx
-  - turn on database server before compiling
----
 
 ## 📑 Table of Contents
 
