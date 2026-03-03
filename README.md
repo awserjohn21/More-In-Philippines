@@ -115,6 +115,7 @@ The database is running in the server.
 Ensure the following are installed:
 
 * **Node.js** (v18+ recommended)
+* **nvm** (Node Version Manager)
 * **Docker** (with Compose v2)
 * **Rust** (for `src-rust` backend)
 * **mkcert** (for HTTPS local development)
@@ -181,15 +182,25 @@ This generates:
 **Frontend & Node backend:**
 
 ```sh
+nvm install # Installs Node.js version from .nvmrc file (if present)
+nvm use # Switches to that Node.js version
 npm install
 ```
 
 **Rust backend:**
 
+> **Note:** This project uses a `rust-toolchain.toml` file to pin the Rust version and required components.  
+> Please ensure you have [rustup](https://rustup.rs/) installed.  
+> When you run any `cargo` command in `src-rust/`, rustup will automatically download and use the correct Rust version and tools for our development.
+
 ```sh
 cd src-rust
 cargo build
 ```
+
+> **Rust update policy:**  
+> Update the Rust toolchain every few months or when needed for new features, security, or dependencies.  
+> Always test and coordinate updates with the team before upgrading.
 
 ---
 
@@ -198,6 +209,7 @@ cargo build
 **Frontend (inside `webrtc/`):**
 
 ```sh
+nvm use
 npm run dev
 ```
 
