@@ -1,0 +1,4 @@
+# TODO: Confirm Rust toolchain version with team
+# Using version 1.92.0 for now — this is what Aga uses for payment development (pending team confirmation)
+[toolchain]
+channel = "1.92.0"
