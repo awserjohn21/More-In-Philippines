@@ -1,8 +1,8 @@
 // OnchainPaymentModal.tsx
 import { useState, useEffect, useRef } from 'react';
 import confetti from 'canvas-confetti';
-import { Copy, Check, ExternalLink, Loader2, CheckCircle2, Clock, AlertCircle, Bitcoin, History } from 'lucide-react';
-import { PAYWALL_SERVER_URL } from '../../../config/api'; // CHANGED: was hardcoded 'http://localhost:8084'
+import { Copy, Check, ExternalLink, Loader2, CheckCircle2, Clock, AlertCircle, Bitcoin, History, RefreshCw, ArrowLeft } from 'lucide-react';
+import { PAYWALL_SERVER_URL } from '../../../config/api';
 
 interface OnchainPaymentSuccessData {
   incoming_txid: string;
@@ -34,8 +34,9 @@ interface PaymentStatusResponse {
   amount_received_sats: number | null;
   platform_fee_sats: number | null;
   lawyer_amount_sats: number | null;
-  paid: boolean;                         // CHANGED: BTCPay uses this boolean (Settled = true)
-  confirmations: number | null;          // kept for display only — BTCPay doesn't count the same way
+  // BTCPay uses paid=true for "Settled" — does NOT return raw confirmation counts
+  paid: boolean;
+  confirmations: number | null;
   txid: string | null;
   forward_txid: string | null;
   status: 'waiting' | 'confirming' | 'paid' | 'expired' | 'forwarded';
@@ -45,9 +46,8 @@ interface PaymentStatusResponse {
   forward_error?: string | null;
 }
 
-type Step = 'agreement' | 'loading' | 'address-display' | 'checking' | 'confirming' | 'forwarding' | 'success' | 'expired' | 'history';
-
-// REMOVED: const PAYWALL_SERVER_URL = 'http://localhost:8084' — now imported from config
+// Removed 'forwarding' — paid=true jumps straight to success from user's perspective
+type Step = 'agreement' | 'loading' | 'address-display' | 'checking' | 'confirming' | 'success' | 'expired' | 'history';
 
 export default function OnchainPaymentModal({ 
   isOpen, 
@@ -62,11 +62,19 @@ export default function OnchainPaymentModal({
   const [status, setStatus] = useState<PaymentStatusResponse | null>(null);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // CHANGED: useRef instead of useState for poll interval — fixes stale closure memory leak
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [cameFromHistory, setCameFromHistory] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [timeRemaining, setTimeRemaining] = useState<string>('');
   const [previousPayments, setPreviousPayments] = useState<PaymentStatusResponse[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
+
+  // Ref mirrors paymentData — fixes stale closure in polling/refresh
+  const paymentDataRef = useRef<OnchainPaymentResponse | null>(null);
+  const setPaymentDataSynced = (data: OnchainPaymentResponse | null) => {
+    paymentDataRef.current = data;
+    setPaymentData(data);
+  };
 
   const calculateTimeRemaining = (expiresAt: string) => {
     const now = new Date();
@@ -108,47 +116,39 @@ export default function OnchainPaymentModal({
     }, 250);
   };
 
-const createPayment = async () => {
-  setStep('loading');
-  setError(null);
-  try {
-    const response = await fetch(`${PAYWALL_SERVER_URL}/generate-onchain-payment`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ lawyer_id: parseInt(lawyerId) })
-    });
-    if (!response.ok) {
-      const errorData = await response.json();
-      throw new Error(errorData.error || 'Failed to create payment');
+  const createPayment = async () => {
+    setStep('loading');
+    setError(null);
+    try {
+      const response = await fetch(`${PAYWALL_SERVER_URL}/generate-onchain-payment`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lawyer_id: parseInt(lawyerId) })
+      });
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(errorData.error || 'Failed to create payment');
+      }
+      const data: OnchainPaymentResponse = await response.json();
+      setPaymentDataSynced(data);
+      setStep('address-display');
+      startPolling(data.id);
+      await doStatusCheck(data.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to create payment');
+      setStep('address-display');
     }
-    const data: OnchainPaymentResponse = await response.json();
-    setPaymentData(data);
-    setStep('address-display');
+  };
 
-    // START POLLING HERE
-    startPolling();
-    
-    // OPTIONAL: immediately check once
-    await checkPaymentStatus();
-
-  } catch (err) {
-    setError(err instanceof Error ? err.message : 'Failed to create payment');
-    setStep('address-display');
-  }
-};
-
-  // CHANGED: success condition updated for BTCPay — uses paid=true + forward_txid
-  // instead of confirmations >= 6 (BTCPay uses "Settled" status, not raw confirmation count)
   const handleStatusData = async (data: PaymentStatusResponse) => {
     setStatus(data);
 
-    if (data.expired) {
+    if (data.expired && !data.txid) {
       stopPolling();
       setStep('expired');
       return;
     }
 
-    // Forward error after payment is settled
     if (data.forward_error && data.paid) {
       setError(
         `⚠️ PAYMENT STUCK: Forward failed.\n\n` +
@@ -167,8 +167,9 @@ const createPayment = async () => {
     }
 
     if (data.txid) {
-      // SUCCESS: paid=true AND forward_txid present
-      if (data.paid && data.forward_txid) {
+      // SUCCESS: BTCPay paid=true means fully settled — show success immediately,
+      // no need to wait for forward_txid since forwarding happens in background
+      if (data.paid) {
         stopPolling();
         setStep('success');
         triggerConfetti();
@@ -185,53 +186,51 @@ const createPayment = async () => {
         return;
       }
 
-      // Paid but forwarding still in progress
-      if (data.paid) {
-        setStep('forwarding');
-        if (!pollRef.current) startPolling();
-        return;
-      }
-
-      // Transaction seen, not yet settled
+      // CONFIRMING: txid seen but not yet settled by BTCPay
       setStep('confirming');
-      if (!pollRef.current) startPolling();
+      if (!pollRef.current) startPolling(paymentDataRef.current?.id);
     } else {
       setStep('address-display');
     }
   };
 
+  // Core fetch — accepts paymentId directly, never reads from state
+  const doStatusCheck = async (paymentId: number): Promise<void> => {
+    const response = await fetch(`${PAYWALL_SERVER_URL}/check-onchain-payment?payment_id=${paymentId}`);
+    if (!response.ok) throw new Error('Failed to check payment status');
+    const data: PaymentStatusResponse = await response.json();
+    await handleStatusData(data);
+  };
+
+  // Reads from ref (always current), not from state (may be stale)
   const checkPaymentStatus = async () => {
-    if (!paymentData) return;
-    setStep('checking');
+    const id = paymentDataRef.current?.id;
+    if (!id) return;
+    setIsRefreshing(true);
     setError(null);
     try {
-      // CHANGED: /check-ldk-onchain-payment → /check-onchain-payment
-      const response = await fetch(`${PAYWALL_SERVER_URL}/check-onchain-payment?payment_id=${paymentData.id}`);
-      if (!response.ok) throw new Error('Failed to check payment status');
-      const data: PaymentStatusResponse = await response.json();
-      await handleStatusData(data);
+      await doStatusCheck(id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to check status');
-      setStep('address-display');
+    } finally {
+      setIsRefreshing(false);
     }
   };
 
-  const startPolling = () => {
-    if (pollRef.current) return; // already polling
+  // Accepts explicit paymentId so the interval closure is never stale
+  const startPolling = (paymentId?: number) => {
+    if (pollRef.current) return;
+    const id = paymentId ?? paymentDataRef.current?.id;
+    if (!id) return;
     pollRef.current = setInterval(async () => {
-      if (!paymentData) return;
       try {
-        // CHANGED: /check-ldk-onchain-payment → /check-onchain-payment
-        const response = await fetch(`${PAYWALL_SERVER_URL}/check-onchain-payment?payment_id=${paymentData.id}`);
-        const data: PaymentStatusResponse = await response.json();
-        await handleStatusData(data);
+        await doStatusCheck(id);
       } catch (err) {
         console.error('Polling error:', err);
       }
     }, 15000);
   };
 
-  // CHANGED: uses pollRef instead of pollInterval state
   const stopPolling = () => {
     if (pollRef.current) {
       clearInterval(pollRef.current);
@@ -242,11 +241,10 @@ const createPayment = async () => {
   const fetchPreviousPayments = async () => {
     setLoadingHistory(true);
     try {
-      // CHANGED: /get-user-onchain-payments → /user-onchain-payments
-      const response = await fetch(`${PAYWALL_SERVER_URL}/user-onchain-payments?lawyer_id=${lawyerId}`);
+      const response = await fetch(`${PAYWALL_SERVER_URL}/user-onchain-payments?lawyer_id=${lawyerId}&limit=1000`);
       if (response.ok) {
         const payments: PaymentStatusResponse[] = await response.json();
-        setPreviousPayments(payments.slice(0, 5));
+        setPreviousPayments(payments);
         setStep('history');
       } else {
         throw new Error('Failed to load payment history');
@@ -260,12 +258,12 @@ const createPayment = async () => {
   };
 
   const loadPaymentById = async (paymentId: number) => {
+    setCameFromHistory(true);
     try {
-      // CHANGED: /check-ldk-onchain-payment → /check-onchain-payment
       const response = await fetch(`${PAYWALL_SERVER_URL}/check-onchain-payment?payment_id=${paymentId}`);
       if (response.ok) {
         const data: PaymentStatusResponse = await response.json();
-        setPaymentData({
+        setPaymentDataSynced({
           id: data.payment_id,
           address: data.address,
           qr_svg: '',
@@ -299,13 +297,15 @@ const createPayment = async () => {
       setStep('agreement');
       setAgreed(false);
       setError(null);
+      setCameFromHistory(false);
     } else {
       stopPolling();
-      setStep('agreement'); // was 'loading' in original — reset to agreement is cleaner
-      setPaymentData(null);
+      setStep('agreement');
+      setPaymentDataSynced(null);
       setStatus(null);
       setError(null);
       setTimeRemaining('');
+      setCameFromHistory(false);
     }
   }, [isOpen]);
 
@@ -321,23 +321,15 @@ const createPayment = async () => {
     step === 'success' || 
     step === 'expired' ||
     step === 'address-display' ||
-    step === 'confirming' ||
-    step === 'forwarding';
+    step === 'confirming';
 
-  // CHANGED: progress bar uses paid/forwarded booleans instead of raw confirmation count
+  // Simple two-state bar: detected → paid
   const renderProgressBar = () => {
-    if (!status) return null;
-    const hasForwardError = status.forward_error && status.paid;
-    
-    // Map BTCPay status to a 0–100 percentage for the visual bar
-    const percentage = status.paid && status.forward_txid ? 100 :
-      status.paid ? 66 :
-      status.txid ? 33 : 5;
-
+    if (!status?.txid) return null;
+    const hasForwardError = !!(status.forward_error && status.paid);
+    const percentage = status.paid ? 100 : 33;
     const label = hasForwardError ? 'STUCK - Forward Failed' :
-      status.paid && status.forward_txid ? 'Complete!' :
-      status.paid ? 'Forwarding to lawyer...' :
-      status.txid ? 'Transaction detected' : 'Waiting';
+      status.paid ? 'Payment Confirmed!' : 'Transaction Detected';
 
     return (
       <div style={{ marginBottom: '1rem' }}>
@@ -345,30 +337,53 @@ const createPayment = async () => {
           <span style={{ fontSize: '13px', fontWeight: 600, color: hasForwardError ? '#dc2626' : '#374151' }}>
             Status {hasForwardError && '⚠️'}
           </span>
-          <span style={{ fontSize: '12px', color: hasForwardError ? '#dc2626' : '#6b7280' }}>
-            {label}
-          </span>
+          <span style={{ fontSize: '12px', color: hasForwardError ? '#dc2626' : '#6b7280' }}>{label}</span>
         </div>
         <div style={{ width: '100%', backgroundColor: '#e5e7eb', borderRadius: '9999px', height: '8px', overflow: 'hidden' }}>
           <div style={{ 
             height: '100%', 
             background: hasForwardError 
               ? 'linear-gradient(to right, #dc2626, #ef4444)' 
-              : 'linear-gradient(to right, #3b82f6, #a855f7, #22c55e)', 
+              : status.paid
+                ? 'linear-gradient(to right, #3b82f6, #22c55e)'
+                : '#3b82f6',
             transition: 'all 0.5s ease-out', 
             width: `${percentage}%` 
           }} />
         </div>
         <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '0.25rem', fontSize: '11px', color: '#6b7280' }}>
           <span>Detected</span>
-          <span>Settled</span>
-          <span>Forwarded</span>
+          <span style={{ color: status.paid ? '#22c55e' : '#6b7280', fontWeight: status.paid ? 600 : 400 }}>Confirmed</span>
         </div>
       </div>
     );
   };
 
-  // ── All JSX below is unchanged from the original ──
+  const renderRefreshButton = () => (
+    <button
+      onClick={checkPaymentStatus}
+      disabled={isRefreshing}
+      style={{
+        width: '100%', padding: '12px', background: '#2563eb', borderRadius: '0px',
+        color: 'white', fontWeight: 600, border: 'none',
+        cursor: isRefreshing ? 'not-allowed' : 'pointer',
+        fontSize: '13px', display: 'flex', alignItems: 'center', justifyContent: 'center',
+        gap: '8px', marginLeft: '0px', transition: 'background 0.2s',
+        opacity: isRefreshing ? 0.7 : 1,
+      }}
+      onMouseEnter={(e) => { if (!isRefreshing) (e.currentTarget as HTMLButtonElement).style.background = '#1e4ec9'; }}
+      onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = '#2563eb'; }}
+    >
+      <RefreshCw style={{ width: '15px', height: '15px', animation: isRefreshing ? 'spin 1s linear infinite' : 'none' }} />
+      {isRefreshing ? 'Refreshing…' : 'Refresh Status'}
+    </button>
+  );
+
+  // Show exactly 3 cards then scroll — 68px card + 8px gap each, plus half a 4th card as peek
+  const CARD_HEIGHT = 68;
+  const CARD_GAP = 8;
+  const HISTORY_PREVIEW = 3;
+  const historyMaxHeight = CARD_HEIGHT * HISTORY_PREVIEW + CARD_GAP * (HISTORY_PREVIEW - 1) + CARD_HEIGHT * 0.5;
 
   return (
     <>
@@ -418,11 +433,29 @@ const createPayment = async () => {
             {/* HISTORY */}
             {step === 'history' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                <button
+                  onClick={() => setStep('agreement')}
+                  style={{
+                    display: 'flex', alignItems: 'center', gap: '6px',
+                    background: 'none', border: 'none', cursor: 'pointer',
+                    color: '#2563eb', fontSize: '13px', fontWeight: 600,
+                    padding: '0', alignSelf: 'flex-start',
+                  }}
+                >
+                  <ArrowLeft style={{ width: '15px', height: '15px' }} />
+                  Back
+                </button>
+
                 <div style={{ textAlign: 'center' }}>
                   <History style={{ width: '48px', height: '48px', color: '#2563eb', margin: '0 auto 12px' }} />
                   <h3 style={{ fontSize: '16px', fontWeight: 600, color: '#111827', margin: 0 }}>Payment History</h3>
-                  <p style={{ fontSize: '13px', color: '#6b7280', marginTop: '8px' }}>Your recent Bitcoin payments for this lawyer</p>
+                  <p style={{ fontSize: '13px', color: '#6b7280', marginTop: '8px' }}>
+                    {previousPayments.length > 0
+                      ? `${previousPayments.length} transaction${previousPayments.length !== 1 ? 's' : ''} found`
+                      : 'Your Bitcoin payments for this lawyer'}
+                  </p>
                 </div>
+
                 {loadingHistory ? (
                   <div style={{ textAlign: 'center', padding: '24px' }}>
                     <Loader2 style={{ width: '32px', height: '32px', animation: 'spin 1s linear infinite', margin: '0 auto', color: '#2563eb' }} />
@@ -432,20 +465,26 @@ const createPayment = async () => {
                     <p style={{ color: '#6b7280', fontSize: '13px', margin: 0 }}>No previous payments found</p>
                   </div>
                 ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <div style={{
+                    display: 'flex', flexDirection: 'column', gap: `${CARD_GAP}px`,
+                    maxHeight: `${historyMaxHeight}px`,
+                    overflowY: 'auto',
+                    paddingRight: '2px',
+                  }}>
                     {previousPayments.map((payment) => {
-                      const hasError = payment.forward_error && payment.paid;
+                      const hasError = !!(payment.forward_error && payment.paid);
+                      const isPaid = payment.paid;
                       return (
                         <div
                           key={payment.payment_id}
                           onClick={() => loadPaymentById(payment.payment_id)}
                           style={{
+                            minHeight: `${CARD_HEIGHT - 8}px`,
                             padding: '12px', background: 'white', border: '1px solid #e5e7eb',
-                            cursor: 'pointer', transition: 'all 0.2s',
+                            cursor: 'pointer', transition: 'all 0.2s', flexShrink: 0,
                             borderLeft: `4px solid ${
                               hasError ? '#dc2626' :
-                              payment.forward_txid ? '#16a34a' :
-                              payment.paid ? '#eab308' :
+                              isPaid ? '#16a34a' :
                               payment.txid ? '#3b82f6' : '#9ca3af'
                             }`
                           }}
@@ -454,15 +493,20 @@ const createPayment = async () => {
                         >
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
                             <span style={{ fontSize: '12px', fontWeight: 600, color: '#111827' }}>Payment #{payment.payment_id}</span>
-                            <span style={{ fontSize: '11px', color: hasError ? '#dc2626' : '#6b7280', fontWeight: hasError ? 600 : 400 }}>
-                              {hasError ? '⚠️ FAILED' : payment.status}
+                            <span style={{
+                              fontSize: '11px', fontWeight: 600,
+                              color: hasError ? '#dc2626' : isPaid ? '#16a34a' : payment.txid ? '#2563eb' : '#9ca3af'
+                            }}>
+                              {hasError ? '⚠️ Failed' : isPaid ? '✓ Confirmed' : payment.txid ? 'Pending' : payment.status}
                             </span>
                           </div>
                           {payment.amount_received_sats !== null && (
                             <div style={{ fontSize: '11px', color: '#6b7280' }}>{payment.amount_received_sats.toLocaleString()} sats</div>
                           )}
                           <div style={{ fontSize: '10px', color: '#9ca3af', marginTop: '4px' }}>
-                            {payment.txid ? `${payment.txid.substring(0, 16)}...` : payment.address.substring(0, 20) + '...'}
+                            {payment.txid
+                              ? `${payment.txid.substring(0, 20)}...`
+                              : payment.address.substring(0, 20) + '...'}
                           </div>
                           {hasError && (
                             <div style={{ fontSize: '10px', color: '#dc2626', marginTop: '4px', fontWeight: 600 }}>⚠️ Forward failed - needs manual processing</div>
@@ -472,6 +516,30 @@ const createPayment = async () => {
                     })}
                   </div>
                 )}
+
+                {previousPayments.length > HISTORY_PREVIEW && (
+                  <p style={{ fontSize: '11px', color: '#9ca3af', textAlign: 'center', margin: '-8px 0 0' }}>
+                    ↑ Scroll to see all {previousPayments.length} transactions
+                  </p>
+                )}
+
+                <button
+                  onClick={fetchPreviousPayments}
+                  disabled={loadingHistory}
+                  style={{
+                    width: '100%', padding: '10px', fontWeight: 600, borderRadius: '0px',
+                    border: '1px solid #2563eb', background: 'white', color: '#2563eb',
+                    cursor: loadingHistory ? 'not-allowed' : 'pointer', fontSize: '13px',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', marginLeft: 0,
+                    transition: 'background 0.2s',
+                  }}
+                  onMouseEnter={(e) => { if (!loadingHistory) e.currentTarget.style.background = '#eff6ff'; }}
+                  onMouseLeave={(e) => { e.currentTarget.style.background = 'white'; }}
+                >
+                  <RefreshCw style={{ width: '14px', height: '14px', animation: loadingHistory ? 'spin 1s linear infinite' : 'none' }} />
+                  {loadingHistory ? 'Reloading…' : 'Reload History'}
+                </button>
+
                 <button onClick={() => setStep('agreement')} style={{ width: '100%', padding: '12px', background: '#2563eb', color: 'white', fontWeight: 600, border: 'none', cursor: 'pointer', fontSize: '13px', marginLeft: '0px', borderRadius: '0px', transition: 'background 0.2s' }}
                   onMouseEnter={(e) => e.currentTarget.style.background = '#1e4ec9'}
                   onMouseLeave={(e) => e.currentTarget.style.background = '#2563eb'}
@@ -550,10 +618,13 @@ const createPayment = async () => {
                   </div>
                   {copied && <p style={{ fontSize: '13px', color: '#16a34a', marginTop: '4px', fontWeight: 500, marginBottom: 0 }}>✓ Address copied!</p>}
                 </div>
-                <button onClick={checkPaymentStatus} style={{ width: '100%', padding: '12px', background: '#2563eb', borderRadius: '0px', color: 'white', fontWeight: 600, border: 'none', cursor: 'pointer', fontSize: '13px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', marginLeft: '0px', transition: 'background 0.2s' }}
-                  onMouseEnter={(e) => e.currentTarget.style.background = '#1e4ec9'}
-                  onMouseLeave={(e) => e.currentTarget.style.background = '#2563eb'}
-                >Check Payment Status</button>
+                <button onClick={checkPaymentStatus} disabled={isRefreshing} style={{ width: '100%', padding: '12px', background: '#2563eb', borderRadius: '0px', color: 'white', fontWeight: 600, border: 'none', cursor: isRefreshing ? 'not-allowed' : 'pointer', fontSize: '13px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', marginLeft: '0px', transition: 'background 0.2s', opacity: isRefreshing ? 0.7 : 1 }}
+                  onMouseEnter={(e) => { if (!isRefreshing) e.currentTarget.style.background = '#1e4ec9'; }}
+                  onMouseLeave={(e) => { e.currentTarget.style.background = '#2563eb'; }}
+                >
+                  <RefreshCw style={{ width: '15px', height: '15px', animation: isRefreshing ? 'spin 1s linear infinite' : 'none' }} />
+                  {isRefreshing ? 'Checking…' : 'Check Payment Status'}
+                </button>
                 {error && (
                   <div style={{ background: '#fef2f2', border: '1px solid #fecaca', padding: '12px', color: '#991b1b', fontSize: '13px', display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
                     <AlertCircle style={{ width: '18px', height: '18px', flexShrink: 0, marginTop: '2px' }} />
@@ -571,9 +642,18 @@ const createPayment = async () => {
               </div>
             )}
 
-            {/* CONFIRMING */}
+            {/* CONFIRMING — txid detected, waiting for BTCPay to settle */}
             {step === 'confirming' && status && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+                {cameFromHistory && (
+                  <button
+                    onClick={() => { setCameFromHistory(false); setStep('history'); }}
+                    style={{ display: 'flex', alignItems: 'center', gap: '6px', background: 'none', border: 'none', cursor: 'pointer', color: '#2563eb', fontSize: '13px', fontWeight: 600, padding: '0', alignSelf: 'flex-start' }}
+                  >
+                    <ArrowLeft style={{ width: '15px', height: '15px' }} />
+                    Back to History
+                  </button>
+                )}
                 <div style={{ textAlign: 'center' }}>
                   <div style={{ width: '64px', height: '64px', background: error ? '#fee2e2' : '#dbeafe', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 12px' }}>
                     {error ? <AlertCircle style={{ width: '32px', height: '32px', color: '#dc2626' }} /> : <Clock style={{ width: '32px', height: '32px', color: '#2563eb', animation: 'pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite' }} />}
@@ -582,7 +662,7 @@ const createPayment = async () => {
                     {error ? 'Payment Issue Detected' : 'Transaction Detected'}
                   </h3>
                   <p style={{ color: '#6b7280', margin: '8px 0 0 0', fontSize: '13px' }}>
-                    {error ? 'Payment stuck - manual intervention required' : 'Waiting for blockchain settlement'}
+                    {error ? 'Payment stuck - manual intervention required' : 'Waiting for network confirmation…'}
                   </p>
                 </div>
                 {!error && (
@@ -629,68 +709,29 @@ const createPayment = async () => {
                     >Copy Support Info</button>
                   </div>
                 )}
-                <button onClick={checkPaymentStatus} style={{ width: '100%', padding: '12px', background: '#2563eb', borderRadius: '0px', color: 'white', fontWeight: 600, border: 'none', cursor: 'pointer', fontSize: '13px', marginLeft: '0px', transition: 'background 0.2s' }}
-                  onMouseEnter={(e) => e.currentTarget.style.background = '#1e4ec9'}
-                  onMouseLeave={(e) => e.currentTarget.style.background = '#2563eb'}
-                >Refresh Status</button>
+                {renderRefreshButton()}
                 <button onClick={handleClose} style={{ width: '100%', padding: '10px', background: 'transparent', color: '#6b7280', fontWeight: 600, border: 'none', cursor: 'pointer', fontSize: '13px', display: 'flex', alignItems: 'center', justifyContent: 'center', marginLeft: '0px', gap: '6px' }}>Close</button>
               </div>
             )}
 
-            {/* FORWARDING */}
-            {step === 'forwarding' && status && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-                <div style={{ textAlign: 'center' }}>
-                  <div style={{ width: '64px', height: '64px', background: '#f3e8ff', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 12px' }}>
-                    <Loader2 style={{ width: '32px', height: '32px', color: '#9333ea', animation: 'spin 1s linear infinite' }} />
-                  </div>
-                  <h3 style={{ fontSize: '16px', fontWeight: 600, color: '#1f2937', marginBottom: '8px', margin: 0 }}>Forwarding Payment</h3>
-                  <p style={{ color: '#6b7280', margin: '8px 0 0 0', fontSize: '13px' }}>Your payment is being forwarded to the lawyer</p>
-                </div>
-                <div style={{ background: '#eff6ff', border: '1px solid #bfdbfe', padding: '12px' }}>
-                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
-                    <AlertCircle style={{ width: '16px', height: '16px', color: '#2563eb', flexShrink: 0, marginTop: '2px' }} />
-                    <div style={{ fontSize: '12px', color: '#1e40af', lineHeight: '1.5' }}>
-                      Almost done! You can close this window. The forwarder runs in the background every 60 seconds.
-                    </div>
-                  </div>
-                </div>
-                {renderProgressBar()}
-                <div style={{ background: '#f9fafb', border: '1px solid #e5e7eb', padding: '16px' }}>
-                  <h4 style={{ fontSize: '12px', fontWeight: 600, color: '#111827', margin: '0 0 12px 0' }}>Payment Details</h4>
-                  {status.amount_received_sats !== null && status.amount_received_sats > 0 && (
-                    <div style={{ marginBottom: '12px' }}>
-                      <div style={{ fontSize: '10px', color: '#6b7280', marginBottom: '4px' }}>Amount Received:</div>
-                      <div style={{ fontSize: '12px', fontWeight: 600, color: '#2563eb' }}>{status.amount_received_sats.toLocaleString()} sats</div>
-                    </div>
-                  )}
-                  {status.txid && (
-                    <div>
-                      <div style={{ fontSize: '10px', color: '#6b7280', marginBottom: '4px' }}>Transaction ID:</div>
-                      <a href={`https://mempool.space/testnet/tx/${status.txid}`} target="_blank" rel="noopener noreferrer"
-                        style={{ display: 'flex', alignItems: 'center', gap: '6px', fontFamily: 'monospace', fontSize: '12px', color: '#2563eb', textDecoration: 'none', background: 'white', padding: '8px', border: '1px solid #e5e7eb', wordBreak: 'break-all', transition: 'background 0.2s', justifyContent: 'center' }}
-                        onMouseEnter={(e) => e.currentTarget.style.background = '#f3f4f6'}
-                        onMouseLeave={(e) => e.currentTarget.style.background = 'white'}
-                      >
-                        <span style={{ flex: 1, textAlign: 'center' }}>{status.txid}</span>
-                        <ExternalLink style={{ width: '14px', height: '14px', flexShrink: 0 }} />
-                      </a>
-                    </div>
-                  )}
-                </div>
-                <button onClick={handleClose} style={{ width: '100%', padding: '10px', background: 'transparent', color: '#6b7280', fontWeight: 600, border: 'none', cursor: 'pointer', fontSize: '13px', display: 'flex', alignItems: 'center', justifyContent: 'center', marginLeft: '0px', gap: '6px' }}>Close</button>
-              </div>
-            )}
-
-            {/* SUCCESS */}
+            {/* SUCCESS — paid=true from BTCPay, forwarding happens silently in background */}
             {step === 'success' && status && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', textAlign: 'center' }}>
+                {cameFromHistory && (
+                  <button
+                    onClick={() => { setCameFromHistory(false); setStep('history'); }}
+                    style={{ display: 'flex', alignItems: 'center', gap: '6px', background: 'none', border: 'none', cursor: 'pointer', color: '#2563eb', fontSize: '13px', fontWeight: 600, padding: '0', alignSelf: 'flex-start' }}
+                  >
+                    <ArrowLeft style={{ width: '15px', height: '15px' }} />
+                    Back to History
+                  </button>
+                )}
                 <div style={{ width: '80px', height: '80px', background: '#dcfce7', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 12px', animation: 'bounce 1s' }}>
                   <CheckCircle2 style={{ width: '48px', height: '48px', color: '#16a34a' }} />
                 </div>
                 <div>
                   <h3 style={{ fontSize: '18px', fontWeight: 600, color: '#16a34a', marginBottom: '8px', margin: 0 }}>Payment Successful!</h3>
-                  <p style={{ color: '#6b7280', margin: '8px 0 0 0', fontSize: '13px' }}>Payment forwarded to lawyer</p>
+                  <p style={{ color: '#6b7280', margin: '8px 0 0 0', fontSize: '13px' }}>Your payment has been confirmed</p>
                 </div>
                 {renderProgressBar()}
                 <div style={{ background: '#f0fdf4', border: '2px solid #bbf7d0', padding: '16px', textAlign: 'left' }}>
@@ -702,7 +743,7 @@ const createPayment = async () => {
                     </div>
                   )}
                   {status.txid && (
-                    <div style={{ marginBottom: '12px' }}>
+                    <div>
                       <div style={{ fontSize: '10px', color: '#6b7280', marginBottom: '4px' }}>Your Payment TXID:</div>
                       <a href={`https://mempool.space/testnet/tx/${status.txid}`} target="_blank" rel="noopener noreferrer"
                         style={{ display: 'flex', alignItems: 'center', gap: '6px', fontFamily: 'monospace', fontSize: '11px', color: '#2563eb', textDecoration: 'none', background: 'white', padding: '8px', border: '1px solid #bbf7d0', wordBreak: 'break-all', transition: 'background 0.2s' }}
@@ -710,21 +751,6 @@ const createPayment = async () => {
                         onMouseLeave={(e) => e.currentTarget.style.background = 'white'}
                       >
                         <span style={{ flex: 1 }}>{status.txid}</span>
-                        <ExternalLink style={{ width: '14px', height: '14px', flexShrink: 0 }} />
-                      </a>
-                    </div>
-                  )}
-                  {status.forward_txid && (
-                    <div style={{ paddingTop: '8px', borderTop: '2px solid #16a34a' }}>
-                      <div style={{ fontSize: '10px', color: '#6b7280', marginBottom: '4px' }}>
-                        <strong style={{ color: '#16a34a' }}>Forwarded to Lawyer:</strong>
-                      </div>
-                      <a href={`https://mempool.space/testnet/tx/${status.forward_txid}`} target="_blank" rel="noopener noreferrer"
-                        style={{ display: 'flex', alignItems: 'center', gap: '6px', fontFamily: 'monospace', fontSize: '11px', color: '#16a34a', textDecoration: 'none', background: '#f0fdf4', padding: '8px', border: '2px solid #16a34a', wordBreak: 'break-all', transition: 'background 0.2s', fontWeight: 600 }}
-                        onMouseEnter={(e) => e.currentTarget.style.background = '#dcfce7'}
-                        onMouseLeave={(e) => e.currentTarget.style.background = '#f0fdf4'}
-                      >
-                        <span style={{ flex: 1 }}>{status.forward_txid}</span>
                         <ExternalLink style={{ width: '14px', height: '14px', flexShrink: 0 }} />
                       </a>
                     </div>
@@ -740,6 +766,15 @@ const createPayment = async () => {
             {/* EXPIRED */}
             {step === 'expired' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', textAlign: 'center' }}>
+                {cameFromHistory && (
+                  <button
+                    onClick={() => { setCameFromHistory(false); setStep('history'); }}
+                    style={{ display: 'flex', alignItems: 'center', gap: '6px', background: 'none', border: 'none', cursor: 'pointer', color: '#2563eb', fontSize: '13px', fontWeight: 600, padding: '0', alignSelf: 'flex-start' }}
+                  >
+                    <ArrowLeft style={{ width: '15px', height: '15px' }} />
+                    Back to History
+                  </button>
+                )}
                 <div style={{ width: '64px', height: '64px', background: '#fee2e2', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 12px' }}>
                   <AlertCircle style={{ width: '32px', height: '32px', color: '#dc2626' }} />
                 </div>
@@ -803,7 +838,7 @@ const createPayment = async () => {
                     <div style={{ fontSize: '11px', color: '#7f1d1d', marginTop: '8px', fontStyle: 'italic' }}>💡 Click above to copy all details, then contact support for manual forwarding.</div>
                   </div>
                 )}
-                <button onClick={() => { setAgreed(false); setPaymentData(null); setStatus(null); setError(null); setStep('agreement'); }}
+                <button onClick={() => { setAgreed(false); setPaymentDataSynced(null); setStatus(null); setError(null); setStep('agreement'); }}
                   style={{ width: '100%', padding: '12px', background: '#2563eb', color: 'white', fontWeight: 600, border: 'none', cursor: 'pointer', fontSize: '13px', marginLeft: '0px', borderRadius: '0px', transition: 'background 0.2s' }}
                   onMouseEnter={(e) => e.currentTarget.style.background = '#1e4ec9'}
                   onMouseLeave={(e) => e.currentTarget.style.background = '#2563eb'}
