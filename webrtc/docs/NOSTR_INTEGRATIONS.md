@@ -65,4 +65,24 @@ Event format and parsing (implementation notes):
 
 ---
 
+## Dummy Accounts Used in Testing and Demonstration
+
+### Saul Goodman
+- **npub:** `npub1q4eg9xkd2mck5wkk90dhwrmw0pqxd503rtqhdak4z9ejjr74sgnsksx0f9`
+- **nsec:** `nsec18yf9p8unzkmyr7lwrc0ra0l8gs0lgz26dult5zljhhxhllh5x46svvmlru`
+
+### Phoenix Wright
+- **npub:** `npub1rhpuxj3k4ca44xp8v5sr6fdar7rf833n7leug5770yk6kf9xellqds3zdv`
+- **nsec:** `nsec1srhfhnazvcsd4x3fyn4gczrn022dj07xuzs8n6a0vtrus0pug58sjlyl0t`
+
+### Miles Edgeworth
+- **npub:** `npub18ck0u2alggwhmjsx3a9q92g3xcldek676y9cs7654gwpjqg0fuussee7v3`
+- **nsec:** `nsec1ez94rdd2lugzq9gktfvdt262lndguts5kckf54zw5rtak9363r5qkexduj`
+
+### Harvey Specter
+- **npub:** `npub1j7shqe3r77rztj042khljustd9gh9nl5nufatrqnyylw9074n2gs6jvudd`
+- **nsec:** `nsec1k96ecx90f0v5x4y65zvh7n6ltyhtct9zpw4a85uvf3uppn0rmxzs0z8eud`
+
+---
+
 This file reflects runtime patterns in `src/components/States/NostrStates.tsx` and `src/components/Client/Calendar/calendar.tsx`.
