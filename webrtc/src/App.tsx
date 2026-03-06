@@ -1,6 +1,7 @@
 import './App.css'
 import { Container, Row, Col, Navbar, Nav } from 'react-bootstrap';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
+import { LANDING_PAGE_DESCRIPTION } from './constants/texts';
 
 /** Landing page: nav with Login link and short Auto Drafter description. */
 function App() {
@@ -9,7 +10,7 @@ function App() {
   return (
     <>
       <Navbar bg="light" expand="lg" className='shadow-sm px-5' fixed='top'>
-        <Navbar.Brand style={{fontWeight: 'bold'}}>Auto Drafter</Navbar.Brand>
+        <Navbar.Brand as={Link} to="/" style={{fontWeight: 'bold', cursor: 'pointer'}}>Auto Drafter</Navbar.Brand>
         <Navbar.Toggle aria-controls='basic-navbar-nav'/>
         <Navbar.Collapse id='basic-navbar-nav'>
           <Nav className='ms-auto'>
@@ -26,11 +27,8 @@ function App() {
         </Row>
 
         <Row className='px-5 d-none d-md-flex' style={{maxWidth: '70%'}}>
-          <Col >
-            <p>Auto Drafter is an advanced document automation tool specifically designed for law firms and legal professionals. 
-            It streamlines the process of generating various legal documents, such as letters, judicial affidavits, pleadings, 
-            and other necessary filings. By utilizing templates and customizable fields, Auto Drafter enhances efficiency, 
-            reduces errors, and saves time for legal practitioners.</p>
+          <Col>
+            <p>{LANDING_PAGE_DESCRIPTION}</p>
           </Col>
         </Row>
       </Container>
