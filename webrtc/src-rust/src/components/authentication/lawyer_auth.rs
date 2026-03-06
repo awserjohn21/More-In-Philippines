@@ -10,17 +10,13 @@ use bardecoder::{default_decoder};
 use reqwest::Client;
 use rand::{distributions::Alphanumeric, Rng};
 use base64::{engine::general_purpose, Engine as _};
-
+use chrono::{DateTime, Utc, Duration as ChronoDuration};
 use nostr::prelude::*;
-
 use secp256k1::{
     All, Keypair, Message, Secp256k1,
     SecretKey as SecpSecretKey, XOnlyPublicKey,
 };
-
 use sha2::{Digest, Sha256};
-
-
 
 use crate::components::structs::auth::{
     Base64Request, 
@@ -36,8 +32,13 @@ use crate::components::structs::auth::{
     PromotionRequest
 }; 
 use crate::components::database::database_query::create_room_for_user;
-use crate::components::authentication::global_auth::{verify_signature, create_jwt};
+use crate::components::authentication::global_auth::{verify_signature, create_jwt, extract_jti};
+use crate::components::enums::auth::TokenType;
 
+/// Verifies a lawyer login request.
+/// 
+/// Similar to client login, but assigns the "lawyer" role. If the user is not 
+/// already marked as a lawyer in the DB, it returns a `needs_verification` status.
 pub async fn verify_lawyer_login(
     pool: web::Data<sqlx::PgPool>,
     store: web::Data<ChallengeStore>,
@@ -114,57 +115,103 @@ pub async fn verify_lawyer_login(
         }
     };
 
-    // 🚨 Check lawyer status
-    if !user.is_lawyer {
-        return HttpResponse::Ok().json(serde_json::json!({
-            "status": "needs_verification",
-            "message": "Lawyer verification required",
-            "redirect_to": "/admin/verification",
-            "npub": user.npub
-        }));
+    let access_token = match create_jwt (user.npub.clone(), user.id, "lawyer".to_string(), TokenType::Access) {
+        Ok(token) => token,
+        Err(_) => return HttpResponse::InternalServerError().body("Failed to create access token"),
+    };
+
+    let refresh_token = match create_jwt(user.npub.clone(), user.id, "lawyer".to_string(), TokenType::Refresh) {
+        Ok(token) => token,
+        Err(_) => return HttpResponse::InternalServerError().body("Failed to create refresh token"),
+    };
+    
+    let jti = match extract_jti(&refresh_token).await {
+        Some(jti) => jti,
+        None => {
+            eprintln!("Failed to extract JTI from refresh token");
+            return HttpResponse::InternalServerError().body("Failed to extract JTI from refresh token");
+        }
+    };
+
+    // Always set cookie
+    let access_cookie = Cookie::build("access_token", access_token.clone())
+        .path("/")
+        .http_only(true)
+        .same_site(SameSite::None)
+        .secure(true) // true in prod
+        .expires(OffsetDateTime::now_utc() + Duration::hours(1))
+        .finish();
+    
+    let refresh_cookie = Cookie::build("refresh_token", refresh_token.clone())
+        .path("/")
+        .http_only(true)
+        .same_site(SameSite::None)
+        .secure(true) // true in prod
+        .expires(OffsetDateTime::now_utc() + Duration::days(30))
+        .finish();
+    
+    let expiration = Utc::now() + ChronoDuration::days(30);
+    let created_at = Utc::now();
+
+    match sqlx::query!(
+        "
+        INSERT INTO refresh_tokens (user_id, token_hash, created_at, expires_at) 
+        VALUES ($1, $2, $3, $4)
+        ON CONFLICT (user_id) 
+        DO UPDATE SET 
+            token_hash = EXCLUDED.token_hash, 
+            created_at = EXCLUDED.created_at, 
+            expires_at = EXCLUDED.expires_at
+        ",
+        user.id as i64,
+        jti,
+        created_at,
+        expiration
+    )
+    .execute(pool.get_ref())
+    .await
+    {
+        Ok(_) => {
+            println!("Access token stored successfully for user_id: {}", user.id);
+        },
+        Err(e) => {
+            eprintln!("Failed to insert refresh token: {}", e);
+            return HttpResponse::InternalServerError().body("Failed to insert refresh token");
+        }
     }
 
-    // ✅ Normal lawyer login
+    // 🚨 Check lawyer status
+    if !user.is_lawyer {
+        // User exists but needs verification
+        return HttpResponse::Ok()
+            .cookie(access_cookie)
+            .json(serde_json::json!({
+                "status": "needs_verification",
+                "message": "Lawyer verification required",
+                "redirect_to": "/admin/verification",
+                "npub": user.npub,
+                "token": access_token
+            }));
+    }
+    // ✅ Verified lawyer login
     let _ = sqlx::query!("UPDATE rooms SET active = TRUE WHERE room_id = $1", user.id)
         .execute(pool.get_ref())
         .await;
 
-    match create_jwt(user.npub.clone(), user.id, "lawyer".to_string()) {
-        Ok(token) => {
-            let cookie = Cookie::build("auth_token", token)
-                .path("/")
-                .http_only(true)
-                .same_site(SameSite::None)
-                .secure(true) // set to true in prod
-                .expires(OffsetDateTime::now_utc() + Duration::hours(1))
-                .finish();
-
-            // added another cookie for npub extraction used for calendar - nostr integration
-            let user_cookie = Cookie::build("npub", user.npub.clone())
-                .path("/")
-                .http_only(false) // JS can read this
-                .same_site(SameSite::None)
-                .secure(true)
-                .domain("localhost")
-                .expires(OffsetDateTime::now_utc() + Duration::hours(1))
-                .finish();
-
-            HttpResponse::Ok()
-                .cookie(cookie)
-                .cookie(user_cookie)
-                .json(serde_json::json!({
-                    "status": "ok",
-                    "message": "Lawyer login successful",
-                    "npub": user.npub
-                }))
-        }
-        Err(_) => HttpResponse::InternalServerError().json(serde_json::json!({
-            "status": "error",
-            "message": "Failed to generate token"
-        })),
-    }
+    HttpResponse::Ok()
+        .cookie(refresh_cookie)
+        .json(serde_json::json!({
+            "status": "ok",
+            "message": "Lawyer login successful",
+            "npub": user.npub,
+            "token": access_token
+        }))
 }
 
+/// Promotes a user to lawyer status by their npub.
+/// 
+/// Sets `is_lawyer = true` in the DB and creates a dedicated room for them.
+/// Returns an error if the user is not found or is already a lawyer.
 pub async fn promote_user(
     pool: web::Data<sqlx::PgPool>,
     form: web::Json<PromotionRequest>,
@@ -238,7 +285,9 @@ pub async fn promote_user(
     }
 }
 
-// ===============QR ID Verfication===============
+/// Decodes a base64 image string and extracts QR code content.
+/// 
+/// Validates that the QR content matches the expected IBP verification URL.
 fn decode_qr(base64_str: &str) -> Result<String, Box<dyn std::error::Error>> {
     println!("Striping base64 prefix...");
 
@@ -270,11 +319,15 @@ fn decode_qr(base64_str: &str) -> Result<String, Box<dyn std::error::Error>> {
     Err("No valid QR code found".into())
 }
 
+/// Returns a random 5-digit number (10000..99999) for IBP API.
 fn generate_5_digits() -> u64 {
     let mut rng = rand::thread_rng();
     rng.gen_range(10000..99999)
 }
 
+/// Requests an access token from the IBP rest-api.
+/// 
+/// Used for subsequent ID verification requests.
 async fn request_api() -> Result<String, Box<dyn std::error::Error>> {
     println!("Requesting API...");
 
@@ -309,6 +362,9 @@ async fn request_api() -> Result<String, Box<dyn std::error::Error>> {
 
 }
 
+/// Verifies a user's IBP ID via a scanned QR code image.
+/// 
+/// Decodes the QR, obtains an API key from IBP, and performs the verification request.
 pub async fn verify_id(req: web::Json<Base64Request>) -> impl Responder {
     println!("Verifying ID...");
 
@@ -336,7 +392,9 @@ pub async fn verify_id(req: web::Json<Base64Request>) -> impl Responder {
     }
 }
 
-// ===============Lawyer Metadata Verfication===============
+/// Digitally signs lawyer metadata for Nostr.
+/// 
+/// Hashes the custom metadata, adds attestation and other tags, and sets the event kind to 10777.
 pub async fn sign_lawyer(
     mut event: web::Json<NostrEventPayload>,
 ) -> impl Responder {
@@ -410,6 +468,9 @@ pub async fn sign_lawyer(
     HttpResponse::Ok().json(event)
 }
 
+/// Verifies the attestation signature on a lawyer metadata event.
+/// 
+/// Checks the signature against the AUTODRAFTER_SECRET's public key.
 pub async fn verify_attribute(
     req: HttpRequest,
     mut event: web::Json<NostrEventPayload>,
@@ -452,6 +513,9 @@ pub async fn verify_attribute(
     };
 }
 
+/// Hashes custom metadata for signing.
+/// 
+/// Serializes the metadata to JSON and returns a SHA256 digest.
 fn hash_metadata(metadata: &CustomMetadata) -> Result<Message, Box<dyn std::error::Error>> {
     let metadata_string = match serde_json::to_string(metadata) {
         Ok(string) => string,
@@ -465,6 +529,7 @@ fn hash_metadata(metadata: &CustomMetadata) -> Result<Message, Box<dyn std::erro
     Ok(Message::from_digest(hashed_metadata))
 }
 
+/// Signs a message digest with the internal secret key.
 fn sign_hash(message_digest: &Message) -> secp256k1::schnorr::Signature {
     let (secp, key_pair) = create_secp();
 
@@ -472,6 +537,7 @@ fn sign_hash(message_digest: &Message) -> secp256k1::schnorr::Signature {
     secp.sign_schnorr(&message_digest, &key_pair)
 }
 
+/// Creates a Secp256k1 context and loads the keypair from environment variables.
 fn create_secp() -> (Secp256k1<All>, Keypair) {
     let secp = Secp256k1::new();
 

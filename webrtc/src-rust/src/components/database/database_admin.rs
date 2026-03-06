@@ -1,14 +1,15 @@
 use actix_web::{web, HttpResponse, Responder, HttpRequest};
 
 use crate::components::structs::auth::UserInfo; 
-use crate::components::structs::database::{RoomInfo, DataInfo};
-use crate::components::authentication::global_auth::check_auth;
+use crate::components::structs::database::{RoomInfo, DataInfo, RequestApproval};
+use crate::components::authentication::global_auth::check_auth_bearer;
 
-
-
-// Get User Info Authentication
+/// Fetches information for the currently authenticated user.
+/// 
+/// Returns a JSON response containing the user's ID, npub, and lawyer status.
+/// Requires a valid Bearer token.
 pub async fn get_user_info(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
-    let claims = match check_auth(&req) {
+    let claims = match check_auth_bearer(&req) {
         Ok(c) => c,
         Err(resp) => return resp,
     };
@@ -27,10 +28,12 @@ pub async fn get_user_info(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
     }
 }
 
-
-// Get User Room
+/// Fetches the room associated with the authenticated user.
+/// 
+/// Returns room details (ID, name, user count, active status) in JSON format.
+/// Requires a valid Bearer token.
 pub async fn get_user_room(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
-    let claims = match check_auth(&req) {
+    let claims = match check_auth_bearer(&req) {
         Ok(c) => c,
         Err(resp) => return resp,
     };
@@ -49,13 +52,15 @@ pub async fn get_user_room(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
     }
 }
 
-
-// Get Ticket Specific to User
+/// Fetches ticket data associated with the authenticated lawyer.
+/// 
+/// Returns a list of `DataInfo` objects (tickets) in JSON format.
+/// Requires a valid Bearer token.
 pub async fn get_data(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>
 ) -> impl Responder {
-    let claims = match check_auth(&req) {
+    let claims = match check_auth_bearer(&req) {
         Ok(c) => c,
         Err(resp) => return resp,
     };
@@ -73,6 +78,107 @@ pub async fn get_data(
         Ok(tickets) => HttpResponse::Ok().json(tickets),
         Err(e) => {
             eprintln!("Database query failed: {:?}", e);
+            HttpResponse::InternalServerError().body("Database error")
+        }
+    }
+}
+
+/// Fetches pending approval requests for the authenticated lawyer.
+/// 
+/// Returns a list of `RequestApproval` objects in JSON format.
+/// Requires a valid Bearer token.
+pub async fn fetch_approvals (
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>
+) -> impl Responder {
+    let claims = match check_auth_bearer(&req) {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+    
+    let result = sqlx::query_as!(
+        RequestApproval,
+        "Select id, lawyer_id, document1, document2, status, created_at::date as created_at, updated_at::date as updated_at from approval WHERE lawyer_id = $1",
+        claims.user_id
+    ).
+    fetch_all(pool.get_ref())
+    .await;
+
+    match result {
+        Ok(approvals) => HttpResponse::Ok().json(approvals),
+        Err(e) => {
+            eprintln!("Database query failed: {:?}", e);
+            HttpResponse::InternalServerError().body("Database error")
+        }
+    }
+}
+
+/// Approves a specific approval request.
+/// 
+/// Updates the request status to 'approved' and sets the `updated_at` timestamp.
+/// Requires a valid Bearer token and an ID in the URL path.
+pub async fn approve_request(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+    path: web::Path<i64>,
+) -> impl Responder {
+    let _claims = match check_auth_bearer(&req) {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+
+    let approval_id = path.into_inner();
+
+    let result = sqlx::query!(
+        "UPDATE approval SET status = 'approved', updated_at = NOW() WHERE id = $1",
+        approval_id
+    )
+    .execute(pool.get_ref())
+    .await;
+
+    match result {
+        Ok(res) if res.rows_affected() == 0 => {
+            HttpResponse::NotFound().body("Approval request not found")
+        }
+        Ok(_) => HttpResponse::Ok().json(serde_json::json!({ "message": "Approved" })),
+        Err(e) => {
+            eprintln!("Failed to approve request: {:?}", e);
+            HttpResponse::InternalServerError().body("Database error")
+        }
+    }
+}
+
+
+/// Rejects a specific approval request.
+/// 
+/// Updates the request status to 'rejected' and sets the `updated_at` timestamp.
+/// Requires a valid Bearer token and an ID in the URL path.
+pub async fn reject_request(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+    path: web::Path<i64>,
+) -> impl Responder {
+    let _claims = match check_auth_bearer(&req) {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+
+    let approval_id = path.into_inner();
+
+    let result = sqlx::query!(
+        "UPDATE approval SET status = 'rejected', updated_at = NOW() WHERE id = $1",
+        approval_id
+    )
+    .execute(pool.get_ref())
+    .await;
+
+    match result {
+        Ok(res) if res.rows_affected() == 0 => {
+            HttpResponse::NotFound().body("Approval request not found")
+        }
+        Ok(_) => HttpResponse::Ok().json(serde_json::json!({ "message": "Rejected" })),
+        Err(e) => {
+            eprintln!("Failed to reject request: {:?}", e);
             HttpResponse::InternalServerError().body("Database error")
         }
     }

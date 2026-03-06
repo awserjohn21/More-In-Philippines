@@ -1,0 +1,73 @@
+version: "3.9"
+
+services:
+  # 1. Database Service (Existing)
+  test-db:
+    image: postgres:16
+    container_name: auto_drafter_test_db
+    # Port mapping is optional here, as the backend will connect via the internal network
+    # - "5433:5432" 
+    # ports:
+    #   - "5433:5432"
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ./db/dump.sql:/docker-entrypoint-initdb.d/01_schema.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # 2. Rust Backend Server Service (New)
+  backend:
+    build:
+      context: . # Build context is the current directory (where Dockerfile.backend is)
+      dockerfile: Dockerfile.backend
+    container_name: auto_drafter_backend
+    ports:
+      - "6969:6969" # Map a port to access the API from your host machine
+    environment:
+      # Inject the connection string using the service name as the host
+      DATABASE_URL: ${DATABASE_URL}
+      USE_HTTPS: "false" # Example of another environment variable
+      JWT_SECRET: ${JWT_SECRET}
+      # Any other necessary environment variables for your Rust server
+    depends_on:
+      test-db:
+        condition: service_healthy # Wait until the database passes its health check
+    healthcheck:
+      # Run curl against your internal port. 
+      # '|| exit 1' ensures the check fails if curl fails.
+      test: ["CMD-SHELL", "curl -f http://localhost:6969/health || exit 1"]
+      interval: 5s      # Check every 5 seconds
+      timeout: 5s       # Fail if check takes longer than 5s
+      retries: 5        # Mark 'unhealthy' after 5 failures
+      start_period: 5s  # Give the app 5s to boot before counting failures
+
+  # 3. Newman Testing Service (New)
+  newman:
+    image: postman/newman:alpine # Lightweight Newman image
+    container_name: auto_drafter_newman_tests
+    command: >
+      run /etc/newman/collection.json
+      --environment /etc/newman/environment.json
+      --env-var "baseUrl=http://backend:6969"
+      --env-var "JWT_SECRET=${JWT_SECRET}"
+      --reporters cli,json
+      --reporter-json-export /etc/newman/report.json
+    volumes:
+      - ./postman/collection.json:/etc/newman/collection.json:ro
+      - ./postman/environment.json:/etc/newman/environment.json:ro
+      - ./reports:/etc/newman/reports # Directory to store test reports on your host
+    depends_on:
+      backend:
+        condition: service_healthy # Wait until the backend container is running
+    environment:
+      # Use the internal service name and port for the API endpoint
+      # The environment.json should typically use a variable for the base URL,
+      # which you can set here or within the environment.json itself as `http://backend:8080`
+      # Assuming your environment.json uses a variable that points to the base URL
+      NEWMAN_BASE_URL: http://backend:6969

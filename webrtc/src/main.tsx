@@ -8,9 +8,15 @@ import Routes from './components/Routes/Routes.tsx'
 
 
 
+/**
+ * Application entry point.
+ * 
+ * Initializes the React application, sets up routing with `react-router-dom`,
+ * and renders the root component within `React.StrictMode`.
+ */
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    
+
     <Routes />
 
   </StrictMode>,

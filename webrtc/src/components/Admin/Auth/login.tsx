@@ -4,16 +4,18 @@ import { bytesToHex } from "@noble/hashes/utils"; // used to convert challenge t
 
 import { nip19, getPublicKey, getEventHash } from "nostr-tools";
 import { schnorr } from "@noble/curves/secp256k1";
-import axios from "axios";
-import { API_URL } from "../../../config/api";
+import api from "../../Utils/apiClient";
 
-import { useLoginState } from "../../States/AuthStates";
+import { useLoginState, useTokenState } from "../../States/AuthStates";
 import { hexToBytes } from "nostr-tools/utils";
 
+/** Admin login page: extension (NIP-07) or manual nsec; verifies with backend and stores token, redirects to dashboard or verification. */
 function Login() {
   const { formData, setFormData, clearFormData } = useLoginState((state) => state);
+  const setAccessToken = useTokenState((state) => state.setAccessToken);
   const navigate = useNavigate();
 
+  /** Updates login form state by key from input event. */
   const handleInputChange = (
     key: string,
     event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>
@@ -21,19 +23,25 @@ function Login() {
     setFormData(key, event.target.value);
   };
 
+  /** Sends npub + signature + event to backend; stores token and redirects to dashboard or verification. */
   const verifyLogin = async (npub: string, signature: string, eventToSign: any) => {
     
-    const verifyResp = await axios.post(
-      `${API_URL}/api/login/verify_lawyer`,
-      {
-        npub,
-        signature: signature,
-        event: eventToSign
-      },
-      { withCredentials: true }
-    );
+    const verifyResp = await api.post(`/api/login/verify_lawyer`, {
+      npub,
+      signature: signature,
+      event: eventToSign
+    }, { withCredentials: true });
 
     
+
+    // Store access token in memory (Zustand store). The token is returned by the server
+    // and clients should keep it in-memory (not in cookies) per your requirement.
+    if (verifyResp?.data?.token) {
+      setAccessToken(verifyResp.data.token);
+      // We no longer set cookies for access tokens. Use the in-memory token and
+      // the shared API client (with interceptor) to attach the Authorization header.
+      // Example: import api from '../../Utils/apiClient' and call api.get(...)
+    }
 
     if (verifyResp.data.status === "needs_verification") {
       alert(verifyResp.data.message || "Verification required");
@@ -45,11 +53,12 @@ function Login() {
     
   };
 
+  /** Fetches challenge from API and builds the event to sign (kind 42069) for login. */
   const eventBuilder = async (pubkeyHex: string, npub: string) => {
     let challenge: string;
   
     try {
-      const challengeResp = await axios.get(`${API_URL}/api/login/challenge?npub=${npub}`);
+  const challengeResp = await api.get(`/api/login/challenge?npub=${npub}`);
       
       console.log("Challenge API response:", challengeResp.data);
       console.log("nsec", formData.nsec)
@@ -86,6 +95,7 @@ function Login() {
   };
   
 
+  /** Uses NIP-07 extension to get pubkey, build and sign event, then verifyLogin. */
   const handleLoginExtension = async () => {
     if (typeof window.nostr === "undefined") {
       alert("No Nostr extension found. Please install and enable nos2x or Alby.");
@@ -98,6 +108,13 @@ function Login() {
       const eventToSign = await eventBuilder(pubkeyHex, npub);
   
       const signedEvent = await window.nostr.signEvent(eventToSign); // 🔥 this was causing the error
+
+      const accountInfo = {
+        pubkey: pubkeyHex,
+        signerType: "nip-07"
+      }
+  
+      localStorage.setItem("accountInfo", JSON.stringify(accountInfo));
   
       await verifyLogin(npub, signedEvent.sig, signedEvent);
     } catch (err) {
@@ -108,6 +125,7 @@ function Login() {
   
   
 
+  /** Decodes nsec from form, builds event with challenge, signs with nostr-tools, then verifyLogin. */
   const manualLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -121,6 +139,14 @@ function Login() {
       const privKeyHex = typeof privKeyRaw === "string" ? privKeyRaw : bytesToHex(privKeyRaw);
       const pubkeyHex = getPublicKey(privKeyRaw);
       const npub = nip19.npubEncode(pubkeyHex);
+
+      const accountInfo = {
+        pubkey: pubkeyHex,
+        nsec: formData.nsec,
+        signerType: "nsec"
+      }
+
+      localStorage.setItem("accountInfo", JSON.stringify(accountInfo));
 
 
       const unsignedEvent = await eventBuilder(pubkeyHex, npub)

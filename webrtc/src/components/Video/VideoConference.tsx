@@ -1,41 +1,50 @@
-import React, { useEffect, useRef } from "react";
-import { useParams, useNavigate, useLocation } from "react-router-dom";
+import React, { useEffect } from "react";
+import { useParams } from "react-router-dom";
 import Peer from "peerjs";
 import { v4 as uuidv4 } from "uuid";
 import { Container, Row, Col } from "react-bootstrap";
-import axios from "axios";
 import { useCallTypes } from "../States/GlobalTypes";
-import { API_URL } from "../../config/api";
 import { WS_URL_PEER } from "../../config/api";
+import { stopAllLocalMediaTracks } from "../Utils/MediaTrackUtils";
 
 
+/** Video conference UI: WebSocket + PeerJS signaling, getUserMedia, and attach local/remote streams to video elements. */
 const VideoChat: React.FC = () => {
   const { room } = useParams();
-  const location = useLocation();
-  const navigate = useNavigate();
-  const socketRef = useRef<WebSocket | null>(null);
-  const peerRef = useRef<Peer | null>(null);
-  // const [peers, setPeers] = useState<{ [id: string]: MediaConnection }>({});
-  const query = new URLSearchParams(location.search);
-  const role = query.get("role");
-  
-  const {localVideoRef, remotePeerIds, localStreamRef,videoRefs, localPeerId, setRemotePeerIds, setLocalPeerId, setPeers} = useCallTypes();
 
-  const verifyAdmin = async (): Promise<boolean> => {
-    try {
-      const response = await axios.get(`${API_URL}/api/verify`, {
-        withCredentials: true,
-      });
-      console.log("Admin verification successful:", response.data);
-      return response.data.role === "admin";
-      
-    } catch (error) {
-      console.error("Admin verification failed:", error);
-      return false;
-    }
-  };
-  
+  const {
+    /** Reference to the local video element. */
+    localVideoRef,
+    /** List of peer IDs for remote participants. */
+    remotePeerIds,
+    /** Reference to the local media stream. */
+    localStreamRef,
+    /** Map of video elements for remote peers. */
+    videoRefs,
+    /** The local peer's unique identifier. */
+    localPeerId,
+    /** Reference to the PeerJS instance. */
+    peerRef,
+    /** Reference to the signaling WebSocket. */
+    socketRef,
+    setRemotePeerIds,
+    setLocalPeerId,
+    setPeers,
+  } = useCallTypes();
 
+  // const verifyAdmin = async (): Promise<boolean> => {
+  //   try {
+  //     const response = await api.get(`/api/verify`);
+  //     console.log("Admin verification successful:", response.data);
+  //     return response.data.role === "lawyer";
+  //   } catch (error) {
+  //     console.error("Admin verification failed:", error);
+  //     return false;
+  //   }
+  // };
+
+
+  /** Sends a string message over the signaling WebSocket if it is open. */
   const sendMessage = (message: string) => {
     if (socketRef.current?.readyState === WebSocket.OPEN) {
       console.log("📤 WS →", message);
@@ -45,85 +54,24 @@ const VideoChat: React.FC = () => {
     }
   };
 
-  // const handleEndCall = () => {
-  //   console.log("🔚 Ending call...");
-
-  
-  //   // Stop local media tracks and clear references
-  //   if (localStreamRef.current) {
-  //     localStreamRef.current.getTracks().forEach(track => {
-  //       track.stop();
-  //     });
-  //     localStreamRef.current = null;
-  //   }
-  
-  //   // Clear local video element
-  //   if (localVideoRef.current) {
-  //     localVideoRef.current.pause();
-  //     localVideoRef.current.srcObject = null;
-  //   }
-  
-  //   // Close and clear all remote peer connections and their video elements
-  //   Object.entries(peers).forEach(([peerId, conn]) => {
-  //     try {
-  //       conn.close();
-  //     } catch (e) {
-  //       console.warn("❌ Failed to close connection", e);
-  //     }
-  
-  //     const remoteVideoEl = videoRefs.current?.[peerId];
-  //     if (remoteVideoEl) {
-  //       remoteVideoEl.pause();
-  //       remoteVideoEl.srcObject = null;
-  //     }
-  //   });
-  
-  //   // Destroy PeerJS
-  //   if (peerRef.current) {
-  //     peerRef.current.destroy();
-  //     peerRef.current = null;
-  //   }
-  
-  //   // Close WebSocket
-  //   if (socketRef.current) {
-  //     socketRef.current.close();
-  //     socketRef.current = null;
-  //   }
-  
-  //   // Clear React state
-  //   setPeers({});
-  //   setRemotePeerIds([]);
-  //   setLocalPeerId("");
-  
-  //   // Clear video refs
-  //   videoRefs.current = {};
-  
-  //   // Navigate out
-  //   if (room) {
-  //     leaveRoom(room, () => {
-  //       clearYjsContent(); // clear shared Yjs and local state
-  //       if (role === "admin") navigate("/admin/dashboard");
-  //       else navigate("/");
-  //     });
-  //   }
-    
-
-
-  // };
-
+  /** Sets up WebSocket and PeerJS, gets local stream, handles new-user and call/answer; cleanup on unmount stops media and closes connections. */
   useEffect(() => {
-    const init = async () => {
-      if (role === "admin") {
-        const isAdmin = await verifyAdmin();
-        if (!isAdmin) {
-          alert("Invalid admin access. Redirecting...");
-          navigate("/");
-          return;
-        }
-      }
-    };
+    // Stop any existing stream from a previous run (e.g. React Strict Mode double-mount)
+    // so we never leave orphaned tracks keeping the camera/mic on.
+    stopAllLocalMediaTracks();
 
-    init();
+    // const init = async () => {
+    //   if (role === "lawyer") {
+    //     const isAdmin = await verifyAdmin();
+    //     if (!isAdmin) {
+    //       alert("Invalid admin access. Redirecting...");
+    //       navigate("/");
+    //       return;
+    //     }
+    //   }
+    // };
+
+    // init();
     const ws = new WebSocket(`${WS_URL_PEER}/ws/${room}`);
     socketRef.current = ws;
 
@@ -149,17 +97,18 @@ const VideoChat: React.FC = () => {
 
     peer.on("call", call => {
       console.log("📞 peer.on('call') from", call.peer);
-    
+
+      /** Retries until local stream is available, then answers the call and attaches remote stream. */
       const waitForLocalStream = () => {
         if (localStreamRef?.current) {
           console.log("✅ Local stream available, answering call from", call.peer);
           call.answer(localStreamRef.current);
-    
-          call.on("stream", remoteStream => {
+
+          call.on("stream", (remoteStream: MediaStream) => {
             console.log("📡 peer.on('stream') from", call.peer);
             attachStream(call.peer, remoteStream);
           });
-    
+
           call.on("error", err => console.error("🛑 incoming call err", err));
           setPeers(prev => ({ ...prev, [call.peer]: call }));
           setRemotePeerIds(ids => Array.from(new Set([...ids, call.peer])));
@@ -168,13 +117,18 @@ const VideoChat: React.FC = () => {
           setTimeout(waitForLocalStream, 200);
         }
       };
-    
+
       waitForLocalStream();
     });
-    
+
 
     navigator.mediaDevices.getUserMedia({ video: true, audio: true })
       .then(stream => {
+        // If ref already had a stream (e.g. Strict Mode), stop it so we don't leave tracks running
+        const existing = localStreamRef.current;
+        if (existing) {
+          existing.getTracks().forEach((t) => t.stop());
+        }
         localStreamRef.current = stream;
 
         if (localVideoRef.current) {
@@ -203,11 +157,11 @@ const VideoChat: React.FC = () => {
 
           console.log("📞 calling new-peer", from);
           const call = peerRef.current.call(from, stream);
-          call.on("stream", remoteStream => {
+          call.on("stream", (remoteStream: MediaStream) => {
             console.log("📡 outbound call stream from", from);
             attachStream(from, remoteStream);
           });
-          call.on("error", err => console.error("🛑 outgoing call err", err));
+          call.on("error", (err: Error) => console.error("🛑 outgoing call err", err));
           call.on("close", () => console.log("❌ call closed with", from));
 
           setPeers(prev => ({ ...prev, [from]: call }));
@@ -218,12 +172,22 @@ const VideoChat: React.FC = () => {
 
     return () => {
       console.log("🧹 cleanup");
-      peerRef.current?.destroy();
-      ws.close();
+      // Always stop camera/mic on unmount (use central helper so we clear store ref)
+      stopAllLocalMediaTracks();
+      if (peerRef?.current) {
+        peerRef.current.destroy();
+        peerRef.current = null;
+      }
+      if (socketRef?.current) {
+        socketRef.current.close();
+        socketRef.current = null;
+      }
     };
   }, [room]);
 
+  /** Assigns the remote MediaStream to the video element for peerId; retries until the ref is mounted. */
   const attachStream = (peerId: string, stream: MediaStream) => {
+    /** Retries until video element for peerId exists, then sets srcObject and plays. */
     const tryAttach = () => {
       const videoEl = videoRefs.current?.[peerId];
       if (videoEl) {
@@ -261,19 +225,19 @@ const VideoChat: React.FC = () => {
 
       <Row>
         {remotePeerIds.map((peerId) => (
-        <Col xs={12} sm={6} md={4} lg={3} className="mb-4" key={peerId}>
-          <p>PeerID: {peerId}</p>
-          <video
-            ref={(el) => {
-              videoRefs.current = videoRefs.current || {};
-              videoRefs.current[peerId] = el;
-            }}
-            autoPlay
-            playsInline
-            style={{ width: "100%", border: "2px solid red" }}
-          />
-      </Col>
-    ))}
+          <Col xs={12} sm={6} md={4} lg={3} className="mb-4" key={peerId}>
+            <p>PeerID: {peerId}</p>
+            <video
+              ref={(el) => {
+                videoRefs.current = videoRefs.current || {};
+                videoRefs.current[peerId] = el;
+              }}
+              autoPlay
+              playsInline
+              style={{ width: "100%", border: "2px solid red" }}
+            />
+          </Col>
+        ))}
       </Row>
     </Container>
   );

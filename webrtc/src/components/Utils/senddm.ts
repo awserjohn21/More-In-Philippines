@@ -3,10 +3,10 @@ import {
   getPublicKey,
   finalizeEvent,
   nip19,
-  nip44,
   nip04
 } from "nostr-tools";
 
+/** Sends a NIP-04 encrypted direct message. */
 export async function sendNip04DM({
   relays,
   senderNsec,
@@ -21,7 +21,7 @@ export async function sendNip04DM({
   const pool = new SimplePool();
 
   // Decode nsec to private key
-  const {type, data} = nip19.decode(senderNsec)
+  const { type, data } = nip19.decode(senderNsec)
   if (type !== "nsec") {
     throw new Error("Invalid nsec key format");
   }

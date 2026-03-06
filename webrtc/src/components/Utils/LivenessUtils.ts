@@ -4,6 +4,11 @@ import * as faceapi from 'face-api.js';
 export const challenges = ['smile', 'look_left', 'look_right', 'raise_eyebrows', 'look_up'] as const;
 export type Challenge = typeof challenges[number];
 
+/**
+ * Randomly selects a liveness challenge from the provided list.
+ * @param availableChallenges - Array of available challenge types
+ * @returns A single challenge type
+ */
 export const getRandomChallenge = (availableChallenges: Challenge[]): Challenge => {
   return availableChallenges[Math.floor(Math.random() * availableChallenges.length)];
 };
@@ -18,10 +23,22 @@ export const friendlyChallengeText = (challenge: Challenge) => {
   }
 };
 
+/**
+ * Calculates the Euclidean distance between two points.
+ * @param p1 - First point
+ * @param p2 - Second point
+ * @returns The distance value
+ */
 export const getDistance = (p1: faceapi.Point, p2: faceapi.Point): number => {
   return Math.hypot(p1.x - p2.x, p1.y - p2.y);
 };
 
+/**
+ * Calculates the Eye Aspect Ratio (EAR) for a given eye.
+ * Used for detecting blinks.
+ * @param eye - Array of 6 points representing the eye landmarks
+ * @returns The EAR value
+ */
 export const getEAR = (eye: faceapi.Point[]): number => {
   const A = getDistance(eye[1], eye[5]);
   const B = getDistance(eye[2], eye[4]);

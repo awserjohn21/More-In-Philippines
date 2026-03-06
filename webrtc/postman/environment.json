@@ -1,0 +1,16 @@
+{
+	"id": "391bea2e-41a7-425f-9b66-ca93bea5e65f",
+	"name": "Autodrafter",
+	"values": [
+		{
+			"key": "baseUrl",
+			"value": "http://localhost:6969",
+			"type": "default",
+			"enabled": true
+		}
+	],
+	"color": null,
+	"_postman_variable_scope": "environment",
+	"_postman_exported_at": "2025-12-10T06:16:25.344Z",
+	"_postman_exported_using": "Postman/11.75.2"
+}

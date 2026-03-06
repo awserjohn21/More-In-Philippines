@@ -1,3 +1,4 @@
+/** State and actions for the login form. */
 export type LoginType = {
     formData: {
         email: string
@@ -8,14 +9,16 @@ export type LoginType = {
     clearFormData: () => void
 }
 
+/** State and actions for the registration form. */
 export type RegisterType = {
-    formData:{
+    formData: {
         name: string
     }
     setFormData: (key: string, value: string) => void
     clearFormData: () => void
 }
 
+/** State and actions for profile picture management. */
 export type ProfileType = {
     formData: {
         profilePic: File | null
@@ -24,14 +27,16 @@ export type ProfileType = {
     clearFormData: () => void
 }
 
+/** State for ID-related form data. */
 export type IdType = {
-    formData:{
+    formData: {
         id: string
     }
     setFormData: (key: string, value: string) => void
     clearFormData: () => void
 }
 
+/** State and actions for the signup form. */
 export type SignupType = {
     formData: {
         name: string
@@ -42,4 +47,11 @@ export type SignupType = {
     }
     setFormData: (key: string, value: string) => void
     clearFormData: () => void
+}
+
+/** Authentication token state. */
+export type TokenType = {
+    accessToken: string | null;
+    setAccessToken: (token: string | null) => void;
+    clearAccessToken: () => void;
 }

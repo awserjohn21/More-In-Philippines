@@ -1,13 +1,21 @@
 use actix_web::{web, HttpResponse, Responder};
 use actix_web::cookie::{Cookie, SameSite, time::{OffsetDateTime, Duration}};
+use aws_config::default_provider::token;
+use chrono::{DateTime, Utc, Duration as ChronoDuration};
 
+
+use crate::components::enums::auth::TokenType;
 use crate::components::structs::auth::{
     VerifyLoginRequest,
     ChallengeStore, 
     UserInfo
 }; 
-use crate::components::authentication::global_auth::{verify_signature, create_jwt};
+use crate::components::authentication::global_auth::{verify_signature, create_jwt, extract_jti};
 
+/// Verifies a client login request.
+/// 
+/// Validates the challenge and Nostr signature, upserts the user in the database,
+/// activates their room, and issues access/refresh tokens.
 pub async fn verify_login(
     pool: web::Data<sqlx::PgPool>,
     store: web::Data<ChallengeStore>,
@@ -75,21 +83,75 @@ pub async fn verify_login(
         .execute(pool.get_ref())
         .await;
 
-    match create_jwt(user.npub.clone(), user.id, "client".to_string()) {
-        Ok(token) => {
-            let cookie = Cookie::build("auth_token", token)
-                .path("/")
-                .http_only(true)
-                .same_site(SameSite::None)
-                .secure(true) // set to true in prod
-                .expires(OffsetDateTime::now_utc() + Duration::hours(1))
-                .finish();
+    let access_token = match create_jwt (user.npub.clone(), user.id, "client".to_string(), TokenType::Access) {
+        Ok(token) => token,
+        Err(_) => return HttpResponse::InternalServerError().body("Failed to create access token"),
+    };
 
-            HttpResponse::Ok().cookie(cookie).json(serde_json::json!({
-                "message": "Login successful",
-                "npub": user.npub
-            }))
+    let refresh_token = match create_jwt(user.npub.clone(), user.id, "client".to_string(), TokenType::Refresh) {
+        Ok(token) => token,
+        Err(_) => return HttpResponse::InternalServerError().body("Failed to create refresh token"),
+    };
+
+    let jti = match extract_jti(&refresh_token).await {
+        Some(jti) => jti,
+        None => {
+            eprintln!("Failed to extract JTI from refresh token");
+            return HttpResponse::InternalServerError().body("Failed to extract JTI from refresh token");
         }
-        Err(_) => HttpResponse::InternalServerError().body("Failed to generate token"),
-    }
+    };
+
+    let access_cookie = Cookie::build("access_token", access_token)
+        .path("/")
+        .http_only(true)
+        .same_site(SameSite::None)
+        .secure(true) // set to true in prod
+        .expires(OffsetDateTime::now_utc() + Duration::hours(1))
+        .finish();
+
+    let refresh_cookie = Cookie::build("refresh_token", refresh_token)
+        .path("/")
+        .http_only(true)
+        .same_site(SameSite::None)
+        .secure(true) // set to true in prod
+        .expires(OffsetDateTime::now_utc() + Duration::hours(24 * 30))
+        .finish();
+
+    let expiration = Utc::now() + ChronoDuration::days(30);
+    let created_at = Utc::now();
+
+    match sqlx::query!(
+        "
+        INSERT INTO refresh_tokens (user_id, token_hash, created_at, expires_at) 
+        VALUES ($1, $2, $3, $4)
+        ON CONFLICT (user_id) 
+        DO UPDATE SET 
+            token_hash = EXCLUDED.token_hash, 
+            created_at = EXCLUDED.created_at, 
+            expires_at = EXCLUDED.expires_at
+        ",
+        user.id as i64,
+        jti,
+        created_at,
+        expiration
+    )
+    .execute(pool.get_ref())
+    .await
+    {
+        Ok(_) => {
+            println!("Access token stored successfully for user_id: {}", user.id);
+        },
+        Err(e) => {
+            eprintln!("Failed to insert refresh token: {}", e);
+            return HttpResponse::InternalServerError().body("Failed to insert refresh token");
+        }
+    };
+
+
+    HttpResponse::Ok()
+        .cookie(refresh_cookie)
+        .json(serde_json::json!({
+            "message": "Login Successful",
+            "npub": "user.npub"
+        }))
 }

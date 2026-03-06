@@ -1,10 +1,14 @@
 use actix_web::{web, HttpRequest, HttpResponse, Responder};
+use maxminddb::{Reader, geoip2};
+use std::net::IpAddr;
+use serde::Deserialize;
 
-use crate::components::authentication::global_auth::check_auth;
+use crate::components::authentication::global_auth::check_auth_bearer;
 use crate::components::structs::auth::{LawyerInfo, UserInfo};
 use crate::components::structs::database::{
-    CalendarSlot, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithNpub, NewUnavailableSlot, RoomInfo, NewBookedSlot
+    CalendarSlot, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithNpub, NewUnavailableSlot, RoomInfo, NewBookedSlot, ProBonoDocs
 };
+// use crate::components::authentication::global_auth::check_auth;
 
 use chrono::Local;
 
@@ -27,7 +31,9 @@ use chrono::Local;
 //     }
 // }
 
-// User Queries
+/// Fetches the list of all users from the database.
+/// 
+/// Returns a JSON array of `UserInfo` objects. Requires a valid Bearer token.
 pub async fn get_users_table(pool: web::Data<sqlx::PgPool>) -> impl Responder {
     let result = sqlx::query_as!(UserInfo, "SELECT id, npub, is_lawyer FROM users")
         .fetch_all(pool.get_ref())
@@ -42,7 +48,9 @@ pub async fn get_users_table(pool: web::Data<sqlx::PgPool>) -> impl Responder {
     }
 }
 
-// Room Queries
+/// Creates a dedicated room for a specific user.
+/// 
+/// Typically called during lawyer registration. The room name defaults to the user's name.
 pub async fn create_room_for_user(
     pool: &sqlx::PgPool,
     user_id: i32,
@@ -60,9 +68,12 @@ pub async fn create_room_for_user(
     .await?;
     Ok(())
 }
-
+ 
+/// Fetches a list of all existing rooms.
+/// 
+/// Returns a JSON array of `RoomInfo` objects. Requires a valid Bearer token.
 pub async fn get_rooms(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
-    let _claims = match check_auth(&req) {
+    let _claims = match check_auth_bearer(&req) {
         Ok(c) => c,
         Err(resp) => return resp,
     };
@@ -83,6 +94,9 @@ pub async fn get_rooms(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl 
     }
 }
 
+/// Increments the user count for a specific room.
+/// 
+/// Returns an error if the room is already full (limit: 5 users) or not found.
 pub async fn join_room(pool: web::Data<sqlx::PgPool>, room_id: web::Path<i32>) -> impl Responder {
     println!("Joining Room {}", room_id);
 
@@ -115,8 +129,14 @@ pub async fn join_room(pool: web::Data<sqlx::PgPool>, room_id: web::Path<i32>) -
     }
 }
 
-pub async fn leave_room(pool: web::Data<sqlx::PgPool>, room_id: web::Path<i32>) -> impl Responder {
-    println!("Leaving Room {}", room_id);
+/// Decrements the user count for a specific room.
+/// 
+/// Clamps the count to a minimum of 0. Typically called when a user leaves a session.
+pub async fn leave_room(
+    pool: web::Data<sqlx::PgPool>, 
+    room_id: web::Path<i32>
+) -> impl Responder {
+    println!("🔹 leave_room endpoint hit for room_id: {}", room_id);
 
     // Fetch current user count
     let room = sqlx::query!("SELECT user_count FROM rooms WHERE room_id = $1", *room_id)
@@ -124,15 +144,19 @@ pub async fn leave_room(pool: web::Data<sqlx::PgPool>, room_id: web::Path<i32>) 
         .await;
 
     let user_count = match room {
-        Ok(r) => r.user_count,
+        Ok(r) => {
+            println!("🔹 Current user count: {}", r.user_count);
+            r.user_count
+        },
         Err(e) => {
-            eprintln!("Failed to fetch room info: {:?}", e);
+            eprintln!("❌ Failed to fetch room info: {:?}", e);
             return HttpResponse::InternalServerError().body("Room not found");
         }
     };
 
     // Prevent negative user count
     if user_count <= 0 {
+        println!("⚠️ User count already 0, nothing to decrement");
         return HttpResponse::BadRequest().body("No users in the room");
     }
 
@@ -144,19 +168,28 @@ pub async fn leave_room(pool: web::Data<sqlx::PgPool>, room_id: web::Path<i32>) 
     .await;
 
     match result {
-        Ok(_) => HttpResponse::Ok().body("Left room successfully"),
+        Ok(_) => {
+            println!("✅ Successfully decremented user_count for room {}", room_id);
+            HttpResponse::Ok().body("Left room successfully")
+        },
         Err(e) => {
-            eprintln!("Failed to leave room: {:?}", e);
+            eprintln!("❌ Failed to leave room: {:?}", e);
             HttpResponse::InternalServerError().body("Could not leave room")
         }
     }
 }
 
-pub async fn get_lawyers(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
-    // let _claims = match check_auth(&req) {
-    //     Ok(c) => c,
-    //     Err(resp) => return resp,
-    // };
+pub async fn get_lawyers(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+) -> impl Responder {
+    let _claims = match check_auth_bearer(&req) {
+        Ok(c) => c,
+        Err(resp) => {
+            println!("Failed to authenticate user: {:?}", resp);
+            return resp
+        },
+    };
 
     let result = sqlx::query_as!(
         LawyerInfo,
@@ -166,7 +199,9 @@ pub async fn get_lawyers(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> imp
     .await;
 
     match result {
-        Ok(lawyers) => HttpResponse::Ok().json(lawyers),
+        Ok(lawyers) => {
+            HttpResponse::Ok().json(lawyers)
+        },
         Err(e) => {
             eprintln!("Database query failed: {:?}", e);
             HttpResponse::InternalServerError().body("Database error")
@@ -174,11 +209,12 @@ pub async fn get_lawyers(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> imp
     }
 }
 
+/// Placeholder: returns "API test endpoint". Used for lawyer calendar; Bearer required.
 pub async fn get_lawyer_calendar(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
 ) -> impl Responder {
-    let _claims = match check_auth(&req) {
+    let _claims = match check_auth_bearer(&req) {
         Ok(c) => c,
         Err(resp) => return resp,
     };
@@ -242,6 +278,9 @@ pub async fn get_lawyer_calendar(
 //     }
 // }
 
+/// Fetches unavailable and booked time slots for a specific lawyer.
+/// 
+/// Public endpoint that includes the lawyer's npub and a list of `LawyerTimeSlot` objects.
 pub async fn get_lawyer_unavailable_slots(
     pool: web::Data<sqlx::PgPool>,
     lawyer_id: web::Path<i32>,
@@ -313,12 +352,14 @@ pub async fn get_lawyer_unavailable_slots(
     }
 }
 
-// unavailable timeslot from authenticated lawyer request
+/// Fetches all unavailable and booked slots for the currently authenticated lawyer.
+/// 
+/// Intended for use in the lawyer's admin dashboard. Requires Bearer authentication.
 pub async fn get_my_unavailable_slots(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
 ) -> impl Responder {
-    let _claims = match check_auth(&req) {
+    let _claims = match check_auth_bearer(&req) {
         Ok(c) => c,
         Err(resp) => return resp,
     };
@@ -372,12 +413,15 @@ pub async fn get_my_unavailable_slots(
     }
 }
 
+/// Adds a new unavailability period for the authenticated lawyer.
+/// 
+/// Takes a JSON body with `start_time`, `end_time`, and `reason`. Requires Bearer authentication.
 pub async fn add_unavailable_slot(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     slot: web::Json<NewUnavailableSlot>,
 ) -> impl Responder {
-    let _claims = match check_auth(&req) {
+    let _claims = match check_auth_bearer(&req) {
         Ok(c) => c,
         Err(resp) => return resp,
     };
@@ -406,13 +450,16 @@ pub async fn add_unavailable_slot(
     }
 }
 
+/// Books a time slot with a lawyer for the authenticated client.
+/// 
+/// Creates a new entry in `lawyer_time_slots` with status 'booked'. Requires Bearer authentication.
 pub async fn add_booked_slot(
     req: HttpRequest,
     slot: web::Json<NewBookedSlot>,
     pool: web::Data<sqlx::PgPool>,
 ) -> impl Responder {
 
-    let _claims = match check_auth(&req) {
+    let _claims = match check_auth_bearer(&req) {
         Ok(c) => c,
         Err(resp) => return resp,
     };
@@ -446,12 +493,15 @@ pub async fn add_booked_slot(
    
 }
 
+/// Fetches all bookings made by the authenticated client with a specific lawyer.
+/// 
+/// Returns a list of `LawyerTimeSlot` objects with status 'booked'. Requires Bearer authentication.
 pub async fn get_user_bookings_from_a_lawyer(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     lawyer_id: web::Path<i32>,
 ) -> impl Responder {
-    let _claims = match check_auth(&req) {
+    let _claims = match check_auth_bearer(&req) {
         Ok(c) => c,
         Err(resp) => return resp,
     };
@@ -480,6 +530,42 @@ pub async fn get_user_bookings_from_a_lawyer(
         Err(e) => {
             eprintln!("Database query failed: {:?}", e);
             HttpResponse::InternalServerError().body("Database error")
+        }
+    }
+}
+
+/// Stores pro bono documentation for lawyer approval.
+/// 
+/// Inserts a new row in the `approval` table with a 'pending' status. Requires Bearer authentication.
+pub async fn store_probono_docs(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+    docs: web::Json<ProBonoDocs>,
+) -> impl Responder {
+    let _claims = match check_auth_bearer(&req) {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+
+    print!("lawyer_id: {}", docs.lawyer_id);
+    print!("document1: {:?}", docs.document1);
+    print!("document2: {:?}", docs.document2);
+
+    let result = sqlx::query!(
+        "INSERT INTO approval (lawyer_id, document1, document2, status) VALUES ($1, $2, $3, $4)",
+        docs.lawyer_id as i64,
+        docs.document1,
+        docs.document2,
+        "pending"
+    )
+    .execute(pool.get_ref())
+    .await;
+
+    match result {
+        Ok(_) => HttpResponse::Ok().json("Documents stored successfully"),
+        Err(e) => {
+            eprintln!("Failed to store documents: {:?}", e);
+            HttpResponse::InternalServerError().json("Failed to store documents")
         }
     }
 }

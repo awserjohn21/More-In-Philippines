@@ -1,6 +1,7 @@
 import { Relay, getPublicKey, nip19, nip04, type Event } from "nostr-tools";
 import type { Filter } from "nostr-tools";
 
+/** Converts an HTML string to a Quill Delta using a temporary editor instance. */
 export interface DecryptedMessage {
   id: string;
   content: string;
@@ -9,15 +10,7 @@ export interface DecryptedMessage {
   isMe: boolean;
 }
 
-function tryParseJSON<T>(str: string): T | null {
-  try {
-    return JSON.parse(str) as T;
-  } catch {
-    return null;
-  }
-}
-
-// ---------------------- Subscribe to new messages ----------------------
+/** Subscribes to NIP-04 DMs for the user; decrypts and calls onMessage. */
 export function subscribeToNip04DMs({
   relays,
   userNsec,
@@ -82,7 +75,7 @@ export function subscribeToNip04DMs({
   };
 }
 
-// ---------------------- Fetch historical messages ----------------------
+/** Fetches historical NIP-04 DMs between user and lawyer. */
 export async function fetchHistoricalDMs({
   relays,
   userNsec,

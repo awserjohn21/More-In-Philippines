@@ -25,6 +25,7 @@ interface ProBonoManagerProps {
   lawyerId: number;
 }
 
+/** Admin UI to list, generate, and copy monthly Pro Bono codes for a lawyer. */
 export default function MonthlyProBonoCodeManager({ lawyerId }: ProBonoManagerProps) {
   const [codes, setCodes] = useState<MonthlyProBonoCode[]>([]);
   const [loading, setLoading] = useState(false);
@@ -42,7 +43,7 @@ export default function MonthlyProBonoCodeManager({ lawyerId }: ProBonoManagerPr
     '', 'January','February','March','April','May','June','July','August','September','October','November','December'
   ];
 
-  // Fetch existing codes
+  /** Fetches monthly Pro Bono codes for lawyerId from paywall server. */
   const fetchCodes = async () => {
     setLoading(true);
     setError('');
@@ -60,7 +61,7 @@ export default function MonthlyProBonoCodeManager({ lawyerId }: ProBonoManagerPr
     }
   };
 
-  // Generate new monthly code
+  /** Calls API to generate a new monthly code, copies to clipboard, refreshes list. */
   const generateCode = async () => {
     if (generating) return;
     setGenerating(true);
@@ -105,6 +106,7 @@ export default function MonthlyProBonoCodeManager({ lawyerId }: ProBonoManagerPr
     setTimeout(() => setCopiedCode(null), 2000);
   };
 
+  /** True if code's valid month/year is before current month/year. */
   const isCodeExpired = (code: MonthlyProBonoCode) => {
     const now = new Date();
     const currentMonth = now.getMonth() + 1;
@@ -121,6 +123,7 @@ export default function MonthlyProBonoCodeManager({ lawyerId }: ProBonoManagerPr
     return code.valid_month === currentMonth && code.valid_year === currentYear;
   };
 
+  /** Returns Badge for code status: Used, Expired, Active Now, or Scheduled. */
   const getStatusBadge = (code: MonthlyProBonoCode) => {
     if (code.is_used) return <Badge bg="secondary">Used</Badge>;
     if (isCodeExpired(code)) return <Badge bg="danger">Expired</Badge>;

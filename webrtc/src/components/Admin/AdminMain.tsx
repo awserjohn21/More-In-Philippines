@@ -1,28 +1,46 @@
 import { useEffect, useState } from "react"
-import { Container, Row, Col, Card, Navbar, Nav, Button } from "react-bootstrap"
+import { Container, Row, Col, Card, Navbar, Nav, Button, Badge } from "react-bootstrap"
 import { useNavigate } from "react-router-dom"
-import axios from "axios"
-
-import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsExt"
-import { API_URL } from "../../config/api"
-import { joinRoom } from "../Utils/RoomUtils"
+import api from "../Utils/apiClient"
+import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal"
 
 
 const MAX_USERS = 5;
 
-
+/** Admin dashboard: user info, room card (join session), data tickets, pending approvals count, logout. */
 const AdminMain = () => {
     const navigate = useNavigate()
+    /** State for the user's display name (from Nostr metadata). */
     const [name, setName] = useState("");
+    /** State for the administrator's room information. */
     const [room, setRoom] = useState<any>(null);
+    /** State for the fetched ticket/data records. */
     const [data, setData] = useState<any>(null);
+    /** State for the count of pending lawyer approvals. */
+    const [pendingApprovals, setPendingApprovals] = useState<number>(0);
 
+    /** Fetches user, user room, data; polls pending approvals every 30s; redirects to /admin on auth error. */
     useEffect(() => {
+        // fetch pending approvals count and poll every 30s
+        let mounted = true;
+        /** Fetches approvals list and sets count of non-approved/rejected. */
+        const fetchPendingCount = async () => {
+            try {
+                const resp = await api.get(`/db_api/approvals`);
+                const list = Array.isArray(resp.data) ? resp.data : resp.data?.approvals || [];
+                // count items that are not approved/rejected (assumed pending)
+                const count = list.filter((a: any) => a.status !== 'approved' && a.status !== 'rejected').length;
+                if (mounted) setPendingApprovals(count);
+            } catch (err) {
+                console.warn('Could not fetch approvals count', err);
+            }
+        };
+        fetchPendingCount();
+        const interval = setInterval(fetchPendingCount, 30000);
+        /** Fetches current user and display name from Nostr metadata. */
         const fetchUser = async () => {
             try {
-                const db_result = await axios.get(`${API_URL}/db_api/user`, {
-                    withCredentials: true
-                });
+                const db_result = await api.get(`/db_api/user`);
                 console.log("db_user", db_result.data);
 
                 const npub = db_result.data.user.npub;
@@ -39,11 +57,10 @@ const AdminMain = () => {
             }
         }
 
+        /** Fetches user's room and host metadata. */
         const fetchUserRoom = async () => {
             try {
-                const room_result = await axios.get(`${API_URL}/db_api/user_room`, {
-                    withCredentials: true
-                })
+                const room_result = await api.get(`/db_api/user_room`)
                 console.log("room_result", room_result.data);
 
                 const npub = room_result.data.room_name;
@@ -60,11 +77,10 @@ const AdminMain = () => {
             }
         }
 
+        /** Fetches ticket/data list from the database. */
         const fecthData = async () => {
             try {
-                const data_result = await axios.get(`${API_URL}/db_api/data`, {
-                    withCredentials: true
-                })
+                const data_result = await api.get(`/db_api/data`)
                 console.log("data_tickets", data_result.data);
                 setData(data_result.data);
             } catch (error) {
@@ -75,27 +91,34 @@ const AdminMain = () => {
         fecthData();
         fetchUserRoom();
         fetchUser();
-      }, []);
+        return () => { mounted = false; clearInterval(interval); };
+    }, []);
 
-      const onLogout = async () => {
+    /** Calls logout API and navigates to /admin. */
+    const onLogout = async () => {
         try {
-          await axios.post(`${API_URL}/api/logout`, {}, {
-            withCredentials: true
-          });
-          navigate("/admin");
+            // logout uses the refresh cookie on the server side so keep withCredentials here
+            await api.post(`/api/logout`, {}, { withCredentials: true });
+            navigate("/admin");
         } catch (error) {
-          console.error("Logout failed:", error);
+            console.error("Logout failed:", error);
         }
-      };
+    };
 
 
     return (
-<div style={{ height: '100vh', display: 'flex', flexDirection: 'column' }}>
+        <div style={{ height: '100vh', display: 'flex', flexDirection: 'column' }}>
             {/* Sticky Navbar */}
             <Navbar bg="dark" variant="dark" expand="lg" sticky="top">
                 <Container fluid>
                     <Navbar.Brand>My App</Navbar.Brand>
                     <Nav className="ms-auto">
+                        <Nav.Link onClick={() => navigate('/admin/approvals')}>
+                            Approvals
+                            {pendingApprovals > 0 && (
+                                <Badge bg="danger" className="ms-2">{pendingApprovals}</Badge>
+                            )}
+                        </Nav.Link>
                         <Nav.Link onClick={() => navigate('/profile')}>Profile</Nav.Link>
                         <Nav.Link onClick={onLogout}>Logout</Nav.Link>
                     </Nav>
@@ -104,22 +127,22 @@ const AdminMain = () => {
 
             {/* Horizontal scrollable card container */}
             <div
-            style={{
-                display: 'flex',
-                overflowX: 'auto',
-                gap: '1rem',
-                paddingBottom: '1rem',
-                paddingRight: '1rem',
-            }}
+                style={{
+                    display: 'flex',
+                    overflowX: 'auto',
+                    gap: '1rem',
+                    paddingBottom: '1rem',
+                    paddingRight: '1rem',
+                }}
             >
                 {data?.map((item: any, index: number) => (
                     <Card key={index} style={{ minWidth: '18rem', flex: '0 0 auto' }} className="shadow-sm text-center">
-                    <Card.Body>
-                        <Card.Title>{item.ticket_number}</Card.Title>
-                        <Card.Text>{item.name}</Card.Text>
-                        <Card.Text>{item.description}</Card.Text>
-                        <Card.Text>{item.created_at}</Card.Text>
-                    </Card.Body>
+                        <Card.Body>
+                            <Card.Title>{item.ticket_number}</Card.Title>
+                            <Card.Text>{item.name}</Card.Text>
+                            <Card.Text>{item.description}</Card.Text>
+                            <Card.Text>{item.created_at}</Card.Text>
+                        </Card.Body>
                     </Card>
                 ))}
             </div>
@@ -137,7 +160,7 @@ const AdminMain = () => {
                                     <p>Status: {room.active ? 'Active 🟢' : 'Inactive 🔴'}</p>
                                     <p>Users: {room.user_count} / {MAX_USERS}</p>
                                     <Button
-                                        onClick={() => joinRoom(room.room_id.toString(), navigate, true)}
+                                        onClick={() => navigate(`/session/${room.room_id.toString()}?role=admin`)}
                                         disabled={room.user_count >= MAX_USERS}
                                     >
                                         {room.user_count >= MAX_USERS ? 'Full' : 'Join'}

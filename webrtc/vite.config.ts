@@ -11,7 +11,7 @@ export default defineConfig({
     //   key: fs.readFileSync('./192.168.1.105+1-key.pem'),
     //   cert: fs.readFileSync('./192.168.1.105+1.pem'),
     // }
-    https: false
+    // https: false
   }
 })
 

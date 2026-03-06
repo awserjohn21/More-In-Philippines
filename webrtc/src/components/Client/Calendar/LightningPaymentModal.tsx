@@ -56,6 +56,7 @@ type PaymentStep =
   | 'success' 
   | 'error';
 
+/** Modal for booking a slot: Lightning invoice (QR/verify) or Pro Bono code; fetches user, invoice, validates and books. */
 export default function LightningPaymentModal({
   isOpen,
   onClose,
@@ -382,6 +383,7 @@ export default function LightningPaymentModal({
     console.log('Slot booked successfully');
   };
 
+  /** Clears close timer and calls onClose. */
   const handleClose = () => {
     stopPolling();
     // Reset all state
