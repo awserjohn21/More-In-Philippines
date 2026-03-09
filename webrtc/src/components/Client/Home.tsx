@@ -1,9 +1,9 @@
 import { useState, useEffect } from 'react'
 import '../../App.css'
-import { Container, Row, Col, Navbar, Nav } from 'react-bootstrap';
+import { Container, Row, Col, Navbar, Nav, Placeholder } from 'react-bootstrap';
 import { useNavigate, Link } from 'react-router-dom';
 import { generateRooms } from '../../components/Utils/RoomUtils';
-import { fetchRelays, fetchServers } from '../Utils/NostrUtilsGlobal';
+import { fetchRelays, fetchServers, fetchMetadata, convertToHex } from '../Utils/NostrUtilsGlobal';
 import api from '../Utils/apiClient';
 import { useNostrState } from '../States/NostrStates';
 
@@ -13,11 +13,29 @@ const MAX_USERS = 5;
 function CHome() {
   /** State for the list of available rooms enriched with host metadata. */
   const [rooms, setRooms] = useState<any[]>([])
+  const [displayName, setDisplayName] = useState<string>("");
   const navigate = useNavigate();
 
   // if(rooms.length == 0){
   //   generateRooms(setRooms);
   // }
+
+  /** Fetches the logged-in user's display name from DB and Nostr metadata. */
+  useEffect(() => {
+    const fetchDisplayName = async () => {
+      try {
+        const db_result = await api.get(`/db_api/user`);
+        const npub = db_result.data.user.npub;
+        const pubkey = convertToHex(npub);
+        const metadata = await fetchMetadata(pubkey as string);
+        const name = metadata?.display_name || metadata?.name || npub;
+        setDisplayName(name);
+      } catch {
+        // silently fall back to "Profile" label
+      }
+    };
+    fetchDisplayName();
+  }, []);
 
   /** Loads relays, servers into Nostr store and generates room list. */
   useEffect(() => {
@@ -58,7 +76,15 @@ function CHome() {
         <Navbar.Toggle aria-controls='basic-navbar-nav' />
         <Navbar.Collapse id='basic-navbar-nav'>
           <Nav className='ms-auto'>
-            <Nav.Link onClick={() => navigate('/profile')}>Profile</Nav.Link>
+            <Nav.Link onClick={() => navigate('/profile')}>
+              {displayName === "" ? (
+                <Placeholder animation="glow">
+                  <Placeholder xs={4} size="sm" style={{ borderRadius: "10px", minWidth: "60px", minHeight: "20px" }} />
+                </Placeholder>
+              ) : (
+                `Hi, ${displayName.split(" ")[0]}`
+              )}
+            </Nav.Link>
             <Nav.Link onClick={onLogout}>Logout</Nav.Link>
           </Nav>
         </Navbar.Collapse>
