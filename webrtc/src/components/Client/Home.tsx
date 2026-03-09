@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import '../../App.css'
 import { Container, Row, Col, Navbar, Nav } from 'react-bootstrap';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 import { generateRooms } from '../../components/Utils/RoomUtils';
 import { fetchRelays, fetchServers } from '../Utils/NostrUtilsGlobal';
 import api from '../Utils/apiClient';
@@ -54,7 +54,7 @@ function CHome() {
   return (
     <>
       <Navbar bg="light" expand="lg" className='shadow-sm px-5' fixed='top'>
-        <Navbar.Brand style={{ fontWeight: 'bold' }}>Auto Drafter</Navbar.Brand>
+        <Navbar.Brand as={Link} to="/" style={{ fontWeight: 'bold', cursor: 'pointer' }}>Auto Drafter</Navbar.Brand>
         <Navbar.Toggle aria-controls='basic-navbar-nav' />
         <Navbar.Collapse id='basic-navbar-nav'>
           <Nav className='ms-auto'>
