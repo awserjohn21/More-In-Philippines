@@ -10,6 +10,7 @@ use std::{env, str::FromStr};
 use actix_web::cookie::{Cookie, SameSite, time::{Duration, OffsetDateTime}};
 use rand::{distributions::Alphanumeric, Rng};
 use nostr::prelude::*;
+use tracing::{debug, error, info, warn};
 
 use crate::components::enums::auth::TokenType;
 
@@ -42,11 +43,13 @@ pub async fn register_user(
         Ok(user) => {
             if user.is_lawyer {
                 if let Err(e) = create_room_for_user(pool.get_ref(), user.id, &user.npub).await {
-                    eprintln!("Room creation failed: {:?}", e);
+                    error!(error = ?e, user_id = user.id, npub = %user.npub, "[AUTH] room creation failed during registration");
                     return HttpResponse::InternalServerError()
                         .body("User created, but failed to create room.");
                 }
             }
+
+            info!(user_id = user.id, npub = %user.npub, is_lawyer = user.is_lawyer, "[AUTH] user registered");
 
             HttpResponse::Ok().json(serde_json::json!({
                 "message": if user.is_lawyer {
@@ -60,7 +63,7 @@ pub async fn register_user(
             }))
         }
         Err(e) => {
-            eprintln!("User registration failed: {:?}", e);
+            error!(error = ?e, npub = %form.npub, is_lawyer = form.is_lawyer, "[AUTH] user registration failed");
             HttpResponse::InternalServerError().body("Failed to register user.")
         }
     }
@@ -78,11 +81,15 @@ pub fn create_jwt(
 ) -> Result<String, jsonwebtoken::errors::Error> {
     dotenv().ok();
     let jwt_secret_key = env::var("JWT_SECRET").expect("JWT_SECRET not set");
-    println!("Using JWT_SECRET: {}", jwt_secret_key);
 
-    let exp_hours = match token_type {
-        TokenType::Access => 1,
-        TokenType::Refresh => 24 * 30,
+    let token_type_label = match token_type {
+        TokenType::Access => "access",
+        TokenType::Refresh => "refresh",
+    };
+
+    let exp_hours = match token_type_label {
+        "access" => 1,
+        _ => 24 * 30,
     };
 
     let expiration = chrono::Utc::now()
@@ -95,18 +102,22 @@ pub fn create_jwt(
         sub: npub,
         user_id: user_id,
         role: role,
-        token_type: match token_type {
-            TokenType::Access => "access".to_string(),
-            TokenType::Refresh => "refresh".to_string(),
-        },
-        jti: match token_type {
-            TokenType::Access => None,
-            TokenType::Refresh => Some(Uuid::new_v4().to_string())
+        token_type: token_type_label.to_string(),
+        jti: match token_type_label {
+            "access" => None,
+            _ => Some(Uuid::new_v4().to_string())
         },
         exp: expiration,
     };
 
-    println!("claims {:?}", claims);
+    debug!(
+        user_id = claims.user_id,
+        role = %claims.role,
+        token_type = %claims.token_type,
+        has_jti = claims.jti.is_some(),
+        exp = claims.exp,
+        "[AUTH] jwt claims prepared"
+    );
 
     match encode(
         &Header::default(),
@@ -114,11 +125,11 @@ pub fn create_jwt(
         &EncodingKey::from_secret(jwt_secret_key.as_bytes()),
     ) {
         Ok(token) => {
-            println!("JWT token created successfully");
+            info!(user_id = claims.user_id, token_type = %claims.token_type, "[AUTH] jwt token created");
             Ok(token)
         }
         Err(e) => {
-            eprintln!("JWT creation error: {:?}", e);
+            error!(error = ?e, user_id = claims.user_id, token_type = %claims.token_type, "[AUTH] jwt creation failed");
             Err(e)
         }
     }
@@ -137,14 +148,20 @@ pub async fn get_challenge(
         .map(char::from)
         .collect();
 
-    store
-        .challenges
-        .lock()
-        .unwrap()
-        .insert(query.npub.clone(), challenge.clone());
+    let mut challenges = store.challenges.lock().unwrap();
+    challenges.insert(query.npub.clone(), challenge.clone());
 
-    println!("Challenge created for npub {}: {}", query.npub, challenge);
-    println!("Current challenges: {:?}", store.challenges.lock().unwrap().keys());
+    let active_challenges = challenges.len();
+    let challenge_keys: Vec<String> = challenges.keys().cloned().collect();
+    drop(challenges);
+
+    info!(
+        npub = %query.npub,
+        challenge_len = challenge.len(),
+        active_challenges,
+        "[AUTH] login challenge created for npub"
+    );
+    debug!(npubs = ?challenge_keys, "[AUTH] challenge store snapshot");
 
     HttpResponse::Ok().json(serde_json::json!({"challenge": challenge}))
 }
@@ -157,7 +174,13 @@ pub fn verify_signature(event: &NostrEventPayload, sig_hex: &str) -> bool {
     use secp256k1::{Secp256k1, XOnlyPublicKey, Message, schnorr::Signature as SchnorrSignature};
     use sha2::{Sha256, Digest};
 
-    println!("\n--- Verifying Nostr Signature ---");
+    info!(
+        pubkey = %event.pubkey,
+        kind = event.kind,
+        created_at = event.created_at,
+        sig_len = sig_hex.len(),
+        "[NOSTR] signature verification started"
+    );
 
     // Step 1: Serialize the event per NIP-01
     let serialized = serde_json::json!([
@@ -170,17 +193,15 @@ pub fn verify_signature(event: &NostrEventPayload, sig_hex: &str) -> bool {
     ])
     .to_string();
 
-    println!("Serialized event: {}", serialized);
-
     let hash = Sha256::digest(serialized.as_bytes());
     let hash_hex = hex::encode(&hash);
 
-    println!("SHA256 hash: {}", hash_hex);
+    debug!(pubkey = %event.pubkey, hash = %hash_hex, "[NOSTR] verification payload prepared");
 
-    let message = match Message::from_slice(&hash) {
+    let message = match Message::from_digest_slice(&hash) {
         Ok(m) => m,
         Err(e) => {
-            println!("❌ Failed to parse message from hash: {:?}", e);
+            warn!(error = ?e, "[NOSTR] failed to parse message from hash");
             return false;
         }
     };
@@ -189,7 +210,7 @@ pub fn verify_signature(event: &NostrEventPayload, sig_hex: &str) -> bool {
     let pubkey = match nostr::PublicKey::from_str(&event.pubkey) {
         Ok(pk) => pk,
         Err(e) => {
-            println!("❌ Invalid bech32 pubkey (npub): {:?}, error: {:?}", event.pubkey, e);
+            warn!(pubkey = %event.pubkey, error = ?e, "[NOSTR] invalid public key");
             return false;
         }
     };
@@ -198,7 +219,7 @@ pub fn verify_signature(event: &NostrEventPayload, sig_hex: &str) -> bool {
     let sig_bytes = match hex::decode(sig_hex) {
         Ok(b) => b,
         Err(e) => {
-            println!("❌ Failed to decode signature hex: {:?}, error: {:?}", sig_hex, e);
+            warn!(sig_len = sig_hex.len(), error = ?e, "[NOSTR] failed to decode signature hex");
             return false;
         }
     };
@@ -206,7 +227,7 @@ pub fn verify_signature(event: &NostrEventPayload, sig_hex: &str) -> bool {
     let signature = match SchnorrSignature::from_slice(&sig_bytes) {
         Ok(sig) => sig,
         Err(e) => {
-            println!("❌ Failed to parse Schnorr signature: {:?}", e);
+            warn!(error = ?e, "[NOSTR] failed to parse Schnorr signature");
             return false;
         }
     };
@@ -215,7 +236,7 @@ pub fn verify_signature(event: &NostrEventPayload, sig_hex: &str) -> bool {
     let xonly_pubkey = match XOnlyPublicKey::from_slice(&pubkey.to_bytes()) {
         Ok(pk) => pk,
         Err(e) => {
-            println!("❌ Failed to convert pubkey to XOnly: {:?}", e);
+            warn!(error = ?e, "[NOSTR] failed to convert pubkey to XOnly");
             return false;
         }
     };
@@ -226,11 +247,11 @@ pub fn verify_signature(event: &NostrEventPayload, sig_hex: &str) -> bool {
 
     match result {
         Ok(_) => {
-            println!("✅ Signature verified successfully!");
+            info!(pubkey = %event.pubkey, "[NOSTR] signature verified");
             true
         }
         Err(e) => {
-            println!("❌ Signature verification failed: {:?}", e);
+            warn!(pubkey = %event.pubkey, error = ?e, "[NOSTR] signature verification failed");
             false
         }
     }
@@ -259,10 +280,12 @@ pub async fn logout_user(
     .await;
 
     if let Err(e) = result {
-        eprintln!("DB error while setting active to false: {:?}", e);
+        error!(error = ?e, user_id = claims.user_id, "[AUTH] failed to mark room inactive during logout");
         return HttpResponse::InternalServerError()
             .body("Failed to update user status.");
     }
+
+    info!(user_id = claims.user_id, "[AUTH] user logged out");
 
     let end_cookie = Cookie::build("refresh_token", "")
         .path("/")
@@ -285,7 +308,10 @@ pub fn check_auth(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> 
     // Fallback to cookie-based token (legacy / cookie flows)
     let cookie = match req.cookie("refresh_token") {
         Some(c) => c,
-        None => return Err(actix_web::HttpResponse::Unauthorized().body("No authorization token")),
+        None => {
+            warn!("[AUTH] refresh_token cookie missing");
+            return Err(actix_web::HttpResponse::Unauthorized().body("No authorization token"));
+        }
     };
 
     let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| "secret".into());
@@ -298,10 +324,12 @@ pub fn check_auth(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> 
     ) {
         Ok(token) => token.claims,
         Err(e) => {
-            println!("Failed to decode JWT: {:?}", e);
+            warn!(error = ?e, "[AUTH] failed to decode refresh_token cookie");
             return Err(actix_web::HttpResponse::Unauthorized().body("Invalid token"))
         },
     };
+
+    debug!(user_id = claims.user_id, role = %claims.role, token_type = %claims.token_type, "[AUTH] cookie token validated");
 
     Ok(claims)
 }
@@ -337,7 +365,7 @@ pub fn check_auth_bearer(req: &HttpRequest) -> Result<Claims, actix_web::HttpRes
             if auth_str.to_lowercase().starts_with("bearer ") {
                 let token = auth_str[7..].trim();
                 let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| {
-                    println!("[AUTH] WARNING: JWT_SECRET not set, falling back to default secret");
+                    warn!("[AUTH] JWT_SECRET not set, using fallback secret");
                     "secret".into()
                 });
 
@@ -346,60 +374,63 @@ pub fn check_auth_bearer(req: &HttpRequest) -> Result<Claims, actix_web::HttpRes
                     &DecodingKey::from_secret(secret.as_bytes()),
                     &Validation::default(),
                 ) {
-                    Ok(token_data) => return Ok(token_data.claims),
+                    Ok(token_data) => {
+                        debug!(user_id = token_data.claims.user_id, role = %token_data.claims.role, token_type = %token_data.claims.token_type, "[AUTH] bearer token validated");
+                        return Ok(token_data.claims);
+                    }
                     Err(e) => {
                         match e.kind() {
                             ErrorKind::ExpiredSignature => {
-                                println!("[AUTH] ERROR: token has expired");
+                                warn!("[AUTH] bearer token expired");
                             }
                             ErrorKind::InvalidSignature => {
-                                println!("[AUTH] ERROR: invalid signature — JWT_SECRET may be mismatched");
+                                warn!("[AUTH] bearer token has invalid signature");
                             }
                             ErrorKind::InvalidToken => {
-                                println!("[AUTH] ERROR: token is malformed — raw token: {:?}", token);
+                                warn!(token_len = token.len(), "[AUTH] bearer token is malformed");
                             }
                             ErrorKind::InvalidIssuer => {
-                                println!("[AUTH] ERROR: invalid issuer");
+                                warn!("[AUTH] bearer token has invalid issuer");
                             }
                             ErrorKind::InvalidAudience => {
-                                println!("[AUTH] ERROR: invalid audience");
+                                warn!("[AUTH] bearer token has invalid audience");
                             }
                             ErrorKind::InvalidSubject => {
-                                println!("[AUTH] ERROR: invalid subject");
+                                warn!("[AUTH] bearer token has invalid subject");
                             }
                             ErrorKind::ImmatureSignature => {
-                                println!("[AUTH] ERROR: token not yet valid (nbf claim)");
+                                warn!("[AUTH] bearer token is not yet valid");
                             }
                             ErrorKind::InvalidAlgorithm => {
-                                println!("[AUTH] ERROR: algorithm mismatch");
+                                warn!("[AUTH] bearer token algorithm mismatch");
                             }
                             ErrorKind::MissingRequiredClaim(claim) => {
-                                println!("[AUTH] ERROR: missing required claim '{}'", claim);
+                                warn!(claim = %claim, "[AUTH] bearer token missing required claim");
                             }
                             ErrorKind::Base64(_) => {
-                                println!("[AUTH] ERROR: base64 decode error — token may be corrupted");
+                                warn!("[AUTH] bearer token base64 decode error");
                             }
                             ErrorKind::Json(e) => {
-                                println!("[AUTH] ERROR: JSON deserialization error — {:?}", e);
+                                warn!(error = ?e, "[AUTH] bearer token JSON decode error");
                             }
                             ErrorKind::Utf8(e) => {
-                                println!("[AUTH] ERROR: UTF-8 decode error — {:?}", e);
+                                warn!(error = ?e, "[AUTH] bearer token UTF-8 decode error");
                             }
                             _ => {
-                                println!("[AUTH] ERROR: unknown error — {:?}", e);
+                                warn!(error = ?e, "[AUTH] bearer token validation failed");
                             }
                         }
                         return Err(actix_web::HttpResponse::Unauthorized().body("Invalid token"));
                     }
                 }
             } else {
-                println!("[AUTH] WARNING: Authorization header does not start with 'Bearer ': {:?}", auth_str);
+                warn!(header = %auth_str, "[AUTH] Authorization header is not a Bearer token");
             }
         } else {
-            println!("[AUTH] ERROR: Authorization header contains non-visible ASCII characters");
+            warn!("[AUTH] Authorization header contains invalid characters");
         }
     } else {
-        println!("[AUTH] WARNING: Request missing Authorization header entirely");
+        warn!("[AUTH] request missing Authorization header");
     }
 
     Err(actix_web::HttpResponse::Unauthorized().body("Missing Authorization bearer token"))
@@ -438,7 +469,7 @@ pub async fn verify_bearer(req: HttpRequest) -> impl Responder {
 
 /// Decodes JWT and returns the `jti` claim if present (used for refresh token rotation).
 pub async fn extract_jti(token: &str) -> Option<String> {
-    println!("Extracting JTI from token: {}", token); // Debugging: Print the token
+    debug!(token_len = token.len(), "[AUTH] extracting jti from token");
     
     let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| "secret".into());
 
@@ -451,13 +482,11 @@ pub async fn extract_jti(token: &str) -> Option<String> {
     
     match decoded {
         Ok(token_data) => {
-            // If decoding was successful, return the JTI claim
-            println!("Decoded claims: {:?}", token_data.claims);  // Debugging: Print decoded claims
+            debug!(user_id = token_data.claims.user_id, has_jti = token_data.claims.jti.is_some(), exp = token_data.claims.exp, "[AUTH] token decoded for jti extraction");
             token_data.claims.jti
         },
         Err(e) => {
-            // If decoding failed, log the error
-            eprintln!("Failed to decode token: {:?}", e);
+            error!(error = ?e, token_len = token.len(), "[AUTH] failed to decode token for jti extraction");
             None
         }
     }
@@ -472,12 +501,15 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
     // Read cookie
     let cookie = match req.cookie("refresh_token") {
         Some(c) => c,
-        None => return HttpResponse::Unauthorized().body("No refresh token cookie"),
+        None => {
+            warn!("[AUTH] refresh_token cookie missing");
+            return HttpResponse::Unauthorized().body("No refresh token cookie");
+        }
     };
 
     let token_str = cookie.value();
 
-    println!("Refreshing token: {}", token_str);
+    info!(token_len = token_str.len(), "[AUTH] refresh token request received");
 
     // Decode the token and validate
     let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| "secret".into());
@@ -488,13 +520,17 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
         &Validation::default(),
     ) {
         Ok(td) => td,
-        Err(_) => return HttpResponse::Unauthorized().body("Invalid refresh token"),
+        Err(e) => {
+            warn!(error = ?e, "[AUTH] invalid refresh token");
+            return HttpResponse::Unauthorized().body("Invalid refresh token");
+        }
     };
 
     let claims = token_data.claims;
 
     // Ensure this is a refresh token
     if claims.token_type != "refresh" {
+        warn!(user_id = claims.user_id, token_type = %claims.token_type, "[AUTH] non-refresh token used on refresh endpoint");
         return HttpResponse::Unauthorized().body("Not a refresh token");
     }
 
@@ -503,7 +539,10 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
     // Ensure JTI exists in token
     let jti = match claims.jti.clone() {
         Some(j) => j,
-        None => return HttpResponse::Unauthorized().body("Missing JTI in token"),
+        None => {
+            warn!(user_id, "[AUTH] refresh token missing jti");
+            return HttpResponse::Unauthorized().body("Missing JTI in token");
+        }
     };
 
     // Verify JTI in DB
@@ -516,18 +555,22 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
     {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("DB error when checking refresh token: {:?}", e);
+            error!(error = ?e, user_id, "[AUTH] db error while checking refresh token");
             return HttpResponse::InternalServerError().body("DB error");
         }
     };
 
     let row = match db_row {
         Some(r) => r,
-        None => return HttpResponse::Unauthorized().body("No refresh token stored"),
+        None => {
+            warn!(user_id, "[AUTH] no refresh token stored in db");
+            return HttpResponse::Unauthorized().body("No refresh token stored");
+        }
     };
 
     // compare jti
     if row.token_hash != jti {
+        warn!(user_id, "[AUTH] refresh token mismatch");
         return HttpResponse::Unauthorized().body("Refresh token mismatch");
     }
 
@@ -543,16 +586,18 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
     {
         Ok(opt) => opt.flatten(),
         Err(e) => {
-            eprintln!("DB error when reading expires_at: {:?}", e);
+            error!(error = ?e, user_id, "[AUTH] db error while reading refresh token expiry");
             return HttpResponse::InternalServerError().body("DB error");
         }
     };
 
     if let Some(exp_secs) = expires_epoch_opt {
         if exp_secs < now_ts {
+            warn!(user_id, "[AUTH] refresh token expired");
             return HttpResponse::Unauthorized().body("Refresh token expired");
         }
     } else {
+        warn!(user_id, "[AUTH] refresh token expiry missing");
         return HttpResponse::Unauthorized().body("Refresh token expired");
     }
 
@@ -563,7 +608,7 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
     let new_access = match create_jwt(npub.clone(), user_id, role.clone(), crate::components::enums::auth::TokenType::Access) {
         Ok(t) => t,
         Err(e) => {
-            eprintln!("Failed to create access token: {:?}", e);
+            error!(error = ?e, user_id, "[AUTH] failed to create access token");
             return HttpResponse::InternalServerError().body("Failed to create access token");
         }
     };
@@ -572,7 +617,7 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
     let new_refresh = match create_jwt(npub.clone(), user_id, role.clone(), crate::components::enums::auth::TokenType::Refresh) {
         Ok(t) => t,
         Err(e) => {
-            eprintln!("Failed to create refresh token: {:?}", e);
+            error!(error = ?e, user_id, "[AUTH] failed to create refresh token");
             return HttpResponse::InternalServerError().body("Failed to create refresh token");
         }
     };
@@ -580,7 +625,7 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
     let new_jti = match extract_jti(&new_refresh).await {
         Some(j) => j,
         None => {
-            eprintln!("Failed to extract jti from new refresh token");
+            error!(user_id, "[AUTH] failed to extract jti from new refresh token");
             return HttpResponse::InternalServerError().body("Failed to create refresh token");
         }
     };
@@ -599,9 +644,11 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
     .execute(pool.get_ref())
     .await
     {
-        Ok(_) => {}
+        Ok(_) => {
+            info!(user_id, "[AUTH] refresh token rotated successfully");
+        }
         Err(e) => {
-            eprintln!("Failed to update refresh token in DB: {:?}", e);
+            error!(error = ?e, user_id, "[AUTH] failed to update refresh token in db");
             return HttpResponse::InternalServerError().body("DB error");
         }
     }
@@ -620,6 +667,4 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
         .cookie(refresh_cookie)
         .json(serde_json::json!({"token": new_access}))
 }
-
-
 

@@ -7,6 +7,8 @@ use sqlx::postgres::PgPoolOptions;
 use std::sync::Mutex;
 use std::collections::HashMap;
 use openssl::ssl::{SslAcceptor, SslFiletype, SslMethod};
+use tracing::info;
+use tracing_subscriber::{fmt, EnvFilter};
 
 mod components;
 
@@ -29,11 +31,38 @@ async fn health() -> actix_web::HttpResponse {
     actix_web::HttpResponse::Ok().body("ok")
 }
 
+fn init_logging() {
+    let env_filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new("info"));
+
+    let log_format = std::env::var("LOG_FORMAT")
+        .unwrap_or_else(|_| "pretty".to_string())
+        .to_lowercase();
+
+    match log_format.as_str() {
+        "json" => {
+            fmt()
+                .with_env_filter(env_filter)
+                .with_target(false)
+                .json()
+                .init();
+        }
+        _ => {
+            fmt()
+                .with_env_filter(env_filter)
+                .with_target(false)
+                .compact()
+                .init();
+        }
+    }
+}
+
 /// Entry point: loads env, initializes WebSocket manager, DB pool, challenge store; mounts routes; starts HTTP or HTTPS server on 6969.
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
     // Load .env files
     dotenv().ok();
+    init_logging();
 
     // Determine if HTTPS should be used
     let use_https = std::env::var("USE_HTTPS")
@@ -130,7 +159,7 @@ async fn main() -> std::io::Result<()> {
 
     // Start HTTP or HTTPS server depending on USE_HTTPS
     if use_https {
-        println!("Starting HTTPS server on 0.0.0.0:6969");
+        info!(protocol = "https", bind = "0.0.0.0:6969", "[BOOT] server starting");
         let mut builder = SslAcceptor::mozilla_intermediate(SslMethod::tls()).unwrap();
         builder
             .set_private_key_file("../localhost+2-key.pem", SslFiletype::PEM)
@@ -144,7 +173,7 @@ async fn main() -> std::io::Result<()> {
             .run()
             .await
     } else {
-        println!("Starting HTTP server on 0.0.0.0:6969");
+        info!(protocol = "http", bind = "0.0.0.0:6969", "[BOOT] server starting");
         HttpServer::new(app_factory)
             .bind(("0.0.0.0", 6969))?
             .run()
