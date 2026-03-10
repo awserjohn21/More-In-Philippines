@@ -43,6 +43,8 @@ function Login() {
       // Example: import api from '../../Utils/apiClient' and call api.get(...)
     }
 
+    clearFormData();
+
     if (verifyResp.data.status === "needs_verification") {
       alert(verifyResp.data.message || "Verification required");
       navigate(verifyResp.data.redirect_to || "/admin/verifcation");

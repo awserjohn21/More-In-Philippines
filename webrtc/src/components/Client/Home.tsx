@@ -5,6 +5,7 @@ import { useNavigate, Link } from 'react-router-dom';
 import { generateRooms } from '../../components/Utils/RoomUtils';
 import { fetchRelays, fetchServers, fetchMetadata, convertToHex } from '../Utils/NostrUtilsGlobal';
 import api from '../Utils/apiClient';
+import { useTokenState } from '../States/AuthStates';
 import { useNostrState } from '../States/NostrStates';
 
 const MAX_USERS = 5;
@@ -62,17 +63,21 @@ function CHome() {
   const onLogout = async () => {
     try {
       await api.post(`/api/logout`, {}, { withCredentials: true });
-      navigate("/");
+      useTokenState.getState().clearAccessToken();
+      localStorage.removeItem("accountInfo");
+      navigate("/login");
     } catch (error) {
       console.error("Logout failed:", error);
-      navigate("/");
+      useTokenState.getState().clearAccessToken();
+      localStorage.removeItem("accountInfo");
+      navigate("/login");
     }
   };
 
   return (
     <>
       <Navbar bg="light" expand="lg" className='shadow-sm px-5' fixed='top'>
-        <Navbar.Brand as={Link} to="/" style={{ fontWeight: 'bold', cursor: 'pointer' }}>Auto Drafter</Navbar.Brand>
+        <Navbar.Brand as={Link} to="/home" style={{ fontWeight: 'bold', cursor: 'pointer' }}>Auto Drafter</Navbar.Brand>
         <Navbar.Toggle aria-controls='basic-navbar-nav' />
         <Navbar.Collapse id='basic-navbar-nav'>
           <Nav className='ms-auto'>

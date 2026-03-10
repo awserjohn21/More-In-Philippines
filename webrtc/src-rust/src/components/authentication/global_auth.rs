@@ -285,13 +285,28 @@ pub async fn logout_user(
             .body("Failed to update user status.");
     }
 
+    let delete_result = sqlx::query!(
+        "DELETE FROM refresh_tokens WHERE user_id = $1",
+        claims.user_id as i64
+    )
+    .execute(pool.get_ref())
+    .await;
+
+    if let Err(e) = delete_result {
+        error!(error = ?e, user_id = claims.user_id, "[AUTH] failed to revoke refresh token during logout");
+        return HttpResponse::InternalServerError()
+            .body("Failed to clear login session.");
+    }
+
     info!(user_id = claims.user_id, "[AUTH] user logged out");
 
     let end_cookie = Cookie::build("refresh_token", "")
         .path("/")
         .http_only(true)
-        .secure(false)
+        .same_site(SameSite::None)
+        .secure(true)
         .max_age(Duration::seconds(0))
+        .expires(OffsetDateTime::now_utc() - Duration::seconds(1))
         .finish();
 
     HttpResponse::Ok()

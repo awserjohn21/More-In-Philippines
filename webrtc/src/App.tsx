@@ -1,11 +1,30 @@
+import { useEffect, useState } from 'react';
 import './App.css'
 import { Container, Row, Col, Navbar, Nav } from 'react-bootstrap';
 import { useNavigate, Link } from 'react-router-dom';
 import { LANDING_PAGE_DESCRIPTION } from './constants/texts';
+import api from './components/Utils/apiClient';
 
-/** Landing page: nav with Login link and short Auto Drafter description. */
+/** Landing page: redirects to /home if a valid session exists, otherwise shows login link. */
 function App() {
   const navigate = useNavigate();
+  const [checking, setChecking] = useState(true);
+
+  useEffect(() => {
+    const checkSession = async () => {
+      try {
+        await api.get('/api/verify', { withCredentials: true });
+        navigate('/home');
+      } catch {
+        // no valid session — stay on landing page
+      } finally {
+        setChecking(false);
+      }
+    };
+    checkSession();
+  }, []);
+
+  if (checking) return null;
 
   return (
     <>
