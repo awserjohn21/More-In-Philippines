@@ -1,4 +1,5 @@
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
+import GuestOnlyRoute from './GuestOnlyRoute';
 import ProtectedRoute from './ProtectedRoute';
 import { useLoginState } from '../States/AuthStates';
 
@@ -33,8 +34,22 @@ function Main() {
         <Route path="/" element={<App />} />
         <Route path="/session/:room" element={<SessionPage />} />
         <Route path="/admin/calendar" element={<LawyerCalendar />} />
-        <Route path="/admin" element={<Login />} />
-        <Route path="/admin/signup" element={<Signup />} />
+        <Route
+          path="/admin"
+          element={
+            <GuestOnlyRoute fallbackPath='/admin/dashboard'>
+              <Login />
+            </GuestOnlyRoute>
+          }
+        />
+        <Route
+          path="/admin/signup"
+          element={
+            <GuestOnlyRoute fallbackPath='/admin/dashboard'>
+              <Signup />
+            </GuestOnlyRoute>
+          }
+        />
         <Route path='/feed' element={<Feed />} />
         {/* <Route path='/admin' element={<AdminMain />} /> */}
         <Route path='/lawyers/:lawyerId/bookings' element={<Calendar />} />
@@ -88,9 +103,30 @@ function Main() {
           <Route path='/signup/idverification' element={<Step2 />} />
           <Route path='/signup/faceverification' element={<Step3 />} /> */}
 
-        <Route path='/home' element={<CHome />} />
-        <Route path='/login' element={<CLogin />} />
-        <Route path='/signup' element={<CSignup />} />
+        <Route
+          path='/home'
+          element={
+            <ProtectedRoute fallbackPath='/login'>
+              <CHome />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path='/login'
+          element={
+            <GuestOnlyRoute fallbackPath='/home'>
+              <CLogin />
+            </GuestOnlyRoute>
+          }
+        />
+        <Route
+          path='/signup'
+          element={
+            <GuestOnlyRoute fallbackPath='/home'>
+              <CSignup />
+            </GuestOnlyRoute>
+          }
+        />
         <Route path='/generatekey' element={<CGenerateKey />} />
 
       </Routes>

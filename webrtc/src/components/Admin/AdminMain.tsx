@@ -3,6 +3,7 @@ import { Container, Row, Col, Card, Navbar, Nav, Button, Badge } from "react-boo
 import { useNavigate } from "react-router-dom"
 import api from "../Utils/apiClient"
 import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal"
+import { useLoginState, useTokenState } from "../States/AuthStates"
 
 
 const MAX_USERS = 5;
@@ -99,9 +100,16 @@ const AdminMain = () => {
         try {
             // logout uses the refresh cookie on the server side so keep withCredentials here
             await api.post(`/api/logout`, {}, { withCredentials: true });
+            useLoginState.getState().clearFormData();
+            useTokenState.getState().clearAccessToken();
+            localStorage.removeItem("accountInfo");
             navigate("/admin");
         } catch (error) {
             console.error("Logout failed:", error);
+            useLoginState.getState().clearFormData();
+            useTokenState.getState().clearAccessToken();
+            localStorage.removeItem("accountInfo");
+            navigate("/admin");
         }
     };
 

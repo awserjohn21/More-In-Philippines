@@ -1,0 +1,130 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+
+import api from '../../components/Utils/apiClient';
+import ProtectedRoute from '../../components/Routes/ProtectedRoute';
+import GuestOnlyRoute from '../../components/Routes/GuestOnlyRoute';
+
+// Mock the shared API client so route guard tests can control auth verification outcomes.
+jest.mock('../../components/Utils/apiClient', () => ({
+  __esModule: true,
+  default: {
+    get: jest.fn(),
+  },
+}));
+
+// Reuse one typed API mock so each test only sets the verification result it cares about.
+const mockedApi = api as unknown as { get: jest.Mock };
+
+// Show the current route so redirect assertions can verify where the guard sent the user.
+function LocationDisplay() {
+  const location = useLocation();
+  return <div data-testid="location">{location.pathname}</div>;
+}
+
+describe('Auth route guards', () => {
+  beforeEach(() => {
+    // Reset shared mock state so each test starts with a fresh auth check.
+    mockedApi.get.mockReset();
+  });
+
+  it('renders protected content when bearer verification succeeds', async () => {
+    // Arrange a successful bearer check, then confirm the protected route stays rendered.
+    mockedApi.get.mockResolvedValue({ data: { message: 'Authorized access' } });
+
+    render(
+      <MemoryRouter initialEntries={['/home']}>
+        <Routes>
+          <Route
+            path="/home"
+            element={
+              <ProtectedRoute fallbackPath="/login">
+                <div>Protected home</div>
+              </ProtectedRoute>
+            }
+          />
+          <Route path="/login" element={<div>Login page</div>} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    // Protected content should be rendered for an authorized user.
+    expect(await screen.findByText('Protected home')).toBeInTheDocument();
+  });
+
+  it('redirects protected content to the fallback when bearer verification fails', async () => {
+    // Arrange a failed bearer check, then verify the protected route redirects to login.
+    mockedApi.get.mockRejectedValue(new Error('unauthorized'));
+
+    render(
+      <MemoryRouter initialEntries={['/home']}>
+        <Routes>
+          <Route
+            path="/home"
+            element={
+              <ProtectedRoute fallbackPath="/login">
+                <div>Protected home</div>
+              </ProtectedRoute>
+            }
+          />
+          <Route path="/login" element={<><div>Login page</div><LocationDisplay /></>} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    // The guard should send the user to the fallback path.
+    await waitFor(() => {
+      expect(screen.getByTestId('location')).toHaveTextContent('/login');
+    });
+  });
+
+  it('renders guest-only content when bearer verification fails', async () => {
+    // Arrange a failed bearer check, then confirm the guest-only page still renders.
+    mockedApi.get.mockRejectedValue(new Error('unauthorized'));
+
+    render(
+      <MemoryRouter initialEntries={['/login']}>
+        <Routes>
+          <Route
+            path="/login"
+            element={
+              <GuestOnlyRoute fallbackPath="/home">
+                <div>Guest login</div>
+              </GuestOnlyRoute>
+            }
+          />
+          <Route path="/home" element={<div>Home page</div>} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    // Guest content should stay visible for an unauthenticated user.
+    expect(await screen.findByText('Guest login')).toBeInTheDocument();
+  });
+
+  it('redirects guest-only content away when bearer verification succeeds', async () => {
+    // Arrange a successful bearer check, then verify the guest-only page redirects away.
+    mockedApi.get.mockResolvedValue({ data: { message: 'Authorized access' } });
+
+    render(
+      <MemoryRouter initialEntries={['/login']}>
+        <Routes>
+          <Route
+            path="/login"
+            element={
+              <GuestOnlyRoute fallbackPath="/home">
+                <div>Guest login</div>
+              </GuestOnlyRoute>
+            }
+          />
+          <Route path="/home" element={<><div>Home page</div><LocationDisplay /></>} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    // Authorized users should be redirected to the fallback path.
+    await waitFor(() => {
+      expect(screen.getByTestId('location')).toHaveTextContent('/home');
+    });
+  });
+});
