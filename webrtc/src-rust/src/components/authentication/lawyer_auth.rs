@@ -1,4 +1,4 @@
-use actix_web::{web, HttpResponse, Responder, HttpRequest};
+use actix_web::{http::StatusCode, web, HttpRequest, HttpResponse, Responder};
 
 use jsonwebtoken::{encode, EncodingKey, Header, decode, DecodingKey, Validation};
 use chrono;
@@ -35,6 +35,13 @@ use crate::components::database::database_query::create_room_for_user;
 use crate::components::authentication::global_auth::{verify_signature, create_jwt, extract_jti};
 use crate::components::enums::auth::TokenType;
 
+fn error_response(status: StatusCode, error: &str, code: &str) -> HttpResponse {
+    HttpResponse::build(status).json(serde_json::json!({
+        "error": error,
+        "code": code,
+    }))
+}
+
 /// Verifies a lawyer login request.
 /// 
 /// Similar to client login, but assigns the "lawyer" role. If the user is not 
@@ -46,27 +53,35 @@ pub async fn verify_lawyer_login(
 ) -> impl Responder {
     println!("Verifying (lawyer) challenge for npub: {}", form.npub);
 
-    let mut challenges = store.challenges.lock().unwrap();
+    let mut challenges = store
+        .challenges
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let challenge = match challenges.remove(&form.npub) {
         Some(ch) => ch,
-        None => return HttpResponse::Unauthorized().json(serde_json::json!({
-            "status": "error",
-            "message": "No challenge found or expired"
-        })),
+        None => {
+            return error_response(
+                StatusCode::UNAUTHORIZED,
+                "No challenge found or expired",
+                "CHALLENGE_NOT_FOUND",
+            )
+        }
     };
 
     if form.event.content != challenge {
-        return HttpResponse::Unauthorized().json(serde_json::json!({
-            "status": "error",
-            "message": "Challenge mismatch"
-        }));
+        return error_response(
+            StatusCode::UNAUTHORIZED,
+            "Challenge mismatch",
+            "CHALLENGE_MISMATCH",
+        );
     }
 
     if !verify_signature(&form.event, &form.signature) {
-        return HttpResponse::Unauthorized().json(serde_json::json!({
-            "status": "error",
-            "message": "Invalid signature"
-        }));
+        return error_response(
+            StatusCode::UNAUTHORIZED,
+            "Invalid signature",
+            "INVALID_SIGNATURE",
+        );
     }
 
     // 🔍 Lookup user
@@ -99,37 +114,55 @@ pub async fn verify_lawyer_login(
                 Ok(new_user) => new_user,
                 Err(e) => {
                     eprintln!("Failed to insert new lawyer: {:?}", e);
-                    return HttpResponse::InternalServerError().json(serde_json::json!({
-                        "status": "error",
-                        "message": "Failed to create user"
-                    }));
+                    return error_response(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Failed to create user",
+                        "USER_CREATE_FAILED",
+                    );
                 }
             }
         }
         Err(e) => {
             eprintln!("DB error: {:?}", e);
-            return HttpResponse::InternalServerError().json(serde_json::json!({
-                "status": "error",
-                "message": "DB error"
-            }));
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "DB error",
+                "DB_ERROR",
+            );
         }
     };
 
     let access_token = match create_jwt (user.npub.clone(), user.id, "lawyer".to_string(), TokenType::Access) {
         Ok(token) => token,
-        Err(_) => return HttpResponse::InternalServerError().body("Failed to create access token"),
+        Err(_) => {
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to create access token",
+                "TOKEN_CREATION_FAILED",
+            )
+        }
     };
 
     let refresh_token = match create_jwt(user.npub.clone(), user.id, "lawyer".to_string(), TokenType::Refresh) {
         Ok(token) => token,
-        Err(_) => return HttpResponse::InternalServerError().body("Failed to create refresh token"),
+        Err(_) => {
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to create refresh token",
+                "REFRESH_TOKEN_CREATION_FAILED",
+            )
+        }
     };
     
     let jti = match extract_jti(&refresh_token).await {
         Some(jti) => jti,
         None => {
             eprintln!("Failed to extract JTI from refresh token");
-            return HttpResponse::InternalServerError().body("Failed to extract JTI from refresh token");
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to extract JTI from refresh token",
+                "REFRESH_TOKEN_JTI_FAILED",
+            );
         }
     };
 
@@ -176,7 +209,11 @@ pub async fn verify_lawyer_login(
         },
         Err(e) => {
             eprintln!("Failed to insert refresh token: {}", e);
-            return HttpResponse::InternalServerError().body("Failed to insert refresh token");
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to insert refresh token",
+                "REFRESH_TOKEN_STORE_FAILED",
+            );
         }
     }
 
@@ -297,7 +334,9 @@ fn decode_qr(base64_str: &str) -> Result<String, Box<dyn std::error::Error>> {
 
     println!("Decoding QR code: {}", base64_data);
 
-    let decoded_data = general_purpose::STANDARD.decode(base64_data).unwrap();
+    let decoded_data = general_purpose::STANDARD
+        .decode(base64_data)
+        .map_err(|e| format!("Invalid base64 image data: {e}"))?;
     let img = ::image::load_from_memory(&decoded_data)?.to_rgba8();
 
     let decoder = default_decoder();
@@ -370,25 +409,46 @@ pub async fn verify_id(req: web::Json<Base64Request>) -> impl Responder {
 
     let base_url = match decode_qr(&req.data) {
         Ok(url) => url,
-        Err(e) => return HttpResponse::BadRequest().body(format!("QR decode error: {}", e)),
+        Err(e) => {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                &format!("QR decode error: {e}"),
+                "INVALID_QR_IMAGE",
+            )
+        }
     };
 
     let key = match request_api().await {
         Ok(k) => k,
-        Err(e) => return HttpResponse::InternalServerError().body(format!("API key error: {}", e)),
+        Err(e) => {
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("API key error: {e}"),
+                "IBP_API_KEY_ERROR",
+            )
+        }
     };
 
     let client = Client::new();
     let response = match client.get(base_url).query(&[("key", key)]).send().await {
         Ok(res) => res,
-        Err(e) => return HttpResponse::BadGateway().body(format!("Request error: {}", e)),
+        Err(e) => {
+            return error_response(
+                StatusCode::BAD_GATEWAY,
+                &format!("Request error: {e}"),
+                "IBP_REQUEST_ERROR",
+            )
+        }
     };
 
     match response.status().as_u16() {
         200 => HttpResponse::Ok().json(VerificationResponse { valid: true }),
         404 => HttpResponse::Ok().json(VerificationResponse { valid: false }),
-        other => HttpResponse::InternalServerError()
-            .body(format!("Unexpected status code: {}", other)),
+        other => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("Unexpected status code: {other}"),
+            "IBP_UNEXPECTED_STATUS",
+        ),
     }
 }
 
@@ -415,22 +475,37 @@ pub async fn sign_lawyer(
     let mut metadata = match event.to_custom_metadata_struct_with_sig() {
         Ok((metadata, _)) => metadata,
         Err(e) => {
-            return HttpResponse::InternalServerError()
-                .body(format!("Error converting metadata: {}", e))
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                &format!("Error converting metadata: {e}"),
+                "INVALID_METADATA",
+            )
         }
     };
 
     let message_digest = match hash_metadata(&metadata) {
         Ok(hash) => hash,
         Err(e) => {
-            return HttpResponse::InternalServerError()
-                .body(format!("Error serializing custom metadata: {}", e))
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("Error serializing custom metadata: {e}"),
+                "METADATA_SERIALIZATION_FAILED",
+            )
         }
     };
 
     // println!("hashed metadata: {:?}", hashed_metadata);
 
-    let signature = sign_hash(&message_digest);
+    let signature = match sign_hash(&message_digest) {
+        Ok(signature) => signature,
+        Err(err) => {
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &err,
+                "SIGNING_FAILED",
+            )
+        }
+    };
 
     let signature_string = hex::encode(signature.serialize());
 
@@ -478,26 +553,44 @@ pub async fn verify_attribute(
     let (metadata, signature_string) = match event.to_custom_metadata_struct_with_sig() {
         Ok((metadata, signature)) => (metadata, signature),
         Err(e) => {
-            return HttpResponse::InternalServerError()
-                .body(format!("Error converting metadata: {}", e))
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                &format!("Error converting metadata: {e}"),
+                "INVALID_METADATA",
+            )
         }
     };
 
     let metadata_digest = match hash_metadata(&metadata) {
         Ok(hash) => hash,
         Err(e) => {
-            return HttpResponse::InternalServerError()
-                .body(format!("Error serializing custom metadata: {}", e))
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("Error serializing custom metadata: {e}"),
+                "METADATA_SERIALIZATION_FAILED",
+            )
         }
     };
 
-    let (secp, key_pair) = create_secp();
+    let (secp, key_pair) = match create_secp() {
+        Ok(result) => result,
+        Err(err) => {
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &err,
+                "AUTODRAFTER_SECRET_INVALID",
+            )
+        }
+    };
 
     let signature = match secp256k1::schnorr::Signature::from_str(&signature_string) {
         Ok(signature) => signature,
         Err(e) => {
-            return HttpResponse::InternalServerError()
-                .body(format!("Error extracting signature: {}", e))
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                &format!("Error extracting signature: {e}"),
+                "INVALID_SIGNATURE_FORMAT",
+            )
         }
     };
     let (autodrafter_pubkey, _) = XOnlyPublicKey::from_keypair(&key_pair);
@@ -507,8 +600,11 @@ pub async fn verify_attribute(
             return HttpResponse::Ok().body("OK");
         }
         Err(e) => {
-            return HttpResponse::InternalServerError()
-                .body(format!("Error extracting signature: {}", e));
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("Error extracting signature: {e}"),
+                "SIGNATURE_VERIFICATION_FAILED",
+            );
         }
     };
 }
@@ -530,28 +626,29 @@ fn hash_metadata(metadata: &CustomMetadata) -> Result<Message, Box<dyn std::erro
 }
 
 /// Signs a message digest with the internal secret key.
-fn sign_hash(message_digest: &Message) -> secp256k1::schnorr::Signature {
-    let (secp, key_pair) = create_secp();
+fn sign_hash(message_digest: &Message) -> Result<secp256k1::schnorr::Signature, String> {
+    let (secp, key_pair) = create_secp()?;
 
     // Sign digest
-    secp.sign_schnorr(&message_digest, &key_pair)
+    Ok(secp.sign_schnorr(&message_digest, &key_pair))
 }
 
 /// Creates a Secp256k1 context and loads the keypair from environment variables.
-fn create_secp() -> (Secp256k1<All>, Keypair) {
+fn create_secp() -> Result<(Secp256k1<All>, Keypair), String> {
     let secp = Secp256k1::new();
 
     let key_pair = {
         // Setup key in .env
-        let sk_string = std::env::var("AUTODRAFTER_SECRET").expect("Autodrafter sk not set");
+        let sk_string = std::env::var("AUTODRAFTER_SECRET")
+            .map_err(|_| "AUTODRAFTER_SECRET is not set".to_string())?;
         let sk_str = sk_string.as_str();
 
         let sk = match SecpSecretKey::from_str(sk_str) {
             Ok(sk) => sk,
-            Err(e) => panic!(),
+            Err(e) => return Err(format!("AUTODRAFTER_SECRET is not a valid secp256k1 secret key: {e}")),
         };
 
         Keypair::from_secret_key(&secp, &sk)
     };
-    (secp, key_pair)
+    Ok((secp, key_pair))
 }

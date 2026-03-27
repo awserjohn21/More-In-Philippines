@@ -81,7 +81,10 @@ impl Handler<RegisterSession> for ChatManager {
     type Result = ();
 
     fn handle(&mut self, msg: RegisterSession, _: &mut Self::Context) {
-        self.sessions.lock().unwrap().insert(msg.id, msg.addr);
+        self.sessions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(msg.id, msg.addr);
     }
 }
 
@@ -89,7 +92,10 @@ impl Handler<UnregisterSession> for ChatManager {
     type Result = ();
 
     fn handle(&mut self, msg: UnregisterSession, _: &mut Self::Context) {
-        self.sessions.lock().unwrap().remove(&msg.id);
+        self.sessions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&msg.id);
     }
 }
 
@@ -97,7 +103,10 @@ impl Handler<TextMessage> for ChatManager {
     type Result = ();
 
     fn handle(&mut self, msg: TextMessage, _: &mut Self::Context) {
-        let sessions = self.sessions.lock().unwrap();
+        let sessions = self
+            .sessions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         for (_id, addr) in sessions.iter() {
             let _ = addr.do_send(TextMessage(msg.0.clone()));
         }

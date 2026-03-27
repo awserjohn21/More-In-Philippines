@@ -104,8 +104,14 @@ impl Handler<RegisterSession> for WebSocketManager {
 
     fn handle(&mut self, msg: RegisterSession, _: &mut Self::Context) {
         println!("Registering session {} to room {}", msg.id, msg.room_id);
-        let mut sessions = self.sessions.lock().unwrap();
-        let mut rooms = self.rooms.lock().unwrap();
+        let mut sessions = self
+            .sessions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut rooms = self
+            .rooms
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
 
         // Get existing peers BEFORE adding the new user
         let existing_peers: Vec<String> = rooms
@@ -150,8 +156,16 @@ impl Handler<UnregisterSession> for WebSocketManager {
 
     fn handle(&mut self, msg: UnregisterSession, _: &mut Self::Context) {
         println!("Unregistering session {} from room {}", msg.id, msg.room_id);
-        self.sessions.lock().unwrap().remove(&msg.id);
-        if let Some(room) = self.rooms.lock().unwrap().get_mut(&msg.room_id) {
+        self.sessions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&msg.id);
+        if let Some(room) = self
+            .rooms
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get_mut(&msg.room_id)
+        {
             room.remove(&msg.id);
         }
     }
@@ -164,7 +178,12 @@ impl Handler<WebRTCMessage> for WebSocketManager {
         let msg_clone = msg.clone();
         println!("Routing message from {} to {:?} in room {}", msg.from, msg.to, msg.room_id);
         if let Some(to_id) = msg.to {
-            if let Some(addr) = self.sessions.lock().unwrap().get(&to_id) {
+            if let Some(addr) = self
+                .sessions
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .get(&to_id)
+            {
                 let _ = addr.try_send(msg_clone);
             }
         }

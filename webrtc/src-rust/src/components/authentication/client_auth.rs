@@ -1,4 +1,4 @@
-use actix_web::{web, HttpResponse, Responder};
+use actix_web::{http::StatusCode, web, HttpResponse, Responder};
 use actix_web::cookie::{Cookie, SameSite, time::{OffsetDateTime, Duration}};
 use aws_config::default_provider::token;
 use chrono::{DateTime, Utc, Duration as ChronoDuration};
@@ -12,6 +12,13 @@ use crate::components::structs::auth::{
 }; 
 use crate::components::authentication::global_auth::{verify_signature, create_jwt, extract_jti};
 
+fn error_response(status: StatusCode, error: &str, code: &str) -> HttpResponse {
+    HttpResponse::build(status).json(serde_json::json!({
+        "error": error,
+        "code": code,
+    }))
+}
+
 /// Verifies a client login request.
 /// 
 /// Validates the challenge and Nostr signature, upserts the user in the database,
@@ -22,23 +29,36 @@ pub async fn verify_login(
     form: web::Json<VerifyLoginRequest>,
 ) -> impl Responder {
     println!("Verifying challenge for npub: {}", form.npub);
-    println!(
-        "Current challenges before removal: {:?}",
-        store.challenges.lock().unwrap().keys()
-    );
 
-    let mut challenges = store.challenges.lock().unwrap();
+    let mut challenges = store
+        .challenges
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let challenge = match challenges.remove(&form.npub) {
         Some(ch) => ch,
-        None => return HttpResponse::Unauthorized().body("No challenge found or expired"),
+        None => {
+            return error_response(
+                StatusCode::UNAUTHORIZED,
+                "No challenge found or expired",
+                "CHALLENGE_NOT_FOUND",
+            )
+        }
     };
 
     if form.event.content != challenge {
-        return HttpResponse::Unauthorized().body("Challenge mismatch");
+        return error_response(
+            StatusCode::UNAUTHORIZED,
+            "Challenge mismatch",
+            "CHALLENGE_MISMATCH",
+        );
     }
 
     if !verify_signature(&form.event, &form.signature) {
-        return HttpResponse::Unauthorized().body("Invalid signature");
+        return error_response(
+            StatusCode::UNAUTHORIZED,
+            "Invalid signature",
+            "INVALID_SIGNATURE",
+        );
     }
 
     // Try lookup user by npub
@@ -68,13 +88,21 @@ pub async fn verify_login(
                 Ok(new_user) => new_user,
                 Err(e) => {
                     eprintln!("Failed to insert new user: {:?}", e);
-                    return HttpResponse::InternalServerError().body("Failed to create user");
+                    return error_response(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Failed to create user",
+                        "USER_CREATE_FAILED",
+                    );
                 }
             }
         }
         Err(e) => {
             eprintln!("DB error: {:?}", e);
-            return HttpResponse::InternalServerError().body("DB error");
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "DB error",
+                "DB_ERROR",
+            );
         }
     };
 
@@ -85,19 +113,35 @@ pub async fn verify_login(
 
     let access_token = match create_jwt (user.npub.clone(), user.id, "client".to_string(), TokenType::Access) {
         Ok(token) => token,
-        Err(_) => return HttpResponse::InternalServerError().body("Failed to create access token"),
+        Err(_) => {
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to create access token",
+                "TOKEN_CREATION_FAILED",
+            )
+        }
     };
 
     let refresh_token = match create_jwt(user.npub.clone(), user.id, "client".to_string(), TokenType::Refresh) {
         Ok(token) => token,
-        Err(_) => return HttpResponse::InternalServerError().body("Failed to create refresh token"),
+        Err(_) => {
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to create refresh token",
+                "REFRESH_TOKEN_CREATION_FAILED",
+            )
+        }
     };
 
     let jti = match extract_jti(&refresh_token).await {
         Some(jti) => jti,
         None => {
             eprintln!("Failed to extract JTI from refresh token");
-            return HttpResponse::InternalServerError().body("Failed to extract JTI from refresh token");
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to extract JTI from refresh token",
+                "REFRESH_TOKEN_JTI_FAILED",
+            );
         }
     };
 
@@ -143,7 +187,11 @@ pub async fn verify_login(
         },
         Err(e) => {
             eprintln!("Failed to insert refresh token: {}", e);
-            return HttpResponse::InternalServerError().body("Failed to insert refresh token");
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to insert refresh token",
+                "REFRESH_TOKEN_STORE_FAILED",
+            );
         }
     };
 
