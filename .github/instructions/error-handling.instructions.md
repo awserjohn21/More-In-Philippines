@@ -10,7 +10,7 @@ applyTo: |
 
 > These instructions are scoped to all Rust backend, paywall server, and React/TypeScript frontend files.
 > They encode mandatory error handling patterns specific to the MIL - Online codebase.
-> Follow them when writing new code or modifying existing files.
+> Follow them when writing new code or modifying existing files, especially with your preferred coding agent.
 
 ---
 
