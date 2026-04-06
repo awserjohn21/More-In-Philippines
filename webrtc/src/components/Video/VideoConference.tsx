@@ -210,7 +210,7 @@ const VideoChat: React.FC = () => {
             ref={localVideoRef}
             autoPlay
             playsInline
-            style={{ width: "30%", border: "2px solid green" }}
+            style={{ width: "100%", maxWidth: "360px", border: "2px solid green" }}
           />
         </Col>
       </Row>

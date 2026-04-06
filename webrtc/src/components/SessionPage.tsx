@@ -24,6 +24,8 @@ function SessionPage() {
   const [showModal, setShowModal] = useState(true);
   /** State for the user's display name. */
   const [username, setUsername] = useState("");
+  /** Whether the right-side chat panel is currently open. */
+  const [isChatOpen, setIsChatOpen] = useState(false);
 
   const hasJoinedCall = useRef(false);
   const hasJoinedRoom = useRef(false);
@@ -130,11 +132,11 @@ function SessionPage() {
       )}
 
       {!showModal && (
-        <Container fluid>
-          <ChatSidebar userName={username} />
+        <Container fluid className={`session-shell ${isChatOpen ? "session-shell--chat-open" : ""}`}>
+          <ChatSidebar userName={username} onOpenChange={setIsChatOpen} />
           {role === "admin" && <AdminSidebar />}
-          <Row className="pt-3">
-            <Col md={6}>
+          <Row className="pt-3 session-main-row">
+            <Col lg={7} className="session-editor-col">
               <h1>
                 Session Room{" "}
                 <span className="badge bg-primary fs-6">Room: {room}</span>
@@ -142,7 +144,7 @@ function SessionPage() {
               <p className="text-muted">You are: {username}</p>
               <QuillEditor />
             </Col>
-            <Col md={6}>
+            <Col lg={5} className="session-video-col">
               <VideoConference />
               <Row className="text-center pt-3">
                 <Col>

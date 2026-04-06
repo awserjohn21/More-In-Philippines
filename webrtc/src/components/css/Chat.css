@@ -1,133 +1,158 @@
+:root {
+	--session-chat-width: 380px;
+}
+
+.session-shell {
+	transition: padding-right 240ms ease;
+	min-height: 100vh;
+}
+
+.session-main-row {
+	row-gap: 1rem;
+}
+
+.session-editor-col,
+.session-video-col {
+	transition: transform 200ms ease;
+}
+
 .chat-sidebar {
-position: fixed;
-top: 0;
-right: 0;
-width: 420px;
-height: 100vh;
-background: white;
-box-shadow: -2px 0 10px rgba(0, 0, 0, 0.1);
-transform: translateX(100%);
-transition: transform 0.3s ease-in-out;
-z-index: 2000; /* Increased so it covers button */
+	position: fixed;
+	top: 0;
+	right: 0;
+	width: var(--session-chat-width);
+	max-width: 100vw;
+	height: 100vh;
+	background: #fff;
+	box-shadow: -6px 0 24px rgba(15, 23, 42, 0.14);
+	transform: translateX(100%);
+	transition: transform 0.28s ease-in-out;
+	z-index: 2000;
+	display: flex;
+	flex-direction: column;
+}
+
+.chat-sidebar.open {
+	transform: translateX(0);
 }
 
 .chat-toggle-btn {
-position: fixed;
-bottom: 20px;
-right: 20px;
-background: #007bff;
-color: white;
-border: none;
-padding: 10px 15px;
-border-radius: 50px;
-cursor: pointer;
-box-shadow: 0 4px 6px rgba(0,0,0,0.1);
-z-index: 1000; /* Lower than sidebar */
-}
-  
-
-.chat-sidebar.open {
-transform: translateX(0);
+	position: fixed;
+	bottom: 20px;
+	right: 20px;
+	background: #007bff;
+	color: #fff;
+	border: none;
+	padding: 10px 15px;
+	border-radius: 50px;
+	cursor: pointer;
+	box-shadow: 0 4px 10px rgba(0, 0, 0, 0.15);
+	z-index: 1900;
 }
 
-/* Header */
 .chat-header {
-display: flex;
-justify-content: space-between;
-align-items: center;
-padding: 15px;
-border-bottom: 1px solid #ddd;
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	padding: 14px 16px;
+	border-bottom: 1px solid #ddd;
 }
 
 .chat-header h2 {
-font-size: 18px;
-margin: 0;
+	font-size: 1.75rem;
+	margin: 0;
 }
 
 .chat-close-btn {
-background: none;
-border: none;
-font-size: 20px;
-cursor: pointer;
-color: #666;
+	background: none;
+	border: none;
+	font-size: 20px;
+	cursor: pointer;
+	color: #666;
 }
 
-/* Chat Content */
 .chat-messages {
-padding: 15px;
-height: 70vh;
-overflow-y: auto;
-color: #555;
+	padding: 15px;
+	overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+	flex: 1;
 }
 
-/* Message Input */
 .chat-input-container {
-position: absolute;
-bottom: 0;
-width: 100%;
-/* padding: 15px; */
-border-top: 1px solid #ddd;
-background: white;
-display: flex;
-gap: 10px;
+	border-top: 1px solid #ddd;
+	background: #fff;
+	display: flex;
+	gap: 10px;
+	padding: 10px;
 }
 
 .chat-input {
-flex: 1;
-padding: 10px;
-border: 1px solid #ccc;
-border-radius: 5px;
+	flex: 1;
+	padding: 10px;
+	border: 1px solid #ccc;
+	border-radius: 5px;
 }
 
 .chat-send-btn {
-background: #007bff;
-color: white;
-border: none;
-padding: 10px 15px;
-border-radius: 5px;
-cursor: pointer;
+	background: #007bff;
+	color: #fff;
+	border: none;
+	padding: 10px 15px;
+	border-radius: 5px;
+	cursor: pointer;
 }
 
-.chat-messages {
-padding: 15px;
-height: 70vh;
-overflow-y: auto;
-display: flex;
-flex-direction: column;
-}
-
-/* Message Wrapper */
 .chat-message {
-display: flex;
-margin-bottom: 10px;
+	display: flex;
+	margin-bottom: 10px;
 }
 
-/* Sent Messages */
 .chat-message.sent {
-justify-content: flex-end;
+	justify-content: flex-end;
 }
 
 .sent .message-bubble {
-background: #007bff;
-color: white;
-border-radius: 10px;
-border-top-right-radius: 0;
-padding: 10px;
-max-width: 70%;
-word-wrap: break-word;
+	background: #007bff;
+	color: #fff;
+	border-radius: 10px;
+	border-top-right-radius: 0;
+	padding: 10px;
+	max-width: 70%;
+	overflow-wrap: anywhere;
 }
 
-/* Received Messages */
 .chat-message.received {
-justify-content: flex-start;
+	justify-content: flex-start;
 }
 
 .received .message-bubble {
-background: #f1f1f1;
-color: #333;
-border-radius: 10px;
-border-top-left-radius: 0;
-padding: 10px;
-max-width: 70%;
-word-wrap: break-word;
+	background: #f1f1f1;
+	color: #333;
+	border-radius: 10px;
+	border-top-left-radius: 0;
+	padding: 10px;
+	max-width: 70%;
+	overflow-wrap: anywhere;
+}
+
+@media (min-width: 992px) {
+	.session-shell.session-shell--chat-open {
+		padding-right: var(--session-chat-width);
+	}
+}
+
+@media (max-width: 991px) {
+	.session-shell.session-shell--chat-open {
+		padding-right: 0;
+	}
+
+	.chat-sidebar {
+		width: min(420px, 100vw);
+	}
+
+	.chat-toggle-btn {
+		bottom: 14px;
+		right: 14px;
+	}
 }

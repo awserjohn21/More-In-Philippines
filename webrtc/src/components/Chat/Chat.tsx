@@ -11,11 +11,12 @@ interface Message {
 }
 
 interface ChatSidebarProps {
-  userName: string
+  userName: string;
+  onOpenChange?: (isOpen: boolean) => void;
 }
 
 /** Chat sidebar for session: Yjs array over WebSocket, sync on connect, observe for updates. */
-const ChatSidebar = ({ userName }: ChatSidebarProps) => {
+const ChatSidebar = ({ userName, onOpenChange }: ChatSidebarProps) => {
   const { room } = useParams(); // Get session key from URL
   /** State for the chat sidebar open/closed status. */
   const [isOpen, setIsOpen] = useState(false);
@@ -56,6 +57,11 @@ const ChatSidebar = ({ userName }: ChatSidebarProps) => {
       yArrayRef.current = null;
     };
   }, [room]);
+
+  /** Notifies the parent layout whenever the chat panel opens/closes. */
+  useEffect(() => {
+    onOpenChange?.(isOpen);
+  }, [isOpen, onOpenChange]);
 
   /** Pushes a new message (id, text, sender) to the Yjs chat array and clears input. */
   const sendMessage = () => {
