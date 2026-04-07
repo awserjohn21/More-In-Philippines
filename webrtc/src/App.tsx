@@ -5,7 +5,7 @@ import { useNavigate, Link } from 'react-router-dom';
 import { LANDING_PAGE_DESCRIPTION } from './constants/texts';
 import api from './components/Utils/apiClient';
 
-/** Landing page: redirects to /home if a valid session exists, otherwise shows login link. */
+/** Landing page: auto-redirects based on active tab context. Lawyer → /admin/dashboard, client → /home. Shows landing with Login only when no valid session exists. */
 function App() {
   const navigate = useNavigate();
   const [checking, setChecking] = useState(true);
@@ -13,8 +13,13 @@ function App() {
   useEffect(() => {
     const checkSession = async () => {
       try {
-        await api.get('/api/verify', { withCredentials: true });
-        navigate('/home');
+        const resp = await api.get('/api/verify_bearer');
+        const role = resp?.data?.role;
+        if (role === 'lawyer') {
+          navigate('/admin/dashboard');
+        } else {
+          navigate('/home');
+        }
       } catch {
         // no valid session — stay on landing page
       } finally {
