@@ -11,6 +11,7 @@ export interface CallState {
   peers: any;
   remotePeerIds: string[];
   localPeerId: string;
+  participants: Record<string, string>;
 
   setPeers: (
     peers: Record<string, MediaConnection> |
@@ -18,5 +19,8 @@ export interface CallState {
   ) => void;
   setRemotePeerIds: (updater: string[] | ((prev: string[]) => string[])) => void;
   setLocalPeerId: (id: string) => void;
+  upsertParticipant: (peerId: string, displayName: string) => void;
+  removeParticipant: (peerId: string) => void;
+  clearParticipants: () => void;
   reset: () => void;
 }

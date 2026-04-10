@@ -9,6 +9,35 @@ import ChatSidebar from "./Chat/Chat";
 
 import { useEndCall, leaveRoomBeacon, leaveRoom, joinRoom } from "./Utils/RoomUtils";
 import { useQuillState } from "./States/QuillStates";
+import { useTokenState } from "./States/AuthStates";
+
+const getRoomUserNameKey = (roomId: string) => `session.userName.${roomId}`;
+
+const readStoredUserName = (roomId?: string) => {
+  if (!roomId) return "";
+  try {
+    return sessionStorage.getItem(getRoomUserNameKey(roomId)) ?? "";
+  } catch {
+    return "";
+  }
+};
+
+const writeStoredUserName = (roomId: string, name: string) => {
+  try {
+    sessionStorage.setItem(getRoomUserNameKey(roomId), name);
+  } catch {
+    // No-op when sessionStorage is unavailable.
+  }
+};
+
+const clearStoredUserName = (roomId?: string) => {
+  if (!roomId) return;
+  try {
+    sessionStorage.removeItem(getRoomUserNameKey(roomId));
+  } catch {
+    // No-op when sessionStorage is unavailable.
+  }
+};
 
 /**
  * Main session page: name entry modal, collaborative Quill editor, video conference, and chat.
@@ -19,11 +48,13 @@ function SessionPage() {
   const { room } = useParams();
   const queryParams = new URLSearchParams(window.location.search);
   const role = queryParams.get("role");
+  const authContext = useTokenState((state) => state.authContext);
+  const initialUsername = role === "admin" ? "Admin" : readStoredUserName(room);
 
   /** State for the name entry modal visibility. */
-  const [showModal, setShowModal] = useState(true);
+  const [showModal, setShowModal] = useState(role !== "admin" && !initialUsername);
   /** State for the user's display name. */
-  const [username, setUsername] = useState("");
+  const [username, setUsername] = useState(initialUsername);
   /** Whether the right-side chat panel is currently open. */
   const [isChatOpen, setIsChatOpen] = useState(false);
 
@@ -35,10 +66,23 @@ function SessionPage() {
   const { handleEndCall } = useEndCall();
   const clearYjsContent = useQuillState((state) => state.clearYjsContent);
 
+  /** Joins a room once and marks refs used by leave flows. */
+  const joinSessionOnce = async (roomId: string) => {
+    if (hasJoinedRoom.current) return;
+    await joinRoom(roomId);
+    hasJoinedRoom.current = true;
+    hasJoinedCall.current = true; // for leaveRoomBeacon
+    hasCalledJoinApi.current = true; // so we call leave_room when leaving
+    hasLeftRoom.current = false;
+  };
+
   /** Calls leaveRoom API only if this user joined via join_room API, then runs onSuccess. Prevents duplicate or admin-only leave. */
   const leaveRoomOnce = (roomId: string, onSuccess: () => void) => {
     if (hasLeftRoom.current) return;
     hasLeftRoom.current = true;
+    if (role !== "admin") {
+      clearStoredUserName(roomId);
+    }
     if (hasCalledJoinApi.current) {
       leaveRoom(roomId, onSuccess);
     } else {
@@ -48,6 +92,20 @@ function SessionPage() {
 
   /** Skip name modal and mark admin as already joined. */
   useEffect(() => {
+    if (!authContext) return;
+
+    if (role === "admin" && authContext !== "lawyer") {
+      navigate("/home", { replace: true });
+      return;
+    }
+
+    if (role !== "admin" && authContext !== "client") {
+      navigate("/admin/dashboard", { replace: true });
+      return;
+    }
+  }, [authContext, role, navigate]);
+
+  useEffect(() => {
     if (role === "admin") {
       setUsername("Admin");
       setShowModal(false);
@@ -56,22 +114,50 @@ function SessionPage() {
     }
   }, [role]);
 
+  /** Restores saved participant identity per room after refresh/navigation. */
+  useEffect(() => {
+    if (role === "admin") return;
+    const storedName = readStoredUserName(room);
+    setUsername(storedName);
+    setShowModal(!storedName);
+    hasJoinedCall.current = false;
+    hasJoinedRoom.current = false;
+    hasCalledJoinApi.current = false;
+    hasLeftRoom.current = false;
+  }, [room, role]);
+
+  /** Automatically re-joins the room when a stored participant identity exists. */
+  useEffect(() => {
+    if (role === "admin" || showModal || !room || !username.trim() || hasJoinedRoom.current) {
+      return;
+    }
+
+    const autoJoin = async () => {
+      try {
+        await joinSessionOnce(room);
+      } catch (err) {
+        console.error("Failed to auto-join room:", err);
+      }
+    };
+
+    autoJoin();
+  }, [room, role, showModal, username]);
+
 
   /** Enters the session: hides modal, joins room via API if not already joined. */
   const EnterSession = async () => {
-    if (!username.trim() || !room) return;
+    const trimmedName = username.trim();
+    if (!trimmedName || !room) return;
+
+    setUsername(trimmedName);
 
     setShowModal(false);
 
-    if (!hasJoinedRoom.current) {
-      try {
-        await joinRoom(room);
-        hasJoinedRoom.current = true;
-        hasJoinedCall.current = true; // for leaveRoomBeacon
-        hasCalledJoinApi.current = true; // so we call leave_room when leaving
-      } catch (err) {
-        console.error("Failed to join room:", err);
-      }
+    try {
+      await joinSessionOnce(room);
+      writeStoredUserName(room, trimmedName);
+    } catch (err) {
+      console.error("Failed to join room:", err);
     }
   };
 
@@ -145,7 +231,7 @@ function SessionPage() {
               <QuillEditor />
             </Col>
             <Col lg={5} className="session-video-col">
-              <VideoConference />
+              <VideoConference displayName={username} />
               <Row className="text-center pt-3">
                 <Col>
                   <Button

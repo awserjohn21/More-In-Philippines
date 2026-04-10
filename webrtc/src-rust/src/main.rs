@@ -14,7 +14,7 @@ mod components;
 
 use crate::components::api::ai_chat::handle_chat;
 use crate::components::structs::auth::ChallengeStore;
-use crate::components::websockets::video_conference::{ws_index, WebSocketManager};
+use crate::components::websockets::video_conference::{ws_index, WebSocketManager, reconcile_room_presence_on_startup};
 
 use crate::components::authentication::global_auth::{get_challenge, logout_user, register_user, verify_token, verify_bearer, refresh_token};
 use crate::components::authentication::client_auth::verify_login;
@@ -68,9 +68,6 @@ async fn main() -> std::io::Result<()> {
     let use_https = std::env::var("USE_HTTPS")
         .unwrap_or_else(|_| "true".to_string()) == "true";
 
-    // Initialize WebSocket server
-    let server = WebSocketManager::new().start();
-
     // Initialize database pool
     let db_url = std::env::var("DATABASE_URL").expect("DATABASE_URL not set");
     let pool = PgPoolOptions::new()
@@ -78,6 +75,13 @@ async fn main() -> std::io::Result<()> {
         .connect(&db_url)
         .await
         .expect("DB connection failed");
+
+    if let Err(err) = reconcile_room_presence_on_startup(&pool).await {
+        tracing::error!(error = %err, "[presence] startup reconciliation failed");
+    }
+
+    // Initialize WebSocket server
+    let server = WebSocketManager::new(pool.clone()).start();
 
     // Initialize challenge store
     let store = web::Data::new(ChallengeStore {
@@ -91,8 +95,8 @@ async fn main() -> std::io::Result<()> {
             .allowed_origin("http://localhost:5173")
             // Allow common methods including OPTIONS for preflight
             .allowed_methods(vec!["GET", "POST", "PUT", "OPTIONS"])
-            // Allow Authorization so bearer tokens can be sent in headers
-            .allowed_headers(vec!["Content-Type", "Authorization"])
+            // Allow auth headers used by bearer verification and context-scoped refresh
+            .allowed_headers(vec!["Content-Type", "Authorization", "X-Auth-Context"])
             // Allow credentials if you still use cookie-based flows for refresh
             .supports_credentials()
             .max_age(3600);

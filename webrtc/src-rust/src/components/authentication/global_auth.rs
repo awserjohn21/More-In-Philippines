@@ -265,10 +265,11 @@ pub async fn logout_user(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
 ) -> impl Responder {
-    // Use check_auth to extract user claims
-    let claims = match check_auth(&req) {
+    // Use bearer token to identify user — namespaced sessions send the access token in the
+    // Authorization header, not the legacy refresh_token cookie that check_auth reads.
+    let claims = match check_auth_bearer(&req) {
         Ok(claims) => claims,
-        Err(resp) => return resp, // Unauthorized if token is missing/invalid
+        Err(resp) => return resp,
     };
 
     // Use claims.sub (user_id) to deactivate the room
@@ -300,7 +301,13 @@ pub async fn logout_user(
 
     info!(user_id = claims.user_id, "[AUTH] user logged out");
 
-    let end_cookie = Cookie::build("refresh_token", "")
+    let refresh_cookie_name = if claims.role == "lawyer" {
+        "refresh_token_lawyer"
+    } else {
+        "refresh_token_client"
+    };
+
+    let end_cookie = Cookie::build(refresh_cookie_name, "")
         .path("/")
         .http_only(true)
         .same_site(SameSite::None)
@@ -512,12 +519,26 @@ pub async fn extract_jti(token: &str) -> Option<String> {
 /// Validates the `refresh_token` cookie, checks its JTI against the database,
 /// issues a new pair of access and refresh tokens (rotation), and updates the DB.
 pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
+    let auth_context = req
+        .headers()
+        .get("X-Auth-Context")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_lowercase());
+
+    let refresh_cookie_name = match auth_context.as_deref() {
+        Some("lawyer") => "refresh_token_lawyer",
+        Some("client") => "refresh_token_client",
+        _ => {
+            warn!("[AUTH] refresh request missing or invalid X-Auth-Context header");
+            return HttpResponse::Unauthorized().body("Missing auth context");
+        }
+    };
     
     // Read cookie
-    let cookie = match req.cookie("refresh_token") {
+    let cookie = match req.cookie(refresh_cookie_name) {
         Some(c) => c,
         None => {
-            warn!("[AUTH] refresh_token cookie missing");
+            warn!(cookie = refresh_cookie_name, "[AUTH] refresh cookie missing");
             return HttpResponse::Unauthorized().body("No refresh token cookie");
         }
     };
@@ -670,7 +691,13 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
 
     // Build refresh cookie
     // let use_https = std::env::var("USE_HTTPS").unwrap_or_else(|_| "true".into()) == "true";
-    let refresh_cookie = Cookie::build("refresh_token", new_refresh.clone())
+    let refresh_cookie_name = if role == "lawyer" {
+        "refresh_token_lawyer"
+    } else {
+        "refresh_token_client"
+    };
+
+    let refresh_cookie = Cookie::build(refresh_cookie_name, new_refresh.clone())
         .path("/")
         .http_only(true)
         .same_site(SameSite::None)

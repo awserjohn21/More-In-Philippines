@@ -52,6 +52,8 @@ export type SignupType = {
 /** Authentication token state. */
 export type TokenType = {
     accessToken: string | null;
+    authContext: "client" | "lawyer" | null;
     setAccessToken: (token: string | null) => void;
+    setAuthContext: (context: "client" | "lawyer" | null) => void;
     clearAccessToken: () => void;
 }

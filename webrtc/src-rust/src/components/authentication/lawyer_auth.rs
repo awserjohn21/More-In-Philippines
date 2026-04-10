@@ -175,7 +175,7 @@ pub async fn verify_lawyer_login(
         .expires(OffsetDateTime::now_utc() + Duration::hours(1))
         .finish();
     
-    let refresh_cookie = Cookie::build("refresh_token", refresh_token.clone())
+    let refresh_cookie = Cookie::build("refresh_token_lawyer", refresh_token.clone())
         .path("/")
         .http_only(true)
         .same_site(SameSite::None)

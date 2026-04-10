@@ -125,6 +125,7 @@ export function useEndCall() {
     setPeers,
     setRemotePeerIds,
     setLocalPeerId,
+    clearParticipants,
   } = useCallTypes();
 
   /** 
@@ -212,6 +213,7 @@ export function useEndCall() {
     setPeers({});
     setRemotePeerIds([]);
     setLocalPeerId("");
+    clearParticipants();
 
     // Clear video refs
     if (videoRefs?.current) {

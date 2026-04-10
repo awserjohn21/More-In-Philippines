@@ -81,7 +81,7 @@ function CHome() {
     // Keep room occupancy fresh so "Full" state reflects live call presence.
     const interval = window.setInterval(() => {
       void loadRooms({ showLoading: false, clearError: false });
-    }, 15000);
+    }, 5000);
 
     return () => {
       window.clearInterval(interval);

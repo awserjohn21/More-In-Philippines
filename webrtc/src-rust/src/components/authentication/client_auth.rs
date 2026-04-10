@@ -145,7 +145,7 @@ pub async fn verify_login(
         }
     };
 
-    let access_cookie = Cookie::build("access_token", access_token)
+    let _access_cookie = Cookie::build("access_token", access_token.clone())
         .path("/")
         .http_only(true)
         .same_site(SameSite::None)
@@ -153,7 +153,7 @@ pub async fn verify_login(
         .expires(OffsetDateTime::now_utc() + Duration::hours(1))
         .finish();
 
-    let refresh_cookie = Cookie::build("refresh_token", refresh_token)
+    let refresh_cookie = Cookie::build("refresh_token_client", refresh_token)
         .path("/")
         .http_only(true)
         .same_site(SameSite::None)
@@ -200,6 +200,7 @@ pub async fn verify_login(
         .cookie(refresh_cookie)
         .json(serde_json::json!({
             "message": "Login Successful",
-            "npub": "user.npub"
+            "npub": user.npub,
+            "token": access_token
         }))
 }

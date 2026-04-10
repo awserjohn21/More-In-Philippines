@@ -6,12 +6,14 @@ import { nip19, getPublicKey, getEventHash } from "nostr-tools";
 import { schnorr } from "@noble/curves/secp256k1";
 import api from "../../Utils/apiClient";
 
-import { useLoginState } from "../../States/AuthStates";
+import { useLoginState, useTokenState } from "../../States/AuthStates";
 import { hexToBytes } from "nostr-tools/utils";
+import { setNamespacedAccountInfo } from "../../Utils/AuthContext";
 
 /** Client login: extension (NIP-07) or manual nsec; verifies with backend and redirects to /home. */
 function CLogin() {
   const { formData, setFormData, clearFormData } = useLoginState((state) => state);
+  const { setAccessToken, setAuthContext } = useTokenState((state) => state);
   const navigate = useNavigate();
 
   /** Updates login form state by key. */
@@ -26,6 +28,11 @@ function CLogin() {
   const verifyLogin = async (npub: string, signature: string, eventToSign: any) => {
     
     const verifyResp = await api.post(`/api/login/verify`, { npub, signature: signature, event: eventToSign }, { withCredentials: true });
+
+    if (verifyResp?.data?.token) {
+      setAccessToken(verifyResp.data.token);
+    }
+    setAuthContext("client");
 
     clearFormData();
     alert(verifyResp.data.message || "Login successful");
@@ -70,7 +77,7 @@ function CLogin() {
       signerType: "nip-07"
     }
 
-    localStorage.setItem("accountInfo", JSON.stringify(accountInfo));
+    setNamespacedAccountInfo("client", accountInfo);
     
     await verifyLogin(npub, signedEvent.sig, eventToSign);
 
@@ -98,7 +105,7 @@ function CLogin() {
         signerType: "nsec"
       }
 
-      localStorage.setItem("accountInfo", JSON.stringify(accountInfo));
+      setNamespacedAccountInfo("client", accountInfo);
   
       const unsignedEvent = await eventBuilder(pubkeyHex, npub)
       const eventId = getEventHash(unsignedEvent);

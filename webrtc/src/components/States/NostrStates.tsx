@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { NostrType } from "./NostrTypes";
 import { publishRelayListExt, publishServerListExt } from "../Utils/NostrUtilsExt";
+import { getNamespacedAccountInfo } from "../Utils/AuthContext";
 // import { publishRelayList } from "../Utils/NostrUtilsMan";
 
 export const DEFAULT_RELAYS = [
@@ -74,7 +75,7 @@ export const useNostrState = create<
                 localStorage.setItem("relays", JSON.stringify(updated));
 
                 // Publish relay list to network
-                const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
+                const accountInfo = getNamespacedAccountInfo();
                 if (accountInfo.signerType === "nip-07") {
                     await publishRelayListExt(updated);
                 } else {
@@ -95,7 +96,7 @@ export const useNostrState = create<
                 localStorage.setItem("servers", JSON.stringify(updated));
 
                 // Publish relay list to network
-                const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
+                const accountInfo = getNamespacedAccountInfo();
                 if (accountInfo.signerType === "nip-07") {
                     await publishServerListExt(updated);
                 } else {
@@ -114,7 +115,7 @@ export const useNostrState = create<
             localStorage.setItem("relays", JSON.stringify(updated));
 
             // Publish updated list
-            const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
+            const accountInfo = getNamespacedAccountInfo();
             if (accountInfo.signerType === "nip-07") {
                 await publishRelayListExt(updated);
             } else {
@@ -132,7 +133,7 @@ export const useNostrState = create<
             localStorage.setItem("servers", JSON.stringify(updated));
 
             // Publish updated list
-            const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
+            const accountInfo = getNamespacedAccountInfo();
             if (accountInfo.signerType === "nip-07") {
                 await publishServerListExt(updated);
             } else {

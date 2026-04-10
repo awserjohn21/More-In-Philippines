@@ -11,6 +11,7 @@ use crate::components::structs::database::{
 // use crate::components::authentication::global_auth::check_auth;
 
 use chrono::Local;
+use tracing::{info, warn, error};
 
 // pub async fn get_data(
 //     pool: web::Data<sqlx::PgPool>
@@ -98,32 +99,20 @@ pub async fn get_rooms(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl 
 /// 
 /// Returns an error if the room is already full (limit: 5 users) or not found.
 pub async fn join_room(pool: web::Data<sqlx::PgPool>, room_id: web::Path<i32>) -> impl Responder {
-    println!("Joining Room {}", room_id);
+    info!(room_id = *room_id, "[presence] join_room API hit");
 
-    // Check current user_count
-    let room = sqlx::query!("SELECT user_count FROM rooms WHERE room_id = $1", *room_id)
-        .fetch_one(pool.get_ref())
+    let room = sqlx::query!("SELECT room_id FROM rooms WHERE room_id = $1", *room_id)
+        .fetch_optional(pool.get_ref())
         .await;
 
-    if let Ok(r) = room {
-        if r.user_count >= 5 {
-            return HttpResponse::BadRequest().body("Room is full");
+    match room {
+        Ok(Some(_)) => HttpResponse::Ok().body("Join request acknowledged. Live occupancy is tracked via websocket session presence."),
+        Ok(None) => {
+            warn!(room_id = *room_id, "[presence] join_room requested for unknown room");
+            HttpResponse::NotFound().body("Room not found")
         }
-    } else {
-        return HttpResponse::InternalServerError().body("Failed to fetch room info");
-    }
-
-    let result = sqlx::query!(
-        "UPDATE rooms SET user_count = user_count + 1 WHERE room_id = $1",
-        *room_id
-    )
-    .execute(pool.get_ref())
-    .await;
-
-    match result {
-        Ok(_) => HttpResponse::Ok().body("Joined room successfully"),
         Err(e) => {
-            eprintln!("Failed to join room: {:?}", e);
+            error!(room_id = *room_id, error = %e, "[presence] join_room failed while checking room");
             HttpResponse::InternalServerError().body("Could not join room")
         }
     }
@@ -136,44 +125,20 @@ pub async fn leave_room(
     pool: web::Data<sqlx::PgPool>, 
     room_id: web::Path<i32>
 ) -> impl Responder {
-    println!("🔹 leave_room endpoint hit for room_id: {}", room_id);
+    info!(room_id = *room_id, "[presence] leave_room API hit");
 
-    // Fetch current user count
-    let room = sqlx::query!("SELECT user_count FROM rooms WHERE room_id = $1", *room_id)
-        .fetch_one(pool.get_ref())
+    let room = sqlx::query!("SELECT room_id FROM rooms WHERE room_id = $1", *room_id)
+        .fetch_optional(pool.get_ref())
         .await;
 
-    let user_count = match room {
-        Ok(r) => {
-            println!("🔹 Current user count: {}", r.user_count);
-            r.user_count
-        },
-        Err(e) => {
-            eprintln!("❌ Failed to fetch room info: {:?}", e);
-            return HttpResponse::InternalServerError().body("Room not found");
+    match room {
+        Ok(Some(_)) => HttpResponse::Ok().body("Leave request acknowledged. Live occupancy is tracked via websocket session presence."),
+        Ok(None) => {
+            warn!(room_id = *room_id, "[presence] leave_room requested for unknown room");
+            HttpResponse::NotFound().body("Room not found")
         }
-    };
-
-    // Prevent negative user count
-    if user_count <= 0 {
-        println!("⚠️ User count already 0, nothing to decrement");
-        return HttpResponse::BadRequest().body("No users in the room");
-    }
-
-    let result = sqlx::query!(
-        "UPDATE rooms SET user_count = user_count - 1 WHERE room_id = $1",
-        *room_id
-    )
-    .execute(pool.get_ref())
-    .await;
-
-    match result {
-        Ok(_) => {
-            println!("✅ Successfully decremented user_count for room {}", room_id);
-            HttpResponse::Ok().body("Left room successfully")
-        },
         Err(e) => {
-            eprintln!("❌ Failed to leave room: {:?}", e);
+            error!(room_id = *room_id, error = %e, "[presence] leave_room failed while checking room");
             HttpResponse::InternalServerError().body("Could not leave room")
         }
     }

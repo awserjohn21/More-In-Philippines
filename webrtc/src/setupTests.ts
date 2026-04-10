@@ -49,7 +49,7 @@ beforeEach(() => {
       nsec: '',
     },
   });
-  useTokenState.setState({ accessToken: null });
+  useTokenState.setState({ accessToken: null, authContext: null });
   alertMock.mockReset();
   (window as Window & { nostr?: unknown }).nostr = undefined;
 });

@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { LoginType, RegisterType, IdType, SignupType, ProfileType, TokenType } from './AuthTypes';
+import { getActiveAuthContext, setActiveAuthContext } from '../Utils/AuthContext';
 
 
 /** Zustand store for login form (email, password, nsec) and setters/clear. */
@@ -82,6 +83,11 @@ export const useSignupState = create<SignupType>((set) => ({
 /** In-memory auth store: access token only (not persisted). Used for Bearer auth and refresh. */
 export const useTokenState = create<TokenType>((set) => ({
     accessToken: null,
+    authContext: getActiveAuthContext(),
     setAccessToken: (token) => set({ accessToken: token }),
+    setAuthContext: (context) => {
+        setActiveAuthContext(context);
+        set({ authContext: context });
+    },
     clearAccessToken: () => set({ accessToken: null })
 }))

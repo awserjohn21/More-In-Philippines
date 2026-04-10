@@ -2,6 +2,7 @@ import { SimplePool, nip19, kinds, type Event } from "nostr-tools";
 import { Relay, Filter } from 'nostr-tools';
 
 import { useNostrState } from "../States/NostrStates";
+import { getNamespacedAccountInfo } from "./AuthContext";
 
 const pool = new SimplePool();
 export const DEFAULT_RELAYS = [
@@ -95,8 +96,7 @@ export const fetchMetadata = async (pubkey: string): Promise<any | null> => {
 
 /** Fetches the user's relay list (kind 10002) from the primary relay. */
 export const fetchRelays = async () => {
-  const accountInfo = localStorage.getItem("accountInfo");
-  const pk = accountInfo ? JSON.parse(accountInfo) : null;
+  const pk = getNamespacedAccountInfo();
   const authors = [pk.pubkey];
 
   const relay = await Relay.connect(DEFAULT_RELAYS[0]);
@@ -129,8 +129,7 @@ export const fetchRelays = async () => {
 
 /** Fetches the user's media server list (kind 10063) from the primary relay. */
 export const fetchServers = async (): Promise<string[]> => {
-  const accountInfo = localStorage.getItem("accountInfo");
-  const pk = accountInfo ? JSON.parse(accountInfo) : null;
+  const pk = getNamespacedAccountInfo();
   const authors = [pk.pubkey];
 
   const relay = await Relay.connect(DEFAULT_RELAYS[0]);

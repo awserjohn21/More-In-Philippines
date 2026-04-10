@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom"
 import api from "../Utils/apiClient"
 import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal"
 import { useLoginState, useTokenState } from "../States/AuthStates"
+import { clearNamespacedAccountInfo } from "../Utils/AuthContext";
 
 
 const MAX_USERS = 5;
@@ -92,7 +93,12 @@ const AdminMain = () => {
         fecthData();
         fetchUserRoom();
         fetchUser();
-        return () => { mounted = false; clearInterval(interval); };
+        const roomInterval = setInterval(fetchUserRoom, 5000);
+        return () => {
+            mounted = false;
+            clearInterval(interval);
+            clearInterval(roomInterval);
+        };
     }, []);
 
     /** Calls logout API and navigates to /admin. */
@@ -102,12 +108,14 @@ const AdminMain = () => {
             await api.post(`/api/logout`, {}, { withCredentials: true });
             useLoginState.getState().clearFormData();
             useTokenState.getState().clearAccessToken();
+            clearNamespacedAccountInfo("lawyer");
             localStorage.removeItem("accountInfo");
             navigate("/admin");
         } catch (error) {
             console.error("Logout failed:", error);
             useLoginState.getState().clearFormData();
             useTokenState.getState().clearAccessToken();
+            clearNamespacedAccountInfo("lawyer");
             localStorage.removeItem("accountInfo");
             navigate("/admin");
         }
@@ -126,6 +134,9 @@ const AdminMain = () => {
                             {pendingApprovals > 0 && (
                                 <Badge bg="danger" className="ms-2">{pendingApprovals}</Badge>
                             )}
+                        </Nav.Link>
+                        <Nav.Link onClick={() => navigate('/lawyer/screening')}>
+                            Certificate Screening
                         </Nav.Link>
                         <Nav.Link onClick={() => navigate('/profile')}>Profile</Nav.Link>
                         <Nav.Link onClick={onLogout}>Logout</Nav.Link>
@@ -177,6 +188,18 @@ const AdminMain = () => {
                             ) : (
                                 <p>Loading room info...</p>
                             )}
+
+                            <Card className="shadow-sm">
+                                <Card.Body>
+                                    <Card.Title>Certificate of Indigency Screening</Card.Title>
+                                    <Card.Text>
+                                        Open the lawyer review queue to validate pending Certificate of Indigency submissions.
+                                    </Card.Text>
+                                    <Button variant="outline-primary" onClick={() => navigate('/lawyer/screening')}>
+                                        Open Screening Queue
+                                    </Button>
+                                </Card.Body>
+                            </Card>
 
                         </Col>
                     </Row>

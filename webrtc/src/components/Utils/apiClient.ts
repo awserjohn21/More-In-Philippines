@@ -1,6 +1,27 @@
 import axios, { AxiosResponse } from 'axios';
 import { API_URL } from '../../config/api';
 import { useTokenState } from '../States/AuthStates';
+import { getActiveAuthContext } from './AuthContext';
+
+export interface ApiError {
+  error: string;
+  code?: string;
+  details?: Record<string, unknown>;
+}
+
+/**
+ * Safely extracts a user-facing error message from Axios and unknown errors.
+ */
+export function extractApiError(err: unknown): string {
+  if (axios.isAxiosError(err)) {
+    const data = err.response?.data as ApiError | undefined;
+    return data?.error ?? err.message ?? 'An unexpected error occurred.';
+  }
+  if (err instanceof Error) {
+    return err.message;
+  }
+  return 'An unexpected error occurred.';
+}
 
 // Create an axios instance for API calls. We don't set withCredentials here because
 // normal API calls should use the in-memory access token. Only the refresh call uses
@@ -18,9 +39,16 @@ const api = axios.create({
 
 /** Request interceptor: attaches Bearer token from Zustand store when present. */
 api.interceptors.request.use((config: any) => {
+  const headerContext = config?.headers?.['X-Auth-Context'];
+  const activeContext = headerContext || useTokenState.getState().authContext || getActiveAuthContext();
+
+  if (!config.headers) config.headers = {};
+  if (activeContext) {
+    config.headers['X-Auth-Context'] = activeContext;
+  }
+
   const token = useTokenState.getState().accessToken;
   if (token) {
-    if (!config.headers) config.headers = {};
     config.headers['Authorization'] = `Bearer ${token}`;
   }
   return config;
@@ -36,13 +64,22 @@ let pendingRequests: Array<(token?: string | null) => void> = [];
  * Calls the refresh endpoint with HTTP-only cookie; on success stores new access token in Zustand and returns it.
  * @returns New access token or null if refresh failed
  */
-async function attemptRefresh(): Promise<string | null> {
+async function attemptRefresh(context?: string): Promise<string | null> {
+  if (!context) {
+    return null;
+  }
+
   try {
     // Use a plain axios call that does not use this interceptor to avoid loops.
     const resp = await axios.post(
       `${API_URL}/api/login/refresh`,
       {},
-      { withCredentials: true }
+      {
+        withCredentials: true,
+        headers: {
+          'X-Auth-Context': context,
+        },
+      }
     );
 
     // Expect { token: string }
@@ -70,7 +107,8 @@ api.interceptors.response.use(
     if (error.response?.status === 401) {
       if (!isRefreshing) {
         isRefreshing = true;
-        const newToken = await attemptRefresh();
+        const contextHeader = originalRequest?.headers?.['X-Auth-Context'] || useTokenState.getState().authContext || getActiveAuthContext();
+        const newToken = await attemptRefresh(contextHeader);
         isRefreshing = false;
 
         // Resolve pending requests

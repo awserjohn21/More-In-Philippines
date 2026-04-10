@@ -8,11 +8,12 @@ import api from "../../Utils/apiClient";
 
 import { useLoginState, useTokenState } from "../../States/AuthStates";
 import { hexToBytes } from "nostr-tools/utils";
+import { setNamespacedAccountInfo } from "../../Utils/AuthContext";
 
 /** Admin login page: extension (NIP-07) or manual nsec; verifies with backend and stores token, redirects to dashboard or verification. */
 function Login() {
   const { formData, setFormData, clearFormData } = useLoginState((state) => state);
-  const setAccessToken = useTokenState((state) => state.setAccessToken);
+  const { setAccessToken, setAuthContext } = useTokenState((state) => state);
   const navigate = useNavigate();
 
   /** Updates login form state by key from input event. */
@@ -42,6 +43,7 @@ function Login() {
       // the shared API client (with interceptor) to attach the Authorization header.
       // Example: import api from '../../Utils/apiClient' and call api.get(...)
     }
+    setAuthContext("lawyer");
 
     clearFormData();
 
@@ -116,7 +118,7 @@ function Login() {
         signerType: "nip-07"
       }
   
-      localStorage.setItem("accountInfo", JSON.stringify(accountInfo));
+      setNamespacedAccountInfo("lawyer", accountInfo);
   
       await verifyLogin(npub, signedEvent.sig, signedEvent);
     } catch (err) {
@@ -148,7 +150,7 @@ function Login() {
         signerType: "nsec"
       }
 
-      localStorage.setItem("accountInfo", JSON.stringify(accountInfo));
+      setNamespacedAccountInfo("lawyer", accountInfo);
 
 
       const unsignedEvent = await eventBuilder(pubkeyHex, npub)
