@@ -27,4 +27,10 @@ dist-ssr
 
 .env
 /target
+src-rust/models/
 src/components/Admin/Auth/stash.md
+
+localhost+2.pem
+localhost+2-key.pem
+
+ort-lib/

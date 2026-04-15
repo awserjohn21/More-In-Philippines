@@ -1,0 +1,1 @@
+# ORT_LIB_PATH is not needed with load-dynamic (linking is handled at runtime via ORT_DYLIB_PATH in .env).
