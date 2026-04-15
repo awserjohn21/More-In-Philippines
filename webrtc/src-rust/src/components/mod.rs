@@ -6,3 +6,4 @@ pub mod database;
 pub mod structs;
 pub mod enums;
 pub mod websockets;
+pub mod services;

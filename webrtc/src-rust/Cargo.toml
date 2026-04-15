@@ -60,3 +60,8 @@ aws-sdk-location = "1.97.0"
 geohash = "0.13.1"
 maxminddb = "0.27.2"
 erased-serde = "0.4.9"
+
+# Screening: Gemma-4 ONNX inference
+ort = { version = "2.0.0-rc.12", features = ["load-dynamic"] }
+tokenizers = { version = "0.21", default-features = false, features = ["onig"] }
+ndarray = "0.17"
