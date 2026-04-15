@@ -15,6 +15,7 @@ On-device AI pre-screening of Philippine Certificate of Indigency documents, bui
 <ol>
   <li><a href="#about">📘 Feature Overview</a></li>
   <li><a href="#ai-system">🤖 AI System Explained</a></li>
+  <li><a href="#model-download">⬇️ Downloading the Model Files</a></li>
   <li><a href="#architecture">🏗️ Key Files & Architecture</a></li>
   <li><a href="#math">📐 Critical Math & Logic</a></li>
   <li><a href="#replicate">🚀 How to Replicate in MIL - Offline</a></li>
@@ -159,6 +160,67 @@ screening_inference.rs — run_inference_sync()
 write_success()
   UPDATE processing_state='completed', classification_label, classification_confidence
 ```
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+
+
+<a id="model-download"></a>
+## ⬇️ Downloading the Model Files
+
+The model files are **not committed** to the repository (~3.73 GB total). You must download them manually from HuggingFace before running the backend.
+
+**Source:** `https://huggingface.co/onnx-community/gemma-4-E2B-it-ONNX`
+
+Run the following from the workspace root (`webrtc/`):
+
+```bash
+BASE="https://huggingface.co/onnx-community/gemma-4-E2B-it-ONNX/resolve/main"
+DIR="src-rust/models/gemma4-e2b-onnx-q4"
+
+mkdir -p "$DIR/onnx"
+
+# Config files
+wget -O "$DIR/config.json"              "$BASE/config.json"
+wget -O "$DIR/generation_config.json"   "$BASE/generation_config.json"
+wget -O "$DIR/preprocessor_config.json" "$BASE/preprocessor_config.json"
+wget -O "$DIR/processor_config.json"    "$BASE/processor_config.json"
+wget -O "$DIR/tokenizer.json"           "$BASE/tokenizer.json"
+wget -O "$DIR/tokenizer_config.json"    "$BASE/tokenizer_config.json"
+wget -O "$DIR/chat_template.jinja"      "$BASE/chat_template.jinja"
+
+# ONNX model files (large — -c flag allows resuming interrupted downloads)
+wget -c -O "$DIR/onnx/vision_encoder_q4.onnx"             "$BASE/onnx/vision_encoder_q4.onnx"
+wget -c -O "$DIR/onnx/vision_encoder_q4.onnx_data"         "$BASE/onnx/vision_encoder_q4.onnx_data"
+wget -c -O "$DIR/onnx/embed_tokens_q4.onnx"                "$BASE/onnx/embed_tokens_q4.onnx"
+wget -c -O "$DIR/onnx/embed_tokens_q4.onnx_data"           "$BASE/onnx/embed_tokens_q4.onnx_data"
+wget -c -O "$DIR/onnx/decoder_model_merged_q4.onnx"        "$BASE/onnx/decoder_model_merged_q4.onnx"
+wget -c -O "$DIR/onnx/decoder_model_merged_q4.onnx_data"   "$BASE/onnx/decoder_model_merged_q4.onnx_data"
+```
+
+> ⚠️ Do **not** download any `audio_encoder_*` files — they are not needed for image document scanning.
+
+**Expected local structure after download:**
+
+```text
+src-rust/models/gemma4-e2b-onnx-q4/
+├── config.json
+├── generation_config.json
+├── preprocessor_config.json
+├── processor_config.json           ← distinct from preprocessor_config.json, both required
+├── tokenizer.json
+├── tokenizer_config.json
+├── chat_template.jinja             ← required for structured JSON output
+└── onnx/
+    ├── vision_encoder_q4.onnx          (200 kB)
+    ├── vision_encoder_q4.onnx_data     (112 MB)
+    ├── embed_tokens_q4.onnx            (5 kB)
+    ├── embed_tokens_q4.onnx_data       (1.76 GB)   ← heaviest
+    ├── decoder_model_merged_q4.onnx    (648 kB)
+    └── decoder_model_merged_q4.onnx_data (1.86 GB) ← heaviest
+```
+
+`src-rust/models/` is already in `.gitignore` — do not commit these files.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
