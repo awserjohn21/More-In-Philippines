@@ -1,6 +1,6 @@
 import axios from "axios";
 import api from "../Utils/apiClient";
-import { CreateSubmissionRequest, ScreeningSubmission, ScreeningStatus, UpdateDecisionRequest } from "./types";
+import { CreateSubmissionRequest, LawyerOption, ScreeningSubmission, ScreeningStatus, UpdateDecisionRequest } from "./types";
 
 interface PresignedUploadResponse {
   upload_url: string;
@@ -37,5 +37,11 @@ export async function listScreeningSubmissions(role: "client" | "lawyer", status
 /** Updates a submission status from lawyer review actions. */
 export async function updateScreeningDecision(submissionId: number, payload: UpdateDecisionRequest): Promise<ScreeningSubmission> {
   const response = await api.post<ScreeningSubmission>(`/screening/submissions/${submissionId}/decision`, payload);
+  return response.data;
+}
+
+/** Fetches the list of registered lawyers for use in dropdowns. */
+export async function fetchLawyers(): Promise<LawyerOption[]> {
+  const response = await api.get<LawyerOption[]>("/lawyers");
   return response.data;
 }

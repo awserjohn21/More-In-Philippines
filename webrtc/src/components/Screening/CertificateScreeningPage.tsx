@@ -1,9 +1,12 @@
 import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
 import { Alert, Badge, Button, Card, Col, Container, Form, Row, Spinner } from "react-bootstrap";
+import { SimplePool } from "nostr-tools";
+import { nip19 } from "nostr-tools";
 import { showAlert } from "../Utils/AlertContext";
+import { getAiDisplayCompact } from "./aiClassificationDisplay";
 import { extractApiError } from "../Utils/apiClient";
-import { createScreeningSubmission, listScreeningSubmissions, uploadScreeningImage } from "./screeningApi";
-import { ScreeningSubmission } from "./types";
+import { createScreeningSubmission, fetchLawyers, listScreeningSubmissions, uploadScreeningImage } from "./screeningApi";
+import { LawyerOption, ScreeningSubmission } from "./types";
 
 const ALLOWED_TYPES = ["image/png", "image/jpeg"];
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -16,6 +19,8 @@ export default function CertificateScreeningPage() {
   const [uploading, setUploading] = useState<boolean>(false);
   const [loadingList, setLoadingList] = useState<boolean>(true);
   const [submissions, setSubmissions] = useState<ScreeningSubmission[]>([]);
+  const [lawyers, setLawyers] = useState<LawyerOption[]>([]);
+  const [loadingLawyers, setLoadingLawyers] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
   const previewUrl = useMemo(() => {
@@ -44,6 +49,105 @@ export default function CertificateScreeningPage() {
       setLoadingList(false);
     }
   };
+
+  useEffect(() => {
+    const loadAndEnrichLawyers = async () => {
+      try {
+        // Phase A: Fetch and display raw lawyer data immediately
+        const data = await fetchLawyers();
+        setLawyers(data);
+        setLoadingLawyers(false);
+
+        // Phase B: Enrich with Nostr kind-0 metadata progressively
+        const pool = new SimplePool();
+        const relays = [
+          "wss://relay.damus.io",
+          "wss://eden.nostr.land",
+          "wss://nos.lol",
+          "wss://nostr.wine",
+          "wss://nostr.bitcoiner.social",
+          "wss://feeds.nostr.band",
+          "wss://relay.snort.social",
+          "wss://nostr.oxtr.dev",
+          "wss://purplerelay.com",
+        ];
+
+        try {
+          // Convert npubs to hex pubkeys for querying
+          const authors = data
+            .map((lawyer) => {
+              try {
+                const { type, data: pubkey } = nip19.decode(lawyer.npub);
+                return type === "npub" ? pubkey : null;
+              } catch (error) {
+                console.error("[CertificateScreeningPage] Error decoding npub:", lawyer.npub, error);
+                return null;
+              }
+            })
+            .filter((pubkey) => pubkey !== null) as string[];
+
+          if (authors.length === 0) {
+            console.log("[CertificateScreeningPage] No valid npubs to query");
+            pool.close(relays);
+            return;
+          }
+
+          // Query all user profiles at once
+          const sub = pool.subscribeMany(relays, { kinds: [0], authors }, {
+            onevent: (metaEvent) => {
+              try {
+                const meta = JSON.parse(metaEvent.content);
+
+                // Find the corresponding lawyer by matching pubkey
+                const matchingLawyer = data.find((lawyer) => {
+                  try {
+                    const { data: pubkey } = nip19.decode(lawyer.npub);
+                    return pubkey === metaEvent.pubkey;
+                  } catch {
+                    return false;
+                  }
+                });
+
+                if (matchingLawyer) {
+                  setLawyers((prevLawyers) =>
+                    prevLawyers.map((lawyer) => {
+                      if (lawyer.id === matchingLawyer.id) {
+                        return {
+                          ...lawyer,
+                          name: meta.displayName || meta.name || meta.username,
+                        };
+                      }
+                      return lawyer;
+                    })
+                  );
+                }
+              } catch (error) {
+                console.error("[CertificateScreeningPage] Error parsing metadata:", error);
+              }
+            },
+            oneose: () => {
+              console.log("[CertificateScreeningPage] Profile metadata fetch completed");
+              sub.close();
+            },
+          });
+
+          // Auto-close subscription and pool after timeout
+          setTimeout(() => {
+            sub.close();
+            pool.close(relays);
+          }, 10000);
+        } catch (error) {
+          console.error("[CertificateScreeningPage] Error fetching Nostr profiles:", error);
+          pool.close(relays);
+        }
+      } catch (err) {
+        console.error("[CertificateScreeningPage] failed to load lawyers:", err);
+        setLoadingLawyers(false);
+      }
+    };
+
+    loadAndEnrichLawyers();
+  }, []);
 
   useEffect(() => {
     loadSubmissions();
@@ -133,15 +237,33 @@ export default function CertificateScreeningPage() {
 
               <Form onSubmit={onSubmit}>
                 <Form.Group className="mb-3">
-                  <Form.Label>Lawyer ID</Form.Label>
-                  <Form.Control
-                    type="number"
-                    min={1}
-                    value={lawyerId}
-                    onChange={(event) => setLawyerId(event.target.value)}
-                    placeholder="Enter your lawyer's ID"
-                    disabled={uploading}
-                  />
+                  <Form.Label>Assign to Lawyer</Form.Label>
+                  {loadingLawyers ? (
+                    <div className="d-flex align-items-center gap-2 text-muted">
+                      <Spinner animation="border" size="sm" />
+                      <span>Loading lawyers...</span>
+                    </div>
+                  ) : (
+                    <Form.Select
+                      value={lawyerId}
+                      onChange={(event) => setLawyerId(event.target.value)}
+                      disabled={uploading}
+                    >
+                      <option value="">Select a lawyer</option>
+                      {lawyers.map((lawyer) => {
+                        const displayName =
+                          lawyer.name ??
+                          (lawyer.npub.length > 16
+                            ? `${lawyer.npub.slice(0, 10)}...${lawyer.npub.slice(-6)}`
+                            : lawyer.npub);
+                        return (
+                          <option key={lawyer.id} value={lawyer.id}>
+                            {displayName} (ID: {lawyer.id})
+                          </option>
+                        );
+                      })}
+                    </Form.Select>
+                  )}
                 </Form.Group>
 
                 <Form.Group className="mb-3">
@@ -220,6 +342,25 @@ export default function CertificateScreeningPage() {
                     </div>
                     <div className="small text-muted">Lawyer ID: {submission.lawyer_id}</div>
                     <div className="small text-muted">Created: {new Date(submission.created_at).toLocaleString()}</div>
+                    <div className="mt-2 small">
+                      <strong>AI: </strong>
+                      {(!submission.processing_state || submission.processing_state === "queued") && (
+                        <Badge bg="secondary">Queued</Badge>
+                      )}
+                      {submission.processing_state === "running" && (
+                        <Badge bg="secondary">
+                          <Spinner animation="border" size="sm" className="me-1" />
+                          Analysing…
+                        </Badge>
+                      )}
+                      {submission.processing_state === "completed" && submission.classification_label && (() => {
+                        const { variant, message } = getAiDisplayCompact(submission.classification_label, submission.classification_confidence);
+                        return <Badge bg={variant}>{message}</Badge>;
+                      })()}
+                      {submission.processing_state === "failed" && (
+                        <Badge bg="danger">AI check failed</Badge>
+                      )}
+                    </div>
                     {submission.reviewer_notes && (
                       <Alert variant="secondary" className="mt-2 mb-0 py-2">
                         Reviewer note: {submission.reviewer_notes}

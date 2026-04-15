@@ -12,6 +12,7 @@ export interface ScreeningSubmission {
   ocr_text?: string | null;
   classification_label?: string | null;
   classification_confidence?: number | null;
+  processing_state?: string | null;
 }
 
 export interface CreateSubmissionRequest {
@@ -23,4 +24,10 @@ export interface CreateSubmissionRequest {
 export interface UpdateDecisionRequest {
   status: "approved" | "rejected";
   reviewer_notes?: string;
+}
+
+export interface LawyerOption {
+  id: number;
+  npub: string;
+  name?: string;
 }
