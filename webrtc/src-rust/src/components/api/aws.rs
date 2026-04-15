@@ -46,15 +46,14 @@ pub async fn get_upload_url(file: web::Json<File>) -> HttpResponse {
     let key = format!("uploads/{}.{}", uuid::Uuid::new_v4(), ext);
     let expires = Duration::from_secs(300);
 
-    let presigned_req = client
-        .put_object()
-        .bucket(bucket)
-        .key(&key)
-        .content_type(file_type)
-        // .content_disposition("inline")
-        .presigned(PresigningConfig::expires_in(expires).unwrap())
-        .await
-        .unwrap();
+    let presign_cfg = match PresigningConfig::expires_in(expires) {
+        Ok(c) => c,
+        Err(e) => return HttpResponse::InternalServerError().json(serde_json::json!({ "error": e.to_string() })),
+    };
+    let presigned_req = match client.put_object().bucket(bucket).key(&key).content_type(file_type).presigned(presign_cfg).await {
+        Ok(r) => r,
+        Err(e) => return HttpResponse::InternalServerError().json(serde_json::json!({ "error": e.to_string() })),
+    };
 
     HttpResponse::Ok().json(serde_json::json!({
         "upload_url": presigned_req.uri().to_string(),
@@ -80,14 +79,14 @@ pub async fn get_pro_bono_upload_url(file: web::Json<File>) -> HttpResponse {
     let key = format!("pro-bono-uploads/{}.{}", uuid::Uuid::new_v4(), ext);
     let expires = Duration::from_secs(600); // 10 minutes
 
-    let presigned_req = client
-        .put_object()
-        .bucket(bucket)
-        .key(&key)
-        .content_type(file_type)
-        .presigned(PresigningConfig::expires_in(expires).unwrap())
-        .await
-        .unwrap();
+    let presign_cfg = match PresigningConfig::expires_in(expires) {
+        Ok(c) => c,
+        Err(e) => return HttpResponse::InternalServerError().json(serde_json::json!({ "error": e.to_string() })),
+    };
+    let presigned_req = match client.put_object().bucket(bucket).key(&key).content_type(file_type).presigned(presign_cfg).await {
+        Ok(r) => r,
+        Err(e) => return HttpResponse::InternalServerError().json(serde_json::json!({ "error": e.to_string() })),
+    };
 
     HttpResponse::Ok().json(serde_json::json!({
         "upload_url": presigned_req.uri().to_string(),
@@ -95,36 +94,30 @@ pub async fn get_pro_bono_upload_url(file: web::Json<File>) -> HttpResponse {
     }))
 }
 
-/// Returns a presigned GET URL for a document in `autodrafter-document` by key (10 min expiry).
-pub async fn sign_url (key_file: web::Json<DocSigning>) -> HttpResponse {
-    
+/// Shared helper: returns a presigned GET URL for `key` in the `autodrafter-document`
+/// bucket (10 min expiry). Used by both the HTTP handler and the screening worker.
+pub async fn presign_document_key(key: &str) -> Result<String, String> {
     let region_provider = RegionProviderChain::default_provider().or_else("ap-southeast-1");
     let config = aws_config::from_env().region(region_provider).load().await;
     let client = Client::new(&config);
-    
-    let bucket = "autodrafter-document";
-    let key = &key_file.key_file;
-    let expires = Duration::from_secs(600);
-
-    let presign_cfg = match PresigningConfig::expires_in(expires) {
-        Ok(cfg) => cfg,
-        Err(e) => return HttpResponse::InternalServerError().body(e.to_string()),
-    };
-
-    let presigned = match client
+    let presign_cfg = PresigningConfig::expires_in(Duration::from_secs(600))
+        .map_err(|e| e.to_string())?;
+    client
         .get_object()
-        .bucket(bucket)
-        .key(key) // ✅ pass &String, not &&String
+        .bucket("autodrafter-document")
+        .key(key)
         .presigned(presign_cfg)
         .await
-    {
-        Ok(p) => p,
-        Err(e) => return HttpResponse::InternalServerError().body(e.to_string()),
-    };
+        .map(|p| p.uri().to_string())
+        .map_err(|e| e.to_string())
+}
 
-    HttpResponse::Ok().json(serde_json::json!({
-        "url": presigned.uri().to_string()
-    }))
+/// Returns a presigned GET URL for a document in `autodrafter-document` by key (10 min expiry).
+pub async fn sign_url(key_file: web::Json<DocSigning>) -> HttpResponse {
+    match presign_document_key(&key_file.key_file).await {
+        Ok(url) => HttpResponse::Ok().json(serde_json::json!({ "url": url })),
+        Err(e)  => HttpResponse::InternalServerError().body(e),
+    }
 }
 pub async fn get_geocode_address(request: web::Json<GeocodeRequest>) -> HttpResponse {
     let address = &request.address;

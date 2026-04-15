@@ -4,7 +4,7 @@ use actix_cors::Cors;
 use actix::Actor;
 use dotenv::dotenv;
 use sqlx::postgres::PgPoolOptions;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::collections::HashMap;
 use openssl::ssl::{SslAcceptor, SslFiletype, SslMethod};
 use tracing::info;
@@ -18,12 +18,15 @@ use crate::components::websockets::video_conference::{ws_index, WebSocketManager
 
 use crate::components::authentication::global_auth::{get_challenge, logout_user, register_user, verify_token, verify_bearer, refresh_token};
 use crate::components::authentication::client_auth::verify_login;
-use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promote_user, verify_id, sign_lawyer, verify_attribute};
+use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promote_user, verify_id, sign_lawyer};
 
-use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyers, get_lawyer_calendar, get_lawyer_unavailable_slots, get_my_unavailable_slots, add_unavailable_slot, add_booked_slot, get_user_bookings_from_a_lawyer, store_probono_docs};
+use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyers, get_lawyer_unavailable_slots, get_my_unavailable_slots, add_unavailable_slot, add_booked_slot, get_user_bookings_from_a_lawyer, store_probono_docs};
 use crate::components::database::database_admin::{get_user_room, get_user_info, get_data, fetch_approvals, approve_request, reject_request};
+use crate::components::api::screening::{create_screening_submission, list_screening_submissions, update_screening_decision};
 
 use crate::components::api::aws::{get_upload_url, get_pro_bono_upload_url, sign_url, get_geocode_address};
+use crate::components::services::screening_inference::GemmaOnnxClient;
+use crate::components::services::screening_processor::start_screening_worker;
 //use crate::components::userchat::{ws_chat, ChatManager};
 
 /// Health check endpoint. Returns 200 with body "ok".
@@ -78,6 +81,21 @@ async fn main() -> std::io::Result<()> {
 
     if let Err(err) = reconcile_room_presence_on_startup(&pool).await {
         tracing::error!(error = %err, "[presence] startup reconciliation failed");
+    }
+
+    // Load Gemma ONNX screening model (non-fatal if missing).
+    {
+        let model_dir = std::env::var("SCREENING_MODEL_DIR")
+            .unwrap_or_else(|_| "models/gemma4-e2b-onnx-q4".to_string());
+        match GemmaOnnxClient::load_from_dir(&model_dir) {
+            Ok(client) => {
+                info!(path = %model_dir, "[screening] Gemma ONNX model loaded");
+                start_screening_worker(pool.clone(), Arc::new(client));
+            }
+            Err(e) => {
+                tracing::warn!(%e, "[screening] model not found — worker disabled");
+            }
+        }
     }
 
     // Initialize WebSocket server
@@ -152,6 +170,11 @@ async fn main() -> std::io::Result<()> {
             .route("/db_api/approvals/{id}/reject", web::post().to(reject_request))
             .route("/add_unavailable_slot", web::post().to(add_unavailable_slot))
             .route("/db_api/pro_bono_store", web::post().to(store_probono_docs))
+
+            // Certificate of Indigency Screening
+            .route("/screening/submissions", web::post().to(create_screening_submission))
+            .route("/screening/submissions", web::get().to(list_screening_submissions))
+            .route("/screening/submissions/{id}/decision", web::post().to(update_screening_decision))
             
 
             // AWS services
