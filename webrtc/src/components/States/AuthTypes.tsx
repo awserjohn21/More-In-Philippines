@@ -49,11 +49,30 @@ export type SignupType = {
     clearFormData: () => void
 }
 
+/** State for affidavit form data (Step 2: generation + upload). */
+export type AffidavitType = {
+    formData: {
+        npub: string              // populated from login before entering wizard
+        submissionId: number | null
+        fullName: string
+        country: string
+        address: string
+        idCardImage: string          // base64 data URL of the lawyer ID card
+        lawyerRegistryWebsite: string
+        generatedPdfBlob: Blob | null // client-generated PDF before offline processing
+        uploadedAffidavit: string     // base64 data URL of the signed/notarized scan
+    }
+    setFormData: (key: string, value: string | Blob | number | null) => void
+    clearFormData: () => void
+}
+
 /** Authentication token state. */
 export type TokenType = {
     accessToken: string | null;
+    npub: string | null;
     authContext: "client" | "lawyer" | null;
     setAccessToken: (token: string | null) => void;
+    setNpub: (npub: string | null) => void;
     setAuthContext: (context: "client" | "lawyer" | null) => void;
     clearAccessToken: () => void;
 }

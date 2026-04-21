@@ -43,11 +43,7 @@ function Main() {
         />
         <Route
           path="/admin/signup"
-          element={
-            <GuestOnlyRoute fallbackPath='/admin/dashboard'>
-              <Signup />
-            </GuestOnlyRoute>
-          }
+          element={<Signup />}
         />
         <Route path='/feed' element={<Feed />} />
         {/* <Route path='/admin' element={<AdminMain />} /> */}
