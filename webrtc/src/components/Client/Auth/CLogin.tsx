@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Container, Row, Col, Form } from "react-bootstrap";
 import { bytesToHex } from "@noble/hashes/utils"; // used to convert challenge to bytes
@@ -15,6 +16,7 @@ function CLogin() {
   const { formData, setFormData, clearFormData } = useLoginState((state) => state);
   const { setAccessToken, setAuthContext } = useTokenState((state) => state);
   const navigate = useNavigate();
+  const [role, setRole] = useState<"client" | "lawyer" | null>(null);
 
   /** Updates login form state by key. */
   const handleInputChange = (
@@ -122,10 +124,42 @@ function CLogin() {
     }
   };
 
+  if (role === null) {
+    return (
+      <Container fluid className="d-flex align-items-center justify-content-center vh-100">
+        <Row>
+          <Col className="border border-dark rounded p-4 text-center" style={{ minWidth: "320px" }}>
+            <h1 className="mb-4">Login</h1>
+            <p className="mb-3">Who are you logging in as?</p>
+            <button
+              className="btn btn-primary w-100 mb-3"
+              onClick={() => setRole("client")}
+            >
+              Login as Client
+            </button>
+            <button
+              className="btn btn-secondary w-100"
+              onClick={() => navigate("/admin")}
+            >
+              Login as Lawyer
+            </button>
+            <Link to="/" className="d-block mt-3 text-center">← Back to Home</Link>
+          </Col>
+        </Row>
+      </Container>
+    );
+  }
+
   return (
     <Container fluid className="d-flex align-items-center justify-content-center vh-100">
       <Row>
         <Col className="border border-dark rounded p-4">
+          <button
+            className="btn btn-link p-0 mb-3"
+            onClick={() => setRole(null)}
+          >
+            ← Back
+          </button>
           <Form onSubmit={manualLogin} className="d-flex flex-column align-items-center">
             <h1>Login</h1>
             <label>Enter NSEC</label>
@@ -135,11 +169,11 @@ function CLogin() {
               onChange={(event) => handleInputChange("nsec", event)}
               value={formData.nsec || ""}
             />
-            <button type="submit" className="btn btn-primary w-100">
+            <button type="submit" className="btn btn-primary w-100 mb-2">
               Login
             </button>
+            <button type="button" onClick={handleLoginExtension} className="btn btn-primary w-100">USE LOGIN EXTENSION</button>
           </Form>
-          <button onClick={handleLoginExtension} className="btn btn-primary w-100">USE LOGIN EXTENSION</button>
           <Link to="/signup">No account? Sign up here</Link>
         </Col>
       </Row>

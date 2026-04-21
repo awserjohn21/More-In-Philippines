@@ -6,14 +6,15 @@ import { nip19, getPublicKey, getEventHash } from "nostr-tools";
 import { schnorr } from "@noble/curves/secp256k1";
 import api from "../../Utils/apiClient";
 
-import { useLoginState, useTokenState } from "../../States/AuthStates";
+import { useLoginState, useTokenState, useAffidavitState } from "../../States/AuthStates";
 import { hexToBytes } from "nostr-tools/utils";
 import { setNamespacedAccountInfo } from "../../Utils/AuthContext";
 
 /** Admin login page: extension (NIP-07) or manual nsec; verifies with backend and stores token, redirects to dashboard or verification. */
 function Login() {
   const { formData, setFormData, clearFormData } = useLoginState((state) => state);
-  const { setAccessToken, setAuthContext } = useTokenState((state) => state);
+  const { setAccessToken, setAuthContext, setNpub } = useTokenState((state) => state);
+  const { setFormData: setAffidavitData } = useAffidavitState((state) => state);
   const navigate = useNavigate();
 
   /** Updates login form state by key from input event. */
@@ -43,13 +44,18 @@ function Login() {
       // the shared API client (with interceptor) to attach the Authorization header.
       // Example: import api from '../../Utils/apiClient' and call api.get(...)
     }
+    if (verifyResp?.data?.npub) {
+      setNpub(verifyResp.data.npub);
+      // Also store in affidavit state so signup wizard can use it without depending on auth state
+      setAffidavitData("npub", verifyResp.data.npub);
+    }
     setAuthContext("lawyer");
 
     clearFormData();
 
     if (verifyResp.data.status === "needs_verification") {
-      alert(verifyResp.data.message || "Verification required");
-      navigate(verifyResp.data.redirect_to || "/admin/verifcation");
+      const redirectNpub = verifyResp.data.npub || npub;
+      navigate(`/admin/signup?npub=${encodeURIComponent(redirectNpub)}`);
     } else {
       alert(verifyResp.data.message || "Login successful");
       navigate("/admin/dashboard");
@@ -172,6 +178,12 @@ function Login() {
     <Container fluid className="d-flex align-items-center justify-content-center vh-100">
       <Row>
         <Col className="border border-dark rounded p-4">
+          <button
+            className="btn btn-link p-0 mb-3"
+            onClick={() => navigate("/login")}
+          >
+            ← Back
+          </button>
           <Form onSubmit={manualLogin} className="d-flex flex-column align-items-center">
             <h1>Lawyer Login</h1>
             <label>Enter Secret Key</label>
@@ -181,10 +193,10 @@ function Login() {
               onChange={(event) => handleInputChange("nsec", event)}
               value={formData.nsec}
             />
-            <button type="submit" className="btn btn-primary w-100">
+            <button type="submit" className="btn btn-primary w-100 mb-2">
               Login
             </button>
-            <button onClick={handleLoginExtension} className="btn btn-primary w-100">USE LOGIN EXTENSION</button>
+            <button type="button" onClick={handleLoginExtension} className="btn btn-primary w-100">USE LOGIN EXTENSION</button>
           </Form>
           <Link to="/admin/signup">No account? Sign up here</Link>
         </Col>

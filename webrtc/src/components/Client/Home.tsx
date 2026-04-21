@@ -63,6 +63,8 @@ function CHome() {
       useNostrState.getState().setServers(servers);
 
       await generateRooms(setRooms);
+      // Always clear the error on success — background polls can self-heal the UI.
+      setRoomsError(null);
     } catch (error) {
       console.error("Unexpected error generating rooms:", error);
       if (showLoading) {
@@ -162,7 +164,9 @@ function CHome() {
             <Col xs={12} md={8} lg={6} className='mx-auto'>
               <Alert variant='warning' className='text-center c-home-feedback-card'>
                 <p className='mb-2'>{roomsError}</p>
-                <Button variant='outline-dark' size='sm' onClick={() => void loadRooms()}>Retry</Button>
+                <p className='text-muted small mb-2'>Retrying automatically&hellip;</p>
+                <Button variant='outline-dark' size='sm' onClick={() => void loadRooms()}>Retry now</Button>
+                <div className='c-home-retry-bar' aria-hidden='true' />
               </Alert>
             </Col>
           )}

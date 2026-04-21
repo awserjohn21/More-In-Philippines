@@ -14,8 +14,14 @@ export interface ApiError {
  */
 export function extractApiError(err: unknown): string {
   if (axios.isAxiosError(err)) {
-    const data = err.response?.data as ApiError | undefined;
-    return data?.error ?? err.message ?? 'An unexpected error occurred.';
+    const data = err.response?.data;
+    if (typeof data === 'string' && data.trim().length > 0) {
+      return data.trim();
+    }
+    if (data && typeof data === 'object' && 'error' in data) {
+      return (data as ApiError).error ?? err.message ?? 'An unexpected error occurred.';
+    }
+    return err.message ?? 'An unexpected error occurred.';
   }
   if (err instanceof Error) {
     return err.message;
