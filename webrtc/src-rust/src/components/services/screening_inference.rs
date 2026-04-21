@@ -49,6 +49,18 @@ const PX:    usize = (IMG_W / PATCH) as usize; // 30
 const PY:    usize = (IMG_H / PATCH) as usize; // 42
 const NP:    usize = PX * PY;                  // 1260
 
+const AFFIDAVIT_FIELD_KEYS: &[&str] = &[
+    "opening_declaration",
+    "clause_1_identity",
+    "clause_2_standing",
+    "clause_3_purpose",
+    "clause_4_oath",
+    "closing",
+    "signature_block",
+    "notary_jurat",
+    "notary_registry",
+];
+
 // Instruction placed after the 140 image tokens.
 const INSTRUCTION: &str =
     "\nExamine this image.\n\n\
@@ -66,6 +78,31 @@ const INSTRUCTION: &str =
       \"label\":\"not_certificate_of_indigency\",\
       \"confidence\":0.9,\
       \"reason\":\"brief reason\"}\n";
+
+/// Affidavit-of-Lawyer compliance prompt — instructs the model to check whether each
+/// of 9 required elements is present with REAL content in the document.
+///
+/// Anti-hallucination rules baked in:
+///  - Bracketed placeholders like [NAME] [DATE] [COUNTRY] are NOT real content → false.
+///  - A template or sample doc (multiple unfilled blanks) → observed="template", all false.
+///  - Only an accomplished, fully filled-in affidavit with real names/dates/signatures passes.
+pub(crate) const AFFIDAVIT_OCR_INSTRUCTION: &str =
+    "\nLook at this legal document image.\n\
+     Is it a completed Philippine Affidavit of Lawyer with real ink, real names, real dates,\
+     and real signatures? Or is it a blank/sample template?\n\n\
+     For a completed affidavit set label=\"affidavit_compliant\" and confidence >= 0.8.\n\
+     For a blank template or document with [NAME] [DATE] [SIGNATURE] placeholders\n\
+     set observed=\"template\", label=\"affidavit_non_compliant\", all boolean fields false.\n\n\
+     Also check each section (true = section is present with real filled-in content):\n\
+     opening_declaration / clause_1_identity / clause_2_standing / clause_3_purpose /\n\
+     clause_4_oath / closing / signature_block / notary_jurat / notary_registry\n\n\
+     Reply with ONLY valid JSON:\n\
+            \"label\":\"affidavit_compliant\",\
+            \"confidence\":0.9,\"reason\":\"brief reason\",\
+            \"opening_declaration\":false,\"clause_1_identity\":false,\
+            \"clause_2_standing\":false,\"clause_3_purpose\":false,\
+            \"clause_4_oath\":false,\"closing\":false,\
+            \"signature_block\":false,\"notary_jurat\":false,\"notary_registry\":false}\n";
 
 // Special-token id sequences (verified via Python tokenizer.json analysis):
 //   <start_of_turn>user\n
@@ -113,6 +150,10 @@ pub struct InferenceOutcome {
     pub label:      String,
     pub confidence: f64,
     pub reason:     String,
+    /// Extra fields from the model JSON (e.g. the 9 boolean compliance fields returned
+    /// by the affidavit prompt). Empty for cert-of-indigency responses.
+    #[serde(flatten, default)]
+    pub extra: std::collections::HashMap<String, serde_json::Value>,
 }
 
 // ── Trait (worker-facing, allows test substitution) ───────────────────────────
@@ -121,6 +162,14 @@ pub trait InferenceClient: Send + Sync {
     fn classify_certificate(
         &self,
         presigned_url: &str,
+    ) -> impl std::future::Future<Output = Result<InferenceOutcome, InferenceError>> + Send;
+
+    /// Run inference on already-downloaded, pre-processed image bytes using the
+    /// affidavit OCR prompt. The caller is responsible for any enhancement
+    /// (e.g. dry-seal emboss processing) before calling this method.
+    fn classify_affidavit_bytes(
+        &self,
+        img_bytes: Vec<u8>,
     ) -> impl std::future::Future<Output = Result<InferenceOutcome, InferenceError>> + Send;
 }
 
@@ -142,8 +191,9 @@ unsafe impl Sync for InferenceSessions {}
 // ── Public client ─────────────────────────────────────────────────────────────
 
 pub struct GemmaOnnxClient {
-    sessions:        Arc<InferenceSessions>,
-    instruction_ids: Vec<i64>, // pre-tokenized at load time
+    sessions:                  Arc<InferenceSessions>,
+    instruction_ids:           Vec<i64>, // certificate-of-indigency prompt, pre-tokenized
+    affidavit_instruction_ids: Vec<i64>, // affidavit-of-lawyer prompt, pre-tokenized
 }
 
 impl GemmaOnnxClient {
@@ -182,6 +232,11 @@ impl GemmaOnnxClient {
             .map_err(|e| InferenceError::ModelLoad(e.to_string()))?;
         let instruction_ids: Vec<i64> = enc.get_ids().iter().map(|&id| id as i64).collect();
 
+        let aff_enc = tokenizer.encode(AFFIDAVIT_OCR_INSTRUCTION, false)
+            .map_err(|e| InferenceError::ModelLoad(e.to_string()))?;
+        let affidavit_instruction_ids: Vec<i64> =
+            aff_enc.get_ids().iter().map(|&id| id as i64).collect();
+
         Ok(Self {
             sessions: Arc::new(InferenceSessions {
                 vision:  Mutex::new(vision),
@@ -190,6 +245,7 @@ impl GemmaOnnxClient {
                 tokenizer,
             }),
             instruction_ids,
+            affidavit_instruction_ids,
         })
     }
 
@@ -201,6 +257,18 @@ impl GemmaOnnxClient {
         ids.extend_from_slice(TURN_USER);
         ids.extend(std::iter::repeat(IMAGE_TOKEN_ID).take(IMAGE_SEQ_LEN));
         ids.extend_from_slice(&self.instruction_ids);
+        ids.extend_from_slice(TURN_MODEL);
+        ids
+    }
+
+    fn build_affidavit_prompt_ids(&self) -> Vec<i64> {
+        let mut ids = Vec::with_capacity(
+            1 + TURN_USER.len() + IMAGE_SEQ_LEN + self.affidavit_instruction_ids.len() + TURN_MODEL.len(),
+        );
+        ids.push(BOS_TOKEN);
+        ids.extend_from_slice(TURN_USER);
+        ids.extend(std::iter::repeat(IMAGE_TOKEN_ID).take(IMAGE_SEQ_LEN));
+        ids.extend_from_slice(&self.affidavit_instruction_ids);
         ids.extend_from_slice(TURN_MODEL);
         ids
     }
@@ -225,6 +293,40 @@ impl InferenceClient for GemmaOnnxClient {
         // ONNX inference is CPU-bound; run on the blocking thread pool.
         tokio::task::spawn_blocking(move || {
             run_inference_sync(&sessions, &prompt_ids, &img_bytes)
+        })
+        .await
+        .map_err(|e| InferenceError::OrtError(e.to_string()))?
+    }
+
+    async fn classify_affidavit_bytes(
+        &self,
+        img_bytes: Vec<u8>,
+    ) -> Result<InferenceOutcome, InferenceError> {
+        let sessions   = Arc::clone(&self.sessions);
+        let prompt_ids = self.build_affidavit_prompt_ids();
+
+        // Try the original image first; only lean on Otsu enhancement as a fallback
+        // when the original result looks weak or unreadable.
+        tokio::task::spawn_blocking(move || {
+            let original = run_inference_sync(&sessions, &prompt_ids, &img_bytes);
+
+            match &original {
+                Ok(outcome)
+                    if affidavit_true_count(outcome) >= 5
+                        && !affidavit_reason_looks_unreadable(&outcome.reason) =>
+                {
+                    Ok(outcome.clone())
+                }
+                _ => {
+                    let enhanced_bytes = enhance_for_text_ocr(&img_bytes)?;
+                    let enhanced = run_inference_sync(&sessions, &prompt_ids, &enhanced_bytes)?;
+
+                    match original {
+                        Ok(original_outcome) => Ok(choose_affidavit_outcome(original_outcome, enhanced)),
+                        Err(_) => Ok(enhanced),
+                    }
+                }
+            }
         })
         .await
         .map_err(|e| InferenceError::OrtError(e.to_string()))?
@@ -262,6 +364,7 @@ fn run_inference_sync(
         run_decoder(sess, inputs_embeds, attn_mask, pos_ids, per_layer_inputs, &empty_kv, 1)?;
 
     let first_tok = argmax_last_logit(&logits)?;
+    info!("[screening] prompt_len={} first_tok={} is_eos={}", seq_len, first_tok, is_eos(first_tok));
     let mut generated = vec![first_tok];
     let mut past_len  = seq_len; // tokens in KV cache so far
 
@@ -330,6 +433,138 @@ fn preprocess_image(bytes: &[u8]) -> Result<(Array3<f32>, Array3<i64>), Inferenc
         }
     }
     Ok((pv, pid))
+}
+
+// ── Dry-seal image enhancement ───────────────────────────────────────────────
+
+/// Enhance image bytes to make embossed/raised impressions (notarial dry seals) visible to
+/// the vision model.
+///
+/// Pipeline (all in-memory — the S3 object is never modified):
+///   1. **Grayscale** — colour carries no useful signal for a colourless embossed impression.
+///   2. **3×3 emboss convolution** (NE-lighting kernel + bias 128) — converts surface relief
+///      depth to brightness contrast; the raised circular die of the seal becomes a light/dark
+///      edge pair against the neutral grey paper background.
+///   3. **Contrast stretch** (min-max normalisation) — expands the faint seal signal to the
+///      full 0–255 range so it survives the vision encoder's 16×16 patch quantisation.
+///   4. **Gamma correction** (γ = 0.40) — darkens midtones, pulling the shadow grooves
+///      carved by the die into the visually salient range.
+///   5. **Luma → RGB8 + PNG encode** — the vision encoder expects 3-channel input.
+pub(crate) fn enhance_for_dry_seal(bytes: &[u8]) -> Result<Vec<u8>, InferenceError> {
+    let gray = image::load_from_memory(bytes)
+        .map_err(|e| InferenceError::Preprocess(format!("enhance decode: {e}")))?
+        .to_luma8();
+    let (w, h) = gray.dimensions();
+    let mut embossed: Vec<i32> = Vec::with_capacity((w * h) as usize);
+
+    // NE-lighting emboss kernel (row-major [dy][dx]):
+    //   [[-2, -1,  0],
+    //    [-1,  0,  1],
+    //    [ 0,  1,  2]]
+    // Bias = 128 centres the output on neutral grey so flat areas stay grey.
+    const K: [[i32; 3]; 3] = [[-2, -1, 0], [-1, 0, 1], [0, 1, 2]];
+    for y in 0..h {
+        for x in 0..w {
+            let mut acc: i32 = 128;
+            for ky in 0u32..3 {
+                for kx in 0u32..3 {
+                    let sy = y as i32 + ky as i32 - 1;
+                    let sx = x as i32 + kx as i32 - 1;
+                    let luma = if sy >= 0 && sy < h as i32 && sx >= 0 && sx < w as i32 {
+                        gray.get_pixel(sx as u32, sy as u32)[0] as i32
+                    } else {
+                        128 // clamp border pixels to neutral grey
+                    };
+                    acc += K[ky as usize][kx as usize] * luma;
+                }
+            }
+            embossed.push(acc);
+        }
+    }
+
+    // Contrast stretch: map [min, max] → [0, 255].
+    let min_v = *embossed.iter().min().unwrap_or(&0);
+    let max_v = *embossed.iter().max().unwrap_or(&255);
+    let range = (max_v - min_v).max(1) as f32;
+
+    // γ < 1 brightens the shadow grooves carved by the die.
+    const GAMMA: f32 = 0.40;
+    let mut out = image::GrayImage::new(w, h);
+    for (i, &v) in embossed.iter().enumerate() {
+        let normalised    = (v - min_v) as f32 / range;       // 0.0..=1.0
+        let gamma_applied = normalised.powf(GAMMA);            // boost shadows
+        let px_val        = (gamma_applied * 255.0).clamp(0.0, 255.0) as u8;
+        let px = (i as u32) % w;
+        let py = (i as u32) / w;
+        out.put_pixel(px, py, image::Luma([px_val]));
+    }
+
+    // Expand luma to RGB8 (vision encoder expects 3 channels) and encode as PNG.
+    let rgb = image::DynamicImage::ImageLuma8(out).to_rgb8();
+    let mut buf = std::io::Cursor::new(Vec::<u8>::new());
+    image::DynamicImage::ImageRgb8(rgb)
+        .write_to(&mut buf, image::ImageOutputFormat::Png)
+        .map_err(|e| InferenceError::Preprocess(format!("enhance encode: {e}")))?;
+
+    Ok(buf.into_inner())
+}
+
+// ── Text-OCR enhancement (photographed documents) ────────────────────────────
+
+/// Enhance a photographed document image to maximise text legibility for the vision model.
+///
+/// At 480×672 pixels, body text on an A4 page is only ~8 pixels tall — the minimum
+/// needed for the quantised 2B model to recognise individual characters. Otsu
+/// binarisation converts the document to crisp black-on-white:
+///   1. Grayscale — luminance only; colour carries no structural information.
+///   2. Otsu threshold — optimal global threshold (maximises between-class variance);
+///      robust to uneven phone-camera lighting because it is derived from the histogram.
+///   3. Binary → RGB8 — vision encoder expects 3-channel input.
+///
+/// Applied to affidavit images only; cert-of-indigency screening is unaffected.
+pub(crate) fn enhance_for_text_ocr(bytes: &[u8]) -> Result<Vec<u8>, InferenceError> {
+    let gray = image::load_from_memory(bytes)
+        .map_err(|e| InferenceError::Preprocess(format!("text enhance decode: {e}")))?
+        .to_luma8();
+    let (w, h) = gray.dimensions();
+    let total  = (w * h) as usize;
+
+    // Build luminance histogram.
+    let mut hist = [0usize; 256];
+    for p in gray.pixels() { hist[p[0] as usize] += 1; }
+
+    // Otsu's method: find the threshold that maximises between-class variance.
+    let sum_total: f64 = hist.iter().enumerate()
+        .map(|(i, &c)| i as f64 * c as f64)
+        .sum();
+    let mut w0     = 0usize;
+    let mut sum0   = 0.0f64;
+    let mut best_t = 128u8;
+    let mut best_v = 0.0f64;
+    for t in 0usize..256 {
+        w0  += hist[t];
+        let w1 = total - w0;
+        if w0 == 0 || w1 == 0 { continue; }
+        sum0 += t as f64 * hist[t] as f64;
+        let mu0   = sum0 / w0 as f64;
+        let mu1   = (sum_total - sum0) / w1 as f64;
+        let sigma = w0 as f64 * w1 as f64 * (mu0 - mu1).powi(2);
+        if sigma > best_v { best_v = sigma; best_t = t as u8; }
+    }
+    info!("[screening] text-ocr enhance: otsu_threshold={} size={}x{}", best_t, w, h);
+
+    // Dark pixels (text / ink) → black; light pixels (paper) → white.
+    let mut out = image::RgbImage::new(w, h);
+    for (x, y, p) in gray.enumerate_pixels() {
+        let v = if p[0] < best_t { 0u8 } else { 255u8 };
+        out.put_pixel(x, y, image::Rgb([v, v, v]));
+    }
+
+    let mut buf = std::io::Cursor::new(Vec::<u8>::new());
+    image::DynamicImage::ImageRgb8(out)
+        .write_to(&mut buf, image::ImageOutputFormat::Png)
+        .map_err(|e| InferenceError::Preprocess(format!("text enhance encode: {e}")))?;
+    Ok(buf.into_inner())
 }
 
 // ── Vision encoder ────────────────────────────────────────────────────────────
@@ -538,15 +773,94 @@ fn guard_label(mut outcome: InferenceOutcome) -> InferenceOutcome {
     outcome
 }
 
+fn affidavit_true_count(outcome: &InferenceOutcome) -> usize {
+    AFFIDAVIT_FIELD_KEYS
+        .iter()
+        .filter(|&&key| {
+            outcome
+                .extra
+                .get(key)
+                .and_then(|value| value.as_bool())
+                .unwrap_or(false)
+        })
+        .count()
+}
+
+fn affidavit_reason_looks_unreadable(reason: &str) -> bool {
+    let lower = reason.to_lowercase();
+    [
+        "obscured",
+        "illegible",
+        "unreadable",
+        "unclear",
+        "blurry",
+        "blurred",
+        "fragmented",
+        "cannot determine",
+        "unable to determine",
+        "impossible to determine",
+        "cannot read",
+        "not readable",
+        "not legible",
+        "low resolution",
+        "insufficient detail",
+        "lacking specific",
+        "old scanned",
+    ]
+    .iter()
+    .any(|term| lower.contains(term))
+}
+
+fn choose_affidavit_outcome(
+    original: InferenceOutcome,
+    enhanced: InferenceOutcome,
+) -> InferenceOutcome {
+    let original_true = affidavit_true_count(&original);
+    let enhanced_true = affidavit_true_count(&enhanced);
+    let original_unreadable = affidavit_reason_looks_unreadable(&original.reason);
+    let enhanced_unreadable = affidavit_reason_looks_unreadable(&enhanced.reason);
+
+    info!(
+        "[screening] affidavit choice: original_true={} enhanced_true={} original_unreadable={} enhanced_unreadable={}",
+        original_true,
+        enhanced_true,
+        original_unreadable,
+        enhanced_unreadable,
+    );
+
+    if enhanced_true > original_true || (original_unreadable && !enhanced_unreadable) {
+        enhanced
+    } else {
+        original
+    }
+}
+
 // ── JSON parsing ──────────────────────────────────────────────────────────────
 
 fn parse_outcome(text: &str) -> Result<InferenceOutcome, InferenceError> {
     let start = text.find('{').ok_or_else(|| {
         InferenceError::OutputParse(format!("no '{{' in model output: {}", trunc(text, 200)))
     })?;
-    let end = text[start..].rfind('}').ok_or_else(|| {
-        InferenceError::OutputParse(format!("no '}}' in model output: {}", trunc(text, 200)))
-    })? + start + 1;
+    // Track brace nesting to find the matching '}' rather than using rfind('}'),
+    // which grabs any stray brace the model appends after the JSON object.
+    let mut depth = 0usize;
+    let mut end   = None;
+    for (i, ch) in text[start..].char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    end = Some(start + i + 1);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let end = end.ok_or_else(|| {
+        InferenceError::OutputParse(format!("unmatched '{{' in model output: {}", trunc(text, 200)))
+    })?;
     let raw = &text[start..end];
     serde_json::from_str::<InferenceOutcome>(raw).map_err(|e| {
         InferenceError::OutputParse(format!("JSON parse error: {e} — raw: {}", trunc(raw, 200)))

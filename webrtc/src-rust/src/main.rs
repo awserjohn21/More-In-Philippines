@@ -23,10 +23,12 @@ use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promot
 use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyers, get_lawyer_unavailable_slots, get_my_unavailable_slots, add_unavailable_slot, add_booked_slot, get_user_bookings_from_a_lawyer, store_probono_docs};
 use crate::components::database::database_admin::{get_user_room, get_user_info, get_data, fetch_approvals, approve_request, reject_request};
 use crate::components::api::screening::{create_screening_submission, list_screening_submissions, update_screening_decision};
+use crate::components::api::affidavit_screening::{create_affidavit_submission, list_affidavit_submissions, get_affidavit_submission};
 
-use crate::components::api::aws::{get_upload_url, get_pro_bono_upload_url, sign_url, get_geocode_address};
+use crate::components::api::aws::{get_upload_url, get_pro_bono_upload_url, get_affidavit_upload_url, sign_url, get_geocode_address};
 use crate::components::services::screening_inference::GemmaOnnxClient;
 use crate::components::services::screening_processor::start_screening_worker;
+use crate::components::services::affidavit_processor::start_affidavit_worker;
 //use crate::components::userchat::{ws_chat, ChatManager};
 
 /// Health check endpoint. Returns 200 with body "ok".
@@ -74,7 +76,9 @@ async fn main() -> std::io::Result<()> {
     // Initialize database pool
     let db_url = std::env::var("DATABASE_URL").expect("DATABASE_URL not set");
     let pool = PgPoolOptions::new()
-        .max_connections(5)
+        // 15 connections: two inference workers each hold a connection briefly during
+        // mark_running/write_success, plus the HTTP layer and frontend polling.
+        .max_connections(15)
         .connect(&db_url)
         .await
         .expect("DB connection failed");
@@ -84,16 +88,30 @@ async fn main() -> std::io::Result<()> {
     }
 
     // Load Gemma ONNX screening model (non-fatal if missing).
+    // Two separate client instances are created — one per worker — so their ONNX
+    // session mutexes are independent. This eliminates lock contention that previously
+    // caused the affidavit worker to wait up to 40 s for the cert worker to finish.
     {
         let model_dir = std::env::var("SCREENING_MODEL_DIR")
             .unwrap_or_else(|_| "models/gemma4-e2b-onnx-q4".to_string());
+
         match GemmaOnnxClient::load_from_dir(&model_dir) {
-            Ok(client) => {
-                info!(path = %model_dir, "[screening] Gemma ONNX model loaded");
-                start_screening_worker(pool.clone(), Arc::new(client));
+            Ok(cert_client) => {
+                info!(path = %model_dir, "[screening] Gemma ONNX model loaded for cert screening");
+                start_screening_worker(pool.clone(), Arc::new(cert_client));
             }
             Err(e) => {
-                tracing::warn!(%e, "[screening] model not found — worker disabled");
+                tracing::warn!(%e, "[screening] cert screening model not found — worker disabled");
+            }
+        }
+
+        match GemmaOnnxClient::load_from_dir(&model_dir) {
+            Ok(affidavit_client) => {
+                info!(path = %model_dir, "[affidavit] Gemma ONNX model loaded for affidavit screening");
+                start_affidavit_worker(pool.clone(), Arc::new(affidavit_client));
+            }
+            Err(e) => {
+                tracing::warn!(%e, "[affidavit] affidavit screening model not found — worker disabled");
             }
         }
     }
@@ -129,6 +147,7 @@ async fn main() -> std::io::Result<()> {
             
             .route("/api/upload", web::post().to(get_upload_url))
             .route("/api/pro_bono_upload", web::post().to(get_pro_bono_upload_url))
+            .route("/api/affidavit_upload", web::post().to(get_affidavit_upload_url))
             .route("/api/get_document", web::post().to(sign_url))
             
             // WebSockets
@@ -175,6 +194,11 @@ async fn main() -> std::io::Result<()> {
             .route("/screening/submissions", web::post().to(create_screening_submission))
             .route("/screening/submissions", web::get().to(list_screening_submissions))
             .route("/screening/submissions/{id}/decision", web::post().to(update_screening_decision))
+
+            // Affidavit of Lawyer Screening
+            .route("/affidavit_screening/submissions", web::post().to(create_affidavit_submission))
+            .route("/affidavit_screening/submissions", web::get().to(list_affidavit_submissions))
+            .route("/affidavit_screening/submissions/{id}", web::get().to(get_affidavit_submission))
             
 
             // AWS services

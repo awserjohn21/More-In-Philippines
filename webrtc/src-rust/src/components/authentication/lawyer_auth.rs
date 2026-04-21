@@ -222,6 +222,7 @@ pub async fn verify_lawyer_login(
         // User exists but needs verification
         return HttpResponse::Ok()
             .cookie(access_cookie)
+            .cookie(refresh_cookie)
             .json(serde_json::json!({
                 "status": "needs_verification",
                 "message": "Lawyer verification required",
