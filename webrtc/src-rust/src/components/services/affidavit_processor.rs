@@ -207,6 +207,7 @@ fn sanitize_label(raw: &str) -> String {
     match raw.trim() {
         "affidavit_compliant"     => "affidavit_compliant".into(),
         "affidavit_non_compliant" => "affidavit_non_compliant".into(),
+        "affidavit_unreadable"    => "affidavit_unreadable".into(),
         _                         => "unknown".into(),
     }
 }

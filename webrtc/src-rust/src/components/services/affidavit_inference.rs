@@ -70,6 +70,20 @@ pub struct AffidavitComplianceOutcome {
 
 // ── Public entry point (called by processor) ──────────────────────────────────
 
+fn all_false_fields() -> ComplianceFields {
+    ComplianceFields {
+        opening_declaration: false,
+        clause_1_identity:   false,
+        clause_2_standing:   false,
+        clause_3_purpose:    false,
+        clause_4_oath:       false,
+        closing:             false,
+        signature_block:     false,
+        notary_jurat:        false,
+        notary_registry:     false,
+    }
+}
+
 /// Returns true when the model's reason string indicates it could not read the image
 /// (image-quality failure) rather than detecting genuine non-compliance or a template.
 fn is_illegibility_reason(reason: &str) -> bool {
@@ -90,6 +104,132 @@ fn is_illegibility_reason(reason: &str) -> bool {
     || r.contains("lacking specific")
         || r.contains("not legible")
         || r.contains("not readable")
+}
+
+/// Returns true when the model's explanation reads like a template / placeholder rejection.
+fn is_template_reason(reason: &str) -> bool {
+    let r = reason.to_lowercase();
+    [
+        "template",
+        "placeholder",
+        "placeholders",
+        "blank form",
+        "blank document",
+        "sample document",
+        "sample affidavit",
+        "unfilled",
+        "not filled",
+        "fill in",
+        "filled-in blanks",
+        "heavily redacted",
+    ]
+    .iter()
+    .any(|term| r.contains(term))
+}
+
+fn has_placeholder_markers(text: &str) -> bool {
+    let r = text.to_lowercase();
+    (r.contains('[') && r.contains(']'))
+        || r.contains("[name]")
+        || r.contains("[full name]")
+        || r.contains("[date]")
+        || r.contains("[address]")
+        || r.contains("[signature]")
+}
+
+fn is_hard_template_reason(reason: &str) -> bool {
+    let r = reason.to_lowercase();
+
+    let has_negated_template_phrase = [
+        "rather than a blank template",
+        "rather than blank template",
+        "rather than a template",
+        "not a blank template",
+        "not blank template",
+        "not a template",
+    ]
+    .iter()
+    .any(|phrase| r.contains(phrase));
+
+    if has_negated_template_phrase {
+        return false;
+    }
+
+    [
+        "is a template",
+        "this is a template",
+        "appears to be a template",
+        "blank form",
+        "blank template",
+        "sample template",
+        "placeholder",
+        "placeholders",
+        "unfilled",
+        "not filled",
+        "fill in",
+    ]
+    .iter()
+    .any(|term| r.contains(term))
+}
+
+fn has_hard_template_markers(outcome: &InferenceOutcome) -> bool {
+    has_placeholder_markers(&outcome.observed)
+        || has_placeholder_markers(&outcome.reason)
+        || is_hard_template_reason(&outcome.reason)
+}
+
+fn has_incomplete_document_markers(text: &str) -> bool {
+    let r = text.to_lowercase();
+
+    let has_negated_incomplete_phrase = [
+        "not cropped",
+        "not cut off",
+        "not cutoff",
+        "not truncated",
+        "fully visible",
+        "complete document",
+        "all sections visible",
+    ]
+    .iter()
+    .any(|phrase| r.contains(phrase));
+
+    if has_negated_incomplete_phrase {
+        return false;
+    }
+
+    [
+        "cropped",
+        "crop",
+        "cut off",
+        "cutoff",
+        "truncated",
+        "partial document",
+        "partial image",
+        "partially filled",
+        "partially filled-in",
+        "partially completed",
+        "partially complete",
+        "partially shown",
+        "partially captured",
+        "partially visible",
+        "not fully visible",
+        "missing section",
+        "section missing",
+        "incomplete document",
+        "incomplete affidavit",
+        "legal document appears partial",
+        "partial legal document",
+        "lower portion missing",
+        "upper portion missing",
+        "bottom part missing",
+        "top part missing",
+        "edge missing",
+        "page cut",
+        "half page",
+        "portion missing",
+    ]
+    .iter()
+    .any(|term| r.contains(term))
 }
 
 /// Run the affidavit compliance check via Gemma.
@@ -162,12 +302,14 @@ pub async fn run_affidavit_screening<C: InferenceClient>(
     //    If all fields are false AND the model's reason describes an image-quality failure
     //    (not a template/placeholder issue), emit "affidavit_unreadable" so the frontend
     //    can prompt the user to resubmit a clearer scan instead of showing "Not Compliant".
-    let compliant     = fields.all_passed();
-    let score         = fields.score();
-    let all_false     = score == 0.0;
+    let compliant = fields.all_passed();
+    let score = fields.score();
+    let all_false = score == 0.0;
+    let has_incomplete_markers = has_incomplete_document_markers(&outcome.reason)
+        || has_incomplete_document_markers(&outcome.observed);
     let is_unreadable = all_false
         && !outcome.observed.trim().eq_ignore_ascii_case("template")
-        && is_illegibility_reason(&outcome.reason);
+        && (is_illegibility_reason(&outcome.reason) || has_incomplete_markers);
     let label = if compliant {
         "affidavit_compliant"
     } else if is_unreadable {
@@ -194,7 +336,7 @@ pub async fn run_affidavit_screening<C: InferenceClient>(
         "All 9 required fields present.".to_string()
     } else if is_unreadable {
         format!(
-            "The affidavit image could not be read clearly. \
+            "The affidavit image appears incomplete or could not be read clearly. \
              Please resubmit with a higher-quality scan or photograph \
              (good lighting, flat surface, no glare, all text fully visible). \
              Model reported: {}",
@@ -224,44 +366,42 @@ fn extract_compliance_fields(outcome: &InferenceOutcome) -> ComplianceFields {
     // Guard 1: model explicitly flagged the document as a template → reject.
     if outcome.observed.trim().eq_ignore_ascii_case("template") {
         info!("[affidavit] template document detected — all compliance fields forced to false");
-        return ComplianceFields {
-            opening_declaration: false,
-            clause_1_identity:   false,
-            clause_2_standing:   false,
-            clause_3_purpose:    false,
-            clause_4_oath:       false,
-            closing:             false,
-            signature_block:     false,
-            notary_jurat:        false,
-            notary_registry:     false,
-        };
+        return all_false_fields();
     }
 
-    // Guard 2: model's primary label says compliant with high confidence and
-    // observed is a real document title (not "template").
-    //
-    // The small q4 Gemma model often contradicts itself: label+observed reliably
-    // identify the document class, but the fine-grained per-field booleans can be
-    // confused by prompt wording into all-false even for a real affidavit.
-    // When the two signals conflict, trust label+observed over the per-field values.
-    if outcome.label == "affidavit_compliant" && outcome.confidence >= 0.8 {
-        info!(
-            "[affidavit] label trust path: label=affidavit_compliant confidence={:.2} \
-             observed='{}' — treating all fields as true",
-            outcome.confidence, outcome.observed
-        );
-        return ComplianceFields {
-            opening_declaration: true,
-            clause_1_identity:   true,
-            clause_2_standing:   true,
-            clause_3_purpose:    true,
-            clause_4_oath:       true,
-            closing:             true,
-            signature_block:     true,
-            notary_jurat:        true,
-            notary_registry:     true,
-        };
+    let incomplete_markers = has_incomplete_document_markers(&outcome.reason)
+        || has_incomplete_document_markers(&outcome.observed);
+
+    // Guard 1b: strong template markers in observed/reason → reject.
+    if has_hard_template_markers(outcome) {
+        info!("[affidavit] hard template markers detected — all compliance fields forced to false");
+        return all_false_fields();
     }
+
+    // Guard 2: incompleteness markers (cropped/partial/missing sections) → reject field pass.
+    if incomplete_markers {
+        info!("[affidavit] incompleteness detected — all compliance fields forced to false");
+        return all_false_fields();
+    }
+
+    // Informational log: note when reason sounds template-like but observed/label say compliant.
+    // We do NOT gate on reason here because the small q4 Gemma model frequently uses phrases like
+    // "template-like structure" or "follows a standard template format" on real filled-in documents.
+    // Template detection is handled exclusively by Guard 1 (observed == "template").
+    if is_template_reason(&outcome.reason) && outcome.label == "affidavit_compliant" {
+        info!(
+            "[affidavit] note: reason sounds template-like ('{}') but observed='{}' label='{}' — \
+             relying on observed/label (not reason) for template detection",
+            outcome.reason, outcome.observed, outcome.label
+        );
+    }
+
+    info!(
+        "[affidavit] field-based path: label='{}' confidence={:.2} observed='{}'",
+        outcome.label,
+        outcome.confidence,
+        outcome.observed,
+    );
 
     let get = |key: &str| -> bool {
         outcome.extra.get(key).and_then(|v| v.as_bool()).unwrap_or(false)
