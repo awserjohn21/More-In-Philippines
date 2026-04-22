@@ -87,22 +87,26 @@ const INSTRUCTION: &str =
 ///  - A template or sample doc (multiple unfilled blanks) → observed="template", all false.
 ///  - Only an accomplished, fully filled-in affidavit with real names/dates/signatures passes.
 pub(crate) const AFFIDAVIT_OCR_INSTRUCTION: &str =
-    "\nLook at this legal document image.\n\
-     Is it a completed Philippine Affidavit of Lawyer with real ink, real names, real dates,\
-     and real signatures? Or is it a blank/sample template?\n\n\
-     For a completed affidavit set label=\"affidavit_compliant\" and confidence >= 0.8.\n\
-     For a blank template or document with [NAME] [DATE] [SIGNATURE] placeholders\n\
-     set observed=\"template\", label=\"affidavit_non_compliant\", all boolean fields false.\n\n\
-     Also check each section (true = section is present with real filled-in content):\n\
+    "\nExamine this affidavit image.\n\n\
+     Decide whether it is a real completed Affidavit of Lawyer or a blank/template document.\n\
+     A real completed affidavit has actual names, dates, signatures, and notary details visible.\n\
+     Slight blur is acceptable if the document is clearly filled in.\n\n\
+     Mark these sections true only when real filled-in content is present:\n\
      opening_declaration / clause_1_identity / clause_2_standing / clause_3_purpose /\n\
      clause_4_oath / closing / signature_block / notary_jurat / notary_registry\n\n\
-     Reply with ONLY valid JSON:\n\
-            \"label\":\"affidavit_compliant\",\
-            \"confidence\":0.9,\"reason\":\"brief reason\",\
-            \"opening_declaration\":false,\"clause_1_identity\":false,\
-            \"clause_2_standing\":false,\"clause_3_purpose\":false,\
-            \"clause_4_oath\":false,\"closing\":false,\
-            \"signature_block\":false,\"notary_jurat\":false,\"notary_registry\":false}\n";
+     If the document is a blank or sample template with placeholders such as\n\
+     [NAME], [DATE], [COUNTRY], [ADDRESS], [SIGNATURE], or similar unfilled blanks,\n\
+     set observed=\"template\", label=\"affidavit_non_compliant\", and all boolean fields false.\n\n\
+     If any major section is cropped or missing (not just unreadable), all booleans should be false. \n\n\
+     For a real completed affidavit, use label=\"affidavit_compliant\".\n\n\
+     Reply with ONLY valid JSON (for a real completed affidavit the boolean fields are true):\
+     {\"observed\":\"Philippine Affidavit of Lawyer\",\
+      \"label\":\"affidavit_compliant\",\
+      \"confidence\":0.9,\"reason\":\"brief reason\",\
+      \"opening_declaration\":true,\"clause_1_identity\":true,\
+      \"clause_2_standing\":true,\"clause_3_purpose\":true,\
+      \"clause_4_oath\":true,\"closing\":true,\
+      \"signature_block\":true,\"notary_jurat\":true,\"notary_registry\":true}\n";
 
 // Special-token id sequences (verified via Python tokenizer.json analysis):
 //   <start_of_turn>user\n
@@ -811,6 +815,74 @@ fn affidavit_reason_looks_unreadable(reason: &str) -> bool {
     .any(|term| lower.contains(term))
 }
 
+fn affidavit_text_has_placeholder_markers(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    (lower.contains('[') && lower.contains(']'))
+        || lower.contains("[name]")
+        || lower.contains("[full name]")
+        || lower.contains("[date]")
+        || lower.contains("[address]")
+        || lower.contains("[signature]")
+}
+
+fn affidavit_reason_looks_template(reason: &str) -> bool {
+    let lower = reason.to_lowercase();
+    [
+        "template",
+        "placeholder",
+        "placeholders",
+        "blank form",
+        "blank template",
+        "sample template",
+        "sample affidavit",
+        "unfilled",
+        "not filled",
+        "fill in",
+        "partially completed form",
+    ]
+    .iter()
+    .any(|term| lower.contains(term))
+}
+
+fn affidavit_reason_asserts_template(reason: &str) -> bool {
+    let lower = reason.to_lowercase();
+
+    let has_negated_template_phrase = [
+        "rather than a blank template",
+        "rather than blank template",
+        "rather than a template",
+        "not a blank template",
+        "not blank template",
+        "not a template",
+    ]
+    .iter()
+    .any(|phrase| lower.contains(phrase));
+
+    if has_negated_template_phrase {
+        return false;
+    }
+
+    [
+        "is a template",
+        "this is a template",
+        "appears to be a template",
+        "blank form",
+        "blank template",
+        "sample template",
+        "unfilled",
+        "not filled",
+        "fill in",
+        "placeholder",
+    ]
+    .iter()
+    .any(|term| lower.contains(term))
+}
+
+fn affidavit_outcome_looks_template_hard(outcome: &InferenceOutcome) -> bool {
+    affidavit_text_has_placeholder_markers(&outcome.observed)
+        || affidavit_reason_asserts_template(&outcome.reason)
+}
+
 fn choose_affidavit_outcome(
     original: InferenceOutcome,
     enhanced: InferenceOutcome,
@@ -819,14 +891,44 @@ fn choose_affidavit_outcome(
     let enhanced_true = affidavit_true_count(&enhanced);
     let original_unreadable = affidavit_reason_looks_unreadable(&original.reason);
     let enhanced_unreadable = affidavit_reason_looks_unreadable(&enhanced.reason);
+    let original_template_soft = affidavit_reason_looks_template(&original.reason)
+        || affidavit_text_has_placeholder_markers(&original.observed);
+    let enhanced_template_soft = affidavit_reason_looks_template(&enhanced.reason)
+        || affidavit_text_has_placeholder_markers(&enhanced.observed);
+    let original_template_hard = affidavit_outcome_looks_template_hard(&original);
+    let enhanced_template_hard = affidavit_outcome_looks_template_hard(&enhanced);
 
     info!(
-        "[screening] affidavit choice: original_true={} enhanced_true={} original_unreadable={} enhanced_unreadable={}",
+        "[screening] affidavit choice: original_true={} enhanced_true={} original_unreadable={} enhanced_unreadable={} original_template_soft={} enhanced_template_soft={} original_template_hard={} enhanced_template_hard={}",
         original_true,
         enhanced_true,
         original_unreadable,
         enhanced_unreadable,
+        original_template_soft,
+        enhanced_template_soft,
+        original_template_hard,
+        enhanced_template_hard,
     );
+
+    if enhanced_true > original_true {
+        // Balanced policy guard 1: don't upgrade to enhanced when enhanced looks like
+        // a clear template while original does not.
+        if enhanced_template_hard && !original_template_hard {
+            info!(
+                "[screening] affidavit choice override: keeping original because enhanced has hard template markers"
+            );
+            return original;
+        }
+
+        // Balanced policy guard 2: if original strongly indicates template and enhanced still
+        // uses template-like language, do not accept enhanced solely from higher true-count.
+        if original_template_hard && enhanced_template_soft {
+            info!(
+                "[screening] affidavit choice override: keeping original due to template-signal disagreement (original hard-template, enhanced template-like)"
+            );
+            return original;
+        }
+    }
 
     if enhanced_true > original_true || (original_unreadable && !enhanced_unreadable) {
         enhanced
@@ -862,7 +964,14 @@ fn parse_outcome(text: &str) -> Result<InferenceOutcome, InferenceError> {
         InferenceError::OutputParse(format!("unmatched '{{' in model output: {}", trunc(text, 200)))
     })?;
     let raw = &text[start..end];
-    serde_json::from_str::<InferenceOutcome>(raw).map_err(|e| {
+    // The model occasionally emits a stray `"` immediately after the last boolean value
+    // (128-token EOS artifact), e.g. `"notary_registry":true"}`.
+    // JSON booleans are bare keywords and can never legitimately be followed by `"`,
+    // so strip any `true"` → `true` or `false"` → `false` before parsing.
+    let cleaned: String = raw
+        .replace("true\"", "true")
+        .replace("false\"", "false");
+    serde_json::from_str::<InferenceOutcome>(&cleaned).map_err(|e| {
         InferenceError::OutputParse(format!("JSON parse error: {e} — raw: {}", trunc(raw, 200)))
     })
 }
