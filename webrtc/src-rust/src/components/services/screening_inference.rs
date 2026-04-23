@@ -82,23 +82,39 @@ const INSTRUCTION: &str =
 /// Affidavit-of-Lawyer compliance prompt — instructs the model to check whether each
 /// of 9 required elements is present with REAL content in the document.
 ///
-/// Anti-hallucination rules baked in:
-///  - Bracketed placeholders like [NAME] [DATE] [COUNTRY] are NOT real content → false.
-///  - A template or sample doc (multiple unfilled blanks) → observed="template", all false.
-///  - Only an accomplished, fully filled-in affidavit with real names/dates/signatures passes.
+/// Per-field criteria are spelled out so the model applies consistent, observable tests:
+///  - opening_declaration: name, citizenship, address, and sworn-statement language.
+///  - clause_1_identity:   professional ID card with real name and credentials visible.
+///  - clause_2_standing:   "duly admitted", "active", "in good standing", or "licensed".
+///  - clause_3_purpose:    purpose of affidavit stated (not blank or vague).
+///  - clause_4_oath:       "declare under oath", "under penalty of perjury", or equivalent.
+///  - closing:             "IN WITNESS WHEREOF" + date + location + affiant signature.
+///  - signature_block:     affiant's handwritten signature (not printed text, not [SIGNATURE]).
+///  - notary_jurat:        "SUBSCRIBED AND SWORN" + notary's signature + notary name.
+///  - notary_registry:     "Doc. No." / "Page No." / "Book No." / "Series of" all visible.
+///
+/// Cropping rule: if the document is cut off and a section is not visible, mark it false.
+/// Template rule: placeholders like [NAME] [DATE] [COUNTRY] are NOT real content → false.
 pub(crate) const AFFIDAVIT_OCR_INSTRUCTION: &str =
-    "\nExamine this affidavit image.\n\n\
+    "\nExamine this affidavit image carefully.\n\n\
      Decide whether it is a real completed Affidavit of Lawyer or a blank/template document.\n\
      A real completed affidavit has actual names, dates, signatures, and notary details visible.\n\
      Slight blur is acceptable if the document is clearly filled in.\n\n\
-     Mark these sections true only when real filled-in content is present:\n\
-     opening_declaration / clause_1_identity / clause_2_standing / clause_3_purpose /\n\
-     clause_4_oath / closing / signature_block / notary_jurat / notary_registry\n\n\
+     Mark each section true ONLY when real filled-in content is clearly present:\n\
+     - opening_declaration: name, citizenship, address, and sworn-statement language visible.\n\
+     - clause_1_identity: professional ID card (e.g. IBP card) with real name and credentials shown.\n\
+     - clause_2_standing: text stating \"duly admitted\", \"active\", \"in good standing\", or \"licensed\".\n\
+     - clause_3_purpose: purpose of the affidavit is stated (not blank or generic).\n\
+     - clause_4_oath: oath language such as \"declare under oath\" or similar affirmation.\n\
+     - closing: \"IN WITNESS WHEREOF\" text + date + location + affiant signature visible.\n\
+     - signature_block: affiant's handwritten signature (not printed text, not [SIGNATURE]).\n\
+     - notary_jurat: \"SUBSCRIBED AND SWORN\" + notary signature + notary name readable.\n\
+     - notary_registry: Doc. No. / Page No. / Book No. / Series of — all four visible.\n\n\
+     If the document is cropped and any section above is cut off or not visible, set it false.\n\n\
      If the document is a blank or sample template with placeholders such as\n\
      [NAME], [DATE], [COUNTRY], [ADDRESS], [SIGNATURE], or similar unfilled blanks,\n\
      set observed=\"template\", label=\"affidavit_non_compliant\", and all boolean fields false.\n\n\
-     If any major section is cropped or missing (not just unreadable), all booleans should be false. \n\n\
-     For a real completed affidavit, use label=\"affidavit_compliant\".\n\n\
+     For a real completed affidavit with all 9 sections present, use label=\"affidavit_compliant\".\n\n\
      Reply with ONLY valid JSON (for a real completed affidavit the boolean fields are true):\
      {\"observed\":\"Philippine Affidavit of Lawyer\",\
       \"label\":\"affidavit_compliant\",\
@@ -158,6 +174,21 @@ pub struct InferenceOutcome {
     /// by the affidavit prompt). Empty for cert-of-indigency responses.
     #[serde(flatten, default)]
     pub extra: std::collections::HashMap<String, serde_json::Value>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "snake_case")]
+pub enum SealDetectionStatus {
+    Detected,
+    Uncertain,
+    NotDetected,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct SealDetectionResult {
+    pub status: SealDetectionStatus,
+    pub confidence: f64,
+    pub reason: String,
 }
 
 // ── Trait (worker-facing, allows test substitution) ───────────────────────────
@@ -319,16 +350,38 @@ impl InferenceClient for GemmaOnnxClient {
                     if affidavit_true_count(outcome) >= 5
                         && !affidavit_reason_looks_unreadable(&outcome.reason) =>
                 {
+                    info!(
+                        "[screening] affidavit fallback skipped: original_true={} unreadable=false label='{}' confidence={:.2}",
+                        affidavit_true_count(outcome),
+                        outcome.label,
+                        outcome.confidence,
+                    );
                     Ok(outcome.clone())
                 }
-                _ => {
+                Ok(outcome) => {
+                    let original_true = affidavit_true_count(outcome);
+                    let original_unreadable = affidavit_reason_looks_unreadable(&outcome.reason);
+                    info!(
+                        "[screening] affidavit fallback triggered: original_true={} unreadable={} label='{}' confidence={:.2} observed='{}'",
+                        original_true,
+                        original_unreadable,
+                        outcome.label,
+                        outcome.confidence,
+                        trunc(&outcome.observed, 120),
+                    );
+
                     let enhanced_bytes = enhance_for_text_ocr(&img_bytes)?;
                     let enhanced = run_inference_sync(&sessions, &prompt_ids, &enhanced_bytes)?;
 
-                    match original {
-                        Ok(original_outcome) => Ok(choose_affidavit_outcome(original_outcome, enhanced)),
-                        Err(_) => Ok(enhanced),
-                    }
+                    Ok(choose_affidavit_outcome(outcome.clone(), enhanced))
+                }
+                Err(err) => {
+                    info!(
+                        "[screening] affidavit fallback triggered: original inference failed; using Otsu-enhanced retry ({})",
+                        err
+                    );
+                    let enhanced_bytes = enhance_for_text_ocr(&img_bytes)?;
+                    run_inference_sync(&sessions, &prompt_ids, &enhanced_bytes)
                 }
             }
         })
@@ -511,6 +564,119 @@ pub(crate) fn enhance_for_dry_seal(bytes: &[u8]) -> Result<Vec<u8>, InferenceErr
         .map_err(|e| InferenceError::Preprocess(format!("enhance encode: {e}")))?;
 
     Ok(buf.into_inner())
+}
+
+pub(crate) fn detect_notary_seal_in_embossed(
+    bytes: &[u8],
+) -> Result<SealDetectionResult, InferenceError> {
+    let gray = image::load_from_memory(bytes)
+        .map_err(|e| InferenceError::Preprocess(format!("seal detect decode: {e}")))?
+        .to_luma8();
+    let (w, h) = gray.dimensions();
+
+    if w < 120 || h < 120 {
+        return Ok(SealDetectionResult {
+            status: SealDetectionStatus::NotDetected,
+            confidence: 0.0,
+            reason: format!("image too small for seal detection: {}x{}", w, h),
+        });
+    }
+
+    let roi_x0 = 0u32;
+    let roi_x1 = ((w as f32) * 0.60) as u32;
+    let roi_y0 = ((h as f32) * 0.52) as u32;
+    let roi_y1 = h;
+    let roi_w = roi_x1.saturating_sub(roi_x0);
+    let roi_h = roi_y1.saturating_sub(roi_y0);
+    let min_dim = roi_w.min(roi_h);
+
+    if min_dim < 80 {
+        return Ok(SealDetectionResult {
+            status: SealDetectionStatus::NotDetected,
+            confidence: 0.0,
+            reason: format!("lower-left ROI too small for seal detection: {}x{}", roi_w, roi_h),
+        });
+    }
+
+    let min_radius = ((min_dim as f32) * 0.06).round() as u32;
+    let min_radius = min_radius.clamp(18, 40);
+    let max_radius = ((min_dim as f32) * 0.18).round() as u32;
+    let max_radius = max_radius.clamp(min_radius + 8, 120);
+    let center_step = (((min_dim as f32) * 0.05).round() as u32).clamp(12, 24) as usize;
+    let radius_step = 8usize;
+    let samples = 24usize;
+
+    let sample_luma = |x: i32, y: i32| -> f64 {
+        let px = x.clamp(0, (w - 1) as i32) as u32;
+        let py = y.clamp(0, (h - 1) as i32) as u32;
+        gray.get_pixel(px, py)[0] as f64
+    };
+
+    let mut best_score = 0.0f64;
+    let mut best_center = (0u32, 0u32);
+    let mut best_radius = 0u32;
+
+    for cy in ((roi_y0 + max_radius)..(roi_y1.saturating_sub(max_radius))).step_by(center_step) {
+        for cx in ((roi_x0 + max_radius)..(roi_x1.saturating_sub(max_radius))).step_by(center_step) {
+            for radius in (min_radius..=max_radius).step_by(radius_step) {
+                let mut ring_sum = 0.0f64;
+                let mut ring_sq_sum = 0.0f64;
+                let mut inner_sum = 0.0f64;
+                let mut outer_sum = 0.0f64;
+
+                for idx in 0..samples {
+                    let theta = (idx as f64) * std::f64::consts::TAU / (samples as f64);
+                    let cos_t = theta.cos();
+                    let sin_t = theta.sin();
+
+                    let ring_x = (cx as f64 + (radius as f64) * cos_t).round() as i32;
+                    let ring_y = (cy as f64 + (radius as f64) * sin_t).round() as i32;
+                    let inner_x = (cx as f64 + (radius as f64 * 0.65) * cos_t).round() as i32;
+                    let inner_y = (cy as f64 + (radius as f64 * 0.65) * sin_t).round() as i32;
+                    let outer_x = (cx as f64 + (radius as f64 * 1.25) * cos_t).round() as i32;
+                    let outer_y = (cy as f64 + (radius as f64 * 1.25) * sin_t).round() as i32;
+
+                    let ring_val = sample_luma(ring_x, ring_y);
+                    ring_sum += ring_val;
+                    ring_sq_sum += ring_val * ring_val;
+                    inner_sum += sample_luma(inner_x, inner_y);
+                    outer_sum += sample_luma(outer_x, outer_y);
+                }
+
+                let ring_mean = ring_sum / samples as f64;
+                let inner_mean = inner_sum / samples as f64;
+                let outer_mean = outer_sum / samples as f64;
+                let ring_var = (ring_sq_sum / samples as f64) - ring_mean.powi(2);
+                let ring_std = ring_var.max(0.0).sqrt();
+                let contrast = ((ring_mean - inner_mean).abs() + (ring_mean - outer_mean).abs()) / 2.0;
+                let score = contrast + (ring_std * 0.5);
+
+                if score > best_score {
+                    best_score = score;
+                    best_center = (cx, cy);
+                    best_radius = radius;
+                }
+            }
+        }
+    }
+
+    let confidence = (best_score / 40.0).clamp(0.0, 1.0);
+    let status = if best_score >= 24.0 {
+        SealDetectionStatus::Detected
+    } else if best_score >= 16.0 {
+        SealDetectionStatus::Uncertain
+    } else {
+        SealDetectionStatus::NotDetected
+    };
+
+    Ok(SealDetectionResult {
+        status,
+        confidence,
+        reason: format!(
+            "lower-left ROI best seal score={:.2} center=({}, {}) radius={}",
+            best_score, best_center.0, best_center.1, best_radius
+        ),
+    })
 }
 
 // ── Text-OCR enhancement (photographed documents) ────────────────────────────
