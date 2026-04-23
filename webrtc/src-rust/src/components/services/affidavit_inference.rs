@@ -5,9 +5,16 @@
 //! and a deterministic compliance check on the extracted text.
 
 use serde::{Deserialize, Serialize};
-use tracing::info;
+use tracing::{info, warn};
 
-use super::screening_inference::{InferenceClient, InferenceError, InferenceOutcome};
+use super::screening_inference::{
+    detect_notary_seal_in_embossed,
+    enhance_for_dry_seal,
+    InferenceClient,
+    InferenceError,
+    InferenceOutcome,
+    SealDetectionResult,
+};
 use crate::components::api::aws::presign_document_key;
 
 // ── Compliance output ─────────────────────────────────────────────────────────
@@ -66,6 +73,8 @@ pub struct AffidavitComplianceOutcome {
     pub confidence: f64,
     pub reason: String,
     pub fields: ComplianceFields,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seal_detection: Option<SealDetectionResult>,
 }
 
 // ── Public entry point (called by processor) ──────────────────────────────────
@@ -264,6 +273,24 @@ pub async fn run_affidavit_screening<C: InferenceClient>(
         full_name
     );
 
+    let seal_detection = match enhance_for_dry_seal(&img_bytes)
+        .and_then(|enhanced_bytes| detect_notary_seal_in_embossed(&enhanced_bytes))
+    {
+        Ok(result) => {
+            info!(
+                "[affidavit] seal detection: status={:?} confidence={:.2} reason={}",
+                result.status,
+                result.confidence,
+                result.reason
+            );
+            Some(result)
+        }
+        Err(err) => {
+            warn!("[affidavit] seal detection skipped: {err}");
+            None
+        }
+    };
+
     // 3. Run Gemma with the affidavit compliance prompt.
     //    The model returns a JSON object with 9 boolean fields alongside the standard
     //    label/confidence/reason fields. The extra boolean fields are captured in
@@ -352,6 +379,7 @@ pub async fn run_affidavit_screening<C: InferenceClient>(
         confidence: score,
         reason,
         fields,
+        seal_detection,
     })
 }
 

@@ -11,7 +11,7 @@ use super::screening_inference::InferenceClient;
 use super::affidavit_inference::run_affidavit_screening;
 
 const POLL_MS:         u64 = 2_000;
-const TIMEOUT_SECS:    u64 = 180;
+const TIMEOUT_SECS:    u64 = 240;
 const MAX_CONCURRENCY: u32 = 1;
 
 #[derive(sqlx::FromRow)]
@@ -110,6 +110,7 @@ async fn process_one<C: InferenceClient>(
         "signature_block":     null,
         "notary_jurat":        null,
         "notary_registry":     null,
+        "_seal_detection":     null,
     });
 
     if let Err(e) = sqlx::query(
@@ -154,7 +155,15 @@ async fn write_success(
 ) {
     let safe_label = sanitize_label(&outcome.label);
     let confidence = outcome.confidence.clamp(0.0, 1.0);
-    let fields_json = serde_json::to_value(&outcome.fields).ok();
+    let mut fields_json = serde_json::to_value(&outcome.fields).ok();
+    if let Some(obj) = fields_json.as_mut().and_then(|value| value.as_object_mut()) {
+        let seal_value = outcome
+            .seal_detection
+            .as_ref()
+            .and_then(|seal| serde_json::to_value(seal).ok())
+            .unwrap_or(serde_json::Value::Null);
+        obj.insert("_seal_detection".to_string(), seal_value);
+    }
 
     let res = sqlx::query(
         "UPDATE affidavit_screening_submissions \
