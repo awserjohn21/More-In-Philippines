@@ -9,6 +9,7 @@ import { API_URL } from "../../../config/api";
 import { generateSecretKey, getPublicKey, nip19 } from "nostr-tools";
 import { useRegisterState, useProfileState } from '../../States/AuthStates';
 import { publishMetadata } from "../../Utils/NostrUtilsMan";
+import { showAlert } from "../../Utils/AlertContext";
 // import { uploadBlossomExt } from "../../Utils/NostrUtilsExt";
 
 function CGenerateKey() {
@@ -81,7 +82,7 @@ function CGenerateKey() {
 
     const copyToClipboard = (text: string) => {
         navigator.clipboard.writeText(text);
-        alert("Copied to clipboard!"); // Let me know if you'd like to remove this too
+        showAlert("Copied to clipboard!", "success");
     };
 
     return (

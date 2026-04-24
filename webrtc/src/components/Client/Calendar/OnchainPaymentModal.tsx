@@ -3,6 +3,7 @@ import { useState, useEffect, useRef } from 'react';
 import confetti from 'canvas-confetti';
 import { Copy, Check, ExternalLink, Loader2, CheckCircle2, Clock, AlertCircle, Bitcoin, History, RefreshCw, ArrowLeft } from 'lucide-react';
 import { PAYWALL_SERVER_URL } from '../../../config/api';
+import { showAlert } from '../../Utils/AlertContext';
 
 interface OnchainPaymentSuccessData {
   incoming_txid: string;
@@ -704,7 +705,7 @@ export default function OnchainPaymentModal({
                       <AlertCircle style={{ width: '20px', height: '20px' }} />FORWARD FAILED
                     </div>
                     <div style={{ whiteSpace: 'pre-wrap', lineHeight: '1.6' }}>{error}</div>
-                    <button onClick={() => { const info = `Payment ID: ${paymentData?.id}\nTXID: ${status.txid}\nAmount: ${status.amount_received_sats?.toLocaleString()} sats\nError: ${status.forward_error}`; navigator.clipboard.writeText(info); alert('Support information copied to clipboard!'); }}
+                    <button onClick={() => { const info = `Payment ID: ${paymentData?.id}\nTXID: ${status.txid}\nAmount: ${status.amount_received_sats?.toLocaleString()} sats\nError: ${status.forward_error}`; navigator.clipboard.writeText(info); showAlert('Support information copied to clipboard!', 'success'); }}
                       style={{ marginTop: '12px', width: '100%', padding: '10px', background: '#dc2626', color: 'white', border: 'none', fontWeight: 600, cursor: 'pointer', marginLeft: '0px', borderRadius: '0px', fontSize: '12px' }}
                     >Copy Support Info</button>
                   </div>
@@ -829,7 +830,7 @@ export default function OnchainPaymentModal({
                           `${status.forward_error ? `Error: ${status.forward_error}\n` : ''}\n` +
                           `Date: ${new Date().toISOString()}`;
                         navigator.clipboard.writeText(supportInfo);
-                        alert('Payment information copied to clipboard!\n\nPlease send this to support for manual processing.');
+                        showAlert('Payment information copied to clipboard!\n\nPlease send this to support for manual processing.', 'success');
                       }}
                       style={{ width: '100%', padding: '12px', background: '#dc2626', color: 'white', border: 'none', fontWeight: 600, cursor: 'pointer', fontSize: '13px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', marginLeft: '0px', borderRadius: '0px', transition: 'background 0.2s' }}
                       onMouseEnter={(e) => e.currentTarget.style.background = '#b91c1c'}

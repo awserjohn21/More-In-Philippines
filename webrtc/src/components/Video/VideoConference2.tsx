@@ -5,6 +5,7 @@ import { Container, Row, Col } from "react-bootstrap";
 import api from "../Utils/apiClient";
 import { leaveRoom } from '../Utils/RoomUtils';
 import { useQuillState } from "../States/QuillStates";
+import { showAlert } from "../Utils/AlertContext";
 
 // Nostr Dev Kit
 import NDK, { NDKEvent, NDKFilter, NDKPrivateKeySigner } from "@nostr-dev-kit/ndk";
@@ -305,7 +306,7 @@ const VideoChat: React.FC = () => {
         console.log("verifyAdmin result:", ok);
         if (!ok) {
           redirectedRef.current = true;
-          alert("Invalid admin access. Redirecting...");
+          showAlert("Invalid admin access. Redirecting...", "warning");
           navigate("/");
           return;
         }

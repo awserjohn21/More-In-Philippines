@@ -29,6 +29,7 @@ import { sendNip04DM } from "../../Utils/senddm";
 import { subscribeToNip04DMs, fetchHistoricalDMs } from "../../Utils/receivedm";
 import { nip19 } from "nostr-tools";
 import OnchainPaymentModal from './OnchainPaymentModal';
+import { showAlert } from "../../Utils/AlertContext";
 
 // Relay list centralized
 const RELAYS = [
@@ -374,7 +375,7 @@ export default function Calendar() {
     if (!slot) return;
 
     if (isBefore(slot.startTime, new Date())) {
-      alert("Cannot book a time slot that has already passed.");
+      showAlert("Cannot book a time slot that has already passed.", "warning");
       return;
     }
 
@@ -382,7 +383,7 @@ export default function Calendar() {
     const userNsec = accountInfo.nsec;
 
     if (!userNsec) {
-      alert("You must log in using your Nostr private key first.");
+      showAlert("You must log in using your Nostr private key first.", "warning");
       return;
     }
 
@@ -402,17 +403,17 @@ export default function Calendar() {
     const userNsec = accountInfo.nsec;
 
     if (!userNsec) {
-      alert("You must log in first using Nostr private key");
+      showAlert("You must log in first using Nostr private key", "warning");
       return;
     }
 
     if (!lawyerNpub) {
-      alert("Lawyer npub not loaded yet.");
+      showAlert("Lawyer npub not loaded yet.", "warning");
       return;
     }
 
     if (!customDM.trim()) {
-      alert("Message cannot be empty!");
+      showAlert("Message cannot be empty!", "warning");
       return;
     }
 
@@ -435,7 +436,7 @@ export default function Calendar() {
       setCustomDM(""); // clear textarea
     } catch (err) {
       console.error(err);
-      alert("Failed to send custom DM.");
+      showAlert("Failed to send custom DM.", "danger");
     }
   };
 
@@ -457,7 +458,7 @@ export default function Calendar() {
   const handleSubmitProBono = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!declarationFile || !indigencyFile) {
-      alert("Please upload both the completed declaration and certificate of indigency.");
+      showAlert("Please upload both the completed declaration and certificate of indigency.", "warning");
       return;
     }
 
@@ -477,11 +478,11 @@ export default function Calendar() {
 
       storeProBonoDb(declarationKey, indigencyKey);
 
-      alert("Pro bono application submitted successfully!");
+      showAlert("Pro bono application submitted successfully!", "success");
       setIsProBonoOpen(false);
     } catch (err) {
       console.error("Upload failed:", err);
-      alert("Failed to upload pro bono documents. Please try again.");
+      showAlert("Failed to upload pro bono documents. Please try again.", "danger");
     }
   };
 
@@ -502,7 +503,7 @@ export default function Calendar() {
       console.log("Pro bono stored in db:", res.data);
     } catch (err) {
       console.error("Error storing pro bono documents:", err);
-      alert("Failed to store pro bono documents. Please try again.");
+      showAlert("Failed to store pro bono documents. Please try again.", "danger");
     }
   }
 
@@ -941,7 +942,7 @@ Time: ${slot.display}`,
 
             } catch (err) {
               console.error("Failed to send DM after payment:", err);
-              alert("Payment successful, but failed to notify lawyer.");
+              showAlert("Payment successful, but failed to notify lawyer.", "warning");
             }
           }}
         />
@@ -1034,7 +1035,7 @@ Time: ${slot.display}`,
       
       if (!userNsec || !lawyerNpub) {
         console.error('Missing nsec or lawyer npub');
-        alert('Unable to send notification. Please contact the lawyer directly.');
+        showAlert('Unable to send notification. Please contact the lawyer directly.', 'warning');
         return;
       }
 
@@ -1066,20 +1067,21 @@ Please check your wallet or contact support.`;
         
         // Show success message to user
         if (paymentData?.forward_txid) {
-          alert(`Payment successful! Your lawyer has been notified and will receive ${paymentData.amount_sats?.toLocaleString()} sats.`);
+          showAlert(`Payment successful! Your lawyer has been notified and will receive ${paymentData.amount_sats?.toLocaleString()} sats.`, 'success');
         } else {
-          alert('Payment received but forwarding is still processing. Your lawyer will be notified once complete.');
+          showAlert('Payment received but forwarding is still processing. Your lawyer will be notified once complete.', 'info');
         }
         
       } catch (err) {
         console.error("Failed to send DM after on-chain payment:", err);
         const errorMessage = err instanceof Error ? err.message : 'Unknown error';
         const txidToShow = paymentData?.forward_txid || paymentData?.incoming_txid || 'N/A';  // ✅ MOVED INSIDE catch block
-        alert(
+        showAlert(
           `Payment successful! However, we couldn't send an automatic notification to the lawyer.\n\n` +
           `Error: ${errorMessage}\n\n` +
           `Transaction ID: ${txidToShow}\n\n` +
-          `Please contact the lawyer directly to confirm they received the payment.`
+          `Please contact the lawyer directly to confirm they received the payment.`,
+          'warning'
         );
       }
     }}

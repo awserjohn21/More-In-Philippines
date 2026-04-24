@@ -6,6 +6,7 @@ import api from "../../Utils/apiClient";
 import { publishMetadata, uploadBlossom } from "../../Utils/NostrUtilsMan";
 import { publishMetadataExtension, uploadBlossomExt } from "../../Utils/NostrUtilsExt";
 import { useNostrState } from "../../States/NostrStates";
+import { showAlert } from "../../Utils/AlertContext";
 
 interface Props {
   name: string;
@@ -117,12 +118,12 @@ export default function AccountSettings({
         await publishMetadata(accountInfo.nsec, name, bio, lnUrl, uploadedUrl || undefined, uploadedBanner || undefined, address, geocode?.data.geohash, geocode?.data.label);
       }
 
-      alert("Profile updated!");
+      showAlert("Profile updated!", "success");
       setPicture(uploadedUrl || null);
       setBanner(uploadedBanner || null);
     } catch (err) {
       console.error(err);
-      alert("Error updating profile!");
+      showAlert("Error updating profile!", "danger");
     }
   };
 

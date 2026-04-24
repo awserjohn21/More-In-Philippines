@@ -6,6 +6,7 @@ import { nip19, getPublicKey, getEventHash } from "nostr-tools";
 // import { WindowNostr } from 'nostr-tools/nip07'
 import { schnorr } from "@noble/curves/secp256k1";
 import api from "../../Utils/apiClient";
+import { showAlert } from "../../Utils/AlertContext";
 
 import { useLoginState, useTokenState } from "../../States/AuthStates";
 import { hexToBytes } from "nostr-tools/utils";
@@ -37,7 +38,7 @@ function CLogin() {
     setAuthContext("client");
 
     clearFormData();
-    alert(verifyResp.data.message || "Login successful");
+    showAlert(verifyResp.data.message || "Login successful", "success");
     navigate("/home");
   };
 
@@ -65,7 +66,7 @@ function CLogin() {
     console.log(window.nostr);
 
     if (typeof window.nostr === "undefined") {
-      alert("No Nostr extension found. Please install and enable nos2x or Alby.");
+      showAlert("No Nostr extension found. Please install and enable nos2x or Alby.", "warning");
       return;
     }
   
@@ -92,7 +93,7 @@ function CLogin() {
     try {
       const decodedNsec = nip19.decode(formData.nsec);
       if (decodedNsec.type !== "nsec") {
-        alert("Invalid Nsec");
+        showAlert("Invalid Nsec", "warning");
         return;
       }
   
@@ -120,7 +121,7 @@ function CLogin() {
 
     } catch (error: any) {
       console.error(error.response?.data || error.message);
-      alert("Login failed: " + (error.response?.data || error.message));
+      showAlert("Login failed: " + (error.response?.data || error.message), "danger");
     }
   };
 

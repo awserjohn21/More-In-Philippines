@@ -6,6 +6,7 @@ import { Container, Row, Col } from "react-bootstrap";
 import { useCallTypes } from "../States/GlobalTypes";
 import { PEER_CONFIG, PRESENCE_WS_URL } from "../../config/api";
 import { stopAllLocalMediaTracks } from "../Utils/MediaTrackUtils";
+import { showAlert } from "../Utils/AlertContext";
 
 interface VideoChatProps {
   displayName: string;
@@ -150,7 +151,7 @@ const VideoChat: React.FC<VideoChatProps> = ({ displayName }) => {
     //   if (role === "lawyer") {
     //     const isAdmin = await verifyAdmin();
     //     if (!isAdmin) {
-    //       alert("Invalid admin access. Redirecting...");
+    //       showAlert("Invalid admin access. Redirecting...", "warning");
     //       navigate("/");
     //       return;
     //     }
@@ -197,7 +198,7 @@ const VideoChat: React.FC<VideoChatProps> = ({ displayName }) => {
       console.log("📩 WS ←", msg);
 
       if (type === "room-full") {
-        window.alert(msg.message || "Room is full");
+        showAlert(msg.message || "Room is full", "warning");
         ws.close();
         return;
       }

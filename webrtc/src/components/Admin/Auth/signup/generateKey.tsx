@@ -8,6 +8,7 @@ import { API_URL } from "../../../../config/api";
 import { generateSecretKey, getPublicKey, nip19 } from "nostr-tools";
 import { useRegisterState, useProfileState } from '../../../States/AuthStates';
 import { publishBadge, publishMetadata } from "../../../Utils/NostrUtilsMan";
+import { showAlert } from "../../../Utils/AlertContext";
 
 function step4() {
     const { formData: registerData, clearFormData } = useRegisterState((state) => state);
@@ -85,7 +86,7 @@ function step4() {
 
     const copyToClipboard = (text: string) => {
         navigator.clipboard.writeText(text);
-        alert("Copied to clipboard!"); // Let me know if you'd like to remove this too
+        showAlert("Copied to clipboard!", "success");
     };
 
     return (

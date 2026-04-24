@@ -3,6 +3,7 @@ import { Link } from "react-router-dom"
 
 import { SignupProps } from "../../../Props/SignupProps";
 import { useRegisterState, useProfileState } from "../../../States/AuthStates"
+import { showAlert } from "../../../Utils/AlertContext";
 
 const Step1 = ({onNext}: SignupProps) => {
     const {formData, setFormData} = useRegisterState((state) => state)
@@ -28,13 +29,13 @@ const Step1 = ({onNext}: SignupProps) => {
         e.preventDefault();
         try{
             if (!formData.name.trim()) {
-                alert('Please fill in all fields')
+                showAlert('Please fill in all fields', 'warning')
                 return;
             }
             console.log("Moving to next step...")
             onNext();
         }catch{
-            alert('Signup failed')
+            showAlert('Signup failed', 'danger')
         }
 
     }

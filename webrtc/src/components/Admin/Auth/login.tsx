@@ -5,6 +5,7 @@ import { bytesToHex } from "@noble/hashes/utils"; // used to convert challenge t
 import { nip19, getPublicKey, getEventHash } from "nostr-tools";
 import { schnorr } from "@noble/curves/secp256k1";
 import api from "../../Utils/apiClient";
+import { showAlert } from "../../Utils/AlertContext";
 
 import { useLoginState, useTokenState, useAffidavitState } from "../../States/AuthStates";
 import { hexToBytes } from "nostr-tools/utils";
@@ -57,7 +58,7 @@ function Login() {
       const redirectNpub = verifyResp.data.npub || npub;
       navigate(`/admin/signup?npub=${encodeURIComponent(redirectNpub)}`);
     } else {
-      alert(verifyResp.data.message || "Login successful");
+      showAlert(verifyResp.data.message || "Login successful", "success");
       navigate("/admin/dashboard");
     }
     
@@ -108,7 +109,7 @@ function Login() {
   /** Uses NIP-07 extension to get pubkey, build and sign event, then verifyLogin. */
   const handleLoginExtension = async () => {
     if (typeof window.nostr === "undefined") {
-      alert("No Nostr extension found. Please install and enable nos2x or Alby.");
+      showAlert("No Nostr extension found. Please install and enable nos2x or Alby.", "warning");
       return;
     }
   
@@ -129,7 +130,7 @@ function Login() {
       await verifyLogin(npub, signedEvent.sig, signedEvent);
     } catch (err) {
       console.error("Extension login failed:", err);
-      alert("Login via extension failed. Check console for details.");
+      showAlert("Login via extension failed. Check console for details.", "danger");
     }
   };
   
@@ -141,7 +142,7 @@ function Login() {
     try {
       const decodedNsec = nip19.decode(formData.nsec);
       if (decodedNsec.type !== "nsec") {
-        alert("Invalid Nsec");
+        showAlert("Invalid Nsec", "warning");
         return;
       }
   
@@ -170,7 +171,7 @@ function Login() {
 
     } catch (error: any) {
       console.error(error.response?.data || error.message);
-      alert("Login failed: " + (error.response?.data || error.message));
+      showAlert("Login failed: " + (error.response?.data || error.message), "danger");
     }
   };
 

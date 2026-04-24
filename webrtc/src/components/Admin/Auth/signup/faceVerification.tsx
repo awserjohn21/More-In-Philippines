@@ -22,6 +22,7 @@ import { API_URL } from '../../../../config/api';
 import { nip19, getPublicKey } from "nostr-tools";
 import { bytesToHex } from "@noble/hashes/utils"; // used to convert challenge to bytes
 import { publishBadge } from '../../../Utils/NostrUtilsMan';
+import { showAlert } from "../../../Utils/AlertContext";
 
 
 const Step3: React.FC<SignupFaceProps> = ({isExisting, onNext}) => {
@@ -219,7 +220,7 @@ const Step3: React.FC<SignupFaceProps> = ({isExisting, onNext}) => {
         }
       }catch (error){
         console.error("Signup failed:", error);
-        alert('Signup failed')
+          showAlert('Signup failed', 'danger')
       }
     }
   }

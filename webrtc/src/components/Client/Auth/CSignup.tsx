@@ -2,6 +2,7 @@ import { Container, Row, Col, Form } from "react-bootstrap"
 import { Link, Navigate, useNavigate } from "react-router-dom"
 
 import { useRegisterState, useProfileState } from "../../States/AuthStates"
+import { showAlert } from "../../Utils/AlertContext";
 
 const CSignup = () => {
     const navigate = useNavigate();
@@ -27,13 +28,13 @@ const CSignup = () => {
         e.preventDefault();
         try{
             if (!formData.name.trim()) {
-                alert('Please fill in all fields')
+                showAlert('Please fill in all fields', 'warning')
                 return;
             }
             console.log("Moving to next step...")
             navigate('/generatekey');
         }catch{
-            alert('Signup failed')
+            showAlert('Signup failed', 'danger')
         }
 
     }
