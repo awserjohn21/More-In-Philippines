@@ -4,6 +4,7 @@ import 'bootstrap/dist/css/bootstrap.min.css';
 import './index.css'
 // import App from './App.tsx'
 import Routes from './components/Routes/Routes.tsx'
+import { AlertProvider } from './components/Utils/AlertContext.tsx'
 
 
 
@@ -16,8 +17,8 @@ import Routes from './components/Routes/Routes.tsx'
  */
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-
-    <Routes />
-
+    <AlertProvider>
+      <Routes />
+    </AlertProvider>
   </StrictMode>,
 )
