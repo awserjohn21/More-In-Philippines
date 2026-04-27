@@ -1,5 +1,14 @@
 export type AffidavitStatus = "pending" | "approved" | "rejected";
 
+// ── Seal detection types ──
+export type SealDetectionStatus = "Detected" | "Uncertain" | "NotDetected";
+
+export interface SealDetectionResult {
+  status: SealDetectionStatus;
+  confidence: number; // 0.0 to 1.0
+  reason: string;
+}
+
 export interface CreateAffidavitSubmissionRequest {
   npub?: string;
   affidavit_key: string;
@@ -26,5 +35,7 @@ export interface AffidavitScreeningSubmission {
   classification_label?: string | null;
   classification_confidence?: number | null;
   compliance_fields?: Record<string, boolean | null> | null;
+  // ── Seal detection metadata ──
+  seal_detection?: SealDetectionResult | null;
   processing_state?: string | null;
 }

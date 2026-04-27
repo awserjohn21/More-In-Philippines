@@ -5,7 +5,13 @@ import * as faceapi from "face-api.js";
 import { SignupProps } from "../../../Props/SignupProps";
 import { useAffidavitState, useIdState, useProfileState } from "../../../States/AuthStates";
 import { getAffidavitSubmission } from "../../../Screening/affidavitApi";
-import { AffidavitScreeningSubmission } from "../../../Screening/affidavitTypes";
+import { 
+  AffidavitScreeningSubmission, 
+  SealDetectionResult,
+  SealDetectionStatus 
+} from "../../../Screening/affidavitTypes";
+
+import styles from "./AffidavitScreening.module.css";
 
 type Phase = "polling" | "result" | "failed";
 
@@ -162,17 +168,94 @@ const AffidavitScreening = ({ onNext, onPrev }: SignupProps) => {
                     if (val === true)  { itemClass = "list-group-item-success"; icon = <span aria-label="passed">✓</span>; }
                     if (val === false) { itemClass = "list-group-item-danger";  icon = <span aria-label="failed">✗</span>; }
 
+                    // Add note for notary_registry field (encloses seal)
+                    const isRegistry = key === "notary_registry";
+
                     return (
                         <li
                             key={key}
                             className={`list-group-item d-flex justify-content-between align-items-center ${itemClass}`}
                         >
-                            <span>{label}</span>
+                            <div>
+                                <span>{label}</span>
+                                {isRegistry && (
+                                    <span className={styles.registryNote}>[enclosed by seal]</span>
+                                )}
+                            </div>
                             {icon}
                         </li>
                     );
                 })}
             </ul>
+        );
+    };
+
+    // ── Seal detection display ──────────────────────────────────────
+
+    const renderSealDetection = () => {
+        const seal = submission?.seal_detection;
+
+        if (!seal) {
+            // Only show spinner while actively polling; in result/failed phases the job is done
+            if (phase !== "polling") return null;
+            return (
+                <div className={`${styles.sealSection} ${styles.sealChecking}`}>
+                    <h5>🔍 Embossed Seal Detection</h5>
+                    <p>Scanning lower-left region for circular embossed impression...</p>
+                    <Spinner animation="border" size="sm" className="mt-2" />
+                </div>
+            );
+        }
+
+        // Determine styling based on status
+        let statusClass = styles.sealNotDetected;
+        let statusIcon = "ℹ️";
+        let statusLabel = "No Seal Found";
+        let statusColor = "secondary";
+
+        if (seal.status === "Detected") {
+            statusClass = styles.sealDetected;
+            statusIcon = "✅";
+            statusLabel = "Seal Detected";
+            statusColor = "success";
+        } else if (seal.status === "Uncertain") {
+            statusClass = styles.sealUncertain;
+            statusIcon = "⚠️";
+            statusLabel = "Seal Uncertain";
+            statusColor = "warning";
+        }
+
+        return (
+            <div className={`${styles.sealSection} ${statusClass}`}>
+                <h5>🔍 Embossed Seal Detection</h5>
+                <p className={styles.sealExplanation}>
+                    The embossed/raised seal encloses the notary registry information.
+                </p>
+
+                <div className={`alert alert-${statusColor} ${styles.sealResult}`}>
+                    <div className={styles.sealStatusLine}>
+                        <span className={styles.sealIcon}>{statusIcon}</span>
+                        <span className={styles.sealLabel}>{statusLabel}</span>
+                        <span className={styles.sealConfidence}>
+                            (confidence: {(seal.confidence * 100).toFixed(0)}%)
+                        </span>
+                    </div>
+                    <p className={styles.sealDetail}>{seal.reason}</p>
+
+                    {seal.status === "Uncertain" && (
+                        <p className={styles.sealHint}>
+                            <strong>Note:</strong> If registry info is readable without seal, you may still pass.
+                        </p>
+                    )}
+
+                    {seal.status === "NotDetected" && (
+                        <p className={styles.sealHint}>
+                            <strong>Note:</strong> Some notaries use ink signatures instead of dry seals. 
+                            If notary registry info is still visible, this is acceptable.
+                        </p>
+                    )}
+                </div>
+            </div>
         );
     };
 
@@ -197,7 +280,12 @@ const AffidavitScreening = ({ onNext, onPrev }: SignupProps) => {
                                 This may take up to 90 seconds. Please wait.
                             </p>
                             {/* Show checklist as soon as the worker populates fields (processing_state = 'running') */}
-                            {submission?.compliance_fields && renderComplianceFields()}
+                            {submission?.compliance_fields && (
+                                <>
+                                    {renderComplianceFields()}
+                                    {renderSealDetection()}
+                                </>
+                            )}
                         </div>
                     )}
 
@@ -211,6 +299,7 @@ const AffidavitScreening = ({ onNext, onPrev }: SignupProps) => {
                             </div>
 
                             {renderComplianceFields()}
+                            {renderSealDetection()}
 
                             {headshotUrl && (
                                 <div className="text-center mb-3">
@@ -251,7 +340,12 @@ const AffidavitScreening = ({ onNext, onPrev }: SignupProps) => {
                                 </div>
                             )}
 
-                            {submission && renderComplianceFields()}
+                            {submission && (
+                                <>
+                                    {renderComplianceFields()}
+                                    {renderSealDetection()}
+                                </>
+                            )}
 
                             <p className="text-muted text-center">
                                 {submission?.classification_label === "affidavit_unreadable"
