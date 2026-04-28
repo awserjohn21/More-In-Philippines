@@ -103,6 +103,9 @@ export const fetchRelays = async () => {
   const allRelays = new Set<string>();
   const filter: Filter = { kinds: [10002], authors, limit: 10 };
 
+  let earlyResolve!: () => void;
+  const done = new Promise<void>((res) => { earlyResolve = res; });
+
   const sub = relay.subscribe([filter], {
     onevent(event) {
       const urlTags = event.tags
@@ -113,11 +116,12 @@ export const fetchRelays = async () => {
 
       if (urlTags.length > 0) {
         useNostrState.getState().setRelays(urlTags);
+        earlyResolve();
       }
     },
   });
 
-  await new Promise((res) => setTimeout(res, 3000));
+  await Promise.race([done, new Promise<void>((res) => setTimeout(res, 3000))]);
 
   sub.close();
   relay.close();
@@ -137,6 +141,9 @@ export const fetchServers = async (): Promise<string[]> => {
 
   const filter: Filter = { kinds: [10063], authors, limit: 10 };
 
+  let earlyResolve!: () => void;
+  const done = new Promise<void>((res) => { earlyResolve = res; });
+
   const sub = relay.subscribe([filter], {
     onevent(event) {
       const urlTags = event.tags
@@ -144,10 +151,13 @@ export const fetchServers = async (): Promise<string[]> => {
         .map(tag => tag[1]);
 
       urlTags.forEach(url => foundServers.add(url));
+      if (urlTags.length > 0) {
+        earlyResolve();
+      }
     }
   });
 
-  await new Promise(res => setTimeout(res, 5000));
+  await Promise.race([done, new Promise<void>(res => setTimeout(res, 5000))]);
 
   sub.close();
   relay.close();

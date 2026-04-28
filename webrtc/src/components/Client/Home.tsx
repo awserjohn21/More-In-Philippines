@@ -55,14 +55,25 @@ function CHome() {
       setRoomsError(null);
     }
 
-    try {
-      const relays = await fetchRelays();
-      useNostrState.getState().setRelays(relays);
+    const t0 = performance.now();
 
-      const servers = await fetchServers();
-      useNostrState.getState().setServers(servers);
+    try {
+      const cachedRelays: string[] = JSON.parse(localStorage.getItem('relays') ?? '[]');
+      const cachedServers: string[] = JSON.parse(localStorage.getItem('servers') ?? '[]');
+
+      if (cachedRelays.length > 0) {
+        useNostrState.getState().setRelays(cachedRelays);
+        useNostrState.getState().setServers(cachedServers);
+        console.log('[rooms] relay cache hit — skipped Nostr fetch');
+      } else {
+        const [relays, servers] = await Promise.all([fetchRelays(), fetchServers()]);
+        useNostrState.getState().setRelays(relays);
+        useNostrState.getState().setServers(servers);
+        console.log(`[rooms] Nostr fetch done in ${(performance.now() - t0).toFixed(0)}ms`);
+      }
 
       await generateRooms(setRooms);
+      console.log(`[rooms] total load time: ${(performance.now() - t0).toFixed(0)}ms`);
       // Always clear the error on success — background polls can self-heal the UI.
       setRoomsError(null);
     } catch (error) {
