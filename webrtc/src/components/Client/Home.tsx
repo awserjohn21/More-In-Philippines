@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback } from 'react'
 import '../../App.css'
 import { Container, Row, Col, Navbar, Nav, Placeholder, Alert, Button } from 'react-bootstrap';
+import { Card, CardContent, CardActions, Avatar, Typography, Box, Button as MuiButton } from '@mui/material';
+import PersonOutlineIcon from '@mui/icons-material/PersonOutlined';
 import { useNavigate, Link } from 'react-router-dom';
 import { generateRooms } from '../../components/Utils/RoomUtils';
 import { fetchRelays, fetchServers, fetchMetadata, convertToHex } from '../Utils/NostrUtilsGlobal';
@@ -143,7 +145,7 @@ function CHome() {
         </Navbar.Collapse>
       </Navbar>
 
-      <Container fluid className='c-home-shell d-flex flex-column justify-content-center align-items-center min-vh-100'>
+      <Container fluid className='c-home-shell d-flex flex-column justify-content-center align-items-center min-vh-100' style={{ paddingTop: '72px' }}>
         <Row className='c-home-rooms-grid w-100 px-3' aria-busy={isRoomsLoading}>
           <h3 className='c-home-rooms-title text-center'>Rooms</h3>
           {isRoomsLoading && (
@@ -192,32 +194,95 @@ function CHome() {
             </Col>
           )}
 
-          {!isRoomsLoading && !roomsError && rooms.map((room) => {
+          {!isRoomsLoading && !roomsError && [...rooms].sort((a, b) => Number(b.isActive) - Number(a.isActive)).map((room) => {
             const hostText = typeof room.host === 'string' ? room.host : String(room.host ?? 'Unknown Host');
             const isNpubHost = hostText.startsWith('npub1');
+            const initials = isNpubHost
+              ? '?'
+              : hostText.split(' ').filter(Boolean).map(w => w[0]).join('').toUpperCase().slice(0, 2);
+            const AVATAR_PALETTE = ['#1e3a5f', '#0f766e', '#6d28d9', '#b45309', '#be123c'];
+            const avatarBg = AVATAR_PALETTE[Number(room.id) % AVATAR_PALETTE.length] ?? AVATAR_PALETTE[0];
 
             return (
-              <Col xs={12} md={6} lg={4} className='text-center mb-4' key={room.id}>
-                <div className='c-home-room-card p-3 border rounded shadow-sm'>
-                  <h4 className='c-home-room-title'>Room: {room.roomName}</h4>
-                  <p
-                    className={isNpubHost ? 'c-home-room-host c-home-room-host--npub' : 'c-home-room-host'}
-                    title={hostText}
-                  >
-                    {hostText}
-                  </p>
-                  <p className='c-home-room-meta'>
-                    Status:
-                    <span className={room.isActive ? 'c-home-status-chip c-home-status-chip--active' : 'c-home-status-chip c-home-status-chip--inactive'}>
-                      {room.isActive ? 'Active' : 'Inactive'}
-                    </span>
-                  </p>
-                  <p className='c-home-room-meta'>Users: {room.userCount} / {MAX_USERS}</p>
-                  <Button className='c-home-room-join-btn' variant='dark' onClick={() => navigate(`/session/${room.id}`)}
-                    disabled={room.userCount >= MAX_USERS}>
-                    {room.userCount >= MAX_USERS ? 'Full' : 'Join'}
-                  </Button>
-                </div>
+              <Col xs={12} md={6} lg={4} className='mb-4' key={room.id}>
+                <Card
+                  elevation={0}
+                  sx={{
+                    borderRadius: '14px',
+                    border: '1px solid #e5e7eb',
+                    borderLeft: `4px solid ${room.isActive ? '#16a34a' : '#d1d5db'}`,
+                    height: '100%',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    transition: 'transform 180ms ease, box-shadow 180ms ease',
+                    '&:hover': { transform: 'translateY(-3px)', boxShadow: '0 12px 24px rgba(15,23,42,0.10)' },
+                    '@keyframes roomCardEnter': {
+                      from: { opacity: 0, transform: 'translateY(8px)' },
+                      to: { opacity: 1, transform: 'translateY(0)' },
+                    },
+                    animation: 'roomCardEnter 260ms ease both',
+                  }}
+                >
+                  <CardContent sx={{ flex: 1, p: 2.5 }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, mb: 2 }}>
+                      <Avatar sx={{ bgcolor: avatarBg, width: 44, height: 44, fontSize: '0.9rem', fontWeight: 700, flexShrink: 0 }}>
+                        {initials}
+                      </Avatar>
+                      <Box sx={{ minWidth: 0 }}>
+                        <Typography
+                          variant='subtitle1'
+                          fontWeight={700}
+                          title={hostText}
+                          noWrap={!isNpubHost}
+                          sx={{
+                            color: '#0f172a',
+                            lineHeight: 1.25,
+                            ...(isNpubHost && { fontFamily: 'monospace', fontSize: '0.78rem', color: '#4b5563', whiteSpace: 'normal', wordBreak: 'break-all' }),
+                          }}
+                        >
+                          {hostText}
+                        </Typography>
+                        <Typography variant='caption' sx={{ color: '#94a3b8' }}>
+                          Room #{room.roomName}
+                        </Typography>
+                      </Box>
+                    </Box>
+
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
+                      <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: room.isActive ? '#16a34a' : '#9ca3af', flexShrink: 0 }} />
+                      <Typography variant='body2' fontWeight={500} sx={{ color: room.isActive ? '#166534' : '#6b7280' }}>
+                        {room.isActive ? 'Active' : 'Inactive'}
+                      </Typography>
+                    </Box>
+
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                      <PersonOutlineIcon sx={{ fontSize: 16, color: '#94a3b8' }} />
+                      <Typography variant='body2' sx={{ color: '#64748b' }}>
+                        {room.userCount} / {MAX_USERS} in session
+                      </Typography>
+                    </Box>
+                  </CardContent>
+
+                  <CardActions sx={{ px: 2.5, pb: 2.5, pt: 0 }}>
+                    <MuiButton
+                      fullWidth
+                      variant={room.isActive ? 'contained' : 'outlined'}
+                      disableElevation
+                      disabled={room.userCount >= MAX_USERS}
+                      onClick={() => navigate(`/session/${room.id}`)}
+                      sx={{
+                        textTransform: 'none',
+                        fontWeight: 600,
+                        borderRadius: 2,
+                        ...(room.isActive
+                          ? { bgcolor: '#1e3a5f', '&:hover': { bgcolor: '#162c48' } }
+                          : { borderColor: '#d1d5db', color: '#374151', '&:hover': { borderColor: '#9ca3af' } }),
+                      }}
+                    >
+                      {room.userCount >= MAX_USERS ? 'Full' : 'Join'}
+                    </MuiButton>
+                  </CardActions>
+                </Card>
               </Col>
             );
           })}
