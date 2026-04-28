@@ -146,7 +146,7 @@ function CHome() {
       </Navbar>
 
       <Container fluid className='c-home-shell d-flex flex-column justify-content-center align-items-center min-vh-100' style={{ paddingTop: '72px' }}>
-        <Row className='c-home-rooms-grid w-100 px-3' aria-busy={isRoomsLoading}>
+        <Row className='c-home-rooms-grid w-100 px-3 align-items-stretch' aria-busy={isRoomsLoading}>
           <h3 className='c-home-rooms-title text-center'>Rooms</h3>
           {isRoomsLoading && (
             <>
@@ -199,12 +199,12 @@ function CHome() {
             const isNpubHost = hostText.startsWith('npub1');
             const initials = isNpubHost
               ? '?'
-              : hostText.split(' ').filter(Boolean).map(w => w[0]).join('').toUpperCase().slice(0, 2);
+              : hostText.split(' ').filter(Boolean).map((w: string) => w[0]).join('').toUpperCase().slice(0, 2);
             const AVATAR_PALETTE = ['#1e3a5f', '#0f766e', '#6d28d9', '#b45309', '#be123c'];
             const avatarBg = AVATAR_PALETTE[Number(room.id) % AVATAR_PALETTE.length] ?? AVATAR_PALETTE[0];
 
             return (
-              <Col xs={12} md={6} lg={4} className='mb-4' key={room.id}>
+              <Col xs={12} md={6} lg={4} className='mb-4 px-2' key={room.id}>
                 <Card
                   elevation={0}
                   sx={{
@@ -231,10 +231,10 @@ function CHome() {
                       <Box sx={{ minWidth: 0 }}>
                         <Typography
                           variant='subtitle1'
-                          fontWeight={700}
                           title={hostText}
                           noWrap={!isNpubHost}
                           sx={{
+                            fontWeight: 700,
                             color: '#0f172a',
                             lineHeight: 1.25,
                             ...(isNpubHost && { fontFamily: 'monospace', fontSize: '0.78rem', color: '#4b5563', whiteSpace: 'normal', wordBreak: 'break-all' }),
@@ -249,8 +249,22 @@ function CHome() {
                     </Box>
 
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
-                      <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: room.isActive ? '#16a34a' : '#9ca3af', flexShrink: 0 }} />
-                      <Typography variant='body2' fontWeight={500} sx={{ color: room.isActive ? '#166534' : '#6b7280' }}>
+                      <Box sx={{
+                        width: 8,
+                        height: 8,
+                        borderRadius: '50%',
+                        bgcolor: room.isActive ? '#16a34a' : '#9ca3af',
+                        flexShrink: 0,
+                        ...(room.isActive && {
+                          '@keyframes livePulse': {
+                            '0%': { boxShadow: '0 0 0 0 rgba(22,163,74,0.55)' },
+                            '70%': { boxShadow: '0 0 0 6px rgba(22,163,74,0)' },
+                            '100%': { boxShadow: '0 0 0 0 rgba(22,163,74,0)' },
+                          },
+                          animation: 'livePulse 1.8s ease-out infinite',
+                        }),
+                      }} />
+                      <Typography variant='body2' sx={{ fontWeight: 500, color: room.isActive ? '#166534' : '#6b7280' }}>
                         {room.isActive ? 'Active' : 'Inactive'}
                       </Typography>
                     </Box>
@@ -263,9 +277,8 @@ function CHome() {
                     </Box>
                   </CardContent>
 
-                  <CardActions sx={{ px: 2.5, pb: 2.5, pt: 0 }}>
+                  <CardActions sx={{ px: 2.5, pb: 2.5, pt: 0, justifyContent: 'center' }}>
                     <MuiButton
-                      fullWidth
                       variant={room.isActive ? 'contained' : 'outlined'}
                       disableElevation
                       disabled={room.userCount >= MAX_USERS}
@@ -274,6 +287,8 @@ function CHome() {
                         textTransform: 'none',
                         fontWeight: 600,
                         borderRadius: 2,
+                        px: 5,
+                        minWidth: 130,
                         ...(room.isActive
                           ? { bgcolor: '#1e3a5f', '&:hover': { bgcolor: '#162c48' } }
                           : { borderColor: '#d1d5db', color: '#374151', '&:hover': { borderColor: '#9ca3af' } }),
