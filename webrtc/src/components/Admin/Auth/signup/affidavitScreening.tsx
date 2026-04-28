@@ -1,17 +1,35 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Container, Row, Col, Spinner, Button } from "react-bootstrap";
+import {
+    Box,
+    Stack,
+    Typography,
+    CircularProgress,
+    Button,
+    Alert,
+    AlertTitle,
+    List,
+    ListItem,
+    ListItemIcon,
+    ListItemText,
+    Card,
+    CardContent,
+    Chip,
+    Avatar,
+    Divider,
+} from "@mui/material";
+import CheckCircleIcon from "@mui/icons-material/CheckCircle";
+import CancelIcon from "@mui/icons-material/Cancel";
+import HourglassEmptyIcon from "@mui/icons-material/HourglassEmpty";
+import GppGoodIcon from "@mui/icons-material/GppGood";
+import GppMaybeIcon from "@mui/icons-material/GppMaybe";
+import GppBadIcon from "@mui/icons-material/GppBad";
+import FindInPageIcon from "@mui/icons-material/FindInPage";
 import * as faceapi from "face-api.js";
 
 import { SignupProps } from "../../../Props/SignupProps";
 import { useAffidavitState, useIdState, useProfileState } from "../../../States/AuthStates";
 import { getAffidavitSubmission } from "../../../Screening/affidavitApi";
-import { 
-  AffidavitScreeningSubmission, 
-  SealDetectionResult,
-  SealDetectionStatus 
-} from "../../../Screening/affidavitTypes";
-
-import styles from "./AffidavitScreening.module.css";
+import { AffidavitScreeningSubmission } from "../../../Screening/affidavitTypes";
 
 type Phase = "polling" | "result" | "failed";
 
@@ -158,35 +176,38 @@ const AffidavitScreening = ({ onNext, onPrev }: SignupProps) => {
         };
 
         return (
-            <ul className="list-group mb-3">
-                {Object.entries(labels).map(([key, label]) => {
+            <List
+                disablePadding
+                sx={{ mb: 2, border: "1px solid", borderColor: "divider", borderRadius: 1, overflow: "hidden" }}
+            >
+                {Object.entries(labels).map(([key, label], idx, arr) => {
                     const val = fields?.[key] ?? null;
-                    let itemClass = "list-group-item-warning"; // null → still checking
-                    let icon: React.ReactNode = (
-                        <Spinner animation="border" size="sm" role="status" aria-label="checking" />
-                    );
-                    if (val === true)  { itemClass = "list-group-item-success"; icon = <span aria-label="passed">✓</span>; }
-                    if (val === false) { itemClass = "list-group-item-danger";  icon = <span aria-label="failed">✗</span>; }
-
-                    // Add note for notary_registry field (encloses seal)
                     const isRegistry = key === "notary_registry";
+                    const isLast = idx === arr.length - 1;
+
+                    let bgcolor = "#fff3e0"; // amber 50 — still checking
+                    let icon: React.ReactNode = <HourglassEmptyIcon fontSize="small" sx={{ color: "#ed6c02" }} />;
+                    if (val === true)  { bgcolor = "#e8f5e9"; icon = <CheckCircleIcon fontSize="small" color="success" />; }
+                    if (val === false) { bgcolor = "#ffebee"; icon = <CancelIcon fontSize="small" color="error" />; }
 
                     return (
-                        <li
-                            key={key}
-                            className={`list-group-item d-flex justify-content-between align-items-center ${itemClass}`}
-                        >
-                            <div>
-                                <span>{label}</span>
-                                {isRegistry && (
-                                    <span className={styles.registryNote}>[enclosed by seal]</span>
-                                )}
-                            </div>
-                            {icon}
-                        </li>
+                        <React.Fragment key={key}>
+                            <ListItem sx={{ bgcolor, py: 1 }}>
+                                <ListItemText
+                                    primary={label}
+                                    secondary={isRegistry ? "enclosed by seal" : undefined}
+                                    slotProps={{
+                                        primary: { variant: "body2" },
+                                        secondary: { variant: "caption" },
+                                    }}
+                                />
+                                <ListItemIcon sx={{ minWidth: "auto", ml: 1 }}>{icon}</ListItemIcon>
+                            </ListItem>
+                            {!isLast && <Divider />}
+                        </React.Fragment>
                     );
                 })}
-            </ul>
+            </List>
         );
     };
 
@@ -196,174 +217,195 @@ const AffidavitScreening = ({ onNext, onPrev }: SignupProps) => {
         const seal = submission?.seal_detection;
 
         if (!seal) {
-            // Only show spinner while actively polling; in result/failed phases the job is done
             if (phase !== "polling") return null;
             return (
-                <div className={`${styles.sealSection} ${styles.sealChecking}`}>
-                    <h5>🔍 Embossed Seal Detection</h5>
-                    <p>Scanning lower-left region for circular embossed impression...</p>
-                    <Spinner animation="border" size="sm" className="mt-2" />
-                </div>
+                <Card variant="outlined" sx={{ mb: 2 }}>
+                    <CardContent>
+                        <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 1 }}>
+                            <FindInPageIcon sx={{ color: "text.secondary" }} fontSize="small" />
+                            <Typography variant="subtitle2">Embossed Seal Detection</Typography>
+                        </Stack>
+                        <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                            <CircularProgress size={16} />
+                            <Typography variant="body2" color="text.secondary">
+                                Scanning lower-left region for circular embossed impression...
+                            </Typography>
+                        </Stack>
+                    </CardContent>
+                </Card>
             );
         }
 
-        // Determine styling based on status
-        let statusClass = styles.sealNotDetected;
-        let statusIcon = "ℹ️";
+        let severity: "success" | "warning" | "info" = "info";
+        let SealIcon = GppBadIcon;
         let statusLabel = "No Seal Found";
-        let statusColor = "secondary";
 
         if (seal.status === "Detected") {
-            statusClass = styles.sealDetected;
-            statusIcon = "✅";
+            severity = "success";
+            SealIcon = GppGoodIcon;
             statusLabel = "Seal Detected";
-            statusColor = "success";
         } else if (seal.status === "Uncertain") {
-            statusClass = styles.sealUncertain;
-            statusIcon = "⚠️";
+            severity = "warning";
+            SealIcon = GppMaybeIcon;
             statusLabel = "Seal Uncertain";
-            statusColor = "warning";
         }
 
         return (
-            <div className={`${styles.sealSection} ${statusClass}`}>
-                <h5>🔍 Embossed Seal Detection</h5>
-                <p className={styles.sealExplanation}>
-                    The embossed/raised seal encloses the notary registry information.
-                </p>
-
-                <div className={`alert alert-${statusColor} ${styles.sealResult}`}>
-                    <div className={styles.sealStatusLine}>
-                        <span className={styles.sealIcon}>{statusIcon}</span>
-                        <span className={styles.sealLabel}>{statusLabel}</span>
-                        <span className={styles.sealConfidence}>
-                            (confidence: {(seal.confidence * 100).toFixed(0)}%)
-                        </span>
-                    </div>
-                    <p className={styles.sealDetail}>{seal.reason}</p>
-
-                    {seal.status === "Uncertain" && (
-                        <p className={styles.sealHint}>
-                            <strong>Note:</strong> If registry info is readable without seal, you may still pass.
-                        </p>
-                    )}
-
-                    {seal.status === "NotDetected" && (
-                        <p className={styles.sealHint}>
-                            <strong>Note:</strong> Some notaries use ink signatures instead of dry seals. 
-                            If notary registry info is still visible, this is acceptable.
-                        </p>
-                    )}
-                </div>
-            </div>
+            <Card variant="outlined" sx={{ mb: 2 }}>
+                <CardContent>
+                    <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 1 }}>
+                        <FindInPageIcon sx={{ color: "text.secondary" }} fontSize="small" />
+                        <Typography variant="subtitle2">Embossed Seal Detection</Typography>
+                    </Stack>
+                    <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1.5 }}>
+                        The embossed/raised seal encloses the notary registry information.
+                    </Typography>
+                    <Alert
+                        severity={severity}
+                        icon={<SealIcon fontSize="small" />}
+                        action={
+                            <Chip
+                                label={`${(seal.confidence * 100).toFixed(0)}% confidence`}
+                                size="small"
+                                variant="outlined"
+                            />
+                        }
+                    >
+                        <AlertTitle>{statusLabel}</AlertTitle>
+                        <Typography variant="body2">{seal.reason}</Typography>
+                        {seal.status === "Uncertain" && (
+                            <Typography variant="caption" sx={{ display: "block", mt: 0.5 }}>
+                                If registry info is readable without seal, you may still pass.
+                            </Typography>
+                        )}
+                        {seal.status === "NotDetected" && (
+                            <Typography variant="caption" sx={{ display: "block", mt: 0.5 }}>
+                                Some notaries use ink signatures instead of dry seals.
+                                If notary registry info is still visible, this is acceptable.
+                            </Typography>
+                        )}
+                    </Alert>
+                </CardContent>
+            </Card>
         );
     };
 
     // ── Render ────────────────────────────────────────────────────────────
 
     return (
-        <Container fluid className="d-flex justify-content-center align-items-center vh-100">
-            <Row className="w-100 justify-content-center">
-                <Col xs={12} md={10} lg={8} xl={6} className="border border-dark rounded p-4">
-                    <h3 className="text-center mb-3">Affidavit Screening</h3>
+        <Box
+            sx={{
+                minHeight: "100vh",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                p: 2,
+                bgcolor: "grey.50",
+            }}
+        >
+            <Box
+                sx={{
+                    width: "100%",
+                    maxWidth: 600,
+                    bgcolor: "background.paper",
+                    borderRadius: 2,
+                    border: "1px solid",
+                    borderColor: "divider",
+                    p: { xs: 2, sm: 4 },
+                    boxShadow: 1,
+                }}
+            >
+                <Typography variant="h5" align="center" gutterBottom sx={{ fontWeight: 600 }}>
+                    Affidavit Screening
+                </Typography>
 
-                    {error && <div className="alert alert-danger">{error}</div>}
+                {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
 
-                    {/* ── Polling ── */}
-                    {phase === "polling" && (
-                        <div className="text-center py-4">
-                            <Spinner animation="border" />
-                            <p className="mt-3">
-                                Screening your affidavit with AI...
-                            </p>
-                            <p className="text-muted small mb-4">
-                                This may take up to 90 seconds. Please wait.
-                            </p>
-                            {/* Show checklist as soon as the worker populates fields (processing_state = 'running') */}
-                            {submission?.compliance_fields && (
-                                <>
-                                    {renderComplianceFields()}
-                                    {renderSealDetection()}
-                                </>
-                            )}
-                        </div>
-                    )}
+                {/* ── Polling ── */}
+                {phase === "polling" && (
+                    <Stack spacing={2} sx={{ alignItems: "center", py: 3 }}>
+                        <CircularProgress size={48} />
+                        <Typography variant="body1">Screening your affidavit with AI...</Typography>
+                        <Typography variant="body2" color="text.secondary">
+                            This may take up to 90 seconds. Please wait.
+                        </Typography>
+                        {submission?.compliance_fields && (
+                            <Box sx={{ width: "100%" }}>
+                                {renderComplianceFields()}
+                                {renderSealDetection()}
+                            </Box>
+                        )}
+                    </Stack>
+                )}
 
-                    {/* ── Result: Compliant ── */}
-                    {phase === "result" && submission && (
-                        <div>
-                            <div className="alert alert-success text-center">
-                                <strong>Affidavit Verified</strong>
-                                <br />
-                                Compliance score: {((submission.classification_confidence ?? 0) * 100).toFixed(0)}%
-                            </div>
+                {/* ── Result: Compliant ── */}
+                {phase === "result" && submission && (
+                    <Stack spacing={2}>
+                        <Alert severity="success">
+                            <AlertTitle>Affidavit Verified</AlertTitle>
+                            Compliance score: {((submission.classification_confidence ?? 0) * 100).toFixed(0)}%
+                        </Alert>
 
-                            {renderComplianceFields()}
-                            {renderSealDetection()}
+                        {renderComplianceFields()}
+                        {renderSealDetection()}
 
-                            {headshotUrl && (
-                                <div className="text-center mb-3">
-                                    <p className="text-muted small">Extracted profile photo:</p>
-                                    <img
-                                        src={headshotUrl}
-                                        alt="Extracted headshot"
-                                        className="rounded-circle"
-                                        style={{ width: "120px", height: "120px", objectFit: "cover" }}
-                                    />
-                                </div>
-                            )}
+                        {headshotUrl && (
+                            <Stack spacing={1} sx={{ alignItems: "center" }}>
+                                <Typography variant="caption" color="text.secondary">
+                                    Extracted profile photo
+                                </Typography>
+                                <Avatar
+                                    src={headshotUrl}
+                                    alt="Extracted headshot"
+                                    sx={{ width: 120, height: 120 }}
+                                />
+                            </Stack>
+                        )}
 
-                            <Button variant="primary" className="w-100" onClick={onNext}>
-                                Continue to Face Verification
-                            </Button>
-                        </div>
-                    )}
+                        <Button variant="contained" fullWidth onClick={onNext}>
+                            Continue to Face Verification
+                        </Button>
+                    </Stack>
+                )}
 
-                    {/* ── Result: Non-compliant / Failed ── */}
-                    {phase === "failed" && (
-                        <div>
-                            {submission?.classification_label === "affidavit_unreadable" ? (
-                                <div className="alert alert-warning text-center">
-                                    <strong>Image Could Not Be Read</strong>
-                                    <p className="mb-0 mt-1 small">
-                                        The screening model could not read your affidavit clearly.
-                                        Please resubmit with a high-quality scan or photograph —
-                                        good lighting, no shadows or glare, flat surface, all text fully visible.
-                                    </p>
-                                </div>
-                            ) : (
-                                <div className="alert alert-danger text-center">
-                                    <strong>Affidavit Not Compliant</strong>
-                                    {submission?.classification_label && (
-                                        <p className="mb-0 mt-1">{submission.classification_label}</p>
-                                    )}
-                                </div>
-                            )}
+                {/* ── Result: Non-compliant / Failed ── */}
+                {phase === "failed" && (
+                    <Stack spacing={2}>
+                        {submission?.classification_label === "affidavit_unreadable" ? (
+                            <Alert severity="warning">
+                                <AlertTitle>Image Could Not Be Read</AlertTitle>
+                                The screening model could not read your affidavit clearly.
+                                Please resubmit with a high-quality scan or photograph —
+                                good lighting, no shadows or glare, flat surface, all text fully visible.
+                            </Alert>
+                        ) : (
+                            <Alert severity="error">
+                                <AlertTitle>Affidavit Not Compliant</AlertTitle>
+                                {submission?.classification_label}
+                            </Alert>
+                        )}
 
-                            {submission && (
-                                <>
-                                    {renderComplianceFields()}
-                                    {renderSealDetection()}
-                                </>
-                            )}
+                        {submission && (
+                            <>
+                                {renderComplianceFields()}
+                                {renderSealDetection()}
+                            </>
+                        )}
 
-                            <p className="text-muted text-center">
-                                {submission?.classification_label === "affidavit_unreadable"
-                                    ? "Tip: Use a flatbed scanner or place the document on a white surface in bright, even light with no glare."
-                                    : "Please ensure your affidavit follows the Auto Drafter template and includes all required clauses, signatures, and notary blocks."
-                                }
-                            </p>
+                        <Typography variant="body2" color="text.secondary" align="center">
+                            {submission?.classification_label === "affidavit_unreadable"
+                                ? "Tip: Use a flatbed scanner or place the document on a white surface in bright, even light with no glare."
+                                : "Please ensure your affidavit follows the Auto Drafter template and includes all required clauses, signatures, and notary blocks."
+                            }
+                        </Typography>
 
-                            <div className="d-flex justify-content-between">
-                                <Button variant="secondary" onClick={onPrev}>
-                                    Go Back & Re-upload
-                                </Button>
-                            </div>
-                        </div>
-                    )}
-                </Col>
-            </Row>
-        </Container>
+                        <Button variant="outlined" onClick={onPrev}>
+                            Go Back & Re-upload
+                        </Button>
+                    </Stack>
+                )}
+            </Box>
+        </Box>
     );
 };
 
