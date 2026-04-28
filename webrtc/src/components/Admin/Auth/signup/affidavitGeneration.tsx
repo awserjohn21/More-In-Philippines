@@ -57,103 +57,129 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
         setError("");
 
         const doc = new jsPDF({ unit: "mm", format: "a4" });
-        const margin = 20;
-        const pageWidth = 210;
-        const contentWidth = pageWidth - margin * 2;
-        let y = margin;
+        const pageW = 210;
+        const margin = 15;          // left/right page margin
+        const contentW = 180;       // pageW - 2*margin
+        const numX = margin + 5;    // "1." "2." etc left position
+        const clauseX = margin + 18;// clause body text left edge (hanging indent)
+        const clauseW = contentW - 18;
+        const lineH = 5.5;
+        let y = margin + 4;
 
-        // Title
-        doc.setFontSize(16);
+        // ── Title ──────────────────────────────────────────────────────────
+        doc.setFontSize(13);
         doc.setFont("helvetica", "bold");
-        doc.text("AFFIDAVIT OF LAWYER", pageWidth / 2, y, { align: "center" });
-        y += 12;
+        doc.text("AFFIDAVIT OF LAWYER", pageW / 2, y, { align: "center" });
+        y += 9;
 
-        doc.setFontSize(11);
+        // ── Opening paragraph — bold name inline ───────────────────────────
+        doc.setFontSize(10);
+        const prefix = "I, ";
+        const nameStr = `ATTY. ${formData.fullName.toUpperCase()},`;
+        const suffixRaw = `of legal age, a citizen of ${formData.country}, with address at ${formData.address}, after having been duly sworn in accordance with law, hereby depose and state:`;
+
+        doc.setFont("helvetica", "normal");
+        const prefixW = doc.getTextWidth(prefix);
+        doc.setFont("helvetica", "bold");
+        const nameW = doc.getTextWidth(nameStr);
         doc.setFont("helvetica", "normal");
 
-        // Opening declaration
-        const opening = `I, ${formData.fullName.toUpperCase()}, of legal age, a citizen of ${formData.country}, with address at ${formData.address}, after being duly sworn according to law, hereby declare:`;
-        const openingLines = doc.splitTextToSize(opening, contentWidth);
-        doc.text(openingLines, margin, y);
-        y += openingLines.length * 5 + 8;
-
-        // Clause 1 — Identity with embedded ID card image
+        // Line 1: "I, " (normal) + bold name — indented to clauseX to align with clause bodies
+        doc.text(prefix, clauseX, y);
         doc.setFont("helvetica", "bold");
-        doc.text("Clause 1: Identity Statement", margin, y);
-        y += 6;
+        doc.text(nameStr, clauseX + prefixW, y);
         doc.setFont("helvetica", "normal");
-        const clause1Text = `That I am the person identified in the Lawyer ID card shown below, issued by the relevant national bar or law society:`;
-        const c1Lines = doc.splitTextToSize(clause1Text, contentWidth);
-        doc.text(c1Lines, margin, y);
-        y += c1Lines.length * 5 + 4;
 
-        // Embed ID card image
-        try {
-            doc.addImage(formData.idCardImage, "JPEG", margin, y, 60, 40);
-            y += 44;
-        } catch {
-            // If image embedding fails, add placeholder text
-            doc.text("[Lawyer ID Card Image]", margin, y);
-            y += 8;
+        // Fill the rest of line 1 with as many suffix words as fit, wrap rest below
+        const line1AvailW = clauseW - prefixW - nameW;
+        const suffixWords = suffixRaw.split(" ");
+        let line1Text = "";
+        let splitAt = 0;
+        for (let i = 0; i < suffixWords.length; i++) {
+            const candidate = line1Text ? line1Text + " " + suffixWords[i] : suffixWords[i];
+            if (doc.getTextWidth(" " + candidate) <= line1AvailW) {
+                line1Text = candidate;
+                splitAt = i + 1;
+            } else break;
         }
+        if (line1Text) doc.text(" " + line1Text, clauseX + prefixW + nameW, y);
+        y += lineH;
+        if (splitAt < suffixWords.length) {
+            const rest = suffixWords.slice(splitAt).join(" ");
+            const restLines = doc.splitTextToSize(rest, clauseW);
+            doc.text(restLines, clauseX, y, { align: "justify", maxWidth: clauseW });
+            y += restLines.length * lineH;
+        }
+        y += 4;
 
-        // Clause 2 — Active standing
+        // ── Clause 1 — hanging indent ──────────────────────────────────────
+        doc.text("1.", numX, y);
+        const c1Lines = doc.splitTextToSize(
+            "I am the person identified above as evidenced by my Integrated Bar of the Philippines ID:",
+            clauseW
+        );
+        doc.text(c1Lines, clauseX, y, { align: "justify", maxWidth: clauseW });
+        y += c1Lines.length * lineH + 4;
+
+        // ID card image — large and centered (~72% of content width)
+        const imgW = 130;
+        const imgH = Math.round(imgW * 0.63); // ~82mm, standard card aspect ratio
+        const imgX = (pageW - imgW) / 2;
+        const imgFormat = formData.idCardImage.startsWith("data:image/png") ? "PNG" : "JPEG";
+        try {
+            doc.addImage(formData.idCardImage, imgFormat, imgX, y, imgW, imgH);
+        } catch {
+            doc.text("[ID card image]", pageW / 2, y + imgH / 2, { align: "center" });
+        }
+        y += imgH + 5;
+
+        // ── Clauses 2, 3, 4 — hanging indent ──────────────────────────────
+        const clauseBodies = [
+            "I am a duly and currently admitted, active, in-good-standing, and licensed lawyer/attorney-at-law, authorized to practice law in my country. This can be publicly verified through the registry in IBP.",
+            "I execute this Affidavit for the sole purpose that any concerned person or entity may verify my status as a licensed lawyer, and specifically for purposes of representation in relation to the matter described below, including for cross-border or international use.",
+            "I declare under oath (or affirmation) that the statements/attachments in this Affidavit are true and correct/genuine to the best of my knowledge and belief.",
+        ];
+        clauseBodies.forEach((body, i) => {
+            doc.text(`${i + 2}.`, numX, y);
+            const lines = doc.splitTextToSize(body, clauseW);
+            doc.text(lines, clauseX, y, { align: "justify", maxWidth: clauseW });
+            y += lines.length * lineH + 3;
+        });
+
+        // ── Closing ────────────────────────────────────────────────────────
+        const today = new Date().toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+        const closingLines = doc.splitTextToSize(
+            `IN WITNESS WHEREOF, I signed this Affidavit on ${today} at ${formData.address}, Philippines.`,
+            clauseW
+        );
+        doc.text(closingLines, clauseX, y, { align: "justify", maxWidth: clauseW });
+        y += closingLines.length * lineH + 10;
+
+        // ── Signature block — centered ──────────────────────────────────────
         doc.setFont("helvetica", "bold");
-        doc.text("Clause 2: Active Standing Declaration", margin, y);
-        y += 6;
+        doc.text(`ATTY. ${formData.fullName.toUpperCase()}`, pageW / 2, y, { align: "center" });
+        y += lineH;
         doc.setFont("helvetica", "normal");
-        const clause2Text = `That I am a lawyer in active standing, as verifiable through the official registry at: ${formData.lawyerRegistryWebsite}`;
-        const c2Lines = doc.splitTextToSize(clause2Text, contentWidth);
-        doc.text(c2Lines, margin, y);
-        y += c2Lines.length * 5 + 8;
+        doc.text("Affiant", pageW / 2, y, { align: "center" });
+        y += 10;
 
-        // Clause 3 — Purpose
+        // ── Subscribed and sworn ───────────────────────────────────────────
+        const swornLines = doc.splitTextToSize(
+            `SUBSCRIBED AND SWORN to before me on ${today} in the Philippines, who is personally known to me or who has the above identification.`,
+            clauseW
+        );
+        doc.text(swornLines, clauseX, y, { align: "justify", maxWidth: clauseW });
+        y += swornLines.length * lineH + 5;
+
+        // ── Bottom section — Doc/Page/Book/Series LEFT, NOTARY PUBLIC RIGHT ─
+        const bottomY = y;
+        const currentYear = new Date().getFullYear();
+        ["Doc. No. _____.", "Page No. _____.", "Book No. _____.", `Series of ${currentYear}.`].forEach((line, i) => {
+            doc.text(line, margin, bottomY + i * lineH);
+        });
         doc.setFont("helvetica", "bold");
-        doc.text("Clause 3: Purpose", margin, y);
-        y += 6;
+        doc.text("NOTARY PUBLIC", margin + contentW, bottomY, { align: "right" });
         doc.setFont("helvetica", "normal");
-        const clause3Text = `That this affidavit is being executed for cross-border and international use in connection with legal proceedings and services provided through the Auto Drafter platform.`;
-        const c3Lines = doc.splitTextToSize(clause3Text, contentWidth);
-        doc.text(c3Lines, margin, y);
-        y += c3Lines.length * 5 + 8;
-
-        // Clause 4 — Oath
-        doc.setFont("helvetica", "bold");
-        doc.text("Clause 4: Oath of Truth", margin, y);
-        y += 6;
-        doc.setFont("helvetica", "normal");
-        const clause4Text = `That I solemnly declare under oath that the foregoing statements are true and correct to the best of my knowledge and belief.`;
-        const c4Lines = doc.splitTextToSize(clause4Text, contentWidth);
-        doc.text(c4Lines, margin, y);
-        y += c4Lines.length * 5 + 12;
-
-        // Closing
-        const today = new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
-        const closing = `IN WITNESS WHEREOF, I sign this Affidavit on ${today} at ${formData.address}, ${formData.country}.`;
-        const closingLines = doc.splitTextToSize(closing, contentWidth);
-        doc.text(closingLines, margin, y);
-        y += closingLines.length * 5 + 20;
-
-        // Signature block
-        doc.text("_______________________________", margin, y);
-        y += 6;
-        doc.setFont("helvetica", "bold");
-        doc.text(`${formData.fullName.toUpperCase()}`, margin, y);
-        y += 5;
-        doc.setFont("helvetica", "normal");
-        doc.text("Affiant", margin, y);
-        y += 20;
-
-        // Notary block
-        doc.setFont("helvetica", "bold");
-        doc.text("SUBSCRIBED AND SWORN", margin, y);
-        y += 6;
-        doc.setFont("helvetica", "normal");
-        doc.text(`Before me, this ______ day of ____________, 20____, at __________________.`, margin, y);
-        y += 12;
-        doc.text("_______________________________", margin, y);
-        y += 6;
-        doc.text("NOTARY PUBLIC", margin, y);
 
         const blob = doc.output("blob");
         setFormData("generatedPdfBlob", blob);
