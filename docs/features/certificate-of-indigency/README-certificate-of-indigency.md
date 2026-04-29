@@ -415,3 +415,15 @@ Reuse `aiClassificationDisplay.ts` as-is. Both `getAiDisplay` and `getAiDisplayC
 | **presigned URL** | Temporary signed S3 URL for direct browser upload (PUT, no expiry shown) or download (GET, 600 s expiry) |
 | **SKIP LOCKED** | PostgreSQL row-level locking clause; allows safe concurrent workers without double-processing |
 | **AppData** | Tauri v2 app-specific persisted directory (`BaseDirectory::AppData`); survives app restarts |
+
+---
+
+## 10. Developer Trainees — Testing Samples
+
+**Use the images in this directory when testing the full INPUT → PROCESS → OUTPUT flow:**
+
+```
+MIL-Online/docs/features/certificate-of-indigency/coi-input-samples/
+```
+
+Upload the sample images through the client form at `/screening`. The directory covers all expected outcomes — valid COI, invalid document, photo, and ambiguous cases. Run through each one and confirm the AI chip, guard rule, and lawyer decision flow match the tables in Sections 3–5 of this README.
