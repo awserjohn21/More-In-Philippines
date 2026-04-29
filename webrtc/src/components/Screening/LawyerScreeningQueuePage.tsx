@@ -25,7 +25,7 @@ import {
 import api, { extractApiError } from "../Utils/apiClient";
 import { showAlert, showConfirm } from "../Utils/AlertContext";
 import { listScreeningSubmissions, updateScreeningDecision } from "./screeningApi";
-import { getAiDisplay } from "./aiClassificationDisplay";
+import { getAiDisplay, getAiDisplayCompact } from "./aiClassificationDisplay";
 import { ScreeningStatus, ScreeningSubmission } from "./types";
 
 type QueueFilter = ScreeningStatus | "all";
@@ -269,11 +269,11 @@ export default function LawyerScreeningQueuePage() {
       {
         field: "classification_label",
         headerName: "AI Classification",
-        minWidth: 320,
+        minWidth: 260,
         flex: 1.2,
         sortable: false,
         renderCell: (params: GridRenderCellParams<ScreeningSubmission, string | null>) => {
-          const ai = getAiDisplay(params.value, params.row.classification_confidence);
+          const ai = getAiDisplayCompact(params.value, params.row.classification_confidence);
           return (
             <Chip
               size="small"
@@ -287,7 +287,7 @@ export default function LawyerScreeningQueuePage() {
       {
         field: "reviewer_notes",
         headerName: "Reviewer Notes",
-        minWidth: 280,
+        minWidth: 220,
         flex: 1.05,
         sortable: false,
         renderCell: (params: GridRenderCellParams<ScreeningSubmission, string | null>) => {
@@ -320,9 +320,11 @@ export default function LawyerScreeningQueuePage() {
                 aria-label={`Reviewer notes for submission #${params.row.id}`}
                 slotProps={{ htmlInput: { maxLength: 500 } }}
               />
-              <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
-                {noteCount}/500
-              </Typography>
+              {noteCount > 0 && (
+                <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
+                  {noteCount}/500
+                </Typography>
+              )}
             </Box>
           );
         },
@@ -330,7 +332,7 @@ export default function LawyerScreeningQueuePage() {
       {
         field: "actions",
         headerName: "Actions",
-        minWidth: isMobile ? 180 : 290,
+        minWidth: isMobile ? 180 : 220,
         flex: isMobile ? 0.8 : 1,
         sortable: false,
         filterable: false,
@@ -384,7 +386,7 @@ export default function LawyerScreeningQueuePage() {
   );
 
   return (
-    <Container sx={{ py: 4 }}>
+    <Container maxWidth={false} sx={{ py: 4, px: { xs: 2, sm: 3, md: 4 } }}>
       <Box
         sx={{
           display: "flex",
@@ -397,10 +399,10 @@ export default function LawyerScreeningQueuePage() {
       >
         <Box>
           <Typography variant="h5" sx={{ mb: 0.5 }}>
-            Certificate Screening Queue
+            Certificate of Indigency Screening Queue
           </Typography>
           <Typography variant="body2" color="text.secondary">
-            AI pre-screening powered by Gemma 4 E2B.
+            AI pre-screening
           </Typography>
         </Box>
         <Button variant="outlined" onClick={loadQueue} disabled={loading}>
@@ -418,26 +420,34 @@ export default function LawyerScreeningQueuePage() {
           background: `linear-gradient(180deg, ${alpha(theme.palette.primary.light, 0.08)} 0%, ${alpha(theme.palette.background.paper, 0.9)} 100%)`,
         }}
       >
-        <Stack direction={{ xs: "column", md: "row" }} spacing={2} sx={{ mb: 2 }}>
+        {/* Search + filter buttons on one row on desktop (Serial Position Effect — less vertical chrome before the data) */}
+        <Stack
+          direction={{ xs: "column", md: "row" }}
+          spacing={1.5}
+          useFlexGap
+          sx={{ flexWrap: "wrap", alignItems: { md: "center" } }}
+        >
           <TextField
             size="small"
             label="Search"
             placeholder="Search by submission, client, status, AI result"
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.target.value)}
-            sx={{ minWidth: { xs: "100%", md: 380 } }}
+            sx={{ flex: { md: 1 }, minWidth: { xs: "100%", md: 300 }, maxWidth: { md: 480 } }}
           />
           <Button
             variant="outlined"
             color="inherit"
             onClick={() => setSearchQuery("")}
             disabled={!searchQuery.trim()}
+            sx={{ whiteSpace: "nowrap" }}
           >
-            Clear Search
+            Clear
           </Button>
-        </Stack>
 
-        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }}>
+          {/* Divider between search and filter group on desktop */}
+          <Box sx={{ display: { xs: "none", md: "block" }, width: "1px", height: 32, bgcolor: "divider", mx: 0.5 }} />
+
           {STATUS_FILTERS.map((filter) => {
             const isActive = activeFilter === filter.value;
             const buttonColor = getFilterButtonColor(filter.value);
@@ -471,7 +481,7 @@ export default function LawyerScreeningQueuePage() {
               </Button>
             );
           })}
-        </Stack>
+        </Stack>  {/* end combined search + filter row */}
       </Box>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
