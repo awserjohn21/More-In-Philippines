@@ -30,4 +30,5 @@ export interface LawyerOption {
   id: number;
   npub: string;
   name?: string;
+  picture?: string;  // Nostr kind-0 meta.picture; undefined when not set
 }
