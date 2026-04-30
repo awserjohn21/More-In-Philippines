@@ -59,7 +59,11 @@ pub async fn create_room_for_user(
 ) -> Result<(), sqlx::Error> {
     // let room_name = format!("{}'s Room", user_name);
     sqlx::query!(
-        "INSERT INTO rooms (room_id, room_name, user_count, active) VALUES ($1, $2, $3, $4)",
+        "
+        INSERT INTO rooms (room_id, room_name, user_count, active)
+        VALUES ($1, $2, $3, $4)
+        ON CONFLICT (room_id) DO NOTHING
+        ",
         user_id,
         user_name,
         0,

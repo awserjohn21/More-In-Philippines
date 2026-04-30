@@ -32,7 +32,13 @@ pub async fn register_user(
     form: web::Json<SignupRequest>,
 ) -> impl Responder {
     let user_result = sqlx::query!(
-        "INSERT INTO users (npub, is_lawyer) VALUES ($1, $2) RETURNING id, npub, is_lawyer",
+        "
+        INSERT INTO users (npub, is_lawyer)
+        VALUES ($1, $2)
+        ON CONFLICT (npub)
+        DO UPDATE SET is_lawyer = users.is_lawyer OR EXCLUDED.is_lawyer
+        RETURNING id, npub, is_lawyer
+        ",
         form.npub,
         form.is_lawyer
     )
@@ -44,8 +50,10 @@ pub async fn register_user(
             if user.is_lawyer {
                 if let Err(e) = create_room_for_user(pool.get_ref(), user.id, &user.npub).await {
                     error!(error = ?e, user_id = user.id, npub = %user.npub, "[AUTH] room creation failed during registration");
-                    return HttpResponse::InternalServerError()
-                        .body("User created, but failed to create room.");
+                    return HttpResponse::InternalServerError().json(serde_json::json!({
+                        "error": "User registered, but failed to create room.",
+                        "code": "ROOM_CREATE_FAILED"
+                    }));
                 }
             }
 
@@ -64,7 +72,10 @@ pub async fn register_user(
         }
         Err(e) => {
             error!(error = ?e, npub = %form.npub, is_lawyer = form.is_lawyer, "[AUTH] user registration failed");
-            HttpResponse::InternalServerError().body("Failed to register user.")
+            HttpResponse::InternalServerError().json(serde_json::json!({
+                "error": "Failed to register user.",
+                "code": "USER_REGISTER_FAILED"
+            }))
         }
     }
 }

@@ -7,6 +7,8 @@ use sqlx::postgres::PgPoolOptions;
 use std::sync::{Arc, Mutex};
 use std::collections::HashMap;
 use openssl::ssl::{SslAcceptor, SslFiletype, SslMethod};
+use secp256k1::SecretKey;
+use std::str::FromStr;
 use tracing::info;
 use tracing_subscriber::{fmt, EnvFilter};
 
@@ -72,6 +74,11 @@ async fn main() -> std::io::Result<()> {
     // Determine if HTTPS should be used
     let use_https = std::env::var("USE_HTTPS")
         .unwrap_or_else(|_| "true".to_string()) == "true";
+
+    let autodrafter_secret = std::env::var("AUTODRAFTER_SECRET")
+        .expect("AUTODRAFTER_SECRET not set. Required for /api/badge lawyer attestation signing.");
+    SecretKey::from_str(&autodrafter_secret)
+        .expect("AUTODRAFTER_SECRET is invalid. Expected a 32-byte secp256k1 private key in hex format.");
 
     // Initialize database pool
     let db_url = std::env::var("DATABASE_URL").expect("DATABASE_URL not set");

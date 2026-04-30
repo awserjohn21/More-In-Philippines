@@ -135,6 +135,7 @@ Create a `.env` (or `.env.test`) next to `docker-compose.yaml` with at least:
 ```env
 DATABASE_URL=postgres://postgres:yourpassword@server:5432/your_db_name
 JWT_SECRET=YourRandomSecretKey
+AUTODRAFTER_SECRET=[redacted]
 POSTGRES_DB=your_db_name
 POSTGRES_USER=postgres
 POSTGRES_PASSWORD=yourpassword
@@ -151,7 +152,9 @@ Backend will be at `http://localhost:6969`. Point `VITE_API_URL` to that.
 
 **Option B — Run backend locally**
 
-Set `DATABASE_URL` and `JWT_SECRET`, then build and run the Rust server (see `src-rust/` and any backend README or Makefile).
+Set `DATABASE_URL`, `JWT_SECRET`, and `AUTODRAFTER_SECRET`, then build and run the Rust server (see `src-rust/` and any backend README or Makefile).
+
+`AUTODRAFTER_SECRET` is required for `/api/badge` and lawyer attestation signing. It must be a valid 32-byte secp256k1 private key in hex format.
 
 ### 5. Optional: Yjs WebSocket server (collaborative editing)
 
