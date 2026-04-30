@@ -9,6 +9,7 @@ import { generateSecretKey, getPublicKey, nip19 } from "nostr-tools";
 import { useRegisterState, useProfileState } from '../../../States/AuthStates';
 import { publishBadge, publishMetadata } from "../../../Utils/NostrUtilsMan";
 import { showAlert } from "../../../Utils/AlertContext";
+import { extractApiError } from "../../../Utils/apiClient";
 
 function step4() {
     const { formData: registerData, clearFormData } = useRegisterState((state) => state);
@@ -36,51 +37,62 @@ function step4() {
         setNsec(newNsec);
 
         try {
-            
-            const imageupload = await axios.post(`${API_URL}/api/upload`, {
-                file_type:  profileData.profilePic?.type
-            });
-            const uploadUrl = imageupload.data.upload_url
-            const fileUrl = imageupload.data.file_url
-    
-            console.log("imageupload_data", imageupload.data);
-            console.log("imageupload_url", imageupload.data.upload_url);
-            console.log("imageupload_file", imageupload.data.file_url);
-
-            await axios.put(uploadUrl, profileData.profilePic, {
-                headers: {
-                    "Content-Type": profileData.profilePic?.type,
-                }
-            })
-    
-            console.log("✅ Uploaded successfully! Public URL:", fileUrl);
-
-            const badge = await axios.post(`${API_URL}/api/badge`, {
-                content: "",
-                kind: 10777,
-                created_at: Math.floor(Date.now() / 1000),
-                pubkey: pubkeyHex,
-                tags: [],
-            })
-
             const userinfo = await axios.post(`${API_URL}/api/signup`, {
                 npub: newNpub,
                 is_lawyer: true
             });
 
-            console.log(badge.data)
             console.log(userinfo.data)
-            await publishMetadata(newNsec, registerData.name, imageupload.data.file_url);
-            await publishBadge(newNsec, badge.data);
             clearFormData();
             clearProfileData();
             setSignupComplete(true);
 
-        } catch (err) {
+            try {
+                let uploadedFileUrl = "";
 
-            console.error(err);
-            // Optionally, you can show some UI message here
-            
+                if (profileData.profilePic) {
+                    const imageupload = await axios.post(`${API_URL}/api/upload`, {
+                        file_type: profileData.profilePic.type,
+                    });
+                    const uploadUrl = imageupload.data.upload_url;
+                    uploadedFileUrl = imageupload.data.file_url;
+
+                    console.log("imageupload_data", imageupload.data);
+                    console.log("imageupload_url", imageupload.data.upload_url);
+                    console.log("imageupload_file", imageupload.data.file_url);
+
+                    await axios.put(uploadUrl, profileData.profilePic, {
+                        headers: {
+                            "Content-Type": profileData.profilePic.type,
+                        }
+                    });
+
+                    console.log("✅ Uploaded successfully! Public URL:", uploadedFileUrl);
+                }
+
+                const badge = await axios.post(`${API_URL}/api/badge`, {
+                    content: "",
+                    kind: 10777,
+                    created_at: Math.floor(Date.now() / 1000),
+                    pubkey: pubkeyHex,
+                    tags: [],
+                });
+
+                console.log(badge.data);
+                await publishMetadata(newNsec, registerData.name, uploadedFileUrl);
+                await publishBadge(newNsec, badge.data);
+            } catch (postSignupErr) {
+                console.error("[GenerateKey] post-signup publishing failed:", postSignupErr);
+                showAlert(
+                    "Lawyer account created, but badge/profile publishing failed. You can still log in with your generated nsec.",
+                    "warning"
+                );
+            }
+
+        } catch (err) {
+            const message = extractApiError(err);
+            console.error("[GenerateKey] signup failed:", err);
+            showAlert(message, "danger");
         }
     };
 

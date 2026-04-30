@@ -8,8 +8,9 @@ import Step5 from "../signup/generateKey";
 import { useAffidavitState } from "../../../States/AuthStates";
 
 const Signup = () => {
-    const [step, setStep] = useState(1);
     const [searchParams] = useSearchParams();
+    // Start at step 2 (affidavit) when entering via needs_verification redirect — credentials already exist
+    const [step, setStep] = useState(() => searchParams.get("npub") ? 2 : 1);
     const { setFormData: setAffidavitData } = useAffidavitState((state) => state);
 
     useEffect(() => {
@@ -27,7 +28,7 @@ const Signup = () => {
         {step === 1 && <Step1 onNext={next}/>}
         {step === 2 && <Step2 onNext={next} onPrev={prev}/>}
         {step === 3 && <Step3 onNext={next} onPrev={prev}/>}
-        {step === 4 && <Step4 isExisting={false} onNext={next} onPrev={prev}/>}
+        {step === 4 && <Step4 isExisting={!!searchParams.get("npub")} onNext={next} onPrev={prev}/>}
         {step === 5 && <Step5 />}
         </>
     )
