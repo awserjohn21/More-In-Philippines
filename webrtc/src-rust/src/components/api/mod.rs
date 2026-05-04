@@ -4,3 +4,4 @@ pub mod ai_chat;
 pub mod affidavit_screening;
 pub mod aws;
 pub mod screening;
+pub mod lawyer_onboarding;

@@ -19,6 +19,9 @@ import ApprovalRequests from '../Admin/Approvals/ApprovalRequestsPage';
 import Profile from '../ProfileSettings/Profile';
 import CertificateScreeningPage from '../Screening/CertificateScreeningPage';
 import LawyerScreeningQueuePage from '../Screening/LawyerScreeningQueuePage';
+import SuperAdminLogin from '../SuperAdmin/Auth/SuperAdminLogin';
+import SuperAdminMain from '../SuperAdmin/SuperAdminMain';
+import LawyerReviewDetail from '../SuperAdmin/LawyerOnboarding/LawyerReviewDetail';
 // import Step1 from '../components/Auth/credsVerification';
 // import Step2 from '../components/Auth/idVerification';
 // import Step3 from '../components/Auth/faceVerification';
@@ -139,6 +142,25 @@ function Main() {
           }
         />
         <Route path='/generatekey' element={<CGenerateKey />} />
+
+        {/* Super Admin */}
+        <Route path='/superadmin/login' element={<SuperAdminLogin />} />
+        <Route
+          path='/superadmin/lawyers'
+          element={
+            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin"]}>
+              <SuperAdminMain />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path='/superadmin/lawyers/:npub'
+          element={
+            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin"]}>
+              <LawyerReviewDetail />
+            </ProtectedRoute>
+          }
+        />
 
       </Routes>
     </Router>

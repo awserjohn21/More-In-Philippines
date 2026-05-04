@@ -21,6 +21,8 @@ use crate::components::websockets::video_conference::{ws_index, WebSocketManager
 use crate::components::authentication::global_auth::{get_challenge, logout_user, register_user, verify_token, verify_bearer, refresh_token};
 use crate::components::authentication::client_auth::verify_login;
 use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promote_user, verify_id, sign_lawyer};
+use crate::components::authentication::super_admin_auth::verify_super_admin_login;
+use crate::components::api::lawyer_onboarding::{list_pending, get_detail, approve_lawyer, reject_lawyer};
 
 use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyers, get_lawyer_unavailable_slots, get_my_unavailable_slots, add_unavailable_slot, add_booked_slot, get_user_bookings_from_a_lawyer, store_probono_docs};
 use crate::components::database::database_admin::{get_user_room, get_user_info, get_data, fetch_approvals, approve_request, reject_request};
@@ -176,7 +178,16 @@ async fn main() -> std::io::Result<()> {
             .route("/api/login/verify_lawyer", web::post().to(verify_lawyer_login))
             .route("/api/user_promote", web::post().to(promote_user))
             .route("/api/idp_verify", web::post().to(verify_id))
-            .route("/api/badge", web::post().to(sign_lawyer))            
+            .route("/api/badge", web::post().to(sign_lawyer))
+
+            // Super Admin Authentication
+            .route("/api/login/verify_super_admin", web::post().to(verify_super_admin_login))
+
+            // Super Admin — Lawyer Onboarding
+            .route("/api/superadmin/lawyers", web::get().to(list_pending))
+            .route("/api/superadmin/lawyers/{npub}/approve", web::post().to(approve_lawyer))
+            .route("/api/superadmin/lawyers/{npub}/reject", web::post().to(reject_lawyer))
+            .route("/api/superadmin/lawyers/{npub}", web::get().to(get_detail))            
 
             // Database
             .route("/lawyer_unavailable_slots", web::get().to(get_my_unavailable_slots))

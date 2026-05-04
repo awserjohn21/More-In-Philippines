@@ -1,12 +1,15 @@
 import React, { useEffect, useState } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import api from "../Utils/apiClient";
+import { getActiveAuthContext } from "../Utils/AuthContext";
+import { silentSuperAdminLogin } from "../Utils/superAdminSilentAuth";
+import { useTokenState } from "../States/AuthStates";
 
 interface ProtectedRouteProps {
   children: React.ReactElement;
   fallbackPath?: string;
   condition?: boolean;
-  allowedRoles?: Array<"client" | "lawyer">;
+  allowedRoles?: Array<"client" | "lawyer" | "super_admin">;
 }
 
 /** Renders children only if /api/verify_bearer succeeds; otherwise redirects to fallbackPath with location state. */
@@ -16,34 +19,49 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   allowedRoles,
 }) => {
   const location = useLocation();
-  const [isAuth, setIsAuth] = useState<boolean | null>(null); // null = loading
+  const [isAuth, setIsAuth] = useState<boolean | null>(null);
+  const { setAccessToken, setNpub } = useTokenState((state) => state);
 
-  /** Verifies Bearer token via API and sets isAuth true/false. */
   useEffect(() => {
-    // Verify access using bearer token (in-memory). `api` attaches Authorization header.
-    const requestedContext = allowedRoles?.length === 1 ? allowedRoles[0] : undefined;
+    let cancelled = false;
 
-    api
-      .get(`/api/verify_bearer`, {
-        headers: requestedContext
-          ? { "X-Auth-Context": requestedContext }
-          : undefined,
-      })
-      .then((resp) => {
-        const role = resp?.data?.role as "client" | "lawyer" | undefined;
+    const verify = async () => {
+      const requestedContext = allowedRoles?.length === 1 ? allowedRoles[0] : undefined;
+
+      try {
+        const resp = await api.get("/api/verify_bearer", {
+          headers: requestedContext ? { "X-Auth-Context": requestedContext } : undefined,
+        });
+        if (cancelled) return;
+        const role = resp?.data?.role as "client" | "lawyer" | "super_admin" | undefined;
         if (allowedRoles && role && !allowedRoles.includes(role)) {
           setIsAuth(false);
           return;
         }
         setIsAuth(true);
-      })
-      .catch(() => {
+      } catch {
+        if (cancelled) return;
+        // For super_admin: attempt silent re-auth using stored nsec before giving up.
+        if (getActiveAuthContext() === "super_admin") {
+          const result = await silentSuperAdminLogin();
+          if (cancelled) return;
+          if (result) {
+            setAccessToken(result.token);
+            setNpub(result.npub);
+            setIsAuth(true);
+            return;
+          }
+        }
         setIsAuth(false);
-      });
-  }, [allowedRoles]);
+      }
+    };
+
+    verify();
+    return () => { cancelled = true; };
+  }, [allowedRoles, setAccessToken, setNpub]);
 
   if (isAuth === null) {
-    return null; // or a spinner
+    return null;
   }
 
   if (!isAuth) {

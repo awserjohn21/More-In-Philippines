@@ -87,7 +87,7 @@ pub async fn verify_lawyer_login(
     // 🔍 Lookup user
     let maybe_user = sqlx::query_as!(
         UserInfo,
-        "SELECT id, npub, is_lawyer FROM users WHERE npub = $1",
+        "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback FROM users WHERE npub = $1",
         form.npub
     )
     .fetch_optional(pool.get_ref())
@@ -105,7 +105,7 @@ pub async fn verify_lawyer_login(
             println!("Lawyer not found, inserting new user with is_lawyer=false: {}", form.npub);
             match sqlx::query_as!(
                 UserInfo,
-                "INSERT INTO users (npub, is_lawyer) VALUES ($1, false) RETURNING id, npub, is_lawyer",
+                "INSERT INTO users (npub, is_lawyer, approval_status) VALUES ($1, false, 'approved') RETURNING id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback",
                 form.npub
             )
             .fetch_one(pool.get_ref())
@@ -231,6 +231,33 @@ pub async fn verify_lawyer_login(
                 "token": access_token
             }));
     }
+    // 🚨 Check approval status — blocks login until Super Admin approves
+    match user.approval_status.as_str() {
+        "pending" => {
+            return HttpResponse::Ok()
+                .cookie(access_cookie)
+                .cookie(refresh_cookie)
+                .json(serde_json::json!({
+                    "status": "pending_approval",
+                    "message": "Your account is pending Super Admin approval.",
+                    "npub": user.npub,
+                    "token": access_token
+                }));
+        }
+        "rejected" => {
+            return HttpResponse::Ok()
+                .cookie(access_cookie)
+                .cookie(refresh_cookie)
+                .json(serde_json::json!({
+                    "status": "rejected",
+                    "message": "Your application was rejected.",
+                    "feedback": user.rejection_feedback,
+                    "npub": user.npub,
+                    "token": access_token
+                }));
+        }
+        _ => {} // "approved" — fall through to dashboard
+    }
     // ✅ Verified lawyer login
     let _ = sqlx::query!("UPDATE rooms SET active = TRUE WHERE room_id = $1", user.id)
         .execute(pool.get_ref())
@@ -258,7 +285,7 @@ pub async fn promote_user(
     println!("Promoting user: {}", form.npub);
     let maybe_user = sqlx::query_as!(
         UserInfo,
-        "SELECT id, npub, is_lawyer FROM users WHERE npub = $1",
+        "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback FROM users WHERE npub = $1",
         form.npub
     )
     .fetch_optional(pool.get_ref())
@@ -295,8 +322,8 @@ pub async fn promote_user(
         }));
     }
 
-    // ✅ Promote user to lawyer
-    match sqlx::query!("UPDATE users SET is_lawyer = TRUE WHERE npub = $1", user.npub)
+    // ✅ Promote user to lawyer — set approval_status to pending (awaits Super Admin review)
+    match sqlx::query!("UPDATE users SET is_lawyer = TRUE, approval_status = 'pending' WHERE npub = $1", user.npub)
         .execute(pool.get_ref())
         .await
     {

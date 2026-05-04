@@ -33,10 +33,15 @@ pub async fn register_user(
 ) -> impl Responder {
     let user_result = sqlx::query!(
         "
-        INSERT INTO users (npub, is_lawyer)
-        VALUES ($1, $2)
+        INSERT INTO users (npub, is_lawyer, approval_status)
+        VALUES ($1, $2, CASE WHEN $2 THEN 'pending' ELSE 'approved' END)
         ON CONFLICT (npub)
-        DO UPDATE SET is_lawyer = users.is_lawyer OR EXCLUDED.is_lawyer
+        DO UPDATE SET
+            is_lawyer = users.is_lawyer OR EXCLUDED.is_lawyer,
+            approval_status = CASE
+                WHEN NOT users.is_lawyer AND EXCLUDED.is_lawyer THEN 'pending'
+                ELSE users.approval_status
+            END
         RETURNING id, npub, is_lawyer
         ",
         form.npub,
@@ -55,6 +60,16 @@ pub async fn register_user(
                         "code": "ROOM_CREATE_FAILED"
                     }));
                 }
+            }
+
+            if let Some(sid) = form.submission_id {
+                let _ = sqlx::query!(
+                    "UPDATE affidavit_screening_submissions SET lawyer_id = $1 WHERE id = $2 AND lawyer_id IS NULL",
+                    user.id,
+                    sid
+                )
+                .execute(pool.get_ref())
+                .await;
             }
 
             info!(user_id = user.id, npub = %user.npub, is_lawyer = user.is_lawyer, "[AUTH] user registered");

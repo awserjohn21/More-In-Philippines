@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE users SET is_lawyer = TRUE WHERE npub = $1",
+  "query": "UPDATE users SET approval_status = 'approved' WHERE npub = $1",
   "describe": {
     "columns": [],
     "parameters": {
@@ -10,5 +10,5 @@
     },
     "nullable": []
   },
-  "hash": "4310bb0175511c30d09d5d13d84fd914f79df44de662f5eee2ba1de5c5f3c602"
+  "hash": "2fc8ffade5ebb82d0ced896667d51d3c1dacdd2286dfb6897c4afc84f2828e12"
 }

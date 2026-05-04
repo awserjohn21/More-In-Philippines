@@ -6,7 +6,7 @@ import { Link, useNavigate } from "react-router-dom";
 import axios from "axios";
 import { API_URL } from "../../../../config/api";
 import { generateSecretKey, getPublicKey, nip19 } from "nostr-tools";
-import { useRegisterState, useProfileState } from '../../../States/AuthStates';
+import { useRegisterState, useProfileState, useAffidavitState } from '../../../States/AuthStates';
 import { publishBadge, publishMetadata } from "../../../Utils/NostrUtilsMan";
 import { showAlert } from "../../../Utils/AlertContext";
 import { extractApiError } from "../../../Utils/apiClient";
@@ -14,6 +14,7 @@ import { extractApiError } from "../../../Utils/apiClient";
 function step4() {
     const { formData: registerData, clearFormData } = useRegisterState((state) => state);
     const { formData: profileData, clearFormData: clearProfileData } = useProfileState((state) => state);
+    const { formData: affidavitData } = useAffidavitState((state) => state);
 
     const [npub, setNpub] = useState("");
     const [nsec, setNsec] = useState("");
@@ -39,7 +40,8 @@ function step4() {
         try {
             const userinfo = await axios.post(`${API_URL}/api/signup`, {
                 npub: newNpub,
-                is_lawyer: true
+                is_lawyer: true,
+                submission_id: affidavitData.submissionId ?? undefined,
             });
 
             console.log(userinfo.data)
@@ -139,15 +141,30 @@ function step4() {
                             </Form.Group>
 
                             {signupComplete && (
-                                <div className="text-success mb-3">
-                                    ✅ Signup successful. You can now proceed to login.
+                                <div className="alert alert-warning mt-3 mb-0">
+                                    <strong>Account pending Super Admin approval</strong>
+                                    <p className="mb-2 mt-1" style={{ fontSize: "0.9rem" }}>
+                                        Your lawyer account is under review. You will receive a Nostr DM at your npub once approved.
+                                    </p>
+                                    <div className="input-group input-group-sm mb-2">
+                                        <input
+                                            type="text"
+                                            className="form-control"
+                                            value={npub}
+                                            readOnly
+                                        />
+                                        <Button
+                                            variant="outline-secondary"
+                                            size="sm"
+                                            onClick={() => copyToClipboard(npub)}
+                                        >
+                                            Copy npub
+                                        </Button>
+                                    </div>
+                                    <Link to="/admin" className="btn btn-outline-secondary btn-sm">
+                                        Back to Login
+                                    </Link>
                                 </div>
-                            )}
-
-                            {signupComplete && (
-                                <Button variant="primary" onClick={() => navigate("/login")}>
-                                    Go to Login
-                                </Button>
                             )}
                         </div>
                     )}

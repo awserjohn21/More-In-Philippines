@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE users SET approval_status = 'rejected', rejection_feedback = $2 WHERE npub = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d396c0a7b5effa3f84e6a144cec368ce4f65581621412f36bac85047ec7e4e5f"
+}

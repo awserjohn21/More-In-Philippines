@@ -70,9 +70,9 @@ export type AffidavitType = {
 export type TokenType = {
     accessToken: string | null;
     npub: string | null;
-    authContext: "client" | "lawyer" | null;
+    authContext: "client" | "lawyer" | "super_admin" | null;
     setAccessToken: (token: string | null) => void;
     setNpub: (npub: string | null) => void;
-    setAuthContext: (context: "client" | "lawyer" | null) => void;
+    setAuthContext: (context: "client" | "lawyer" | "super_admin" | null) => void;
     clearAccessToken: () => void;
 }

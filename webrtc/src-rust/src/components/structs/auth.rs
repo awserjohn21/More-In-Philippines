@@ -1,7 +1,7 @@
 use std::collections::HashMap;
-
 use std::sync::Mutex;
 
+use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
 
 
@@ -14,7 +14,9 @@ pub struct SignupRequest {
     /// Nostr public key (npub) of the user.
     pub npub: String,
     /// Whether the user is registering as a lawyer.
-    pub is_lawyer: bool
+    pub is_lawyer: bool,
+    /// Optional affidavit submission ID to backfill lawyer_id after user creation.
+    pub submission_id: Option<i64>,
 }
 
 /// Request payload for initial login challenge request.
@@ -159,12 +161,36 @@ pub struct Claims {
 /// Essential user information for session state.
 #[derive(Serialize, Deserialize)]
 pub struct UserInfo {
-    /// Database ID of the user.
     pub id: i32,
-    /// Nostr public key of the user.
     pub npub: String,
-    /// Whether the user has a lawyer role.
-    pub is_lawyer: bool
+    pub is_lawyer: bool,
+    pub approval_status: String,
+    pub is_super_admin: bool,
+    pub rejection_feedback: Option<String>,
+}
+
+/// Request body for approve/reject endpoints.
+#[derive(Deserialize)]
+pub struct ReviewLawyerRequest {
+    pub feedback: Option<String>,
+}
+
+/// One row in the Super Admin lawyer applications list.
+#[derive(Debug, Serialize, Deserialize, sqlx::FromRow)]
+pub struct PendingLawyerItem {
+    pub user_id: i32,
+    pub npub: String,
+    pub approval_status: String,
+    pub rejection_feedback: Option<String>,
+    pub reviewed_at: Option<NaiveDateTime>,
+    pub full_name: Option<String>,
+    pub country: Option<String>,
+    pub lawyer_registry_website: Option<String>,
+    pub classification_label: Option<String>,
+    pub classification_confidence: Option<f64>,
+    pub created_at: Option<NaiveDateTime>,
+    pub submission_id: Option<i64>,
+    pub submission_status: Option<String>,
 }
 
 /// Detailed information about a signed-up lawyer.

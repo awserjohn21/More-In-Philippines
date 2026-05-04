@@ -57,6 +57,16 @@ function Login() {
     if (verifyResp.data.status === "needs_verification") {
       const redirectNpub = verifyResp.data.npub || npub;
       navigate(`/admin/signup?npub=${encodeURIComponent(redirectNpub)}`);
+    } else if (verifyResp.data.status === "pending_approval") {
+      showAlert(
+        "Your account is pending Super Admin approval. You will receive a Nostr DM at your npub when approved.",
+        "warning"
+      );
+    } else if (verifyResp.data.status === "rejected") {
+      const feedbackLine = verifyResp.data.feedback
+        ? ` Reason: ${verifyResp.data.feedback}`
+        : "";
+      showAlert(`Your application was rejected.${feedbackLine}`, "danger");
     } else {
       showAlert(verifyResp.data.message || "Login successful", "success");
       navigate("/admin/dashboard");
