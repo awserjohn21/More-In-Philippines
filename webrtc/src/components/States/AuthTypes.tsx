@@ -54,7 +54,9 @@ export type AffidavitType = {
     formData: {
         npub: string              // populated from login before entering wizard
         submissionId: number | null
-        fullName: string
+        firstName: string
+        middleInitial: string
+        lastName: string
         country: string
         address: string
         idCardImage: string          // base64 data URL of the lawyer ID card

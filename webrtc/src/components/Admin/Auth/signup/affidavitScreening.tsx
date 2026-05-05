@@ -3,7 +3,7 @@ import {
     Box,
     Stack,
     Typography,
-    CircularProgress,
+    LinearProgress,
     Button,
     Alert,
     AlertTitle,
@@ -226,7 +226,7 @@ const AffidavitScreening = ({ onNext, onPrev }: SignupProps) => {
                             <Typography variant="subtitle2">Embossed Seal Detection</Typography>
                         </Stack>
                         <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
-                            <CircularProgress size={16} />
+                            <LinearProgress sx={{ flex: 1, height: 4, borderRadius: 1 }} />
                             <Typography variant="body2" color="text.secondary">
                                 Scanning lower-left region for circular embossed impression...
                             </Typography>
@@ -323,9 +323,9 @@ const AffidavitScreening = ({ onNext, onPrev }: SignupProps) => {
 
                 {/* ── Polling ── */}
                 {phase === "polling" && (
-                    <Stack spacing={2} sx={{ alignItems: "center", py: 3 }}>
-                        <CircularProgress size={48} />
-                        <Typography variant="body1">Screening your affidavit with AI...</Typography>
+                    <Stack spacing={2} sx={{ py: 3 }}>
+                        <Typography variant="body1" sx={{ fontWeight: 500 }}>Screening your affidavit with AI...</Typography>
+                        <LinearProgress sx={{ height: 8, borderRadius: 1 }} />
                         <Typography variant="body2" color="text.secondary">
                             This may take up to 90 seconds. Please wait.
                         </Typography>

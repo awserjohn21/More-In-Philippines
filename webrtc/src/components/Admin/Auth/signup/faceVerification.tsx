@@ -12,12 +12,12 @@ import {
     isEyebrowsRaised,
     isSmiling
 } from '../../../Utils/LivenessUtils';
-import axios from 'axios';
 import { Camera, CameraType } from 'react-camera-pro';
+import { compressImage, IMAGE_LIMITS } from '../../../Utils/imageUtils';
 import { verifyFaces } from '../../../Utils/FaceMatch';
-import { useIdState } from '../../../States/AuthStates';
+import { useIdState, useAffidavitState } from '../../../States/AuthStates';
+import api from '../../../Utils/apiClient';
 import { SignupFaceProps } from '../../../Props/SignupProps';
-import { API_URL } from '../../../../config/api';
 import { nip19 } from "nostr-tools";
 import { publishBadge } from '../../../Utils/NostrUtilsMan';
 import { showAlert } from "../../../Utils/AlertContext";
@@ -47,6 +47,13 @@ const errMessages = {
     canvas: "Canvas is not supported.",
 };
 
+function base64ToBlob(b64: string, type: string): Blob {
+    const binary = atob(b64.replace(/^data:[^;]+;base64,/, ""));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return new Blob([bytes], { type });
+}
+
 type UiPhase = "ready" | "active" | "retry" | "failure" | "success";
 
 const Step3: React.FC<SignupFaceProps> = ({ isExisting, onNext, onPrev }) => {
@@ -66,8 +73,11 @@ const Step3: React.FC<SignupFaceProps> = ({ isExisting, onNext, onPrev }) => {
     const [uiPhase, setUiPhase] = useState<UiPhase>("ready");
     // Per-challenge green flash — Doherty Threshold (<400ms visible feedback)
     const [challengeFeedback, setChallengeFeedback] = useState<"pass" | null>(null);
+    // Interstitial phase between last challenge pass and countdown start
+    const [getReadyPhase, setGetReadyPhase] = useState(false);
 
     const { formData } = useIdState((state) => state);
+    const { formData: affidavitData } = useAffidavitState((state) => state);
 
     useEffect(() => {
         const loadModels = async () => {
@@ -149,10 +159,20 @@ const Step3: React.FC<SignupFaceProps> = ({ isExisting, onNext, onPrev }) => {
     }, [currentChallenge, passedChallenges, isVerified, uiPhase]);
 
     useEffect(() => {
-        if (isVerified && videoRef.current) {
+        if (!isVerified || !videoRef.current) return;
+
+        // Show a 1.5s "get ready" overlay so the user can read the hold-still
+        // instruction before the countdown begins.
+        setGetReadyPhase(true);
+
+        let countdownInterval: ReturnType<typeof setInterval>;
+        let photoTimer: ReturnType<typeof setTimeout>;
+
+        const getReadyTimer = setTimeout(() => {
+            setGetReadyPhase(false);
             setCountdown(5);
 
-            const countdownInterval = setInterval(() => {
+            countdownInterval = setInterval(() => {
                 setCountdown((prev) => {
                     if (prev !== null && prev > 1) return prev - 1;
                     clearInterval(countdownInterval);
@@ -160,7 +180,7 @@ const Step3: React.FC<SignupFaceProps> = ({ isExisting, onNext, onPrev }) => {
                 });
             }, 1000);
 
-            const photoTimer = setTimeout(() => {
+            photoTimer = setTimeout(() => {
                 const photo = videoRef.current?.takePhoto();
                 if (typeof photo === 'string') {
                     setImage(photo);
@@ -170,21 +190,46 @@ const Step3: React.FC<SignupFaceProps> = ({ isExisting, onNext, onPrev }) => {
                 }
                 setCountdown(null);
             }, 5000);
+        }, 1500);
 
-            return () => {
-                clearTimeout(photoTimer);
-                clearInterval(countdownInterval);
-                setCountdown(null);
-            };
-        }
+        return () => {
+            clearTimeout(getReadyTimer);
+            clearInterval(countdownInterval);
+            clearTimeout(photoTimer);
+            setGetReadyPhase(false);
+            setCountdown(null);
+        };
     }, [isVerified]);
 
     useEffect(() => {
         const FaceMatchVerification = async () => {
             const distance = await verifyFaces(image, formData.id);
             setIsfaceVerified(distance < 0.5);
-            // Drive phase from face match result — failure (Image 3) or success (Screen 5)
-            setUiPhase(distance < 0.5 ? "success" : "failure");
+            if (distance < 0.5) {
+                // Compress selfie and persist to PostgreSQL — non-blocking
+                try {
+                    const { maxWidthPx, quality } = IMAGE_LIMITS.selfie;
+                    const compressed = await compressImage(image, maxWidthPx, quality);
+                    if (affidavitData.submissionId) {
+                        await api.patch(
+                            `/affidavit_screening/submissions/${affidavitData.submissionId}/selfie`,
+                            { selfie_key: compressed }
+                        );
+                    }
+                    // ── AWS S3 path (restore when credentials are active) ─────────────────
+                    // const uploadResp = await axios.post(`${API_URL}/api/upload/selfie`, { file_type: "image/jpeg" });
+                    // await axios.put(uploadResp.data.upload_url, base64ToBlob(image, "image/jpeg"), { headers: { "Content-Type": "image/jpeg" } });
+                    // const selfieKey = uploadResp.data.file_key;
+                    // if (affidavitData.submissionId && selfieKey) {
+                    //     await api.patch(`/affidavit_screening/submissions/${affidavitData.submissionId}/selfie`, { selfie_key: selfieKey });
+                    // }
+                } catch {
+                    // non-blocking — selfie persistence failure does not abort verification
+                }
+                setUiPhase("success");
+            } else {
+                setUiPhase("failure");
+            }
         };
 
         if (image && formData.id) {
@@ -198,6 +243,7 @@ const Step3: React.FC<SignupFaceProps> = ({ isExisting, onNext, onPrev }) => {
         setCurrentChallenge(getRandomChallenge([...challenges]));
         setPassedChallenges([]);
         setIsVerified(false);
+        setGetReadyPhase(false);
         setCountdown(null);
         setImage("");
         setIsfaceVerified(false);
@@ -337,8 +383,20 @@ const Step3: React.FC<SignupFaceProps> = ({ isExisting, onNext, onPrev }) => {
                                 aspectRatio={1}
                                 errorMessages={errMessages}
                             />
+                            {/* Get-ready interstitial — 1.5s after all challenges pass, before countdown */}
+                            {isVerified && getReadyPhase && (
+                                <Box sx={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", bgcolor: "rgba(0,0,0,0.78)", px: 2 }}>
+                                    <CheckCircleIcon sx={{ fontSize: 52, color: "success.main", mb: 1.5 }} />
+                                    <Typography variant="body1" sx={{ fontWeight: "bold", color: "white", textAlign: "center", lineHeight: 1.4 }}>
+                                        All challenges passed!
+                                    </Typography>
+                                    <Typography variant="body2" sx={{ color: "rgba(255,255,255,0.85)", textAlign: "center", mt: 0.75 }}>
+                                        Hold still and look straight at the camera.
+                                    </Typography>
+                                </Box>
+                            )}
                             {/* Countdown overlaid on top so videoRef remains attached */}
-                            {isVerified && countdown !== null && (
+                            {isVerified && !getReadyPhase && countdown !== null && (
                                 <Box sx={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", bgcolor: "rgba(0,0,0,0.55)" }}>
                                     <Typography variant="h2" sx={{ fontWeight: "bold", color: "white" }}>
                                         {countdown}
@@ -375,14 +433,20 @@ const Step3: React.FC<SignupFaceProps> = ({ isExisting, onNext, onPrev }) => {
 
                     <Typography variant="h6" sx={{ textAlign: "center", fontWeight: "bold", mb: 0.5 }}>
                         {isVerified
-                            ? `Taking photo in ${countdown}…`
+                            ? getReadyPhase
+                                ? "Get ready!"
+                                : countdown !== null
+                                ? `Taking photo in ${countdown}…`
+                                : "Processing photo…"
                             : currentChallenge
                             ? `Challenge ${passedChallenges.length + 1} of 3 — ${friendlyChallengeText(currentChallenge)}`
                             : "Loading…"}
                     </Typography>
                     <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center" }}>
                         {isVerified
-                            ? "Hold still and look straight at the camera."
+                            ? getReadyPhase
+                                ? "The photo will be taken in just a moment."
+                                : "Hold still and look straight at the camera."
                             : "Perform the action shown above."}
                     </Typography>
                 </Box>

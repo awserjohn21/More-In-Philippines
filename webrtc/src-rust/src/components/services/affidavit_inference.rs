@@ -252,24 +252,44 @@ pub async fn run_affidavit_screening<C: InferenceClient>(
     affidavit_key: &str,
     full_name: &str, // retained for processor compatibility; not used in classification
 ) -> Result<AffidavitComplianceOutcome, InferenceError> {
-    // 1. Get presigned URL for the original affidavit scan from S3.
-    let presigned_url = presign_document_key(affidavit_key)
-        .await
-        .map_err(|e| InferenceError::ImageFetch(format!("presign: {e}")))?;
-
-    // 2. Download image bytes.
-    let img_bytes: Vec<u8> = reqwest::get(&presigned_url)
-        .await
-        .map_err(|e| InferenceError::ImageFetch(e.to_string()))?
-        .bytes()
-        .await
-        .map_err(|e| InferenceError::ImageFetch(e.to_string()))?
-        .to_vec();
+    // ── Image fetch: PostgreSQL placeholder path vs AWS S3 path ─────────────────
+    //
+    // TEMPORARY — AWS S3 DISABLED:
+    // When the affidavit_key is a base64 data URL (starts with "data:"), the image
+    // was stored directly in PostgreSQL instead of S3. Decode it in-process.
+    // When S3 is restored, keys will be plain S3 object paths (e.g. "affidavit-uploads/uuid.jpg")
+    // and the else branch below handles them. No other code needs to change on S3 restore —
+    // just update affidavitApi.ts on the frontend to re-enable the S3 upload block.
+    let img_bytes: Vec<u8> = if affidavit_key.starts_with("data:") {
+        // PostgreSQL placeholder: decode base64 data URL directly (no S3 download).
+        let b64 = affidavit_key
+            .splitn(2, ',')
+            .nth(1)
+            .ok_or_else(|| InferenceError::ImageFetch("malformed base64 data URL".into()))?;
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .map_err(|e| InferenceError::ImageFetch(format!("base64 decode: {e}")))?
+    } else {
+        // ── AWS S3 path (active when credentials are configured) ──────────────
+        // 1. Get presigned URL for the affidavit scan from S3.
+        let presigned_url = presign_document_key(affidavit_key)
+            .await
+            .map_err(|e| InferenceError::ImageFetch(format!("presign: {e}")))?;
+        // 2. Download image bytes.
+        reqwest::get(&presigned_url)
+            .await
+            .map_err(|e| InferenceError::ImageFetch(e.to_string()))?
+            .bytes()
+            .await
+            .map_err(|e| InferenceError::ImageFetch(e.to_string()))?
+            .to_vec()
+    };
 
     info!(
-        "[affidavit] downloaded {} bytes for key={} full_name={}",
+        "[affidavit] got {} bytes for key={} full_name={}",
         img_bytes.len(),
-        affidavit_key,
+        if affidavit_key.starts_with("data:") { "<base64-pg>" } else { affidavit_key },
         full_name
     );
 
