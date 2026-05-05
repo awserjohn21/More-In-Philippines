@@ -1,14 +1,239 @@
 import React, { useState, useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Container, Row, Col, Form, Button, Spinner } from "react-bootstrap";
 import { jsPDF } from "jspdf";
+import {
+    Box, Typography, Button, Stack, LinearProgress,
+    TextField, CircularProgress, Alert, AlertTitle, Divider, Fade, Autocomplete,
+} from "@mui/material";
+import UploadFileIcon from "@mui/icons-material/UploadFile";
+import DownloadIcon from "@mui/icons-material/Download";
+import PrintIcon from "@mui/icons-material/Print";
+import DescriptionIcon from "@mui/icons-material/Description";
+import CheckCircleIcon from "@mui/icons-material/CheckCircle";
+import { keyframes } from "@mui/system";
 
 import { SignupProps } from "../../../Props/SignupProps";
+
+// ── Country list ──────────────────────────────────────────────────────────────
+// Philippines is pinned first (primary market). All 195 UN-recognised states follow
+// alphabetically. FATF-blacklisted countries (🇰🇵 North Korea, 🇮🇷 Iran, 🇲🇲 Myanmar)
+// are included — exclusion is a Super Admin responsibility at the review layer.
+// Flags are Unicode regional indicator pairs derived from ISO 3166-1 alpha-2 codes.
+type CountryOption = { label: string; flag: string };
+const COUNTRIES: CountryOption[] = [
+    { label: "Philippines", flag: "🇵🇭" },
+    { label: "Afghanistan",                      flag: "🇦🇫" },
+    { label: "Albania",                          flag: "🇦🇱" },
+    { label: "Algeria",                          flag: "🇩🇿" },
+    { label: "Andorra",                          flag: "🇦🇩" },
+    { label: "Angola",                           flag: "🇦🇴" },
+    { label: "Antigua and Barbuda",              flag: "🇦🇬" },
+    { label: "Argentina",                        flag: "🇦🇷" },
+    { label: "Armenia",                          flag: "🇦🇲" },
+    { label: "Australia",                        flag: "🇦🇺" },
+    { label: "Austria",                          flag: "🇦🇹" },
+    { label: "Azerbaijan",                       flag: "🇦🇿" },
+    { label: "Bahamas",                          flag: "🇧🇸" },
+    { label: "Bahrain",                          flag: "🇧🇭" },
+    { label: "Bangladesh",                       flag: "🇧🇩" },
+    { label: "Barbados",                         flag: "🇧🇧" },
+    { label: "Belarus",                          flag: "🇧🇾" },
+    { label: "Belgium",                          flag: "🇧🇪" },
+    { label: "Belize",                           flag: "🇧🇿" },
+    { label: "Benin",                            flag: "🇧🇯" },
+    { label: "Bhutan",                           flag: "🇧🇹" },
+    { label: "Bolivia",                          flag: "🇧🇴" },
+    { label: "Bosnia and Herzegovina",           flag: "🇧🇦" },
+    { label: "Botswana",                         flag: "🇧🇼" },
+    { label: "Brazil",                           flag: "🇧🇷" },
+    { label: "Brunei",                           flag: "🇧🇳" },
+    { label: "Bulgaria",                         flag: "🇧🇬" },
+    { label: "Burkina Faso",                     flag: "🇧🇫" },
+    { label: "Burundi",                          flag: "🇧🇮" },
+    { label: "Cabo Verde",                       flag: "🇨🇻" },
+    { label: "Cambodia",                         flag: "🇰🇭" },
+    { label: "Cameroon",                         flag: "🇨🇲" },
+    { label: "Canada",                           flag: "🇨🇦" },
+    { label: "Central African Republic",         flag: "🇨🇫" },
+    { label: "Chad",                             flag: "🇹🇩" },
+    { label: "Chile",                            flag: "🇨🇱" },
+    { label: "China",                            flag: "🇨🇳" },
+    { label: "Colombia",                         flag: "🇨🇴" },
+    { label: "Comoros",                          flag: "🇰🇲" },
+    { label: "Congo (Democratic Republic)",      flag: "🇨🇩" },
+    { label: "Congo (Republic)",                 flag: "🇨🇬" },
+    { label: "Costa Rica",                       flag: "🇨🇷" },
+    { label: "Croatia",                          flag: "🇭🇷" },
+    { label: "Cuba",                             flag: "🇨🇺" },
+    { label: "Cyprus",                           flag: "🇨🇾" },
+    { label: "Czech Republic",                   flag: "🇨🇿" },
+    { label: "Denmark",                          flag: "🇩🇰" },
+    { label: "Djibouti",                         flag: "🇩🇯" },
+    { label: "Dominica",                         flag: "🇩🇲" },
+    { label: "Dominican Republic",               flag: "🇩🇴" },
+    { label: "Ecuador",                          flag: "🇪🇨" },
+    { label: "Egypt",                            flag: "🇪🇬" },
+    { label: "El Salvador",                      flag: "🇸🇻" },
+    { label: "Equatorial Guinea",                flag: "🇬🇶" },
+    { label: "Eritrea",                          flag: "🇪🇷" },
+    { label: "Estonia",                          flag: "🇪🇪" },
+    { label: "Eswatini",                         flag: "🇸🇿" },
+    { label: "Ethiopia",                         flag: "🇪🇹" },
+    { label: "Fiji",                             flag: "🇫🇯" },
+    { label: "Finland",                          flag: "🇫🇮" },
+    { label: "France",                           flag: "🇫🇷" },
+    { label: "Gabon",                            flag: "🇬🇦" },
+    { label: "Gambia",                           flag: "🇬🇲" },
+    { label: "Georgia",                          flag: "🇬🇪" },
+    { label: "Germany",                          flag: "🇩🇪" },
+    { label: "Ghana",                            flag: "🇬🇭" },
+    { label: "Greece",                           flag: "🇬🇷" },
+    { label: "Grenada",                          flag: "🇬🇩" },
+    { label: "Guatemala",                        flag: "🇬🇹" },
+    { label: "Guinea",                           flag: "🇬🇳" },
+    { label: "Guinea-Bissau",                    flag: "🇬🇼" },
+    { label: "Guyana",                           flag: "🇬🇾" },
+    { label: "Haiti",                            flag: "🇭🇹" },
+    { label: "Honduras",                         flag: "🇭🇳" },
+    { label: "Hungary",                          flag: "🇭🇺" },
+    { label: "Iceland",                          flag: "🇮🇸" },
+    { label: "India",                            flag: "🇮🇳" },
+    { label: "Indonesia",                        flag: "🇮🇩" },
+    { label: "Iran",                             flag: "🇮🇷" },
+    { label: "Iraq",                             flag: "🇮🇶" },
+    { label: "Ireland",                          flag: "🇮🇪" },
+    { label: "Israel",                           flag: "🇮🇱" },
+    { label: "Italy",                            flag: "🇮🇹" },
+    { label: "Jamaica",                          flag: "🇯🇲" },
+    { label: "Japan",                            flag: "🇯🇵" },
+    { label: "Jordan",                           flag: "🇯🇴" },
+    { label: "Kazakhstan",                       flag: "🇰🇿" },
+    { label: "Kenya",                            flag: "🇰🇪" },
+    { label: "Kiribati",                         flag: "🇰🇮" },
+    { label: "Kuwait",                           flag: "🇰🇼" },
+    { label: "Kyrgyzstan",                       flag: "🇰🇬" },
+    { label: "Laos",                             flag: "🇱🇦" },
+    { label: "Latvia",                           flag: "🇱🇻" },
+    { label: "Lebanon",                          flag: "🇱🇧" },
+    { label: "Lesotho",                          flag: "🇱🇸" },
+    { label: "Liberia",                          flag: "🇱🇷" },
+    { label: "Libya",                            flag: "🇱🇾" },
+    { label: "Liechtenstein",                    flag: "🇱🇮" },
+    { label: "Lithuania",                        flag: "🇱🇹" },
+    { label: "Luxembourg",                       flag: "🇱🇺" },
+    { label: "Madagascar",                       flag: "🇲🇬" },
+    { label: "Malawi",                           flag: "🇲🇼" },
+    { label: "Malaysia",                         flag: "🇲🇾" },
+    { label: "Maldives",                         flag: "🇲🇻" },
+    { label: "Mali",                             flag: "🇲🇱" },
+    { label: "Malta",                            flag: "🇲🇹" },
+    { label: "Marshall Islands",                 flag: "🇲🇭" },
+    { label: "Mauritania",                       flag: "🇲🇷" },
+    { label: "Mauritius",                        flag: "🇲🇺" },
+    { label: "Mexico",                           flag: "🇲🇽" },
+    { label: "Micronesia",                       flag: "🇫🇲" },
+    { label: "Moldova",                          flag: "🇲🇩" },
+    { label: "Monaco",                           flag: "🇲🇨" },
+    { label: "Mongolia",                         flag: "🇲🇳" },
+    { label: "Montenegro",                       flag: "🇲🇪" },
+    { label: "Morocco",                          flag: "🇲🇦" },
+    { label: "Mozambique",                       flag: "🇲🇿" },
+    { label: "Myanmar",                          flag: "🇲🇲" },
+    { label: "Namibia",                          flag: "🇳🇦" },
+    { label: "Nauru",                            flag: "🇳🇷" },
+    { label: "Nepal",                            flag: "🇳🇵" },
+    { label: "Netherlands",                      flag: "🇳🇱" },
+    { label: "New Zealand",                      flag: "🇳🇿" },
+    { label: "Nicaragua",                        flag: "🇳🇮" },
+    { label: "Niger",                            flag: "🇳🇪" },
+    { label: "Nigeria",                          flag: "🇳🇬" },
+    { label: "North Korea",                      flag: "🇰🇵" },
+    { label: "North Macedonia",                  flag: "🇲🇰" },
+    { label: "Norway",                           flag: "🇳🇴" },
+    { label: "Oman",                             flag: "🇴🇲" },
+    { label: "Pakistan",                         flag: "🇵🇰" },
+    { label: "Palau",                            flag: "🇵🇼" },
+    { label: "Palestine",                        flag: "🇵🇸" },
+    { label: "Panama",                           flag: "🇵🇦" },
+    { label: "Papua New Guinea",                 flag: "🇵🇬" },
+    { label: "Paraguay",                         flag: "🇵🇾" },
+    { label: "Peru",                             flag: "🇵🇪" },
+    { label: "Poland",                           flag: "🇵🇱" },
+    { label: "Portugal",                         flag: "🇵🇹" },
+    { label: "Qatar",                            flag: "🇶🇦" },
+    { label: "Romania",                          flag: "🇷🇴" },
+    { label: "Russia",                           flag: "🇷🇺" },
+    { label: "Rwanda",                           flag: "🇷🇼" },
+    { label: "Saint Kitts and Nevis",            flag: "🇰🇳" },
+    { label: "Saint Lucia",                      flag: "🇱🇨" },
+    { label: "Saint Vincent and the Grenadines", flag: "🇻🇨" },
+    { label: "Samoa",                            flag: "🇼🇸" },
+    { label: "San Marino",                       flag: "🇸🇲" },
+    { label: "Sao Tome and Principe",            flag: "🇸🇹" },
+    { label: "Saudi Arabia",                     flag: "🇸🇦" },
+    { label: "Senegal",                          flag: "🇸🇳" },
+    { label: "Serbia",                           flag: "🇷🇸" },
+    { label: "Seychelles",                       flag: "🇸🇨" },
+    { label: "Sierra Leone",                     flag: "🇸🇱" },
+    { label: "Singapore",                        flag: "🇸🇬" },
+    { label: "Slovakia",                         flag: "🇸🇰" },
+    { label: "Slovenia",                         flag: "🇸🇮" },
+    { label: "Solomon Islands",                  flag: "🇸🇧" },
+    { label: "Somalia",                          flag: "🇸🇴" },
+    { label: "South Africa",                     flag: "🇿🇦" },
+    { label: "South Korea",                      flag: "🇰🇷" },
+    { label: "South Sudan",                      flag: "🇸🇸" },
+    { label: "Spain",                            flag: "🇪🇸" },
+    { label: "Sri Lanka",                        flag: "🇱🇰" },
+    { label: "Sudan",                            flag: "🇸🇩" },
+    { label: "Suriname",                         flag: "🇸🇷" },
+    { label: "Sweden",                           flag: "🇸🇪" },
+    { label: "Switzerland",                      flag: "🇨🇭" },
+    { label: "Syria",                            flag: "🇸🇾" },
+    { label: "Taiwan",                           flag: "🇹🇼" },
+    { label: "Tajikistan",                       flag: "🇹🇯" },
+    { label: "Tanzania",                         flag: "🇹🇿" },
+    { label: "Thailand",                         flag: "🇹🇭" },
+    { label: "Timor-Leste",                      flag: "🇹🇱" },
+    { label: "Togo",                             flag: "🇹🇬" },
+    { label: "Tonga",                            flag: "🇹🇴" },
+    { label: "Trinidad and Tobago",              flag: "🇹🇹" },
+    { label: "Tunisia",                          flag: "🇹🇳" },
+    { label: "Turkey",                           flag: "🇹🇷" },
+    { label: "Turkmenistan",                     flag: "🇹🇲" },
+    { label: "Tuvalu",                           flag: "🇹🇻" },
+    { label: "Uganda",                           flag: "🇺🇬" },
+    { label: "Ukraine",                          flag: "🇺🇦" },
+    { label: "United Arab Emirates",             flag: "🇦🇪" },
+    { label: "United Kingdom",                   flag: "🇬🇧" },
+    { label: "United States",                    flag: "🇺🇸" },
+    { label: "Uruguay",                          flag: "🇺🇾" },
+    { label: "Uzbekistan",                       flag: "🇺🇿" },
+    { label: "Vanuatu",                          flag: "🇻🇺" },
+    { label: "Vatican City",                     flag: "🇻🇦" },
+    { label: "Venezuela",                        flag: "🇻🇪" },
+    { label: "Vietnam",                          flag: "🇻🇳" },
+    { label: "Yemen",                            flag: "🇾🇪" },
+    { label: "Zambia",                           flag: "🇿🇲" },
+    { label: "Zimbabwe",                         flag: "🇿🇼" },
+];
 import { useAffidavitState, useIdState } from "../../../States/AuthStates";
 import { uploadAffidavitFile, createAffidavitSubmission } from "../../../Screening/affidavitApi";
 import { extractApiError } from "../../../Utils/apiClient";
 
-type Phase = "form" | "preview" | "upload" | "submitting";
+type Phase = "form" | "generating" | "preview" | "upload" | "submitting";
+
+const float = keyframes`
+  0%, 100% { transform: translateY(0); }
+  50%       { transform: translateY(-6px); }
+`;
+
+const genStages = [
+    { label: "Composing document structure...", progress: 18 },
+    { label: "Placing your ID card...",       progress: 52 },
+    { label: "Applying notarial layout...",     progress: 79 },
+    { label: "Finalizing PDF...",               progress: 94 },
+];
 
 const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
     const { formData, setFormData } = useAffidavitState((state) => state);
@@ -19,8 +244,10 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
     const [pdfBlobUrl, setPdfBlobUrl] = useState<string>("");
     const [uploadFile, setUploadFile] = useState<File | null>(null);
     const [error, setError] = useState("");
+    const [genStageIdx, setGenStageIdx] = useState(0);
+    const [genProgress, setGenProgress] = useState(0);
+    const [genDone, setGenDone] = useState(false);
 
-    // Sync npub from URL into form state on mount (survives Zustand resets)
     useEffect(() => {
         const urlNpub = searchParams.get("npub");
         if (urlNpub && !formData.npub) {
@@ -28,9 +255,40 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
         }
     }, []);
 
+    useEffect(() => {
+        if (phase !== "generating") return;
+        setGenStageIdx(0);
+        setGenProgress(genStages[0].progress);
+        setGenDone(false);
+
+        const timings = [0, 580, 1220, 1860];
+        const timers = timings.map((t, i) =>
+            setTimeout(() => {
+                setGenStageIdx(i);
+                setGenProgress(genStages[i].progress);
+            }, t)
+        );
+        const doneTimer = setTimeout(() => {
+            setGenProgress(100);
+            setGenDone(true);
+            setTimeout(() => setPhase("preview"), 420);
+        }, 2400);
+
+        return () => {
+            timers.forEach(clearTimeout);
+            clearTimeout(doneTimer);
+        };
+    }, [phase]);
+
     const handleInput = (key: string, e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
         setFormData(key, e.target.value);
     };
+
+    const fullName = [
+        formData.firstName,
+        formData.middleInitial ? formData.middleInitial + "." : "",
+        formData.lastName,
+    ].filter(Boolean).join(" ");
 
     const handleIdCardUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
@@ -39,7 +297,6 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
             reader.onload = () => {
                 const base64 = reader.result as string;
                 setFormData("idCardImage", base64);
-                // Also store in useIdState so faceVerification can use it later
                 setIdFormData("id", base64);
             };
             reader.readAsDataURL(file);
@@ -49,7 +306,7 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
     // ── Generate PDF ──────────────────────────────────────────────────────
 
     const generatePdf = () => {
-        if (!formData.fullName.trim() || !formData.country.trim() || !formData.address.trim()
+        if (!formData.firstName.trim() || !formData.lastName.trim() || !formData.country.trim() || !formData.address.trim()
             || !formData.idCardImage || !formData.lawyerRegistryWebsite.trim()) {
             setError("Please fill in all fields and upload your Lawyer ID card.");
             return;
@@ -58,24 +315,22 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
 
         const doc = new jsPDF({ unit: "mm", format: "a4" });
         const pageW = 210;
-        const margin = 15;          // left/right page margin
-        const contentW = 180;       // pageW - 2*margin
-        const numX = margin + 5;    // "1." "2." etc left position
-        const clauseX = margin + 18;// clause body text left edge (hanging indent)
+        const margin = 15;
+        const contentW = 180;
+        const numX = margin + 5;
+        const clauseX = margin + 18;
         const clauseW = contentW - 18;
         const lineH = 5.5;
         let y = margin + 4;
 
-        // ── Title ──────────────────────────────────────────────────────────
         doc.setFontSize(13);
         doc.setFont("helvetica", "bold");
         doc.text("AFFIDAVIT OF LAWYER", pageW / 2, y, { align: "center" });
         y += 9;
 
-        // ── Opening paragraph — bold name inline ───────────────────────────
         doc.setFontSize(10);
         const prefix = "I, ";
-        const nameStr = `ATTY. ${formData.fullName.toUpperCase()},`;
+        const nameStr = `ATTY. ${fullName.toUpperCase()},`;
         const suffixRaw = `of legal age, a citizen of ${formData.country}, with address at ${formData.address}, after having been duly sworn in accordance with law, hereby depose and state:`;
 
         doc.setFont("helvetica", "normal");
@@ -84,13 +339,11 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
         const nameW = doc.getTextWidth(nameStr);
         doc.setFont("helvetica", "normal");
 
-        // Line 1: "I, " (normal) + bold name — indented to clauseX to align with clause bodies
         doc.text(prefix, clauseX, y);
         doc.setFont("helvetica", "bold");
         doc.text(nameStr, clauseX + prefixW, y);
         doc.setFont("helvetica", "normal");
 
-        // Fill the rest of line 1 with as many suffix words as fit, wrap rest below
         const line1AvailW = clauseW - prefixW - nameW;
         const suffixWords = suffixRaw.split(" ");
         let line1Text = "";
@@ -112,7 +365,6 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
         }
         y += 4;
 
-        // ── Clause 1 — hanging indent ──────────────────────────────────────
         doc.text("1.", numX, y);
         const c1Lines = doc.splitTextToSize(
             "I am the person identified above as evidenced by my Integrated Bar of the Philippines ID:",
@@ -121,9 +373,8 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
         doc.text(c1Lines, clauseX, y, { align: "justify", maxWidth: clauseW });
         y += c1Lines.length * lineH + 4;
 
-        // ID card image — large and centered (~72% of content width)
         const imgW = 130;
-        const imgH = Math.round(imgW * 0.63); // ~82mm, standard card aspect ratio
+        const imgH = Math.round(imgW * 0.63);
         const imgX = (pageW - imgW) / 2;
         const imgFormat = formData.idCardImage.startsWith("data:image/png") ? "PNG" : "JPEG";
         try {
@@ -133,7 +384,6 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
         }
         y += imgH + 5;
 
-        // ── Clauses 2, 3, 4 — hanging indent ──────────────────────────────
         const clauseBodies = [
             "I am a duly and currently admitted, active, in-good-standing, and licensed lawyer/attorney-at-law, authorized to practice law in my country. This can be publicly verified through the registry in IBP.",
             "I execute this Affidavit for the sole purpose that any concerned person or entity may verify my status as a licensed lawyer, and specifically for purposes of representation in relation to the matter described below, including for cross-border or international use.",
@@ -146,7 +396,6 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
             y += lines.length * lineH + 3;
         });
 
-        // ── Closing ────────────────────────────────────────────────────────
         const today = new Date().toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
         const closingLines = doc.splitTextToSize(
             `IN WITNESS WHEREOF, I signed this Affidavit on ${today} at ${formData.address}, Philippines.`,
@@ -155,15 +404,13 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
         doc.text(closingLines, clauseX, y, { align: "justify", maxWidth: clauseW });
         y += closingLines.length * lineH + 10;
 
-        // ── Signature block — centered ──────────────────────────────────────
         doc.setFont("helvetica", "bold");
-        doc.text(`ATTY. ${formData.fullName.toUpperCase()}`, pageW / 2, y, { align: "center" });
+        doc.text(`ATTY. ${fullName.toUpperCase()}`, pageW / 2, y, { align: "center" });
         y += lineH;
         doc.setFont("helvetica", "normal");
         doc.text("Affiant", pageW / 2, y, { align: "center" });
         y += 10;
 
-        // ── Subscribed and sworn ───────────────────────────────────────────
         const swornLines = doc.splitTextToSize(
             `SUBSCRIBED AND SWORN to before me on ${today} in the Philippines, who is personally known to me or who has the above identification.`,
             clauseW
@@ -171,7 +418,6 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
         doc.text(swornLines, clauseX, y, { align: "justify", maxWidth: clauseW });
         y += swornLines.length * lineH + 5;
 
-        // ── Bottom section — Doc/Page/Book/Series LEFT, NOTARY PUBLIC RIGHT ─
         const bottomY = y;
         const currentYear = new Date().getFullYear();
         ["Doc. No. _____.", "Page No. _____.", "Book No. _____.", `Series of ${currentYear}.`].forEach((line, i) => {
@@ -185,14 +431,14 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
         setFormData("generatedPdfBlob", blob);
         const url = URL.createObjectURL(blob);
         setPdfBlobUrl(url);
-        setPhase("preview");
+        setPhase("generating");
     };
 
     const downloadPdf = () => {
         if (pdfBlobUrl) {
             const a = document.createElement("a");
             a.href = pdfBlobUrl;
-            a.download = `Affidavit_of_Lawyer_${formData.fullName.replace(/\s+/g, "_")}.pdf`;
+            a.download = `Affidavit_of_Lawyer_${fullName.replace(/\s+/g, "_")}.pdf`;
             a.click();
         }
     };
@@ -203,8 +449,6 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
             win?.print();
         }
     };
-
-    // ── Upload signed/notarized scan ──────────────────────────────────────
 
     const handleAffidavitUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
@@ -225,14 +469,11 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
             return;
         }
 
-        // In login-based verification, npub may be present. In fresh signup, it will be absent.
         const npub = formData.npub || searchParams.get("npub") || "";
-
         setError("");
         setPhase("submitting");
 
         try {
-            // Upload both files to S3
             let affidavitKey: string;
             try {
                 affidavitKey = await uploadAffidavitFile(uploadFile);
@@ -240,23 +481,21 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
                 throw new Error(`Affidavit scan upload failed: ${extractApiError(err)}`);
             }
 
-            // Convert ID card base64 to File for upload
             let idCardKey: string;
             try {
                 const idBlob = await fetch(formData.idCardImage).then(r => r.blob());
                 const idFile = new File([idBlob], "id_card.jpg", { type: "image/jpeg" });
-                idCardKey = await uploadAffidavitFile(idFile);
+                idCardKey = await uploadAffidavitFile(idFile, "idCard");
             } catch (err) {
                 throw new Error(`ID card upload failed: ${extractApiError(err)}`);
             }
 
-            // Create screening submission
             try {
                 const submission = await createAffidavitSubmission({
                     npub: npub || undefined,
                     affidavit_key: affidavitKey,
                     id_card_key: idCardKey,
-                    full_name: formData.fullName,
+                    full_name: fullName,
                     country: formData.country,
                     address: formData.address,
                     lawyer_registry_website: formData.lawyerRegistryWebsite,
@@ -275,171 +514,330 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
         }
     };
 
+    // ── Shared upload zone ────────────────────────────────────────────────
+
+    const UploadZone = ({
+        id, hasFile, preview, onUpload, accept,
+    }: {
+        id: string;
+        hasFile: boolean;
+        preview: string;
+        onUpload: (e: React.ChangeEvent<HTMLInputElement>) => void;
+        accept: string;
+    }) => (
+        <Box
+            component="label"
+            htmlFor={id}
+            sx={{
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 1,
+                border: "2px dashed",
+                borderColor: hasFile ? "success.main" : "divider",
+                borderRadius: 2,
+                p: hasFile ? 1.5 : 3,
+                cursor: "pointer",
+                transition: "border-color 0.2s",
+                "&:hover": { borderColor: "primary.main" },
+            }}
+        >
+            {preview ? (
+                <>
+                    <img src={preview} alt="preview" style={{ maxHeight: 180, borderRadius: 8, display: "block" }} />
+                    <Typography variant="caption" color="text.secondary">Click to replace</Typography>
+                </>
+            ) : (
+                <>
+                    <UploadFileIcon sx={{ fontSize: 36, color: "text.disabled" }} />
+                    <Typography variant="body2" color="text.secondary">Click to upload</Typography>
+                    <Typography variant="caption" color="text.disabled">JPEG or PNG</Typography>
+                </>
+            )}
+            <input id={id} type="file" accept={accept} hidden onChange={onUpload} />
+        </Box>
+    );
+
     // ── Render ────────────────────────────────────────────────────────────
 
+    const phaseSubtitle: Record<Phase, string> = {
+        form:       "Enter your legal details. These will be embedded in your affidavit document.",
+        generating: "Please wait while your affidavit is being prepared.",
+        preview:    "Your affidavit is generated. Print, sign, notarize, and apostille it — then upload the scan.",
+        upload:     "Upload a clear scan of your signed, notarized, and apostilled affidavit.",
+        submitting: "Uploading and submitting your affidavit for AI screening...",
+    };
+
     return (
-        <Container fluid className="d-flex justify-content-center align-items-center vh-100">
-            <Row className="w-100 justify-content-center">
-                <Col xs={12} md={10} lg={8} xl={6} className="border border-dark rounded p-4">
-                    <h3 className="text-center mb-3">Affidavit of Lawyer</h3>
+        <Box sx={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", bgcolor: "grey.50", p: 2 }}>
+            <Box sx={{
+                width: "100%",
+                maxWidth: 560,
+                bgcolor: "white",
+                borderRadius: 3,
+                border: "1px solid",
+                borderColor: "divider",
+                p: { xs: 3, sm: 4 },
+                boxShadow: "0 2px 12px rgba(0,0,0,0.06)",
+            }}>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+                    Step 2 of 5
+                </Typography>
+                <LinearProgress variant="determinate" value={20} sx={{ mb: 3, borderRadius: 1 }} />
 
-                    {error && <div className="alert alert-danger">{error}</div>}
+                <Typography variant="h5" sx={{ fontWeight: 600, mb: 0.5 }}>
+                    Affidavit of Lawyer
+                </Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
+                    {phaseSubtitle[phase]}
+                </Typography>
 
-                    {/* ── Phase 1: Form ── */}
-                    {phase === "form" && (
-                        <Form>
-                            <Form.Group className="mb-2">
-                                <Form.Label>Full Name</Form.Label>
-                                <Form.Control
-                                    type="text"
-                                    value={formData.fullName}
-                                    onChange={(e) => handleInput("fullName", e)}
-                                    placeholder="e.g. Juan Dela Cruz"
-                                />
-                            </Form.Group>
+                {error && <Alert severity="error" sx={{ mb: 2.5 }}>{error}</Alert>}
 
-                            <Form.Group className="mb-2">
-                                <Form.Label>Country</Form.Label>
-                                <Form.Control
-                                    type="text"
-                                    value={formData.country}
-                                    onChange={(e) => handleInput("country", e)}
-                                    placeholder="e.g. Philippines"
-                                />
-                            </Form.Group>
+                {/* ── Phase: Form ── */}
+                {phase === "form" && (
+                    <Stack spacing={2.5}>
+                        <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 2 }}>
+                            <TextField
+                                label="First Name"
+                                value={formData.firstName}
+                                onChange={(e) => handleInput("firstName", e)}
+                                placeholder="e.g. Juan"
+                                size="small"
+                                fullWidth
+                            />
+                            <TextField
+                                label="Last Name"
+                                value={formData.lastName}
+                                onChange={(e) => handleInput("lastName", e)}
+                                placeholder="e.g. Dela Cruz"
+                                size="small"
+                                fullWidth
+                            />
+                        </Box>
 
-                            <Form.Group className="mb-2">
-                                <Form.Label>Address</Form.Label>
-                                <Form.Control
-                                    as="textarea"
-                                    rows={2}
-                                    value={formData.address}
-                                    onChange={(e) => handleInput("address", e)}
-                                    placeholder="Full address"
-                                />
-                            </Form.Group>
+                        <TextField
+                            label="Middle Initial"
+                            value={formData.middleInitial}
+                            onChange={(e) => handleInput("middleInitial", e)}
+                            placeholder="e.g. P"
+                            size="small"
+                            helperText="Optional"
+                            slotProps={{ htmlInput: { maxLength: 2 } }}
+                            sx={{ maxWidth: 140 }}
+                        />
 
-                            <Form.Group className="mb-2">
-                                <Form.Label>Lawyer ID Card Photo</Form.Label>
-                                <Form.Control
-                                    type="file"
-                                    accept="image/*"
-                                    onChange={handleIdCardUpload}
-                                />
-                                {formData.idCardImage && (
-                                    <img
-                                        src={formData.idCardImage}
-                                        alt="ID Card preview"
-                                        className="img-fluid mt-2"
-                                        style={{ maxHeight: "150px" }}
-                                    />
-                                )}
-                            </Form.Group>
-
-                            <Form.Group className="mb-3">
-                                <Form.Label>Lawyer Registry Website</Form.Label>
-                                <Form.Control
-                                    type="url"
-                                    value={formData.lawyerRegistryWebsite}
-                                    onChange={(e) => handleInput("lawyerRegistryWebsite", e)}
-                                    placeholder="e.g. https://www.myibp.ph"
-                                />
-                            </Form.Group>
-
-                            <div className="d-flex justify-content-between">
-                                <Button variant="secondary" onClick={onPrev}>Previous</Button>
-                                <Button variant="primary" onClick={generatePdf}>Generate Affidavit PDF</Button>
-                            </div>
-                        </Form>
-                    )}
-
-                    {/* ── Phase 2: PDF Preview ── */}
-                    {phase === "preview" && (
-                        <div>
-                            <p className="text-muted text-center">
-                                Your affidavit has been generated. Download or print it, then:
-                            </p>
-                            <ol>
-                                <li>Print and sign the document</li>
-                                <li>Have it notarized</li>
-                                <li>Have it apostilled</li>
-                                <li>Scan the completed document and upload below</li>
-                            </ol>
-
-                            <div className="d-flex gap-2 mb-3 justify-content-center">
-                                <Button variant="outline-primary" onClick={downloadPdf}>
-                                    Download PDF
-                                </Button>
-                                <Button variant="outline-primary" onClick={printPdf}>
-                                    Print PDF
-                                </Button>
-                            </div>
-
-                            <hr />
-
-                            <Button
-                                variant="primary"
-                                className="w-100"
-                                onClick={() => setPhase("upload")}
-                            >
-                                I have my signed, notarized, apostilled document ready
-                            </Button>
-
-                            <Button
-                                variant="link"
-                                className="w-100 mt-2"
-                                onClick={() => setPhase("form")}
-                            >
-                                Go back and edit
-                            </Button>
-                        </div>
-                    )}
-
-                    {/* ── Phase 3: Upload signed scan ── */}
-                    {phase === "upload" && (
-                        <Form onSubmit={handleSubmit}>
-                            <p className="text-muted text-center">
-                                Upload a scan of your signed, notarized, and apostilled affidavit.
-                            </p>
-                            <Form.Group className="mb-3">
-                                <Form.Label>Affidavit Scan (JPEG/PNG)</Form.Label>
-                                <Form.Control
-                                    type="file"
-                                    accept="image/jpeg,image/png"
-                                    onChange={handleAffidavitUpload}
-                                />
-                            </Form.Group>
-
-                            {formData.uploadedAffidavit && (
-                                <img
-                                    src={formData.uploadedAffidavit}
-                                    alt="Affidavit scan preview"
-                                    className="img-fluid mb-3"
-                                    style={{ maxHeight: "300px" }}
+                        <Autocomplete<CountryOption>
+                            options={COUNTRIES}
+                            value={COUNTRIES.find(c => c.label === formData.country) ?? null}
+                            onChange={(_, val) => setFormData("country", val?.label ?? "")}
+                            getOptionLabel={(opt) => opt.label}
+                            isOptionEqualToValue={(opt, val) => opt.label === val.label}
+                            renderOption={(props, opt) => (
+                                <li {...props} key={opt.label}>
+                                    <span style={{ marginRight: 8, fontSize: "1.2em" }}>{opt.flag}</span>
+                                    {opt.label}
+                                </li>
+                            )}
+                            renderInput={(params) => (
+                                <TextField
+                                    {...params}
+                                    label="Country"
+                                    size="small"
+                                    fullWidth
+                                    slotProps={{
+                                        ...params.slotProps,
+                                        input: {
+                                            ...(params.slotProps?.input as object | undefined),
+                                            startAdornment: formData.country
+                                                ? <span style={{ fontSize: "1.2em", marginRight: 4, lineHeight: 1, flexShrink: 0 }}>
+                                                    {COUNTRIES.find(c => c.label === formData.country)?.flag}
+                                                  </span>
+                                                : null,
+                                        },
+                                    }}
                                 />
                             )}
+                            fullWidth
+                        />
 
-                            <div className="d-flex justify-content-between">
-                                <Button variant="secondary" onClick={() => setPhase("preview")}>
-                                    Back
-                                </Button>
-                                <Button type="submit" variant="primary" disabled={!uploadFile}>
-                                    Submit for Screening
-                                </Button>
-                            </div>
-                        </Form>
-                    )}
+                        <TextField
+                            label="Address"
+                            value={formData.address}
+                            onChange={(e) => handleInput("address", e)}
+                            placeholder="Full address"
+                            multiline
+                            rows={2}
+                            size="small"
+                            fullWidth
+                        />
 
-                    {/* ── Phase 4: Submitting ── */}
-                    {phase === "submitting" && (
-                        <div className="text-center py-5">
-                            <Spinner animation="border" />
-                            <p className="mt-3">Uploading and submitting your affidavit...</p>
-                        </div>
-                    )}
-                </Col>
-            </Row>
-        </Container>
+                        <Box>
+                            <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5 }}>
+                                Lawyer ID Card Photo
+                            </Typography>
+                            <UploadZone
+                                id="id-card-upload"
+                                hasFile={!!formData.idCardImage}
+                                preview={formData.idCardImage}
+                                onUpload={handleIdCardUpload}
+                                accept="image/*"
+                            />
+                        </Box>
+
+                        <TextField
+                            label="Lawyer Registry Website"
+                            value={formData.lawyerRegistryWebsite}
+                            onChange={(e) => handleInput("lawyerRegistryWebsite", e)}
+                            placeholder="https://www.myibp.ph"
+                            size="small"
+                            fullWidth
+                            type="url"
+                        />
+
+                        <Box sx={{ display: "flex", justifyContent: "space-between", pt: 0.5 }}>
+                            <Button variant="outlined" onClick={onPrev} sx={{ textTransform: "none" }}>
+                                Previous
+                            </Button>
+                            <Button variant="contained" onClick={generatePdf} sx={{ textTransform: "none", fontWeight: 600 }}>
+                                Generate Affidavit PDF
+                            </Button>
+                        </Box>
+                    </Stack>
+                )}
+
+                {/* ── Phase: Generating ── */}
+                {phase === "generating" && (
+                    <Box sx={{ py: 5, display: "flex", flexDirection: "column", alignItems: "center", gap: 3 }}>
+                        <Fade in={!genDone} timeout={300}>
+                            <Box sx={{ display: genDone ? "none" : "flex", justifyContent: "center" }}>
+                                <DescriptionIcon sx={{
+                                    fontSize: 72,
+                                    color: "primary.main",
+                                    animation: `${float} 1.8s ease-in-out infinite`,
+                                }} />
+                            </Box>
+                        </Fade>
+                        <Fade in={genDone} timeout={300}>
+                            <Box sx={{ display: genDone ? "flex" : "none", justifyContent: "center" }}>
+                                <CheckCircleIcon sx={{ fontSize: 72, color: "success.main" }} />
+                            </Box>
+                        </Fade>
+
+                        <Box sx={{ width: "100%" }}>
+                            <Box sx={{ display: "flex", justifyContent: "space-between", mb: 1 }}>
+                                <Typography variant="body2" color="text.secondary">
+                                    {genDone ? "Document ready" : genStages[genStageIdx].label}
+                                </Typography>
+                                <Typography variant="body2" color="text.secondary" sx={{ fontVariantNumeric: "tabular-nums" }}>
+                                    {Math.round(genProgress)}%
+                                </Typography>
+                            </Box>
+                            <LinearProgress
+                                variant="determinate"
+                                value={genProgress}
+                                color={genDone ? "success" : "primary"}
+                                sx={{
+                                    height: 7,
+                                    borderRadius: 4,
+                                    "& .MuiLinearProgress-bar": { transition: "transform 0.55s ease" },
+                                }}
+                            />
+                        </Box>
+                    </Box>
+                )}
+
+                {/* ── Phase: Preview ── */}
+                {phase === "preview" && (
+                    <Stack spacing={2.5}>
+                        <Alert severity="success" icon={<DescriptionIcon />}>
+                            <AlertTitle>Affidavit Generated</AlertTitle>
+                            Download or print it, complete the steps below, then return to upload your scan.
+                        </Alert>
+
+                        <Box sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2, p: 2.5 }}>
+                            <Typography variant="subtitle2" sx={{ mb: 2 }}>Complete these steps:</Typography>
+                            <Stack spacing={1.5}>
+                                {[
+                                    "Print and sign the document",
+                                    "Have it notarized",
+                                    "Have it apostilled",
+                                    "Scan and upload the completed document",
+                                ].map((step, i) => (
+                                    <Box key={step} sx={{ display: "flex", gap: 1.5, alignItems: "center" }}>
+                                        <Box sx={{
+                                            width: 26, height: 26, borderRadius: "50%",
+                                            bgcolor: "primary.main", color: "white",
+                                            display: "flex", alignItems: "center", justifyContent: "center",
+                                            flexShrink: 0, fontSize: "0.75rem", fontWeight: 700,
+                                        }}>
+                                            {i + 1}
+                                        </Box>
+                                        <Typography variant="body2">{step}</Typography>
+                                    </Box>
+                                ))}
+                            </Stack>
+                        </Box>
+
+                        <Stack direction="row" spacing={1.5}>
+                            <Button fullWidth variant="outlined" startIcon={<DownloadIcon />} onClick={downloadPdf} sx={{ textTransform: "none" }}>
+                                Download PDF
+                            </Button>
+                            <Button fullWidth variant="outlined" startIcon={<PrintIcon />} onClick={printPdf} sx={{ textTransform: "none" }}>
+                                Print
+                            </Button>
+                        </Stack>
+
+                        <Divider />
+
+                        <Button fullWidth variant="contained" size="large" onClick={() => setPhase("upload")} sx={{ textTransform: "none", fontWeight: 600 }}>
+                            I have my signed, notarized document
+                        </Button>
+
+                        <Button fullWidth variant="text" onClick={() => setPhase("form")} sx={{ textTransform: "none", color: "text.secondary" }}>
+                            Go back and edit
+                        </Button>
+                    </Stack>
+                )}
+
+                {/* ── Phase: Upload ── */}
+                {phase === "upload" && (
+                    <Stack spacing={2.5} component="form" onSubmit={handleSubmit}>
+                        <Box>
+                            <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5 }}>
+                                Affidavit Scan
+                            </Typography>
+                            <UploadZone
+                                id="affidavit-upload"
+                                hasFile={!!uploadFile}
+                                preview={formData.uploadedAffidavit}
+                                onUpload={handleAffidavitUpload}
+                                accept="image/jpeg,image/png"
+                            />
+                        </Box>
+
+                        <Box sx={{ display: "flex", justifyContent: "space-between", pt: 0.5 }}>
+                            <Button variant="outlined" onClick={() => setPhase("preview")} sx={{ textTransform: "none" }}>
+                                Back
+                            </Button>
+                            <Button type="submit" variant="contained" disabled={!uploadFile} sx={{ textTransform: "none", fontWeight: 600 }}>
+                                Submit for Screening
+                            </Button>
+                        </Box>
+                    </Stack>
+                )}
+
+                {/* ── Phase: Submitting ── */}
+                {phase === "submitting" && (
+                    <Box sx={{ py: 6, display: "flex", flexDirection: "column", alignItems: "center", gap: 2 }}>
+                        <CircularProgress size={48} />
+                        <Typography variant="body1">Uploading your affidavit...</Typography>
+                        <Typography variant="body2" color="text.secondary">This may take a moment.</Typography>
+                    </Box>
+                )}
+            </Box>
+        </Box>
     );
 };
 
