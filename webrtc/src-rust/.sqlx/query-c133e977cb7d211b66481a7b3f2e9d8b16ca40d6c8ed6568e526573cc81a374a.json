@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE affidavit_screening_submissions SET selfie_key = $1 WHERE id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c133e977cb7d211b66481a7b3f2e9d8b16ca40d6c8ed6568e526573cc81a374a"
+}

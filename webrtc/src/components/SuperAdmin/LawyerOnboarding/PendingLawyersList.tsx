@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import {
   Box, Typography, Table, TableBody, TableCell, TableContainer,
   TableHead, TableRow, Paper, Chip, Button, CircularProgress, Alert,
-  ToggleButtonGroup, ToggleButton, Tooltip, IconButton,
+  ToggleButtonGroup, ToggleButton, Tooltip, IconButton, Avatar,
 } from "@mui/material";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
@@ -23,6 +23,7 @@ interface LawyerApplication {
   created_at: string | null;
   submission_id: number | null;
   submission_status: string | null;
+  profile_pic_url: string | null;
 }
 
 type StatusFilter = "all" | "pending" | "approved" | "rejected";
@@ -44,6 +45,9 @@ function classificationColor(label: string | null): "success" | "error" | "warni
   if (l.includes("reject") || l.includes("non")) return "error";
   return "warning";
 }
+
+const toExternalUrl = (url: string) =>
+  /^https?:\/\//i.test(url) ? url : `https://${url}`;
 
 function PendingLawyersList() {
   const [lawyers, setLawyers] = useState<LawyerApplication[]>([]);
@@ -138,6 +142,7 @@ function PendingLawyersList() {
           <Table size="small">
             <TableHead>
               <TableRow sx={{ bgcolor: "grey.100" }}>
+                <TableCell sx={{ width: 48 }} />
                 <TableCell><strong>Name</strong></TableCell>
                 <TableCell><strong>npub</strong></TableCell>
                 <TableCell><strong>Country</strong></TableCell>
@@ -154,6 +159,11 @@ function PendingLawyersList() {
             <TableBody>
               {visible.map((l) => (
                 <TableRow key={l.user_id} hover>
+                  <TableCell sx={{ py: 0.75 }}>
+                    <Avatar src={l.profile_pic_url ?? undefined} sx={{ width: 36, height: 36 }}>
+                      {l.full_name?.[0] ?? "?"}
+                    </Avatar>
+                  </TableCell>
                   <TableCell>{l.full_name ?? "—"}</TableCell>
                   <TableCell>
                     <Tooltip title={l.npub} placement="top" arrow>
@@ -174,7 +184,7 @@ function PendingLawyersList() {
                   <TableCell>{l.country ?? "—"}</TableCell>
                   <TableCell>
                     {l.lawyer_registry_website ? (
-                      <a href={l.lawyer_registry_website} target="_blank" rel="noreferrer" style={{ fontSize: "0.8rem" }}>
+                      <a href={toExternalUrl(l.lawyer_registry_website)} target="_blank" rel="noreferrer" style={{ fontSize: "0.8rem" }}>
                         <OpenInNewIcon sx={{ fontSize: 14, verticalAlign: "middle", mr: 0.5 }} />
                         Link
                       </a>

@@ -3,6 +3,7 @@ use actix_web::{web, HttpResponse, Responder};
 use crate::components::structs::affidavit::{
     AffidavitScreeningSubmission, CreateAffidavitSubmissionRequest, ListAffidavitQuery,
 };
+use crate::components::structs::auth::SelfieKeyRequest;
 
 fn is_valid_status(status: &str) -> bool {
     matches!(status, "pending" | "approved" | "rejected")
@@ -181,6 +182,33 @@ pub async fn get_affidavit_submission(
         Err(e) => {
             eprintln!("Failed to fetch affidavit submission: {:?}", e);
             HttpResponse::InternalServerError().body("Database error")
+        }
+    }
+}
+
+/// PATCH /affidavit_screening/submissions/{id}/selfie
+/// Updates the selfie key for a submission after face verification succeeds.
+/// No auth required — called during the unauthenticated signup flow (same pattern as
+/// create_affidavit_submission). The submission id is the only authorization needed.
+pub async fn update_selfie_key(
+    pool: web::Data<sqlx::PgPool>,
+    path: web::Path<i64>,
+    body: web::Json<SelfieKeyRequest>,
+) -> impl Responder {
+    let submission_id = path.into_inner();
+
+    match sqlx::query!(
+        "UPDATE affidavit_screening_submissions SET selfie_key = $1 WHERE id = $2",
+        body.selfie_key,
+        submission_id
+    )
+    .execute(pool.get_ref())
+    .await
+    {
+        Ok(_) => HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })),
+        Err(e) => {
+            eprintln!("Failed to update selfie_key: {:?}", e);
+            HttpResponse::InternalServerError().json(serde_json::json!({ "error": "DB error" }))
         }
     }
 }

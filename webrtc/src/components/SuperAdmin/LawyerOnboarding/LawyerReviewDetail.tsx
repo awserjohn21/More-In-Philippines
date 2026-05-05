@@ -1,12 +1,21 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   Box, Typography, Button, Stack, Chip, LinearProgress,
   Card, CardContent, Divider, TextField, CircularProgress, Alert,
+  Avatar, Grid, Dialog, DialogContent, IconButton, Slider,
 } from "@mui/material";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import CancelIcon from "@mui/icons-material/Cancel";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
+import OpenInNewIcon from "@mui/icons-material/OpenInNew";
+import BadgeIcon from "@mui/icons-material/Badge";
+import CameraAltIcon from "@mui/icons-material/CameraAlt";
+import PersonIcon from "@mui/icons-material/Person";
+import DescriptionIcon from "@mui/icons-material/Description";
+import CloseIcon from "@mui/icons-material/Close";
+import ZoomInIcon from "@mui/icons-material/ZoomIn";
+import ZoomOutIcon from "@mui/icons-material/ZoomOut";
 import api from "../../Utils/apiClient";
 import { sendNip04DM } from "../../Utils/senddm";
 import { getNamespacedAccountInfo } from "../../Utils/AuthContext";
@@ -15,6 +24,8 @@ import { showAlert } from "../../Utils/AlertContext";
 interface LawyerDetail {
   user_id: number;
   npub: string;
+  approval_status: string;
+  rejection_feedback: string | null;
   full_name: string | null;
   country: string | null;
   lawyer_registry_website: string | null;
@@ -23,9 +34,73 @@ interface LawyerDetail {
   created_at: string | null;
   submission_id: number | null;
   submission_status: string | null;
+  profile_pic_url: string | null;
+  id_card_url: string | null;
+  affidavit_url: string | null;
+  selfie_url: string | null;
 }
 
 const RELAYS = ["wss://relay.damus.io", "wss://nos.lol", "wss://relay.nostr.band"];
+
+const toExternalUrl = (url: string) =>
+  /^https?:\/\//i.test(url) ? url : `https://${url}`;
+
+function ImageCard({
+  label,
+  src,
+  icon,
+  onImageClick,
+}: {
+  label: string;
+  src: string | null | undefined;
+  icon: React.ReactNode;
+  onImageClick: (src: string) => void;
+}) {
+  return (
+    <Card variant="outlined" sx={{ height: "100%" }}>
+      <CardContent sx={{ p: 1.5, "&:last-child": { pb: 1.5 } }}>
+        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5 }}>
+          {label}
+        </Typography>
+        {src ? (
+          <Box
+            component="img"
+            src={src}
+            alt={label}
+            onClick={() => onImageClick(src)}
+            sx={{
+              width: "100%",
+              aspectRatio: "4/3",
+              objectFit: "cover",
+              borderRadius: 1,
+              cursor: "zoom-in",
+              display: "block",
+              "&:hover": { opacity: 0.88 },
+            }}
+          />
+        ) : (
+          <Box
+            sx={{
+              width: "100%",
+              aspectRatio: "4/3",
+              bgcolor: "grey.100",
+              borderRadius: 1,
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              justifyContent: "center",
+              color: "text.disabled",
+              gap: 0.5,
+            }}
+          >
+            {icon}
+            <Typography variant="caption">Not provided</Typography>
+          </Box>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
 
 function LawyerReviewDetail() {
   const { npub } = useParams<{ npub: string }>();
@@ -35,9 +110,43 @@ function LawyerReviewDetail() {
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
 
+  const [lightbox, setLightbox] = useState<string | null>(null);
+  const [zoomLevel, setZoomLevel] = useState(1);
+  const [offset, setOffset] = useState({ x: 0, y: 0 });
+  const [isDragging, setIsDragging] = useState(false);
+  const dragRef = useRef({ active: false, startX: 0, startY: 0 });
   const [showRejectForm, setShowRejectForm] = useState(false);
   const [rejectFeedback, setRejectFeedback] = useState("");
   const [acting, setActing] = useState(false);
+
+  // Reset pan offset when zoom returns to 1 (image is back to fit-view)
+  useEffect(() => {
+    if (zoomLevel === 1) setOffset({ x: 0, y: 0 });
+  }, [zoomLevel]);
+
+  const closeLightbox = () => {
+    setLightbox(null);
+    setZoomLevel(1);
+    setOffset({ x: 0, y: 0 });
+    setIsDragging(false);
+    dragRef.current.active = false;
+  };
+
+  const handleDragStart = (clientX: number, clientY: number) => {
+    if (zoomLevel <= 1) return;
+    dragRef.current = { active: true, startX: clientX - offset.x, startY: clientY - offset.y };
+    setIsDragging(true);
+  };
+
+  const handleDragMove = (clientX: number, clientY: number) => {
+    if (!dragRef.current.active) return;
+    setOffset({ x: clientX - dragRef.current.startX, y: clientY - dragRef.current.startY });
+  };
+
+  const handleDragEnd = () => {
+    dragRef.current.active = false;
+    setIsDragging(false);
+  };
 
   useEffect(() => {
     if (!npub) return;
@@ -52,7 +161,7 @@ function LawyerReviewDetail() {
     try {
       const accountInfo = getNamespacedAccountInfo("super_admin");
       const senderNsec = accountInfo.nsec as string | undefined;
-      if (!senderNsec) return; // nsec unavailable — skip DM silently
+      if (!senderNsec) return;
       await sendNip04DM({ relays: RELAYS, senderNsec, recipientNpub, message });
     } catch (e) {
       console.warn("DM send failed (non-fatal):", e);
@@ -64,10 +173,7 @@ function LawyerReviewDetail() {
     setActing(true);
     try {
       await api.post(`/api/superadmin/lawyers/${encodeURIComponent(npub)}/approve`);
-      await sendDM(
-        npub,
-        `Your MIL - Online lawyer account has been approved by a Super Admin. You can now log in at the Admin portal.`
-      );
+      await sendDM(npub, `Your MIL - Online lawyer account has been approved by a Super Admin. You can now log in at the Admin portal.`);
       showAlert(`${lawyer.full_name ?? npub} approved successfully.`, "success");
       navigate("/superadmin/lawyers");
     } catch (e: any) {
@@ -85,13 +191,8 @@ function LawyerReviewDetail() {
     }
     setActing(true);
     try {
-      await api.post(`/api/superadmin/lawyers/${encodeURIComponent(npub)}/reject`, {
-        feedback: rejectFeedback.trim(),
-      });
-      await sendDM(
-        npub,
-        `Your MIL - Online lawyer account application was rejected. Reason: ${rejectFeedback.trim()}`
-      );
+      await api.post(`/api/superadmin/lawyers/${encodeURIComponent(npub)}/reject`, { feedback: rejectFeedback.trim() });
+      await sendDM(npub, `Your MIL - Online lawyer account application was rejected. Reason: ${rejectFeedback.trim()}`);
       showAlert(`${lawyer.full_name ?? npub} rejected.`, "warning");
       navigate("/superadmin/lawyers");
     } catch (e: any) {
@@ -123,7 +224,7 @@ function LawyerReviewDetail() {
   const confidence = lawyer.classification_confidence;
 
   return (
-    <Box sx={{ maxWidth: 680, mx: "auto" }}>
+    <Box sx={{ maxWidth: 860, mx: "auto" }}>
       <Button
         startIcon={<ArrowBackIcon />}
         onClick={() => navigate("/superadmin/lawyers")}
@@ -136,6 +237,38 @@ function LawyerReviewDetail() {
         Review: {lawyer.full_name ?? "Unknown"}
       </Typography>
 
+      {/* Section 1 — Identity images */}
+      <Grid container spacing={2} sx={{ mb: 3 }}>
+        <Grid item xs={12} sm={4}>
+          <Card variant="outlined" sx={{ height: "100%" }}>
+            <CardContent sx={{ p: 1.5, "&:last-child": { pb: 1.5 }, display: "flex", flexDirection: "column", alignItems: "center" }}>
+              <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1.5, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5, alignSelf: "flex-start" }}>
+                Profile Photo
+              </Typography>
+              {lawyer.profile_pic_url ? (
+                <Avatar
+                  src={lawyer.profile_pic_url}
+                  sx={{ width: 160, height: 160, cursor: "zoom-in", "&:hover": { opacity: 0.88 } }}
+                  onClick={() => setLightbox(lawyer.profile_pic_url!)}
+                />
+              ) : (
+                <Box sx={{ width: 160, height: 160, bgcolor: "grey.100", borderRadius: "50%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", color: "text.disabled", gap: 0.5 }}>
+                  <PersonIcon sx={{ fontSize: 48 }} />
+                  <Typography variant="caption">Not provided</Typography>
+                </Box>
+              )}
+            </CardContent>
+          </Card>
+        </Grid>
+        <Grid item xs={12} sm={4}>
+          <ImageCard label="ID Card" src={lawyer.id_card_url} icon={<BadgeIcon sx={{ fontSize: 40 }} />} onImageClick={setLightbox} />
+        </Grid>
+        <Grid item xs={12} sm={4}>
+          <ImageCard label="Face Selfie" src={lawyer.selfie_url} icon={<CameraAltIcon sx={{ fontSize: 40 }} />} onImageClick={setLightbox} />
+        </Grid>
+      </Grid>
+
+      {/* Section 2 — Submission details */}
       <Card variant="outlined" sx={{ mb: 3 }}>
         <CardContent>
           <Stack spacing={1.5}>
@@ -161,11 +294,34 @@ function LawyerReviewDetail() {
             {lawyer.lawyer_registry_website && (
               <Box>
                 <Typography variant="caption" color="text.secondary">Registry URL</Typography>
-                <Typography variant="body2">
-                  <a href={lawyer.lawyer_registry_website} target="_blank" rel="noreferrer">
-                    {lawyer.lawyer_registry_website}
-                  </a>
-                </Typography>
+                <Box>
+                  <Button
+                    variant="outlined"
+                    size="small"
+                    endIcon={<OpenInNewIcon sx={{ fontSize: 14 }} />}
+                    href={toExternalUrl(lawyer.lawyer_registry_website!)}
+                    target="_blank"
+                    rel="noreferrer"
+                    sx={{ textTransform: "none", mt: 0.5, maxWidth: "100%", justifyContent: "flex-start" }}
+                  >
+                    <Box component="span" sx={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 360 }}>
+                      {lawyer.lawyer_registry_website}
+                    </Box>
+                  </Button>
+                </Box>
+              </Box>
+            )}
+            {lawyer.affidavit_url && (
+              <Box>
+                <Button
+                  variant="outlined"
+                  size="small"
+                  startIcon={<DescriptionIcon />}
+                  onClick={() => setLightbox(lawyer.affidavit_url!)}
+                  sx={{ textTransform: "none", alignSelf: "flex-start" }}
+                >
+                  View Affidavit Document
+                </Button>
               </Box>
             )}
           </Stack>
@@ -191,11 +347,7 @@ function LawyerReviewDetail() {
               <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
                 Confidence: {(confidence * 100).toFixed(1)}%
               </Typography>
-              <LinearProgress
-                variant="determinate"
-                value={confidence * 100}
-                sx={{ height: 8, borderRadius: 4 }}
-              />
+              <LinearProgress variant="determinate" value={confidence * 100} sx={{ height: 8, borderRadius: 4 }} />
             </Box>
           )}
           {confidence == null && lawyer.classification_label == null && (
@@ -206,7 +358,7 @@ function LawyerReviewDetail() {
         </CardContent>
       </Card>
 
-      {/* Action buttons */}
+      {/* Section 3 — Decision panel */}
       {!showRejectForm ? (
         <Stack direction="row" spacing={2}>
           <Button
@@ -267,6 +419,152 @@ function LawyerReviewDetail() {
           </CardContent>
         </Card>
       )}
+
+      {/* Lightbox — opens base64 data URLs in-app since window.open(dataURL) is blocked by browsers */}
+      <Dialog
+        open={!!lightbox}
+        onClose={closeLightbox}
+        maxWidth={false}
+      >
+        <DialogContent
+          sx={{
+            p: 0,
+            bgcolor: "#000",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            position: "relative",
+            overflow: "hidden",
+          }}
+        >
+          {/* Close button */}
+          <IconButton
+            onClick={closeLightbox}
+            aria-label="Close preview"
+            sx={{
+              position: "absolute",
+              top: 8,
+              right: 8,
+              zIndex: 2,
+              bgcolor: "rgba(255,255,255,0.18)",
+              color: "white",
+              "&:hover": { bgcolor: "rgba(255,255,255,0.35)" },
+            }}
+          >
+            <CloseIcon />
+          </IconButton>
+
+          {lightbox?.startsWith("data:application/pdf") ? (
+            <Box
+              component="embed"
+              src={lightbox}
+              type="application/pdf"
+              sx={{ width: "85vw", height: "90vh", display: "block" }}
+            />
+          ) : (
+            <>
+              {/* Pannable image container */}
+              <Box
+                onMouseDown={(e) => { e.preventDefault(); handleDragStart(e.clientX, e.clientY); }}
+                onMouseMove={(e) => handleDragMove(e.clientX, e.clientY)}
+                onMouseUp={handleDragEnd}
+                onMouseLeave={handleDragEnd}
+                onTouchStart={(e) => { if (e.touches.length === 1) handleDragStart(e.touches[0].clientX, e.touches[0].clientY); }}
+                onTouchMove={(e) => { if (e.touches.length === 1) { e.preventDefault(); handleDragMove(e.touches[0].clientX, e.touches[0].clientY); } }}
+                onTouchEnd={handleDragEnd}
+                sx={{
+                  overflow: "hidden",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  width: "90vw",
+                  maxHeight: "calc(90vh - 64px)",
+                  mb: "64px",
+                  userSelect: "none",
+                  touchAction: zoomLevel > 1 ? "none" : "auto",
+                  cursor: zoomLevel > 1 ? (isDragging ? "grabbing" : "grab") : "default",
+                }}
+              >
+                <Box
+                  component="img"
+                  src={lightbox ?? ""}
+                  alt="Full size preview"
+                  draggable={false}
+                  sx={{
+                    maxWidth: "90vw",
+                    objectFit: "contain",
+                    display: "block",
+                    m: 1,
+                    transform: `translate(${offset.x}px, ${offset.y}px) scale(${zoomLevel})`,
+                    transformOrigin: "center",
+                    transition: isDragging ? "none" : "transform 0.15s ease",
+                    pointerEvents: "none",
+                  }}
+                />
+              </Box>
+
+              {/* Zoom controls bar */}
+              <Box
+                sx={{
+                  position: "absolute",
+                  bottom: 12,
+                  left: "50%",
+                  transform: "translateX(-50%)",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 1,
+                  bgcolor: "rgba(0,0,0,0.65)",
+                  backdropFilter: "blur(6px)",
+                  borderRadius: 4,
+                  px: 2,
+                  py: 0.75,
+                  zIndex: 2,
+                }}
+              >
+                <IconButton
+                  size="small"
+                  aria-label="Zoom out"
+                  onClick={() => setZoomLevel((z) => Math.max(0.25, parseFloat((z - 0.25).toFixed(2))))}
+                  disabled={zoomLevel <= 0.25}
+                  sx={{ color: "white", "&:hover": { bgcolor: "rgba(255,255,255,0.12)" }, "&.Mui-disabled": { color: "rgba(255,255,255,0.3)" } }}
+                >
+                  <ZoomOutIcon fontSize="small" />
+                </IconButton>
+                <Slider
+                  value={zoomLevel}
+                  min={0.25}
+                  max={3}
+                  step={0.05}
+                  onChange={(_, v) => setZoomLevel(v as number)}
+                  aria-label="Zoom level"
+                  sx={{
+                    width: 130,
+                    color: "white",
+                    "& .MuiSlider-thumb": { bgcolor: "white" },
+                    "& .MuiSlider-rail": { bgcolor: "rgba(255,255,255,0.3)" },
+                  }}
+                />
+                <IconButton
+                  size="small"
+                  aria-label="Zoom in"
+                  onClick={() => setZoomLevel((z) => Math.min(3, parseFloat((z + 0.25).toFixed(2))))}
+                  disabled={zoomLevel >= 3}
+                  sx={{ color: "white", "&:hover": { bgcolor: "rgba(255,255,255,0.12)" }, "&.Mui-disabled": { color: "rgba(255,255,255,0.3)" } }}
+                >
+                  <ZoomInIcon fontSize="small" />
+                </IconButton>
+                <Typography
+                  variant="caption"
+                  sx={{ color: "rgba(255,255,255,0.85)", minWidth: 40, textAlign: "center", fontVariantNumeric: "tabular-nums" }}
+                >
+                  {Math.round(zoomLevel * 100)}%
+                </Typography>
+              </Box>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
     </Box>
   );
 }

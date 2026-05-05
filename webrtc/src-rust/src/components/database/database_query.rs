@@ -36,7 +36,7 @@ use tracing::{info, warn, error};
 /// 
 /// Returns a JSON array of `UserInfo` objects. Requires a valid Bearer token.
 pub async fn get_users_table(pool: web::Data<sqlx::PgPool>) -> impl Responder {
-    let result = sqlx::query_as!(UserInfo, "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback FROM users")
+    let result = sqlx::query_as!(UserInfo, "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url FROM users")
         .fetch_all(pool.get_ref())
         .await;
 

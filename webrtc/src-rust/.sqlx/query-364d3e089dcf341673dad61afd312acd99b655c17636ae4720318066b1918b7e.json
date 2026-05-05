@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO users (npub, is_lawyer, approval_status) VALUES ($1, false, 'approved') RETURNING id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback",
+  "query": "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url FROM users",
   "describe": {
     "columns": [
       {
@@ -32,12 +32,15 @@
         "ordinal": 5,
         "name": "rejection_feedback",
         "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "profile_pic_url",
+        "type_info": "Text"
       }
     ],
     "parameters": {
-      "Left": [
-        "Text"
-      ]
+      "Left": []
     },
     "nullable": [
       false,
@@ -45,8 +48,9 @@
       false,
       false,
       false,
+      true,
       true
     ]
   },
-  "hash": "eda9c88b1bbef5b38b5d45c305c7353dbac2105c81c1f8f5a81c90048e32aa58"
+  "hash": "364d3e089dcf341673dad61afd312acd99b655c17636ae4720318066b1918b7e"
 }

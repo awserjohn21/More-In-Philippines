@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use chrono::NaiveDateTime;
+use chrono::{DateTime, NaiveDateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 
@@ -17,6 +17,8 @@ pub struct SignupRequest {
     pub is_lawyer: bool,
     /// Optional affidavit submission ID to backfill lawyer_id after user creation.
     pub submission_id: Option<i64>,
+    /// Optional profile picture URL (public S3 URL from autodrafter bucket).
+    pub profile_pic_url: Option<String>,
 }
 
 /// Request payload for initial login challenge request.
@@ -167,6 +169,7 @@ pub struct UserInfo {
     pub approval_status: String,
     pub is_super_admin: bool,
     pub rejection_feedback: Option<String>,
+    pub profile_pic_url: Option<String>,
 }
 
 /// Request body for approve/reject endpoints.
@@ -182,7 +185,7 @@ pub struct PendingLawyerItem {
     pub npub: String,
     pub approval_status: String,
     pub rejection_feedback: Option<String>,
-    pub reviewed_at: Option<NaiveDateTime>,
+    pub reviewed_at: Option<DateTime<Utc>>,
     pub full_name: Option<String>,
     pub country: Option<String>,
     pub lawyer_registry_website: Option<String>,
@@ -191,6 +194,16 @@ pub struct PendingLawyerItem {
     pub created_at: Option<NaiveDateTime>,
     pub submission_id: Option<i64>,
     pub submission_status: Option<String>,
+    pub selfie_key: Option<String>,
+    pub affidavit_key: Option<String>,
+    pub id_card_key: Option<String>,
+    pub profile_pic_url: Option<String>,
+}
+
+/// Request body for updating a submission's selfie S3 key.
+#[derive(Deserialize)]
+pub struct SelfieKeyRequest {
+    pub selfie_key: String,
 }
 
 /// Detailed information about a signed-up lawyer.

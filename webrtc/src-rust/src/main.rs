@@ -27,9 +27,9 @@ use crate::components::api::lawyer_onboarding::{list_pending, get_detail, approv
 use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyers, get_lawyer_unavailable_slots, get_my_unavailable_slots, add_unavailable_slot, add_booked_slot, get_user_bookings_from_a_lawyer, store_probono_docs};
 use crate::components::database::database_admin::{get_user_room, get_user_info, get_data, fetch_approvals, approve_request, reject_request};
 use crate::components::api::screening::{create_screening_submission, list_screening_submissions, update_screening_decision};
-use crate::components::api::affidavit_screening::{create_affidavit_submission, list_affidavit_submissions, get_affidavit_submission};
+use crate::components::api::affidavit_screening::{create_affidavit_submission, list_affidavit_submissions, get_affidavit_submission, update_selfie_key};
 
-use crate::components::api::aws::{get_upload_url, get_pro_bono_upload_url, get_affidavit_upload_url, sign_url, get_geocode_address};
+use crate::components::api::aws::{get_upload_url, get_pro_bono_upload_url, get_affidavit_upload_url, get_selfie_upload_url, sign_url, get_geocode_address};
 use crate::components::services::screening_inference::GemmaOnnxClient;
 use crate::components::services::screening_processor::start_screening_worker;
 use crate::components::services::affidavit_processor::start_affidavit_worker;
@@ -139,7 +139,7 @@ async fn main() -> std::io::Result<()> {
             // Allow the frontend origin (adjust for production)
             .allowed_origin("http://localhost:5173")
             // Allow common methods including OPTIONS for preflight
-            .allowed_methods(vec!["GET", "POST", "PUT", "OPTIONS"])
+            .allowed_methods(vec!["GET", "POST", "PUT", "PATCH", "OPTIONS"])
             // Allow auth headers used by bearer verification and context-scoped refresh
             .allowed_headers(vec!["Content-Type", "Authorization", "X-Auth-Context"])
             // Allow credentials if you still use cookie-based flows for refresh
@@ -151,10 +151,15 @@ async fn main() -> std::io::Result<()> {
             .app_data(store.clone())
             .app_data(web::Data::new(server.clone()))
             .app_data(web::Data::new(pool.clone()))
+            // Raised from the 2 MB default to accommodate base64-encoded images stored
+            // directly in PostgreSQL while AWS S3 is disabled. Revert to a lower limit
+            // (e.g. 512 KB) once S3 is re-enabled and keys replace raw image data.
+            .app_data(web::JsonConfig::default().limit(10 * 1024 * 1024))
             // Health Check
             .route("/health", web::get().to(health))
             
             .route("/api/upload", web::post().to(get_upload_url))
+            .route("/api/upload/selfie", web::post().to(get_selfie_upload_url))
             .route("/api/pro_bono_upload", web::post().to(get_pro_bono_upload_url))
             .route("/api/affidavit_upload", web::post().to(get_affidavit_upload_url))
             .route("/api/get_document", web::post().to(sign_url))
@@ -217,6 +222,7 @@ async fn main() -> std::io::Result<()> {
             .route("/affidavit_screening/submissions", web::post().to(create_affidavit_submission))
             .route("/affidavit_screening/submissions", web::get().to(list_affidavit_submissions))
             .route("/affidavit_screening/submissions/{id}", web::get().to(get_affidavit_submission))
+            .route("/affidavit_screening/submissions/{id}/selfie", web::patch().to(update_selfie_key))
             
 
             // AWS services

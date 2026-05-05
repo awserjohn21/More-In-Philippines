@@ -1,8 +1,25 @@
 use actix_web::{web, HttpRequest, HttpResponse, Responder};
 use sqlx::PgPool;
 
+use crate::components::api::aws::presign_document_key;
 use crate::components::authentication::global_auth::check_auth_bearer;
 use crate::components::structs::auth::{PendingLawyerItem, ReviewLawyerRequest};
+
+/// Returns the image URL for Super Admin display.
+///
+/// TEMPORARY — AWS S3 DISABLED:
+/// While PostgreSQL placeholder mode is active, image keys are base64 data URLs
+/// (start with "data:"). These are returned directly — presigning makes no sense for
+/// inline data. When S3 is restored, keys will be plain S3 object paths and the else
+/// branch handles them via presigned GET URL (10-min expiry). No other code needs to
+/// change on S3 restore.
+async fn resolve_image_key(key: &Option<String>) -> Option<String> {
+    match key.as_deref() {
+        Some(k) if k.starts_with("data:") => Some(k.to_string()),
+        Some(k) if !k.is_empty() => presign_document_key(k).await.ok(),
+        _ => None,
+    }
+}
 
 fn require_super_admin(req: &HttpRequest) -> Result<(), HttpResponse> {
     let claims = match check_auth_bearer(req) {
@@ -31,6 +48,7 @@ pub async fn list_pending(req: HttpRequest, pool: web::Data<PgPool>) -> impl Res
             u.approval_status,
             u.rejection_feedback,
             u.reviewed_at,
+            u.profile_pic_url,
             s.full_name,
             s.country,
             s.lawyer_registry_website,
@@ -38,12 +56,15 @@ pub async fn list_pending(req: HttpRequest, pool: web::Data<PgPool>) -> impl Res
             s.classification_confidence,
             s.created_at,
             s.id AS submission_id,
-            s.status AS submission_status
+            s.status AS submission_status,
+            s.selfie_key,
+            s.affidavit_key,
+            s.id_card_key
          FROM users u
          LEFT JOIN LATERAL (
              SELECT id, full_name, country, lawyer_registry_website,
                     classification_label, classification_confidence,
-                    created_at, status
+                    created_at, status, selfie_key, affidavit_key, id_card_key
              FROM affidavit_screening_submissions
              WHERE lawyer_id = u.id
              ORDER BY created_at DESC
@@ -67,7 +88,7 @@ pub async fn list_pending(req: HttpRequest, pool: web::Data<PgPool>) -> impl Res
     }
 }
 
-/// GET /api/superadmin/lawyers/{npub} — returns full detail for one lawyer.
+/// GET /api/superadmin/lawyers/{npub} — returns full detail for one lawyer including presigned image URLs.
 pub async fn get_detail(
     req: HttpRequest,
     pool: web::Data<PgPool>,
@@ -86,6 +107,7 @@ pub async fn get_detail(
             u.approval_status,
             u.rejection_feedback,
             u.reviewed_at,
+            u.profile_pic_url,
             s.full_name,
             s.country,
             s.lawyer_registry_website,
@@ -93,12 +115,15 @@ pub async fn get_detail(
             s.classification_confidence,
             s.created_at,
             s.id AS submission_id,
-            s.status AS submission_status
+            s.status AS submission_status,
+            s.selfie_key,
+            s.affidavit_key,
+            s.id_card_key
          FROM users u
          LEFT JOIN LATERAL (
              SELECT id, full_name, country, lawyer_registry_website,
                     classification_label, classification_confidence,
-                    created_at, status
+                    created_at, status, selfie_key, affidavit_key, id_card_key
              FROM affidavit_screening_submissions
              WHERE lawyer_id = u.id
              ORDER BY created_at DESC
@@ -111,7 +136,31 @@ pub async fn get_detail(
     .await;
 
     match result {
-        Ok(Some(item)) => HttpResponse::Ok().json(item),
+        Ok(Some(item)) => {
+            let id_card_url   = resolve_image_key(&item.id_card_key).await;
+            let affidavit_url = resolve_image_key(&item.affidavit_key).await;
+            let selfie_url    = resolve_image_key(&item.selfie_key).await;
+
+            HttpResponse::Ok().json(serde_json::json!({
+                "user_id": item.user_id,
+                "npub": item.npub,
+                "approval_status": item.approval_status,
+                "rejection_feedback": item.rejection_feedback,
+                "reviewed_at": item.reviewed_at,
+                "full_name": item.full_name,
+                "country": item.country,
+                "lawyer_registry_website": item.lawyer_registry_website,
+                "classification_label": item.classification_label,
+                "classification_confidence": item.classification_confidence,
+                "created_at": item.created_at,
+                "submission_id": item.submission_id,
+                "submission_status": item.submission_status,
+                "profile_pic_url": item.profile_pic_url,
+                "id_card_url": id_card_url,
+                "affidavit_url": affidavit_url,
+                "selfie_url": selfie_url,
+            }))
+        }
         Ok(None) => HttpResponse::NotFound().json(serde_json::json!({
             "error": "User not found",
             "code": "NOT_FOUND"
