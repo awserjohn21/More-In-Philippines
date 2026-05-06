@@ -97,7 +97,7 @@ export const fetchMetadata = async (pubkey: string): Promise<any | null> => {
 /** Fetches the user's relay list (kind 10002) from the primary relay. */
 export const fetchRelays = async () => {
   const pk = getNamespacedAccountInfo();
-  const authors = [pk.pubkey];
+  const authors = [pk.pubkey as string];
 
   const relay = await Relay.connect(DEFAULT_RELAYS[0]);
   const allRelays = new Set<string>();
@@ -134,7 +134,7 @@ export const fetchRelays = async () => {
 /** Fetches the user's media server list (kind 10063) from the primary relay. */
 export const fetchServers = async (): Promise<string[]> => {
   const pk = getNamespacedAccountInfo();
-  const authors = [pk.pubkey];
+  const authors = [pk.pubkey as string];
 
   const relay = await Relay.connect(DEFAULT_RELAYS[0]);
   const foundServers = new Set<string>();

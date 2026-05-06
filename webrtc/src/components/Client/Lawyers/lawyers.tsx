@@ -3,8 +3,6 @@ import styles from './Lawyers.module.css';
 import { useNavigate } from 'react-router-dom';
 import { SimplePool } from "nostr-tools";
 import { nip19 } from "nostr-tools";
-import { API_URL } from '../../../config/api';
-import axios from 'axios';
 import * as geohash from 'ngeohash';
 import api from '../../Utils/apiClient';
 
@@ -254,7 +252,7 @@ const LawyersPage: React.FC = () => {
   };
 
   // Find nearest lawyers within radius when no exact matches found
-  const findNearestLawyers = (searchGeohash: string, radiusKm: number = 500) => {
+  const findNearestLawyers = (searchGeohash: string, _radiusKm: number = 500) => {
     const lawyersWithDistance = lawyers
       .filter(lawyer => lawyer.geohash) // Only lawyers with geohash
       .map(lawyer => ({

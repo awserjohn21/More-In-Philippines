@@ -50,7 +50,7 @@ const Step1 = ({ onNext }: SignupProps) => {
                     boxShadow: "0 2px 12px rgba(0,0,0,0.06)",
                 }}
             >
-                <Typography variant="h5" fontWeight={700} gutterBottom>
+                <Typography variant="h5" gutterBottom sx={{ fontWeight: 700 }}>
                     Lawyer Signup
                 </Typography>
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
@@ -82,7 +82,7 @@ const Step1 = ({ onNext }: SignupProps) => {
                                 {icon}
                             </Box>
                             <Box>
-                                <Typography variant="body2" fontWeight={600}>
+                                <Typography variant="body2" sx={{ fontWeight: 600 }}>
                                     {label}
                                 </Typography>
                                 <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.5 }}>

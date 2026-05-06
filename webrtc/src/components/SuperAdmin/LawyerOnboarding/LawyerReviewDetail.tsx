@@ -239,7 +239,7 @@ function LawyerReviewDetail() {
 
       {/* Section 1 — Identity images */}
       <Grid container spacing={2} sx={{ mb: 3 }}>
-        <Grid item xs={12} sm={4}>
+        <Grid size={{ xs: 12, sm: 4 }}>
           <Card variant="outlined" sx={{ height: "100%" }}>
             <CardContent sx={{ p: 1.5, "&:last-child": { pb: 1.5 }, display: "flex", flexDirection: "column", alignItems: "center" }}>
               <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1.5, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5, alignSelf: "flex-start" }}>
@@ -260,10 +260,10 @@ function LawyerReviewDetail() {
             </CardContent>
           </Card>
         </Grid>
-        <Grid item xs={12} sm={4}>
+        <Grid size={{ xs: 12, sm: 4 }}>
           <ImageCard label="ID Card" src={lawyer.id_card_url} icon={<BadgeIcon sx={{ fontSize: 40 }} />} onImageClick={setLightbox} />
         </Grid>
-        <Grid item xs={12} sm={4}>
+        <Grid size={{ xs: 12, sm: 4 }}>
           <ImageCard label="Face Selfie" src={lawyer.selfie_url} icon={<CameraAltIcon sx={{ fontSize: 40 }} />} onImageClick={setLightbox} />
         </Grid>
       </Grid>
@@ -334,7 +334,7 @@ function LawyerReviewDetail() {
           <Typography variant="subtitle2" sx={{ mb: 1.5 }}>
             AI Affidavit Screening
           </Typography>
-          <Stack direction="row" spacing={2} alignItems="center" sx={{ mb: 1.5 }}>
+          <Stack direction="row" spacing={2} sx={{ alignItems: "center", mb: 1.5 }}>
             <Typography variant="body2" color="text.secondary">Label:</Typography>
             {lawyer.classification_label ? (
               <Chip label={lawyer.classification_label} size="small" />

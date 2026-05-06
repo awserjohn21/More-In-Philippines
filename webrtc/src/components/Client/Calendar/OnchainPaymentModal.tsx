@@ -54,8 +54,7 @@ export default function OnchainPaymentModal({
   isOpen, 
   onClose, 
   lawyerId,
-  lawyerNpub,
-  onPaymentSuccess 
+  onPaymentSuccess
 }: OnchainPaymentModalProps) {
   const [step, setStep] = useState<Step>('agreement');
   const [agreed, setAgreed] = useState(false);

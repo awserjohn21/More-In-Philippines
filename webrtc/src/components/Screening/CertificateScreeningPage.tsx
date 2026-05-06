@@ -293,7 +293,7 @@ export default function CertificateScreeningPage() {
       >
         Back to Home
       </Button>
-      <Typography variant="h5" fontWeight={700} sx={{ mb: 0.5, color: "text.primary" }}>
+      <Typography variant="h5" sx={{ fontWeight: 700, mb: 0.5, color: "text.primary" }}>
         Certificate of Indigency Screening
       </Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 4 }}>
@@ -316,7 +316,7 @@ export default function CertificateScreeningPage() {
           sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2 }}
         >
           <CardContent sx={{ p: 3 }}>
-            <Typography variant="subtitle1" fontWeight={700} sx={{ mb: 0.5 }}>
+            <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 0.5 }}>
               New Submission
             </Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
@@ -387,7 +387,7 @@ export default function CertificateScreeningPage() {
 
               {/* Group 2: Certificate image + preview (Law of Proximity — upload and preview share Box) */}
               <Box sx={{ mb: 3 }}>
-                <Typography variant="body2" fontWeight={600} sx={{ mb: 1 }}>
+                <Typography variant="body2" sx={{ fontWeight: 600, mb: 1 }}>
                   Certificate Image{" "}
                   <Typography component="span" variant="caption" color="text.secondary">
                     (JPG or PNG, max 10 MB)
@@ -454,7 +454,7 @@ export default function CertificateScreeningPage() {
                 value={note}
                 disabled={uploading}
                 onChange={(e) => setNote(e.target.value)}
-                inputProps={{ maxLength: 500 }}
+                slotProps={{ htmlInput: { maxLength: 500 } }}
                 placeholder="Add any context that can help the lawyer review this document."
                 helperText={`${note.length}/500`}
                 sx={{ mb: 3 }}
@@ -509,7 +509,7 @@ export default function CertificateScreeningPage() {
                 mb: 2,
               }}
             >
-              <Typography variant="subtitle1" fontWeight={700}>
+              <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
                 Your Submissions
               </Typography>
               {pendingCount > 0 && (
@@ -560,7 +560,7 @@ export default function CertificateScreeningPage() {
                           mb: 1,
                         }}
                       >
-                        <Typography variant="body2" fontWeight={700}>
+                        <Typography variant="body2" sx={{ fontWeight: 700 }}>
                           Submission #{submission.id}
                         </Typography>
                         <Chip
@@ -572,21 +572,20 @@ export default function CertificateScreeningPage() {
                       </Box>
 
                       {/* Secondary metadata — less prominent (Serial Position Effect) */}
-                      <Typography variant="caption" color="text.secondary" display="block">
+                      <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
                         Lawyer ID: {submission.lawyer_id}
                       </Typography>
                       <Typography
                         variant="caption"
                         color="text.secondary"
-                        display="block"
-                        sx={{ mb: 1 }}
+                        sx={{ display: "block", mb: 1 }}
                       >
                         {new Date(submission.created_at).toLocaleString()}
                       </Typography>
 
                       {/* AI analysis result */}
                       <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
-                        <Typography variant="caption" fontWeight={600} color="text.secondary">
+                        <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>
                           AI:
                         </Typography>
 

@@ -17,6 +17,8 @@ import { compressImage, IMAGE_LIMITS } from '../../../Utils/imageUtils';
 import { verifyFaces } from '../../../Utils/FaceMatch';
 import { useIdState, useAffidavitState } from '../../../States/AuthStates';
 import api from '../../../Utils/apiClient';
+import axios from 'axios';
+import { API_URL } from '../../../../config/api';
 import { SignupFaceProps } from '../../../Props/SignupProps';
 import { nip19 } from "nostr-tools";
 import { publishBadge } from '../../../Utils/NostrUtilsMan';
@@ -47,12 +49,13 @@ const errMessages = {
     canvas: "Canvas is not supported.",
 };
 
-function base64ToBlob(b64: string, type: string): Blob {
-    const binary = atob(b64.replace(/^data:[^;]+;base64,/, ""));
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    return new Blob([bytes], { type });
-}
+// Preserved for the AWS S3 restoration path (referenced in the commented-out block below).
+// function base64ToBlob(b64: string, type: string): Blob {
+//     const binary = atob(b64.replace(/^data:[^;]+;base64,/, ""));
+//     const bytes = new Uint8Array(binary.length);
+//     for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+//     return new Blob([bytes], { type });
+// }
 
 type UiPhase = "ready" | "active" | "retry" | "failure" | "success";
 

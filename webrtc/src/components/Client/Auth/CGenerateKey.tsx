@@ -14,7 +14,7 @@ import { showAlert } from "../../Utils/AlertContext";
 
 function CGenerateKey() {
     const { formData: registerData, clearFormData } = useRegisterState((state) => state);
-    const { formData: profileData, setFormData } = useProfileState((state) => state);
+    const { formData: profileData } = useProfileState((state) => state);
 
     const [npub, setNpub] = useState("");
     const [nsec, setNsec] = useState("");

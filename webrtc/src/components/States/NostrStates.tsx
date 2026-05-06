@@ -80,7 +80,7 @@ export const useNostrState = create<
                     await publishRelayListExt(updated);
                 } else {
                     const { publishRelayList } = await import("../Utils/NostrUtilsMan");
-                    await publishRelayList(accountInfo.nsec, updated);
+                    await publishRelayList(accountInfo.nsec as string, updated);
                 }
             }
         },
@@ -101,7 +101,7 @@ export const useNostrState = create<
                     await publishServerListExt(updated);
                 } else {
                     const { publishServerList } = await import("../Utils/NostrUtilsMan");
-                    await publishServerList(accountInfo.nsec, updated);
+                    await publishServerList(accountInfo.nsec as string, updated);
                 }
             }
         },
@@ -120,7 +120,7 @@ export const useNostrState = create<
                 await publishRelayListExt(updated);
             } else {
                 const { publishRelayList } = await import("../Utils/NostrUtilsMan");
-                await publishRelayList(accountInfo.nsec, updated);
+                await publishRelayList(accountInfo.nsec as string, updated);
             }
         },
 
@@ -138,7 +138,7 @@ export const useNostrState = create<
                 await publishServerListExt(updated);
             } else {
                 const { publishServerList } = await import("../Utils/NostrUtilsMan");
-                await publishServerList(accountInfo.nsec, updated);
+                await publishServerList(accountInfo.nsec as string, updated);
             }
         },
     };

@@ -1,12 +1,8 @@
-import axios from "axios";
 import api from "../Utils/apiClient";
 import { AffidavitScreeningSubmission, CreateAffidavitSubmissionRequest } from "./affidavitTypes";
 import { validateAndCompress, ImagePreset } from "../Utils/imageUtils";
 
-interface PresignedUploadResponse {
-  upload_url: string;
-  file_key: string;
-}
+// PresignedUploadResponse interface preserved in commented S3 block below — restore alongside it.
 
 /**
  * Uploads a file (affidavit scan or ID card image) and returns the stored key.

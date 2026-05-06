@@ -1,7 +1,6 @@
 import { SimplePool } from "nostr-tools";
 import { sha256 } from "@noble/hashes/sha256";
 import axios from "axios";
-import { API_URL } from "../../config/api";
 import { showAlert } from "./AlertContext";
 
 import { useNostrState } from "../States/NostrStates";

@@ -55,7 +55,8 @@ const VideoChat: React.FC = () => {
   // React state
   const [localId, setLocalId] = useState<string>("");
   const [remotePeerIds, setRemotePeerIds] = useState<string[]>([]);
-  const unsubscribeRef = useRef<(() => void) | null>(null);
+  // unsubscribeRef preserved for planned NDK subscription cleanup — see VideoConference2 cleanup TODO
+  // const unsubscribeRef = useRef<(() => void) | null>(null);
 
   // Track if redirect happened to avoid running handleEndCall unnecessarily
   const redirectedRef = useRef(false);
@@ -235,7 +236,7 @@ const VideoChat: React.FC = () => {
     if (!ev || !ev.content) return;
     try {
       const msg = JSON.parse(ev.content);
-      const { type, from, to, payload } = msg;
+      const { type, from, to: _to, payload } = msg;
 
       // ignore messages not for this room (NDK subscribe filter should handle room tag)
       // ignore messages from self

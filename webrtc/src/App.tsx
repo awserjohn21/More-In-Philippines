@@ -87,8 +87,8 @@ function App() {
           <Box sx={{ textAlign: 'center', pt: { xs: 12, md: 14 }, pb: { xs: 8, md: 10 } }}>
             <Typography
               component="h1"
-              fontWeight={700}
               sx={{
+                fontWeight: 700,
                 color: '#0f172a',
                 letterSpacing: '-0.025em',
                 fontSize: { xs: '2.4rem', md: '3.2rem' },
@@ -100,8 +100,7 @@ function App() {
             </Typography>
             <Typography
               variant="h6"
-              fontWeight={400}
-              sx={{ color: '#475569', lineHeight: 1.75, mb: 5, maxWidth: 580, mx: 'auto' }}
+              sx={{ fontWeight: 400, color: '#475569', lineHeight: 1.75, mb: 5, maxWidth: 580, mx: 'auto' }}
             >
               Document automation built for law firms — streamlining affidavits,
               pleadings, filings, and client collaboration in one place.
@@ -177,7 +176,7 @@ function App() {
               >
                 <CardContent sx={{ p: 4 }}>
                   <Box sx={{ mb: 2 }}>{f.icon}</Box>
-                  <Typography variant="h6" fontWeight={700} sx={{ color: '#0f172a', mb: 1 }}>
+                  <Typography variant="h6" sx={{ fontWeight: 700, color: '#0f172a', mb: 1 }}>
                     {f.title}
                   </Typography>
                   <Typography variant="body2" sx={{ color: '#64748b', lineHeight: 1.75 }}>

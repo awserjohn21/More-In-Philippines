@@ -1,5 +1,5 @@
 import { Container, Row, Col, Form } from "react-bootstrap"
-import { Link, Navigate, useNavigate } from "react-router-dom"
+import { Link, useNavigate } from "react-router-dom"
 
 import { useRegisterState, useProfileState } from "../../States/AuthStates"
 import { showAlert } from "../../Utils/AlertContext";
@@ -7,7 +7,7 @@ import { showAlert } from "../../Utils/AlertContext";
 const CSignup = () => {
     const navigate = useNavigate();
     const {formData, setFormData} = useRegisterState((state) => state)
-    const {formData: profileData, setFormData: setProfileData} = useProfileState((state) => state)
+    const {setFormData: setProfileData} = useProfileState((state) => state)
 
     const handleInputChange = (key: string, event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
         setFormData(key, event.target.value);

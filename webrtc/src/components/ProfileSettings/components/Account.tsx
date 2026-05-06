@@ -3,6 +3,7 @@ import { Accordion, Button, Form, Image, Row, Col, Card } from "react-bootstrap"
 import { FaUserCog } from "react-icons/fa";
 import axios from "axios";
 import api from "../../Utils/apiClient";
+import { API_URL } from "../../../config/api";
 import { publishMetadata, uploadBlossom } from "../../Utils/NostrUtilsMan";
 import { publishMetadataExtension, uploadBlossomExt } from "../../Utils/NostrUtilsExt";
 import { useNostrState } from "../../States/NostrStates";
