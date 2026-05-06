@@ -7,6 +7,7 @@ import { Box, Container, Typography, Button, Stack, Card, CardContent } from '@m
 import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
 import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined';
 import VerifiedUserOutlinedIcon from '@mui/icons-material/VerifiedUserOutlined';
+import LawyersPreview from './components/Client/Lawyers/LawyersPreview';
 
 const FEATURES = [
   {
@@ -186,6 +187,56 @@ function App() {
               </Card>
             ))}
           </Stack>
+        </Container>
+      </Box>
+
+      {/* Lawyers showcase */}
+      <Box
+        sx={{
+          bgcolor: 'grey.50',
+          borderTop: '1px solid',
+          borderColor: 'divider',
+          py: { xs: 8, md: 11 },
+        }}
+      >
+        <Container maxWidth="lg">
+          <Typography
+            variant="caption"
+            sx={{
+              fontWeight: 600,
+              textTransform: 'uppercase',
+              letterSpacing: 0.8,
+              color: 'text.secondary',
+              display: 'block',
+              mb: 0.75,
+            }}
+          >
+            Verified Professionals
+          </Typography>
+          <Typography variant="h5" sx={{ fontWeight: 700, mb: 1 }}>
+            Find a Lawyer
+          </Typography>
+          <Typography
+            variant="body2"
+            color="text.secondary"
+            sx={{ mb: 5, maxWidth: 520 }}
+          >
+            Certified legal professionals available through Auto Drafter — ready
+            to assist with your affidavits, filings, and legal consultations.
+          </Typography>
+
+          <LawyersPreview />
+
+          <Box sx={{ textAlign: 'center', mt: 5 }}>
+            <Button
+              variant="outlined"
+              size="large"
+              onClick={() => navigate('/lawyers')}
+              sx={{ px: 5 }}
+            >
+              View All Lawyers
+            </Button>
+          </Box>
         </Container>
       </Box>
     </>
