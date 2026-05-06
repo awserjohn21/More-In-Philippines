@@ -149,17 +149,8 @@ pub async fn leave_room(
 }
 
 pub async fn get_lawyers(
-    req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
 ) -> impl Responder {
-    let _claims = match check_auth_bearer(&req) {
-        Ok(c) => c,
-        Err(resp) => {
-            println!("Failed to authenticate user: {:?}", resp);
-            return resp
-        },
-    };
-
     let result = sqlx::query_as!(
         LawyerInfo,
         "SELECT id, npub FROM users WHERE is_lawyer = true"
@@ -176,6 +167,17 @@ pub async fn get_lawyers(
             HttpResponse::InternalServerError().body("Database error")
         }
     }
+}
+
+#[derive(serde::Deserialize)]
+pub struct LocationLog {
+    pub geohash: String,
+}
+
+/// Logs an approximate visitor geohash to stdout. No DB write, no auth required.
+pub async fn log_location(body: web::Json<LocationLog>) -> impl Responder {
+    info!("[LOCATION] Visitor geohash: {}", body.geohash);
+    HttpResponse::Ok().json(serde_json::json!({ "ok": true }))
 }
 
 /// Placeholder: returns "API test endpoint". Used for lawyer calendar; Bearer required.
