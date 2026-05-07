@@ -15,14 +15,38 @@ pub struct File {
     pub file_type: String,
 }
 
-fn map_place_type(place: &aws_sdk_location::types::Place) -> PlaceType {
+#[derive(serde::Deserialize)]
+struct NominatimAddress {
+    country:       Option<String>,
+    state:         Option<String>,
+    region:        Option<String>, // PH: Nominatim sometimes uses this instead of `state`
+    county:        Option<String>,
+    city:          Option<String>,
+    town:          Option<String>,
+    municipality:  Option<String>,
+    suburb:        Option<String>,
+    neighbourhood: Option<String>,
+    road:          Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct NominatimResult {
+    lat:     String,
+    lon:     String,
+    address: NominatimAddress,
+}
+
+fn map_nominatim_address(addr: &NominatimAddress) -> PlaceType {
     PlaceType {
-        country: place.country().map(|s| s.to_string()),
-        region: place.region().map(|s| s.to_string()),
-        sub_region: place.sub_region().map(|s| s.to_string()),
-        municipality: place.municipality().map(|s| s.to_string()),
-        neighborhood: place.neighborhood().map(|s| s.to_string()),
-        street: place.street().map(|s| s.to_string()),
+        country:      addr.country.clone(),
+        region:       addr.state.clone().or_else(|| addr.region.clone()),
+        sub_region:   addr.county.clone(),
+        municipality: addr.city.clone()
+            .or_else(|| addr.town.clone())
+            .or_else(|| addr.municipality.clone()),
+        neighborhood: addr.suburb.clone()
+            .or_else(|| addr.neighbourhood.clone()),
+        street:       addr.road.clone(),
     }
 }
 
@@ -180,54 +204,52 @@ pub async fn sign_url(key_file: web::Json<DocSigning>) -> HttpResponse {
 }
 pub async fn get_geocode_address(request: web::Json<GeocodeRequest>) -> HttpResponse {
     let address = &request.address;
-    
-    let region_provider = RegionProviderChain::default_provider().or_else("ap-southeast-1");
-    let config = aws_config::from_env().region(region_provider).load().await;
-    let client = aws_sdk_location::Client::new(&config);
+    println!("[GEOCODE] Request received for: {}", address);
 
-    // Get from environment variable or use default
-    let place_index_name = std::env::var("AWS_PLACE_INDEX_NAME")
-        .unwrap_or_else(|_| "MIL-OnlinePlaceIndex".to_string());
-
-    match client
-        .search_place_index_for_text()
-        .index_name(place_index_name)
-        .text(address)
-        .max_results(1)
+    let client = reqwest::Client::new();
+    let response = client
+        .get("https://nominatim.openstreetmap.org/search")
+        .query(&[
+            ("format",         "json"),
+            ("q",              address.as_str()),
+            ("limit",          "1"),
+            ("addressdetails", "1"),
+        ])
+        .header("User-Agent", "MIL-Online/1.0 (dev1@main-org.example)")
         .send()
-        .await
-    {
-        Ok(output) => {
-            let results = output.results();
-            if let Some(first_result) = results.first() {
-                if let Some(place) = first_result.place() {
+        .await;
 
-                    if let Some(geometry) = place.geometry() {
-                        let point = geometry.point();
-                        if point.len() >= 2 {
-                            let longitude = point[0];
-                            let latitude = point[1];
-                            
-                            // Convert to geohash with precision 9 (~5m accuracy)
-                            let coord = geohash::Coord { x: longitude, y: latitude };
-                            let geohash_str = geohash::encode(coord, 9)
-                                .unwrap_or_else(|_| String::from(""));
-                            
-                            return HttpResponse::Ok().json(GeocodeResponse {
-                                latitude,
-                                longitude,
-                                label: map_place_type(place),
-                                geohash: geohash_str,
-                            });
-                        }
-                    }
-                }
+    match response {
+        Ok(resp) => match resp.json::<Vec<NominatimResult>>().await {
+            Ok(results) if !results.is_empty() => {
+                let result    = &results[0];
+                let latitude:  f64 = result.lat.parse().unwrap_or(0.0);
+                let longitude: f64 = result.lon.parse().unwrap_or(0.0);
+                let coord = geohash::Coord { x: longitude, y: latitude };
+                let geohash_str = geohash::encode(coord, 9).unwrap_or_default();
+                println!("[GEOCODE] Success: lat={:.6} lon={:.6} geohash={}", latitude, longitude, geohash_str);
+                HttpResponse::Ok().json(GeocodeResponse {
+                    latitude,
+                    longitude,
+                    label:   map_nominatim_address(&result.address),
+                    geohash: geohash_str,
+                })
             }
-            HttpResponse::NotFound().json(serde_json::json!({"error": "Address not found"}))
-        }
-        Err(e) => {
-            eprintln!("Geocoding error: {:?}", e);
-            HttpResponse::InternalServerError().json(serde_json::json!({"error": "Geocoding failed"}))
+            Ok(_) => HttpResponse::NotFound().json(
+                serde_json::json!({ "error": "Address not found" })
+            ),
+            Err(err) => {
+                eprintln!("Geocoding parse error: {:?}", err);
+                HttpResponse::InternalServerError().json(
+                    serde_json::json!({ "error": "Failed to parse geocoding response" })
+                )
+            }
+        },
+        Err(err) => {
+            eprintln!("Geocoding error: {:?}", err);
+            HttpResponse::InternalServerError().json(
+                serde_json::json!({ "error": "Geocoding request failed" })
+            )
         }
     }
 }

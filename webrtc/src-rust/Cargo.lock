@@ -592,29 +592,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "aws-sdk-location"
-version = "1.97.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8fda0bf40c0e0a442bb31a1374bec804bb3397db8d2d375e17d3576725726f5c"
-dependencies = [
- "aws-credential-types",
- "aws-runtime",
- "aws-smithy-async",
- "aws-smithy-http 0.62.6",
- "aws-smithy-json",
- "aws-smithy-observability",
- "aws-smithy-runtime",
- "aws-smithy-runtime-api",
- "aws-smithy-types",
- "aws-types",
- "bytes",
- "fastrand",
- "http 0.2.12",
- "regex-lite",
- "tracing",
-]
-
-[[package]]
 name = "aws-sdk-s3"
 version = "1.110.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4793,7 +4770,6 @@ dependencies = [
  "actix-web",
  "actix-web-actors",
  "aws-config",
- "aws-sdk-location",
  "aws-sdk-s3",
  "bardecoder",
  "base64 0.21.7",
