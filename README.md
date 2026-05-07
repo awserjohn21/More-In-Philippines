@@ -11,16 +11,17 @@
 1. [📘 About The Project](#about-the-project)
     * [💡 Description](#description)
     * [🛠️ Tech Stack](#tech-stack)
-2. [🔒 Security Design](#security-design)
+2. [🔮 Why Nostr?](#why-nostr)
+3. [🔒 Security Design](#security-design)
     * [🔑 Authentication](#authentication)
     * [🪪 Authorization](#authorization)
     * [🔁 Token Lifecycle & Rotation](#token-lifecycle-rotation)
     * [🗄️ Refresh Token Storage Strategy](#refresh-token-storage)
     * [🛡️ Security Principles Applied](#security-principles)
-3. [⚙️ Setup](#setup)
+4. [⚙️ Setup](#setup)
     * [✅ Prerequisites](#prerequisites)
     * [🚀 Installation](#installation)
-4. [🧪 Tests](#tests)
+5. [🧪 Tests](#tests)
     * [🔎 Overview](#tests-overview)
     * [🧪 Testing Prerequisites](#tests-prerequisites)
     * [👮 Postman Setup](#postman-setup)
@@ -28,8 +29,8 @@
     * [🧪 Simulating CI with Act](#simulating-ci-with-act)
     * [🗄 Database Updates & SQLx Cache](#database-updates-sqlx-cache)
     * [📋 Testing Methods Summary](#testing-methods-summary)
-5. [🗂️ File Tree](#file-tree)
-6. [🧾 Version History](#version-history)
+6. [🗂️ File Tree](#file-tree)
+7. [🧾 Version History](#version-history)
 
 ---
 
@@ -105,6 +106,46 @@ The database is running in the server.
 | **Testing**    | Newman (Postman) in Docker |
 | **Lint**       | ESLint, TypeScript ESLint |
 
+
+---
+
+<a id="why-nostr"></a>
+
+## 🔮 Why Nostr?
+
+MIL - Online uses [Nostr](https://nostr.com) (Notes and Other Stuff Transmitted by Relays) for two distinct purposes: **identity** and **profile data storage**. These replace what traditional apps would handle with a username/password database and a profiles table.
+
+### Identity — keypair authentication, no passwords
+
+Every user (lawyer or client) has a Nostr keypair: a public key (`npub`) and a private key (`nsec`). The private key never leaves the user's device. Login works via challenge-response:
+
+1. The server issues a unique challenge string.
+2. The client signs it with their private key.
+3. The server verifies the signature against the public key.
+
+Signing proves ownership of the key without exposing it. There is no password to hash, store, or breach.
+
+### Profile data — kind-0 events on public relays
+
+Lawyer profiles — name, picture, bio, office address, geohash — are stored as Nostr **kind-0 metadata events** published to public Nostr relays, not in MIL - Online's PostgreSQL database. MIL - Online's database only stores each lawyer's `npub` and their approval status (`is_lawyer = true`).
+
+When a lawyer updates their profile:
+
+1. The frontend sends the address text to the Rust backend.
+2. The backend geocodes it with Nominatim (OpenStreetMap), producing coordinates and a geohash.
+3. The frontend publishes a kind-0 event — containing name, bio, address, and geohash — to Nostr relays.
+
+When the Available Lawyers page loads:
+
+1. It fetches the list of approved `npub` values from `GET /lawyers`.
+2. It subscribes to Nostr relays for kind-0 events matching those public keys.
+3. Each event's content fills in the lawyer's card: name, picture, address, and geohash for distance sorting.
+
+This means lawyers own and control their profile data. MIL - Online reads it from the open relay network rather than maintaining it in a private database.
+
+### Why relay consistency matters
+
+Because profile data flows through relays, the publishing relay list and the reading relay list must overlap. A trailing slash difference (`wss://nos.lol/` vs `wss://nos.lol`) or a missing relay (`relay.primal.net` absent from the reading list) means a published update is never seen by the page — which is exactly the bug that caused "Profile updated!" to appear on screen while the address failed to persist after a refresh.
 
 ---
 
