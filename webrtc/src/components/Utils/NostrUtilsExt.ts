@@ -11,8 +11,8 @@ export const DEFAULT_RELAYS = [
   "wss://relay.damus.io",
   "wss://relay.snort.social",
   "wss://relay.primal.net",
-  "wss://nos.lol/",
-  "wss://nostr.wine/"
+  "wss://nos.lol",
+  "wss://nostr.wine"
 ];
 
 /** Stops all tracks (camera and microphone) in the local media stream. */

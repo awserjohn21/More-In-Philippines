@@ -12,8 +12,8 @@ export const DEFUALT_RELAYS = [
   "wss://relay.damus.io",
   "wss://relay.snort.social",
   "wss://relay.primal.net",
-  "wss://nos.lol/",
-  "wss://nostr.wine/"
+  "wss://nos.lol",
+  "wss://nostr.wine"
 ];
 
 const PRIMARY_SERVERS = useNostrState.getState().servers;

@@ -89,11 +89,13 @@ const CONTENT_SX = {
 /** Public lawyers directory: fetches from API, enriches with Nostr kind-0 metadata.
  *  Skeletons held until profiles resolve (oneose or 6 s) to prevent npub flash.
  *  Location filter derived from actual lawyer labels — no geocode API needed.
- *  Geolocation runs on mount; only the geohash (not raw coords) is sent to the backend log. */
+ *  Geolocation uses watchPosition for accuracy; raw coordinates never leave the callback scope
+ *  and are never stored in state, logged with coords, or sent to the server. */
 const LawyersPage: React.FC = () => {
   const navigate = useNavigate();
   const [lawyers, setLawyers] = useState<Lawyer[]>([]);
   const [clientGeohash, setClientGeohash] = useState<string | null>(null);
+  const [locationAccuracy, setLocationAccuracy] = useState<number | null>(null);
   const [locationStatus, setLocationStatus] = useState<LocationStatus>("idle");
   const [isLoading, setIsLoading] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
@@ -176,30 +178,73 @@ const LawyersPage: React.FC = () => {
 
   // --- Effects ---
 
-  // Geolocation: request on mount, log to console + backend
+  // Geolocation: watchPosition for accuracy, stops as soon as a good fix is obtained.
+  // Raw coordinates never leave the callback — only the geohash is stored in state.
+  // No coordinates are logged or transmitted to the server.
   useEffect(() => {
     if (!navigator.geolocation) {
       setLocationStatus("unavailable");
       return;
     }
     setLocationStatus("requesting");
-    navigator.geolocation.getCurrentPosition(
-      ({ coords: { latitude, longitude } }) => {
-        const hash = geohash.encode(latitude, longitude, 7);
-        setClientGeohash(hash);
-        setLocationStatus("granted");
-        console.log("[LOCATION] Permission granted");
-        console.log("[LOCATION] Coords:", { latitude, longitude });
-        console.log("[LOCATION] Geohash:", hash);
-        // Send only geohash to backend — raw coordinates stay client-side
-        api.post("/api/log_location", { geohash: hash }).catch(() => {});
+
+    const MAX_ACCURACY_M = 50;
+    const MAX_WAIT_MS = 12000;
+    let watchId: number | null = null;
+    let bestGeohash: string | null = null;
+    let bestAccuracy = Infinity;
+    let settled = false;
+
+    const finish = (finalGeohash: string, finalAccuracy: number) => {
+      if (settled) return;
+      settled = true;
+      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+      setClientGeohash(finalGeohash);
+      setLocationAccuracy(Math.round(finalAccuracy));
+      setLocationStatus("granted");
+      console.log("[LOCATION] Geohash (precision 8):", finalGeohash);
+    };
+
+    const timeout = setTimeout(() => {
+      if (!settled) {
+        if (bestGeohash) finish(bestGeohash, bestAccuracy);
+        else { settled = true; setLocationStatus("unavailable"); }
+      }
+    }, MAX_WAIT_MS);
+
+    watchId = navigator.geolocation.watchPosition(
+      ({ coords }) => {
+        // Encode to geohash immediately — raw coords discarded after this line
+        const hash = geohash.encode(coords.latitude, coords.longitude, 8);
+        if (coords.accuracy < bestAccuracy) {
+          bestAccuracy = coords.accuracy;
+          bestGeohash = hash;
+        }
+        if (coords.accuracy <= MAX_ACCURACY_M) {
+          clearTimeout(timeout);
+          finish(hash, coords.accuracy);
+        }
       },
       (err) => {
-        console.warn("[LOCATION] Denied or failed:", err.message);
-        setLocationStatus(err.code === 1 ? "denied" : "unavailable");
+        clearTimeout(timeout);
+        if (!settled) {
+          if (err.code === 3 /* TIMEOUT */ && bestGeohash) {
+            // watchPosition timed out but we have a partial fix — use it
+            finish(bestGeohash, bestAccuracy);
+          } else {
+            settled = true;
+            setLocationStatus(err.code === 1 ? "denied" : "unavailable");
+          }
+        }
       },
-      { enableHighAccuracy: true, maximumAge: 30000 }
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 }
     );
+
+    return () => {
+      settled = true;
+      clearTimeout(timeout);
+      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+    };
   }, []);
 
   // Re-sort lawyers by distance whenever geolocation resolves
@@ -230,6 +275,7 @@ const LawyersPage: React.FC = () => {
           "wss://feeds.nostr.band",
           "wss://relay.snort.social",
           "wss://nostr.oxtr.dev",
+          "wss://relay.primal.net",
           "wss://purplerelay.com",
         ];
 
@@ -489,8 +535,11 @@ const LawyersPage: React.FC = () => {
               icon={<MyLocationIcon fontSize="small" />}
               sx={{ mb: 3, borderRadius: 2 }}
             >
-              <Typography variant="body2" sx={{ mb: 1 }}>
+              <Typography variant="body2" sx={{ mb: 0.5 }}>
                 Detecting your location to find nearby lawyers…
+              </Typography>
+              <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1 }}>
+                Only a location area hash is used — your exact coordinates are never stored or transmitted.
               </Typography>
               <LinearProgress sx={{ borderRadius: 1 }} />
             </Alert>
@@ -518,6 +567,14 @@ const LawyersPage: React.FC = () => {
                 >
                   Near You
                 </Typography>
+                {locationAccuracy !== null && (
+                  <Chip
+                    label={`±${locationAccuracy}m accuracy`}
+                    size="small"
+                    variant="outlined"
+                    sx={{ height: 18, fontSize: "0.65rem" }}
+                  />
+                )}
               </Stack>
               <Typography variant="h6" sx={{ fontWeight: 700, mb: 1 }}>
                 We've found lawyers around your area
