@@ -138,7 +138,13 @@ async fn main() -> std::io::Result<()> {
         let cors = Cors::default()
             // Allow the frontend origin (adjust for production)
             .allowed_origin("http://localhost:5173")
+            .allowed_origin("https://localhost:5173")
             .allowed_origin("http://localhost:4173")
+            .allowed_origin("https://localhost:4173")
+            .allowed_origin("http://192.168.1.144:5173")
+            .allowed_origin("https://192.168.1.144:5173")
+            .allowed_origin("http://192.168.1.144:4173")
+            .allowed_origin("https://192.168.1.144:4173")
             // Allow common methods including OPTIONS for preflight
             .allowed_methods(vec!["GET", "POST", "PUT", "PATCH", "OPTIONS"])
             // Allow auth headers used by bearer verification and context-scoped refresh
