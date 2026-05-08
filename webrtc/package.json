@@ -4,13 +4,19 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "concurrently \"npm run frontend\"",
+    "dev": "concurrently \"npm run frontend\" \"npm run yjs\" \"npm run peerjs\"",
+    "lan": "concurrently \"npm run frontend:preview\" \"npm run yjs\" \"npm run peerjs\"",
+    "predev": "npm run kill-ports",
+    "prelan": "npm run kill-ports",
+    "kill-ports": "fuser -k 1234/tcp 5173/tcp 9000/tcp 2>/dev/null; true",
     "frontend": "vite",
+    "frontend:preview": "vite preview",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
     "test": "jest",
-    "yjs": "npx y-websocket-server --host 0.0.0.0 --port 1234 --cert 192.168.1.105+1.pem --key 192.168.1.105+1-key.pem"
+    "yjs": "HOST=0.0.0.0 PORT=1234 node yjs-server.cjs",
+    "peerjs": "npx peerjs --port 9000 --path /peerjs --sslkey localhost+2-key.pem --sslcert localhost+2.pem"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",
@@ -22,6 +28,7 @@
     "@mui/x-data-grid": "^9.0.2",
     "@noble/secp256k1": "^2.3.0",
     "@nostr-dev-kit/ndk": "^2.14.33",
+    "@sapphi-red/web-noise-suppressor": "^0.3.5",
     "@types/moment": "^2.11.29",
     "@types/react-big-calendar": "^1.16.3",
     "@types/react-router-dom": "^5.3.3",
