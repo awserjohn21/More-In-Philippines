@@ -1,6 +1,18 @@
 import { useState, useEffect, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { Container, Row, Col, Modal, Button, Form } from "react-bootstrap";
+import {
+  Box,
+  Button,
+  Chip,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  TextField,
+  Typography,
+} from "@mui/material";
+import SettingsIcon from "@mui/icons-material/Settings";
+import DeviceSettingsDialog from "./Video/DeviceSettingsDialog";
 
 import QuillEditor from "./Quill/QuillEditor";
 import VideoConference from "./Video/VideoConference";
@@ -40,7 +52,7 @@ const clearStoredUserName = (roomId?: string) => {
 };
 
 /**
- * Main session page: name entry modal, collaborative Quill editor, video conference, and chat.
+ * Main session page: name entry dialog, collaborative Quill editor, video conference, and chat.
  * Handles join/leave room lifecycle and admin vs participant behavior.
  */
 function SessionPage() {
@@ -51,17 +63,20 @@ function SessionPage() {
   const authContext = useTokenState((state) => state.authContext);
   const initialUsername = role === "admin" ? "Admin" : readStoredUserName(room);
 
-  /** State for the name entry modal visibility. */
   const [showModal, setShowModal] = useState(role !== "admin" && !initialUsername);
-  /** State for the user's display name. */
   const [username, setUsername] = useState(initialUsername);
-  /** Whether the right-side chat panel is currently open. */
   const [isChatOpen, setIsChatOpen] = useState(false);
+  const [chatForceOpen, setChatForceOpen] = useState(false);
+  const [selectedCameraId, setSelectedCameraId] = useState("");
+  const [selectedMicId, setSelectedMicId] = useState("");
+  const [noiseCancellation, setNoiseCancellation] = useState(true);
+  const [voiceEnhancement, setVoiceEnhancement] = useState(true);
+  const [showDeviceSettings, setShowDeviceSettings] = useState(false);
 
   const hasJoinedCall = useRef(false);
   const hasJoinedRoom = useRef(false);
-  const hasCalledJoinApi = useRef(false); // True only after join_room API succeeded (not set for admin)
-  const hasLeftRoom = useRef(false); // Prevent multiple leave calls
+  const hasCalledJoinApi = useRef(false);
+  const hasLeftRoom = useRef(false);
 
   const { handleEndCall } = useEndCall();
   const clearYjsContent = useQuillState((state) => state.clearYjsContent);
@@ -71,12 +86,12 @@ function SessionPage() {
     if (hasJoinedRoom.current) return;
     await joinRoom(roomId);
     hasJoinedRoom.current = true;
-    hasJoinedCall.current = true; // for leaveRoomBeacon
-    hasCalledJoinApi.current = true; // so we call leave_room when leaving
+    hasJoinedCall.current = true;
+    hasCalledJoinApi.current = true;
     hasLeftRoom.current = false;
   };
 
-  /** Calls leaveRoom API only if this user joined via join_room API, then runs onSuccess. Prevents duplicate or admin-only leave. */
+  /** Calls leaveRoom API only if this user joined via join_room API, then runs onSuccess. */
   const leaveRoomOnce = (roomId: string, onSuccess: () => void) => {
     if (hasLeftRoom.current) return;
     hasLeftRoom.current = true;
@@ -90,7 +105,6 @@ function SessionPage() {
     }
   };
 
-  /** Skip name modal and mark admin as already joined. */
   useEffect(() => {
     if (!authContext) return;
 
@@ -114,7 +128,6 @@ function SessionPage() {
     }
   }, [role]);
 
-  /** Restores saved participant identity per room after refresh/navigation. */
   useEffect(() => {
     if (role === "admin") return;
     const storedName = readStoredUserName(room);
@@ -126,7 +139,6 @@ function SessionPage() {
     hasLeftRoom.current = false;
   }, [room, role]);
 
-  /** Automatically re-joins the room when a stored participant identity exists. */
   useEffect(() => {
     if (role === "admin" || showModal || !room || !username.trim() || hasJoinedRoom.current) {
       return;
@@ -143,14 +155,12 @@ function SessionPage() {
     autoJoin();
   }, [room, role, showModal, username]);
 
-
-  /** Enters the session: hides modal, joins room via API if not already joined. */
+  /** Enters the session: hides dialog, joins room via API if not already joined. */
   const EnterSession = async () => {
     const trimmedName = username.trim();
     if (!trimmedName || !room) return;
 
     setUsername(trimmedName);
-
     setShowModal(false);
 
     try {
@@ -161,30 +171,21 @@ function SessionPage() {
     }
   };
 
-  /** Sends leave beacon on beforeunload/pagehide/popstate and on unmount; only if user joined via API. */
   useEffect(() => {
     const handleLeave = () => {
       if (hasJoinedCall.current && hasCalledJoinApi.current && room && !hasLeftRoom.current) {
-        hasLeftRoom.current = true; // Mark as left to prevent duplicate calls
-        leaveRoomBeacon(room); // beacon, no callback
+        hasLeftRoom.current = true;
+        leaveRoomBeacon(room);
       }
     };
 
-    // Handle page refresh/close (traditional)
     window.addEventListener("beforeunload", handleLeave);
-
-    // Handle page hide (more reliable, especially on mobile)
     window.addEventListener("pagehide", handleLeave);
 
-    /** Fires leave beacon when user navigates back. */
-    const handlePopState = () => {
-      handleLeave();
-    };
+    const handlePopState = () => { handleLeave(); };
     window.addEventListener("popstate", handlePopState);
 
-    // Cleanup: remove listeners and call handleLeave on component unmount
     return () => {
-      /** Ensures the user leaves the room when the component is destroyed. */
       handleLeave();
       window.removeEventListener("beforeunload", handleLeave);
       window.removeEventListener("pagehide", handleLeave);
@@ -194,65 +195,116 @@ function SessionPage() {
 
   return (
     <>
-      {/* Name Entry Modal */}
+      {/* Pre-join dialog — client only */}
       {role !== "admin" && (
-        <Modal show={showModal} backdrop="static" keyboard={false} centered>
-          <Modal.Header>
-            <Modal.Title>Enter Your Name</Modal.Title>
-          </Modal.Header>
-          <Modal.Body>
-            <Form.Control
-              type="text"
-              placeholder="Your name..."
+        <Dialog open={showModal} maxWidth="xs" fullWidth onClose={(_, reason) => { if (reason !== "escapeKeyDown") return; }}>
+          <DialogTitle sx={{ pb: 1 }}>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+              <Typography variant="h5" sx={{ fontWeight: 600 }}>
+                Join Session
+              </Typography>
+              <Chip label={`Room ${room}`} size="small" color="primary" />
+            </Box>
+          </DialogTitle>
+          <DialogContent>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+              Your name will be visible to all participants.
+            </Typography>
+            <TextField
+              fullWidth
+              autoFocus
+              placeholder="Your name"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && EnterSession()}
             />
-          </Modal.Body>
-          <Modal.Footer>
-            <Button variant="primary" onClick={EnterSession}>
+            <Button
+              variant="text"
+              size="small"
+              startIcon={<SettingsIcon />}
+              onClick={() => setShowDeviceSettings(true)}
+              sx={{ mt: 1.5, px: 0 }}
+            >
+              Test camera &amp; microphone
+            </Button>
+          </DialogContent>
+          <DialogActions sx={{ p: 2, pt: 0 }}>
+            <Button
+              variant="contained"
+              size="large"
+              fullWidth
+              disabled={!username.trim()}
+              onClick={EnterSession}
+            >
               Join Session
             </Button>
-          </Modal.Footer>
-        </Modal>
+          </DialogActions>
+        </Dialog>
       )}
 
+      {/* Device settings — accessible from pre-join dialog */}
+      <DeviceSettingsDialog
+        open={showDeviceSettings}
+        initialCameraId={selectedCameraId}
+        initialMicId={selectedMicId}
+        initialNoiseCancel={noiseCancellation}
+        initialVoiceEnhance={voiceEnhancement}
+        onClose={({ cameraId, micId, noiseCancel, voiceEnhance }) => {
+          setSelectedCameraId(cameraId);
+          setSelectedMicId(micId);
+          setNoiseCancellation(noiseCancel);
+          setVoiceEnhancement(voiceEnhance);
+          setShowDeviceSettings(false);
+        }}
+      />
+
       {!showModal && (
-        <Container fluid className={`session-shell ${isChatOpen ? "session-shell--chat-open" : ""}`}>
-          <ChatSidebar userName={username} onOpenChange={setIsChatOpen} />
+        <Box
+          className={`session-shell ${isChatOpen ? "session-shell--chat-open" : ""}`}
+          sx={{ minHeight: "100vh", bgcolor: "grey.50" }}
+        >
+          <ChatSidebar userName={username} onOpenChange={setIsChatOpen} forceOpen={chatForceOpen} />
           {role === "admin" && <AdminSidebar />}
-          <Row className="pt-3 session-main-row">
-            <Col lg={7} className="session-editor-col">
-              <h1>
-                Session Room{" "}
-                <span className="badge bg-primary fs-6">Room: {room}</span>
-              </h1>
-              <p className="text-muted">You are: {username}</p>
+
+          <Box
+            sx={{
+              display: "flex",
+              flexDirection: { xs: "column", lg: "row" },
+              gap: 2,
+              p: { xs: 2, sm: 3 },
+            }}
+          >
+            {/* Editor column */}
+            <Box sx={{ flex: "2 1 0", minWidth: 0 }}>
+              {/* Session header */}
+              <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 2, flexWrap: "wrap" }}>
+                <Typography variant="h6" sx={{ fontWeight: 700 }}>
+                  Session
+                </Typography>
+                <Chip label={`Room ${room}`} size="small" />
+                <Typography variant="caption" color="text.secondary">
+                  You: {username}
+                </Typography>
+              </Box>
               <QuillEditor />
-            </Col>
-            <Col lg={5} className="session-video-col">
-              <VideoConference displayName={username} />
-              <Row className="text-center pt-3">
-                <Col>
-                  <Button
-                    variant="danger"
-                    onClick={() =>
-                      handleEndCall(
-                        room,
-                        role,
-                        navigate,
-                        clearYjsContent,
-                        leaveRoomOnce
-                      )
-                    }
-                  >
-                    End Call
-                  </Button>
-                </Col>
-              </Row>
-            </Col>
-          </Row>
-        </Container>
+            </Box>
+
+            {/* Video column */}
+            <Box sx={{ flex: "1 1 0", minWidth: { xs: 0, lg: 320 } }}>
+              <VideoConference
+                displayName={username}
+                cameraDeviceId={selectedCameraId}
+                micDeviceId={selectedMicId}
+                noiseCancellation={noiseCancellation}
+                voiceEnhancement={voiceEnhancement}
+                onEndCall={() =>
+                  handleEndCall(room, role, navigate, clearYjsContent, leaveRoomOnce)
+                }
+                onScreenShareChange={(sharing) => setChatForceOpen(sharing)}
+              />
+            </Box>
+          </Box>
+        </Box>
       )}
     </>
   );
