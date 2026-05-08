@@ -200,6 +200,7 @@ function CHome() {
             const initials = isNpubHost
               ? '?'
               : hostText.split(' ').filter(Boolean).map((w: string) => w[0]).join('').toUpperCase().slice(0, 2);
+            // Distinct avatar colors for visual variety — intentional design palette, not status colors.
             const AVATAR_PALETTE = ['#1e3a5f', '#0f766e', '#6d28d9', '#b45309', '#be123c'];
             const avatarBg = AVATAR_PALETTE[Number(room.id) % AVATAR_PALETTE.length] ?? AVATAR_PALETTE[0];
 
@@ -208,9 +209,11 @@ function CHome() {
                 <Card
                   elevation={0}
                   sx={{
-                    borderRadius: '14px',
-                    border: '1px solid #e5e7eb',
-                    borderLeft: `4px solid ${room.isActive ? '#16a34a' : '#d1d5db'}`,
+                    borderRadius: 2,
+                    border: 1,
+                    borderColor: 'divider',
+                    borderLeft: '4px solid',
+                    borderLeftColor: room.isActive ? 'success.main' : 'divider',
                     height: '100%',
                     display: 'flex',
                     flexDirection: 'column',
@@ -235,14 +238,14 @@ function CHome() {
                           noWrap={!isNpubHost}
                           sx={{
                             fontWeight: 700,
-                            color: '#0f172a',
+                            color: 'text.primary',
                             lineHeight: 1.25,
-                            ...(isNpubHost && { fontFamily: 'monospace', fontSize: '0.78rem', color: '#4b5563', whiteSpace: 'normal', wordBreak: 'break-all' }),
+                            ...(isNpubHost && { fontFamily: 'monospace', fontSize: '0.78rem', color: 'text.secondary', whiteSpace: 'normal', wordBreak: 'break-all' }),
                           }}
                         >
                           {hostText}
                         </Typography>
-                        <Typography variant='caption' sx={{ color: '#94a3b8' }}>
+                        <Typography variant='caption' color='text.secondary'>
                           Room #{room.roomName}
                         </Typography>
                       </Box>
@@ -253,7 +256,7 @@ function CHome() {
                         width: 8,
                         height: 8,
                         borderRadius: '50%',
-                        bgcolor: room.isActive ? '#16a34a' : '#9ca3af',
+                        bgcolor: room.isActive ? 'success.main' : 'text.disabled',
                         flexShrink: 0,
                         ...(room.isActive && {
                           '@keyframes livePulse': {
@@ -264,14 +267,14 @@ function CHome() {
                           animation: 'livePulse 1.8s ease-out infinite',
                         }),
                       }} />
-                      <Typography variant='body2' sx={{ fontWeight: 500, color: room.isActive ? '#166534' : '#6b7280' }}>
+                      <Typography variant='body2' sx={{ fontWeight: 500, color: room.isActive ? 'success.dark' : 'text.disabled' }}>
                         {room.isActive ? 'Active' : 'Inactive'}
                       </Typography>
                     </Box>
 
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                      <PersonOutlineIcon sx={{ fontSize: 16, color: '#94a3b8' }} />
-                      <Typography variant='body2' sx={{ color: '#64748b' }}>
+                      <PersonOutlineIcon sx={{ fontSize: 16, color: 'text.secondary' }} />
+                      <Typography variant='body2' color='text.secondary'>
                         {room.userCount} / {MAX_USERS} in session
                       </Typography>
                     </Box>
@@ -290,8 +293,8 @@ function CHome() {
                         px: 5,
                         minWidth: 130,
                         ...(room.isActive
-                          ? { bgcolor: '#1e3a5f', '&:hover': { bgcolor: '#162c48' } }
-                          : { borderColor: '#d1d5db', color: '#374151', '&:hover': { borderColor: '#9ca3af' } }),
+                          ? { bgcolor: 'primary.main', '&:hover': { bgcolor: 'primary.dark' } }
+                          : { borderColor: 'divider', color: 'text.primary', '&:hover': { borderColor: 'text.disabled' } }),
                       }}
                     >
                       {room.userCount >= MAX_USERS ? 'Full' : 'Join'}

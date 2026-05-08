@@ -36,19 +36,23 @@
 	transform: translateX(0);
 }
 
-.chat-toggle-btn {
-	position: fixed;
-	bottom: 20px;
-	right: 20px;
-	background: #007bff;
-	color: #fff;
-	border: none;
-	padding: 10px 15px;
-	border-radius: 50px;
-	cursor: pointer;
-	box-shadow: 0 4px 10px rgba(0, 0, 0, 0.15);
-	z-index: 1900;
+@keyframes badge-pop {
+	0%   { transform: scale(1);   }
+	45%  { transform: scale(1.5); }
+	100% { transform: scale(1);   }
 }
+
+@keyframes badge-pulse {
+	0%   { box-shadow: 0 0 0 0   rgba(211, 47, 47, 0.45); }
+	70%  { box-shadow: 0 0 0 6px rgba(211, 47, 47, 0);    }
+	100% { box-shadow: 0 0 0 0   rgba(211, 47, 47, 0);    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+	@keyframes badge-pop   { from, to { transform: none; } }
+	@keyframes badge-pulse { from, to { box-shadow: none; } }
+}
+
 
 .chat-header {
 	display: flex;
@@ -151,8 +155,5 @@
 		width: min(420px, 100vw);
 	}
 
-	.chat-toggle-btn {
-		bottom: 14px;
-		right: 14px;
-	}
+
 }
