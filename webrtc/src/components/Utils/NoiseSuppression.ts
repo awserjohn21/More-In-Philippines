@@ -39,6 +39,8 @@ export const applyRnnoiseToStream = async (
   try {
     // RNNoise requires 48 kHz sample rate.
     const ctx = new AudioContext({ sampleRate: 48000 });
+    // AudioContext may start suspended in async callbacks — resume before processing.
+    await ctx.resume();
 
     if (!cachedWasm) {
       cachedWasm = await loadRnnoise({

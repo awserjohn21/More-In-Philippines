@@ -31,6 +31,8 @@ export const applyVoiceEnhancementToStream = async (
 
   try {
     const ctx = new AudioContext();
+    // AudioContext may start suspended in async callbacks — resume before processing.
+    await ctx.resume();
     const audioOnlyStream = new MediaStream(audioTracks);
     const source = ctx.createMediaStreamSource(audioOnlyStream);
 
