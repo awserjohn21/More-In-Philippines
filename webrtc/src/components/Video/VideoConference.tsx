@@ -440,9 +440,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
       waitForLocalStream();
     });
 
-    const videoConstraint = cameraDeviceId ? { deviceId: { exact: cameraDeviceId } } : true;
+    const videoConstraint = cameraDeviceId ? { deviceId: { ideal: cameraDeviceId } } : true;
     const audioConstraint: MediaTrackConstraints = {
-      ...(micDeviceId ? { deviceId: { exact: micDeviceId } } : {}),
+      ...(micDeviceId ? { deviceId: { ideal: micDeviceId } } : {}),
       echoCancellation: true,
       autoGainControl: true,
       noiseSuppression: !noiseCancellation,

@@ -24,6 +24,7 @@ import StopIcon from "@mui/icons-material/Stop";
 import VolumeUpIcon from "@mui/icons-material/VolumeUp";
 import { applyRnnoiseToStream } from "../Utils/NoiseSuppression";
 import { applyVoiceEnhancementToStream } from "../Utils/VoiceEnhancement";
+import { useCallTypes } from "../States/GlobalTypes";
 
 interface DeviceSettingsDialogProps {
   open: boolean;
@@ -178,15 +179,26 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
   ) => {
     abortRecording();
     clearRecording();
+    // Track whether we had an existing preview before stopping it.
+    // Chrome holds an exclusive device lock for ~200ms after track.stop(); we must
+    // wait it out before calling getUserMedia again, otherwise Chrome throws an
+    // AbortError / NotReadableError on the new acquisition.
+    const hadExistingPreview = previewStreamRef.current !== null;
     stopPreview();
     setIsPreviewLoading(true);
     setPreviewError(null);
     setAudioLevel(0);
 
+    // Wait for Chrome's exclusive device lock to expire after the previous stream stopped.
+    // Firefox does not enforce this lock so the delay is harmless there.
+    if (hadExistingPreview) {
+      await new Promise<void>((r) => setTimeout(r, 300));
+    }
+
     try {
-      const videoConstraint = cameraId ? { deviceId: { exact: cameraId } } : true;
+      const videoConstraint = cameraId ? { deviceId: { ideal: cameraId } } : true;
       const audioConstraint: MediaTrackConstraints = {
-        ...(micId ? { deviceId: { exact: micId } } : {}),
+        ...(micId ? { deviceId: { ideal: micId } } : {}),
         // Echo cancellation and AGC always on — RNNoise replaces noiseSuppression when enabled.
         echoCancellation: true,
         autoGainControl: true,
@@ -235,9 +247,25 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
         rafRef.current = requestAnimationFrame(tick);
       };
       rafRef.current = requestAnimationFrame(tick);
-    } catch {
+    } catch (err) {
+      console.error("🎥 startPreview failed:", err);
       setIsPreviewLoading(false);
-      setPreviewError("Could not access camera or microphone. Check your browser permissions.");
+      const name = err instanceof Error ? err.name : "";
+      setPreviewError(
+        name === "NotAllowedError"
+          ? "Camera/mic access denied. Click the camera icon in your browser's address bar and allow access."
+          : name === "NotFoundError"
+          ? "No camera or microphone was found. Connect a device and try again."
+          : name === "NotReadableError" || name === "TrackStartError"
+          ? "Camera or microphone is in use by another application. Close other apps and try again."
+          : name === "OverconstrainedError"
+          ? "Selected device is no longer available. Reopen settings to refresh."
+          : name === "AbortError"
+          ? "Device access was interrupted. Please reopen Device Settings to try again."
+          : name === "TypeError"
+          ? "Media devices unavailable. Ensure the page is loaded over HTTPS."
+          : "Could not access camera or microphone. Check your browser permissions.",
+      );
     }
   };
 
@@ -380,16 +408,85 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
     setSelectedMic(initialMicId ?? "");
 
     const init = async () => {
-      try {
-        const permStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-        permStream.getTracks().forEach((t) => t.stop());
-      } catch {
-        // Permission denied — labels may be empty but we continue.
+      // ── Branch A: a live conference session already holds a stream ─────────────────────────────
+      // Chrome and Firefox both return labelled device names from enumerateDevices() whenever ANY
+      // stream is active in the same browsing context. We can skip acquiring a second concurrent
+      // permission stream entirely, which is exactly what caused Chrome to fail: two simultaneous
+      // getUserMedia calls to the same physical device conflicted with the session stream's
+      // AudioContext nodes. With this branch we make exactly ONE getUserMedia call (inside
+      // startPreview) while the session stream is already alive — no conflict.
+      const sessionStream = useCallTypes.getState().localStreamRef.current;
+
+      if (sessionStream) {
+        // Enumerate devices — labels are available because the session stream is live.
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const cameras  = devices.filter((d) => d.kind === "videoinput");
+        const mics     = devices.filter((d) => d.kind === "audioinput");
+        const speakers = devices.filter((d) => d.kind === "audiooutput");
+
+        setVideoDevices(cameras);
+        setAudioInputDevices(mics);
+        setAudioOutputDevices(speakers);
+
+        const camId = initialCameraId || cameras[0]?.deviceId || "";
+        const micId = initialMicId    || mics[0]?.deviceId    || "";
+        const spkId = speakers[0]?.deviceId || "";
+
+        setSelectedCamera(camId);
+        setSelectedMic(micId);
+        setSelectedSpeaker(spkId);
+
+        // Single getUserMedia call — no concurrent stream conflict with the session stream.
+        await startPreview(camId, micId, initialNoiseCancel, initialVoiceEnhance);
+        return;
       }
 
+      // ── Branch B: no active session stream (standalone / pre-call use) ────────────────────────
+      // Request a short-lived permission stream to unlock device labels, then release it and wait
+      // for Chrome's ~200ms exclusive lock to expire before startPreview acquires the stream.
+      let permStream: MediaStream | null = null;
+      for (let attempt = 0; attempt <= 1; attempt++) {
+        try {
+          if (attempt > 0) await new Promise<void>((r) => setTimeout(r, 400));
+          permStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+          break;
+        } catch (err) {
+          if (attempt === 1) {
+            console.error("🎥 Permission request failed:", err);
+            setIsPreviewLoading(false);
+            const name = err instanceof Error ? err.name : "";
+            // Try to enumerate anyway — if a previous permission was granted, we may still
+            // get device names even without an active stream.
+            try {
+              const devices = await navigator.mediaDevices.enumerateDevices();
+              setVideoDevices(devices.filter((d) => d.kind === "videoinput"));
+              setAudioInputDevices(devices.filter((d) => d.kind === "audioinput"));
+              setAudioOutputDevices(devices.filter((d) => d.kind === "audiooutput"));
+            } catch {
+              // Best-effort; ignore if enumeration also fails.
+            }
+            setPreviewError(
+              name === "NotAllowedError"
+                ? "Camera/mic access denied. Click the camera icon in your browser's address bar and allow access."
+                : name === "NotFoundError"
+                ? "No camera or microphone was found. Connect a device and try again."
+                : name === "NotReadableError" || name === "TrackStartError"
+                ? "Camera or microphone is in use by another application. Close other apps and try again."
+                : name === "AbortError"
+                ? "Device access was interrupted. Please reopen Device Settings to try again."
+                : name === "TypeError"
+                ? "Media devices unavailable. Ensure the page is loaded over HTTPS."
+                : "Could not access camera or microphone. Check your browser permissions.",
+            );
+            return;
+          }
+        }
+      }
+
+      // Enumerate while permStream is live — Chrome returns device labels only with an active stream.
       const devices = await navigator.mediaDevices.enumerateDevices();
-      const cameras = devices.filter((d) => d.kind === "videoinput");
-      const mics = devices.filter((d) => d.kind === "audioinput");
+      const cameras  = devices.filter((d) => d.kind === "videoinput");
+      const mics     = devices.filter((d) => d.kind === "audioinput");
       const speakers = devices.filter((d) => d.kind === "audiooutput");
 
       setVideoDevices(cameras);
@@ -397,12 +494,17 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
       setAudioOutputDevices(speakers);
 
       const camId = initialCameraId || cameras[0]?.deviceId || "";
-      const micId = initialMicId || mics[0]?.deviceId || "";
+      const micId = initialMicId    || mics[0]?.deviceId    || "";
       const spkId = speakers[0]?.deviceId || "";
 
       setSelectedCamera(camId);
       setSelectedMic(micId);
       setSelectedSpeaker(spkId);
+
+      // Stop permStream and wait for Chrome's exclusive lock to expire BEFORE starting preview.
+      // This prevents the concurrent-stream conflict that caused the "Could not access" error.
+      permStream!.getTracks().forEach((t) => t.stop());
+      await new Promise<void>((r) => setTimeout(r, 400));
 
       await startPreview(camId, micId, initialNoiseCancel, initialVoiceEnhance);
     };
