@@ -34,6 +34,15 @@ const ChatSidebar = ({ userName, onOpenChange, forceOpen }: ChatSidebarProps) =>
   const yArrayRef = useRef<Y.Array<Message> | null>(null);
   const isOpenRef = useRef(false);
   const prevMsgLengthRef = useRef(0);
+  /** Timestamp of when this client first joined this room — persisted across refreshes via sessionStorage. */
+  const joinedAtRef = useRef((() => {
+    const key = `chat-joined-${room}`;
+    const stored = sessionStorage.getItem(key);
+    if (stored) return parseInt(stored, 10);
+    const ts = Date.now();
+    if (room) sessionStorage.setItem(key, String(ts));
+    return ts;
+  })());
 
   // Replay the pop+pulse animation sequence on every new message while closed.
   useEffect(() => {
@@ -53,18 +62,8 @@ const ChatSidebar = ({ userName, onOpenChange, forceOpen }: ChatSidebarProps) =>
     const yArray = ydoc.getArray<Message>("chat");
     yArrayRef.current = yArray;
 
-    // Wait until the initial sync finishes
-    provider.on("sync", (isSynced: boolean) => {
-      if (isSynced) {
-        console.log("✅ Synced with server, clearing User chat...");
-        ydoc.transact(() => {
-          yArray.delete(0, yArray.length);
-        });
-      }
-    });
-
     const updateMessages = () => {
-      const arr = yArray.toArray();
+      const arr = yArray.toArray().filter(m => m.id >= joinedAtRef.current);
       if (!isOpenRef.current) {
         const newCount = arr.length - prevMsgLengthRef.current;
         if (newCount > 0) setUnreadCount((c) => c + newCount);
