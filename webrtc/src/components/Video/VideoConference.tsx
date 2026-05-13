@@ -4,6 +4,7 @@ import Peer from "peerjs";
 import { v4 as uuidv4 } from "uuid";
 import {
   Box,
+  Chip,
   Typography,
   Avatar,
   IconButton,
@@ -26,13 +27,17 @@ import SettingsIcon from "@mui/icons-material/Settings";
 import ScreenShareIcon from "@mui/icons-material/ScreenShare";
 import StopScreenShareIcon from "@mui/icons-material/StopScreenShare";
 import CloseIcon from "@mui/icons-material/Close";
+import MeetingRoomIcon from "@mui/icons-material/MeetingRoom";
 import DeviceSettingsDialog from "./DeviceSettingsDialog";
+import RecoveryFallback from "./RecoveryFallback";
 import { useCallTypes } from "../States/GlobalTypes";
 import { PEER_CONFIG, PRESENCE_WS_URL } from "../../config/api";
 import { stopAllLocalMediaTracks } from "../Utils/MediaTrackUtils";
 import { showAlert, showConfirm } from "../Utils/AlertContext";
 import { applyRnnoiseToStream } from "../Utils/NoiseSuppression";
 import { applyVoiceEnhancementToStream } from "../Utils/VoiceEnhancement";
+import { acquireWithRecovery, MediaUnrecoverableError } from "../Utils/MediaRecovery";
+import type { RecoverySnapshot } from "../Utils/SessionRecovery";
 
 interface VideoChatProps {
   displayName: string;
@@ -42,6 +47,8 @@ interface VideoChatProps {
   noiseCancellation?: boolean;
   voiceEnhancement?: boolean;
   onScreenShareChange?: (isSharing: boolean) => void;
+  role?: string | null;
+  onLobbyStateChange?: (state: LobbyState) => void;
 }
 
 interface PresenceMessage {
@@ -51,6 +58,8 @@ interface PresenceMessage {
   message?: string;
   participants?: Record<string, string>;
 }
+
+type LobbyState = "joining" | "waiting" | "admitted" | "denied" | "full";
 
 type ConnectionQuality = "good" | "fair" | "poor" | "none";
 
@@ -71,6 +80,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
   noiseCancellation = true,
   voiceEnhancement = true,
   onScreenShareChange,
+  role,
+  onLobbyStateChange,
 }) => {
   const { room } = useParams();
 
@@ -97,11 +108,37 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
 
+  // Recovery state — shown only when MediaRecovery exhausts all five tiers.
+  const [showRecoveryFallback, setShowRecoveryFallback] = useState(false);
+  const [recoveryDiag, setRecoveryDiag] = useState<{
+    lastErrorName?: string;
+    attempted: string[];
+    devices: MediaDeviceInfo[];
+  }>({ attempted: [], devices: [] });
+  // Bumped by recovery retry / device-change to force the effect to re-acquire media.
+  const [acquireNonce, setAcquireNonce] = useState(0);
+  // Set by RecoveryFallback's "Continue with audio only" — forces video:false in constraints.
+  const [audioOnlyMode, setAudioOnlyMode] = useState(false);
+  // Set by RecoveryFallback's "Continue without media" — skips acquisition entirely.
+  const [noMediaMode, setNoMediaMode] = useState(false);
+
   // Screen share state
   const [isSharingScreen, setIsSharingScreen] = useState(false);
   const [spotlightPeerId, setSpotlightPeerId] = useState<string | null>(null);
   const [showSharePreview, setShowSharePreview] = useState(true);
   const [showAudioPrompt, setShowAudioPrompt] = useState(false);
+
+  // Lobby state — client waits here until lawyer admits/denies.
+  const [lobbyState, setLobbyState] = useState<LobbyState>(role === "admin" ? "admitted" : "joining");
+  const [knockRequests, setKnockRequests] = useState<{ peerId: string; displayName: string }[]>([]);
+
+  // Ref so WS/PeerJS closures can read current lobby state without stale captures.
+  const lobbyStateRef = useRef<LobbyState>(role === "admin" ? "admitted" : "joining");
+
+  useEffect(() => {
+    lobbyStateRef.current = lobbyState;
+    onLobbyStateChange?.(lobbyState);
+  }, [lobbyState, onLobbyStateChange]);
 
   // Timer + quality
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
@@ -285,19 +322,66 @@ const VideoChat: React.FC<VideoChatProps> = ({
     onScreenShareChange?.(false);
   };
 
-  const callPeerIfReady = (peerId: string, stream: MediaStream) => {
-    if (!peerRef.current || !peerReadyRef.current) { pendingPeerIdsRef.current.add(peerId); return; }
+  const admitPeer = (peerId: string) => {
+    socketRef.current?.send(JSON.stringify({ type: "admit", room, to: peerId }));
+    setKnockRequests((prev) => prev.filter((r) => r.peerId !== peerId));
+  };
+
+  const denyPeer = (peerId: string) => {
+    socketRef.current?.send(JSON.stringify({ type: "deny", room, to: peerId }));
+    setKnockRequests((prev) => prev.filter((r) => r.peerId !== peerId));
+  };
+
+  // Two-tone doorbell synthesized via Web Audio — no external file needed.
+  const playKnockSound = () => {
+    try {
+      const ctx = new AudioContext();
+      const tone = (freq: number, start: number, dur: number) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.25, start);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+        osc.start(start);
+        osc.stop(start + dur);
+      };
+      tone(784, ctx.currentTime, 0.35);        // G5
+      tone(523.25, ctx.currentTime + 0.28, 0.5); // C5
+    } catch {
+      // AudioContext blocked in some environments — silently skip.
+    }
+  };
+
+  // Play sound whenever a new knock request arrives.
+  const knockCountRef = useRef(0);
+  useEffect(() => {
+    if (role !== "admin") return;
+    if (knockRequests.length > knockCountRef.current) playKnockSound();
+    knockCountRef.current = knockRequests.length;
+  }, [knockRequests.length, role]);
+
+  const callPeerIfReady = (peerId: string, stream: MediaStream) => {    if (!peerRef.current || !peerReadyRef.current) { pendingPeerIdsRef.current.add(peerId); return; }
     if (Object.keys(peerRef.current.connections || {}).includes(peerId)) return;
 
     const call = peerRef.current.call(peerId, stream);
     call.on("stream", (remoteStream: MediaStream) => { attachStream(peerId, remoteStream); });
     call.on("error", (err: Error) => console.error("🛑 outgoing call err", err));
-    call.on("close", () => console.log("❌ call closed with", peerId));
+    call.on("close", () => {
+      setRemotePeerIds((ids) => ids.filter((id) => id !== peerId));
+      setPeers((prev) => { const next = { ...prev }; delete next[peerId]; return next; });
+      removeParticipant(peerId);
+      pendingPeerIdsRef.current.delete(peerId);
+    });
     setPeers((prev) => ({ ...prev, [peerId]: call }));
     setRemotePeerIds((ids) => Array.from(new Set([...ids, peerId])));
   };
 
   const trySendJoin = () => {
+    // Clients must be admitted before registering with the server.
+    if (role !== "admin" && lobbyStateRef.current !== "admitted") return;
     if (hasSentJoinRef.current || !room || !openPeerIdRef.current || !wsReadyRef.current) return;
     const ws = socketRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
@@ -312,6 +396,13 @@ const VideoChat: React.FC<VideoChatProps> = ({
     ws.send(JSON.stringify({ type: "join", room, peerId: openPeerIdRef.current, displayName: displayName || "Participant" }));
   };
 
+  const trySendKnock = () => {
+    if (!room || !openPeerIdRef.current) return;
+    const ws = socketRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({ type: "knock", room, peerId: openPeerIdRef.current, displayName: displayName || "Participant" }));
+  };
+
   useEffect(() => {
     stopAllLocalMediaTracks();
     clearParticipants();
@@ -321,17 +412,25 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
     ws.onopen = () => {
       wsReadyRef.current = true;
-      trySendJoin();
-      if (joinRetryTimerRef.current) window.clearInterval(joinRetryTimerRef.current);
-      joinRetryCountRef.current = 0;
-      joinRetryTimerRef.current = window.setInterval(() => {
-        if (Object.keys(participants).length > 1 || joinRetryCountRef.current >= 5) {
-          if (joinRetryTimerRef.current) { window.clearInterval(joinRetryTimerRef.current); joinRetryTimerRef.current = null; }
-          return;
-        }
-        joinRetryCountRef.current += 1;
-        forceSendJoin();
-      }, 1500);
+      if (role === "admin") {
+        trySendJoin();
+        if (joinRetryTimerRef.current) window.clearInterval(joinRetryTimerRef.current);
+        joinRetryCountRef.current = 0;
+        joinRetryTimerRef.current = window.setInterval(() => {
+          if (Object.keys(participants).length > 1 || joinRetryCountRef.current >= 5) {
+            if (joinRetryTimerRef.current) { window.clearInterval(joinRetryTimerRef.current); joinRetryTimerRef.current = null; }
+            return;
+          }
+          joinRetryCountRef.current += 1;
+          forceSendJoin();
+        }, 1500);
+      } else {
+        trySendKnock();
+        // Stay in "joining" — lobbyState transitions only on server response:
+        // "knock-accepted" → "waiting", "room-full" → "full", "admitted" → "admitted".
+        // This prevents a "Waiting for admission" flash when the server is about to
+        // send "room-full" (6th user / full room scenario).
+      }
     };
     ws.onerror = (e) => console.error("🛑 WS error", e);
     ws.onclose = () => { wsReadyRef.current = false; };
@@ -340,8 +439,43 @@ const VideoChat: React.FC<VideoChatProps> = ({
       const msg: PresenceMessage = JSON.parse(ev.data);
       const { type, from } = msg;
 
+      if (type === "knock-accepted") {
+        setLobbyState("waiting");
+        return;
+      }
+
+      if (type === "admitted") {
+        lobbyStateRef.current = "admitted";
+        setLobbyState("admitted");
+        trySendJoin();
+        return;
+      }
+
+      if (type === "denied") {
+        setLobbyState("denied");
+        ws.close();
+        return;
+      }
+
+      if (type === "knock" && role === "admin" && from) {
+        setKnockRequests((prev) => {
+          if (prev.some((r) => r.peerId === from)) return prev;
+          // Replace any existing entry with the same display name (handles client refresh —
+          // new peerId, same person) so the lawyer never sees two rows for one person.
+          const name = msg.displayName || "Participant";
+          const deduped = prev.filter((r) => r.displayName !== name);
+          return [...deduped, { peerId: from, displayName: name }];
+        });
+        return;
+      }
+
+      if (type === "knock-cancelled" && role === "admin" && from) {
+        setKnockRequests((prev) => prev.filter((r) => r.peerId !== from));
+        return;
+      }
+
       if (type === "room-full") {
-        showAlert(msg.message || "Room is full", "warning");
+        setLobbyState("full");
         ws.close();
         return;
       }
@@ -417,12 +551,20 @@ const VideoChat: React.FC<VideoChatProps> = ({
     });
 
     peer.on("call", (call) => {
+      const cleanupCall = () => {
+        setRemotePeerIds((ids) => ids.filter((id) => id !== call.peer));
+        setPeers((prev) => { const next = { ...prev }; delete next[call.peer]; return next; });
+        removeParticipant(call.peer);
+        pendingPeerIdsRef.current.delete(call.peer);
+      };
+      call.on("close", cleanupCall);
+      call.on("error", (err) => console.error("🛑 incoming call err", err));
+
       let waitAttempts = 0;
       const waitForLocalStream = () => {
         if (localStreamRef?.current) {
           call.answer(localStreamRef.current);
           call.on("stream", (remoteStream: MediaStream) => { attachStream(call.peer, remoteStream); });
-          call.on("error", (err) => console.error("🛑 incoming call err", err));
           setPeers((prev) => ({ ...prev, [call.peer]: call }));
           setRemotePeerIds((ids) => Array.from(new Set([...ids, call.peer])));
         } else if (waitAttempts < 30) {
@@ -432,7 +574,6 @@ const VideoChat: React.FC<VideoChatProps> = ({
           // Camera unavailable — answer without local stream so we can still receive remote video.
           call.answer(new MediaStream());
           call.on("stream", (remoteStream: MediaStream) => { attachStream(call.peer, remoteStream); });
-          call.on("error", (err) => console.error("🛑 incoming call err", err));
           setPeers((prev) => ({ ...prev, [call.peer]: call }));
           setRemotePeerIds((ids) => Array.from(new Set([...ids, call.peer])));
         }
@@ -440,57 +581,94 @@ const VideoChat: React.FC<VideoChatProps> = ({
       waitForLocalStream();
     });
 
-    const videoConstraint = cameraDeviceId ? { deviceId: { ideal: cameraDeviceId } } : true;
-    const audioConstraint: MediaTrackConstraints = {
-      ...(micDeviceId ? { deviceId: { ideal: micDeviceId } } : {}),
-      echoCancellation: true,
-      autoGainControl: true,
-      noiseSuppression: !noiseCancellation,
-    };
+    // No-media mode: user opted out of camera+mic via RecoveryFallback. Skip acquisition.
+    if (noMediaMode) {
+      setIsCameraLoading(false);
+      setIsCameraOff(true);
+      setIsMuted(true);
+    } else if (!navigator.mediaDevices?.getUserMedia) {
+      setIsCameraLoading(false);
+      setCameraError("Camera/microphone access requires HTTPS or a local network connection.");
+    } else {
+      const videoConstraint = audioOnlyMode
+        ? false
+        : cameraDeviceId ? { deviceId: { ideal: cameraDeviceId } } : true;
+      const audioConstraint: MediaTrackConstraints = {
+        ...(micDeviceId ? { deviceId: { ideal: micDeviceId } } : {}),
+        echoCancellation: true,
+        autoGainControl: true,
+        noiseSuppression: !noiseCancellation,
+      };
 
-    const startStream = (v: boolean | MediaTrackConstraints, a: boolean | MediaTrackConstraints) => {
-      if (!navigator.mediaDevices?.getUserMedia) {
-        return Promise.reject(new Error("Camera/microphone access requires HTTPS or a local network connection."));
-      }
-      return navigator.mediaDevices.getUserMedia({ video: v, audio: a });
-    };
-
-    startStream(videoConstraint, audioConstraint)
-      .catch(() => startStream(true, true))
-      .catch(() => startStream(false, true))
-      .then(async (rawStream) => {
-        rnnoiseCleanupRef.current?.(); rnnoiseCleanupRef.current = null;
-        enhanceCleanupRef.current?.(); enhanceCleanupRef.current = null;
-
-        let stream = rawStream;
-        if (noiseCancellation) {
-          const { stream: processed, cleanup } = await applyRnnoiseToStream(rawStream);
-          stream = processed; rnnoiseCleanupRef.current = cleanup;
-        }
-        if (voiceEnhancement) {
-          const { stream: enhanced, cleanup } = await applyVoiceEnhancementToStream(stream);
-          stream = enhanced; enhanceCleanupRef.current = cleanup;
-        }
-
-        const existing = localStreamRef.current;
-        if (existing && existing !== stream) existing.getTracks().forEach((t) => t.stop());
-        localStreamRef.current = stream;
-
-        if (localVideoRef.current) {
-          localVideoRef.current.srcObject = stream;
-          localVideoRef.current.muted = true;
-          localVideoRef.current.play().catch(console.warn);
-        }
-
-        setIsCameraLoading(false);
-        pendingPeerIdsRef.current.forEach((peerId) => callPeerIfReady(peerId, stream));
-        pendingPeerIdsRef.current.clear();
+      acquireWithRecovery({
+        constraints: { video: videoConstraint, audio: audioConstraint },
+        closeAudioContexts: () => {
+          rnnoiseCleanupRef.current?.(); rnnoiseCleanupRef.current = null;
+          enhanceCleanupRef.current?.(); enhanceCleanupRef.current = null;
+        },
+        buildSnapshot: (): RecoverySnapshot => ({
+          version: 1,
+          timestamp: Date.now(),
+          room: room ?? "",
+          displayName,
+          role: new URLSearchParams(window.location.search).get("role"),
+          deviceSelections: { cameraId: cameraDeviceId ?? "", micId: micDeviceId ?? "" },
+          preferences: { noiseCancel: noiseCancellation, voiceEnhance: voiceEnhancement },
+        }),
       })
-      .catch((err) => {
-        console.error("🛑 getUserMedia failed:", err);
-        setIsCameraLoading(false);
-        setCameraError("Camera access was denied. Click the camera icon in your browser's address bar, allow access, then refresh the page.");
-      });
+        .then(async (rawStream) => {
+          rnnoiseCleanupRef.current?.(); rnnoiseCleanupRef.current = null;
+          enhanceCleanupRef.current?.(); enhanceCleanupRef.current = null;
+
+          let stream = rawStream;
+          if (noiseCancellation) {
+            const { stream: processed, cleanup } = await applyRnnoiseToStream(rawStream);
+            stream = processed; rnnoiseCleanupRef.current = cleanup;
+          }
+          if (voiceEnhancement) {
+            const { stream: enhanced, cleanup } = await applyVoiceEnhancementToStream(stream);
+            stream = enhanced; enhanceCleanupRef.current = cleanup;
+          }
+
+          const existing = localStreamRef.current;
+          if (existing && existing !== stream) existing.getTracks().forEach((t) => t.stop());
+          localStreamRef.current = stream;
+
+          if (localVideoRef.current && stream.getVideoTracks().length > 0) {
+            localVideoRef.current.srcObject = stream;
+            localVideoRef.current.muted = true;
+            localVideoRef.current.play().catch(console.warn);
+          }
+          if (audioOnlyMode) setIsCameraOff(true);
+
+          setIsCameraLoading(false);
+          setShowRecoveryFallback(false);
+          pendingPeerIdsRef.current.forEach((peerId) => callPeerIfReady(peerId, stream));
+          pendingPeerIdsRef.current.clear();
+        })
+        .catch(async (err) => {
+          console.error("🛑 acquireWithRecovery failed:", err);
+          setIsCameraLoading(false);
+          if (err instanceof MediaUnrecoverableError) {
+            const devices = await navigator.mediaDevices.enumerateDevices().catch(() => [] as MediaDeviceInfo[]);
+            setRecoveryDiag({
+              lastErrorName: err.lastError?.name,
+              attempted: err.attempted,
+              devices,
+            });
+            setShowRecoveryFallback(true);
+            return;
+          }
+          const name = err instanceof Error ? err.name : "";
+          setCameraError(
+            name === "NotAllowedError"
+              ? "Camera/mic access denied. Click the camera icon in your browser's address bar and allow access."
+              : name === "OverconstrainedError"
+              ? "Selected device is no longer available. Reopen device settings to refresh."
+              : "Could not access camera or microphone. Check your browser permissions.",
+          );
+        });
+    }
 
     return () => {
       screenTrackRef.current?.stop(); screenTrackRef.current = null;
@@ -507,7 +685,33 @@ const VideoChat: React.FC<VideoChatProps> = ({
       openPeerIdRef.current = null; hasSentJoinRef.current = false;
       pendingPeerIdsRef.current.clear();
     };
-  }, [room]);
+    // acquireNonce/audioOnlyMode/noMediaMode are bumped by recovery handlers below to retrigger the effect.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [room, acquireNonce, audioOnlyMode, noMediaMode]);
+
+  // RecoveryFallback handlers — trigger a fresh acquisition cycle.
+  const handleRecoveryRetry = () => {
+    setShowRecoveryFallback(false);
+    setCameraError(null);
+    setIsCameraLoading(true);
+    setAcquireNonce((n) => n + 1);
+  };
+  const handleRecoveryAudioOnly = () => {
+    setShowRecoveryFallback(false);
+    setCameraError(null);
+    setIsCameraLoading(true);
+    setAudioOnlyMode(true);
+    setNoMediaMode(false);
+    setAcquireNonce((n) => n + 1);
+  };
+  const handleRecoveryNoMedia = () => {
+    setShowRecoveryFallback(false);
+    setCameraError(null);
+    setIsCameraLoading(true);
+    setNoMediaMode(true);
+    setAudioOnlyMode(false);
+    setAcquireNonce((n) => n + 1);
+  };
 
   const attachStream = (peerId: string, stream: MediaStream) => {
     const tryAttach = () => {
@@ -576,7 +780,20 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-      {cameraError && <Alert severity="error" sx={{ mb: 1 }}>{cameraError}</Alert>}
+
+      {/* ── Main session UI — only shown when admitted ─────────── */}
+      {(lobbyState === "admitted" || lobbyState === "joining") && (        <>
+      {cameraError && !showRecoveryFallback && <Alert severity="error" sx={{ mb: 1 }}>{cameraError}</Alert>}
+      {showRecoveryFallback && (
+        <RecoveryFallback
+          lastErrorName={recoveryDiag.lastErrorName}
+          attempted={recoveryDiag.attempted}
+          devices={recoveryDiag.devices}
+          onRetry={handleRecoveryRetry}
+          onAudioOnly={handleRecoveryAudioOnly}
+          onNoMedia={handleRecoveryNoMedia}
+        />
+      )}
 
       {/* ── Video area ─────────────────────────────────────────── */}
       {spotlightPeerId ? (
@@ -784,6 +1001,14 @@ const VideoChat: React.FC<VideoChatProps> = ({
           <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5 }}>
             In this session ({participantList.length})
           </Typography>
+          {role === "admin" && participantList.length >= 5 && (
+            <Chip
+              label="Room Full"
+              size="small"
+              color="warning"
+              sx={{ fontWeight: 700, fontSize: "0.65rem" }}
+            />
+          )}
           {participantList.map(([peerId, name]) => (
             <Box key={peerId} sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
               <Avatar sx={{ width: 24, height: 24, fontSize: "0.65rem", fontWeight: 700, bgcolor: peerId === localPeerId ? "primary.main" : "grey.400" }}>
@@ -826,6 +1051,115 @@ const VideoChat: React.FC<VideoChatProps> = ({
         initialMicId={micDeviceId}
         onClose={() => setShowSettings(false)}
       />
+        </>
+      )}
+
+      {/* ── Knock notifications (lawyer only) ──────────────────── */}
+      {knockRequests.length > 0 && participantList.length < 5 && (
+        <Box sx={{
+          position: "fixed", top: 2.5, right: 2.5, zIndex: 1800,
+          maxWidth: 360, width: "100%",
+          display: "flex", flexDirection: "column", gap: 1.5,
+          animation: "knock-slide-in 0.35s cubic-bezier(0.34,1.56,0.64,1)",
+          "@keyframes knock-slide-in": {
+            from: { opacity: 0, transform: "translateX(110%)" },
+            to:   { opacity: 1, transform: "translateX(0)" },
+          },
+          "@media (prefers-reduced-motion: reduce)": { animation: "none" },
+        }}>
+          {/* Section label — caption uppercase pattern per DESIGN.md */}
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1, px: 0.5 }}>
+            <MeetingRoomIcon fontSize="small" sx={{ color: "warning.main" }} />
+            <Typography variant="caption" sx={{
+              fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5, color: "text.secondary", flex: 1,
+            }}>
+              Waiting to join
+            </Typography>
+            <Typography variant="caption" sx={{
+              fontWeight: 700, color: "warning.main",
+            }}>
+              {knockRequests.length}
+            </Typography>
+          </Box>
+
+          {knockRequests.map((req) => (
+            <Box key={req.peerId} sx={{
+              bgcolor: "background.paper",
+              borderRadius: 2,
+              p: 2,
+              // Left-border accent signals active/attention state — DESIGN.md pattern.
+              borderLeft: "4px solid",
+              borderLeftColor: "warning.main",
+              // Ambient lift + pulsing depth change signals live request (Von Restorff).
+              boxShadow: "0 2px 12px rgba(0,0,0,0.06)",
+              animation: "knock-pulse 1.8s ease-in-out infinite",
+              "@keyframes knock-pulse": {
+                "0%, 100%": { boxShadow: "0 2px 12px rgba(0,0,0,0.06)" },
+                "50%":       { boxShadow: "0 4px 24px rgba(0,0,0,0.14)" },
+              },
+              "@media (prefers-reduced-motion: reduce)": { animation: "none" },
+              display: "flex", flexDirection: "column", gap: 2,
+            }}>
+              {/* Person row */}
+              <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+                {/* Avatar with dual ripple rings — signals live/active state */}
+                <Box sx={{ position: "relative", flexShrink: 0, width: 44, height: 44 }}>
+                  <Box sx={{
+                    position: "absolute", inset: 0, borderRadius: "50%",
+                    border: "2px solid", borderColor: "warning.main",
+                    animation: "knock-ripple 2s ease-out infinite",
+                    "@keyframes knock-ripple": {
+                      "0%":   { transform: "scale(1)", opacity: 0.8 },
+                      "100%": { transform: "scale(2.1)", opacity: 0 },
+                    },
+                    "@media (prefers-reduced-motion: reduce)": { animation: "none" },
+                  }} />
+                  <Box sx={{
+                    position: "absolute", inset: 0, borderRadius: "50%",
+                    border: "2px solid", borderColor: "warning.light",
+                    animation: "knock-ripple 2s ease-out 0.7s infinite",
+                    "@media (prefers-reduced-motion: reduce)": { animation: "none" },
+                  }} />
+                  <Avatar sx={{
+                    width: 44, height: 44, fontWeight: 700,
+                    bgcolor: "warning.main", color: "warning.contrastText",
+                  }}>
+                    {getInitials(req.displayName)}
+                  </Avatar>
+                </Box>
+
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  <Typography variant="subtitle1" sx={{ fontWeight: 700 }} noWrap>
+                    {req.displayName}
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    Requesting to join
+                  </Typography>
+                </Box>
+              </Box>
+
+              {/* Actions — Admit is primary (fullWidth + large per Fitts's Law),
+                  Deny is secondary (outlined), variant change signals priority per Hick's Law. */}
+              <Box sx={{ display: "flex", gap: 1 }}>
+                <Button
+                  variant="contained" color="success" fullWidth size="large"
+                  onClick={() => admitPeer(req.peerId)}
+                  sx={{ fontWeight: 700 }}
+                >
+                  Admit
+                </Button>
+                <Button
+                  variant="outlined" color="error" fullWidth size="large"
+                  onClick={() => denyPeer(req.peerId)}
+                  sx={{ fontWeight: 600 }}
+                >
+                  Deny
+                </Button>
+              </Box>
+            </Box>
+          ))}
+        </Box>
+      )}
     </Box>
   );
 };

@@ -1,8 +1,9 @@
-use actix::{Actor, Addr, StreamHandler, AsyncContext, Handler, Message, Context, Recipient};
+use actix::{Actor, ActorContext, Addr, StreamHandler, AsyncContext, Handler, Message, Context, Recipient};
 use actix_web::{web, HttpRequest, HttpResponse};
 use actix_web_actors::ws;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use serde::{Deserialize};
 use serde_json::json;
 use sqlx::PgPool;
@@ -12,14 +13,16 @@ use tracing::{error, info, warn};
 // Top-level imports and actor declarations stay the same
 
 /// Actor that manages WebSocket sessions and room memberships.
-/// 
-/// It maintains a map of peer IDs to their message recipients and tracks 
+///
+/// It maintains a map of peer IDs to their message recipients and tracks
 /// which peers are in which rooms to facilitate WebRTC signaling.
 pub struct WebSocketManager {
     /// Active WebSocket sessions mapped by peer ID.
     sessions: Arc<Mutex<HashMap<String, Recipient<WebRTCMessage>>>>,
     /// Room memberships mapped by room ID and participant display name by peer ID.
     rooms: Arc<Mutex<HashMap<String, HashMap<String, String>>>>,
+    /// Peers waiting in the lobby: peerId → (addr, displayName, room_id).
+    pending: Arc<Mutex<HashMap<String, (Recipient<WebRTCMessage>, String, String)>>>,
     /// Shared database pool used to persist denormalized live occupancy.
     db_pool: PgPool,
 }
@@ -30,6 +33,7 @@ impl WebSocketManager {
         Self {
             sessions: Arc::new(Mutex::new(HashMap::new())),
             rooms: Arc::new(Mutex::new(HashMap::new())),
+            pending: Arc::new(Mutex::new(HashMap::new())),
             db_pool,
         }
     }
@@ -37,28 +41,33 @@ impl WebSocketManager {
 
 const MAX_ROOM_USERS: usize = 5;
 
+/// Server-to-client ping cadence. Browser WebSocket responds to Ping frames automatically.
+const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(20);
+/// Close the connection if no Pong received within this window.
+const CLIENT_TIMEOUT: Duration = Duration::from_secs(45);
+
 fn parse_room_id(room_id: &str) -> Option<i32> {
     room_id.parse::<i32>().ok()
 }
 
-async fn sync_room_presence(pool: PgPool, room_id: &str, user_count: i32, source: &str) {
+async fn adjust_room_presence(pool: PgPool, room_id: &str, delta: i32, source: &str) {
     let Some(room_id_i32) = parse_room_id(room_id) else {
-        warn!(room_id, source, "[presence] failed to sync room count: invalid room id");
+        warn!(room_id, source, "[presence] failed to adjust room count: invalid room id");
         return;
     };
 
-    // Only update user_count — `active` is controlled by login/logout, not by call presence.
+    // Atomic increment/decrement avoids races when multiple join/leave events are in-flight.
     let result = sqlx::query!(
-        "UPDATE rooms SET user_count = $1 WHERE room_id = $2",
-        user_count,
+        "UPDATE rooms SET user_count = GREATEST(user_count + $1, 0) WHERE room_id = $2",
+        delta,
         room_id_i32
     )
     .execute(&pool)
     .await;
 
     match result {
-        Ok(_) => info!(room_id = room_id_i32, user_count, source, "[presence] room occupancy synced"),
-        Err(err) => error!(room_id = room_id_i32, user_count, source, error = %err, "[presence] failed syncing room occupancy"),
+        Ok(_) => info!(room_id = room_id_i32, delta, source, "[presence] room occupancy adjusted"),
+        Err(err) => error!(room_id = room_id_i32, delta, source, error = %err, "[presence] failed adjusting room occupancy"),
     }
 }
 
@@ -79,25 +88,80 @@ pub async fn reconcile_room_presence_on_startup(pool: &PgPool) -> Result<u64, sq
     Ok(rows_affected)
 }
 
+impl WebSocketManager {
+    /// Zeroes out DB `user_count` for any room that has no active in-memory sessions.
+    ///
+    /// Called on startup and every 60 s to heal counts left behind by crashes,
+    /// stale TCP connections, or any other source of drift. Active rooms are
+    /// intentionally left alone — their counts are maintained by `adjust_room_presence`.
+    fn reconcile_stale_counts(&self) {
+        let active_rooms: Vec<i32> = {
+            let rooms = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
+            rooms.keys().filter_map(|id| id.parse::<i32>().ok()).collect()
+        };
+        let pool = self.db_pool.clone();
+        actix_web::rt::spawn(async move {
+            let result = if active_rooms.is_empty() {
+                sqlx::query!("UPDATE rooms SET user_count = 0 WHERE user_count <> 0")
+                    .execute(&pool)
+                    .await
+            } else {
+                sqlx::query!(
+                    "UPDATE rooms SET user_count = 0 WHERE user_count <> 0 AND NOT (room_id = ANY($1))",
+                    &active_rooms
+                )
+                .execute(&pool)
+                .await
+            };
+            match result {
+                Ok(r) if r.rows_affected() > 0 => info!(rows = r.rows_affected(), "[presence] stale room counts zeroed"),
+                Ok(_) => {}
+                Err(e) => error!(error = %e, "[presence] reconcile failed"),
+            }
+        });
+    }
+}
+
 impl Actor for WebSocketManager {
     type Context = Context<Self>;
+
+    fn started(&mut self, ctx: &mut Self::Context) {
+        // Heal any stale DB counts immediately on startup, then every 60 s.
+        self.reconcile_stale_counts();
+        ctx.run_interval(Duration::from_secs(60), |act, _| {
+            act.reconcile_stale_counts();
+        });
+    }
 }
 
 /// Individual WebSocket session actor for a specific connection.
-/// 
-/// Manages the lifecycle of a single WebSocket connection and communicates 
+///
+/// Manages the lifecycle of a single WebSocket connection and communicates
 /// with the `WebSocketManager` for signaling.
 pub struct WebSocketSession {
     /// Peer ID assigned to this session.
-    id: Option<String>, 
+    id: Option<String>,
     /// Address of the central `WebSocketManager`.
     manager: Addr<WebSocketManager>,
     /// ID of the room this session belongs to.
     room_id: String,
+    /// Last heartbeat received — used to detect dead connections.
+    hb: Instant,
 }
 
 impl Actor for WebSocketSession {
     type Context = ws::WebsocketContext<Self>;
+
+    fn started(&mut self, ctx: &mut Self::Context) {
+        ctx.run_interval(HEARTBEAT_INTERVAL, |act, ctx| {
+            if Instant::now().duration_since(act.hb) > CLIENT_TIMEOUT {
+                warn!(peer_id = ?act.id, room_id = act.room_id, "[ws] heartbeat timeout, closing connection");
+                ctx.stop();
+                return;
+            }
+            ctx.ping(b"");
+        });
+    }
 
     fn stopping(&mut self, _: &mut Self::Context) -> actix::Running {
         if let Some(ref id) = self.id {
@@ -135,6 +199,25 @@ pub struct UnregisterSession {
     pub room_id: String,
 }
 
+/// Actix message: client is knocking (waiting in lobby).
+#[derive(Message)]
+#[rtype(result = "()")]
+pub struct KnockSession {
+    pub id: String,
+    pub addr: Recipient<WebRTCMessage>,
+    pub room_id: String,
+    pub display_name: String,
+}
+
+/// Actix message: lawyer admits or denies a knocking peer.
+#[derive(Message)]
+#[rtype(result = "()")]
+pub struct AdmitOrDeny {
+    pub target_id: String,
+    pub room_id: String,
+    pub admit: bool,
+}
+
 /// Generic WebRTC signaling message.
 #[derive(Clone, Message, Debug)]
 #[rtype(result = "()")]
@@ -170,7 +253,13 @@ impl Handler<RegisterSession> for WebSocketManager {
             .map(|room| room.iter().map(|(peer_id, display_name)| (peer_id.clone(), display_name.clone())).collect())
             .unwrap_or_default();
 
-        if existing_peers.len() >= MAX_ROOM_USERS {
+        // A re-registering peer (same peerId) doesn't consume an additional slot.
+        let already_in_room = rooms
+            .get(&msg.room_id)
+            .map(|r| r.contains_key(&msg.id))
+            .unwrap_or(false);
+
+        if !already_in_room && existing_peers.len() >= MAX_ROOM_USERS {
             warn!(peer_id = msg.id, room_id = msg.room_id, "[presence] registration rejected: room full");
             let _ = msg.addr.try_send(WebRTCMessage {
                 from: "server".to_string(),
@@ -184,16 +273,65 @@ impl Handler<RegisterSession> for WebSocketManager {
         // Now add the new session
         sessions.insert(msg.id.clone(), msg.addr.clone());
         let room = rooms.entry(msg.room_id.clone()).or_insert_with(HashMap::new);
-        room.insert(msg.id.clone(), msg.display_name.clone());
+        // HashMap::insert returns None if the key is new, Some(old) if it already existed.
+        // Only increment the DB counter for genuinely new peers — re-registrations from
+        // the client retry timer must not inflate user_count.
+        let is_new_peer = room.insert(msg.id.clone(), msg.display_name.clone()).is_none();
         let room_snapshot = room.clone();
 
         let new_count = room.len() as i32;
-        let pool = self.db_pool.clone();
-        let room_id_for_sync = msg.room_id.clone();
-        actix_web::rt::spawn(async move {
-            sync_room_presence(pool, &room_id_for_sync, new_count, "ws-register").await;
-        });
-        info!(peer_id = msg.id, room_id = msg.room_id, user_count = new_count, "[presence] session registered");
+
+        // When the room just reached capacity, drain any clients waiting in the lobby.
+        // sessions and rooms are already held; pending is locked here — safe because
+        // Actix actors are single-threaded (no concurrent handler execution).
+        if new_count as usize == MAX_ROOM_USERS {
+            let pending_to_reject: Vec<(String, Recipient<WebRTCMessage>)> = {
+                let mut pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
+                let to_reject: Vec<(String, Recipient<WebRTCMessage>)> = pending
+                    .iter()
+                    .filter(|(_, (_, _, r))| r == &msg.room_id)
+                    .map(|(id, (addr, _, _))| (id.clone(), addr.clone()))
+                    .collect();
+                for (id, _) in &to_reject {
+                    pending.remove(id);
+                }
+                to_reject
+            };
+
+            for (pending_peer_id, pending_addr) in &pending_to_reject {
+                let _ = pending_addr.try_send(WebRTCMessage {
+                    from: "server".to_string(),
+                    to: Some(pending_peer_id.clone()),
+                    room_id: msg.room_id.clone(),
+                    content: serde_json::json!({ "type": "room-full", "message": "This session is full." }).to_string(),
+                });
+                for peer_id in room_snapshot.keys() {
+                    if let Some(addr) = sessions.get(peer_id) {
+                        let _ = addr.try_send(WebRTCMessage {
+                            from: pending_peer_id.clone(),
+                            to: Some(peer_id.clone()),
+                            room_id: msg.room_id.clone(),
+                            content: serde_json::json!({
+                                "type": "knock-cancelled",
+                                "from": pending_peer_id,
+                            }).to_string(),
+                        });
+                    }
+                }
+            }
+            if !pending_to_reject.is_empty() {
+                info!(room_id = msg.room_id, count = pending_to_reject.len(), "[lobby] room full, drained pending knock requests");
+            }
+        }
+
+        if is_new_peer {
+            let pool = self.db_pool.clone();
+            let room_id_for_sync = msg.room_id.clone();
+            actix_web::rt::spawn(async move {
+                adjust_room_presence(pool, &room_id_for_sync, 1, "ws-register").await;
+            });
+        }
+        info!(peer_id = msg.id, room_id = msg.room_id, user_count = new_count, is_new_peer, "[presence] session registered");
 
         // 1. Notify existing peers about the NEW user
         for (peer_id, _) in existing_peers.iter() {
@@ -243,6 +381,33 @@ impl Handler<UnregisterSession> for WebSocketManager {
 
     fn handle(&mut self, msg: UnregisterSession, _: &mut Self::Context) {
         info!(peer_id = msg.id, room_id = msg.room_id, "[presence] unregister session request");
+        // Remove from pending in case the peer disconnects while waiting in the lobby.
+        // Notify room members so they can remove the stale knock request from their UI.
+        let was_pending = {
+            let mut pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
+            pending.remove(&msg.id).is_some()
+        };
+
+        if was_pending {
+            let rooms = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
+            let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(room) = rooms.get(&msg.room_id) {
+                for peer_id in room.keys() {
+                    if let Some(addr) = sessions.get(peer_id) {
+                        let _ = addr.try_send(WebRTCMessage {
+                            from: msg.id.clone(),
+                            to: Some(peer_id.clone()),
+                            room_id: msg.room_id.clone(),
+                            content: serde_json::json!({
+                                "type": "knock-cancelled",
+                                "from": msg.id,
+                            }).to_string(),
+                        });
+                    }
+                }
+            }
+            info!(peer_id = msg.id, room_id = msg.room_id, "[lobby] pending peer disconnected, knock-cancelled sent to room");
+        }
         self.sessions
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -309,13 +474,119 @@ impl Handler<UnregisterSession> for WebSocketManager {
         drop(rooms);
         drop(sessions);
 
-        let pool = self.db_pool.clone();
-        let room_id_for_sync = msg.room_id.clone();
-        actix_web::rt::spawn(async move {
-            sync_room_presence(pool, &room_id_for_sync, new_count, "ws-unregister").await;
-        });
+        // Only decrement the DB counter if this peer was actually registered in the room.
+        // Pending clients (waiting in lobby) and peers who never completed join must not
+        // affect the count — they were never incremented.
+        if removed_name.is_some() {
+            let pool = self.db_pool.clone();
+            let room_id_for_sync = msg.room_id.clone();
+            actix_web::rt::spawn(async move {
+                adjust_room_presence(pool, &room_id_for_sync, -1, "ws-unregister").await;
+            });
+        }
 
         info!(peer_id = msg.id, room_id = msg.room_id, display_name = removed_name.unwrap_or_else(|| "unknown".to_string()), user_count = new_count, "[presence] session unregistered");
+    }
+}
+
+impl Handler<KnockSession> for WebSocketManager {
+    type Result = ();
+
+    fn handle(&mut self, msg: KnockSession, _: &mut Self::Context) {
+        info!(peer_id = msg.id, room_id = msg.room_id, display_name = msg.display_name, "[lobby] knock received");
+
+        let existing_peers: Vec<(String, String)> = {
+            let rooms = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
+            rooms
+                .get(&msg.room_id)
+                .map(|r| r.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                .unwrap_or_default()
+        };
+
+        // No one in the room yet — auto-admit. Client will send `join` and complete registration.
+        if existing_peers.is_empty() {
+            info!(peer_id = msg.id, room_id = msg.room_id, "[lobby] no room members, auto-admitting");
+            let _ = msg.addr.try_send(WebRTCMessage {
+                from: "server".to_string(),
+                to: Some(msg.id.clone()),
+                room_id: msg.room_id.clone(),
+                content: serde_json::json!({ "type": "admitted" }).to_string(),
+            });
+            return;
+        }
+
+        // Room at capacity — reject immediately. Don't queue in pending or notify the lawyer.
+        if existing_peers.len() >= MAX_ROOM_USERS {
+            warn!(peer_id = msg.id, room_id = msg.room_id, "[lobby] knock rejected: room full");
+            let _ = msg.addr.try_send(WebRTCMessage {
+                from: "server".to_string(),
+                to: Some(msg.id.clone()),
+                room_id: msg.room_id.clone(),
+                content: serde_json::json!({ "type": "room-full", "message": "This session is full." }).to_string(),
+            });
+            return;
+        }
+
+        // Room has members — store in pending and notify them.
+        {
+            let mut pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
+            pending.insert(msg.id.clone(), (msg.addr.clone(), msg.display_name.clone(), msg.room_id.clone()));
+        }
+
+        let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+        for (peer_id, _) in &existing_peers {
+            if let Some(addr) = sessions.get(peer_id) {
+                let _ = addr.try_send(WebRTCMessage {
+                    from: msg.id.clone(),
+                    to: Some(peer_id.clone()),
+                    room_id: msg.room_id.clone(),
+                    content: serde_json::json!({
+                        "type": "knock",
+                        "from": msg.id,
+                        "displayName": msg.display_name,
+                    }).to_string(),
+                });
+            }
+        }
+
+        // Confirm to the knocking client that they are queued. The client only
+        // transitions to "waiting" state after receiving this — preventing a flash
+        // of "Waiting for admission" when the server is about to send "room-full".
+        let _ = msg.addr.try_send(WebRTCMessage {
+            from: "server".to_string(),
+            to: Some(msg.id.clone()),
+            room_id: msg.room_id.clone(),
+            content: serde_json::json!({ "type": "knock-accepted" }).to_string(),
+        });
+    }
+}
+
+impl Handler<AdmitOrDeny> for WebSocketManager {
+    type Result = ();
+
+    fn handle(&mut self, msg: AdmitOrDeny, _: &mut Self::Context) {
+        info!(target_id = msg.target_id, room_id = msg.room_id, admit = msg.admit, "[lobby] admit/deny");
+
+        let entry = {
+            let mut pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
+            pending.remove(&msg.target_id)
+        };
+
+        let Some((addr, _, _)) = entry else {
+            warn!(target_id = msg.target_id, "[lobby] admit/deny for unknown pending peer, ignoring");
+            return;
+        };
+
+        // Only signal the client. Registration happens when they send `join` afterward.
+        let response_type = if msg.admit { "admitted" } else { "denied" };
+        let _ = addr.try_send(WebRTCMessage {
+            from: "server".to_string(),
+            to: Some(msg.target_id.clone()),
+            room_id: msg.room_id.clone(),
+            content: serde_json::json!({ "type": response_type }).to_string(),
+        });
+
+        info!(target_id = msg.target_id, room_id = msg.room_id, admit = msg.admit, "[lobby] signal sent to pending peer");
     }
 }
 
@@ -358,45 +629,100 @@ struct JoinMessage {
     display_name: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct KnockMessage {
+    r#type: String,
+    room: String,
+    #[serde(rename = "peerId")]
+    peer_id: String,
+    #[serde(rename = "displayName")]
+    display_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct AdmitDenyMessage {
+    r#type: String,
+    room: String,
+    to: String,
+}
+
 // WebSocket message handling
 impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession {
     fn handle(&mut self, msg: Result<ws::Message, ws::ProtocolError>, ctx: &mut Self::Context) {
-        if let Ok(ws::Message::Text(text)) = msg {
-            info!(payload = %text, "[ws] received text message");
-
-            if let Ok(join) = serde_json::from_str::<JoinMessage>(&text) {
-                if join.r#type != "join" {
-                    warn!(peer_id = join.peerId, room_id = join.room, message_type = join.r#type, "[ws] unsupported join-like message ignored");
-                    return;
-                }
-
-                if join.room != self.room_id {
-                    warn!(peer_id = join.peerId, claimed_room_id = join.room, socket_room_id = self.room_id, "[ws] join room mismatch, using socket room id");
-                }
-
-                let room_id = self.room_id.clone();
-
-                let display_name = join
-                    .display_name
-                    .unwrap_or_else(|| "Participant".to_string());
-
-                info!(peer_id = join.peerId, room_id = room_id, display_name, "[presence] join websocket message received");
-                self.id = Some(join.peerId.clone());
-
-                self.manager.do_send(RegisterSession {
-                    id: join.peerId.clone(),
-                    addr: ctx.address().recipient(),
-                    room_id: room_id.clone(),
-                    display_name,
-                });
-            } else if let Ok(parsed) = serde_json::from_str::<ClientSignal>(&text) {
-                self.manager.do_send(WebRTCMessage {
-                    from: parsed.from,
-                    to: parsed.to,
-                    room_id: parsed.room_id,
-                    content: parsed.content,
-                });
+        match msg {
+            Ok(ws::Message::Ping(bytes)) => {
+                self.hb = Instant::now();
+                ctx.pong(&bytes);
             }
+            Ok(ws::Message::Pong(_)) => {
+                self.hb = Instant::now();
+            }
+            Ok(ws::Message::Close(reason)) => {
+                ctx.close(reason);
+                ctx.stop();
+            }
+            Ok(ws::Message::Text(text)) => {
+                info!(payload = %text, "[ws] received text message");
+
+                // Peek at the type field first to avoid struct-level ambiguity (knock/join share the same fields).
+                let msg_type = serde_json::from_str::<serde_json::Value>(&text)
+                    .ok()
+                    .and_then(|v| v["type"].as_str().map(|s| s.to_string()))
+                    .unwrap_or_default();
+
+                match msg_type.as_str() {
+                    "join" => {
+                        if let Ok(join) = serde_json::from_str::<JoinMessage>(&text) {
+                            if join.room != self.room_id {
+                                warn!(peer_id = join.peerId, claimed_room_id = join.room, socket_room_id = self.room_id, "[ws] join room mismatch, using socket room id");
+                            }
+                            let display_name = join.display_name.unwrap_or_else(|| "Participant".to_string());
+                            info!(peer_id = join.peerId, room_id = self.room_id, display_name, "[presence] join websocket message received");
+                            self.id = Some(join.peerId.clone());
+                            self.manager.do_send(RegisterSession {
+                                id: join.peerId,
+                                addr: ctx.address().recipient(),
+                                room_id: self.room_id.clone(),
+                                display_name,
+                            });
+                        }
+                    }
+                    "knock" => {
+                        if let Ok(knock) = serde_json::from_str::<KnockMessage>(&text) {
+                            let display_name = knock.display_name.unwrap_or_else(|| "Participant".to_string());
+                            info!(peer_id = knock.peer_id, room_id = self.room_id, display_name, "[lobby] knock websocket message received");
+                            self.id = Some(knock.peer_id.clone());
+                            self.manager.do_send(KnockSession {
+                                id: knock.peer_id,
+                                addr: ctx.address().recipient(),
+                                room_id: self.room_id.clone(),
+                                display_name,
+                            });
+                        }
+                    }
+                    "admit" | "deny" => {
+                        if let Ok(ad) = serde_json::from_str::<AdmitDenyMessage>(&text) {
+                            info!(target_id = ad.to, room_id = self.room_id, admit = (ad.r#type == "admit"), "[lobby] admit/deny websocket message received");
+                            self.manager.do_send(AdmitOrDeny {
+                                target_id: ad.to,
+                                room_id: self.room_id.clone(),
+                                admit: ad.r#type == "admit",
+                            });
+                        }
+                    }
+                    _ => {
+                        if let Ok(parsed) = serde_json::from_str::<ClientSignal>(&text) {
+                            self.manager.do_send(WebRTCMessage {
+                                from: parsed.from,
+                                to: parsed.to,
+                                room_id: parsed.room_id,
+                                content: parsed.content,
+                            });
+                        }
+                    }
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -407,6 +733,40 @@ impl Handler<WebRTCMessage> for WebSocketSession {
     fn handle(&mut self, msg: WebRTCMessage, ctx: &mut ws::WebsocketContext<Self>) {
         info!(session_id = ?self.id, payload = msg.content, "[ws] sending message to session");
         ctx.text(msg.content);
+    }
+}
+
+/// Actix message: HTTP handler queries in-memory room occupancy (bypasses stale DB count).
+#[derive(Message)]
+#[rtype(result = "usize")]
+pub struct GetRoomOccupancy {
+    pub room_id: String,
+}
+
+impl Handler<GetRoomOccupancy> for WebSocketManager {
+    type Result = usize;
+
+    fn handle(&mut self, msg: GetRoomOccupancy, _: &mut Self::Context) -> usize {
+        let rooms = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
+        rooms.get(&msg.room_id).map(|r| r.len()).unwrap_or(0)
+    }
+}
+
+/// HTTP handler: returns the live in-memory occupancy for a room.
+///
+/// Used by the client pre-join capacity check so it reads the authoritative
+/// WebSocket state rather than the potentially-stale DB `user_count` column.
+pub async fn get_room_occupancy(
+    path: web::Path<(String,)>,
+    manager: web::Data<actix::Addr<WebSocketManager>>,
+) -> HttpResponse {
+    let (room_id,) = path.into_inner();
+    match manager.send(GetRoomOccupancy { room_id }).await {
+        Ok(count) => HttpResponse::Ok().json(serde_json::json!({ "count": count })),
+        Err(e) => {
+            error!(error = %e, "[presence] get_room_occupancy actor send failed");
+            HttpResponse::InternalServerError().finish()
+        }
     }
 }
 
@@ -449,6 +809,7 @@ pub async fn ws_index(
             id: None,
             manager: manager.get_ref().clone(),
             room_id,
+            hb: Instant::now(),
         },
         &req,
         stream,

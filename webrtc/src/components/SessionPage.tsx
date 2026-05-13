@@ -4,6 +4,7 @@ import {
   Box,
   Button,
   Chip,
+  CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
@@ -19,9 +20,12 @@ import VideoConference from "./Video/VideoConference";
 import AdminSidebar from "./Admin/Sidebar/Sidebar";
 import ChatSidebar from "./Chat/Chat";
 
-import { useEndCall, leaveRoomBeacon, leaveRoom, joinRoom } from "./Utils/RoomUtils";
+import { useEndCall, leaveRoomBeacon, leaveRoom, joinRoom, fetchRoomUserCount } from "./Utils/RoomUtils";
 import { useQuillState } from "./States/QuillStates";
 import { useTokenState } from "./States/AuthStates";
+import { consumeSnapshot } from "./Utils/SessionRecovery";
+import { showAlert } from "./Utils/AlertContext";
+import { fetchMetadata, convertToHex } from "./Utils/NostrUtilsGlobal";
 
 const getRoomUserNameKey = (roomId: string) => `session.userName.${roomId}`;
 
@@ -61,6 +65,7 @@ function SessionPage() {
   const queryParams = new URLSearchParams(window.location.search);
   const role = queryParams.get("role");
   const authContext = useTokenState((state) => state.authContext);
+  const npub = useTokenState((state) => state.npub);
   const initialUsername = role === "admin" ? "Admin" : readStoredUserName(room);
 
   const [showModal, setShowModal] = useState(role !== "admin" && !initialUsername);
@@ -72,6 +77,9 @@ function SessionPage() {
   const [noiseCancellation, setNoiseCancellation] = useState(true);
   const [voiceEnhancement, setVoiceEnhancement] = useState(true);
   const [showDeviceSettings, setShowDeviceSettings] = useState(false);
+  const [clientLobbyState, setClientLobbyState] = useState<"joining" | "waiting" | "admitted" | "denied" | "full">("joining");
+  const [roomUserCount, setRoomUserCount] = useState(0);
+  const [isCheckingCapacity, setIsCheckingCapacity] = useState(role !== "admin");
 
   const hasJoinedCall = useRef(false);
   const hasJoinedRoom = useRef(false);
@@ -119,14 +127,39 @@ function SessionPage() {
     }
   }, [authContext, role, navigate]);
 
+  // Pre-check room capacity for clients before showing the name dialog.
+  // Runs for all clients — new and returning — so a full room is detected immediately on URL load.
   useEffect(() => {
-    if (role === "admin") {
+    if (role === "admin" || !room) return;
+    fetchRoomUserCount(room).then((count) => {
+      if (count >= 5) {
+        setRoomUserCount(count);
+        setClientLobbyState("full");
+      }
+    }).finally(() => {
+      setIsCheckingCapacity(false);
+    });
+  // Runs once on mount — room and role are stable for the session lifetime.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (role !== "admin") return;
+    setShowModal(false);
+    hasJoinedCall.current = true;
+    hasJoinedRoom.current = true;
+
+    const loadName = async () => {
+      const hex = npub ? convertToHex(npub) : null;
+      if (hex) {
+        const meta = await fetchMetadata(hex);
+        const name = meta?.display_name || meta?.name;
+        if (name?.trim()) { setUsername(name.trim()); return; }
+      }
       setUsername("Admin");
-      setShowModal(false);
-      hasJoinedCall.current = true;
-      hasJoinedRoom.current = true;
-    }
-  }, [role]);
+    };
+    loadName();
+  }, [role, npub]);
 
   useEffect(() => {
     if (role === "admin") return;
@@ -139,8 +172,35 @@ function SessionPage() {
     hasLeftRoom.current = false;
   }, [room, role]);
 
+  // Recovery hydration — runs once on mount when arriving from a MediaRecovery Tier 5 reload.
+  // Restores device selections + audio prefs so the user lands back in the conference seamlessly.
+  // The normal joinSessionOnce flow still fires after this; leaveRoomBeacon already fired on unload,
+  // so DB counts stay balanced.
   useEffect(() => {
-    if (role === "admin" || showModal || !room || !username.trim() || hasJoinedRoom.current) {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("recovering") !== "1") return;
+
+    url.searchParams.delete("recovering");
+    window.history.replaceState(null, "", url.toString());
+
+    const snap = consumeSnapshot();
+    if (!snap || snap.room !== room) return;
+
+    setUsername(snap.displayName);
+    setSelectedCameraId(snap.deviceSelections.cameraId);
+    setSelectedMicId(snap.deviceSelections.micId);
+    setNoiseCancellation(snap.preferences.noiseCancel);
+    setVoiceEnhancement(snap.preferences.voiceEnhance);
+    setShowModal(false);
+    if (snap.role !== "admin") writeStoredUserName(snap.room, snap.displayName);
+
+    showAlert("Audio reconnected", "success");
+    // Runs exactly once at mount; subsequent state changes shouldn't re-trigger it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (role === "admin" || showModal || !room || !username.trim() || hasJoinedRoom.current || isCheckingCapacity || clientLobbyState === "full") {
       return;
     }
 
@@ -153,7 +213,7 @@ function SessionPage() {
     };
 
     autoJoin();
-  }, [room, role, showModal, username]);
+  }, [room, role, showModal, username, isCheckingCapacity, clientLobbyState]);
 
   /** Enters the session: hides dialog, joins room via API if not already joined. */
   const EnterSession = async () => {
@@ -195,8 +255,19 @@ function SessionPage() {
 
   return (
     <>
-      {/* Pre-join dialog — client only */}
-      {role !== "admin" && (
+      {/* Capacity pre-check spinner — shown briefly while fetching room count */}
+      {role !== "admin" && isCheckingCapacity && (
+        <Box sx={{
+          position: "fixed", inset: 0, zIndex: 2000,
+          display: "flex", alignItems: "center", justifyContent: "center",
+          background: "linear-gradient(135deg, #0f1923 0%, #1a2636 100%)",
+        }}>
+          <CircularProgress size={48} thickness={3} />
+        </Box>
+      )}
+
+      {/* Pre-join dialog — client only, suppressed when room is already full or still checking */}
+      {role !== "admin" && !isCheckingCapacity && clientLobbyState !== "full" && (
         <Dialog open={showModal} maxWidth="xs" fullWidth onClose={(_, reason) => { if (reason !== "escapeKeyDown") return; }}>
           <DialogTitle sx={{ pb: 1 }}>
             <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
@@ -258,7 +329,7 @@ function SessionPage() {
         }}
       />
 
-      {!showModal && (
+      {!showModal && !isCheckingCapacity && (
         <Box
           className={`session-shell ${isChatOpen ? "session-shell--chat-open" : ""}`}
           sx={{ minHeight: "100vh", bgcolor: "grey.50" }}
@@ -297,6 +368,11 @@ function SessionPage() {
                 micDeviceId={selectedMicId}
                 noiseCancellation={noiseCancellation}
                 voiceEnhancement={voiceEnhancement}
+                role={role}
+                onLobbyStateChange={role !== "admin" ? (state) => {
+                  setClientLobbyState(state);
+                  if (state === "full") setRoomUserCount(5);
+                } : undefined}
                 onEndCall={() =>
                   handleEndCall(room, role, navigate, clearYjsContent, leaveRoomOnce)
                 }
@@ -304,6 +380,70 @@ function SessionPage() {
               />
             </Box>
           </Box>
+        </Box>
+      )}
+
+      {/* ── Full-screen lobby: client waiting, denied, or room full ─────────── */}
+      {role !== "admin" && (clientLobbyState === "waiting" || clientLobbyState === "denied" || clientLobbyState === "full") && (
+        <Box sx={{
+          position: "fixed", inset: 0, zIndex: 2000,
+          bgcolor: "grey.950",
+          display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
+          gap: 3, p: 4,
+          background: "linear-gradient(135deg, #0f1923 0%, #1a2636 100%)",
+        }}>
+          {clientLobbyState === "waiting" ? (
+            <>
+              <CircularProgress size={56} thickness={3} />
+              <Box sx={{ textAlign: "center" }}>
+                <Typography variant="h5" sx={{ color: "common.white", fontWeight: 700, mb: 1 }}>
+                  Waiting for admission
+                </Typography>
+                <Typography variant="body1" sx={{ color: "grey.400" }}>
+                  The lawyer will let you in shortly.
+                </Typography>
+              </Box>
+              <Chip label={`Room ${room}`} size="small" sx={{ color: "grey.400", borderColor: "grey.600" }} variant="outlined" />
+            </>
+          ) : clientLobbyState === "full" ? (
+            <>
+              <Typography variant="h5" sx={{ color: "warning.main", fontWeight: 700 }}>
+                Session is full
+              </Typography>
+              <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
+                <Chip label={`Room ${room}`} size="small" variant="outlined" sx={{ color: "grey.400", borderColor: "grey.600" }} />
+                <Chip label={`${roomUserCount} / 5`} size="small" color="warning" sx={{ fontWeight: 700 }} />
+              </Box>
+              <Typography variant="body1" sx={{ color: "grey.400", textAlign: "center" }}>
+                This session has reached its maximum capacity.
+              </Typography>
+              <Button
+                variant="outlined"
+                color="warning"
+                size="large"
+                onClick={() => navigate("/home", { replace: true })}
+              >
+                Go Back
+              </Button>
+            </>
+          ) : (
+            <>
+              <Typography variant="h5" sx={{ color: "error.main", fontWeight: 700 }}>
+                Entry denied
+              </Typography>
+              <Typography variant="body1" sx={{ color: "grey.400", textAlign: "center" }}>
+                You were not admitted to this session.
+              </Typography>
+              <Button
+                variant="outlined"
+                color="error"
+                size="large"
+                onClick={() => navigate("/home", { replace: true })}
+              >
+                Leave
+              </Button>
+            </>
+          )}
         </Box>
       )}
     </>

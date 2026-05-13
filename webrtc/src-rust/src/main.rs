@@ -16,7 +16,7 @@ mod components;
 
 use crate::components::api::ai_chat::handle_chat;
 use crate::components::structs::auth::ChallengeStore;
-use crate::components::websockets::video_conference::{ws_index, WebSocketManager, reconcile_room_presence_on_startup};
+use crate::components::websockets::video_conference::{ws_index, get_room_occupancy, WebSocketManager, reconcile_room_presence_on_startup};
 
 use crate::components::authentication::global_auth::{get_challenge, logout_user, register_user, verify_token, verify_bearer, refresh_token};
 use crate::components::authentication::client_auth::verify_login;
@@ -173,6 +173,7 @@ async fn main() -> std::io::Result<()> {
             
             // WebSockets
             .route("/ws/{room_id}", web::get().to(ws_index)) // VideoConference
+            .route("/ws/rooms/{room_id}/occupancy", web::get().to(get_room_occupancy))
 
             // Global Authentication
             .route("/api/login/challenge", web::get().to(get_challenge))

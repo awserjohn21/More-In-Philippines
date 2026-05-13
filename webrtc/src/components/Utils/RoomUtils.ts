@@ -48,6 +48,17 @@ export const generateRooms = async (
   }
 };
 
+/** Returns the live in-memory user count for a room from the WebSocket actor.
+ *  Uses the authoritative in-memory map rather than the DB user_count column,
+ *  which can lag by the duration of an async DB update (~10–100 ms). */
+export const fetchRoomUserCount = async (roomId: string): Promise<number> => {
+  try {
+    const result = await api.get(`/ws/rooms/${roomId}/occupancy`);
+    return result.data.count ?? 0;
+  } catch {
+    return 0;
+  }
+};
 /** Notifies the backend that the current user joined a room. */
 export const joinRoom = async (
   roomId: string,
