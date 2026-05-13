@@ -35,7 +35,7 @@ function Main() {
       <Routes>
         <Route path="/" element={<App />} />
         <Route path="/session/:room" element={<SessionPage />} />
-        <Route path="/admin/calendar" element={<LawyerCalendar />} />
+<Route path="/admin/calendar" element={<LawyerCalendar />} />
         <Route
           path="/admin"
           element={

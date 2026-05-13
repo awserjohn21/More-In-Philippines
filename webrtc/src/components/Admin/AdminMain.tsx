@@ -127,7 +127,7 @@ const AdminMain = () => {
             {/* Sticky Navbar */}
             <Navbar bg="dark" variant="dark" expand="lg" sticky="top">
                 <Container fluid>
-                    <Navbar.Brand>My App</Navbar.Brand>
+                    <Navbar.Brand>Auto Drafter - Lawyer</Navbar.Brand>
                     <Nav className="ms-auto">
                         <Nav.Link onClick={() => navigate('/admin/approvals')}>
                             Approvals
