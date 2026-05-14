@@ -1,211 +1,296 @@
 import { useEffect, useState } from "react"
-import { Container, Row, Col, Card, Navbar, Nav, Button, Badge } from "react-bootstrap"
+import {
+  AppBar, Toolbar, Box, Card, CardContent, Typography,
+  Button, Badge as MuiBadge, Skeleton, Alert, Container,
+} from "@mui/material"
 import { useNavigate } from "react-router-dom"
 import api from "../Utils/apiClient"
 import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal"
 import { useLoginState, useTokenState } from "../States/AuthStates"
-import { clearNamespacedAccountInfo } from "../Utils/AuthContext";
-
+import { clearNamespacedAccountInfo } from "../Utils/AuthContext"
 
 const MAX_USERS = 5;
 
 /** Admin dashboard: user info, room card (join session), data tickets, pending approvals count, logout. */
 const AdminMain = () => {
     const navigate = useNavigate()
-    /** State for the user's display name (from Nostr metadata). */
-    const [name, setName] = useState("");
-    /** State for the administrator's room information. */
-    const [room, setRoom] = useState<any>(null);
-    /** State for the fetched ticket/data records. */
-    const [data, setData] = useState<any>(null);
-    /** State for the count of pending lawyer approvals. */
-    const [pendingApprovals, setPendingApprovals] = useState<number>(0);
+    const [name, setName] = useState("")
+    const [room, setRoom] = useState<any>(null)
+    const [roomLoading, setRoomLoading] = useState(true)
+    const [data, setData] = useState<any>(null)
+    const [dataLoading, setDataLoading] = useState(true)
+    const [pendingApprovals, setPendingApprovals] = useState<number>(0)
 
     /** Fetches user, user room, data; polls pending approvals every 30s; redirects to /admin on auth error. */
     useEffect(() => {
-        // fetch pending approvals count and poll every 30s
-        let mounted = true;
-        /** Fetches approvals list and sets count of non-approved/rejected. */
+        let mounted = true
+
         const fetchPendingCount = async () => {
             try {
-                const resp = await api.get(`/db_api/approvals`);
-                const list = Array.isArray(resp.data) ? resp.data : resp.data?.approvals || [];
-                // count items that are not approved/rejected (assumed pending)
-                const count = list.filter((a: any) => a.status !== 'approved' && a.status !== 'rejected').length;
-                if (mounted) setPendingApprovals(count);
+                const resp = await api.get(`/db_api/approvals`)
+                const list = Array.isArray(resp.data) ? resp.data : resp.data?.approvals || []
+                const count = list.filter((a: any) => a.status !== "approved" && a.status !== "rejected").length
+                if (mounted) setPendingApprovals(count)
             } catch (err) {
-                console.warn('Could not fetch approvals count', err);
+                console.warn("Could not fetch approvals count", err)
             }
-        };
-        fetchPendingCount();
-        const interval = setInterval(fetchPendingCount, 30000);
-        /** Fetches current user and display name from Nostr metadata. */
+        }
+        fetchPendingCount()
+        const interval = setInterval(fetchPendingCount, 30000)
+
         const fetchUser = async () => {
             try {
-                const db_result = await api.get(`/db_api/user`);
-                console.log("db_user", db_result.data);
-
-                const npub = db_result.data.user.npub;
-                const pubkey = convertToHex(npub);
-                const metadata = await fetchMetadata(pubkey as string);
-                const md = metadata as any;
-                console.log("md", md);
-                db_result.data.user.name = md?.display_name || md?.name || npub;
-                setName(db_result.data.user.name);
-
+                const db_result = await api.get(`/db_api/user`)
+                const npub = db_result.data.user.npub
+                const pubkey = convertToHex(npub)
+                const metadata = await fetchMetadata(pubkey as string)
+                const md = metadata as any
+                db_result.data.user.name = md?.display_name || md?.name || npub
+                if (mounted) setName(db_result.data.user.name)
             } catch (error) {
                 console.error("Not Authenticated", error)
-                navigate("/admin");
+                navigate("/admin")
             }
         }
 
-        /** Fetches user's room and host metadata. */
         const fetchUserRoom = async () => {
             try {
                 const room_result = await api.get(`/db_api/user_room`)
-                console.log("room_result", room_result.data);
-
-                const npub = room_result.data.room_name;
-                const pubkey = convertToHex(npub);
-                const metadata = await fetchMetadata(pubkey as string);
-                const md = metadata as any;
-                console.log("md", md);
-                room_result.data.host = md?.display_name || md?.name || npub;
-
-                setRoom(room_result.data,);
+                const npub = room_result.data.room_name
+                const pubkey = convertToHex(npub)
+                const metadata = await fetchMetadata(pubkey as string)
+                const md = metadata as any
+                room_result.data.host = md?.display_name || md?.name || npub
+                if (mounted) {
+                    setRoom(room_result.data)
+                    setRoomLoading(false)
+                }
             } catch (error) {
                 console.error("Not Authenticated", error)
-                navigate("/admin");
+                navigate("/admin")
             }
         }
 
-        /** Fetches ticket/data list from the database. */
-        const fecthData = async () => {
+        const fetchData = async () => {
             try {
                 const data_result = await api.get(`/db_api/data`)
-                console.log("data_tickets", data_result.data);
-                setData(data_result.data);
+                if (mounted) {
+                    setData(data_result.data)
+                    setDataLoading(false)
+                }
             } catch (error) {
                 console.error("Not Authenticated", error)
-                navigate("/admin");
+                navigate("/admin")
             }
         }
-        fecthData();
-        fetchUserRoom();
-        fetchUser();
-        const roomInterval = setInterval(fetchUserRoom, 5000);
+
+        fetchData()
+        fetchUserRoom()
+        fetchUser()
+        const roomInterval = setInterval(fetchUserRoom, 5000)
+
         return () => {
-            mounted = false;
-            clearInterval(interval);
-            clearInterval(roomInterval);
-        };
-    }, []);
+            mounted = false
+            clearInterval(interval)
+            clearInterval(roomInterval)
+        }
+    }, [])
 
     /** Calls logout API and navigates to /admin. */
     const onLogout = async () => {
         try {
-            // logout uses the refresh cookie on the server side so keep withCredentials here
-            await api.post(`/api/logout`, {}, { withCredentials: true });
-            useLoginState.getState().clearFormData();
-            useTokenState.getState().clearAccessToken();
-            clearNamespacedAccountInfo("lawyer");
-            localStorage.removeItem("accountInfo");
-            navigate("/admin");
+            await api.post(`/api/logout`, {}, { withCredentials: true })
+            useLoginState.getState().clearFormData()
+            useTokenState.getState().clearAccessToken()
+            clearNamespacedAccountInfo("lawyer")
+            localStorage.removeItem("accountInfo")
+            navigate("/admin")
         } catch (error) {
-            console.error("Logout failed:", error);
-            useLoginState.getState().clearFormData();
-            useTokenState.getState().clearAccessToken();
-            clearNamespacedAccountInfo("lawyer");
-            localStorage.removeItem("accountInfo");
-            navigate("/admin");
+            console.error("Logout failed:", error)
+            useLoginState.getState().clearFormData()
+            useTokenState.getState().clearAccessToken()
+            clearNamespacedAccountInfo("lawyer")
+            localStorage.removeItem("accountInfo")
+            navigate("/admin")
         }
-    };
-
+    }
 
     return (
-        <div style={{ height: '100vh', display: 'flex', flexDirection: 'column' }}>
-            {/* Sticky Navbar */}
-            <Navbar bg="dark" variant="dark" expand="lg" sticky="top">
-                <Container fluid>
-                    <Navbar.Brand>Auto Drafter - Lawyer</Navbar.Brand>
-                    <Nav className="ms-auto">
-                        <Nav.Link onClick={() => navigate('/admin/approvals')}>
+        <Box sx={{ minHeight: "100vh", bgcolor: "grey.50", display: "flex", flexDirection: "column" }}>
+            {/* AppBar */}
+            <AppBar position="sticky" color="default" elevation={1}>
+                <Toolbar>
+                    <Typography variant="h6" sx={{ fontWeight: 700, flexGrow: 1 }}>
+                        Auto Drafter — Lawyer
+                    </Typography>
+                    <Button
+                        color="inherit"
+                        onClick={() => navigate("/admin/approvals")}
+                        sx={{ mr: 1 }}
+                    >
+                        <MuiBadge badgeContent={pendingApprovals > 0 ? pendingApprovals : null} color="error">
                             Approvals
-                            {pendingApprovals > 0 && (
-                                <Badge bg="danger" className="ms-2">{pendingApprovals}</Badge>
-                            )}
-                        </Nav.Link>
-                        <Nav.Link onClick={() => navigate('/lawyer/screening')}>
-                            Certificate Screening
-                        </Nav.Link>
-                        <Nav.Link onClick={() => navigate('/profile')}>Profile</Nav.Link>
-                        <Nav.Link onClick={onLogout}>Logout</Nav.Link>
-                    </Nav>
-                </Container>
-            </Navbar>
+                        </MuiBadge>
+                    </Button>
+                    <Button color="inherit" onClick={() => navigate("/lawyer/screening")} sx={{ mr: 1 }}>
+                        Certificate Screening
+                    </Button>
+                    <Button color="inherit" onClick={() => navigate("/profile")} sx={{ mr: 1 }}>
+                        Profile
+                    </Button>
+                    <Button color="inherit" onClick={onLogout}>
+                        Logout
+                    </Button>
+                </Toolbar>
+            </AppBar>
 
-            {/* Horizontal scrollable card container */}
-            <div
-                style={{
-                    display: 'flex',
-                    overflowX: 'auto',
-                    gap: '1rem',
-                    paddingBottom: '1rem',
-                    paddingRight: '1rem',
-                }}
-            >
-                {data?.map((item: any, index: number) => (
-                    <Card key={index} style={{ minWidth: '18rem', flex: '0 0 auto' }} className="shadow-sm text-center">
-                        <Card.Body>
-                            <Card.Title>{item.ticket_number}</Card.Title>
-                            <Card.Text>{item.name}</Card.Text>
-                            <Card.Text>{item.description}</Card.Text>
-                            <Card.Text>{item.created_at}</Card.Text>
-                        </Card.Body>
+            {/* Data tickets — horizontal scroll row */}
+            {!dataLoading && data && data.length > 0 && (
+                <Box
+                    sx={{
+                        display: "flex",
+                        overflowX: "auto",
+                        gap: 2,
+                        px: 2,
+                        py: 2,
+                        bgcolor: "background.paper",
+                        borderBottom: "1px solid",
+                        borderColor: "divider",
+                    }}
+                >
+                    {data.map((item: any, index: number) => (
+                        <Card
+                            key={index}
+                            sx={{
+                                minWidth: 240,
+                                flex: "0 0 auto",
+                                boxShadow: "0 2px 12px rgba(0,0,0,0.06)",
+                            }}
+                        >
+                            <CardContent>
+                                <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
+                                    {item.ticket_number}
+                                </Typography>
+                                <Typography variant="body2" color="text.secondary">{item.name}</Typography>
+                                <Typography variant="body2" color="text.secondary">{item.description}</Typography>
+                                <Typography variant="caption" color="text.secondary">{item.created_at}</Typography>
+                            </CardContent>
+                        </Card>
+                    ))}
+                </Box>
+            )}
+            {dataLoading && (
+                <Box sx={{ display: "flex", gap: 2, px: 2, py: 2, bgcolor: "background.paper", borderBottom: "1px solid", borderColor: "divider" }}>
+                    {[0, 1, 2].map((i) => (
+                        <Card key={i} sx={{ minWidth: 240, flex: "0 0 auto", boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }}>
+                            <CardContent>
+                                <Skeleton variant="text" width="50%" height={22} />
+                                <Skeleton variant="text" width="80%" />
+                                <Skeleton variant="text" width="70%" />
+                                <Skeleton variant="text" width="40%" />
+                            </CardContent>
+                        </Card>
+                    ))}
+                </Box>
+            )}
+
+            {/* Main content */}
+            <Box sx={{ flex: 1, overflowY: "auto", py: 4 }}>
+                <Container maxWidth="sm">
+                    <Typography variant="h5" sx={{ fontWeight: 600, mb: 3 }}>
+                        Welcome, {name || <Skeleton component="span" width={120} sx={{ display: "inline-block" }} />}
+                    </Typography>
+
+                    {/* Room card — 4-branch state machine */}
+                    {roomLoading ? (
+                        <Card sx={{ boxShadow: "0 2px 12px rgba(0,0,0,0.06)", mb: 3 }}>
+                            <CardContent>
+                                <Skeleton variant="text" width="40%" height={28} sx={{ mb: 1 }} />
+                                <Skeleton variant="text" width="60%" />
+                                <Skeleton variant="text" width="30%" />
+                                <Skeleton variant="rectangular" height={44} sx={{ mt: 2, borderRadius: 1 }} />
+                            </CardContent>
+                        </Card>
+                    ) : !room ? (
+                        <Alert severity="info" sx={{ mb: 3 }}>No room assigned yet.</Alert>
+                    ) : (
+                        <Card
+                            sx={{
+                                boxShadow: "0 2px 12px rgba(0,0,0,0.06)",
+                                borderLeft: "4px solid",
+                                borderColor: room.active ? "success.main" : "text.disabled",
+                                mb: 3,
+                            }}
+                        >
+                            <CardContent>
+                                <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1 }}>
+                                    <Box
+                                        sx={{
+                                            width: 8,
+                                            height: 8,
+                                            borderRadius: "50%",
+                                            flexShrink: 0,
+                                            bgcolor: room.active ? "success.main" : "text.disabled",
+                                            ...(room.active && {
+                                                "@keyframes livePulse": {
+                                                    "0%": { boxShadow: "0 0 0 0 rgba(22,163,74,0.55)" },
+                                                    "70%": { boxShadow: "0 0 0 6px rgba(22,163,74,0)" },
+                                                    "100%": { boxShadow: "0 0 0 0 rgba(22,163,74,0)" },
+                                                },
+                                                animation: "livePulse 1.8s ease-out infinite",
+                                                "@media (prefers-reduced-motion: reduce)": {
+                                                    animation: "none",
+                                                },
+                                            }),
+                                        }}
+                                    />
+                                    <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+                                        Room: {room.room_id}
+                                    </Typography>
+                                    <Typography variant="body2" color={room.active ? "success.dark" : "text.disabled"} sx={{ ml: "auto" }}>
+                                        {room.active ? "Active" : "Inactive"}
+                                    </Typography>
+                                </Box>
+                                <Typography variant="body2" color="text.secondary">{room.host}</Typography>
+                                <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+                                    Users: {room.user_count} / {MAX_USERS}
+                                </Typography>
+                                <Button
+                                    variant={room.user_count >= MAX_USERS ? "outlined" : "contained"}
+                                    size="large"
+                                    fullWidth
+                                    disabled={room.user_count >= MAX_USERS}
+                                    onClick={() => navigate(`/session/${room.room_id.toString()}?role=admin`)}
+                                    sx={{ mt: 2 }}
+                                >
+                                    {room.user_count >= MAX_USERS ? "Full" : "Join Session"}
+                                </Button>
+                            </CardContent>
+                        </Card>
+                    )}
+
+                    {/* Certificate of Indigency Screening card */}
+                    <Card sx={{ boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }}>
+                        <CardContent>
+                            <Typography variant="h6" sx={{ fontWeight: 700, mb: 1 }}>
+                                Certificate of Indigency Screening
+                            </Typography>
+                            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                                Open the lawyer review queue to validate pending Certificate of Indigency submissions.
+                            </Typography>
+                            <Button
+                                variant="outlined"
+                                size="large"
+                                fullWidth
+                                onClick={() => navigate("/lawyer/screening")}
+                            >
+                                Open Screening Queue
+                            </Button>
+                        </CardContent>
                     </Card>
-                ))}
-            </div>
-
-            {/* Scrollable Content */}
-            <div style={{ flex: 1, overflowY: 'auto' }}>
-                <Container className="py-4">
-                    <Row className="justify-content-center">
-                        <Col md={8}>
-                            <h1 className="mb-4">Welcome, {name}</h1>
-                            {room ? (
-                                <div className="p-3 border border-dark rounded shadow-sm mb-4" key={room.room_id}>
-                                    <h4>Room: {room.room_id}</h4>
-                                    <p>{room.host}</p>
-                                    <p>Status: {room.active ? 'Active 🟢' : 'Inactive 🔴'}</p>
-                                    <p>Users: {room.user_count} / {MAX_USERS}</p>
-                                    <Button
-                                        onClick={() => navigate(`/session/${room.room_id.toString()}?role=admin`)}
-                                        disabled={room.user_count >= MAX_USERS}
-                                    >
-                                        {room.user_count >= MAX_USERS ? 'Full' : 'Join'}
-                                    </Button>
-                                </div>
-                            ) : (
-                                <p>Loading room info...</p>
-                            )}
-
-                            <Card className="shadow-sm">
-                                <Card.Body>
-                                    <Card.Title>Certificate of Indigency Screening</Card.Title>
-                                    <Card.Text>
-                                        Open the lawyer review queue to validate pending Certificate of Indigency submissions.
-                                    </Card.Text>
-                                    <Button variant="outline-primary" onClick={() => navigate('/lawyer/screening')}>
-                                        Open Screening Queue
-                                    </Button>
-                                </Card.Body>
-                            </Card>
-
-                        </Col>
-                    </Row>
                 </Container>
-            </div>
-        </div>
+            </Box>
+        </Box>
     )
 }
 
