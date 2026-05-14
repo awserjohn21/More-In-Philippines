@@ -373,6 +373,36 @@ impl Handler<RegisterSession> for WebSocketManager {
                 });
             }
         }
+
+        // 4. Replay any pending knock requests to the newly joined peer so they can
+        //    admit clients who knocked before anyone was in the room.
+        //    Skipped for re-registrations (is_new_peer = false) to prevent duplicate
+        //    knock cards appearing in the UI on the lawyer's side.
+        if is_new_peer {
+            let pending_in_room: Vec<(String, String)> = {
+                let pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
+                pending
+                    .iter()
+                    .filter(|(_, (_, _, r))| r == &msg.room_id)
+                    .map(|(id, (_, display_name, _))| (id.clone(), display_name.clone()))
+                    .collect()
+            };
+            for (pending_peer_id, pending_display_name) in &pending_in_room {
+                let _ = msg.addr.try_send(WebRTCMessage {
+                    from: pending_peer_id.clone(),
+                    to: Some(msg.id.clone()),
+                    room_id: msg.room_id.clone(),
+                    content: serde_json::json!({
+                        "type": "knock",
+                        "from": pending_peer_id,
+                        "displayName": pending_display_name,
+                    }).to_string(),
+                });
+            }
+            if !pending_in_room.is_empty() {
+                info!(peer_id = msg.id, room_id = msg.room_id, count = pending_in_room.len(), "[lobby] replayed pending knocks to newly joined peer");
+            }
+        }
     }
 }
 
@@ -503,18 +533,6 @@ impl Handler<KnockSession> for WebSocketManager {
                 .unwrap_or_default()
         };
 
-        // No one in the room yet — auto-admit. Client will send `join` and complete registration.
-        if existing_peers.is_empty() {
-            info!(peer_id = msg.id, room_id = msg.room_id, "[lobby] no room members, auto-admitting");
-            let _ = msg.addr.try_send(WebRTCMessage {
-                from: "server".to_string(),
-                to: Some(msg.id.clone()),
-                room_id: msg.room_id.clone(),
-                content: serde_json::json!({ "type": "admitted" }).to_string(),
-            });
-            return;
-        }
-
         // Room at capacity — reject immediately. Don't queue in pending or notify the lawyer.
         if existing_peers.len() >= MAX_ROOM_USERS {
             warn!(peer_id = msg.id, room_id = msg.room_id, "[lobby] knock rejected: room full");
@@ -527,7 +545,9 @@ impl Handler<KnockSession> for WebSocketManager {
             return;
         }
 
-        // Room has members — store in pending and notify them.
+        // Queue the knocking client in pending and notify any existing room members.
+        // When the room is empty the notification loop is a no-op — the client waits
+        // until the lawyer joins, at which point RegisterSession replays pending knocks.
         {
             let mut pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
             pending.insert(msg.id.clone(), (msg.addr.clone(), msg.display_name.clone(), msg.room_id.clone()));
