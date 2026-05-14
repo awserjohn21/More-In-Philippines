@@ -129,14 +129,14 @@ describe("SessionPage participant name persistence", () => {
     });
   });
 
-  it("clears saved participant name on explicit End Call", async () => {
+  it("clears saved participant name on explicit Leave Call", async () => {
     sessionStorage.setItem(storageKey, "Alice");
     mockJoinRoom.mockResolvedValue(undefined);
 
     renderSessionPage();
 
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "End Call" }));
+    await user.click(screen.getByRole("button", { name: "Leave Call" }));
 
     expect(sessionStorage.getItem(storageKey)).toBeNull();
   });

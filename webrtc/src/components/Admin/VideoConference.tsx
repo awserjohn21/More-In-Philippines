@@ -972,12 +972,12 @@ const VideoChat: React.FC<VideoChatProps> = ({
         <Button
           variant="contained" color="error" size="large" startIcon={<CallEndIcon />}
           onClick={async () => {
-            const confirmed = await showConfirm("End call?", "This will disconnect you from the session.", "End Call", "Cancel");
+            const confirmed = await showConfirm("Leave call?", "This will disconnect you from the session.", "Leave Call", "Cancel");
             if (confirmed) onEndCall();
           }}
           sx={{ ml: 1 }}
         >
-          End Call
+          Leave Call
         </Button>
 
         {remotePeerIds.length > 0 && (

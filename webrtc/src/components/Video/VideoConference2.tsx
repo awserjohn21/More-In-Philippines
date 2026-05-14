@@ -476,7 +476,7 @@ const VideoChat: React.FC = () => {
 
       <Row className="text-center mt-3">
         <Col>
-          <button onClick={handleEndCall} className="btn btn-danger">End Call</button>
+          <button onClick={handleEndCall} className="btn btn-danger">Leave Call</button>
         </Col>
       </Row>
 

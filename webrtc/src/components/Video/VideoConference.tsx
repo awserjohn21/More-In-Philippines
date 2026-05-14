@@ -126,6 +126,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const [isSharingScreen, setIsSharingScreen] = useState(false);
   const [spotlightPeerId, setSpotlightPeerId] = useState<string | null>(null);
   const [showSharePreview, setShowSharePreview] = useState(true);
+  const [activeSpeakers, setActiveSpeakers] = useState<Set<string>>(new Set());
   const [showAudioPrompt, setShowAudioPrompt] = useState(false);
 
   // Lobby state — client waits here until lawyer admits/denies.
@@ -166,6 +167,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const hasSentJoinRef = useRef(false);
   const pendingPeerIdsRef = useRef<Set<string>>(new Set());
   const joinRetryTimerRef = useRef<number | null>(null);
+  const speakerAnalysersRef = useRef<Map<string, { analyser: AnalyserNode; ctx: AudioContext; data: Uint8Array }>>(new Map());
+  const silenceCountersRef = useRef<Map<string, number>>(new Map());
+  const speakerPollerRef = useRef<number | null>(null);
   const joinRetryCountRef = useRef(0);
 
   // Keep spotlight ref in sync for use inside ws closure.
@@ -515,6 +519,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
           return nextPeers;
         });
         pendingPeerIdsRef.current.delete(from);
+        removeSpeakerAnalyser(from);
         return;
       }
 
@@ -633,6 +638,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
           const existing = localStreamRef.current;
           if (existing && existing !== stream) existing.getTracks().forEach((t) => t.stop());
           localStreamRef.current = stream;
+          attachSpeakerAnalyser("__local__", stream);
 
           if (localVideoRef.current && stream.getVideoTracks().length > 0) {
             localVideoRef.current.srcObject = stream;
@@ -713,11 +719,75 @@ const VideoChat: React.FC<VideoChatProps> = ({
     setAcquireNonce((n) => n + 1);
   };
 
+  const attachSpeakerAnalyser = (peerId: string, stream: MediaStream) => {
+    const existing = speakerAnalysersRef.current.get(peerId);
+    if (existing) { try { existing.ctx.close(); } catch {} speakerAnalysersRef.current.delete(peerId); }
+    if (!stream.getAudioTracks().some(t => t.readyState === "live")) return;
+    try {
+      const ctx = new AudioContext();
+      if (ctx.state === "suspended") ctx.resume().catch(() => {});
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 512;
+      analyser.smoothingTimeConstant = 0.5;
+      source.connect(analyser);
+      speakerAnalysersRef.current.set(peerId, { analyser, ctx, data: new Uint8Array(analyser.fftSize) });
+    } catch { /* non-fatal — some environments block AudioContext */ }
+  };
+
+  const removeSpeakerAnalyser = (peerId: string) => {
+    const entry = speakerAnalysersRef.current.get(peerId);
+    if (entry) { try { entry.ctx.close(); } catch {} speakerAnalysersRef.current.delete(peerId); }
+    silenceCountersRef.current.delete(peerId);
+    setActiveSpeakers(prev => { if (!prev.has(peerId)) return prev; const next = new Set(prev); next.delete(peerId); return next; });
+  };
+
+  useEffect(() => {
+    const THRESHOLD = 0.012;
+    const SILENCE_FRAMES = 12; // ~1.2 s at 100 ms poll before clearing indicator
+
+    speakerPollerRef.current = window.setInterval(() => {
+      const speaking = new Set<string>();
+      for (const [peerId, { analyser, data }] of speakerAnalysersRef.current) {
+        analyser.getByteTimeDomainData(data);
+        let sum = 0;
+        for (let i = 0; i < data.length; i++) { const v = (data[i] - 128) / 128; sum += v * v; }
+        if (Math.sqrt(sum / data.length) > THRESHOLD) speaking.add(peerId);
+      }
+
+      setActiveSpeakers(prev => {
+        let changed = false;
+        const next = new Set(prev);
+        for (const id of speaking) {
+          if (!next.has(id)) { next.add(id); changed = true; }
+          silenceCountersRef.current.delete(id);
+        }
+        for (const id of prev) {
+          if (!speaking.has(id)) {
+            const count = (silenceCountersRef.current.get(id) ?? 0) + 1;
+            silenceCountersRef.current.set(id, count);
+            if (count >= SILENCE_FRAMES) { next.delete(id); silenceCountersRef.current.delete(id); changed = true; }
+          }
+        }
+        return changed ? next : prev;
+      });
+    }, 100);
+
+    return () => {
+      if (speakerPollerRef.current) window.clearInterval(speakerPollerRef.current);
+      for (const { ctx } of speakerAnalysersRef.current.values()) { try { ctx.close(); } catch {} }
+      speakerAnalysersRef.current.clear();
+    };
+  }, []);
+
   const attachStream = (peerId: string, stream: MediaStream) => {
     const tryAttach = () => {
       const videoEl = videoRefs.current?.[peerId];
-      if (videoEl) { videoEl.srcObject = stream; videoEl.play().catch(console.warn); }
-      else { setTimeout(tryAttach, 200); }
+      if (videoEl) {
+        videoEl.srcObject = stream;
+        videoEl.play().catch(console.warn);
+        attachSpeakerAnalyser(peerId, stream);
+      } else { setTimeout(tryAttach, 200); }
     };
     tryAttach();
   };
@@ -733,7 +803,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
     <Box sx={{
       position: "absolute", bottom: 0, left: 0, right: 0,
       px: small ? 0.5 : 1, py: small ? 0.25 : 0.5,
-      background: "linear-gradient(transparent, rgba(0,0,0,0.65))",
+      background: "linear-gradient(transparent, rgba(0,0,0,0.82))",
       display: "flex", alignItems: "center", gap: 0.5,
     }}>
       {children}
@@ -747,6 +817,14 @@ const VideoChat: React.FC<VideoChatProps> = ({
       bgcolor: "grey.900", borderRadius: 1.5, overflow: "hidden",
       ...(isLocal ? { outline: "2px solid", outlineColor: "primary.main", outlineOffset: "1px" } : {}),
       transition: "opacity 240ms ease",
+      ...(!isLocal ? {
+        animation: "tile-enter 320ms cubic-bezier(0.34,1.56,0.64,1)",
+        "@keyframes tile-enter": {
+          from: { opacity: 0, transform: "scale(0.94) translateY(6px)" },
+          to:   { opacity: 1, transform: "scale(1) translateY(0)" },
+        },
+        "@media (prefers-reduced-motion: reduce)": { animation: "none" },
+      } : {}),
     }}>
       {isLocal ? (
         <>
@@ -758,7 +836,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
           )}
           <NameBar small>
             {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: 12 }} />}
-            <Typography variant="caption" sx={{ color: "common.white", fontWeight: 600, fontSize: "0.6rem" }}>You</Typography>
+            <Typography variant="caption" sx={{ color: "common.white", fontWeight: 700, fontSize: "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>You</Typography>
           </NameBar>
         </>
       ) : (
@@ -769,10 +847,17 @@ const VideoChat: React.FC<VideoChatProps> = ({
             style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
           />
           <NameBar small>
-            <Typography variant="caption" sx={{ color: "common.white", fontWeight: 600, fontSize: "0.6rem" }}>
+            <Typography variant="caption" sx={{ color: "common.white", fontWeight: 700, fontSize: "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
               {participants[id] || "Participant"}
             </Typography>
           </NameBar>
+          <Box sx={{
+            position: "absolute", inset: 0, borderRadius: "inherit",
+            border: "2px solid", borderColor: "success.main",
+            pointerEvents: "none", zIndex: 2,
+            opacity: activeSpeakers.has(id) ? 1 : 0,
+            transition: "opacity 150ms ease",
+          }} />
         </>
       )}
     </Box>
@@ -851,7 +936,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
                 <NameBar>
                   {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: 14 }} />}
-                  <Typography variant="caption" sx={{ color: "common.white", fontWeight: 600 }}>
+                  <Typography variant="body2" sx={{ color: "common.white", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
                     Sharing screen · {displayName}
                   </Typography>
                 </NameBar>
@@ -869,7 +954,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
                   />
                 )}
                 <NameBar>
-                  <Typography variant="caption" sx={{ color: "common.white", fontWeight: 600 }}>
+                  <Typography variant="body2" sx={{ color: "common.white", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
                     {participants[spotlightPeerId] || "Participant"}'s screen
                   </Typography>
                 </NameBar>
@@ -911,10 +996,17 @@ const VideoChat: React.FC<VideoChatProps> = ({
             )}
             <NameBar>
               {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: 14 }} />}
-              <Typography variant="caption" sx={{ color: "common.white", fontWeight: 600 }}>
+              <Typography variant="body2" sx={{ color: "common.white", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
                 You · {displayName}
               </Typography>
             </NameBar>
+            <Box sx={{
+              position: "absolute", inset: 0, borderRadius: "inherit",
+              border: "2.5px solid", borderColor: "success.main",
+              pointerEvents: "none", zIndex: 2,
+              opacity: activeSpeakers.has("__local__") ? 1 : 0,
+              transition: "opacity 150ms ease",
+            }} />
           </Box>
 
           {/* Remote tiles */}
@@ -922,6 +1014,12 @@ const VideoChat: React.FC<VideoChatProps> = ({
             <Box key={peerId} sx={{
               position: "relative", flex: "1 1 160px", minWidth: 0,
               aspectRatio: "16/9", bgcolor: "grey.900", borderRadius: 2, overflow: "hidden",
+              animation: "tile-enter 320ms cubic-bezier(0.34,1.56,0.64,1)",
+              "@keyframes tile-enter": {
+                from: { opacity: 0, transform: "scale(0.94) translateY(6px)" },
+                to:   { opacity: 1, transform: "scale(1) translateY(0)" },
+              },
+              "@media (prefers-reduced-motion: reduce)": { animation: "none" },
             }}>
               <video
                 ref={(el) => { videoRefs.current = videoRefs.current || {}; videoRefs.current[peerId] = el; }}
@@ -929,10 +1027,17 @@ const VideoChat: React.FC<VideoChatProps> = ({
                 style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
               />
               <NameBar>
-                <Typography variant="caption" sx={{ color: "common.white", fontWeight: 600 }}>
+                <Typography variant="body2" sx={{ color: "common.white", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
                   {participants[peerId] || "Participant"}
                 </Typography>
               </NameBar>
+              <Box sx={{
+                position: "absolute", inset: 0, borderRadius: "inherit",
+                border: "2.5px solid", borderColor: "success.main",
+                pointerEvents: "none", zIndex: 2,
+                opacity: activeSpeakers.has(peerId) ? 1 : 0,
+                transition: "opacity 150ms ease",
+              }} />
             </Box>
           ))}
         </Box>
@@ -980,12 +1085,12 @@ const VideoChat: React.FC<VideoChatProps> = ({
         <Button
           variant="contained" color="error" size="large" startIcon={<CallEndIcon />}
           onClick={async () => {
-            const confirmed = await showConfirm("End call?", "This will disconnect you from the session.", "End Call", "Cancel");
+            const confirmed = await showConfirm("Leave call?", "This will disconnect you from the session.", "Leave Call", "Cancel");
             if (confirmed) onEndCall();
           }}
           sx={{ ml: 1 }}
         >
-          End Call
+          Leave Call
         </Button>
 
         {remotePeerIds.length > 0 && (
