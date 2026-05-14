@@ -10,7 +10,11 @@ import {
   Stack,
   Divider,
   CircularProgress,
+  InputAdornment,
+  IconButton,
 } from "@mui/material";
+import Visibility from "@mui/icons-material/Visibility";
+import VisibilityOff from "@mui/icons-material/VisibilityOff";
 import { bytesToHex } from "@noble/hashes/utils";
 import { nip19, getPublicKey, getEventHash } from "nostr-tools";
 import { schnorr } from "@noble/curves/secp256k1";
@@ -27,6 +31,7 @@ function Login() {
   const { setFormData: setAffidavitData } = useAffidavitState((state) => state);
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
+  const [showNsec, setShowNsec] = useState(false);
 
   /** Sends npub + signature + event to backend; stores token and redirects to dashboard or verification. */
   const verifyLogin = async (npub: string, signature: string, eventToSign: any) => {
@@ -175,9 +180,19 @@ function Login() {
               <TextField
                 label="Secret Key (nsec)"
                 fullWidth
+                type={showNsec ? "text" : "password"}
                 value={formData.nsec}
                 onChange={(e) => setFormData("nsec", e.target.value)}
                 disabled={loading}
+                InputProps={{
+                  endAdornment: (
+                    <InputAdornment position="end">
+                      <IconButton onClick={() => setShowNsec((prev) => !prev)} edge="end" size="small">
+                        {showNsec ? <VisibilityOff fontSize="small" /> : <Visibility fontSize="small" />}
+                      </IconButton>
+                    </InputAdornment>
+                  ),
+                }}
               />
               <Button
                 type="submit"

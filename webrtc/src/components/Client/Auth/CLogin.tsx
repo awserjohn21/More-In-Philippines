@@ -10,7 +10,11 @@ import {
   Stack,
   Divider,
   CircularProgress,
+  InputAdornment,
+  IconButton,
 } from "@mui/material";
+import Visibility from "@mui/icons-material/Visibility";
+import VisibilityOff from "@mui/icons-material/VisibilityOff";
 import PersonIcon from "@mui/icons-material/Person";
 import GavelIcon from "@mui/icons-material/Gavel";
 import { bytesToHex } from "@noble/hashes/utils";
@@ -29,6 +33,7 @@ function CLogin() {
   const navigate = useNavigate();
   const [role, setRole] = useState<"client" | "lawyer" | null>(null);
   const [loading, setLoading] = useState(false);
+  const [showNsec, setShowNsec] = useState(false);
 
   /** Sends npub/signature/event to backend, clears form, then navigates to /home. */
   const verifyLogin = async (npub: string, signature: string, eventToSign: any) => {
@@ -189,9 +194,19 @@ function CLogin() {
           <TextField
             label="Secret Key (nsec)"
             fullWidth
+            type={showNsec ? "text" : "password"}
             value={formData.nsec || ""}
             onChange={(e) => setFormData("nsec", e.target.value)}
             disabled={loading}
+            InputProps={{
+              endAdornment: (
+                <InputAdornment position="end">
+                  <IconButton onClick={() => setShowNsec((prev) => !prev)} edge="end" size="small">
+                    {showNsec ? <VisibilityOff fontSize="small" /> : <Visibility fontSize="small" />}
+                  </IconButton>
+                </InputAdornment>
+              ),
+            }}
           />
           <Button
             type="submit"
