@@ -4,7 +4,7 @@ import {
   Box,
   Button,
   Chip,
-  CircularProgress,
+  LinearProgress,
   Dialog,
   DialogActions,
   DialogContent,
@@ -260,9 +260,9 @@ function SessionPage() {
         <Box sx={{
           position: "fixed", inset: 0, zIndex: 2000,
           display: "flex", alignItems: "center", justifyContent: "center",
-          background: "linear-gradient(135deg, #0f1923 0%, #1a2636 100%)",
+          bgcolor: "grey.900",
         }}>
-          <CircularProgress size={48} thickness={3} />
+          <LinearProgress sx={{ width: "40%", borderRadius: 1 }} />
         </Box>
       )}
 
@@ -387,14 +387,13 @@ function SessionPage() {
       {role !== "admin" && (clientLobbyState === "waiting" || clientLobbyState === "denied" || clientLobbyState === "full") && (
         <Box sx={{
           position: "fixed", inset: 0, zIndex: 2000,
-          bgcolor: "grey.950",
+          bgcolor: "grey.900",
           display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
           gap: 3, p: 4,
-          background: "linear-gradient(135deg, #0f1923 0%, #1a2636 100%)",
         }}>
           {clientLobbyState === "waiting" ? (
             <>
-              <CircularProgress size={56} thickness={3} />
+              <LinearProgress sx={{ width: "50%", borderRadius: 1, mb: 1 }} />
               <Box sx={{ textAlign: "center" }}>
                 <Typography variant="h5" sx={{ color: "common.white", fontWeight: 700, mb: 1 }}>
                   Waiting for admission
