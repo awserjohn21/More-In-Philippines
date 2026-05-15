@@ -30,7 +30,7 @@ export const applyVoiceEnhancementToStream = async (
   }
 
   try {
-    const ctx = new AudioContext();
+    const ctx = new AudioContext({ sampleRate: 48000 });
     // AudioContext may start suspended in async callbacks — resume before processing.
     await ctx.resume();
     const audioOnlyStream = new MediaStream(audioTracks);
@@ -39,7 +39,7 @@ export const applyVoiceEnhancementToStream = async (
     // 1. High-pass — strip rumble below 85 Hz.
     const hpf = ctx.createBiquadFilter();
     hpf.type = "highpass";
-    hpf.frequency.value = 85;
+    hpf.frequency.value = 110;
     hpf.Q.value = 0.7;
 
     // 2. Warmth — gentle peak around 200 Hz.
@@ -61,12 +61,18 @@ export const applyVoiceEnhancementToStream = async (
     compressor.threshold.value = -24;
     compressor.knee.value = 30;
     compressor.ratio.value = 3;
-    compressor.attack.value = 0.003;
-    compressor.release.value = 0.25;
+    compressor.attack.value = 0.008;
+    compressor.release.value = 0.12;
 
     // 5. Make-up gain — recover level lost to compression.
     const makeUp = ctx.createGain();
-    makeUp.gain.value = 1.3;
+    makeUp.gain.value = 1.55;
+
+    // 6. Air shelf — restore sibilant clarity (s/sh/f/th) lost during noise suppression.
+    const air = ctx.createBiquadFilter();
+    air.type = "highshelf";
+    air.frequency.value = 9000;
+    air.gain.value = 1;
 
     const dest = ctx.createMediaStreamDestination();
 
@@ -75,7 +81,8 @@ export const applyVoiceEnhancementToStream = async (
     warmth.connect(presence);
     presence.connect(compressor);
     compressor.connect(makeUp);
-    makeUp.connect(dest);
+    makeUp.connect(air);
+    air.connect(dest);
 
     const processedStream = new MediaStream([
       ...inputStream.getVideoTracks(),
@@ -89,6 +96,7 @@ export const applyVoiceEnhancementToStream = async (
       try { presence.disconnect(); } catch { /* noop */ }
       try { compressor.disconnect(); } catch { /* noop */ }
       try { makeUp.disconnect(); } catch { /* noop */ }
+      try { air.disconnect(); } catch { /* noop */ }
       ctx.close().catch(() => {});
       dest.stream.getTracks().forEach((t) => t.stop());
     };

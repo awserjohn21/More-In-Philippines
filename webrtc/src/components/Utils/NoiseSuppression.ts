@@ -56,8 +56,8 @@ export const applyRnnoiseToStream = async (
     const source = ctx.createMediaStreamSource(audioOnlyStream);
 
     const gate = new NoiseGateWorkletNode(ctx, {
-      openThreshold: -40,
-      closeThreshold: -50,
+      openThreshold: -45,
+      closeThreshold: -55,
       holdMs: 150,
       maxChannels: 2,
     });
@@ -68,9 +68,9 @@ export const applyRnnoiseToStream = async (
     });
     const dest = ctx.createMediaStreamDestination();
 
-    source.connect(gate);
-    gate.connect(rnnoiseNode);
-    rnnoiseNode.connect(dest);
+    source.connect(rnnoiseNode);
+    rnnoiseNode.connect(gate);
+    gate.connect(dest);
 
     // New stream: original video tracks + processed audio.
     const processedStream = new MediaStream([
