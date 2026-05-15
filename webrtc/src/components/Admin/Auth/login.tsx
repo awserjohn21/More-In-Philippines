@@ -184,14 +184,16 @@ function Login() {
                 value={formData.nsec}
                 onChange={(e) => setFormData("nsec", e.target.value)}
                 disabled={loading}
-                InputProps={{
-                  endAdornment: (
-                    <InputAdornment position="end">
-                      <IconButton onClick={() => setShowNsec((prev) => !prev)} edge="end" size="small">
-                        {showNsec ? <VisibilityOff fontSize="small" /> : <Visibility fontSize="small" />}
-                      </IconButton>
-                    </InputAdornment>
-                  ),
+                slotProps={{
+                  input: {
+                    endAdornment: (
+                      <InputAdornment position="end">
+                        <IconButton onClick={() => setShowNsec((prev) => !prev)} edge="end" size="small">
+                          {showNsec ? <VisibilityOff fontSize="small" /> : <Visibility fontSize="small" />}
+                        </IconButton>
+                      </InputAdornment>
+                    ),
+                  },
                 }}
               />
               <Button
