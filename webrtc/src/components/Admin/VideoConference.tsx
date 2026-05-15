@@ -27,8 +27,8 @@ import ScreenShareIcon from "@mui/icons-material/ScreenShare";
 import StopScreenShareIcon from "@mui/icons-material/StopScreenShare";
 import CloseIcon from "@mui/icons-material/Close";
 import MeetingRoomIcon from "@mui/icons-material/MeetingRoom";
-import DeviceSettingsDialog from "./DeviceSettingsDialog";
-import RecoveryFallback from "./RecoveryFallback";
+import DeviceSettingsDialog from "../Video/DeviceSettingsDialog";
+import RecoveryFallback from "../Video/RecoveryFallback";
 import { useCallTypes } from "../States/GlobalTypes";
 import { PEER_CONFIG, PRESENCE_WS_URL } from "../../config/api";
 import { stopAllLocalMediaTracks } from "../Utils/MediaTrackUtils";
@@ -340,7 +340,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
         const gain = ctx.createGain();
         osc.connect(gain);
         gain.connect(ctx.destination);
-        osc.type = "sine";main-dev
+        osc.type = "sine";
         osc.frequency.setValueAtTime(freq, start);
         gain.gain.setValueAtTime(0.25, start);
         gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
