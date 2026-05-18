@@ -9,6 +9,7 @@ const CSignup = () => {
     const [searchParams] = useSearchParams();
     const rawRedirect = searchParams.get("redirect");
     const redirect = rawRedirect?.startsWith("/") ? rawRedirect : null;
+    const joiningSession = searchParams.get("role") === "client" && redirect?.startsWith("/session/");
     const {formData, setFormData} = useRegisterState((state) => state)
     const {setFormData: setProfileData} = useProfileState((state) => state)
 
@@ -47,7 +48,12 @@ const CSignup = () => {
             <Row>
                 <Col className="border border-dark rounded p-4">
                     <Form onSubmit={verifyStep1} className="d-flex flex-column align-items-center">
-                        <h1>Signup</h1>
+                        <h1>Create Account</h1>
+                        {joiningSession && (
+                            <p className="text-muted text-center small mb-3">
+                                You’re creating a client account to join a private session.
+                            </p>
+                        )}
                         <label>Name</label>
                         <input type="text" 
                             className="form-control mb-2"

@@ -328,7 +328,7 @@ function SessionPage() {
           <DialogContent>
             <Typography variant="body2" color="text.secondary">
               This is a <strong>private legal discussion</strong>. Only registered MIL - Online
-              clients may join this session. Please log in or create an account to continue.
+              clients may join this session. Please log in or create a client account to continue.
             </Typography>
           </DialogContent>
           <DialogActions sx={{ flexDirection: "column", gap: 1, p: 2, pt: 0 }}>
@@ -336,18 +336,21 @@ function SessionPage() {
               variant="contained"
               size="large"
               fullWidth
-              onClick={() => navigate(`/login?redirect=/session/${room}`)}
+              onClick={() => navigate(`/login?role=client&redirect=/session/${room}`)}
             >
-              Log In
+              Log In as Client
             </Button>
             <Button
               variant="outlined"
               size="large"
               fullWidth
-              onClick={() => navigate(`/signup?redirect=/session/${room}`)}
+              onClick={() => navigate(`/signup?role=client&redirect=/session/${room}`)}
             >
-              Sign Up
+              Create a Client Account
             </Button>
+            <Typography variant="caption" color="text.disabled" sx={{ textAlign: "center", pt: 0.5 }}>
+              Session participants join as clients. Lawyers access sessions via their dashboard.
+            </Typography>
           </DialogActions>
         </Dialog>
       )}

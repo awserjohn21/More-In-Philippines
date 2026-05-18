@@ -35,7 +35,9 @@ function CLogin() {
   const rawRedirect = searchParams.get("redirect");
   // Only allow relative paths to prevent open redirect.
   const redirect = rawRedirect?.startsWith("/") ? rawRedirect : null;
-  const [role, setRole] = useState<"client" | "lawyer" | null>(null);
+  // Pre-select client role when coming from a session auth gate (skips the role picker).
+  const roleFromParam = searchParams.get("role") === "client";
+  const [role, setRole] = useState<"client" | "lawyer" | null>(roleFromParam ? "client" : null);
   const [loading, setLoading] = useState(false);
   const [showNsec, setShowNsec] = useState(false);
 
@@ -182,7 +184,7 @@ function CLogin() {
       <Button
         variant="text"
         size="small"
-        onClick={() => setRole(null)}
+        onClick={() => roleFromParam ? navigate(redirect ?? "/") : setRole(null)}
         sx={{ p: 0, mb: 2, minWidth: "auto", color: "text.secondary" }}
       >
         ← Back
@@ -191,7 +193,9 @@ function CLogin() {
         Client Login
       </Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-        Enter your secret key or use a Nostr browser extension.
+        {redirect?.startsWith("/session/")
+          ? "Log in to join the private session."
+          : "Enter your secret key or use a Nostr browser extension."}
       </Typography>
       <Box component="form" onSubmit={manualLogin}>
         <Stack spacing={2.5}>
