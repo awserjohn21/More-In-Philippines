@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   Box,
   Card,
@@ -26,11 +26,15 @@ import { useLoginState, useTokenState } from "../../States/AuthStates";
 import { hexToBytes } from "nostr-tools/utils";
 import { setNamespacedAccountInfo } from "../../Utils/AuthContext";
 
-/** Client login: role selection → extension (NIP-07) or manual nsec; verifies with backend and redirects to /home. */
+/** Client login: role selection → extension (NIP-07) or manual nsec; verifies with backend and redirects to /home or a given redirect path. */
 function CLogin() {
   const { formData, setFormData, clearFormData } = useLoginState((state) => state);
   const { setAccessToken, setAuthContext } = useTokenState((state) => state);
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const rawRedirect = searchParams.get("redirect");
+  // Only allow relative paths to prevent open redirect.
+  const redirect = rawRedirect?.startsWith("/") ? rawRedirect : null;
   const [role, setRole] = useState<"client" | "lawyer" | null>(null);
   const [loading, setLoading] = useState(false);
   const [showNsec, setShowNsec] = useState(false);
@@ -48,7 +52,7 @@ function CLogin() {
     setAuthContext("client");
     clearFormData();
     showAlert(verifyResp.data.message || "Login successful", "success");
-    navigate("/home");
+    navigate(redirect ?? "/home");
   };
 
   /** Fetches challenge and builds kind-22242 event for signing. */
@@ -239,7 +243,7 @@ function CLogin() {
       <Box sx={{ mt: 2.5, textAlign: "center" }}>
         <Typography variant="body2" color="text.secondary">
           No account?{" "}
-          <Link to="/signup" style={{ color: "inherit" }}>Sign up here</Link>
+          <Link to={redirect ? `/signup?redirect=${encodeURIComponent(redirect)}` : "/signup"} style={{ color: "inherit" }}>Sign up here</Link>
         </Typography>
       </Box>
     </>

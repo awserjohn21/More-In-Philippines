@@ -13,6 +13,8 @@ import {
   Typography,
 } from "@mui/material";
 import SettingsIcon from "@mui/icons-material/Settings";
+import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
+import CheckCircleOutlinedIcon from "@mui/icons-material/CheckCircleOutlined";
 import DeviceSettingsDialog from "./Video/DeviceSettingsDialog";
 
 import QuillEditor from "./Quill/QuillEditor";
@@ -26,6 +28,8 @@ import { useTokenState } from "./States/AuthStates";
 import { consumeSnapshot } from "./Utils/SessionRecovery";
 import { showAlert } from "./Utils/AlertContext";
 import { fetchMetadata, convertToHex } from "./Utils/NostrUtilsGlobal";
+import api from "./Utils/apiClient";
+import { getNamespacedAccountInfo } from "./Utils/AuthContext";
 
 const getRoomUserNameKey = (roomId: string) => `session.userName.${roomId}`;
 
@@ -66,6 +70,7 @@ function SessionPage() {
   const role = queryParams.get("role");
   const authContext = useTokenState((state) => state.authContext);
   const npub = useTokenState((state) => state.npub);
+  const setAuthContext = useTokenState((state) => state.setAuthContext);
   const initialUsername = role === "admin" ? "Admin" : readStoredUserName(room);
 
   const [showModal, setShowModal] = useState(role !== "admin" && !initialUsername);
@@ -80,11 +85,16 @@ function SessionPage() {
   const [clientLobbyState, setClientLobbyState] = useState<"joining" | "waiting" | "admitted" | "denied" | "full">("joining");
   const [roomUserCount, setRoomUserCount] = useState(0);
   const [isCheckingCapacity, setIsCheckingCapacity] = useState(role !== "admin");
+  const [clientAuthStatus, setClientAuthStatus] = useState<"pending" | "authenticated" | "unauthenticated">(
+    role === "admin" || authContext === "client" ? "authenticated" : "pending"
+  );
 
   const hasJoinedCall = useRef(false);
   const hasJoinedRoom = useRef(false);
   const hasCalledJoinApi = useRef(false);
   const hasLeftRoom = useRef(false);
+  const hasVerifiedAuth = useRef(false);
+  const hasCheckedCapacity = useRef(false);
 
   const { handleEndCall } = useEndCall();
   const clearYjsContent = useQuillState((state) => state.clearYjsContent);
@@ -127,10 +137,32 @@ function SessionPage() {
     }
   }, [authContext, role, navigate]);
 
-  // Pre-check room capacity for clients before showing the name dialog.
-  // Runs for all clients — new and returning — so a full room is detected immediately on URL load.
+  // Verify client authentication on mount — handles direct URL access and page reloads.
   useEffect(() => {
-    if (role === "admin" || !room) return;
+    if (role === "admin" || hasVerifiedAuth.current) return;
+    if (authContext === "client") {
+      setClientAuthStatus("authenticated");
+      return;
+    }
+    hasVerifiedAuth.current = true;
+    api.get("/api/verify_bearer", { headers: { "X-Auth-Context": "client" } })
+      .then(() => {
+        setAuthContext("client");
+        setClientAuthStatus("authenticated");
+      })
+      .catch(() => {
+        setClientAuthStatus("unauthenticated");
+        setIsCheckingCapacity(false);
+      });
+  // authContext is checked as a fast-path; hasVerifiedAuth ref prevents duplicate API calls.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authContext, role]);
+
+  // Pre-check room capacity for authenticated clients before showing the name dialog.
+  useEffect(() => {
+    if (role === "admin" || !room || clientAuthStatus !== "authenticated") return;
+    if (hasCheckedCapacity.current) return;
+    hasCheckedCapacity.current = true;
     fetchRoomUserCount(room).then((count) => {
       if (count >= 5) {
         setRoomUserCount(count);
@@ -139,9 +171,9 @@ function SessionPage() {
     }).finally(() => {
       setIsCheckingCapacity(false);
     });
-  // Runs once on mount — room and role are stable for the session lifetime.
+  // Fires once when clientAuthStatus reaches "authenticated"; room and role are stable.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [clientAuthStatus]);
 
   useEffect(() => {
     if (role !== "admin") return;
@@ -160,6 +192,21 @@ function SessionPage() {
     };
     loadName();
   }, [role, npub]);
+
+  // Pre-fill display name from Nostr profile for authenticated clients.
+  useEffect(() => {
+    if (role === "admin" || clientAuthStatus !== "authenticated") return;
+    if (readStoredUserName(room)) return; // Respect a name already set for this room.
+    const accountInfo = getNamespacedAccountInfo("client");
+    const hexPubkey = accountInfo?.pubkey as string | undefined;
+    if (!hexPubkey) return;
+    fetchMetadata(hexPubkey).then((meta) => {
+      const name = meta?.display_name || meta?.name;
+      if (name?.trim()) setUsername(name.trim());
+    }).catch(() => { /* silent fallback — user can type their name manually */ });
+  // Runs once when auth is confirmed; room and role are stable for the session lifetime.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clientAuthStatus]);
 
   useEffect(() => {
     if (role === "admin") return;
@@ -200,7 +247,7 @@ function SessionPage() {
   }, []);
 
   useEffect(() => {
-    if (role === "admin" || showModal || !room || !username.trim() || hasJoinedRoom.current || isCheckingCapacity || clientLobbyState === "full") {
+    if (role === "admin" || clientAuthStatus !== "authenticated" || showModal || !room || !username.trim() || hasJoinedRoom.current || isCheckingCapacity || clientLobbyState === "full") {
       return;
     }
 
@@ -213,7 +260,7 @@ function SessionPage() {
     };
 
     autoJoin();
-  }, [room, role, showModal, username, isCheckingCapacity, clientLobbyState]);
+  }, [room, role, showModal, username, isCheckingCapacity, clientLobbyState, clientAuthStatus]);
 
   /** Enters the session: hides dialog, joins room via API if not already joined. */
   const EnterSession = async () => {
@@ -255,8 +302,8 @@ function SessionPage() {
 
   return (
     <>
-      {/* Capacity pre-check spinner — shown briefly while fetching room count */}
-      {role !== "admin" && isCheckingCapacity && (
+      {/* Loading spinner — shown while verifying auth or checking room capacity */}
+      {role !== "admin" && (clientAuthStatus === "pending" || isCheckingCapacity) && (
         <Box sx={{
           position: "fixed", inset: 0, zIndex: 2000,
           display: "flex", alignItems: "center", justifyContent: "center",
@@ -266,8 +313,47 @@ function SessionPage() {
         </Box>
       )}
 
-      {/* Pre-join dialog — client only, suppressed when room is already full or still checking */}
-      {role !== "admin" && !isCheckingCapacity && clientLobbyState !== "full" && (
+      {/* Auth gate — shown to unauthenticated clients attempting to join a private session */}
+      {role !== "admin" && clientAuthStatus === "unauthenticated" && (
+        <Dialog open={true} maxWidth="xs" fullWidth>
+          <DialogTitle sx={{ pb: 1 }}>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+              <LockOutlinedIcon color="primary" fontSize="small" />
+              <Typography variant="h5" sx={{ fontWeight: 600 }}>
+                Login Required
+              </Typography>
+              <Chip label={`Room ${room}`} size="small" color="primary" />
+            </Box>
+          </DialogTitle>
+          <DialogContent>
+            <Typography variant="body2" color="text.secondary">
+              This is a <strong>private legal discussion</strong>. Only registered MIL - Online
+              clients may join this session. Please log in or create an account to continue.
+            </Typography>
+          </DialogContent>
+          <DialogActions sx={{ flexDirection: "column", gap: 1, p: 2, pt: 0 }}>
+            <Button
+              variant="contained"
+              size="large"
+              fullWidth
+              onClick={() => navigate(`/login?redirect=/session/${room}`)}
+            >
+              Log In
+            </Button>
+            <Button
+              variant="outlined"
+              size="large"
+              fullWidth
+              onClick={() => navigate(`/signup?redirect=/session/${room}`)}
+            >
+              Sign Up
+            </Button>
+          </DialogActions>
+        </Dialog>
+      )}
+
+      {/* Pre-join dialog — authenticated clients only, suppressed when room is full or still checking */}
+      {role !== "admin" && clientAuthStatus === "authenticated" && !isCheckingCapacity && clientLobbyState !== "full" && (
         <Dialog open={showModal} maxWidth="xs" fullWidth onClose={(_, reason) => { if (reason !== "escapeKeyDown") return; }}>
           <DialogTitle sx={{ pb: 1 }}>
             <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
@@ -289,12 +375,18 @@ function SessionPage() {
               onChange={(e) => setUsername(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && EnterSession()}
             />
+            <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, mt: 1 }}>
+              <CheckCircleOutlinedIcon color="success" sx={{ fontSize: 16 }} />
+              <Typography variant="caption" color="success.main">
+                Logged in as a registered client
+              </Typography>
+            </Box>
             <Button
               variant="text"
               size="small"
               startIcon={<SettingsIcon />}
               onClick={() => setShowDeviceSettings(true)}
-              sx={{ mt: 1.5, px: 0 }}
+              sx={{ mt: 1, px: 0 }}
             >
               Test camera &amp; microphone
             </Button>
@@ -329,7 +421,7 @@ function SessionPage() {
         }}
       />
 
-      {!showModal && !isCheckingCapacity && (
+      {!showModal && !isCheckingCapacity && clientAuthStatus !== "unauthenticated" && (
         <Box
           className={`session-shell ${isChatOpen ? "session-shell--chat-open" : ""}`}
           sx={{ minHeight: "100vh", bgcolor: "grey.50" }}

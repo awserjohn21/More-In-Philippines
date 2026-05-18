@@ -2,7 +2,7 @@ import { useState } from "react";
 import {
     Container, Row, Col, Form, Button, InputGroup, FormControl
 } from "react-bootstrap";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import axios from "axios";
 
 import { API_URL } from "../../../config/api";
@@ -15,6 +15,10 @@ import { showAlert } from "../../Utils/AlertContext";
 function CGenerateKey() {
     const { formData: registerData, clearFormData } = useRegisterState((state) => state);
     const { formData: profileData } = useProfileState((state) => state);
+
+    const [searchParams] = useSearchParams();
+    const rawRedirect = searchParams.get("redirect");
+    const redirect = rawRedirect?.startsWith("/") ? rawRedirect : null;
 
     const [npub, setNpub] = useState("");
     const [nsec, setNsec] = useState("");
@@ -132,7 +136,7 @@ function CGenerateKey() {
                             )}
 
                             {signupComplete && (
-                                <Button variant="primary" onClick={() => navigate("/login")}>
+                                <Button variant="primary" onClick={() => navigate(redirect ? `/login?redirect=${encodeURIComponent(redirect)}` : "/login")}>
                                     Go to Login
                                 </Button>
                             )}

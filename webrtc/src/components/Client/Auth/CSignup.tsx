@@ -1,11 +1,14 @@
 import { Container, Row, Col, Form } from "react-bootstrap"
-import { Link, useNavigate } from "react-router-dom"
+import { Link, useNavigate, useSearchParams } from "react-router-dom"
 
 import { useRegisterState, useProfileState } from "../../States/AuthStates"
 import { showAlert } from "../../Utils/AlertContext";
 
 const CSignup = () => {
     const navigate = useNavigate();
+    const [searchParams] = useSearchParams();
+    const rawRedirect = searchParams.get("redirect");
+    const redirect = rawRedirect?.startsWith("/") ? rawRedirect : null;
     const {formData, setFormData} = useRegisterState((state) => state)
     const {setFormData: setProfileData} = useProfileState((state) => state)
 
@@ -32,7 +35,7 @@ const CSignup = () => {
                 return;
             }
             console.log("Moving to next step...")
-            navigate('/generatekey');
+            navigate(redirect ? `/generatekey?redirect=${encodeURIComponent(redirect)}` : '/generatekey');
         }catch{
             showAlert('Signup failed', 'danger')
         }
