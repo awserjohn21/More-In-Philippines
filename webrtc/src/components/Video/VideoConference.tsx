@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import Peer from "peerjs";
 import { v4 as uuidv4 } from "uuid";
@@ -105,6 +105,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const [isMuted, setIsMuted] = useState(false);
   const [isCameraOff, setIsCameraOff] = useState(false);
   const [isCameraLoading, setIsCameraLoading] = useState(true);
+  const [localStreamReady, setLocalStreamReady] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
 
@@ -638,6 +639,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
           const existing = localStreamRef.current;
           if (existing && existing !== stream) existing.getTracks().forEach((t) => t.stop());
           localStreamRef.current = stream;
+          setLocalStreamReady(true);
           attachSpeakerAnalyser("__local__", stream);
 
           if (localVideoRef.current && stream.getVideoTracks().length > 0) {
@@ -742,6 +744,14 @@ const VideoChat: React.FC<VideoChatProps> = ({
     setActiveSpeakers(prev => { if (!prev.has(peerId)) return prev; const next = new Set(prev); next.delete(peerId); return next; });
   };
 
+  const attachLocalVideo = useCallback((el: HTMLVideoElement | null) => {
+    (localVideoRef as React.MutableRefObject<HTMLVideoElement | null>).current = el;
+    if (!el || !localStreamRef.current) return;
+    el.srcObject = localStreamRef.current;
+    el.muted = true;
+    el.play().catch(console.warn);
+  }, [localVideoRef, localStreamRef]);
+
   useEffect(() => {
     const THRESHOLD = 0.012;
     const SILENCE_FRAMES = 12; // ~1.2 s at 100 ms poll before clearing indicator
@@ -828,7 +838,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
     }}>
       {isLocal ? (
         <>
-          <video ref={localVideoRef} autoPlay playsInline muted style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+          {localStreamReady && (
+            <video ref={attachLocalVideo} autoPlay playsInline muted style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+          )}
           {isCameraOff && (
             <Box sx={{ position: "absolute", inset: 0, bgcolor: "grey.900", display: "flex", alignItems: "center", justifyContent: "center" }}>
               <VideocamOffIcon sx={{ color: "text.disabled", fontSize: 20 }} />
@@ -988,7 +1000,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
             {isCameraLoading && (
               <Skeleton variant="rectangular" sx={{ position: "absolute", inset: 0, bgcolor: "grey.800", zIndex: 1 }} />
             )}
-            <video ref={localVideoRef} autoPlay playsInline muted style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+            {localStreamReady && (
+              <video ref={attachLocalVideo} autoPlay playsInline muted style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+            )}
             {isCameraOff && (
               <Box sx={{ position: "absolute", inset: 0, bgcolor: "grey.900", display: "flex", alignItems: "center", justifyContent: "center" }}>
                 <VideocamOffIcon sx={{ color: "text.disabled", fontSize: 32 }} />
