@@ -23,6 +23,8 @@ pub struct WebSocketManager {
     rooms: Arc<Mutex<HashMap<String, HashMap<String, String>>>>,
     /// Peers waiting in the lobby: peerId → (addr, displayName, room_id).
     pending: Arc<Mutex<HashMap<String, (Recipient<WebRTCMessage>, String, String)>>>,
+    /// Host (admin/lawyer) peer ID per room. Used to detect host absence and authorize end-session.
+    host_peers: Arc<Mutex<HashMap<String, String>>>,
     /// Shared database pool used to persist denormalized live occupancy.
     db_pool: PgPool,
 }
@@ -34,6 +36,7 @@ impl WebSocketManager {
             sessions: Arc::new(Mutex::new(HashMap::new())),
             rooms: Arc::new(Mutex::new(HashMap::new())),
             pending: Arc::new(Mutex::new(HashMap::new())),
+            host_peers: Arc::new(Mutex::new(HashMap::new())),
             db_pool,
         }
     }
@@ -187,6 +190,16 @@ pub struct RegisterSession {
     pub room_id: String,
     /// The human-readable display name sent by the client.
     pub display_name: String,
+    /// Role of the joining peer ("admin" for lawyer, None for client).
+    pub role: Option<String>,
+}
+
+/// Actix message: admin requests to end the session for all participants.
+#[derive(Message)]
+#[rtype(result = "()")]
+pub struct EndSession {
+    pub from_peer_id: Option<String>,
+    pub room_id: String,
 }
 
 /// Actix message to unregister a session when it disconnects.
@@ -324,6 +337,13 @@ impl Handler<RegisterSession> for WebSocketManager {
             }
         }
 
+        // Track the host (admin) peer for this room.
+        let is_admin = msg.role.as_deref() == Some("admin");
+        if is_admin {
+            let mut host_peers = self.host_peers.lock().unwrap_or_else(|p| p.into_inner());
+            host_peers.insert(msg.room_id.clone(), msg.id.clone());
+        }
+
         if is_new_peer {
             let pool = self.db_pool.clone();
             let room_id_for_sync = msg.room_id.clone();
@@ -331,9 +351,9 @@ impl Handler<RegisterSession> for WebSocketManager {
                 adjust_room_presence(pool, &room_id_for_sync, 1, "ws-register").await;
             });
         }
-        info!(peer_id = msg.id, room_id = msg.room_id, user_count = new_count, is_new_peer, "[presence] session registered");
+        info!(peer_id = msg.id, room_id = msg.room_id, user_count = new_count, is_new_peer, is_admin, "[presence] session registered");
 
-        // 1. Notify existing peers about the NEW user
+        // 1. Notify existing peers about the NEW user (and host-joined if admin)
         for (peer_id, _) in existing_peers.iter() {
             if let Some(addr) = sessions.get(peer_id) {
                 let content = json!({ "type": "new-user", "from": msg.id, "displayName": msg.display_name }).to_string();
@@ -343,6 +363,20 @@ impl Handler<RegisterSession> for WebSocketManager {
                     room_id: msg.room_id.clone(),
                     content,
                 });
+                // If this is the admin/lawyer rejoining, dismiss the host-absent banner on all clients.
+                if is_admin {
+                    let host_joined_content = json!({
+                        "type": "host-joined",
+                        "from": msg.id,
+                        "displayName": msg.display_name,
+                    }).to_string();
+                    let _ = addr.try_send(WebRTCMessage {
+                        from: msg.id.clone(),
+                        to: Some(peer_id.clone()),
+                        room_id: msg.room_id.clone(),
+                        content: host_joined_content,
+                    });
+                }
             }
         }
 
@@ -454,6 +488,7 @@ impl Handler<UnregisterSession> for WebSocketManager {
 
         let mut removed_name: Option<String> = None;
         let mut new_count = 0_i32;
+        let mut was_host = false;
 
         let mut room_snapshot_after_leave: Option<HashMap<String, String>> = None;
 
@@ -465,6 +500,15 @@ impl Handler<UnregisterSession> for WebSocketManager {
                 .clone()
                 .unwrap_or_else(|| "Participant".to_string());
 
+            // Check if the leaving peer was the host before broadcasting.
+            {
+                let mut host_peers = self.host_peers.lock().unwrap_or_else(|p| p.into_inner());
+                if host_peers.get(&msg.room_id).map(|h| h == &msg.id).unwrap_or(false) {
+                    host_peers.remove(&msg.room_id);
+                    was_host = true;
+                }
+            }
+
             for peer_id in room.keys() {
                 if let Some(addr) = sessions.get(peer_id) {
                     let _ = addr.try_send(WebRTCMessage {
@@ -473,6 +517,15 @@ impl Handler<UnregisterSession> for WebSocketManager {
                         room_id: msg.room_id.clone(),
                         content: json!({ "type": "user-left", "from": msg.id, "displayName": broadcast_name }).to_string(),
                     });
+                    // Notify clients that the lawyer has temporarily left so they show the banner.
+                    if was_host {
+                        let _ = addr.try_send(WebRTCMessage {
+                            from: "server".to_string(),
+                            to: Some(peer_id.clone()),
+                            room_id: msg.room_id.clone(),
+                            content: json!({ "type": "host-left" }).to_string(),
+                        });
+                    }
                 }
             }
 
@@ -515,7 +568,7 @@ impl Handler<UnregisterSession> for WebSocketManager {
             });
         }
 
-        info!(peer_id = msg.id, room_id = msg.room_id, display_name = removed_name.unwrap_or_else(|| "unknown".to_string()), user_count = new_count, "[presence] session unregistered");
+        info!(peer_id = msg.id, room_id = msg.room_id, display_name = removed_name.unwrap_or_else(|| "unknown".to_string()), user_count = new_count, was_host, "[presence] session unregistered");
     }
 }
 
@@ -610,6 +663,75 @@ impl Handler<AdmitOrDeny> for WebSocketManager {
     }
 }
 
+impl Handler<EndSession> for WebSocketManager {
+    type Result = ();
+
+    fn handle(&mut self, msg: EndSession, _: &mut Self::Context) {
+        let from_id = match &msg.from_peer_id {
+            Some(id) => id.clone(),
+            None => {
+                warn!(room_id = msg.room_id, "[session] end-session ignored: no peer id");
+                return;
+            }
+        };
+
+        // Only the host is allowed to end the session.
+        let is_host = {
+            let host_peers = self.host_peers.lock().unwrap_or_else(|p| p.into_inner());
+            host_peers.get(&msg.room_id).map(|h| h == &from_id).unwrap_or(false)
+        };
+
+        if !is_host {
+            warn!(peer_id = from_id, room_id = msg.room_id, "[session] end-session rejected: sender is not host");
+            return;
+        }
+
+        info!(peer_id = from_id, room_id = msg.room_id, "[session] ending session for all participants");
+
+        let peer_ids_in_room: Vec<String> = {
+            let mut rooms = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
+            let ids = rooms.get(&msg.room_id)
+                .map(|r| r.keys().cloned().collect())
+                .unwrap_or_default();
+            rooms.remove(&msg.room_id);
+            ids
+        };
+
+        {
+            let mut host_peers = self.host_peers.lock().unwrap_or_else(|p| p.into_inner());
+            host_peers.remove(&msg.room_id);
+        }
+
+        let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+        let session_ended_content = json!({ "type": "session-ended" }).to_string();
+
+        for peer_id in &peer_ids_in_room {
+            if let Some(addr) = sessions.get(peer_id) {
+                let _ = addr.try_send(WebRTCMessage {
+                    from: "server".to_string(),
+                    to: Some(peer_id.clone()),
+                    room_id: msg.room_id.clone(),
+                    content: session_ended_content.clone(),
+                });
+            }
+        }
+
+        drop(sessions);
+
+        // Decrement DB count for each peer that was removed from the room.
+        let peer_count = peer_ids_in_room.len() as i32;
+        if peer_count > 0 {
+            let pool = self.db_pool.clone();
+            let room_id_for_sync = msg.room_id.clone();
+            actix_web::rt::spawn(async move {
+                adjust_room_presence(pool, &room_id_for_sync, -peer_count, "ws-end-session").await;
+            });
+        }
+
+        info!(room_id = msg.room_id, peer_count, "[session] session-ended broadcast complete");
+    }
+}
+
 impl Handler<WebRTCMessage> for WebSocketManager {
     type Result = ();
 
@@ -647,6 +769,15 @@ struct JoinMessage {
     peerId: String,
     #[serde(rename = "displayName")]
     display_name: Option<String>,
+    role: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct EndSessionMessage {
+    r#type: String,
+    room: String,
+    #[serde(rename = "peerId")]
+    peer_id: String,
 }
 
 #[derive(Deserialize)]
@@ -697,13 +828,23 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                                 warn!(peer_id = join.peerId, claimed_room_id = join.room, socket_room_id = self.room_id, "[ws] join room mismatch, using socket room id");
                             }
                             let display_name = join.display_name.unwrap_or_else(|| "Participant".to_string());
-                            info!(peer_id = join.peerId, room_id = self.room_id, display_name, "[presence] join websocket message received");
+                            info!(peer_id = join.peerId, room_id = self.room_id, display_name, role = ?join.role, "[presence] join websocket message received");
                             self.id = Some(join.peerId.clone());
                             self.manager.do_send(RegisterSession {
                                 id: join.peerId,
                                 addr: ctx.address().recipient(),
                                 room_id: self.room_id.clone(),
                                 display_name,
+                                role: join.role,
+                            });
+                        }
+                    }
+                    "end-session" => {
+                        if let Ok(es) = serde_json::from_str::<EndSessionMessage>(&text) {
+                            info!(peer_id = es.peer_id, room_id = self.room_id, "[session] end-session websocket message received");
+                            self.manager.do_send(EndSession {
+                                from_peer_id: Some(es.peer_id),
+                                room_id: self.room_id.clone(),
                             });
                         }
                     }
