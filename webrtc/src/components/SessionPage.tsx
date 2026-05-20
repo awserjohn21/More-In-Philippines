@@ -124,14 +124,17 @@ function SessionPage() {
   };
 
   useEffect(() => {
+    console.log("[rejoin] SessionPage auth-effect", { authContext, role });
     if (!authContext) return;
 
     if (role === "admin" && authContext !== "lawyer") {
+      console.log("[rejoin] auth-effect bouncing admin → /home (authContext was not 'lawyer')");
       navigate("/home", { replace: true });
       return;
     }
 
     if (role !== "admin" && authContext !== "client") {
+      console.log("[rejoin] auth-effect bouncing non-admin → /admin/dashboard (authContext was not 'client')");
       navigate("/admin/dashboard", { replace: true });
       return;
     }
@@ -141,6 +144,14 @@ function SessionPage() {
   useEffect(() => {
     if (role === "admin" || hasVerifiedAuth.current) return;
     if (authContext === "client") {
+      setClientAuthStatus("authenticated");
+      return;
+    }
+    // Don't demote a confirmed non-client (lawyer / super_admin) to client.
+    // During a route exit from /session/27 → /admin/dashboard, the URL briefly drops
+    // ?role=admin, the guard above releases, and an unchecked verify_bearer call would
+    // pollute authContext to "client" — bouncing the lawyer on every subsequent rejoin.
+    if (authContext) {
       setClientAuthStatus("authenticated");
       return;
     }
@@ -178,6 +189,7 @@ function SessionPage() {
   useEffect(() => {
     if (role !== "admin") return;
     setShowModal(false);
+    hasVerifiedAuth.current = true; // prevent client-verify from firing during route exit when role drops to null
     hasJoinedCall.current = true;
     hasJoinedRoom.current = true;
 

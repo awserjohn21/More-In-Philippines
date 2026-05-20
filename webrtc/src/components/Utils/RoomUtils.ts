@@ -4,9 +4,9 @@ import * as Y from "yjs";
 import { NavigateFunction } from "react-router-dom";
 import { fetchMetadata, convertToHex } from './NostrUtilsGlobal';
 import api from "../Utils/apiClient";
-import { stopAllLocalMediaTracks } from "./MediaTrackUtils";
 import { useRef } from "react";
 import { API_URL } from "../../config/api";
+import { clearReloadHistory } from "./SessionRecovery";
 
 // Only utility, no React hook
 
@@ -206,10 +206,13 @@ export function useEndCall() {
 
     if (hasEndedCall.current) return;
     hasEndedCall.current = true;
+    console.log("[rejoin] handleEndCall called from role=", role, "stack=", new Error().stack);
     console.log("🔚 Ending call...");
 
-    // Stop all camera/mic tracks and clear store ref (handles Strict Mode orphaned streams too)
-    stopAllLocalMediaTracks();
+    // Media teardown (including the raw getUserMedia stream held by the audio pipeline)
+    // happens in VideoConference's unmount cleanup. Calling stopAllLocalMediaTracks() here
+    // would only stop the processed stream and leave the raw capture alive — keeping the
+    // hardware LED on and blocking the next getUserMedia call when the lawyer rejoins.
 
     // Clean up the UI (remove video sources and stop playback)
     cleanUpUI();
@@ -230,6 +233,15 @@ export function useEndCall() {
     if (videoRefs?.current) {
       videoRefs.current = {}; // Clear the video refs object
     }
+
+    // Fully reset the Zustand call store — recreates localVideoRef/videoRefs with fresh
+    // createRef() and zeroes the rest, so the next session mount starts with clean refs.
+    useCallTypes.getState().reset();
+
+    // A clean Leave/End is not a media-recovery event. Clear the recovery reload history
+    // so the next session starts with a fresh Tier-5 budget. Otherwise a previous-session
+    // media flap can silently deny the lawyer's rejoin its reload allowance.
+    clearReloadHistory();
 
     /** Clears Yjs content and navigates to admin dashboard or home. */
     const doNavigate = () => {

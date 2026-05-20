@@ -28,6 +28,8 @@ import ScreenShareIcon from "@mui/icons-material/ScreenShare";
 import StopScreenShareIcon from "@mui/icons-material/StopScreenShare";
 import CloseIcon from "@mui/icons-material/Close";
 import MeetingRoomIcon from "@mui/icons-material/MeetingRoom";
+import GavelIcon from "@mui/icons-material/Gavel";
+import CircularProgress from "@mui/material/CircularProgress";
 import DeviceSettingsDialog from "./DeviceSettingsDialog";
 import RecoveryFallback from "./RecoveryFallback";
 import { useCallTypes } from "../States/GlobalTypes";
@@ -133,6 +135,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // Lobby state — client waits here until lawyer admits/denies.
   const [lobbyState, setLobbyState] = useState<LobbyState>(role === "admin" ? "admitted" : "joining");
   const [knockRequests, setKnockRequests] = useState<{ peerId: string; displayName: string }[]>([]);
+  const [isHostAbsent, setIsHostAbsent] = useState(false);
+  const [sessionEnded, setSessionEnded] = useState(false);
 
   // Ref so WS/PeerJS closures can read current lobby state without stale captures.
   const lobbyStateRef = useRef<LobbyState>(role === "admin" ? "admitted" : "joining");
@@ -153,6 +157,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // Screen share refs
   const screenTrackRef = useRef<MediaStreamTrack | null>(null);
   const cameraStreamRef = useRef<MediaStream | null>(null);
+  // Retains the pristine getUserMedia stream so its hardware tracks can be stopped on unmount.
+  // The audio pipeline (RNNoise + voice enhancement) wraps this stream and only the final
+  // processed stream ends up in localStreamRef — leaving the raw capture alive (LED stays on).
+  const rawStreamRef = useRef<MediaStream | null>(null);
   const cameraPreviewRef = useRef<HTMLVideoElement | null>(null);
   const screenShareAudioActiveRef = useRef(false);
   const spotlightPeerIdRef = useRef<string | null>(null);
@@ -390,7 +398,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
     if (hasSentJoinRef.current || !room || !openPeerIdRef.current || !wsReadyRef.current) return;
     const ws = socketRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    ws.send(JSON.stringify({ type: "join", room, peerId: openPeerIdRef.current, displayName: displayName || "Participant" }));
+    ws.send(JSON.stringify({ type: "join", room, peerId: openPeerIdRef.current, displayName: displayName || "Participant", role: role || undefined }));
     hasSentJoinRef.current = true;
   };
 
@@ -398,7 +406,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
     if (!room || !openPeerIdRef.current || !wsReadyRef.current) return;
     const ws = socketRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    ws.send(JSON.stringify({ type: "join", room, peerId: openPeerIdRef.current, displayName: displayName || "Participant" }));
+    ws.send(JSON.stringify({ type: "join", room, peerId: openPeerIdRef.current, displayName: displayName || "Participant", role: role || undefined }));
   };
 
   const trySendKnock = () => {
@@ -409,6 +417,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
   };
 
   useEffect(() => {
+    console.log("[rejoin] VideoConference mount, room=", room, "role=", role, "url=", window.location.href);
     stopAllLocalMediaTracks();
     clearParticipants();
 
@@ -503,6 +512,22 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
       if (type === "screen-share-stop" && from) {
         setSpotlightPeerId((prev) => (prev === from ? null : prev));
+        return;
+      }
+
+      if (type === "host-left") {
+        setIsHostAbsent(true);
+        return;
+      }
+
+      if (type === "host-joined") {
+        setIsHostAbsent(false);
+        return;
+      }
+
+      if (type === "session-ended") {
+        setSessionEnded(true);
+        setTimeout(() => onEndCall(), 4000);
         return;
       }
 
@@ -623,6 +648,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
         }),
       })
         .then(async (rawStream) => {
+          rawStreamRef.current = rawStream;
           rnnoiseCleanupRef.current?.(); rnnoiseCleanupRef.current = null;
           enhanceCleanupRef.current?.(); enhanceCleanupRef.current = null;
 
@@ -655,6 +681,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
           pendingPeerIdsRef.current.clear();
         })
         .catch(async (err) => {
+          console.warn("[media] acquire failed, name=", err?.name, err);
           console.error("🛑 acquireWithRecovery failed:", err);
           setIsCameraLoading(false);
           if (err instanceof MediaUnrecoverableError) {
@@ -679,10 +706,13 @@ const VideoChat: React.FC<VideoChatProps> = ({
     }
 
     return () => {
+      console.log("[rejoin] VideoConference unmount, url=", window.location.href);
       screenTrackRef.current?.stop(); screenTrackRef.current = null;
       cameraStreamRef.current = null;
       enhanceCleanupRef.current?.(); enhanceCleanupRef.current = null;
       rnnoiseCleanupRef.current?.(); rnnoiseCleanupRef.current = null;
+      rawStreamRef.current?.getTracks().forEach((t) => t.stop());
+      rawStreamRef.current = null;
       stopAllLocalMediaTracks();
       if (peerRef?.current) { peerRef.current.destroy(); peerRef.current = null; }
       if (socketRef?.current) { socketRef.current.close(); socketRef.current = null; }
@@ -878,6 +908,25 @@ const VideoChat: React.FC<VideoChatProps> = ({
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
 
+      {/* ── Session ended overlay — shown to all when lawyer officially ends session ── */}
+      {sessionEnded && (
+        <Box sx={{
+          position: "fixed", inset: 0, zIndex: 2000,
+          bgcolor: "rgba(0,0,0,0.88)",
+          display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
+          gap: 2,
+        }}>
+          <GavelIcon sx={{ fontSize: 56, color: "warning.light" }} />
+          <Typography variant="h5" sx={{ color: "common.white", fontWeight: 700, textAlign: "center" }}>
+            This session has been officially ended.
+          </Typography>
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+            <CircularProgress size={18} sx={{ color: "grey.400" }} />
+            <Typography variant="body2" sx={{ color: "grey.400" }}>Returning you now...</Typography>
+          </Box>
+        </Box>
+      )}
+
       {/* ── Main session UI — only shown when admitted ─────────── */}
       {(lobbyState === "admitted" || lobbyState === "joining") && (        <>
       {cameraError && !showRecoveryFallback && <Alert severity="error" sx={{ mb: 1 }}>{cameraError}</Alert>}
@@ -890,6 +939,25 @@ const VideoChat: React.FC<VideoChatProps> = ({
           onAudioOnly={handleRecoveryAudioOnly}
           onNoMedia={handleRecoveryNoMedia}
         />
+      )}
+
+      {/* ── Host absent banner — shown to clients only ─────────── */}
+      {isHostAbsent && role !== "admin" && (
+        <Box sx={{
+          display: "flex", alignItems: "center", gap: 1.5,
+          px: 2, py: 1.25,
+          bgcolor: "warning.main", borderRadius: 1.5,
+          animation: "pulse-border 1.8s ease-in-out infinite",
+          "@keyframes pulse-border": {
+            "0%, 100%": { boxShadow: "0 0 0 0 rgba(237,108,2,0.4)" },
+            "50%": { boxShadow: "0 0 0 6px rgba(237,108,2,0)" },
+          },
+        }}>
+          <MeetingRoomIcon sx={{ color: "warning.contrastText", flexShrink: 0 }} />
+          <Typography variant="body2" sx={{ color: "warning.contrastText", fontWeight: 600 }}>
+            Your lawyer has temporarily stepped out. Please remain — they will reconnect shortly.
+          </Typography>
+        </Box>
       )}
 
       {/* ── Video area ─────────────────────────────────────────── */}
@@ -1106,6 +1174,27 @@ const VideoChat: React.FC<VideoChatProps> = ({
         >
           Leave Call
         </Button>
+
+        {role === "admin" && (
+          <Button
+            variant="outlined" color="error" size="large" startIcon={<GavelIcon />}
+            onClick={async () => {
+              const confirmed = await showConfirm(
+                "End session for all?",
+                "This will immediately end the session for every participant. This cannot be undone.",
+                "End Session",
+                "Cancel",
+              );
+              if (confirmed) {
+                socketRef.current?.send(JSON.stringify({ type: "end-session", room, peerId: localPeerId }));
+                onEndCall();
+              }
+            }}
+            sx={{ ml: 0.5 }}
+          >
+            End Session
+          </Button>
+        )}
 
         {remotePeerIds.length > 0 && (
           <Tooltip title={qualityLabel[connQuality]}>
