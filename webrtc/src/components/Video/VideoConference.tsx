@@ -74,6 +74,137 @@ const formatElapsed = (s: number) => {
   return `${m}:${sec}`;
 };
 
+const NameBar = ({ children, small }: { children: React.ReactNode; small?: boolean }) => (
+  <Box sx={{
+    position: "absolute", bottom: 0, left: 0, right: 0,
+    px: small ? 0.5 : 1, py: small ? 0.25 : 0.5,
+    background: "linear-gradient(transparent, rgba(0,0,0,0.82))",
+    display: "flex", alignItems: "center", gap: 0.5,
+  }}>
+    {children}
+  </Box>
+);
+
+interface ThumbnailTileProps {
+  id: string;
+  isLocal?: boolean;
+  attachVideoRef?: (id: string, el: HTMLVideoElement | null) => void;
+  displayName?: string;
+  isActiveSpeaker?: boolean;
+  localStreamReady?: boolean;
+  attachLocalVideo?: (el: HTMLVideoElement | null) => void;
+  isCameraOff?: boolean;
+  isMuted?: boolean;
+}
+
+interface RemoteGridTileProps {
+  peerId: string;
+  attachVideoRef: (id: string, el: HTMLVideoElement | null) => void;
+  displayName: string;
+  isActiveSpeaker: boolean;
+}
+
+const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isActiveSpeaker }: RemoteGridTileProps) => {
+  const videoRef = useCallback(
+    (el: HTMLVideoElement | null) => attachVideoRef(peerId, el),
+    [peerId, attachVideoRef],
+  );
+  return (
+    <Box sx={{
+      position: "relative", flex: "1 1 160px", minWidth: 0,
+      aspectRatio: "16/9", bgcolor: "grey.900", borderRadius: 2, overflow: "hidden",
+      animation: "tile-enter 320ms cubic-bezier(0.34,1.56,0.64,1)",
+      "@keyframes tile-enter": {
+        from: { opacity: 0, transform: "scale(0.94) translateY(6px)" },
+        to:   { opacity: 1, transform: "scale(1) translateY(0)" },
+      },
+      "@media (prefers-reduced-motion: reduce)": { animation: "none" },
+    }}>
+      <video
+        ref={videoRef}
+        autoPlay playsInline
+        style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+      />
+      <NameBar>
+        <Typography variant="body2" sx={{ color: "common.white", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+          {displayName}
+        </Typography>
+      </NameBar>
+      <Box sx={{
+        position: "absolute", inset: 0, borderRadius: "inherit",
+        border: "2.5px solid", borderColor: "success.main",
+        pointerEvents: "none", zIndex: 2,
+        opacity: isActiveSpeaker ? 1 : 0,
+        transition: "opacity 150ms ease",
+      }} />
+    </Box>
+  );
+});
+
+const ThumbnailTile = React.memo(({
+  id, isLocal,
+  attachVideoRef, displayName, isActiveSpeaker,
+  localStreamReady, attachLocalVideo, isCameraOff, isMuted,
+}: ThumbnailTileProps) => {
+  const videoRef = useCallback(
+    (el: HTMLVideoElement | null) => attachVideoRef?.(id, el),
+    [id, attachVideoRef],
+  );
+  return (
+    <Box sx={{
+      position: "relative", flex: "0 0 130px", aspectRatio: "16/9",
+      bgcolor: "grey.900", borderRadius: 1.5, overflow: "hidden",
+      ...(isLocal ? { outline: "2px solid", outlineColor: "primary.main", outlineOffset: "1px" } : {}),
+      transition: "opacity 240ms ease",
+      ...(!isLocal ? {
+        animation: "tile-enter 320ms cubic-bezier(0.34,1.56,0.64,1)",
+        "@keyframes tile-enter": {
+          from: { opacity: 0, transform: "scale(0.94) translateY(6px)" },
+          to:   { opacity: 1, transform: "scale(1) translateY(0)" },
+        },
+        "@media (prefers-reduced-motion: reduce)": { animation: "none" },
+      } : {}),
+    }}>
+      {isLocal ? (
+        <>
+          {localStreamReady && (
+            <video ref={attachLocalVideo} autoPlay playsInline muted style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+          )}
+          {isCameraOff && (
+            <Box sx={{ position: "absolute", inset: 0, bgcolor: "grey.900", display: "flex", alignItems: "center", justifyContent: "center" }}>
+              <VideocamOffIcon sx={{ color: "text.disabled", fontSize: 20 }} />
+            </Box>
+          )}
+          <NameBar small>
+            {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: 12 }} />}
+            <Typography variant="caption" sx={{ color: "common.white", fontWeight: 700, fontSize: "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>You</Typography>
+          </NameBar>
+        </>
+      ) : (
+        <>
+          <video
+            ref={videoRef}
+            autoPlay playsInline
+            style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+          />
+          <NameBar small>
+            <Typography variant="caption" sx={{ color: "common.white", fontWeight: 700, fontSize: "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+              {displayName}
+            </Typography>
+          </NameBar>
+          <Box sx={{
+            position: "absolute", inset: 0, borderRadius: "inherit",
+            border: "2px solid", borderColor: "success.main",
+            pointerEvents: "none", zIndex: 2,
+            opacity: isActiveSpeaker ? 1 : 0,
+            transition: "opacity 150ms ease",
+          }} />
+        </>
+      )}
+    </Box>
+  );
+});
+
 const VideoChat: React.FC<VideoChatProps> = ({
   displayName,
   onEndCall,
@@ -164,6 +295,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const cameraPreviewRef = useRef<HTMLVideoElement | null>(null);
   const screenShareAudioActiveRef = useRef(false);
   const spotlightPeerIdRef = useRef<string | null>(null);
+  // Holds the MediaStream for each remote peer so it can be re-attached when
+  // video elements remount during layout switches (grid ↔ spotlight).
+  const streamRegistryRef = useRef<Map<string, MediaStream>>(new Map());
 
   // Quality polling
   const qualityTimerRef = useRef<number | null>(null);
@@ -183,6 +317,29 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
   // Keep spotlight ref in sync for use inside ws closure.
   useEffect(() => { spotlightPeerIdRef.current = spotlightPeerId; }, [spotlightPeerId]);
+
+  // Attach the screen capture stream to localVideoRef after the spotlight element
+  // mounts. Setting srcObject synchronously in startScreenShare targets the old
+  // grid element — this effect runs after the DOM commits so the ref is correct.
+  useEffect(() => {
+    if (!isSharingScreen || spotlightPeerId !== localPeerId) return;
+    if (!localVideoRef.current || !screenTrackRef.current) return;
+    localVideoRef.current.srcObject = new MediaStream([
+      screenTrackRef.current,
+      ...(localStreamRef.current?.getAudioTracks() ?? []),
+    ]);
+    localVideoRef.current.play().catch(console.warn);
+  }, [isSharingScreen, spotlightPeerId, localPeerId, localVideoRef, localStreamRef]);
+
+  // Attach the saved camera stream to the preview bubble after it mounts.
+  // Ported from Admin/VideoConference.tsx lines 215-222.
+  useEffect(() => {
+    if (!isSharingScreen || !showSharePreview) return;
+    if (!cameraPreviewRef.current || !cameraStreamRef.current) return;
+    cameraPreviewRef.current.srcObject = cameraStreamRef.current;
+    cameraPreviewRef.current.muted = true;
+    cameraPreviewRef.current.play().catch(console.warn);
+  }, [isSharingScreen, showSharePreview]);
 
   // Session timer.
   useEffect(() => {
@@ -248,9 +405,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const replaceVideoTrackInPeers = (track: MediaStreamTrack) => {
     Object.values(peerRef.current?.connections ?? {}).forEach((conns) => {
       (conns as any[]).forEach((conn) => {
-        const pc: RTCPeerConnection | undefined = conn._pc;
+        const pc: RTCPeerConnection | undefined = conn.peerConnection;
         if (!pc) return;
-        pc.getSenders().find((s) => s.track?.kind === "video")?.replaceTrack(track);
+        pc.getSenders().find((s) => s.track?.kind === "video")?.replaceTrack(track).catch(console.warn);
       });
     });
   };
@@ -258,9 +415,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const replaceAudioTrackInPeers = (track: MediaStreamTrack | null) => {
     Object.values(peerRef.current?.connections ?? {}).forEach((conns) => {
       (conns as any[]).forEach((conn) => {
-        const pc: RTCPeerConnection | undefined = conn._pc;
+        const pc: RTCPeerConnection | undefined = conn.peerConnection;
         if (!pc) return;
-        pc.getSenders().find((s) => s.track?.kind === "audio")?.replaceTrack(track);
+        pc.getSenders().find((s) => s.track?.kind === "audio")?.replaceTrack(track).catch(console.warn);
       });
     });
   };
@@ -278,13 +435,6 @@ const VideoChat: React.FC<VideoChatProps> = ({
       if (screenAudioTrack) {
         replaceAudioTrackInPeers(screenAudioTrack);
         screenShareAudioActiveRef.current = true;
-      }
-
-      if (localVideoRef.current) {
-        localVideoRef.current.srcObject = new MediaStream([
-          screenTrack,
-          ...(localStreamRef.current?.getAudioTracks() ?? []),
-        ]);
       }
 
       setIsSharingScreen(true);
@@ -317,10 +467,6 @@ const VideoChat: React.FC<VideoChatProps> = ({
     if (screenShareAudioActiveRef.current) {
       replaceAudioTrackInPeers(localStreamRef.current?.getAudioTracks()[0] ?? null);
       screenShareAudioActiveRef.current = false;
-    }
-
-    if (localVideoRef.current && localStreamRef.current) {
-      localVideoRef.current.srcObject = localStreamRef.current;
     }
 
     cameraStreamRef.current = null;
@@ -379,8 +525,13 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const callPeerIfReady = (peerId: string, stream: MediaStream) => {    if (!peerRef.current || !peerReadyRef.current) { pendingPeerIdsRef.current.add(peerId); return; }
     if (Object.keys(peerRef.current.connections || {}).includes(peerId)) return;
 
-    const call = peerRef.current.call(peerId, stream);
-    call.on("stream", (remoteStream: MediaStream) => { attachStream(peerId, remoteStream); });
+    const callStream = screenTrackRef.current
+      ? new MediaStream([screenTrackRef.current, ...stream.getAudioTracks()])
+      : stream;
+    const call = peerRef.current.call(peerId, callStream);
+    call.on("stream", (remoteStream: MediaStream) => {
+      attachStream(peerId, remoteStream);
+    });
     call.on("error", (err: Error) => console.error("🛑 outgoing call err", err));
     call.on("close", () => {
       setRemotePeerIds((ids) => ids.filter((id) => id !== peerId));
@@ -545,6 +696,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
           return nextPeers;
         });
         pendingPeerIdsRef.current.delete(from);
+        streamRegistryRef.current.delete(from);
         removeSpeakerAnalyser(from);
         return;
       }
@@ -560,6 +712,15 @@ const VideoChat: React.FC<VideoChatProps> = ({
       const stream = localStreamRef.current;
       if (!stream || !peerReadyRef.current) { pendingPeerIdsRef.current.add(from); return; }
       callPeerIfReady(from, stream);
+
+      if (screenTrackRef.current) {
+        socketRef.current?.send(JSON.stringify({
+          type: "screen-share-start",
+          room,
+          from: openPeerIdRef.current,
+          displayName,
+        }));
+      }
     };
 
     const myPeerId = uuidv4();
@@ -821,6 +982,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
   }, []);
 
   const attachStream = (peerId: string, stream: MediaStream) => {
+    streamRegistryRef.current.set(peerId, stream);
     const tryAttach = () => {
       const videoEl = videoRefs.current?.[peerId];
       if (videoEl) {
@@ -832,78 +994,31 @@ const VideoChat: React.FC<VideoChatProps> = ({
     tryAttach();
   };
 
+  // Ref callback for all remote video elements. On mount, immediately re-attaches
+  // the stream from the registry so elements that remount (grid ↔ spotlight layout
+  // switch) are never left without a srcObject.
+  const attachVideoRef = useCallback((peerId: string, el: HTMLVideoElement | null) => {
+    videoRefs.current = videoRefs.current || {};
+    videoRefs.current[peerId] = el;
+    if (el) {
+      const stream = streamRegistryRef.current.get(peerId);
+      if (stream) {
+        el.srcObject = stream;
+        el.play().catch(console.warn);
+      }
+    }
+  }, []);
+
+  const spotlightVideoRef = useCallback(
+    (el: HTMLVideoElement | null) => { if (spotlightPeerId) attachVideoRef(spotlightPeerId, el); },
+    [spotlightPeerId, attachVideoRef],
+  );
+
   const participantList = Object.entries(participants);
   const isLocalSpotlighted = spotlightPeerId === localPeerId;
 
   const qualityColor: Record<ConnectionQuality, string> = { good: "success.main", fair: "warning.main", poor: "error.main", none: "text.disabled" };
   const qualityLabel: Record<ConnectionQuality, string> = { good: "Connection: Good", fair: "Connection: Fair", poor: "Connection: Poor", none: "No remote peers" };
-
-  // Reusable name bar for video tiles.
-  const NameBar = ({ children, small }: { children: React.ReactNode; small?: boolean }) => (
-    <Box sx={{
-      position: "absolute", bottom: 0, left: 0, right: 0,
-      px: small ? 0.5 : 1, py: small ? 0.25 : 0.5,
-      background: "linear-gradient(transparent, rgba(0,0,0,0.82))",
-      display: "flex", alignItems: "center", gap: 0.5,
-    }}>
-      {children}
-    </Box>
-  );
-
-  // Thumbnail tile used in spotlight strip.
-  const ThumbnailTile = ({ id, isLocal }: { id: string; isLocal?: boolean }) => (
-    <Box sx={{
-      position: "relative", flex: "0 0 130px", aspectRatio: "16/9",
-      bgcolor: "grey.900", borderRadius: 1.5, overflow: "hidden",
-      ...(isLocal ? { outline: "2px solid", outlineColor: "primary.main", outlineOffset: "1px" } : {}),
-      transition: "opacity 240ms ease",
-      ...(!isLocal ? {
-        animation: "tile-enter 320ms cubic-bezier(0.34,1.56,0.64,1)",
-        "@keyframes tile-enter": {
-          from: { opacity: 0, transform: "scale(0.94) translateY(6px)" },
-          to:   { opacity: 1, transform: "scale(1) translateY(0)" },
-        },
-        "@media (prefers-reduced-motion: reduce)": { animation: "none" },
-      } : {}),
-    }}>
-      {isLocal ? (
-        <>
-          {localStreamReady && (
-            <video ref={attachLocalVideo} autoPlay playsInline muted style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
-          )}
-          {isCameraOff && (
-            <Box sx={{ position: "absolute", inset: 0, bgcolor: "grey.900", display: "flex", alignItems: "center", justifyContent: "center" }}>
-              <VideocamOffIcon sx={{ color: "text.disabled", fontSize: 20 }} />
-            </Box>
-          )}
-          <NameBar small>
-            {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: 12 }} />}
-            <Typography variant="caption" sx={{ color: "common.white", fontWeight: 700, fontSize: "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>You</Typography>
-          </NameBar>
-        </>
-      ) : (
-        <>
-          <video
-            ref={(el) => { videoRefs.current = videoRefs.current || {}; videoRefs.current[id] = el; }}
-            autoPlay playsInline
-            style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-          />
-          <NameBar small>
-            <Typography variant="caption" sx={{ color: "common.white", fontWeight: 700, fontSize: "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
-              {participants[id] || "Participant"}
-            </Typography>
-          </NameBar>
-          <Box sx={{
-            position: "absolute", inset: 0, borderRadius: "inherit",
-            border: "2px solid", borderColor: "success.main",
-            pointerEvents: "none", zIndex: 2,
-            opacity: activeSpeakers.has(id) ? 1 : 0,
-            transition: "opacity 150ms ease",
-          }} />
-        </>
-      )}
-    </Box>
-  );
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
@@ -1028,7 +1143,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
                   <Skeleton variant="rectangular" sx={{ width: "100%", height: "100%", bgcolor: "grey.800" }} />
                 ) : (
                   <video
-                    ref={(el) => { videoRefs.current = videoRefs.current || {}; videoRefs.current[spotlightPeerId] = el; }}
+                    ref={spotlightVideoRef}
                     autoPlay playsInline
                     style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
                   />
@@ -1045,15 +1160,27 @@ const VideoChat: React.FC<VideoChatProps> = ({
           {/* Thumbnail strip */}
           <Box sx={{ display: "flex", gap: 1, overflowX: "auto", pb: 0.5 }}>
             {/* Local thumbnail — only when someone else is spotlighted */}
-            {!isLocalSpotlighted && <ThumbnailTile id={localPeerId} isLocal />}
+            {!isLocalSpotlighted && (
+              <ThumbnailTile
+                id={localPeerId} isLocal
+                localStreamReady={localStreamReady}
+                attachLocalVideo={attachLocalVideo}
+                isCameraOff={isCameraOff}
+                isMuted={isMuted}
+              />
+            )}
 
             {/* Remote thumbnails — all except the spotlighted one */}
             {remotePeerIds
               .filter((id) => id !== spotlightPeerId)
-              .map((id) => <ThumbnailTile key={id} id={id} />)}
-
-            {/* When local is spotlighted, show all remote thumbnails */}
-            {isLocalSpotlighted && remotePeerIds.map((id) => <ThumbnailTile key={id} id={id} />)}
+              .map((id) => (
+                <ThumbnailTile
+                  key={id} id={id}
+                  attachVideoRef={attachVideoRef}
+                  displayName={participants[id] || "Participant"}
+                  isActiveSpeaker={activeSpeakers.has(id)}
+                />
+              ))}
           </Box>
         </Box>
       ) : (
@@ -1093,34 +1220,13 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
           {/* Remote tiles */}
           {remotePeerIds.map((peerId) => (
-            <Box key={peerId} sx={{
-              position: "relative", flex: "1 1 160px", minWidth: 0,
-              aspectRatio: "16/9", bgcolor: "grey.900", borderRadius: 2, overflow: "hidden",
-              animation: "tile-enter 320ms cubic-bezier(0.34,1.56,0.64,1)",
-              "@keyframes tile-enter": {
-                from: { opacity: 0, transform: "scale(0.94) translateY(6px)" },
-                to:   { opacity: 1, transform: "scale(1) translateY(0)" },
-              },
-              "@media (prefers-reduced-motion: reduce)": { animation: "none" },
-            }}>
-              <video
-                ref={(el) => { videoRefs.current = videoRefs.current || {}; videoRefs.current[peerId] = el; }}
-                autoPlay playsInline
-                style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-              />
-              <NameBar>
-                <Typography variant="body2" sx={{ color: "common.white", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
-                  {participants[peerId] || "Participant"}
-                </Typography>
-              </NameBar>
-              <Box sx={{
-                position: "absolute", inset: 0, borderRadius: "inherit",
-                border: "2.5px solid", borderColor: "success.main",
-                pointerEvents: "none", zIndex: 2,
-                opacity: activeSpeakers.has(peerId) ? 1 : 0,
-                transition: "opacity 150ms ease",
-              }} />
-            </Box>
+            <RemoteGridTile
+              key={peerId}
+              peerId={peerId}
+              attachVideoRef={attachVideoRef}
+              displayName={participants[peerId] || "Participant"}
+              isActiveSpeaker={activeSpeakers.has(peerId)}
+            />
           ))}
         </Box>
       )}
