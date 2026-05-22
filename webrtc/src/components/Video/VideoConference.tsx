@@ -755,7 +755,11 @@ const VideoChat: React.FC<VideoChatProps> = ({
       let waitAttempts = 0;
       const waitForLocalStream = () => {
         if (localStreamRef?.current) {
-          call.answer(localStreamRef.current);
+          call.answer(
+            screenTrackRef.current
+              ? new MediaStream([screenTrackRef.current, ...(localStreamRef.current?.getAudioTracks() ?? [])])
+              : localStreamRef.current
+          );
           call.on("stream", (remoteStream: MediaStream) => { attachStream(call.peer, remoteStream); });
           setPeers((prev) => ({ ...prev, [call.peer]: call }));
           setRemotePeerIds((ids) => Array.from(new Set([...ids, call.peer])));
@@ -764,7 +768,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
           setTimeout(waitForLocalStream, 200);
         } else {
           // Camera unavailable — answer without local stream so we can still receive remote video.
-          call.answer(new MediaStream());
+          call.answer(screenTrackRef.current ? new MediaStream([screenTrackRef.current]) : new MediaStream());
           call.on("stream", (remoteStream: MediaStream) => { attachStream(call.peer, remoteStream); });
           setPeers((prev) => ({ ...prev, [call.peer]: call }));
           setRemotePeerIds((ids) => Array.from(new Set([...ids, call.peer])));
