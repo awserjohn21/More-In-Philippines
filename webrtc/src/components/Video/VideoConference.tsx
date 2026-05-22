@@ -27,6 +27,8 @@ import SettingsIcon from "@mui/icons-material/Settings";
 import ScreenShareIcon from "@mui/icons-material/ScreenShare";
 import StopScreenShareIcon from "@mui/icons-material/StopScreenShare";
 import CloseIcon from "@mui/icons-material/Close";
+import FullscreenIcon from "@mui/icons-material/Fullscreen";
+import FullscreenExitIcon from "@mui/icons-material/FullscreenExit";
 import MeetingRoomIcon from "@mui/icons-material/MeetingRoom";
 import GavelIcon from "@mui/icons-material/Gavel";
 import CircularProgress from "@mui/material/CircularProgress";
@@ -152,7 +154,7 @@ const ThumbnailTile = React.memo(({
   );
   return (
     <Box sx={{
-      position: "relative", flex: "0 0 130px", aspectRatio: "16/9",
+      position: "relative", flex: "0 0 clamp(90px, 13vw, 150px)", aspectRatio: "16/9",
       bgcolor: "grey.900", borderRadius: 1.5, overflow: "hidden",
       ...(isLocal ? { outline: "2px solid", outlineColor: "primary.main", outlineOffset: "1px" } : {}),
       transition: "opacity 240ms ease",
@@ -260,6 +262,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const [isSharingScreen, setIsSharingScreen] = useState(false);
   const [spotlightPeerId, setSpotlightPeerId] = useState<string | null>(null);
   const [showSharePreview, setShowSharePreview] = useState(true);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [activeSpeakers, setActiveSpeakers] = useState<Set<string>>(new Set());
   const [showAudioPrompt, setShowAudioPrompt] = useState(false);
 
@@ -298,6 +301,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // Holds the MediaStream for each remote peer so it can be re-attached when
   // video elements remount during layout switches (grid ↔ spotlight).
   const streamRegistryRef = useRef<Map<string, MediaStream>>(new Map());
+  const spotlightContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Quality polling
   const qualityTimerRef = useRef<number | null>(null);
@@ -391,6 +395,21 @@ const VideoChat: React.FC<VideoChatProps> = ({
       el.play().catch(console.warn);
     }
   }, [isSharingScreen, showSharePreview]);
+
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => document.removeEventListener("fullscreenchange", onFsChange);
+  }, []);
+
+  const toggleFullscreen = () => {
+    if (!spotlightContainerRef.current) return;
+    if (!document.fullscreenElement) {
+      spotlightContainerRef.current.requestFullscreen().catch(console.warn);
+    } else {
+      document.exitFullscreen().catch(console.warn);
+    }
+  };
 
   const toggleMute = () => {
     localStreamRef.current?.getAudioTracks().forEach((t) => { t.enabled = !t.enabled; });
@@ -1084,11 +1103,24 @@ const VideoChat: React.FC<VideoChatProps> = ({
         // SPOTLIGHT MODE
         <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
           {/* Main spotlight tile */}
-          <Box sx={{
+          <Box ref={spotlightContainerRef} sx={{
             position: "relative", width: "100%", aspectRatio: "16/9",
             bgcolor: "grey.900", borderRadius: 2, overflow: "hidden",
             transition: "all 240ms ease",
           }}>
+            <Tooltip title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}>
+              <IconButton
+                size="small"
+                onClick={toggleFullscreen}
+                sx={{
+                  position: "absolute", top: "8px", right: "8px", zIndex: 3,
+                  bgcolor: "rgba(0,0,0,0.45)", color: "common.white",
+                  "&:hover": { bgcolor: "rgba(0,0,0,0.7)" },
+                }}
+              >
+                {isFullscreen ? <FullscreenExitIcon fontSize="small" /> : <FullscreenIcon fontSize="small" />}
+              </IconButton>
+            </Tooltip>
             {isLocalSpotlighted ? (
               // Local is sharing — show screen share + camera preview bubble
               <>

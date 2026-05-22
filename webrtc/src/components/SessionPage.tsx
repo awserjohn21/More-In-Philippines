@@ -77,6 +77,7 @@ function SessionPage() {
   const [username, setUsername] = useState(initialUsername);
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [chatForceOpen, setChatForceOpen] = useState(false);
+  const [isScreenSharing, setIsScreenSharing] = useState(false);
   const [selectedCameraId, setSelectedCameraId] = useState("");
   const [selectedMicId, setSelectedMicId] = useState("");
   const [noiseCancellation, setNoiseCancellation] = useState(true);
@@ -453,7 +454,7 @@ function SessionPage() {
             }}
           >
             {/* Editor column */}
-            <Box sx={{ flex: "2 1 0", minWidth: 0 }}>
+            <Box sx={{ flexGrow: isScreenSharing ? 1 : 2, flexShrink: 1, flexBasis: 0, minWidth: 0, transition: "flex-grow 0.35s ease" }}>
               {/* Session header */}
               <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 2, flexWrap: "wrap" }}>
                 <Typography variant="h6" sx={{ fontWeight: 700 }}>
@@ -468,7 +469,7 @@ function SessionPage() {
             </Box>
 
             {/* Video column */}
-            <Box sx={{ flex: "1 1 0", minWidth: { xs: 0, lg: 320 } }}>
+            <Box sx={{ flexGrow: isScreenSharing ? 3 : 1, flexShrink: 1, flexBasis: 0, minWidth: { xs: 0, lg: 320 }, transition: "flex-grow 0.35s ease" }}>
               <VideoConference
                 displayName={username}
                 cameraDeviceId={selectedCameraId}
@@ -483,7 +484,7 @@ function SessionPage() {
                 onEndCall={() =>
                   handleEndCall(room, role, navigate, clearYjsContent, leaveRoomOnce)
                 }
-                onScreenShareChange={(sharing) => setChatForceOpen(sharing)}
+                onScreenShareChange={(sharing) => { setChatForceOpen(sharing); setIsScreenSharing(sharing); }}
               />
             </Box>
           </Box>
