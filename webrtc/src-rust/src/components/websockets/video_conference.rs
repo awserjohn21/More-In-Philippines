@@ -25,6 +25,8 @@ pub struct WebSocketManager {
     pending: Arc<Mutex<HashMap<String, (Recipient<WebRTCMessage>, String, String)>>>,
     /// Host (admin/lawyer) peer ID per room. Used to detect host absence and authorize end-session.
     host_peers: Arc<Mutex<HashMap<String, String>>>,
+    /// Active screen shares per room: room_id → raw screen-share-start JSON. Cleared on stop.
+    screen_shares: Arc<Mutex<HashMap<String, String>>>,
     /// Shared database pool used to persist denormalized live occupancy.
     db_pool: PgPool,
 }
@@ -37,6 +39,7 @@ impl WebSocketManager {
             rooms: Arc::new(Mutex::new(HashMap::new())),
             pending: Arc::new(Mutex::new(HashMap::new())),
             host_peers: Arc::new(Mutex::new(HashMap::new())),
+            screen_shares: Arc::new(Mutex::new(HashMap::new())),
             db_pool,
         }
     }
@@ -399,6 +402,19 @@ impl Handler<RegisterSession> for WebSocketManager {
                 room_id: msg.room_id.clone(),
                 content,
             });
+        }
+
+        // 2b. Replay active screen share to the new joiner if one is in progress.
+        {
+            let screen_shares = self.screen_shares.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(content) = screen_shares.get(&msg.room_id) {
+                let _ = msg.addr.try_send(WebRTCMessage {
+                    from: "server".to_string(),
+                    to: Some(msg.id.clone()),
+                    room_id: msg.room_id.clone(),
+                    content: content.clone(),
+                });
+            }
         }
 
         // 3. Send authoritative room snapshot to every member to self-heal missed incremental events.
@@ -765,6 +781,14 @@ impl Handler<ScreenShareBroadcast> for WebSocketManager {
     type Result = ();
 
     fn handle(&mut self, msg: ScreenShareBroadcast, _: &mut Self::Context) {
+        {
+            let mut screen_shares = self.screen_shares.lock().unwrap_or_else(|p| p.into_inner());
+            if msg.content.contains("\"screen-share-start\"") {
+                screen_shares.insert(msg.room_id.clone(), msg.content.clone());
+            } else {
+                screen_shares.remove(&msg.room_id);
+            }
+        }
         let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
         let rooms = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
         let Some(room_peers) = rooms.get(&msg.room_id) else { return };
