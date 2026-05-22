@@ -101,7 +101,7 @@ const ChatSidebar = ({ userName, onOpenChange, forceOpen }: ChatSidebarProps) =>
 
   return (
     <>
-      <Box sx={{ position: "fixed", bottom: { xs: 14, sm: 20 }, right: { xs: 14, sm: 20 }, zIndex: 1900 }}>
+      <Box sx={{ position: "fixed", bottom: 20, right: { xs: 16, sm: 20 }, zIndex: 1900 }}>
         <Badge
           key={badgeAnimKey}
           badgeContent={!isOpen ? unreadCount : 0}

@@ -1269,42 +1269,51 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
       {/* ── Controls bar ───────────────────────────────────────── */}
       <Box sx={{
-        display: "flex", alignItems: "center", gap: 1,
-        bgcolor: "background.paper", borderRadius: 2, py: 1, px: 1.5,
+        display: "flex", alignItems: "center", flexWrap: { xs: "wrap", sm: "nowrap" }, gap: 1,
+        bgcolor: "background.paper", borderRadius: 2, py: { xs: 1.5, sm: 1 }, px: { xs: 2, sm: 1.5 },
         boxShadow: "0 2px 12px rgba(0,0,0,0.06)",
         "@media (prefers-reduced-motion: reduce)": { transition: "none" },
       }}>
-        <Typography variant="caption" sx={{ color: "text.secondary", fontWeight: 600, mr: "auto", fontVariantNumeric: "tabular-nums", minWidth: "3ch" }}>
+        <Typography variant="caption" sx={{ color: "text.secondary", fontWeight: 600, mr: { xs: 0, sm: "auto" }, fontVariantNumeric: "tabular-nums", minWidth: "3ch" }}>
           {formatElapsed(elapsedSeconds)}
         </Typography>
 
-        <Tooltip title={isMuted ? "Unmute" : "Mute"}>
-          <IconButton onClick={toggleMute} size="medium" sx={{ color: isMuted ? "error.main" : "text.primary", bgcolor: isMuted ? "error.light" : "grey.100", "&:hover": { bgcolor: isMuted ? "error.light" : "grey.200" } }}>
-            {isMuted ? <MicOffIcon /> : <MicIcon />}
-          </IconButton>
-        </Tooltip>
+        {/* Icon buttons + quality dot — flex:1 on mobile spreads them evenly (Fitts's Law) */}
+        <Box sx={{ display: "flex", gap: 1, alignItems: "center", flex: { xs: 1, sm: 0 }, justifyContent: { xs: "space-around", sm: "flex-start" } }}>
+          <Tooltip title={isMuted ? "Unmute" : "Mute"}>
+            <IconButton onClick={toggleMute} size="medium" sx={{ color: isMuted ? "error.main" : "text.primary", bgcolor: isMuted ? "error.light" : "grey.100", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isMuted ? "error.light" : "grey.200" } }}>
+              {isMuted ? <MicOffIcon /> : <MicIcon />}
+            </IconButton>
+          </Tooltip>
 
-        <Tooltip title={isCameraOff ? "Turn camera on" : "Turn camera off"}>
-          <IconButton onClick={toggleCamera} size="medium" sx={{ color: isCameraOff ? "error.main" : "text.primary", bgcolor: isCameraOff ? "error.light" : "grey.100", "&:hover": { bgcolor: isCameraOff ? "error.light" : "grey.200" } }}>
-            {isCameraOff ? <VideocamOffIcon /> : <VideocamIcon />}
-          </IconButton>
-        </Tooltip>
+          <Tooltip title={isCameraOff ? "Turn camera on" : "Turn camera off"}>
+            <IconButton onClick={toggleCamera} size="medium" sx={{ color: isCameraOff ? "error.main" : "text.primary", bgcolor: isCameraOff ? "error.light" : "grey.100", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isCameraOff ? "error.light" : "grey.200" } }}>
+              {isCameraOff ? <VideocamOffIcon /> : <VideocamIcon />}
+            </IconButton>
+          </Tooltip>
 
-        <Tooltip title={isSharingScreen ? "Stop sharing" : "Share screen"}>
-          <IconButton
-            onClick={isSharingScreen ? stopScreenShare : () => setShowAudioPrompt(true)}
-            size="medium"
-            sx={{ color: isSharingScreen ? "primary.main" : "text.primary", bgcolor: isSharingScreen ? "primary.light" : "grey.100", "&:hover": { bgcolor: isSharingScreen ? "primary.light" : "grey.200" } }}
-          >
-            {isSharingScreen ? <StopScreenShareIcon /> : <ScreenShareIcon />}
-          </IconButton>
-        </Tooltip>
+          <Tooltip title={isSharingScreen ? "Stop sharing" : "Share screen"}>
+            <IconButton
+              onClick={isSharingScreen ? stopScreenShare : () => setShowAudioPrompt(true)}
+              size="medium"
+              sx={{ color: isSharingScreen ? "primary.main" : "text.primary", bgcolor: isSharingScreen ? "primary.light" : "grey.100", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isSharingScreen ? "primary.light" : "grey.200" } }}
+            >
+              {isSharingScreen ? <StopScreenShareIcon /> : <ScreenShareIcon />}
+            </IconButton>
+          </Tooltip>
 
-        <Tooltip title="Device settings">
-          <IconButton onClick={() => setShowSettings(true)} size="medium" sx={{ color: "text.primary", bgcolor: "grey.100", "&:hover": { bgcolor: "grey.200" } }}>
-            <SettingsIcon />
-          </IconButton>
-        </Tooltip>
+          <Tooltip title="Device settings">
+            <IconButton onClick={() => setShowSettings(true)} size="medium" sx={{ color: "text.primary", bgcolor: "grey.100", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: "grey.200" } }}>
+              <SettingsIcon />
+            </IconButton>
+          </Tooltip>
+
+          {remotePeerIds.length > 0 && (
+            <Tooltip title={qualityLabel[connQuality]}>
+              <Box sx={{ width: 10, height: 10, borderRadius: "50%", bgcolor: qualityColor[connQuality], flexShrink: 0 }} />
+            </Tooltip>
+          )}
+        </Box>
 
         <Button
           variant="contained" color="error" size="large" startIcon={<CallEndIcon />}
@@ -1312,7 +1321,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
             const confirmed = await showConfirm("Leave call?", "This will disconnect you from the session.", "Leave Call", "Cancel");
             if (confirmed) onEndCall();
           }}
-          sx={{ ml: 1 }}
+          sx={{ width: { xs: "100%", sm: "auto" }, mt: { xs: 0.5, sm: 0 }, ml: { xs: 0, sm: 1 } }}
         >
           Leave Call
         </Button>
@@ -1332,22 +1341,24 @@ const VideoChat: React.FC<VideoChatProps> = ({
                 onEndCall();
               }
             }}
-            sx={{ ml: 0.5 }}
+            sx={{ width: { xs: "100%", sm: "auto" }, mt: { xs: 0.5, sm: 0 }, ml: { xs: 0, sm: 0.5 } }}
           >
             End Session
           </Button>
-        )}
-
-        {remotePeerIds.length > 0 && (
-          <Tooltip title={qualityLabel[connQuality]}>
-            <Box sx={{ width: 10, height: 10, borderRadius: "50%", bgcolor: qualityColor[connQuality], ml: 0.5, flexShrink: 0 }} />
-          </Tooltip>
         )}
       </Box>
 
       {/* ── Participant roster ─────────────────────────────────── */}
       {participantList.length > 0 && (
-        <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1, px: 0.5 }}>
+        <Box sx={{
+          display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1,
+          px: { xs: 2, sm: 0.5 },
+          py: { xs: 1.5, sm: 0 },
+          bgcolor: { xs: "background.paper", sm: "transparent" },
+          borderRadius: { xs: 2, sm: 0 },
+          boxShadow: { xs: "0 2px 12px rgba(0,0,0,0.06)", sm: "none" },
+          mb: { xs: 9, sm: 0 },
+        }}>
           <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5 }}>
             In this session ({participantList.length})
           </Typography>
@@ -1361,7 +1372,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
           )}
           {participantList.map(([peerId, name]) => (
             <Box key={peerId} sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-              <Avatar sx={{ width: 24, height: 24, fontSize: "0.65rem", fontWeight: 700, bgcolor: peerId === localPeerId ? "primary.main" : "grey.400" }}>
+              <Avatar sx={{ width: { xs: 32, sm: 24 }, height: { xs: 32, sm: 24 }, fontSize: { xs: "0.75rem", sm: "0.65rem" }, fontWeight: 700, bgcolor: peerId === localPeerId ? "primary.main" : "grey.400" }}>
                 {getInitials(name)}
               </Avatar>
               <Typography variant="caption" color="text.secondary">{name}</Typography>
