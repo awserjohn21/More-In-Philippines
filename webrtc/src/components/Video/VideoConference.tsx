@@ -1406,8 +1406,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
       {/* ── Knock notifications (lawyer only) ──────────────────── */}
       {knockRequests.length > 0 && participantList.length < 5 && (
-        <Box sx={{
-          position: "fixed", top: 2.5, right: 2.5, zIndex: 1800,
+        <Box className="knock-panel" sx={{
+          position: "fixed", top: 2.5, right: 2.5, zIndex: 2100,
           maxWidth: 360, width: "100%",
           display: "flex", flexDirection: "column", gap: 1.5,
           animation: "knock-slide-in 0.35s cubic-bezier(0.34,1.56,0.64,1)",

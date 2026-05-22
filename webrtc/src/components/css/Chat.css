@@ -157,3 +157,13 @@
 
 
 }
+
+.knock-panel {
+	transition: right 0.28s ease-in-out;
+}
+
+@media (min-width: 992px) {
+	.session-shell--chat-open .knock-panel {
+		right: calc(var(--session-chat-width) + 16px);
+	}
+}
