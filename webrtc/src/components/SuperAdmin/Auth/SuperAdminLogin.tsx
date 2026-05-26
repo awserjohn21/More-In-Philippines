@@ -1,5 +1,9 @@
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Container, Row, Col, Form } from "react-bootstrap";
+import {
+  Box, Card, Typography, TextField, Button, Alert, CircularProgress,
+} from "@mui/material";
+import GavelIcon from "@mui/icons-material/Gavel";
 import { bytesToHex } from "@noble/hashes/utils";
 import { nip19, getPublicKey, getEventHash } from "nostr-tools";
 import { schnorr } from "@noble/curves/secp256k1";
@@ -10,25 +14,26 @@ import { showAlert } from "../../Utils/AlertContext";
 import { useLoginState, useTokenState } from "../../States/AuthStates";
 import { setNamespacedAccountInfo } from "../../Utils/AuthContext";
 
-/** Super Admin login — manual nsec only. Accounts are seeded directly in the DB. */
 function SuperAdminLogin() {
   const { formData, setFormData, clearFormData } = useLoginState((state) => state);
   const { setAccessToken, setAuthContext, setNpub } = useTokenState((state) => state);
+  const [acting, setActing] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
   const navigate = useNavigate();
 
-  const handleInputChange = (
-    key: string,
-    event: React.ChangeEvent<HTMLInputElement>
-  ) => {
-    setFormData(key, event.target.value);
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setFormData("nsec", e.target.value);
+    setLoginError(null);
   };
 
   const manualLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    setActing(true);
+    setLoginError(null);
     try {
       const decodedNsec = nip19.decode(formData.nsec);
       if (decodedNsec.type !== "nsec") {
-        showAlert("Invalid nsec", "warning");
+        setLoginError("Invalid nsec key format.");
         return;
       }
 
@@ -61,7 +66,7 @@ function SuperAdminLogin() {
       }, { withCredentials: true });
 
       if (verifyResp.data.status !== "ok") {
-        showAlert(verifyResp.data.message || "Login failed", "danger");
+        setLoginError(verifyResp.data.message || "Login failed.");
         return;
       }
 
@@ -78,34 +83,75 @@ function SuperAdminLogin() {
       clearFormData();
       showAlert("Super Admin login successful", "success");
       navigate("/superadmin/lawyers");
-    } catch (error: any) {
-      console.error(error);
-      showAlert("Login failed: " + (error.response?.data?.error || error.message), "danger");
+    } catch (error: unknown) {
+      const err = error as { response?: { data?: { error?: string } }; message?: string };
+      setLoginError(err.response?.data?.error || err.message || "Login failed.");
+    } finally {
+      setActing(false);
     }
   };
 
   return (
-    <Container fluid className="d-flex align-items-center justify-content-center vh-100">
-      <Row>
-        <Col className="border border-dark rounded p-4" style={{ minWidth: 360 }}>
-          <Form onSubmit={manualLogin} className="d-flex flex-column align-items-center">
-            <h2 className="mb-1">Super Admin</h2>
-            <p className="text-muted mb-3" style={{ fontSize: "0.85rem" }}>Restricted access</p>
-            <label className="align-self-start mb-1">Enter Secret Key (nsec)</label>
-            <input
-              type="password"
-              className="form-control mb-3"
-              onChange={(e) => handleInputChange("nsec", e)}
-              value={formData.nsec}
-              autoComplete="off"
-            />
-            <button type="submit" className="btn btn-dark w-100">
-              Login
-            </button>
-          </Form>
-        </Col>
-      </Row>
-    </Container>
+    <Box
+      sx={{
+        minHeight: "100vh",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        bgcolor: "grey.50",
+      }}
+    >
+      <Card
+        component="form"
+        onSubmit={manualLogin}
+        sx={{
+          maxWidth: 400,
+          width: "100%",
+          mx: 2,
+          p: { xs: 3, sm: 4 },
+          boxShadow: "0 2px 12px rgba(0,0,0,0.06)",
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          gap: 0,
+        }}
+      >
+        <GavelIcon sx={{ fontSize: 48, color: "primary.main", mb: 1.5 }} />
+        <Typography variant="h5" sx={{ fontWeight: 700, mb: 0.5, textAlign: "center" }}>
+          Super Admin Portal
+        </Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 3, textAlign: "center" }}>
+          Restricted access · MIL - Online
+        </Typography>
+
+        <TextField
+          fullWidth
+          label="Secret Key (nsec)"
+          type="password"
+          autoComplete="off"
+          value={formData.nsec}
+          onChange={handleInputChange}
+          sx={{ mb: 2 }}
+        />
+
+        {loginError && (
+          <Alert severity="error" sx={{ width: "100%", mb: 2 }}>
+            {loginError}
+          </Alert>
+        )}
+
+        <Button
+          fullWidth
+          size="large"
+          variant="contained"
+          type="submit"
+          disabled={acting}
+          startIcon={acting ? <CircularProgress size={18} color="inherit" /> : undefined}
+        >
+          {acting ? "Signing in…" : "Sign In"}
+        </Button>
+      </Card>
+    </Box>
   );
 }
 

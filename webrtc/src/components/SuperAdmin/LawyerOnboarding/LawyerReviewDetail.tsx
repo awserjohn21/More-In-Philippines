@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   Box, Typography, Button, Stack, Chip, LinearProgress,
-  Card, CardContent, Divider, TextField, CircularProgress, Alert,
-  Avatar, Grid, Dialog, DialogContent, IconButton, Slider,
+  Card, CardContent, Divider, TextField, Alert,
+  Avatar, Grid, Dialog, DialogContent, IconButton, Slider, Skeleton,
 } from "@mui/material";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import CancelIcon from "@mui/icons-material/Cancel";
@@ -26,6 +26,7 @@ interface LawyerDetail {
   npub: string;
   approval_status: string;
   rejection_feedback: string | null;
+  reviewed_at: string | null;
   full_name: string | null;
   country: string | null;
   lawyer_registry_website: string | null;
@@ -44,6 +45,16 @@ const RELAYS = ["wss://relay.damus.io", "wss://nos.lol", "wss://relay.nostr.band
 
 const toExternalUrl = (url: string) =>
   /^https?:\/\//i.test(url) ? url : `https://${url}`;
+
+function statusChip(status: string) {
+  const map: Record<string, { label: string; color: "warning" | "success" | "error" | "default" }> = {
+    pending:  { label: "Pending",  color: "warning" },
+    approved: { label: "Approved", color: "success" },
+    rejected: { label: "Rejected", color: "error" },
+  };
+  const cfg = map[status] ?? { label: status, color: "default" };
+  return <Chip label={cfg.label} size="small" color={cfg.color} />;
+}
 
 function ImageCard({
   label,
@@ -102,6 +113,42 @@ function ImageCard({
   );
 }
 
+function DetailSkeleton() {
+  return (
+    <Box sx={{ maxWidth: 860, mx: "auto", px: { xs: 2, sm: 3, md: 0 }, py: { xs: 2, sm: 3, md: 4 } }}>
+      <Skeleton variant="text" width={120} sx={{ mb: 3 }} />
+      <Skeleton variant="text" width={280} height={36} sx={{ mb: 3 }} />
+      <Grid container spacing={2} sx={{ mb: 3 }}>
+        {[0, 1, 2].map((i) => (
+          <Grid key={i} size={{ xs: 12, sm: 4 }}>
+            <Card variant="outlined">
+              <CardContent sx={{ p: 1.5, "&:last-child": { pb: 1.5 } }}>
+                <Skeleton variant="text" width="60%" sx={{ mb: 1 }} />
+                <Skeleton variant="rectangular" sx={{ width: "100%", aspectRatio: "4/3", borderRadius: 1 }} />
+              </CardContent>
+            </Card>
+          </Grid>
+        ))}
+      </Grid>
+      <Card variant="outlined" sx={{ mb: 3 }}>
+        <CardContent>
+          <Stack spacing={1.5}>
+            <Skeleton variant="text" width="90%" />
+            <Skeleton variant="text" width="60%" />
+            <Skeleton variant="text" width="40%" />
+          </Stack>
+        </CardContent>
+      </Card>
+      <Card variant="outlined" sx={{ mb: 4 }}>
+        <CardContent>
+          <Skeleton variant="text" width="50%" sx={{ mb: 1.5 }} />
+          <Skeleton variant="rectangular" height={8} sx={{ borderRadius: 4 }} />
+        </CardContent>
+      </Card>
+    </Box>
+  );
+}
+
 function LawyerReviewDetail() {
   const { npub } = useParams<{ npub: string }>();
   const navigate = useNavigate();
@@ -119,7 +166,6 @@ function LawyerReviewDetail() {
   const [rejectFeedback, setRejectFeedback] = useState("");
   const [acting, setActing] = useState(false);
 
-  // Reset pan offset when zoom returns to 1 (image is back to fit-view)
   useEffect(() => {
     if (zoomLevel === 1) setOffset({ x: 0, y: 0 });
   }, [zoomLevel]);
@@ -176,8 +222,9 @@ function LawyerReviewDetail() {
       await sendDM(npub, `Your MIL - Online lawyer account has been approved by a Super Admin. You can now log in at the Admin portal.`);
       showAlert(`${lawyer.full_name ?? npub} approved successfully.`, "success");
       navigate("/superadmin/lawyers");
-    } catch (e: any) {
-      showAlert(e.response?.data?.error || "Approval failed", "danger");
+    } catch (e: unknown) {
+      const err = e as { response?: { data?: { error?: string } } };
+      showAlert(err.response?.data?.error || "Approval failed", "danger");
     } finally {
       setActing(false);
     }
@@ -195,20 +242,15 @@ function LawyerReviewDetail() {
       await sendDM(npub, `Your MIL - Online lawyer account application was rejected. Reason: ${rejectFeedback.trim()}`);
       showAlert(`${lawyer.full_name ?? npub} rejected.`, "warning");
       navigate("/superadmin/lawyers");
-    } catch (e: any) {
-      showAlert(e.response?.data?.error || "Rejection failed", "danger");
+    } catch (e: unknown) {
+      const err = e as { response?: { data?: { error?: string } } };
+      showAlert(err.response?.data?.error || "Rejection failed", "danger");
     } finally {
       setActing(false);
     }
   };
 
-  if (loading) {
-    return (
-      <Box sx={{ display: "flex", justifyContent: "center", mt: 8 }}>
-        <CircularProgress />
-      </Box>
-    );
-  }
+  if (loading) return <DetailSkeleton />;
 
   if (fetchError || !lawyer) {
     return (
@@ -222,9 +264,10 @@ function LawyerReviewDetail() {
   }
 
   const confidence = lawyer.classification_confidence;
+  const isPending = lawyer.approval_status === "pending";
 
   return (
-    <Box sx={{ maxWidth: 860, mx: "auto" }}>
+    <Box sx={{ maxWidth: 860, mx: "auto", px: { xs: 2, sm: 3, md: 0 }, py: { xs: 2, sm: 3, md: 4 } }}>
       <Button
         startIcon={<ArrowBackIcon />}
         onClick={() => navigate("/superadmin/lawyers")}
@@ -233,9 +276,13 @@ function LawyerReviewDetail() {
         Back to list
       </Button>
 
-      <Typography variant="h5" sx={{ fontWeight: "bold", mb: 3 }}>
-        Review: {lawyer.full_name ?? "Unknown"}
-      </Typography>
+      {/* Header with status chip */}
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mb: 3, flexWrap: "wrap" }}>
+        <Typography variant="h5" sx={{ fontWeight: "bold" }}>
+          {lawyer.full_name ?? "Unknown"}
+        </Typography>
+        {statusChip(lawyer.approval_status)}
+      </Box>
 
       {/* Section 1 — Identity images */}
       <Grid container spacing={2} sx={{ mb: 3 }}>
@@ -359,30 +406,36 @@ function LawyerReviewDetail() {
       </Card>
 
       {/* Section 3 — Decision panel */}
-      {!showRejectForm ? (
-        <Stack direction="row" spacing={2}>
+      {isPending && !showRejectForm && (
+        <Stack spacing={2}>
           <Button
+            fullWidth
+            size="large"
             variant="contained"
             color="success"
             startIcon={<CheckCircleIcon />}
             onClick={handleApprove}
             disabled={acting}
-            sx={{ textTransform: "none", flex: 1 }}
+            sx={{ textTransform: "none" }}
           >
-            {acting ? "Approving…" : "Approve"}
+            {acting ? "Approving…" : "Approve Application"}
           </Button>
           <Button
+            fullWidth
+            size="large"
             variant="outlined"
             color="error"
             startIcon={<CancelIcon />}
             onClick={() => setShowRejectForm(true)}
             disabled={acting}
-            sx={{ textTransform: "none", flex: 1 }}
+            sx={{ textTransform: "none" }}
           >
-            Reject
+            Reject Application
           </Button>
         </Stack>
-      ) : (
+      )}
+
+      {isPending && showRejectForm && (
         <Card variant="outlined">
           <CardContent>
             <Typography variant="subtitle2" sx={{ mb: 1.5 }}>
@@ -420,12 +473,18 @@ function LawyerReviewDetail() {
         </Card>
       )}
 
-      {/* Lightbox — opens base64 data URLs in-app since window.open(dataURL) is blocked by browsers */}
-      <Dialog
-        open={!!lightbox}
-        onClose={closeLightbox}
-        maxWidth={false}
-      >
+      {!isPending && (
+        <Alert
+          severity={lawyer.approval_status === "approved" ? "success" : "error"}
+          sx={{ mt: 2 }}
+        >
+          This application was {lawyer.approval_status}
+          {lawyer.reviewed_at ? ` on ${new Date(lawyer.reviewed_at).toLocaleDateString()}` : ""}.
+        </Alert>
+      )}
+
+      {/* Lightbox */}
+      <Dialog open={!!lightbox} onClose={closeLightbox} maxWidth={false}>
         <DialogContent
           sx={{
             p: 0,
@@ -438,7 +497,6 @@ function LawyerReviewDetail() {
             overflow: "hidden",
           }}
         >
-          {/* Close button */}
           <IconButton
             onClick={closeLightbox}
             aria-label="Close preview"
@@ -464,7 +522,6 @@ function LawyerReviewDetail() {
             />
           ) : (
             <>
-              {/* Pannable image container */}
               <Box
                 onMouseDown={(e) => { e.preventDefault(); handleDragStart(e.clientX, e.clientY); }}
                 onMouseMove={(e) => handleDragMove(e.clientX, e.clientY)}
@@ -504,7 +561,6 @@ function LawyerReviewDetail() {
                 />
               </Box>
 
-              {/* Zoom controls bar */}
               <Box
                 sx={{
                   position: "absolute",
