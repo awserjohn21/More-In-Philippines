@@ -22,7 +22,7 @@ use crate::components::authentication::global_auth::{get_challenge, logout_user,
 use crate::components::authentication::client_auth::verify_login;
 use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promote_user, verify_id, sign_lawyer};
 use crate::components::authentication::super_admin_auth::verify_super_admin_login;
-use crate::components::api::lawyer_onboarding::{list_pending, get_detail, approve_lawyer, reject_lawyer};
+use crate::components::api::lawyer_onboarding::{list_pending, get_detail, approve_lawyer, reject_lawyer, delete_lawyer};
 
 use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyers, log_location, get_lawyer_unavailable_slots, get_my_unavailable_slots, add_unavailable_slot, add_booked_slot, get_user_bookings_from_a_lawyer, store_probono_docs};
 use crate::components::database::database_admin::{get_user_room, get_user_info, get_data, fetch_approvals, approve_request, reject_request};
@@ -146,7 +146,7 @@ async fn main() -> std::io::Result<()> {
             .allowed_origin("http://192.168.1.144:4173")
             .allowed_origin("https://192.168.1.144:4173")
             // Allow common methods including OPTIONS for preflight
-            .allowed_methods(vec!["GET", "POST", "PUT", "PATCH", "OPTIONS"])
+            .allowed_methods(vec!["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
             // Allow auth headers used by bearer verification and context-scoped refresh
             .allowed_headers(vec!["Content-Type", "Authorization", "X-Auth-Context"])
             // Allow credentials if you still use cookie-based flows for refresh
@@ -200,6 +200,7 @@ async fn main() -> std::io::Result<()> {
             .route("/api/superadmin/lawyers", web::get().to(list_pending))
             .route("/api/superadmin/lawyers/{npub}/approve", web::post().to(approve_lawyer))
             .route("/api/superadmin/lawyers/{npub}/reject", web::post().to(reject_lawyer))
+            .route("/api/superadmin/lawyers/{npub}/delete", web::delete().to(delete_lawyer))
             .route("/api/superadmin/lawyers/{npub}", web::get().to(get_detail))            
 
             // Database
@@ -246,10 +247,10 @@ async fn main() -> std::io::Result<()> {
         info!(protocol = "https", bind = "0.0.0.0:6969", "[BOOT] server starting");
         let mut builder = SslAcceptor::mozilla_intermediate(SslMethod::tls()).unwrap();
         builder
-            .set_private_key_file("../localhost+2-key.pem", SslFiletype::PEM)
+            .set_private_key_file("../192.168.1.144+2-key.pem", SslFiletype::PEM)
             .unwrap();
         builder
-            .set_certificate_chain_file("../localhost+2.pem")
+            .set_certificate_chain_file("../192.168.1.144+2.pem")
             .unwrap();
 
         HttpServer::new(app_factory)

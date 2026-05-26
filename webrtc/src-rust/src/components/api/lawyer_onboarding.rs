@@ -214,6 +214,83 @@ pub async fn approve_lawyer(
     }
 }
 
+/// DELETE /api/superadmin/lawyers/{npub}/delete
+///
+/// rooms.room_id references users.id without CASCADE, so we must delete the
+/// rooms row first inside a transaction before removing the user.
+pub async fn delete_lawyer(
+    req: HttpRequest,
+    pool: web::Data<PgPool>,
+    path: web::Path<String>,
+) -> impl Responder {
+    if let Err(resp) = require_super_admin(&req) {
+        return resp;
+    }
+    let npub = path.into_inner();
+
+    let mut tx = match pool.begin().await {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("DB error starting transaction: {:?}", e);
+            return HttpResponse::InternalServerError().json(serde_json::json!({
+                "error": "DB error", "code": "DB_ERROR"
+            }));
+        }
+    };
+
+    // Resolve user id first
+    let row = sqlx::query!(
+        "SELECT id FROM users WHERE npub = $1 AND is_lawyer = true",
+        npub
+    )
+    .fetch_optional(&mut *tx)
+    .await;
+
+    let user_id = match row {
+        Ok(Some(r)) => r.id,
+        Ok(None) => return HttpResponse::NotFound().json(serde_json::json!({
+            "error": "User not found", "code": "NOT_FOUND"
+        })),
+        Err(e) => {
+            eprintln!("DB error looking up lawyer: {:?}", e);
+            return HttpResponse::InternalServerError().json(serde_json::json!({
+                "error": "DB error", "code": "DB_ERROR"
+            }));
+        }
+    };
+
+    // Remove the rooms row (no CASCADE on rooms_users_fk)
+    if let Err(e) = sqlx::query!("DELETE FROM rooms WHERE room_id = $1", user_id)
+        .execute(&mut *tx)
+        .await
+    {
+        eprintln!("DB error deleting room for lawyer {}: {:?}", user_id, e);
+        return HttpResponse::InternalServerError().json(serde_json::json!({
+            "error": "DB error", "code": "DB_ERROR"
+        }));
+    }
+
+    // Delete the user (all other FK constraints on users.id have CASCADE or SET NULL)
+    if let Err(e) = sqlx::query!("DELETE FROM users WHERE id = $1", user_id)
+        .execute(&mut *tx)
+        .await
+    {
+        eprintln!("DB error deleting lawyer {}: {:?}", user_id, e);
+        return HttpResponse::InternalServerError().json(serde_json::json!({
+            "error": "DB error", "code": "DB_ERROR"
+        }));
+    }
+
+    if let Err(e) = tx.commit().await {
+        eprintln!("DB error committing delete: {:?}", e);
+        return HttpResponse::InternalServerError().json(serde_json::json!({
+            "error": "DB error", "code": "DB_ERROR"
+        }));
+    }
+
+    HttpResponse::Ok().json(serde_json::json!({ "status": "ok" }))
+}
+
 /// POST /api/superadmin/lawyers/{npub}/reject
 pub async fn reject_lawyer(
     req: HttpRequest,
