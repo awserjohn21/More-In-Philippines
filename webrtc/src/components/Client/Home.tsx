@@ -128,6 +128,9 @@ function CHome() {
         <Navbar.Toggle aria-controls='basic-navbar-nav' />
         <Navbar.Collapse id='basic-navbar-nav'>
           <Nav className='ms-auto'>
+            <Nav.Link onClick={() => navigate('/lawyers')}>
+              Find a Lawyer
+            </Nav.Link>
             <Nav.Link onClick={() => navigate('/screening/certificate-indigency')}>
               Certificate Screening
             </Nav.Link>
