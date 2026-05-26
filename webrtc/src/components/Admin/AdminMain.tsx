@@ -20,6 +20,9 @@ const AdminMain = () => {
     const [data, setData] = useState<any>(null)
     const [dataLoading, setDataLoading] = useState(true)
     const [pendingApprovals, setPendingApprovals] = useState<number>(0)
+    const [unreadMessages, setUnreadMessages] = useState<number>(
+        parseInt(localStorage.getItem("lawyer_unread_messages") || "0", 10)
+    )
 
     /** Fetches user, user room, data; polls pending approvals every 30s; redirects to /admin on auth error. */
     useEffect(() => {
@@ -130,6 +133,15 @@ const AdminMain = () => {
                     >
                         <MuiBadge badgeContent={pendingApprovals > 0 ? pendingApprovals : null} color="error">
                             Approvals
+                        </MuiBadge>
+                    </Button>
+                    <Button
+                        color="inherit"
+                        onClick={() => { setUnreadMessages(0); navigate("/admin/messages"); }}
+                        sx={{ mr: 1 }}
+                    >
+                        <MuiBadge badgeContent={unreadMessages > 0 ? unreadMessages : null} color="primary">
+                            Messages
                         </MuiBadge>
                     </Button>
                     <Button color="inherit" onClick={() => navigate("/lawyer/screening")} sx={{ mr: 1 }}>

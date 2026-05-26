@@ -19,6 +19,7 @@ import ApprovalRequests from '../Admin/Approvals/ApprovalRequestsPage';
 import Profile from '../ProfileSettings/Profile';
 import CertificateScreeningPage from '../Screening/CertificateScreeningPage';
 import LawyerScreeningQueuePage from '../Screening/LawyerScreeningQueuePage';
+import LawyerMessages from '../Admin/Messages/LawyerMessages';
 import SuperAdminLogin from '../SuperAdmin/Auth/SuperAdminLogin';
 import SuperAdminMain from '../SuperAdmin/SuperAdminMain';
 import LawyerReviewDetail from '../SuperAdmin/LawyerOnboarding/LawyerReviewDetail';
@@ -122,6 +123,14 @@ function Main() {
           element={
             <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]}>
               <LawyerScreeningQueuePage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path='/admin/messages'
+          element={
+            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]}>
+              <LawyerMessages />
             </ProtectedRoute>
           }
         />
