@@ -50,6 +50,8 @@ import {
   Drawer,
   TextField,
   CircularProgress,
+  AppBar,
+  Toolbar,
 } from "@mui/material";
 import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
@@ -835,7 +837,30 @@ export default function Calendar() {
 
   // ---------------------- main render ----------------------
   return (
-    <Box sx={{ bgcolor: "grey.50", minHeight: "100vh", p: { xs: 2, sm: 4 } }}>
+    <Box sx={{ bgcolor: "grey.50", minHeight: "100vh", pt: { xs: 9, sm: 10 }, px: { xs: 2, sm: 4 }, pb: { xs: 2, sm: 4 } }}>
+      <AppBar position="fixed" color="default" elevation={1}>
+        <Toolbar>
+          <IconButton edge="start" onClick={() => navigate(-1)} sx={{ mr: 1 }} aria-label="Back">
+            <ChevronLeftIcon />
+          </IconButton>
+          <Typography variant="h6" sx={{ fontWeight: 700, flexGrow: 1 }}>
+            Auto Drafter
+          </Typography>
+          <Button color="inherit" onClick={() => navigate("/lawyers")} sx={{ mr: 1 }}>
+            Find a Lawyer
+          </Button>
+          {isClientViewer ? (
+            <Button color="inherit" onClick={() => navigate("/home")}>
+              Rooms
+            </Button>
+          ) : (
+            <Button color="inherit" onClick={() => navigate("/login")}>
+              Log in
+            </Button>
+          )}
+        </Toolbar>
+      </AppBar>
+
       {/* Main two-column card */}
       <Box
         sx={{
@@ -943,7 +968,7 @@ export default function Calendar() {
                 }}
               />
               <Typography variant="caption" color="success.dark" fontWeight={600} noWrap>
-                {clientDisplayName || "Logged in"}
+                Logged in as {clientDisplayName || "client"}
               </Typography>
             </Box>
           ) : (
