@@ -11,7 +11,6 @@ import {
   Divider,
 } from "@mui/material";
 import DeleteIcon from "@mui/icons-material/Delete";
-import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 import { useNostrState } from "../../States/NostrStates";
 
 function RelaySettings() {
@@ -108,7 +107,6 @@ function RelaySettings() {
         >
           Add Custom Relay
         </Typography>
-        <WarningAmberIcon sx={{ fontSize: 14, color: "warning.main" }} />
       </Box>
 
       <Box
@@ -122,7 +120,6 @@ function RelaySettings() {
           placeholder="wss://example.com"
           size="small"
           fullWidth
-          helperText="Custom relays are not monitored by Auto Drafter and may affect connectivity. Only add if reliable."
         />
         <Button
           type="submit"
