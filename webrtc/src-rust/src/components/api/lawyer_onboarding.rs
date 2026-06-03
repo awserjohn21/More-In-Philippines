@@ -1,8 +1,12 @@
 use actix_web::{web, HttpRequest, HttpResponse, Responder};
 use sqlx::PgPool;
 
+use base64::{engine::general_purpose, Engine as _};
+use chrono::Utc;
+
 use crate::components::api::aws::presign_document_key;
 use crate::components::authentication::global_auth::check_auth_bearer;
+use crate::components::services::badge_generator::generate_badge_image;
 use crate::components::structs::auth::{PendingLawyerItem, ReviewLawyerRequest};
 
 /// Returns the image URL for Super Admin display.
@@ -175,6 +179,61 @@ pub async fn get_detail(
     }
 }
 
+/// Best-effort: generate and upsert a badge for the approved lawyer.
+/// Failure is logged but does not affect the approval outcome.
+async fn attempt_badge_generation(npub: &str, pool: &PgPool) {
+    let result = sqlx::query!(
+        "SELECT s.full_name, s.id AS submission_id
+         FROM users u
+         LEFT JOIN LATERAL (
+             SELECT full_name, id
+             FROM affidavit_screening_submissions
+             WHERE lawyer_id = u.id
+             ORDER BY created_at DESC
+             LIMIT 1
+         ) s ON true
+         WHERE u.npub = $1",
+        npub
+    )
+    .fetch_optional(pool)
+    .await;
+
+    let row = match result {
+        Ok(Some(r)) => r,
+        Ok(None) => {
+            eprintln!("Badge gen skipped: no user found for npub {}", npub);
+            return;
+        }
+        Err(e) => {
+            eprintln!("Badge gen failed (fetch): {:?}", e);
+            return;
+        }
+    };
+
+    let full_name = row.full_name.as_str();
+    let image_bytes = generate_badge_image(full_name, npub, Utc::now());
+    let b64 = general_purpose::STANDARD.encode(&image_bytes);
+    let badge_data = format!("data:image/jpeg;base64,{}", b64);
+    let submission_id = row.submission_id;
+
+    if let Err(e) = sqlx::query!(
+        "INSERT INTO lawyer_badges (npub, badge_image, submission_id, badge_version)
+         VALUES ($1, $2, $3, 1)
+         ON CONFLICT (npub) DO UPDATE
+         SET badge_image   = EXCLUDED.badge_image,
+             issued_at     = NOW(),
+             badge_version = lawyer_badges.badge_version + 1",
+        npub,
+        badge_data,
+        submission_id
+    )
+    .execute(pool)
+    .await
+    {
+        eprintln!("Badge gen failed (upsert) for {}: {:?}", npub, e);
+    }
+}
+
 /// POST /api/superadmin/lawyers/{npub}/approve
 pub async fn approve_lawyer(
     req: HttpRequest,
@@ -200,10 +259,13 @@ pub async fn approve_lawyer(
                 "code": "NOT_FOUND"
             }))
         }
-        Ok(_) => HttpResponse::Ok().json(serde_json::json!({
-            "status": "ok",
-            "message": "Lawyer approved"
-        })),
+        Ok(_) => {
+            attempt_badge_generation(&npub, pool.get_ref()).await;
+            HttpResponse::Ok().json(serde_json::json!({
+                "status": "ok",
+                "message": "Lawyer approved"
+            }))
+        }
         Err(e) => {
             eprintln!("DB error approving lawyer: {:?}", e);
             HttpResponse::InternalServerError().json(serde_json::json!({
