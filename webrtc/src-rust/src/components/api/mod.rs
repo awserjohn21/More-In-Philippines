@@ -6,4 +6,5 @@ pub mod approval_status;
 pub mod aws;
 pub mod badge;
 pub mod screening;
+pub mod superadmin_screening;
 pub mod lawyer_onboarding;

@@ -23,6 +23,7 @@ use crate::components::authentication::client_auth::verify_login;
 use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promote_user, verify_id, sign_lawyer};
 use crate::components::authentication::super_admin_auth::verify_super_admin_login;
 use crate::components::api::lawyer_onboarding::{list_pending, get_detail, approve_lawyer, reject_lawyer, delete_lawyer};
+use crate::components::api::superadmin_screening::{list_screenings, get_screening, approve_screening, reject_screening};
 use crate::components::api::approval_status::get_approval_status;
 use crate::components::api::badge::get_lawyer_badge;
 
@@ -204,6 +205,12 @@ async fn main() -> std::io::Result<()> {
             .route("/api/superadmin/lawyers/{npub}/reject", web::post().to(reject_lawyer))
             .route("/api/superadmin/lawyers/{npub}/delete", web::delete().to(delete_lawyer))
             .route("/api/superadmin/lawyers/{npub}", web::get().to(get_detail))
+
+            // Super Admin — Certificate of Indigency Screening
+            .route("/api/superadmin/screenings", web::get().to(list_screenings))
+            .route("/api/superadmin/screenings/{id}/approve", web::post().to(approve_screening))
+            .route("/api/superadmin/screenings/{id}/reject", web::post().to(reject_screening))
+            .route("/api/superadmin/screenings/{id}", web::get().to(get_screening))
 
             // Lawyer — Badge and approval status
             .route("/api/lawyers/badge", web::get().to(get_lawyer_badge))
