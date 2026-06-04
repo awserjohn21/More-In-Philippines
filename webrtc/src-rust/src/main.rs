@@ -23,6 +23,7 @@ use crate::components::authentication::client_auth::verify_login;
 use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promote_user, verify_id, sign_lawyer};
 use crate::components::authentication::super_admin_auth::verify_super_admin_login;
 use crate::components::api::lawyer_onboarding::{list_pending, get_detail, approve_lawyer, reject_lawyer, delete_lawyer};
+use crate::components::api::approval_status::get_approval_status;
 use crate::components::api::badge::get_lawyer_badge;
 
 use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyers, log_location, get_lawyer_unavailable_slots, get_my_unavailable_slots, add_unavailable_slot, add_booked_slot, get_user_bookings_from_a_lawyer, store_probono_docs};
@@ -204,8 +205,9 @@ async fn main() -> std::io::Result<()> {
             .route("/api/superadmin/lawyers/{npub}/delete", web::delete().to(delete_lawyer))
             .route("/api/superadmin/lawyers/{npub}", web::get().to(get_detail))
 
-            // Lawyer — Badge
-            .route("/api/lawyers/badge", web::get().to(get_lawyer_badge))            
+            // Lawyer — Badge and approval status
+            .route("/api/lawyers/badge", web::get().to(get_lawyer_badge))
+            .route("/api/lawyers/approval-status", web::get().to(get_approval_status))            
 
             // Database
             .route("/lawyer_unavailable_slots", web::get().to(get_my_unavailable_slots))
