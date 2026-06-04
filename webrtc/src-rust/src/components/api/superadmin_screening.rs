@@ -5,6 +5,23 @@ use crate::components::api::aws::presign_document_key;
 use crate::components::authentication::global_auth::check_auth_bearer;
 use crate::components::structs::screening::ScreeningSubmission;
 
+/// List item returned by GET /api/superadmin/screenings — includes the assigned
+/// lawyer's name resolved via a lateral join on affidavit_screening_submissions.
+#[derive(Debug, serde::Serialize, sqlx::FromRow)]
+pub struct SuperAdminScreeningItem {
+    pub id: i64,
+    pub client_id: i32,
+    pub lawyer_id: i32,
+    pub lawyer_name: Option<String>,
+    pub status: String,
+    pub reviewer_notes: Option<String>,
+    pub created_at: chrono::NaiveDateTime,
+    pub updated_at: Option<chrono::NaiveDateTime>,
+    pub classification_label: Option<String>,
+    pub classification_confidence: Option<f64>,
+    pub processing_state: Option<String>,
+}
+
 fn require_super_admin(req: &HttpRequest) -> Result<(), HttpResponse> {
     let claims = match check_auth_bearer(req) {
         Ok(c) => c,
@@ -53,24 +70,50 @@ pub async fn list_screenings(
     }
 
     let result = if let Some(status) = &query.status {
-        sqlx::query_as::<_, ScreeningSubmission>(
-            "SELECT id, client_id, lawyer_id, certificate_key, status, reviewer_notes,
-                    created_at, updated_at, classification_label, classification_confidence,
-                    processing_state
-             FROM screening_submissions
-             WHERE status = $1
-             ORDER BY created_at DESC",
+        sqlx::query_as::<_, SuperAdminScreeningItem>(
+            "SELECT ss.id, ss.client_id, ss.lawyer_id,
+                    COALESCE(sub.full_name, u.npub) AS lawyer_name,
+                    ss.status, ss.reviewer_notes,
+                    ss.created_at, ss.updated_at,
+                    ss.classification_label, ss.classification_confidence,
+                    ss.processing_state
+             FROM screening_submissions ss
+             LEFT JOIN users u ON u.id = ss.lawyer_id
+             LEFT JOIN LATERAL (
+                 SELECT full_name
+                 FROM affidavit_screening_submissions
+                 WHERE lawyer_id = ss.lawyer_id
+                   AND full_name IS NOT NULL
+                   AND full_name <> ''
+                 ORDER BY created_at DESC
+                 LIMIT 1
+             ) sub ON true
+             WHERE ss.status = $1
+             ORDER BY ss.created_at DESC",
         )
         .bind(status)
         .fetch_all(pool.get_ref())
         .await
     } else {
-        sqlx::query_as::<_, ScreeningSubmission>(
-            "SELECT id, client_id, lawyer_id, certificate_key, status, reviewer_notes,
-                    created_at, updated_at, classification_label, classification_confidence,
-                    processing_state
-             FROM screening_submissions
-             ORDER BY created_at DESC",
+        sqlx::query_as::<_, SuperAdminScreeningItem>(
+            "SELECT ss.id, ss.client_id, ss.lawyer_id,
+                    COALESCE(sub.full_name, u.npub) AS lawyer_name,
+                    ss.status, ss.reviewer_notes,
+                    ss.created_at, ss.updated_at,
+                    ss.classification_label, ss.classification_confidence,
+                    ss.processing_state
+             FROM screening_submissions ss
+             LEFT JOIN users u ON u.id = ss.lawyer_id
+             LEFT JOIN LATERAL (
+                 SELECT full_name
+                 FROM affidavit_screening_submissions
+                 WHERE lawyer_id = ss.lawyer_id
+                   AND full_name IS NOT NULL
+                   AND full_name <> ''
+                 ORDER BY created_at DESC
+                 LIMIT 1
+             ) sub ON true
+             ORDER BY ss.created_at DESC",
         )
         .fetch_all(pool.get_ref())
         .await
