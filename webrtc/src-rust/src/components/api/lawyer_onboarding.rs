@@ -7,6 +7,7 @@ use chrono::Utc;
 use crate::components::api::aws::presign_document_key;
 use crate::components::authentication::global_auth::check_auth_bearer;
 use crate::components::services::badge_generator::generate_badge_image;
+use crate::components::services::dm_sender::spawn_approval_dm;
 use crate::components::structs::auth::{PendingLawyerItem, ReviewLawyerRequest};
 
 /// Returns the image URL for Super Admin display.
@@ -261,6 +262,11 @@ pub async fn approve_lawyer(
         }
         Ok(_) => {
             attempt_badge_generation(&npub, pool.get_ref()).await;
+            spawn_approval_dm(
+                npub.clone(),
+                "Your Auto Drafter lawyer account has been approved. \
+                 Log in to MIL - Offline to access your badge.".to_string(),
+            );
             HttpResponse::Ok().json(serde_json::json!({
                 "status": "ok",
                 "message": "Lawyer approved"
@@ -381,10 +387,19 @@ pub async fn reject_lawyer(
                 "code": "NOT_FOUND"
             }))
         }
-        Ok(_) => HttpResponse::Ok().json(serde_json::json!({
-            "status": "ok",
-            "message": "Lawyer rejected"
-        })),
+        Ok(_) => {
+            spawn_approval_dm(
+                npub.clone(),
+                format!(
+                    "Your Auto Drafter lawyer account application was rejected. Reason: {}",
+                    feedback
+                ),
+            );
+            HttpResponse::Ok().json(serde_json::json!({
+                "status": "ok",
+                "message": "Lawyer rejected"
+            }))
+        }
         Err(e) => {
             eprintln!("DB error rejecting lawyer: {:?}", e);
             HttpResponse::InternalServerError().json(serde_json::json!({

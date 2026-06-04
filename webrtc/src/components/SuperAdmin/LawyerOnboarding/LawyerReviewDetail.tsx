@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   Box, Typography, Button, Stack, Chip, LinearProgress,
@@ -17,8 +17,6 @@ import CloseIcon from "@mui/icons-material/Close";
 import ZoomInIcon from "@mui/icons-material/ZoomIn";
 import ZoomOutIcon from "@mui/icons-material/ZoomOut";
 import api from "../../Utils/apiClient";
-import { sendNip04DM } from "../../Utils/senddm";
-import { getNamespacedAccountInfo } from "../../Utils/AuthContext";
 import { showAlert } from "../../Utils/AlertContext";
 
 interface LawyerDetail {
@@ -40,8 +38,6 @@ interface LawyerDetail {
   affidavit_url: string | null;
   selfie_url: string | null;
 }
-
-const RELAYS = ["wss://relay.damus.io", "wss://nos.lol", "wss://relay.nostr.band"];
 
 const toExternalUrl = (url: string) =>
   /^https?:\/\//i.test(url) ? url : `https://${url}`;
@@ -203,23 +199,11 @@ function LawyerReviewDetail() {
       .finally(() => setLoading(false));
   }, [npub]);
 
-  const sendDM = async (recipientNpub: string, message: string) => {
-    try {
-      const accountInfo = getNamespacedAccountInfo("super_admin");
-      const senderNsec = accountInfo.nsec as string | undefined;
-      if (!senderNsec) return;
-      await sendNip04DM({ relays: RELAYS, senderNsec, recipientNpub, message });
-    } catch (e) {
-      console.warn("DM send failed (non-fatal):", e);
-    }
-  };
-
   const handleApprove = async () => {
     if (!npub || !lawyer) return;
     setActing(true);
     try {
       await api.post(`/api/superadmin/lawyers/${encodeURIComponent(npub)}/approve`);
-      await sendDM(npub, `Your MIL - Online lawyer account has been approved by a Super Admin. You can now log in at the Admin portal.`);
       showAlert(`${lawyer.full_name ?? npub} approved successfully.`, "success");
       navigate("/superadmin/lawyers");
     } catch (e: unknown) {
@@ -239,7 +223,6 @@ function LawyerReviewDetail() {
     setActing(true);
     try {
       await api.post(`/api/superadmin/lawyers/${encodeURIComponent(npub)}/reject`, { feedback: rejectFeedback.trim() });
-      await sendDM(npub, `Your MIL - Online lawyer account application was rejected. Reason: ${rejectFeedback.trim()}`);
       showAlert(`${lawyer.full_name ?? npub} rejected.`, "warning");
       navigate("/superadmin/lawyers");
     } catch (e: unknown) {
