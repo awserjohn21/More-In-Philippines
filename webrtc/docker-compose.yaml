@@ -34,6 +34,7 @@ services:
       DATABASE_URL: ${DATABASE_URL}
       USE_HTTPS: "false" # Example of another environment variable
       JWT_SECRET: ${JWT_SECRET}
+      AUTODRAFTER_SECRET: ${AUTODRAFTER_SECRET} # Required for /api/badge lawyer attestation signing
       # Any other necessary environment variables for your Rust server
     depends_on:
       test-db:
