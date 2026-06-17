@@ -1,3 +1,4 @@
+// src/services/invoice.rs
 use sqlx::{Pool, Postgres, Row};
 use tokio::time::{interval, Duration};
 
@@ -13,6 +14,7 @@ pub async fn cleanup_expired_invoices(db: Pool<Postgres>) {
         let result = sqlx::query(
             "DELETE FROM invoices 
              WHERE paid = FALSE 
+             AND forwarded_to_lawyer = FALSE
              AND created_at < CURRENT_TIMESTAMP - INTERVAL '5 minutes'
              RETURNING id",
         )

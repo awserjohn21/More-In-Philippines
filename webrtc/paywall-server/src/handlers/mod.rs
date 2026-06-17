@@ -1,3 +1,4 @@
+// src/handlers/mod.rs
+pub mod btcpay_onchain;
 pub mod invoice;
 pub mod probono;
-pub mod ldk_onchain;

@@ -1,0 +1,12 @@
+// Library crate for paywall so integration tests (and other bins) can
+// access internal modules like `services`, `config`, etc.
+//
+// The module structure mirrors `src/main.rs`.
+
+pub mod config;
+pub mod database;
+pub mod handlers;
+pub mod models;
+pub mod services;
+pub mod utils;
+
