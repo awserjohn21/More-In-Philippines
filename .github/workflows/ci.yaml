@@ -29,7 +29,6 @@ jobs:
           DATABASE_URL=${{ secrets.DATABASE_URL }}
           JWT_SECRET=${{ secrets.JWT_SECRET }}
           USE_HTTPS=${{ secrets.USE_HTTPS }}
-          AUTODRAFTER_SECRET=${{ secrets.AUTODRAFTER_SECRET }}
           EOF
 
       - name: Build and run tests
