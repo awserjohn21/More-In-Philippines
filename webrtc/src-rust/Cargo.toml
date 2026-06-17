@@ -1,3 +1,7 @@
+[workspace]
+members = [".", "paywall"]
+resolver = "2"
+
 [package]
 name = "src-rust"
 version = "0.1.0"
