@@ -1,21 +1,41 @@
-import { Accordion, Button, Form } from "react-bootstrap";
-import { FaBolt } from "react-icons/fa";
+import { Box, Typography, TextField, Button, Stack } from "@mui/material";
 
 export default function LightningSettings() {
-    return (
-        <Accordion.Item eventKey="4" className="border rounded-3">
-            <Accordion.Header className="pe-4 fw-semibold">
-                <FaBolt className="me-2 text-primary" /> Lightning URL
-            </Accordion.Header>
-            <Accordion.Body className="bg-light">
-                <Form>
-                    <Form.Group className="mb-3">
-                        <Form.Label>Lightning URL</Form.Label>
-                        <Form.Control type="text" placeholder="Enter Lightning URL" />
-                    </Form.Group>
-                    <Button variant="primary">Update Lightning</Button>
-                </Form>
-            </Accordion.Body>
-        </Accordion.Item>
-    );
+  return (
+    <Box>
+      <Box
+        sx={{
+          borderLeft: "3px solid",
+          borderColor: "primary.light",
+          pl: 1.5,
+          py: 0.75,
+          bgcolor: "grey.50",
+          borderRadius: "0 4px 4px 0",
+          mb: 3,
+        }}
+      >
+        <Typography variant="body2" color="text.secondary">
+          A Lightning URL (lud16) lets others send you Bitcoin micropayments directly.
+          This is optional — leave it empty if you don't use Bitcoin Lightning.
+        </Typography>
+      </Box>
+
+      <Stack spacing={2.5}>
+        <TextField
+          label="Lightning URL"
+          placeholder="Enter Lightning URL"
+          size="small"
+          fullWidth
+        />
+        <Button
+          variant="contained"
+          size="large"
+          fullWidth
+          sx={{ textTransform: "none", fontWeight: 600 }}
+        >
+          Update Lightning
+        </Button>
+      </Stack>
+    </Box>
+  );
 }

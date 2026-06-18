@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import { LoginType, RegisterType, IdType, SignupType, ProfileType, TokenType } from './AuthTypes';
+import { LoginType, RegisterType, IdType, SignupType, ProfileType, TokenType, AffidavitType } from './AuthTypes';
+import { getActiveAuthContext, setActiveAuthContext } from '../Utils/AuthContext';
 
 
 /** Zustand store for login form (email, password, nsec) and setters/clear. */
@@ -79,9 +80,40 @@ export const useSignupState = create<SignupType>((set) => ({
     clearFormData: () => set({ formData: { name: "", email: "", password: "", id: "", face: "" } })
 }))
 
+/** Zustand store for affidavit generation form (Step 2). */
+export const useAffidavitState = create<AffidavitType>((set) => ({
+    formData: {
+        npub: "",
+        submissionId: null,
+        firstName: "",
+        middleInitial: "",
+        lastName: "",
+        country: "",
+        address: "",
+        idCardImage: "",
+        lawyerRegistryWebsite: "",
+        generatedPdfBlob: null,
+        uploadedAffidavit: "",
+    },
+    setFormData: (key, value) => set((state) => ({
+        formData: {
+            ...state.formData,
+            [key]: value
+        }
+    })),
+    clearFormData: () => set({ formData: { npub: "", submissionId: null, firstName: "", middleInitial: "", lastName: "", country: "", address: "", idCardImage: "", lawyerRegistryWebsite: "", generatedPdfBlob: null, uploadedAffidavit: "" } })
+}))
+
 /** In-memory auth store: access token only (not persisted). Used for Bearer auth and refresh. */
 export const useTokenState = create<TokenType>((set) => ({
     accessToken: null,
+    npub: null,
+    authContext: getActiveAuthContext(),
     setAccessToken: (token) => set({ accessToken: token }),
-    clearAccessToken: () => set({ accessToken: null })
+    setNpub: (npub) => set({ npub }),
+    setAuthContext: (context) => {
+        setActiveAuthContext(context);
+        set({ authContext: context });
+    },
+    clearAccessToken: () => set({ accessToken: null, npub: null })
 }))

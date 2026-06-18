@@ -1,5 +1,17 @@
 import { useEffect, useState } from "react";
-import { Container, Accordion } from "react-bootstrap";
+import {
+    Box,
+    Typography,
+    Avatar,
+    Tabs,
+    Tab,
+} from "@mui/material";
+import ManageAccountsIcon from "@mui/icons-material/ManageAccounts";
+import KeyIcon from "@mui/icons-material/Key";
+import RouterIcon from "@mui/icons-material/Router";
+import StorageIcon from "@mui/icons-material/Storage";
+import BoltIcon from "@mui/icons-material/Bolt";
+import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
 
 import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal";
 import api from "../Utils/apiClient";
@@ -11,9 +23,14 @@ import LightningSettings from "./components/Lightning";
 import ServerSettings from "./components/Servers";
 import ProBonoCodeManager from "./components/ProBonoCodeManager";
 
+const defaultBannerPic = "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTK1t1LCBqSBTxyrVY0xy_7fXXi9Sn1GdaSJQ&s";
+const defaultProfilePic = "https://www.pngall.com/wp-content/uploads/5/Profile-Male-PNG.png";
 
-/** Profile page: fetches user and Nostr metadata, shows accordion sections (Account, Relays, Keys, Lightning, Servers, Pro Bono). */
+const tabSx = { textTransform: "none", fontWeight: 600, minHeight: 56 };
+
+/** Profile page: hero identity card + tabbed settings panels. */
 function Profile() {
+    const [activeTab, setActiveTab] = useState(0);
     const [npub, setNpub] = useState("");
     const [name, setName] = useState("");
     const [picture, setPicture] = useState<string | null>(null);
@@ -25,84 +42,148 @@ function Profile() {
     const [bannerPreview, setBannerPreview] = useState<string | null>(null);
     const [address, setAddress] = useState<string>("");
 
-
     /** Fetches current user from API and Nostr metadata (name, picture, bio, lud16, banner). */
     useEffect(() => {
         const fetchUser = async () => {
             try {
                 const db_result = await api.get(`/db_api/user`);
-                console.log("db_user", db_result.data);
-
                 const user = db_result.data.user;
-                setNpub(user.npub);
                 setLawyerId(user.id);
 
-                const npub = db_result.data.user.npub;
-                setNpub(npub);
+                const userNpub = db_result.data.user.npub;
+                setNpub(userNpub);
 
-                const pubkey = convertToHex(npub);
+                const pubkey = convertToHex(userNpub);
                 const metadata = await fetchMetadata(pubkey as string);
 
-                const username = metadata?.display_name || metadata?.name || npub;
-                const profilePic = metadata?.picture
-                    || "https://www.pngall.com/wp-content/uploads/5/Profile-Male-PNG.png";
+                const username = metadata?.display_name || metadata?.name || userNpub;
+                const profilePic = metadata?.picture || defaultProfilePic;
 
-                const bio = metadata?.about || "";
-                const address = metadata?.address || "";
-                const lnUrl = metadata?.lud16 || "";
-
-                const banner = metadata?.banner || "";
-                setBanner(banner);
-
-                setBio(bio);
-                setLnUrl(lnUrl);
-                setAddress(address);
+                setBanner(metadata?.banner || "");
+                setBio(metadata?.about || "");
+                setLnUrl(metadata?.lud16 || "");
+                setAddress(metadata?.address || "");
                 setName(username);
                 setPicture(profilePic);
                 setPreview(profilePic);
-
             } catch (err) {
                 console.error(err);
-                
             }
         };
         fetchUser();
     }, []);
 
+    const truncatedNpub = npub
+        ? `${npub.slice(0, 12)}…${npub.slice(-8)}`
+        : "";
+
     return (
-        <Container className="bg-white border border-2 border-dark rounded-4 shadow-sm mt-5 p-4"
-            style={{ maxWidth: "800px" }}>
+        <Box sx={{ minHeight: "100vh", bgcolor: "grey.50", py: 5 }}>
+            <Box sx={{ maxWidth: 800, mx: "auto", px: { xs: 2, sm: 3 } }}>
+                {/* Hero card */}
+                <Box
+                    sx={{
+                        bgcolor: "background.paper",
+                        borderRadius: 3,
+                        overflow: "hidden",
+                        boxShadow: "0 2px 12px rgba(0,0,0,0.06)",
+                        mb: 2,
+                    }}
+                >
+                    <Box
+                        component="img"
+                        src={bannerPreview || banner || defaultBannerPic}
+                        sx={{
+                            width: "100%",
+                            height: 160,
+                            objectFit: "cover",
+                            display: "block",
+                        }}
+                    />
+                    <Box sx={{ textAlign: "center", mt: -7, pb: 3 }}>
+                        <Avatar
+                            src={preview || picture || defaultProfilePic}
+                            sx={{
+                                width: 100,
+                                height: 100,
+                                border: "4px solid",
+                                borderColor: "background.paper",
+                                mx: "auto",
+                                boxShadow: "0 2px 12px rgba(0,0,0,0.12)",
+                            }}
+                        />
+                        <Typography variant="h6" sx={{ fontWeight: 700, mt: 1 }}>
+                            {name || "Loading…"}
+                        </Typography>
+                        {truncatedNpub && (
+                            <Typography
+                                variant="caption"
+                                color="text.secondary"
+                                sx={{ fontFamily: "monospace" }}
+                            >
+                                {truncatedNpub}
+                            </Typography>
+                        )}
+                    </Box>
+                </Box>
 
-            <h1 className="mb-4 text-center fw-bold">Profile Settings</h1>
+                {/* Settings card */}
+                <Box
+                    sx={{
+                        bgcolor: "background.paper",
+                        borderRadius: 3,
+                        boxShadow: "0 2px 12px rgba(0,0,0,0.06)",
+                    }}
+                >
+                    <Tabs
+                        value={activeTab}
+                        onChange={(_, v) => setActiveTab(v)}
+                        variant="scrollable"
+                        scrollButtons="auto"
+                        sx={{ borderBottom: 1, borderColor: "divider", px: 2 }}
+                    >
+                        <Tab icon={<ManageAccountsIcon />} iconPosition="start" label="Account" sx={tabSx} />
+                        <Tab icon={<KeyIcon />} iconPosition="start" label="Keys" sx={tabSx} />
+                        <Tab icon={<RouterIcon />} iconPosition="start" label="Relays" sx={tabSx} />
+                        <Tab icon={<StorageIcon />} iconPosition="start" label="Servers" sx={tabSx} />
+                        <Tab icon={<BoltIcon />} iconPosition="start" label="Lightning" sx={tabSx} />
+                        {lawyerId !== null && (
+                            <Tab icon={<CalendarMonthIcon />} iconPosition="start" label="Pro Bono" sx={tabSx} />
+                        )}
+                    </Tabs>
 
-            <Accordion defaultActiveKey="0" flush>
-                <AccountSettings
-                    name={name}
-                    setName={setName}
-                    picture={picture}
-                    setPicture={setPicture}
-                    preview={preview}
-                    setPreview={setPreview}
-                    lnUrl={lnUrl}
-                    setLnUrl={setLnUrl}
-                    bio={bio}
-                    setBio={setBio}
-                    banner={banner}
-                    setBanner={setBanner}
-                    bannerPreview={bannerPreview}
-                    setBannerPreview={setBannerPreview}
-                    address={address}
-                    setAddress={setAddress}
-                />
-                <RelaySettings />
-                <ServerSettings />
-                <AccountKeys npub={npub} />
-                {/* <LightningSettings /> */}
-                <LightningSettings />
-                {lawyerId !== null && <ProBonoCodeManager lawyerId={lawyerId} />}
-
-            </Accordion>
-        </Container>
+                    <Box sx={{ p: { xs: 3, sm: 4 } }}>
+                        {activeTab === 0 && (
+                            <AccountSettings
+                                name={name}
+                                setName={setName}
+                                picture={picture}
+                                setPicture={setPicture}
+                                preview={preview}
+                                setPreview={setPreview}
+                                lnUrl={lnUrl}
+                                setLnUrl={setLnUrl}
+                                bio={bio}
+                                setBio={setBio}
+                                banner={banner}
+                                setBanner={setBanner}
+                                bannerPreview={bannerPreview}
+                                setBannerPreview={setBannerPreview}
+                                address={address}
+                                setAddress={setAddress}
+                            />
+                        )}
+                        {activeTab === 1 && <AccountKeys npub={npub} />}
+                        {activeTab === 2 && <RelaySettings />}
+                        {activeTab === 3 && <ServerSettings />}
+                        {activeTab === 4 && <LightningSettings />}
+                        {activeTab === 5 && lawyerId !== null && (
+                            <ProBonoCodeManager lawyerId={lawyerId} />
+                        )}
+                    </Box>
+                </Box>
+            </Box>
+        </Box>
     );
 }
 

@@ -12,6 +12,7 @@ export const useCallTypes = create<CallState>((set) => ({
   peers: {},
   remotePeerIds: [],
   localPeerId: "",
+  participants: {},
 
 
   /** Set or update the peers map. */
@@ -32,12 +33,30 @@ export const useCallTypes = create<CallState>((set) => ({
     })),
   /** Set the local PeerJS id. */
   setLocalPeerId: (id) => set({ localPeerId: id }),
+  /** Upsert participant display name by peer id. */
+  upsertParticipant: (peerId, displayName) =>
+    set((state) => ({
+      participants: {
+        ...state.participants,
+        [peerId]: displayName || "Participant",
+      },
+    })),
+  /** Remove participant by peer id. */
+  removeParticipant: (peerId) =>
+    set((state) => {
+      const nextParticipants = { ...state.participants };
+      delete nextParticipants[peerId];
+      return { participants: nextParticipants };
+    }),
+  /** Clear all participants in roster. */
+  clearParticipants: () => set({ participants: {} }),
   /** Reset all call state and refs. */
   reset: () =>
     set({
       peers: {},
       remotePeerIds: [],
       localPeerId: "",
+      participants: {},
       peerRef: { current: null },
       socketRef: { current: null },
       localStreamRef: { current: null },

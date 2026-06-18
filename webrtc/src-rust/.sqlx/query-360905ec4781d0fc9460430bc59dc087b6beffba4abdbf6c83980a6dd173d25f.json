@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE rooms SET user_count = GREATEST(user_count + $1, 0) WHERE room_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "360905ec4781d0fc9460430bc59dc087b6beffba4abdbf6c83980a6dd173d25f"
+}

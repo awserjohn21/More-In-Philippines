@@ -1,6 +1,24 @@
-import { Accordion, Form, Button, ListGroup, InputGroup, Badge } from "react-bootstrap";
-import { FaTrash, FaServer, FaArrowUp } from "react-icons/fa";
 import { useState } from "react";
+import {
+  Box,
+  Typography,
+  TextField,
+  Button,
+  FormControl,
+  FormHelperText,
+  InputLabel,
+  Select,
+  MenuItem,
+  List,
+  ListItem,
+  ListItemText,
+  IconButton,
+  Chip,
+  Divider,
+} from "@mui/material";
+import DeleteIcon from "@mui/icons-material/Delete";
+import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
+import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 import { useNostrState } from "../../States/NostrStates";
 import { publishServerListExt } from "../../Utils/NostrUtilsExt";
 
@@ -11,7 +29,7 @@ function ServerSettings() {
     removeServer,
     setServers,
     serverType,
-    setServerType
+    setServerType,
   } = useNostrState();
 
   const [serverInput, setServerInput] = useState("");
@@ -26,107 +44,173 @@ function ServerSettings() {
   const makePreferred = async (server: string) => {
     const newList = [server, ...servers.filter((s) => s !== server)];
     setServers(newList);
-
     try {
       await publishServerListExt(newList);
-      console.log("Published server list with new preferred:", newList);
     } catch (error) {
       console.error("Failed to publish server list:", error);
     }
   };
 
   return (
-    <Accordion.Item eventKey="2" className="border rounded-3">
-      <Accordion.Header className="pe-4 fw-semibold">
-        <div className="d-flex align-items-center">
-          <FaServer size={20} className="me-2 text-primary" />
-          Media Server
-        </div>
-      </Accordion.Header>
+    <Box>
+      <Box
+        sx={{
+          borderLeft: "3px solid",
+          borderColor: "primary.light",
+          pl: 1.5,
+          py: 0.75,
+          bgcolor: "grey.50",
+          borderRadius: "0 4px 4px 0",
+          mb: 3,
+        }}
+      >
+        <Typography variant="body2" color="text.secondary">
+          Controls where your profile picture and banner are stored. Auto Drafter uses AWS S3
+          by default; no setup required.
+        </Typography>
+      </Box>
 
-      <Accordion.Body className="bg-light">
+      <FormControl fullWidth size="small" sx={{ mb: 3 }}>
+        <InputLabel>Media Server Type</InputLabel>
+        <Select
+          value={serverType}
+          label="Media Server Type"
+          onChange={(e) => setServerType(e.target.value as "s3" | "blossom")}
+        >
+          <MenuItem value="s3">AWS S3</MenuItem>
+          <MenuItem value="blossom">Blossom Server</MenuItem>
+        </Select>
+        <FormHelperText>
+          Switch to Blossom only if you operate your own media server.
+        </FormHelperText>
+      </FormControl>
 
-        {/* SELECT SERVER TYPE */}
-        <Form.Group className="mb-3">
-          <Form.Label>Select Media Server Type</Form.Label>
-          <Form.Select
-            value={serverType}
-            onChange={(e) => {
-              const newType = e.target.value as "s3" | "blossom";
-              setServerType(newType);
+      {serverType === "blossom" && (
+        <>
+          {/* Blossom server list */}
+          <Typography
+            variant="caption"
+            sx={{
+              fontWeight: 600,
+              textTransform: "uppercase",
+              letterSpacing: 0.5,
+              color: "text.secondary",
+              display: "block",
+              mb: 1,
             }}
           >
-            <option value="s3">AWS S3</option>
-            <option value="blossom">Blossom Server</option>
-          </Form.Select>
-        </Form.Group>
+            Your Blossom Servers
+          </Typography>
 
-        {/* BLOSSOM UI */}
-        {serverType === "blossom" && (
-          <>
-            {/* Add Blossom Server */}
-            <Form onSubmit={handleAddServer} className="mb-3">
-              <Form.Label>Add Blossom Server</Form.Label>
-              <InputGroup>
-                <Form.Control
-                  type="text"
-                  placeholder="https://example.com/upload"
-                  value={serverInput}
-                  onChange={(e) => setServerInput(e.target.value)}
-                />
-                <Button type="submit" variant="primary">
-                  Add
-                </Button>
-              </InputGroup>
-            </Form>
+          <Box
+            sx={{
+              borderLeft: "3px solid",
+              borderColor: "primary.light",
+              pl: 1.5,
+              py: 0.75,
+              bgcolor: "grey.50",
+              borderRadius: "0 4px 4px 0",
+              mb: 2,
+            }}
+          >
+            <Typography variant="body2" color="text.secondary">
+              Blossom servers store your media files. The first server in the list is used by default.
+            </Typography>
+          </Box>
 
-            {/* Server List */}
-            <ListGroup>
-              {servers.length === 0 && (
-                <ListGroup.Item className="text-muted">
-                  No Blossom servers added yet.
-                </ListGroup.Item>
-              )}
-
+          {servers.length === 0 ? (
+            <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center", py: 2, mb: 0 }}>
+              No Blossom servers added yet.
+            </Typography>
+          ) : (
+            <List disablePadding sx={{ border: 1, borderColor: "divider", borderRadius: 1 }}>
               {servers.map((server, index) => (
-                <ListGroup.Item
+                <ListItem
                   key={server}
-                  className="d-flex justify-content-between align-items-center"
-                >
-                  <div>
-                    {server}
-                    {index === 0 && (
-                      <Badge bg="success" className="ms-2">
-                        Preferred
-                      </Badge>
-                    )}
-                  </div>
-
-                  <div className="d-flex gap-2">
-                    {index > 0 && (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => makePreferred(server)}
+                  divider={index < servers.length - 1}
+                  secondaryAction={
+                    <Box sx={{ display: "flex", gap: 0.5 }}>
+                      {index > 0 && (
+                        <IconButton
+                          size="small"
+                          onClick={() => makePreferred(server)}
+                          title="Make preferred"
+                          sx={{ color: "primary.main" }}
+                        >
+                          <ArrowUpwardIcon fontSize="small" />
+                        </IconButton>
+                      )}
+                      <IconButton
+                        size="small"
+                        onClick={() => removeServer(server)}
+                        sx={{ color: "error.main" }}
                       >
-                        <FaArrowUp size={14} />
-                      </Button>
-                    )}
-                    <Button
-                      variant="danger"
-                      size="sm"
-                      onClick={() => removeServer(server)}
-                    >
-                      <FaTrash size={14} />
-                    </Button>
-                  </div>
-                </ListGroup.Item>
+                        <DeleteIcon fontSize="small" />
+                      </IconButton>
+                    </Box>
+                  }
+                >
+                  <ListItemText
+                    primary={
+                      <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+                        <Typography
+                          variant="body2"
+                          sx={{ fontFamily: "monospace", fontSize: "0.82rem", wordBreak: "break-all" }}
+                        >
+                          {server}
+                        </Typography>
+                        {index === 0 && (
+                          <Chip label="Preferred" color="success" size="small" />
+                        )}
+                      </Box>
+                    }
+                  />
+                </ListItem>
               ))}
-            </ListGroup>
-          </>
-        )}
-      </Accordion.Body>
-    </Accordion.Item>
+            </List>
+          )}
+
+          <Divider sx={{ my: 3 }} />
+
+          {/* Add server section */}
+          <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, mb: 1 }}>
+            <Typography
+              variant="caption"
+              sx={{
+                fontWeight: 600,
+                textTransform: "uppercase",
+                letterSpacing: 0.5,
+                color: "text.secondary",
+              }}
+            >
+              Add Blossom Server
+            </Typography>
+            <WarningAmberIcon sx={{ fontSize: 14, color: "warning.main" }} />
+          </Box>
+          <Box
+            component="form"
+            onSubmit={handleAddServer}
+            sx={{ display: "flex", gap: 1, alignItems: "flex-start" }}
+          >
+            <TextField
+              value={serverInput}
+              onChange={(e) => setServerInput(e.target.value)}
+              placeholder="https://example.com/upload"
+              size="small"
+              fullWidth
+              helperText="Blossom servers are not monitored by Auto Drafter. Only add if you control and maintain the server."
+            />
+            <Button
+              type="submit"
+              variant="contained"
+              sx={{ textTransform: "none", flexShrink: 0, fontWeight: 600, mt: 0.25 }}
+            >
+              Add
+            </Button>
+          </Box>
+        </>
+      )}
+    </Box>
   );
 }
 

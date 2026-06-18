@@ -77,8 +77,14 @@ export const isLookingUp = (landmarks: faceapi.FaceLandmarks68): boolean => {
   const leftEye = landmarks.getLeftEye();
   const rightEye = landmarks.getRightEye();
 
-  const avgEyeY = (leftEye[1].y + rightEye[1].y) / 2;
+  const avgEyeY =
+    ([...leftEye, ...rightEye].reduce((sum, pt) => sum + pt.y, 0)) /
+    (leftEye.length + rightEye.length);
 
-  // If nose Y is significantly higher than eyes, the user is looking up
-  return nose.y < avgEyeY - 10;
+  // Threshold scales with face size: 5% of inter-eye distance is forgiving
+  // at any camera distance instead of a fixed pixel value.
+  const interEyeDist = getDistance(leftEye[0], rightEye[rightEye.length - 1]);
+  const threshold = interEyeDist * 0.05;
+
+  return nose.y < avgEyeY - threshold;
 };

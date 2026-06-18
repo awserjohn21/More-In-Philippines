@@ -99,11 +99,14 @@ Create a `.env` file in the `webrtc` directory. The app expects:
 # Backend API (required for rooms, auth, lawyers, booking, etc.)
 VITE_API_URL=http://localhost:6969
 
+# Presence websocket for session roster / occupancy. If omitted, the app uses VITE_API_URL.
+VITE_WS_URL_PRESENCE=http://localhost:6969
+
 # WebSocket for Yjs (collaborative editor). Use ws:// or wss://
 VITE_WS_URL_QUILL=ws://localhost:1234
 
-# WebSocket for PeerJS / WebRTC signaling
-VITE_WS_URL_PEER=ws://localhost:9000
+# Base URL for PeerJS / WebRTC signaling
+VITE_WS_URL_PEER=ws://localhost:9000/peerjs
 
 # Optional: paywall / Lightning
 VITE_PAYWALL_SERVER_URL=
@@ -132,6 +135,7 @@ Create a `.env` (or `.env.test`) next to `docker-compose.yaml` with at least:
 ```env
 DATABASE_URL=postgres://postgres:yourpassword@server:5432/your_db_name
 JWT_SECRET=YourRandomSecretKey
+AUTODRAFTER_SECRET=[redacted]
 POSTGRES_DB=your_db_name
 POSTGRES_USER=postgres
 POSTGRES_PASSWORD=yourpassword
@@ -148,7 +152,9 @@ Backend will be at `http://localhost:6969`. Point `VITE_API_URL` to that.
 
 **Option B — Run backend locally**
 
-Set `DATABASE_URL` and `JWT_SECRET`, then build and run the Rust server (see `src-rust/` and any backend README or Makefile).
+Set `DATABASE_URL`, `JWT_SECRET`, and `AUTODRAFTER_SECRET`, then build and run the Rust server (see `src-rust/` and any backend README or Makefile).
+
+`AUTODRAFTER_SECRET` is required for `/api/badge` and lawyer attestation signing. It must be a valid 32-byte secp256k1 private key in hex format.
 
 ### 5. Optional: Yjs WebSocket server (collaborative editing)
 
@@ -162,7 +168,7 @@ Set `VITE_WS_URL_QUILL=ws://localhost:1234` in `.env`. The `package.json` script
 
 ### 6. Optional: PeerJS / signaling server
 
-For WebRTC, the app expects a PeerJS server (or compatible signaling) at `VITE_WS_URL_PEER` (e.g. `ws://localhost:9000`). Start the `peer` server according to your setup so video/signaling works.
+For WebRTC, the app expects a PeerJS server (or compatible signaling) at `VITE_WS_URL_PEER` (e.g. `ws://localhost:9000/peerjs`). Session presence and room occupancy use the Rust backend websocket at `/ws/{room_id}` on the API server, not the PeerJS server.
 
 ### 7. Production build
 

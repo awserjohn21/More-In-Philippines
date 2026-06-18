@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import { useEffect } from "react";
 import { generateSecretKey, getPublicKey, nip19 } from "nostr-tools";
 
 export default function GenerateKey() {

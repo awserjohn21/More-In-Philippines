@@ -1,4 +1,5 @@
-import Swal from "sweetalert2";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { Alert as MuiAlert, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, Button, Snackbar } from "@mui/material";
 
 /**
  * Possible visual variants for an alert modal.
@@ -11,40 +12,143 @@ export interface AlertState {
     variant: AlertVariant;
 }
 
-/** Shows a SweetAlert2 modal with the given message and variant. */
+type ConfirmHandler = (title: string, text: string, confirmButtonText?: string, cancelButtonText?: string) => Promise<boolean>;
+type AlertHandler = (message: string, variant?: AlertVariant) => void;
+
+let externalShowAlert: AlertHandler = (message) => {
+    console.warn("AlertProvider not mounted yet. Dropping alert message:", message);
+};
+
+let externalShowConfirm: ConfirmHandler = async () => false;
+
+/** Shows a Material UI alert with the given message and variant. */
 export function showAlert(message: string, variant: AlertVariant = "info") {
-    const iconMap: Record<AlertVariant, "success" | "error" | "warning" | "info"> = {
-        success: "success",
-        danger: "error",
-        warning: "warning",
-        info: "info",
+    externalShowAlert(message, variant);
+}
+
+/** Shows a Material UI confirm dialog and resolves true when confirmed. */
+export async function showConfirm(
+    title: string,
+    text: string,
+    confirmButtonText: string = "Yes",
+    cancelButtonText: string = "No"
+) {
+    return externalShowConfirm(title, text, confirmButtonText, cancelButtonText);
+}
+
+interface ConfirmState {
+    open: boolean;
+    title: string;
+    text: string;
+    confirmButtonText: string;
+    cancelButtonText: string;
+    resolve?: (value: boolean) => void;
+}
+
+interface AlertContextValue {
+    showAlert: AlertHandler;
+    showConfirm: ConfirmHandler;
+}
+
+const AlertContext = createContext<AlertContextValue>({ showAlert, showConfirm });
+
+const variantSeverityMap: Record<AlertVariant, "success" | "error" | "warning" | "info"> = {
+    success: "success",
+    danger: "error",
+    warning: "warning",
+    info: "info",
+};
+
+export const AlertProvider = ({ children }: { children: React.ReactNode }) => {
+    const [toast, setToast] = useState<{ open: boolean; message: string; variant: AlertVariant }>({
+        open: false,
+        message: "",
+        variant: "info",
+    });
+
+    const [confirmState, setConfirmState] = useState<ConfirmState>({
+        open: false,
+        title: "",
+        text: "",
+        confirmButtonText: "Yes",
+        cancelButtonText: "No",
+    });
+
+    const showAlertImpl = useCallback<AlertHandler>((message, variant = "info") => {
+        setToast({ open: true, message, variant });
+    }, []);
+
+    const showConfirmImpl = useCallback<ConfirmHandler>((title, text, confirmButtonText = "Yes", cancelButtonText = "No") => {
+        return new Promise<boolean>((resolve) => {
+            setConfirmState({
+                open: true,
+                title,
+                text,
+                confirmButtonText,
+                cancelButtonText,
+                resolve,
+            });
+        });
+    }, []);
+
+    useEffect(() => {
+        externalShowAlert = showAlertImpl;
+        externalShowConfirm = showConfirmImpl;
+
+        return () => {
+            externalShowAlert = (message) => {
+                console.warn("AlertProvider not mounted yet. Dropping alert message:", message);
+            };
+            externalShowConfirm = async () => false;
+        };
+    }, [showAlertImpl, showConfirmImpl]);
+
+    const closeToast = () => {
+        setToast((prev) => ({ ...prev, open: false }));
     };
 
-    Swal.fire({
-        icon: iconMap[variant],
-        title: variant.charAt(0).toUpperCase() + variant.slice(1),
-        text: message,
-        confirmButtonColor: variant === 'danger' ? '#dc3545' : variant === 'success' ? '#198754' : '#0d6efd',
-    });
-}
+    const closeConfirm = (confirmed: boolean) => {
+        confirmState.resolve?.(confirmed);
+        setConfirmState((prev) => ({ ...prev, open: false, resolve: undefined }));
+    };
 
-/** Shows a SweetAlert2 confirm dialog. */
-export async function showConfirm(title: string, text: string, confirmButtonText: string = "Yes", cancelButtonText: string = "No") {
-    const result = await Swal.fire({
-        title,
-        text,
-        icon: 'warning',
-        showCancelButton: true,
-        confirmButtonColor: '#198754',
-        cancelButtonColor: '#6c757d',
-        confirmButtonText,
-        cancelButtonText,
-        reverseButtons: true
-    });
-    return result.isConfirmed;
-}
+    const value = useMemo(
+        () => ({ showAlert: showAlertImpl, showConfirm: showConfirmImpl }),
+        [showAlertImpl, showConfirmImpl]
+    );
 
-/** Retrieves the value of a specific cookie by name. */
-export const AlertProvider = ({ children }: { children: React.ReactNode }) => <>{children}</>;
+    return (
+        <AlertContext.Provider value={value}>
+            {children}
+
+            <Snackbar
+                open={toast.open}
+                autoHideDuration={4000}
+                onClose={closeToast}
+                anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
+            >
+                <MuiAlert onClose={closeToast} severity={variantSeverityMap[toast.variant]} variant="filled" sx={{ width: "100%" }}>
+                    {toast.message}
+                </MuiAlert>
+            </Snackbar>
+
+            <Dialog open={confirmState.open} onClose={() => closeConfirm(false)}>
+                <DialogTitle>{confirmState.title}</DialogTitle>
+                <DialogContent>
+                    <DialogContentText>{confirmState.text}</DialogContentText>
+                </DialogContent>
+                <DialogActions>
+                    <Button onClick={() => closeConfirm(false)} color="inherit">
+                        {confirmState.cancelButtonText}
+                    </Button>
+                    <Button onClick={() => closeConfirm(true)} color="primary" variant="contained" autoFocus>
+                        {confirmState.confirmButtonText}
+                    </Button>
+                </DialogActions>
+            </Dialog>
+        </AlertContext.Provider>
+    );
+};
+
 /** Returns showAlert and showConfirm for use in components. */
-export const useAlert = () => ({ showAlert, showConfirm });
+export const useAlert = () => useContext(AlertContext);

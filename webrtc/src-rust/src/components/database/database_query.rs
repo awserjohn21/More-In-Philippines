@@ -11,6 +11,7 @@ use crate::components::structs::database::{
 // use crate::components::authentication::global_auth::check_auth;
 
 use chrono::Local;
+use tracing::{info, warn, error};
 
 // pub async fn get_data(
 //     pool: web::Data<sqlx::PgPool>
@@ -35,7 +36,7 @@ use chrono::Local;
 /// 
 /// Returns a JSON array of `UserInfo` objects. Requires a valid Bearer token.
 pub async fn get_users_table(pool: web::Data<sqlx::PgPool>) -> impl Responder {
-    let result = sqlx::query_as!(UserInfo, "SELECT id, npub, is_lawyer FROM users")
+    let result = sqlx::query_as!(UserInfo, "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url FROM users")
         .fetch_all(pool.get_ref())
         .await;
 
@@ -58,7 +59,11 @@ pub async fn create_room_for_user(
 ) -> Result<(), sqlx::Error> {
     // let room_name = format!("{}'s Room", user_name);
     sqlx::query!(
-        "INSERT INTO rooms (room_id, room_name, user_count, active) VALUES ($1, $2, $3, $4)",
+        "
+        INSERT INTO rooms (room_id, room_name, user_count, active)
+        VALUES ($1, $2, $3, $4)
+        ON CONFLICT (room_id) DO NOTHING
+        ",
         user_id,
         user_name,
         0,
@@ -98,32 +103,20 @@ pub async fn get_rooms(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl 
 /// 
 /// Returns an error if the room is already full (limit: 5 users) or not found.
 pub async fn join_room(pool: web::Data<sqlx::PgPool>, room_id: web::Path<i32>) -> impl Responder {
-    println!("Joining Room {}", room_id);
+    info!(room_id = *room_id, "[presence] join_room API hit");
 
-    // Check current user_count
-    let room = sqlx::query!("SELECT user_count FROM rooms WHERE room_id = $1", *room_id)
-        .fetch_one(pool.get_ref())
+    let room = sqlx::query!("SELECT room_id FROM rooms WHERE room_id = $1", *room_id)
+        .fetch_optional(pool.get_ref())
         .await;
 
-    if let Ok(r) = room {
-        if r.user_count >= 5 {
-            return HttpResponse::BadRequest().body("Room is full");
+    match room {
+        Ok(Some(_)) => HttpResponse::Ok().body("Join request acknowledged. Live occupancy is tracked via websocket session presence."),
+        Ok(None) => {
+            warn!(room_id = *room_id, "[presence] join_room requested for unknown room");
+            HttpResponse::NotFound().body("Room not found")
         }
-    } else {
-        return HttpResponse::InternalServerError().body("Failed to fetch room info");
-    }
-
-    let result = sqlx::query!(
-        "UPDATE rooms SET user_count = user_count + 1 WHERE room_id = $1",
-        *room_id
-    )
-    .execute(pool.get_ref())
-    .await;
-
-    match result {
-        Ok(_) => HttpResponse::Ok().body("Joined room successfully"),
         Err(e) => {
-            eprintln!("Failed to join room: {:?}", e);
+            error!(room_id = *room_id, error = %e, "[presence] join_room failed while checking room");
             HttpResponse::InternalServerError().body("Could not join room")
         }
     }
@@ -136,61 +129,28 @@ pub async fn leave_room(
     pool: web::Data<sqlx::PgPool>, 
     room_id: web::Path<i32>
 ) -> impl Responder {
-    println!("🔹 leave_room endpoint hit for room_id: {}", room_id);
+    info!(room_id = *room_id, "[presence] leave_room API hit");
 
-    // Fetch current user count
-    let room = sqlx::query!("SELECT user_count FROM rooms WHERE room_id = $1", *room_id)
-        .fetch_one(pool.get_ref())
+    let room = sqlx::query!("SELECT room_id FROM rooms WHERE room_id = $1", *room_id)
+        .fetch_optional(pool.get_ref())
         .await;
 
-    let user_count = match room {
-        Ok(r) => {
-            println!("🔹 Current user count: {}", r.user_count);
-            r.user_count
-        },
-        Err(e) => {
-            eprintln!("❌ Failed to fetch room info: {:?}", e);
-            return HttpResponse::InternalServerError().body("Room not found");
+    match room {
+        Ok(Some(_)) => HttpResponse::Ok().body("Leave request acknowledged. Live occupancy is tracked via websocket session presence."),
+        Ok(None) => {
+            warn!(room_id = *room_id, "[presence] leave_room requested for unknown room");
+            HttpResponse::NotFound().body("Room not found")
         }
-    };
-
-    // Prevent negative user count
-    if user_count <= 0 {
-        println!("⚠️ User count already 0, nothing to decrement");
-        return HttpResponse::BadRequest().body("No users in the room");
-    }
-
-    let result = sqlx::query!(
-        "UPDATE rooms SET user_count = user_count - 1 WHERE room_id = $1",
-        *room_id
-    )
-    .execute(pool.get_ref())
-    .await;
-
-    match result {
-        Ok(_) => {
-            println!("✅ Successfully decremented user_count for room {}", room_id);
-            HttpResponse::Ok().body("Left room successfully")
-        },
         Err(e) => {
-            eprintln!("❌ Failed to leave room: {:?}", e);
+            error!(room_id = *room_id, error = %e, "[presence] leave_room failed while checking room");
             HttpResponse::InternalServerError().body("Could not leave room")
         }
     }
 }
 
 pub async fn get_lawyers(
-    req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
 ) -> impl Responder {
-    let _claims = match check_auth_bearer(&req) {
-        Ok(c) => c,
-        Err(resp) => {
-            println!("Failed to authenticate user: {:?}", resp);
-            return resp
-        },
-    };
-
     let result = sqlx::query_as!(
         LawyerInfo,
         "SELECT id, npub FROM users WHERE is_lawyer = true"
@@ -207,6 +167,17 @@ pub async fn get_lawyers(
             HttpResponse::InternalServerError().body("Database error")
         }
     }
+}
+
+#[derive(serde::Deserialize)]
+pub struct LocationLog {
+    pub geohash: String,
+}
+
+/// Logs an approximate visitor geohash to stdout. No DB write, no auth required.
+pub async fn log_location(body: web::Json<LocationLog>) -> impl Responder {
+    info!("[LOCATION] Visitor geohash: {}", body.geohash);
+    HttpResponse::Ok().json(serde_json::json!({ "ok": true }))
 }
 
 /// Placeholder: returns "API test endpoint". Used for lawyer calendar; Bearer required.

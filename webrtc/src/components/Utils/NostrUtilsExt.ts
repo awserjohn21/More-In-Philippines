@@ -1,7 +1,7 @@
 import { SimplePool } from "nostr-tools";
 import { sha256 } from "@noble/hashes/sha256";
 import axios from "axios";
-import { API_URL } from "../../config/api";
+import { showAlert } from "./AlertContext";
 
 import { useNostrState } from "../States/NostrStates";
 
@@ -11,8 +11,8 @@ export const DEFAULT_RELAYS = [
   "wss://relay.damus.io",
   "wss://relay.snort.social",
   "wss://relay.primal.net",
-  "wss://nos.lol/",
-  "wss://nostr.wine/"
+  "wss://nos.lol",
+  "wss://nostr.wine"
 ];
 
 /** Stops all tracks (camera and microphone) in the local media stream. */
@@ -190,12 +190,12 @@ export const uploadBlossomExt = async (file: File) => {
   const blossomUrl = `${base}/upload`;
 
   if (!window.nostr) {
-    alert("nos2x extension (NIP-07) not detected.");
+    showAlert("nos2x extension (NIP-07) not detected.", "warning");
     return;
   }
 
   if (!file) {
-    alert("Please select a file first.");
+    showAlert("Please select a file first.", "warning");
     return;
   }
 

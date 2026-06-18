@@ -36,7 +36,7 @@ interface LawyerNostrConfig {
 export async function fetchLawyerNostrCalendarEvents(
   config: LawyerNostrConfig
 ): Promise<UnavailableSlot[]> {
-  const { relays, lawyerPublicKey, lawyerId, timeoutMs = 5000 } = config;
+  const { relays, lawyerPublicKey, lawyerId } = config;
   
   const pool = new SimplePool();
   const unavailableSlots: UnavailableSlot[] = [];

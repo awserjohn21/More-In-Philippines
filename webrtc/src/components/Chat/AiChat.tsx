@@ -21,8 +21,15 @@ const AiChatSidebar = ({ userName }: AiChatSidebarProps) => {
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
-  const [isSynced, setIsSynced] = useState(false);
   const yArrayRef = useRef<Y.Array<Message> | null>(null);
+  const joinedAtRef = useRef((() => {
+    const key = `ai-chat-joined-${room}`;
+    const stored = sessionStorage.getItem(key);
+    if (stored) return parseInt(stored, 10);
+    const ts = Date.now();
+    if (room) sessionStorage.setItem(key, String(ts));
+    return ts;
+  })());
 
   useEffect(() => {
     if (!room) return;
@@ -33,23 +40,8 @@ const AiChatSidebar = ({ userName }: AiChatSidebarProps) => {
 
     yArrayRef.current = yArray;
 
-    provider.on("status", (event: { status: string }) => {
-      console.log(`🔌 WebSocket status: ${event.status}`);
-    });
-
-    provider.on("sync", (isSyncedFlag: boolean) => {
-      console.log("✅ Synced with server:", isSyncedFlag);
-      setIsSynced(isSyncedFlag);
-      if (isSyncedFlag) {
-        console.log("✅ Synced with server, clearing Ai chat...");
-        ydoc.transact(() => {
-          yArray.delete(0, yArray.length);
-        });
-      }
-    });
-
     const updateMessages = () => {
-      setMessages([...yArray.toArray()]);
+      setMessages(yArray.toArray().filter(m => m.id >= joinedAtRef.current));
     };
     yArray.observe(updateMessages);
 
@@ -61,10 +53,7 @@ const AiChatSidebar = ({ userName }: AiChatSidebarProps) => {
   }, [room]);
 
   const sendMessage = async () => {
-    if (!input.trim() || !userName.trim() || !yArrayRef.current || !isSynced) {
-      console.warn("⚠️ Cannot send message yet");
-      return;
-    }
+    if (!input.trim() || !userName.trim() || !yArrayRef.current) return;
 
     
     const quillHTML = useQuillState.getState().selectedQuill;
@@ -135,9 +124,8 @@ const AiChatSidebar = ({ userName }: AiChatSidebarProps) => {
           <input
             type="text"
             className="aichat-input"
-            placeholder={isSynced ? "Type a message..." : "Connecting..."}
+            placeholder="Type a message..."
             value={input}
-            disabled={!isSynced}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") {

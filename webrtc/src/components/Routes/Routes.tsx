@@ -1,9 +1,6 @@
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
 import GuestOnlyRoute from './GuestOnlyRoute';
 import ProtectedRoute from './ProtectedRoute';
-import { useLoginState } from '../States/AuthStates';
-
-import { getCookie } from '../Utils/GlobalUtils';
 import App from '../../App';
 import SessionPage from '../SessionPage';
 import Login from '../Admin/Auth/login';
@@ -20,6 +17,13 @@ import LawyersPage from '../Client/Lawyers/lawyers';
 import LawyerCalendar from '../Admin/Calendar/LawyerCalendar';
 import ApprovalRequests from '../Admin/Approvals/ApprovalRequestsPage';
 import Profile from '../ProfileSettings/Profile';
+import CertificateScreeningPage from '../Screening/CertificateScreeningPage';
+import LawyerScreeningQueuePage from '../Screening/LawyerScreeningQueuePage';
+import LawyerMessages from '../Admin/Messages/LawyerMessages';
+import SuperAdminLogin from '../SuperAdmin/Auth/SuperAdminLogin';
+import SuperAdminMain from '../SuperAdmin/SuperAdminMain';
+import LawyerReviewDetail from '../SuperAdmin/LawyerOnboarding/LawyerReviewDetail';
+import ScreeningReviewDetail from '../SuperAdmin/IndigencyScreening/ScreeningReviewDetail';
 // import Step1 from '../components/Auth/credsVerification';
 // import Step2 from '../components/Auth/idVerification';
 // import Step3 from '../components/Auth/faceVerification';
@@ -33,7 +37,7 @@ function Main() {
       <Routes>
         <Route path="/" element={<App />} />
         <Route path="/session/:room" element={<SessionPage />} />
-        <Route path="/admin/calendar" element={<LawyerCalendar />} />
+<Route path="/admin/calendar" element={<LawyerCalendar />} />
         <Route
           path="/admin"
           element={
@@ -44,11 +48,7 @@ function Main() {
         />
         <Route
           path="/admin/signup"
-          element={
-            <GuestOnlyRoute fallbackPath='/admin/dashboard'>
-              <Signup />
-            </GuestOnlyRoute>
-          }
+          element={<Signup />}
         />
         <Route path='/feed' element={<Feed />} />
         {/* <Route path='/admin' element={<AdminMain />} /> */}
@@ -60,7 +60,7 @@ function Main() {
         <Route
           path="/admin/verification"
           element={
-            <ProtectedRoute fallbackPath='/admin'>
+            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]}>
               <Verification />
             </ProtectedRoute>
           }
@@ -68,7 +68,7 @@ function Main() {
         <Route
           path="/admin/dashboard"
           element={
-            <ProtectedRoute fallbackPath='/admin'>
+            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]}>
               <AdminMain />
             </ProtectedRoute>
           }
@@ -76,7 +76,7 @@ function Main() {
         <Route
           path="/admin/profile"
           element={
-            <ProtectedRoute fallbackPath='/admin'>
+            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]}>
               <Profile />
             </ProtectedRoute>
           }
@@ -84,7 +84,7 @@ function Main() {
         <Route
           path="/profile"
           element={
-            <ProtectedRoute fallbackPath='/admin'>
+            <ProtectedRoute fallbackPath='/admin' allowedRoles={["client", "lawyer"]}>
               <Profile />
             </ProtectedRoute>
           }
@@ -93,7 +93,7 @@ function Main() {
         <Route
           path="/admin/approvals"
           element={
-            <ProtectedRoute fallbackPath='/admin'>
+            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]}>
               <ApprovalRequests />
             </ProtectedRoute>
           }
@@ -106,8 +106,32 @@ function Main() {
         <Route
           path='/home'
           element={
-            <ProtectedRoute fallbackPath='/login'>
+            <ProtectedRoute fallbackPath='/login' allowedRoles={["client"]}>
               <CHome />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path='/screening/certificate-indigency'
+          element={
+            <ProtectedRoute fallbackPath='/login' allowedRoles={["client"]}>
+              <CertificateScreeningPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path='/lawyer/screening'
+          element={
+            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]}>
+              <LawyerScreeningQueuePage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path='/admin/messages'
+          element={
+            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]}>
+              <LawyerMessages />
             </ProtectedRoute>
           }
         />
@@ -128,6 +152,41 @@ function Main() {
           }
         />
         <Route path='/generatekey' element={<CGenerateKey />} />
+
+        {/* Super Admin */}
+        <Route path='/superadmin/login' element={<SuperAdminLogin />} />
+        <Route
+          path='/superadmin/lawyers'
+          element={
+            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin"]}>
+              <SuperAdminMain />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path='/superadmin/lawyers/:npub'
+          element={
+            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin"]}>
+              <LawyerReviewDetail />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path='/superadmin/screenings'
+          element={
+            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin"]}>
+              <SuperAdminMain />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path='/superadmin/screenings/:id'
+          element={
+            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin"]}>
+              <ScreeningReviewDetail />
+            </ProtectedRoute>
+          }
+        />
 
       </Routes>
     </Router>

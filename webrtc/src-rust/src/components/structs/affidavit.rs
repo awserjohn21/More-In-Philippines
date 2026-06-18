@@ -1,0 +1,40 @@
+use chrono::NaiveDateTime;
+use serde::{Deserialize, Serialize};
+use sqlx::FromRow;
+
+#[derive(Debug, Deserialize)]
+pub struct CreateAffidavitSubmissionRequest {
+    pub npub: Option<String>,
+    pub affidavit_key: String,
+    pub id_card_key: String,
+    pub full_name: String,
+    pub country: String,
+    pub address: String,
+    pub lawyer_registry_website: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ListAffidavitQuery {
+    pub npub: String,
+    pub status: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, FromRow)]
+pub struct AffidavitScreeningSubmission {
+    pub id: i64,
+    pub lawyer_id: Option<i32>,
+    pub affidavit_key: String,
+    pub id_card_key: String,
+    pub full_name: String,
+    pub country: String,
+    pub address: String,
+    pub lawyer_registry_website: String,
+    pub status: String,
+    pub reviewer_notes: Option<String>,
+    pub created_at: NaiveDateTime,
+    pub updated_at: Option<NaiveDateTime>,
+    pub classification_label: Option<String>,
+    pub classification_confidence: Option<f64>,
+    pub compliance_fields: Option<serde_json::Value>,
+    pub processing_state: Option<String>,
+}
