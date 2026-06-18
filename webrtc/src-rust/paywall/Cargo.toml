@@ -26,3 +26,6 @@ sqlx = { version = "0.7", features = ["runtime-tokio-native-tls", "postgres", "m
 
 [dev-dependencies]
 uuid = { version = "1", features = ["v4"] }
+npm install @mui/material @mui/icons-material @emotion/react @emotion/styled jspdf
+
+# DEPENDENCIES USED BY THE OTHER PROGRAMMERS
