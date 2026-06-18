@@ -245,6 +245,15 @@ impl GemmaOnnxClient {
         let base     = model_dir.as_ref();
         let onnx_dir = base.join("onnx");
 
+        // Bail out before touching ONNX Runtime if the model isn't shipped (e.g. CI).
+        // Reaching Session::builder() with no libonnxruntime.so / model present stalls
+        // startup and prevents the HTTP server from ever binding.
+        if !onnx_dir.is_dir() {
+            return Err(InferenceError::ModelLoad(format!(
+                "model directory not found: {}", onnx_dir.display()
+            )));
+        }
+
         let build = |name: &str| -> Result<Session, InferenceError> {
             let p = onnx_dir.join(name);
             Session::builder()
