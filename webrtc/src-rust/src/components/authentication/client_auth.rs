@@ -64,7 +64,7 @@ pub async fn verify_login(
     // Try lookup user by npub
     let maybe_user = sqlx::query_as!(
         UserInfo,
-        "SELECT id, npub, is_lawyer FROM users WHERE npub = $1",
+        "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url FROM users WHERE npub = $1",
         form.npub
     )
     .fetch_optional(pool.get_ref())
@@ -79,7 +79,7 @@ pub async fn verify_login(
             println!("User not found, inserting new user: {}", form.npub);
             match sqlx::query_as!(
                 UserInfo,
-                "INSERT INTO users (npub, is_lawyer) VALUES ($1, false) RETURNING id, npub, is_lawyer",
+                "INSERT INTO users (npub, is_lawyer, approval_status) VALUES ($1, false, 'approved') RETURNING id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url",
                 form.npub
             )
             .fetch_one(pool.get_ref())
@@ -145,7 +145,7 @@ pub async fn verify_login(
         }
     };
 
-    let access_cookie = Cookie::build("access_token", access_token)
+    let _access_cookie = Cookie::build("access_token", access_token.clone())
         .path("/")
         .http_only(true)
         .same_site(SameSite::None)
@@ -153,7 +153,7 @@ pub async fn verify_login(
         .expires(OffsetDateTime::now_utc() + Duration::hours(1))
         .finish();
 
-    let refresh_cookie = Cookie::build("refresh_token", refresh_token)
+    let refresh_cookie = Cookie::build("refresh_token_client", refresh_token)
         .path("/")
         .http_only(true)
         .same_site(SameSite::None)
@@ -200,6 +200,7 @@ pub async fn verify_login(
         .cookie(refresh_cookie)
         .json(serde_json::json!({
             "message": "Login Successful",
-            "npub": "user.npub"
+            "npub": user.npub,
+            "token": access_token
         }))
 }

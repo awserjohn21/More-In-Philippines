@@ -5,6 +5,7 @@ import { Container, Row, Col } from "react-bootstrap";
 import api from "../Utils/apiClient";
 import { leaveRoom } from '../Utils/RoomUtils';
 import { useQuillState } from "../States/QuillStates";
+import { showAlert } from "../Utils/AlertContext";
 
 // Nostr Dev Kit
 import NDK, { NDKEvent, NDKFilter, NDKPrivateKeySigner } from "@nostr-dev-kit/ndk";
@@ -54,7 +55,8 @@ const VideoChat: React.FC = () => {
   // React state
   const [localId, setLocalId] = useState<string>("");
   const [remotePeerIds, setRemotePeerIds] = useState<string[]>([]);
-  const unsubscribeRef = useRef<(() => void) | null>(null);
+  // unsubscribeRef preserved for planned NDK subscription cleanup — see VideoConference2 cleanup TODO
+  // const unsubscribeRef = useRef<(() => void) | null>(null);
 
   // Track if redirect happened to avoid running handleEndCall unnecessarily
   const redirectedRef = useRef(false);
@@ -234,7 +236,7 @@ const VideoChat: React.FC = () => {
     if (!ev || !ev.content) return;
     try {
       const msg = JSON.parse(ev.content);
-      const { type, from, to, payload } = msg;
+      const { type, from, to: _to, payload } = msg;
 
       // ignore messages not for this room (NDK subscribe filter should handle room tag)
       // ignore messages from self
@@ -305,7 +307,7 @@ const VideoChat: React.FC = () => {
         console.log("verifyAdmin result:", ok);
         if (!ok) {
           redirectedRef.current = true;
-          alert("Invalid admin access. Redirecting...");
+          showAlert("Invalid admin access. Redirecting...", "warning");
           navigate("/");
           return;
         }
@@ -474,7 +476,7 @@ const VideoChat: React.FC = () => {
 
       <Row className="text-center mt-3">
         <Col>
-          <button onClick={handleEndCall} className="btn btn-danger">End Call</button>
+          <button onClick={handleEndCall} className="btn btn-danger">Leave Call</button>
         </Col>
       </Row>
 

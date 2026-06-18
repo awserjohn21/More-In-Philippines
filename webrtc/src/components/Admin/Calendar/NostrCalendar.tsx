@@ -54,7 +54,7 @@ export function waitForCookie(name: string, interval = 100, timeout = 5000): Pro
 export async function fetchNostrCalendarEvents(
   config: NostrCalendarConfig
 ): Promise<CalendarEvent[]> {
-  const { relays, userPublicKey, timeoutMs = 5000 } = config;
+  const { relays, userPublicKey } = config;
   
   const pool = new SimplePool();
   const calendarEvents: CalendarEvent[] = [];

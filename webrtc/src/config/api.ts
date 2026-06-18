@@ -1,8 +1,56 @@
+const trimTrailingSlash = (value: string) => value.replace(/\/+$/, "");
+
+const readEnv = (value: string | undefined, fallback: string) => {
+	const normalized = value?.trim();
+	return normalized ? normalized : fallback;
+};
+
+const toWebSocketBaseUrl = (rawUrl: string) => {
+	const parsedUrl = new URL(rawUrl);
+
+	if (parsedUrl.protocol === "http:") {
+		parsedUrl.protocol = "ws:";
+	} else if (parsedUrl.protocol === "https:") {
+		parsedUrl.protocol = "wss:";
+	}
+
+	parsedUrl.pathname = "";
+	parsedUrl.search = "";
+	parsedUrl.hash = "";
+
+	return trimTrailingSlash(parsedUrl.toString());
+};
+
+const getDefaultPeerPath = (pathname: string) => {
+	if (!pathname || pathname === "/") {
+		return "/peerjs";
+	}
+
+	return pathname.startsWith("/") ? pathname : `/${pathname}`;
+};
+
 /** API base URL (from VITE_API_URL). */
-export const API_URL = import.meta.env.VITE_API_URL
+export const API_URL = trimTrailingSlash(readEnv(import.meta.env.VITE_API_URL, "http://localhost:6969"));
 /** WebSocket URL for Yjs collaborative editor (from VITE_WS_URL_QUILL). */
-export const WS_URL_YJS = import.meta.env.VITE_WS_URL_QUILL
-/** WebSocket URL for PeerJS / WebRTC signaling (from VITE_WS_URL_PEER). */
-export const WS_URL_PEER = import.meta.env.VITE_WS_URL_PEER
+export const WS_URL_YJS = toWebSocketBaseUrl(readEnv(import.meta.env.VITE_WS_URL_QUILL, "ws://localhost:1234"));
+/** WebSocket base URL for room presence. Defaults to the API origin when unset. */
+export const PRESENCE_WS_URL = toWebSocketBaseUrl(
+	readEnv(import.meta.env.VITE_WS_URL_PRESENCE, API_URL),
+);
+
+const parsedPeerUrl = new URL(readEnv(import.meta.env.VITE_WS_URL_PEER, "ws://localhost:9000/peerjs"));
+
+/** PeerJS connection settings derived from VITE_WS_URL_PEER. */
+export const PEER_CONFIG = {
+	host: parsedPeerUrl.hostname,
+	port:
+		parsedPeerUrl.port !== ""
+			? Number(parsedPeerUrl.port)
+			: parsedPeerUrl.protocol === "https:" || parsedPeerUrl.protocol === "wss:"
+				? 443
+				: 80,
+	path: getDefaultPeerPath(parsedPeerUrl.pathname),
+	secure: parsedPeerUrl.protocol === "https:" || parsedPeerUrl.protocol === "wss:",
+};
 /** Paywall / Lightning server URL (from VITE_PAYWALL_SERVER_URL). */
 export const PAYWALL_SERVER_URL = import.meta.env.VITE_PAYWALL_SERVER_URL

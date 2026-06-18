@@ -4,9 +4,11 @@ use actix_cors::Cors;
 use actix::Actor;
 use dotenv::dotenv;
 use sqlx::postgres::PgPoolOptions;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::collections::HashMap;
 use openssl::ssl::{SslAcceptor, SslFiletype, SslMethod};
+use secp256k1::SecretKey;
+use std::str::FromStr;
 use tracing::info;
 use tracing_subscriber::{fmt, EnvFilter};
 
@@ -14,16 +16,26 @@ mod components;
 
 use crate::components::api::ai_chat::handle_chat;
 use crate::components::structs::auth::ChallengeStore;
-use crate::components::websockets::video_conference::{ws_index, WebSocketManager};
+use crate::components::websockets::video_conference::{ws_index, get_room_occupancy, WebSocketManager, reconcile_room_presence_on_startup};
 
 use crate::components::authentication::global_auth::{get_challenge, logout_user, register_user, verify_token, verify_bearer, refresh_token};
 use crate::components::authentication::client_auth::verify_login;
-use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promote_user, verify_id, sign_lawyer, verify_attribute};
+use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promote_user, verify_id, sign_lawyer};
+use crate::components::authentication::super_admin_auth::verify_super_admin_login;
+use crate::components::api::lawyer_onboarding::{list_pending, get_detail, approve_lawyer, reject_lawyer, delete_lawyer};
+use crate::components::api::superadmin_screening::{list_screenings, get_screening, approve_screening, reject_screening};
+use crate::components::api::approval_status::get_approval_status;
+use crate::components::api::badge::get_lawyer_badge;
 
-use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyers, get_lawyer_calendar, get_lawyer_unavailable_slots, get_my_unavailable_slots, add_unavailable_slot, add_booked_slot, get_user_bookings_from_a_lawyer, store_probono_docs};
+use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyers, log_location, get_lawyer_unavailable_slots, get_my_unavailable_slots, add_unavailable_slot, add_booked_slot, get_user_bookings_from_a_lawyer, store_probono_docs};
 use crate::components::database::database_admin::{get_user_room, get_user_info, get_data, fetch_approvals, approve_request, reject_request};
+use crate::components::api::screening::{create_screening_submission, list_screening_submissions, update_screening_decision};
+use crate::components::api::affidavit_screening::{create_affidavit_submission, list_affidavit_submissions, get_affidavit_submission, update_selfie_key};
 
-use crate::components::api::aws::{get_upload_url, get_pro_bono_upload_url, sign_url, get_geocode_address};
+use crate::components::api::aws::{get_upload_url, get_pro_bono_upload_url, get_affidavit_upload_url, get_selfie_upload_url, sign_url, get_geocode_address};
+use crate::components::services::screening_inference::GemmaOnnxClient;
+use crate::components::services::screening_processor::start_screening_worker;
+use crate::components::services::affidavit_processor::start_affidavit_worker;
 //use crate::components::userchat::{ws_chat, ChatManager};
 
 /// Health check endpoint. Returns 200 with body "ok".
@@ -68,16 +80,56 @@ async fn main() -> std::io::Result<()> {
     let use_https = std::env::var("USE_HTTPS")
         .unwrap_or_else(|_| "true".to_string()) == "true";
 
-    // Initialize WebSocket server
-    let server = WebSocketManager::new().start();
+    let autodrafter_secret = std::env::var("AUTODRAFTER_SECRET")
+        .expect("AUTODRAFTER_SECRET not set. Required for /api/badge lawyer attestation signing.");
+    SecretKey::from_str(&autodrafter_secret)
+        .expect("AUTODRAFTER_SECRET is invalid. Expected a 32-byte secp256k1 private key in hex format.");
 
     // Initialize database pool
     let db_url = std::env::var("DATABASE_URL").expect("DATABASE_URL not set");
     let pool = PgPoolOptions::new()
-        .max_connections(5)
+        // 15 connections: two inference workers each hold a connection briefly during
+        // mark_running/write_success, plus the HTTP layer and frontend polling.
+        .max_connections(15)
         .connect(&db_url)
         .await
         .expect("DB connection failed");
+
+    if let Err(err) = reconcile_room_presence_on_startup(&pool).await {
+        tracing::error!(error = %err, "[presence] startup reconciliation failed");
+    }
+
+    // Load Gemma ONNX screening model (non-fatal if missing).
+    // Two separate client instances are created — one per worker — so their ONNX
+    // session mutexes are independent. This eliminates lock contention that previously
+    // caused the affidavit worker to wait up to 40 s for the cert worker to finish.
+    {
+        let model_dir = std::env::var("SCREENING_MODEL_DIR")
+            .unwrap_or_else(|_| "models/gemma4-e2b-onnx-q4".to_string());
+
+        match GemmaOnnxClient::load_from_dir(&model_dir) {
+            Ok(cert_client) => {
+                info!(path = %model_dir, "[screening] Gemma ONNX model loaded for cert screening");
+                start_screening_worker(pool.clone(), Arc::new(cert_client));
+            }
+            Err(e) => {
+                tracing::warn!(%e, "[screening] cert screening model not found — worker disabled");
+            }
+        }
+
+        match GemmaOnnxClient::load_from_dir(&model_dir) {
+            Ok(affidavit_client) => {
+                info!(path = %model_dir, "[affidavit] Gemma ONNX model loaded for affidavit screening");
+                start_affidavit_worker(pool.clone(), Arc::new(affidavit_client));
+            }
+            Err(e) => {
+                tracing::warn!(%e, "[affidavit] affidavit screening model not found — worker disabled");
+            }
+        }
+    }
+
+    // Initialize WebSocket server
+    let server = WebSocketManager::new(pool.clone()).start();
 
     // Initialize challenge store
     let store = web::Data::new(ChallengeStore {
@@ -89,10 +141,17 @@ async fn main() -> std::io::Result<()> {
         let cors = Cors::default()
             // Allow the frontend origin (adjust for production)
             .allowed_origin("http://localhost:5173")
+            .allowed_origin("https://localhost:5173")
+            .allowed_origin("http://localhost:4173")
+            .allowed_origin("https://localhost:4173")
+            .allowed_origin("http://192.168.1.144:5173")
+            .allowed_origin("https://192.168.1.144:5173")
+            .allowed_origin("http://192.168.1.144:4173")
+            .allowed_origin("https://192.168.1.144:4173")
             // Allow common methods including OPTIONS for preflight
-            .allowed_methods(vec!["GET", "POST", "PUT", "OPTIONS"])
-            // Allow Authorization so bearer tokens can be sent in headers
-            .allowed_headers(vec!["Content-Type", "Authorization"])
+            .allowed_methods(vec!["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
+            // Allow auth headers used by bearer verification and context-scoped refresh
+            .allowed_headers(vec!["Content-Type", "Authorization", "X-Auth-Context"])
             // Allow credentials if you still use cookie-based flows for refresh
             .supports_credentials()
             .max_age(3600);
@@ -102,15 +161,22 @@ async fn main() -> std::io::Result<()> {
             .app_data(store.clone())
             .app_data(web::Data::new(server.clone()))
             .app_data(web::Data::new(pool.clone()))
+            // Raised from the 2 MB default to accommodate base64-encoded images stored
+            // directly in PostgreSQL while AWS S3 is disabled. Revert to a lower limit
+            // (e.g. 512 KB) once S3 is re-enabled and keys replace raw image data.
+            .app_data(web::JsonConfig::default().limit(10 * 1024 * 1024))
             // Health Check
             .route("/health", web::get().to(health))
             
             .route("/api/upload", web::post().to(get_upload_url))
+            .route("/api/upload/selfie", web::post().to(get_selfie_upload_url))
             .route("/api/pro_bono_upload", web::post().to(get_pro_bono_upload_url))
+            .route("/api/affidavit_upload", web::post().to(get_affidavit_upload_url))
             .route("/api/get_document", web::post().to(sign_url))
             
             // WebSockets
             .route("/ws/{room_id}", web::get().to(ws_index)) // VideoConference
+            .route("/ws/rooms/{room_id}/occupancy", web::get().to(get_room_occupancy))
 
             // Global Authentication
             .route("/api/login/challenge", web::get().to(get_challenge))
@@ -128,7 +194,27 @@ async fn main() -> std::io::Result<()> {
             .route("/api/login/verify_lawyer", web::post().to(verify_lawyer_login))
             .route("/api/user_promote", web::post().to(promote_user))
             .route("/api/idp_verify", web::post().to(verify_id))
-            .route("/api/badge", web::post().to(sign_lawyer))            
+            .route("/api/badge", web::post().to(sign_lawyer))
+
+            // Super Admin Authentication
+            .route("/api/login/verify_super_admin", web::post().to(verify_super_admin_login))
+
+            // Super Admin — Lawyer Onboarding
+            .route("/api/superadmin/lawyers", web::get().to(list_pending))
+            .route("/api/superadmin/lawyers/{npub}/approve", web::post().to(approve_lawyer))
+            .route("/api/superadmin/lawyers/{npub}/reject", web::post().to(reject_lawyer))
+            .route("/api/superadmin/lawyers/{npub}/delete", web::delete().to(delete_lawyer))
+            .route("/api/superadmin/lawyers/{npub}", web::get().to(get_detail))
+
+            // Super Admin — Certificate of Indigency Screening
+            .route("/api/superadmin/screenings", web::get().to(list_screenings))
+            .route("/api/superadmin/screenings/{id}/approve", web::post().to(approve_screening))
+            .route("/api/superadmin/screenings/{id}/reject", web::post().to(reject_screening))
+            .route("/api/superadmin/screenings/{id}", web::get().to(get_screening))
+
+            // Lawyer — Badge and approval status
+            .route("/api/lawyers/badge", web::get().to(get_lawyer_badge))
+            .route("/api/lawyers/approval-status", web::get().to(get_approval_status))            
 
             // Database
             .route("/lawyer_unavailable_slots", web::get().to(get_my_unavailable_slots))
@@ -136,6 +222,7 @@ async fn main() -> std::io::Result<()> {
             .route("/add_booked_slot", web::post().to(add_booked_slot))
             .route("/get_my_bookings/{lawyer_id}", web::get().to(get_user_bookings_from_a_lawyer))
             .route("/lawyers", web::get().to(get_lawyers))
+            .route("/api/log_location", web::post().to(log_location))
             .route("/db_api/users", web::get().to(get_users_table))
             .route("/db_api/user", web::get().to(get_user_info))
             .route("/db_api/rooms", web::get().to(get_rooms))
@@ -148,6 +235,17 @@ async fn main() -> std::io::Result<()> {
             .route("/db_api/approvals/{id}/reject", web::post().to(reject_request))
             .route("/add_unavailable_slot", web::post().to(add_unavailable_slot))
             .route("/db_api/pro_bono_store", web::post().to(store_probono_docs))
+
+            // Certificate of Indigency Screening
+            .route("/screening/submissions", web::post().to(create_screening_submission))
+            .route("/screening/submissions", web::get().to(list_screening_submissions))
+            .route("/screening/submissions/{id}/decision", web::post().to(update_screening_decision))
+
+            // Affidavit of Lawyer Screening
+            .route("/affidavit_screening/submissions", web::post().to(create_affidavit_submission))
+            .route("/affidavit_screening/submissions", web::get().to(list_affidavit_submissions))
+            .route("/affidavit_screening/submissions/{id}", web::get().to(get_affidavit_submission))
+            .route("/affidavit_screening/submissions/{id}/selfie", web::patch().to(update_selfie_key))
             
 
             // AWS services
@@ -162,10 +260,10 @@ async fn main() -> std::io::Result<()> {
         info!(protocol = "https", bind = "0.0.0.0:6969", "[BOOT] server starting");
         let mut builder = SslAcceptor::mozilla_intermediate(SslMethod::tls()).unwrap();
         builder
-            .set_private_key_file("../localhost+2-key.pem", SslFiletype::PEM)
+            .set_private_key_file("../192.168.1.144+2-key.pem", SslFiletype::PEM)
             .unwrap();
         builder
-            .set_certificate_chain_file("../localhost+2.pem")
+            .set_certificate_chain_file("../192.168.1.144+2.pem")
             .unwrap();
 
         HttpServer::new(app_factory)

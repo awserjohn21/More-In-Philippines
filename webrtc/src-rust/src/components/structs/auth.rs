@@ -1,7 +1,7 @@
 use std::collections::HashMap;
-
 use std::sync::Mutex;
 
+use chrono::{DateTime, NaiveDateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 
@@ -14,7 +14,11 @@ pub struct SignupRequest {
     /// Nostr public key (npub) of the user.
     pub npub: String,
     /// Whether the user is registering as a lawyer.
-    pub is_lawyer: bool
+    pub is_lawyer: bool,
+    /// Optional affidavit submission ID to backfill lawyer_id after user creation.
+    pub submission_id: Option<i64>,
+    /// Optional profile picture URL (public S3 URL from autodrafter bucket).
+    pub profile_pic_url: Option<String>,
 }
 
 /// Request payload for initial login challenge request.
@@ -159,12 +163,47 @@ pub struct Claims {
 /// Essential user information for session state.
 #[derive(Serialize, Deserialize)]
 pub struct UserInfo {
-    /// Database ID of the user.
     pub id: i32,
-    /// Nostr public key of the user.
     pub npub: String,
-    /// Whether the user has a lawyer role.
-    pub is_lawyer: bool
+    pub is_lawyer: bool,
+    pub approval_status: String,
+    pub is_super_admin: bool,
+    pub rejection_feedback: Option<String>,
+    pub profile_pic_url: Option<String>,
+}
+
+/// Request body for approve/reject endpoints.
+#[derive(Deserialize)]
+pub struct ReviewLawyerRequest {
+    pub feedback: Option<String>,
+}
+
+/// One row in the Super Admin lawyer applications list.
+#[derive(Debug, Serialize, Deserialize, sqlx::FromRow)]
+pub struct PendingLawyerItem {
+    pub user_id: i32,
+    pub npub: String,
+    pub approval_status: String,
+    pub rejection_feedback: Option<String>,
+    pub reviewed_at: Option<DateTime<Utc>>,
+    pub full_name: Option<String>,
+    pub country: Option<String>,
+    pub lawyer_registry_website: Option<String>,
+    pub classification_label: Option<String>,
+    pub classification_confidence: Option<f64>,
+    pub created_at: Option<NaiveDateTime>,
+    pub submission_id: Option<i64>,
+    pub submission_status: Option<String>,
+    pub selfie_key: Option<String>,
+    pub affidavit_key: Option<String>,
+    pub id_card_key: Option<String>,
+    pub profile_pic_url: Option<String>,
+}
+
+/// Request body for updating a submission's selfie S3 key.
+#[derive(Deserialize)]
+pub struct SelfieKeyRequest {
+    pub selfie_key: String,
 }
 
 /// Detailed information about a signed-up lawyer.

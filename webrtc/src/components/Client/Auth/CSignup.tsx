@@ -1,12 +1,17 @@
 import { Container, Row, Col, Form } from "react-bootstrap"
-import { Link, Navigate, useNavigate } from "react-router-dom"
+import { Link, useNavigate, useSearchParams } from "react-router-dom"
 
 import { useRegisterState, useProfileState } from "../../States/AuthStates"
+import { showAlert } from "../../Utils/AlertContext";
 
 const CSignup = () => {
     const navigate = useNavigate();
+    const [searchParams] = useSearchParams();
+    const rawRedirect = searchParams.get("redirect");
+    const redirect = rawRedirect?.startsWith("/") ? rawRedirect : null;
+    const joiningSession = searchParams.get("role") === "client" && redirect?.startsWith("/session/");
     const {formData, setFormData} = useRegisterState((state) => state)
-    const {formData: profileData, setFormData: setProfileData} = useProfileState((state) => state)
+    const {setFormData: setProfileData} = useProfileState((state) => state)
 
     const handleInputChange = (key: string, event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
         setFormData(key, event.target.value);
@@ -27,13 +32,13 @@ const CSignup = () => {
         e.preventDefault();
         try{
             if (!formData.name.trim()) {
-                alert('Please fill in all fields')
+                showAlert('Please fill in all fields', 'warning')
                 return;
             }
             console.log("Moving to next step...")
-            navigate('/generatekey');
+            navigate(redirect ? `/generatekey?redirect=${encodeURIComponent(redirect)}` : '/generatekey');
         }catch{
-            alert('Signup failed')
+            showAlert('Signup failed', 'danger')
         }
 
     }
@@ -43,7 +48,12 @@ const CSignup = () => {
             <Row>
                 <Col className="border border-dark rounded p-4">
                     <Form onSubmit={verifyStep1} className="d-flex flex-column align-items-center">
-                        <h1>Signup</h1>
+                        <h1>Create Account</h1>
+                        {joiningSession && (
+                            <p className="text-muted text-center small mb-3">
+                                You’re creating a client account to join a private session.
+                            </p>
+                        )}
                         <label>Name</label>
                         <input type="text" 
                             className="form-control mb-2"

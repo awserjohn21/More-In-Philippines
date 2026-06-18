@@ -14,11 +14,15 @@ const GuestOnlyRoute: React.FC<GuestOnlyRouteProps> = ({
 }) => {
   const location = useLocation();
   const [isGuest, setIsGuest] = useState<boolean | null>(null);
+  const [role, setRole] = useState<string | null>(null);
 
   useEffect(() => {
     api
       .get(`/api/verify_bearer`)
-      .then(() => setIsGuest(false))
+      .then((resp) => {
+        setRole(resp?.data?.role ?? null);
+        setIsGuest(false);
+      })
       .catch(() => setIsGuest(true));
   }, []);
 
@@ -27,9 +31,10 @@ const GuestOnlyRoute: React.FC<GuestOnlyRouteProps> = ({
   }
 
   if (!isGuest) {
+    const resolvedFallback = role === "lawyer" ? "/admin/dashboard" : fallbackPath;
     return (
       <Navigate
-        to={fallbackPath}
+        to={resolvedFallback}
         replace
         state={{ from: location.pathname }}
       />

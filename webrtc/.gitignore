@@ -27,6 +27,7 @@ dist-ssr
 
 .env
 /target
+src-rust/models/
 src/components/Admin/Auth/stash.md
 
 # Build & Compilation
@@ -99,3 +100,9 @@ logfile.txt
 webrtc/logfile.txt
 webrtc/github-issue-writing-conventions.instructions.md
 src-rust/Cargo.lock
+localhost+2.pem
+localhost+2-key.pem
+
+ort-lib/
+192.168.1.144+2.pem
+192.168.1.144+2-key.pem

@@ -2,6 +2,7 @@ import { Container, Row, Col, Form } from "react-bootstrap"
 import api from "../../../Utils/apiClient";
 import { SignupProps } from "../../../Props/SignupProps";
 import {useIdState} from "../../../States/AuthStates"
+import { showAlert } from "../../../Utils/AlertContext";
 
 
 /** Signup step 2: ID document upload and IDP verification; on success calls onNext. */
@@ -26,7 +27,7 @@ const Step2 = ({onNext, onPrev}: SignupProps) => {
         e.preventDefault();
 
         if (!formData.id.trim()) {
-            alert('Please fill in all fields')
+            showAlert('Please fill in all fields', 'warning')
             return;
         }
 
@@ -37,18 +38,18 @@ const Step2 = ({onNext, onPrev}: SignupProps) => {
             console.log(response.data)
             if (response.data.valid) {
                 try{
-                    alert('IDP ID Verified')
+                    showAlert('IDP ID Verified', 'success')
                     console.log("Moving to next step...")
                     onNext();
                 }catch{
-                    alert('Signup failed')
+                    showAlert('Signup failed', 'danger')
                 }
               } else {
-                alert('Verification failed');
+                showAlert('Verification failed', 'warning');
               }
               
         }catch{
-            alert('Error in api request')
+            showAlert('Error in api request', 'danger')
         }
     }
     

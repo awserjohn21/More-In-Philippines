@@ -62,7 +62,6 @@ export default function LightningPaymentModal({
   onClose,
   lawyerId,
   selectedDate,
-  selectedTimeSlot,
   timeSlotDisplay,
   slotStartTime,
   slotEndTime,
@@ -72,7 +71,7 @@ export default function LightningPaymentModal({
   const [invoiceData, setInvoiceData] = useState<InvoiceResponse | null>(null);
   // REMOVED: preimage state
   const [proBonoCode, setProBonoCode] = useState("");
-  const [validatedCodeId, setValidatedCodeId] = useState<number | null>(null);
+  const [, setValidatedCodeId] = useState<number | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
@@ -294,6 +293,7 @@ export default function LightningPaymentModal({
   };
 
   // validateProBonoCode — kept unchanged for time-limited codes
+  // @ts-expect-error — kept for planned pro-bono code feature; see Priority 3 audit
   const validateProBonoCode = async () => {
     if (verifying) return;
     const trimmedCode = proBonoCode.trim();

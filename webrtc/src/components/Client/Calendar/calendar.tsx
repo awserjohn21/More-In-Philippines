@@ -1,6 +1,5 @@
-// calender.tsx
 import { useState, useEffect, useCallback, useRef } from "react";
-import { useParams, useLocation } from "react-router-dom";
+import { useParams, useLocation, useNavigate } from "react-router-dom";
 import {
   format,
   startOfMonth,
@@ -15,9 +14,8 @@ import {
   setMinutes,
   startOfDay,
   endOfDay,
-  isBefore
-  ,
-  getISODay
+  isBefore,
+  getISODay,
 } from "date-fns";
 import axios from "axios";
 import api from "../../Utils/apiClient";
@@ -28,9 +26,44 @@ import LightningPaymentModal from "./LightningPaymentModal";
 import { sendNip04DM } from "../../Utils/senddm";
 import { subscribeToNip04DMs, fetchHistoricalDMs } from "../../Utils/receivedm";
 import { nip19 } from "nostr-tools";
-import OnchainPaymentModal from './OnchainPaymentModal';
+import OnchainPaymentModal from "./OnchainPaymentModal";
+import { showAlert } from "../../Utils/AlertContext";
+import {
+  Box,
+  Typography,
+  Avatar,
+  Button,
+  IconButton,
+  Stack,
+  Skeleton,
+  LinearProgress,
+  Alert,
+  Chip,
+  List,
+  ListItem,
+  ListItemText,
+  Paper,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogActions,
+  Drawer,
+  TextField,
+  CircularProgress,
+  AppBar,
+  Toolbar,
+} from "@mui/material";
+import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
+import ChevronRightIcon from "@mui/icons-material/ChevronRight";
+import AccessTimeIcon from "@mui/icons-material/AccessTime";
+import VideocamOutlinedIcon from "@mui/icons-material/VideocamOutlined";
+import ChatBubbleOutlineIcon from "@mui/icons-material/ChatBubbleOutlined";
+import ArticleOutlinedIcon from "@mui/icons-material/ArticleOutlined";
+import EventBusyIcon from "@mui/icons-material/EventBusy";
+import ContentCopyIcon from "@mui/icons-material/ContentCopy";
+import SendIcon from "@mui/icons-material/Send";
+import CurrencyBitcoinIcon from "@mui/icons-material/CurrencyBitcoin";
 
-// Relay list centralized
 const RELAYS = [
   "wss://relay.damus.io",
   "wss://relay.nostr.band",
@@ -52,32 +85,41 @@ interface ChatMessage {
   isMe: boolean;
 }
 
-interface TimeSlot {
-  id: string;
-  startTime: Date;
-  endTime: Date;
-  display: string;
-  available: boolean;
-}
-
-interface ChatMessage {
-  id: string;
-  content: string;
-  timestamp: number;
-  isMe: boolean;
-}
-
 interface OnchainPaymentSuccessData {
-  incoming_txid: string;        // Transaction from user to platform
-  forward_txid: string | null;  // Transaction from platform to lawyer (THE IMPORTANT ONE!)
+  incoming_txid: string;
+  forward_txid: string | null;
   amount_sats: number;
   confirmations: number;
 }
 
 export default function Calendar() {
-  const { state } = useLocation();
+  const { state, pathname } = useLocation();
   const lawyer = state?.lawyer ?? { name: "Unknown", image: "", about: "", npub: "" };
   const { lawyerId } = useParams<{ lawyerId: string }>();
+  const navigate = useNavigate();
+
+  // ── auth ──────────────────────────────────────────────────────────────────
+  // Active role is stored in sessionStorage by AuthContext; accountInfo in localStorage.
+  const isClientViewer = sessionStorage.getItem("auth.activeContext") === "client";
+  const clientSession = (() => {
+    try { return JSON.parse(localStorage.getItem("accountInfo.client") || localStorage.getItem("accountInfo") || "{}"); } catch { return {}; }
+  })();
+  const clientDisplayName: string = (() => {
+    if (!isClientViewer) return "";
+    if (clientSession.display_name || clientSession.name) return clientSession.display_name || clientSession.name;
+    if (clientSession.pubkey) {
+      try { const npub = nip19.npubEncode(clientSession.pubkey); return `${npub.slice(0, 12)}…`; } catch { /* ignore */ }
+    }
+    return "Logged in";
+  })();
+
+  const [loginPromptOpen, setLoginPromptOpen] = useState(false);
+
+  /** Runs `action` if the viewer is a logged-in client, otherwise opens the login prompt. */
+  const requireClient = (action: () => void) => {
+    if (isClientViewer) { action(); } else { setLoginPromptOpen(true); }
+  };
+
   const [showLawyerDetails, setShowLawyerDetails] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const chatMessagesRef = useRef<HTMLDivElement>(null);
@@ -88,8 +130,7 @@ export default function Calendar() {
   const [selectedTimeSlot, setSelectedTimeSlot] = useState<string>("");
   const [customDM, setCustomDM] = useState("");
   const [chatOpen, setChatOpen] = useState(false);
-  const [hover, setHover] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copiedNpub, setCopiedNpub] = useState(false);
   const [isProBonoOpen, setIsProBonoOpen] = useState(false);
   const [declarationFile, setDeclarationFile] = useState<File | null>(null);
   const [indigencyFile, setIndigencyFile] = useState<File | null>(null);
@@ -100,24 +141,17 @@ export default function Calendar() {
   const [myBookings, setMyBookings] = useState<any[]>([]);
 
   // -- loading / error
-  /** Loading state for fetching unavailable slots. */
   const [loading, setLoading] = useState(false);
-  /** Error message if slot fetching fails. */
   const [error, setError] = useState<string | null>(null);
-  /** Loading state for fetching user's own bookings. */
   const [bookingsLoading, setBookingsLoading] = useState(false);
-  /** Error message if booking fetching fails. */
   const [bookingsError, setBookingsError] = useState<string | null>(null);
-  /** State for the payment modal visibility. */
   const [showPaymentModal, setShowPaymentModal] = useState(false);
-  /** Loading state for chat message history. */
   const [loadingMessages, setLoadingMessages] = useState(false);
 
   // -- onchain state
   const [showOnchainModal, setShowOnchainModal] = useState(false);
 
   // ---------------------- helpers ----------------------
-  /** Builds list of time slots for the given date (fixed hourly/half-hour blocks). */
   const generateDayTimeSlots = (date: Date): TimeSlot[] => {
     const slots: TimeSlot[] = [];
     const hours = [
@@ -145,7 +179,7 @@ export default function Calendar() {
         id: `slot-${format(date, "yyyyMMdd")}-${index}`,
         startTime,
         endTime,
-        display: `${formatTime(startTime)} - ${formatTime(endTime)}`,
+        display: `${formatTime(startTime)} – ${formatTime(endTime)}`,
         available: true,
       });
     });
@@ -153,7 +187,6 @@ export default function Calendar() {
     return slots;
   };
 
-  /** Returns true if the slot overlaps any unavailable or booked slot. */
   const isSlotUnavailable = (slotStart: Date, slotEnd: Date): boolean => {
     return unavailableSlots.some((unavailable) => {
       const unavailableStart = parseISO(unavailable.start_time);
@@ -162,11 +195,9 @@ export default function Calendar() {
     });
   };
 
-  /** True if every slot on the date is unavailable. */
   const isDayCompletelyUnavailable = (date: Date): boolean => {
     const dayStart = startOfDay(date);
     const dayEnd = endOfDay(date);
-
     return unavailableSlots.some((unavailable) => {
       const unavailableStart = parseISO(unavailable.start_time);
       const unavailableEnd = parseISO(unavailable.end_time);
@@ -174,7 +205,6 @@ export default function Calendar() {
     });
   };
 
-  /** Filters day slots to those not unavailable. */
   const getAvailableSlotsForDate = (date: Date): TimeSlot[] => {
     if (isDayCompletelyUnavailable(date)) return [];
     const allSlots = generateDayTimeSlots(date);
@@ -189,7 +219,7 @@ export default function Calendar() {
     return "green";
   };
 
-  // ---------------------- Chat functions ----------------------
+  // ---------------------- chat ----------------------
   const scrollToBottom = () => {
     if (chatMessagesRef.current) {
       chatMessagesRef.current.scrollTop = chatMessagesRef.current.scrollHeight;
@@ -200,12 +230,11 @@ export default function Calendar() {
     scrollToBottom();
   }, [messages]);
 
-  // Load historical messages and subscribe to new ones
   useEffect(() => {
     if (!chatOpen || !lawyerNpub) return;
 
-    let isMounted = true; // prevent state update if component unmounts
-    setMessages([]);       // clear old messages immediately
+    let isMounted = true;
+    setMessages([]);
 
     const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
     const userNsec = accountInfo.nsec;
@@ -216,54 +245,52 @@ export default function Calendar() {
     const initChat = async () => {
       try {
         setLoadingMessages(true);
-
         const { type: npubType, data: npubData } = nip19.decode(lawyerNpub);
         if (npubType !== "npub") throw new Error("Invalid lawyer npub");
         const lawyerPubkey = npubData as string;
 
-        // fetch historical DMs only for this lawyer
         const historical = await fetchHistoricalDMs({
           relays: RELAYS,
           userNsec,
           lawyerNpub,
-          limit: 100
+          limit: 100,
         });
 
         if (!isMounted) return;
 
         const filteredHistorical = historical
-          .filter(msg => msg.sender === lawyerPubkey || (msg as any).isMe)
-          .map(msg => ({
+          .filter((msg) => msg.sender === lawyerPubkey || (msg as any).isMe)
+          .map((msg) => ({
             id: msg.id,
             content: msg.content,
             timestamp: msg.created_at,
-            isMe: (msg as any).isMe || false
+            isMe: (msg as any).isMe || false,
           }));
 
         setMessages(filteredHistorical);
 
-        // subscribe to new messages for this lawyer only
         unsubscribe = subscribeToNip04DMs({
           relays: RELAYS,
           userNsec,
           onMessage: (msg) => {
             const isFromCurrentLawyer = msg.sender === lawyerPubkey;
             const isSentByMe = msg.isMe;
+            if (!isFromCurrentLawyer && !isSentByMe) return;
 
-            if (!isFromCurrentLawyer && !isSentByMe) return; // ignore unrelated messages
-
-            setMessages(prev => {
-              if (prev.some(m => m.id === msg.id)) return prev;
-              return [...prev, {
-                id: msg.id,
-                content: msg.content,
-                timestamp: msg.created_at,
-                isMe: !!msg.isMe
-              }];
+            setMessages((prev) => {
+              if (prev.some((m) => m.id === msg.id)) return prev;
+              return [
+                ...prev,
+                {
+                  id: msg.id,
+                  content: msg.content,
+                  timestamp: msg.created_at,
+                  isMe: !!msg.isMe,
+                },
+              ];
             });
-          }
+          },
         });
-
       } catch (err) {
         console.error("Failed to initialize chat:", err);
       } finally {
@@ -275,15 +302,14 @@ export default function Calendar() {
 
     return () => {
       isMounted = false;
-      if (unsubscribe) unsubscribe();  // unsubscribe from old lawyer
-      setMessages([]);                // clear old messages on lawyer switch or chat close
+      if (unsubscribe) unsubscribe();
+      setMessages([]);
     };
   }, [chatOpen, lawyerNpub]);
 
   // ---------------------- fetchers ----------------------
   const fetchUnavailableSlots = useCallback(async () => {
     if (!lawyerId) return;
-
     setLoading(true);
     setError(null);
 
@@ -314,7 +340,6 @@ export default function Calendar() {
 
   const fetchMyBookings = useCallback(async () => {
     if (!lawyerId) return;
-
     setBookingsLoading(true);
     setBookingsError(null);
 
@@ -323,8 +348,10 @@ export default function Calendar() {
       const data = response.data;
 
       const upcoming = (data || []).filter((b: any) => new Date(b.start_time) >= new Date());
-
-      upcoming.sort((a: any, b: any) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime());
+      upcoming.sort(
+        (a: any, b: any) =>
+          new Date(a.start_time).getTime() - new Date(b.start_time).getTime()
+      );
 
       setMyBookings(upcoming);
     } catch (err) {
@@ -344,7 +371,6 @@ export default function Calendar() {
   const monthStart = startOfMonth(currentDate);
   const monthEnd = endOfMonth(currentDate);
   const monthDays = eachDayOfInterval({ start: monthStart, end: monthEnd });
-
   const todayStartOfMonth = startOfMonth(startOfDay(new Date()));
   const canGoToPreviousMonth = monthStart.getTime() > todayStartOfMonth.getTime();
 
@@ -355,7 +381,6 @@ export default function Calendar() {
   const goToNextMonth = () => setCurrentDate((d) => addMonths(d, 1));
 
   // ---------------------- handlers ----------------------
-
   const handleDayClick = (day: Date) => {
     const isPastDate = isBefore(startOfDay(day), startOfDay(new Date()));
     if (isPastDate) return;
@@ -365,7 +390,6 @@ export default function Calendar() {
 
   const handleTimeSlotSelect = (value: string) => setSelectedTimeSlot(value);
 
-  /** Validates user/lawyer/slot, opens payment modal or Pro Bono flow. */
   const handleBookAppointment = async () => {
     if (!lawyerId || !selectedDate || !selectedTimeSlot) return;
 
@@ -374,7 +398,7 @@ export default function Calendar() {
     if (!slot) return;
 
     if (isBefore(slot.startTime, new Date())) {
-      alert("Cannot book a time slot that has already passed.");
+      showAlert("Cannot book a time slot that has already passed.", "warning");
       return;
     }
 
@@ -382,7 +406,7 @@ export default function Calendar() {
     const userNsec = accountInfo.nsec;
 
     if (!userNsec) {
-      alert("You must log in using your Nostr private key first.");
+      showAlert("You must log in using your Nostr private key first.", "warning");
       return;
     }
 
@@ -392,9 +416,7 @@ export default function Calendar() {
     }
 
     setChatOpen(false);
-
     setShowPaymentModal(true);
-
   };
 
   const handleSendCustomDM = async () => {
@@ -402,17 +424,17 @@ export default function Calendar() {
     const userNsec = accountInfo.nsec;
 
     if (!userNsec) {
-      alert("You must log in first using Nostr private key");
+      showAlert("You must log in first using Nostr private key", "warning");
       return;
     }
 
     if (!lawyerNpub) {
-      alert("Lawyer npub not loaded yet.");
+      showAlert("Lawyer npub not loaded yet.", "warning");
       return;
     }
 
     if (!customDM.trim()) {
-      alert("Message cannot be empty!");
+      showAlert("Message cannot be empty!", "warning");
       return;
     }
 
@@ -424,18 +446,20 @@ export default function Calendar() {
         message: customDM.trim(),
       });
 
-      // Add message to chat (as sent by me)
-      setMessages((prev) => [...prev, {
-        id: `temp-${Date.now()}`,
-        content: customDM.trim(),
-        timestamp: Math.floor(Date.now() / 1000),
-        isMe: true
-      }]);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `temp-${Date.now()}`,
+          content: customDM.trim(),
+          timestamp: Math.floor(Date.now() / 1000),
+          isMe: true,
+        },
+      ]);
 
-      setCustomDM(""); // clear textarea
+      setCustomDM("");
     } catch (err) {
       console.error(err);
-      alert("Failed to send custom DM.");
+      showAlert("Failed to send custom DM.", "danger");
     }
   };
 
@@ -443,68 +467,50 @@ export default function Calendar() {
 
   const uploadProBonoS3 = async (file: File) => {
     const fileType = file.type || "application/pdf";
-    console.log(`Uploading file: ${file.name}, detected type: ${file.type}, using type: ${fileType}`);
     const res = await api.post(`/api/pro_bono_upload`, { file_type: fileType });
     const { upload_url, file_key } = res.data;
     await axios.put(upload_url, file, { headers: { "Content-Type": fileType } });
     return file_key;
   };
 
-  /**
-   * Handles Pro Bono document submission: uploads files to S3 and stores keys in the database.
-   * @param e - Form submission event
-   */
   const handleSubmitProBono = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!declarationFile || !indigencyFile) {
-      alert("Please upload both the completed declaration and certificate of indigency.");
+      showAlert(
+        "Please upload both the completed declaration and certificate of indigency.",
+        "warning"
+      );
       return;
     }
 
     try {
-      console.log("Uploading pro bono files...");
-
       const [declarationKey, indigencyKey] = await Promise.all([
         uploadProBonoS3(declarationFile),
         uploadProBonoS3(indigencyFile),
       ]);
 
-      // const declarationUrl = await uploadProBonoS3(declarationFile);
-      // const indigencyUrl = await uploadProBonoS3(indigencyFile);
-
-      console.log("Uploaded Declaration:", declarationKey);
-      console.log("Uploaded Certificate of Indigency:", indigencyKey);
-
       storeProBonoDb(declarationKey, indigencyKey);
-
-      alert("Pro bono application submitted successfully!");
+      showAlert("Pro bono application submitted successfully!", "success");
       setIsProBonoOpen(false);
     } catch (err) {
       console.error("Upload failed:", err);
-      alert("Failed to upload pro bono documents. Please try again.");
+      showAlert("Failed to upload pro bono documents. Please try again.", "danger");
     }
   };
 
-  /**
-   * Stores Pro Bono document keys in the database linked to the lawyer and current user.
-   * @param declarationKey - S3 key for the declaration of indigency
-   * @param indigencyKey - S3 key for the certificate of indigency
-   */
   const storeProBonoDb = async (declarationKey: string, indigencyKey: string) => {
     try {
       const res = await api.post(`/db_api/pro_bono_store`, {
         lawyer_id: Number(lawyerId),
         document1: declarationKey,
         document2: indigencyKey,
-      },
-      );
-
+      });
       console.log("Pro bono stored in db:", res.data);
     } catch (err) {
       console.error("Error storing pro bono documents:", err);
-      alert("Failed to store pro bono documents. Please try again.");
+      showAlert("Failed to store pro bono documents. Please try again.", "danger");
     }
-  }
+  };
 
   const getSelectedTimeSlotDisplay = (): string => {
     if (!selectedDate) return "";
@@ -523,33 +529,39 @@ export default function Calendar() {
   // ---------------------- render helpers ----------------------
   const renderMonthView = () => {
     const daysOfWeek = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-
-  // Calculate how many empty cells to prepend so the 1st of the month
-  // appears under the correct weekday column. getISODay returns 1..7 (Mon..Sun)
-  const leadingEmptyCount = getISODay(monthStart) - 1; // 0..6
-
-
+    const leadingEmptyCount = getISODay(monthStart) - 1;
 
     return (
       <div className={styles.monthView}>
-        <div className={styles.monthHeader}>
-          <button
+        {/* Month header */}
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            mb: 2,
+            px: 0.5,
+          }}
+        >
+          <IconButton
             onClick={goToPreviousMonth}
-            className={styles.navButton}
             disabled={!canGoToPreviousMonth}
-            aria-disabled={!canGoToPreviousMonth}
-            title={!canGoToPreviousMonth ? "Cannot go to past months" : "Previous month"}
+            size="small"
+            aria-label="Previous month"
           >
-            &#8249;
-          </button>
+            <ChevronLeftIcon />
+          </IconButton>
 
-          <h2 className={styles.monthTitle}>{format(currentDate, "MMMM yyyy")}</h2>
+          <Typography variant="h6" fontWeight={600}>
+            {format(currentDate, "MMMM yyyy")}
+          </Typography>
 
-          <button onClick={goToNextMonth} className={styles.navButton}>
-            &#8250;
-          </button>
-        </div>
+          <IconButton onClick={goToNextMonth} size="small" aria-label="Next month">
+            <ChevronRightIcon />
+          </IconButton>
+        </Box>
 
+        {/* Weekday headers */}
         <div className={styles.weekDays}>
           {daysOfWeek.map((day) => (
             <div key={day} className={styles.weekDay}>
@@ -558,8 +570,8 @@ export default function Calendar() {
           ))}
         </div>
 
+        {/* Day grid */}
         <div className={styles.daysGrid}>
-          {/* leading empty cells for days before the 1st of the month */}
           {Array.from({ length: leadingEmptyCount }).map((_, i) => (
             <div key={`empty-${i}`} className={`${styles.dayCell} ${styles.otherMonth}`} />
           ))}
@@ -568,30 +580,40 @@ export default function Calendar() {
             const indicator = getAvailabilityIndicator(day);
             const isPastDate = isBefore(startOfDay(day), startOfDay(new Date()));
             const isOtherMonth = !isSameMonth(day, currentDate);
-
-            // Determine circle classes (Calendly style)
-            const isAvailable = !isDayCompletelyUnavailable(day) && getAvailableSlotsForDate(day).length > 0;
-            const isSelected = selectedDate && format(selectedDate, "yyyy-MM-dd") === format(day, "yyyy-MM-dd");
+            const isAvailable =
+              !isDayCompletelyUnavailable(day) && getAvailableSlotsForDate(day).length > 0;
+            const isSelected =
+              selectedDate &&
+              format(selectedDate, "yyyy-MM-dd") === format(day, "yyyy-MM-dd");
 
             return (
               <div
                 key={day.toISOString()}
-                className={`${styles.dayCell} ${isToday(day) ? styles.today : ""} ${isOtherMonth ? styles.otherMonth : ""} ${isPastDate ? styles.disabledDay : ""}`}
+                className={`${styles.dayCell} ${isToday(day) ? styles.today : ""} ${
+                  isOtherMonth ? styles.otherMonth : ""
+                } ${isPastDate ? styles.disabledDay : ""}`}
                 onClick={() => {
                   if (!isPastDate) handleDayClick(day);
                 }}
               >
-                <span className={`${styles.dayNumber} ${isSelected ? styles.selectedDayNumber : ""} ${isAvailable ? styles.availableDayNumber : ""}`}>
+                <span
+                  className={`${styles.dayNumber} ${
+                    isSelected ? styles.selectedDayNumber : ""
+                  } ${isAvailable ? styles.availableDayNumber : ""}`}
+                >
                   {format(day, "d")}
                 </span>
 
                 {isSameMonth(day, currentDate) && !isPastDate && (
-                  <span className={`${styles.indicator} ${styles[indicator]}`}></span>
+                  <span className={`${styles.indicator} ${styles[indicator]}`} />
                 )}
 
-                {/* Calendly-style circle */}
                 {isAvailable ? (
-                  <div className={`${styles.dateCircle} ${isSelected ? styles.dateCircleActive : ""}`} />
+                  <div
+                    className={`${styles.dateCircle} ${
+                      isSelected ? styles.dateCircleActive : ""
+                    }`}
+                  />
                 ) : null}
               </div>
             );
@@ -607,307 +629,1011 @@ export default function Calendar() {
     const availableSlots = getAvailableSlotsForDate(selectedDate);
     const isCompletelyUnavailable = isDayCompletelyUnavailable(selectedDate);
     const now = new Date();
+    const selectedSlot = availableSlots.find((s) => s.id === selectedTimeSlot);
 
     return (
-      <div className={styles.dayView}>
-        <div className={styles.dayHeader}>
-          <button
-            onClick={() => {
-              setSelectedDate(null);
-              setSelectedTimeSlot("");
-            }}
-            className={styles.backButton}
-          >
-            &#8249; Back to Calendar
-          </button>
+      <Box>
+        {/* Back to calendar */}
+        <Button
+          variant="text"
+          startIcon={<ChevronLeftIcon />}
+          onClick={() => {
+            setSelectedDate(null);
+            setSelectedTimeSlot("");
+          }}
+          sx={{ mb: 1, ml: -0.5 }}
+        >
+          Back to Calendar
+        </Button>
 
-          <h2 className={styles.dayTitle}>{format(selectedDate, "EEEE, MMMM d, yyyy")}</h2>
-        </div>
+        <Typography variant="h6" fontWeight={600} sx={{ mb: 2.5 }}>
+          {format(selectedDate, "EEEE, MMMM d, yyyy")}
+        </Typography>
 
-        <div className={styles.slotsContainer}>
-          {isCompletelyUnavailable ? (
-            <div className={styles.noSlots}>
-              <p>No appointment slots available for this date.</p>
-              <p className={styles.noSlotsSubtext}>The lawyer is unavailable for the entire day.</p>
-            </div>
-          ) : availableSlots.length > 0 ? (
-            <>
-              <h3 className={styles.slotsTitle}>Select an Appointment Time</h3>
+        {isCompletelyUnavailable ? (
+          <Box sx={{ textAlign: "center", py: 4 }}>
+            <EventBusyIcon sx={{ fontSize: 40, color: "text.disabled", mb: 1 }} />
+            <Typography variant="body2" color="text.secondary">
+              No appointment slots available for this date.
+            </Typography>
+            <Typography variant="caption" color="text.disabled">
+              The lawyer is unavailable for the entire day.
+            </Typography>
+          </Box>
+        ) : availableSlots.length > 0 ? (
+          <>
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              sx={{
+                fontWeight: 600,
+                textTransform: "uppercase",
+                letterSpacing: 0.5,
+                display: "block",
+                mb: 1.5,
+              }}
+            >
+              Select an Appointment Time
+            </Typography>
 
-              <div className={styles.selectContainer}>
-                <select className={styles.timeSlotSelect} value={selectedTimeSlot} onChange={(e) => handleTimeSlotSelect(e.target.value)}>
-                  <option value="">-- Select a time slot --</option>
-                  {availableSlots.map((slot) => {
-                    const slotPassed = isBefore(slot.startTime, now);
-                    return (
-                      <option key={slot.id} value={slot.id} disabled={slotPassed}>
-                        {slot.display} {slotPassed ? " (passed)" : ""}
-                      </option>
-                    );
-                  })}
-                </select>
-              </div>
+            {/* Slot tiles — Von Restorff: selected tile stands out via contained variant */}
+            <Box
+              sx={{
+                display: "grid",
+                gridTemplateColumns: "repeat(2, 1fr)",
+                gap: 1.5,
+                mb: 2.5,
+              }}
+            >
+              {availableSlots.map((slot) => {
+                const slotPassed = isBefore(slot.startTime, now);
+                const isSelected = selectedTimeSlot === slot.id;
+                return (
+                  <Button
+                    key={slot.id}
+                    variant={isSelected ? "contained" : "outlined"}
+                    onClick={() => handleTimeSlotSelect(slot.id)}
+                    disabled={slotPassed}
+                    sx={{
+                      py: 1.5,
+                      fontWeight: 500,
+                      fontSize: "0.875rem",
+                      transition: "all 180ms ease",
+                    }}
+                  >
+                    {slot.display}
+                    {slotPassed ? " (passed)" : ""}
+                  </Button>
+                );
+              })}
+            </Box>
 
-              {selectedTimeSlot && (
-                <div className={styles.confirmationBox}>
-                  <p className={styles.confirmationText}>
-                    Selected: <strong>{availableSlots.find((s) => s.id === selectedTimeSlot)?.display}</strong>
-                  </p>
-                  <button className={styles.bookButton} onClick={handleBookAppointment}>
-                    Book Appointment
-                  </button>
-                </div>
-              )}
+            {/* Confirmation — immediate feedback (Doherty Threshold) */}
+            {selectedSlot && (
+              <Box sx={{ mb: 2 }}>
+                <Alert severity="info" sx={{ mb: 1.5 }}>
+                  Selected:{" "}
+                  <Box component="span" fontWeight={600}>
+                    {selectedSlot.display}
+                  </Box>
+                </Alert>
+                <Button
+                  variant="contained"
+                  size="large"
+                  fullWidth
+                  onClick={() => requireClient(handleBookAppointment)}
+                >
+                  Book Appointment
+                </Button>
+              </Box>
+            )}
 
-              <div className={styles.availabilityInfo}>
-                <p className={styles.infoText}>
-                  <strong>{availableSlots.length}</strong> time slot{availableSlots.length !== 1 ? "s" : ""} available on this date
-                </p>
-              </div>
-            </>
-          ) : (
-            <div className={styles.noSlots}>
-              <p>No appointment slots available for this date.</p>
-              <p className={styles.noSlotsSubtext}>All time slots are currently booked or unavailable.</p>
-            </div>
-          )}
-        </div>
-      </div>
+            <Box
+              sx={{
+                borderLeft: "4px solid",
+                borderColor: "success.main",
+                bgcolor: "grey.50",
+                px: 1.5,
+                py: 1,
+                borderRadius: "0 4px 4px 0",
+              }}
+            >
+              <Typography variant="body2" color="text.secondary">
+                <Box component="span" fontWeight={600}>
+                  {availableSlots.length}
+                </Box>{" "}
+                time slot{availableSlots.length !== 1 ? "s" : ""} available
+              </Typography>
+            </Box>
+          </>
+        ) : (
+          <Box sx={{ textAlign: "center", py: 4 }}>
+            <EventBusyIcon sx={{ fontSize: 40, color: "text.disabled", mb: 1 }} />
+            <Typography variant="body2" color="text.secondary">
+              No appointment slots available for this date.
+            </Typography>
+            <Typography variant="caption" color="text.disabled">
+              All time slots are currently booked or unavailable.
+            </Typography>
+          </Box>
+        )}
+      </Box>
     );
   };
 
+  // ---------------------- loading skeleton ----------------------
   if (loading) {
     return (
-      <div className={styles.pageWrapper}>
-        <div className={styles.bookingCard}>
-          <div className={styles.leftPane}>
-            <div className={styles.card}>
-              <p>Loading appointments...</p>
-            </div>
-          </div>
-          <div className={styles.rightPane}>
-            <div className={styles.card}>
-              <p>Loading calendar...</p>
-            </div>
-          </div>
-        </div>
-      </div>
+      <Box sx={{ bgcolor: "grey.50", minHeight: "100vh", p: { xs: 2, sm: 4 } }}>
+        <Box
+          sx={{
+            maxWidth: 1100,
+            mx: "auto",
+            display: "flex",
+            flexDirection: { xs: "column", md: "row" },
+            bgcolor: "background.paper",
+            border: "1px solid",
+            borderColor: "divider",
+            boxShadow: "0 2px 12px rgba(0,0,0,0.06)",
+            overflow: "hidden",
+          }}
+        >
+          {/* Left skeleton */}
+          <Box
+            sx={{
+              width: { xs: "100%", md: "42%" },
+              p: { xs: 3, sm: 4 },
+              borderRight: { md: "1px solid" },
+              borderColor: { md: "divider" },
+            }}
+          >
+            <Skeleton variant="circular" width={72} height={72} sx={{ mb: 1.5 }} />
+            <Skeleton variant="text" width={160} height={28} sx={{ mb: 0.5 }} />
+            <Skeleton variant="text" width={120} height={20} sx={{ mb: 2 }} />
+            <Skeleton variant="rounded" height={44} sx={{ mb: 1 }} />
+            <Skeleton variant="rounded" height={44} sx={{ mb: 1 }} />
+            <Skeleton variant="rounded" height={80} />
+          </Box>
+          {/* Right skeleton */}
+          <Box sx={{ flex: 1, p: { xs: 3, sm: 4 } }}>
+            <LinearProgress color="primary" sx={{ mb: 2.5, borderRadius: 1 }} />
+            <Skeleton variant="text" width={140} height={28} sx={{ mb: 2 }} />
+            <Box
+              sx={{
+                display: "grid",
+                gridTemplateColumns: "repeat(7, 1fr)",
+                gap: 0.5,
+              }}
+            >
+              {Array.from({ length: 35 }).map((_, i) => (
+                <Skeleton key={i} variant="rounded" height={60} />
+              ))}
+            </Box>
+          </Box>
+        </Box>
+      </Box>
     );
   }
 
+  // ---------------------- error state ----------------------
   if (error) {
     return (
-      <div className={styles.pageWrapper}>
-        <div className={styles.bookingCard}>
-          <div className={styles.leftPane}>
-            <div className={styles.card}>
-              <p>Error: {error}</p>
-              <button onClick={fetchUnavailableSlots} style={{ marginTop: "10px" }}>
+      <Box sx={{ bgcolor: "grey.50", minHeight: "100vh", p: { xs: 2, sm: 4 } }}>
+        <Box sx={{ maxWidth: 1100, mx: "auto" }}>
+          <Alert
+            severity="error"
+            action={
+              <Button color="error" size="small" onClick={fetchUnavailableSlots}>
                 Retry
-              </button>
-            </div>
-          </div>
-          <div className={styles.rightPane}>
-            <div className={styles.card}>
-              <p>Calendar unavailable.</p>
-            </div>
-          </div>
-        </div>
-      </div>
+              </Button>
+            }
+          >
+            {error}
+          </Alert>
+        </Box>
+      </Box>
     );
   }
 
+  // ---------------------- main render ----------------------
   return (
-    <div className={styles.pageWrapper}>
-      {/* <button className={styles.backBtn} onClick={() => navigate(-1)}>Back</button> */}
-      <div className={styles.bookingCard}>
+    <Box sx={{ bgcolor: "grey.50", minHeight: "100vh", pt: { xs: 9, sm: 10 }, px: { xs: 2, sm: 4 }, pb: { xs: 2, sm: 4 } }}>
+      <AppBar position="fixed" color="default" elevation={1}>
+        <Toolbar>
+          <IconButton edge="start" onClick={() => navigate(-1)} sx={{ mr: 1 }} aria-label="Back">
+            <ChevronLeftIcon />
+          </IconButton>
+          <Typography variant="h6" sx={{ fontWeight: 700, flexGrow: 1 }}>
+            Auto Drafter
+          </Typography>
+          <Button color="inherit" onClick={() => navigate("/lawyers")} sx={{ mr: 1 }}>
+            Find a Lawyer
+          </Button>
+          {isClientViewer ? (
+            <Button color="inherit" onClick={() => navigate("/home")}>
+              Rooms
+            </Button>
+          ) : (
+            <Button color="inherit" onClick={() => navigate("/login")}>
+              Log in
+            </Button>
+          )}
+        </Toolbar>
+      </AppBar>
 
-        {/* LEFT: Lawyer info */}
-        <div className={styles.leftPane}>
-          <div
-            className={styles.avatarNameWrapper}
+      {/* Main two-column card */}
+      <Box
+        sx={{
+          maxWidth: 1100,
+          mx: "auto",
+          display: "flex",
+          flexDirection: { xs: "column", md: "row" },
+          bgcolor: "background.paper",
+          border: "1px solid",
+          borderColor: "divider",
+          boxShadow: "0 2px 12px rgba(0,0,0,0.06)",
+          overflow: "hidden",
+        }}
+      >
+        {/* ── LEFT PANE ── */}
+        <Box
+          sx={{
+            width: { xs: "100%", md: "42%" },
+            p: { xs: 3, sm: 4 },
+            borderRight: { md: "1px solid" },
+            borderColor: { md: "divider" },
+            display: "flex",
+            flexDirection: "column",
+            gap: 2,
+          }}
+        >
+          {/* Lawyer identity — clickable opens bottom drawer */}
+          <Box
             onClick={() => setShowLawyerDetails(true)}
+            sx={{ cursor: "pointer", display: "flex", flexDirection: "column", gap: 1 }}
           >
-            <img src={lawyer.image} alt={lawyer.name} className={styles.avatar} />
-            <div className={styles.personName}>{lawyer.name}</div>
-          </div>
-
-          <div className={styles.infoRow}>
-            <div>1 hour duration</div>
-          </div>
-
-          <div className={styles.infoRow}>
-            <div>Web conferencing details provided upon confirmation.</div>
-          </div>
-
-          <div className={styles.buttonGroup}>
-            <button
-              className={styles.chatBtn}
-              onClick={() => setChatOpen(true)}
-            >
-              Send encrypted message
-            </button>
-
-            <div className={styles.probonoWrapper}>
-              <button
-                className={styles.submitDocs}
-                onClick={() => setIsProBonoOpen(true)}
-              >
-                Apply for Pro bono
-              </button>
-
-              <span className={styles.infoWrapper}>
-                <span className={styles.infoIcon}>?</span>
-                <span className={styles.tooltip}>
-                  Pro bono means free legal services provided to those who cannot afford them.
-                </span>
-              </span>
-            </div>
-          </div>
-
-
-          {/* LEFT PANE - Add this after the Cert section */}
-          <div className={styles.Cert}>
-            <div>Here's why I'm the GOAT</div>
-
-            <img
-              src="/src/static/6AMJLM4.jpg"
-              alt="Lawyer Information"
-              className={styles.certImage}
+            <Avatar
+              src={lawyer.image}
+              alt={lawyer.name}
+              sx={{
+                width: 72,
+                height: 72,
+                border: "2px solid",
+                borderColor: "primary.main",
+                p: "2px",
+                transition: "opacity 180ms ease",
+                "&:hover": { opacity: 0.85 },
+              }}
             />
+            <Typography variant="h6" fontWeight={700}>
+              {lawyer.name}
+            </Typography>
+          </Box>
 
-            <div>and that's why I'm your GOAT — today, tomorrow, and every time you need someone who delivers.</div>
-          </div>
+          {/* Info rows */}
+          <Stack spacing={1}>
+            <Stack direction="row" spacing={1} alignItems="flex-start">
+              <AccessTimeIcon sx={{ color: "text.secondary", fontSize: 18, mt: 0.25 }} />
+              <Typography variant="body2" color="text.secondary">
+                1 hour duration
+              </Typography>
+            </Stack>
+            <Stack direction="row" spacing={1} alignItems="flex-start">
+              <VideocamOutlinedIcon sx={{ color: "text.secondary", fontSize: 18, mt: 0.25 }} />
+              <Typography variant="body2" color="text.secondary">
+                Web conferencing details provided upon confirmation.
+              </Typography>
+            </Stack>
+          </Stack>
 
+          {/* About section */}
+          {lawyer.about && (
+            <Box
+              sx={{
+                borderLeft: "3px solid",
+                borderColor: "primary.light",
+                pl: 1.5,
+                py: 0.5,
+              }}
+            >
+              <Typography variant="body2" color="text.secondary">
+                {lawyer.about}
+              </Typography>
+            </Box>
+          )}
 
-              <button
-                className={styles.hireBtn}
-                onClick={() => setShowOnchainModal(true)}
-              >
-                Hire this lawyer?
-              </button>
+          {/* Login status indicator */}
+          {isClientViewer ? (
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                gap: 1,
+                px: 1.5,
+                py: 0.75,
+                bgcolor: "success.50",
+                border: "1px solid",
+                borderColor: "success.200",
+                borderRadius: 2,
+                mt: 1,
+              }}
+            >
+              <Box
+                sx={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: "50%",
+                  bgcolor: "success.main",
+                  flexShrink: 0,
+                }}
+              />
+              <Typography variant="caption" color="success.dark" fontWeight={600} noWrap>
+                Logged in as {clientDisplayName || "client"}
+              </Typography>
+            </Box>
+          ) : (
+            <Button
+              variant="outlined"
+              size="small"
+              fullWidth
+              onClick={() => navigate(`/login?redirect=${encodeURIComponent(pathname)}&role=client`)}
+              sx={{ mt: 1, borderStyle: "dashed" }}
+            >
+              Log in to book or message
+            </Button>
+          )}
 
+          {/* Action buttons — Fitts's Law: fullWidth large targets */}
+          <Stack spacing={1} sx={{ mt: 1 }}>
+            <Button
+              variant="contained"
+              fullWidth
+              startIcon={<ChatBubbleOutlineIcon />}
+              onClick={() => requireClient(() => setChatOpen(true))}
+            >
+              Send Encrypted Message
+            </Button>
 
+            <Button
+              variant="outlined"
+              fullWidth
+              startIcon={<ArticleOutlinedIcon />}
+              onClick={() => requireClient(() => setIsProBonoOpen(true))}
+            >
+              Apply for Pro Bono
+            </Button>
 
-          {/* footer small links */}
-          <div className={styles.footerLinks}>
-            <a href="#" onClick={(e) => e.preventDefault()}>Cookie settings</a>
-            <span className={styles.separator}>|</span>
-            <a href="#" onClick={(e) => e.preventDefault()}>Report abuse</a>
-          </div>
-        </div>
+            <Button
+              variant="text"
+              fullWidth
+              startIcon={<CurrencyBitcoinIcon />}
+              onClick={() => requireClient(() => setShowOnchainModal(true))}
+              disabled={!lawyerId || !lawyerNpub}
+            >
+              Hire this Lawyer
+            </Button>
+          </Stack>
 
-        {/* RIGHT: Calendar */}
-        <div className={styles.rightPane}>
-          <h4 className={styles.sectionTitle}>Select Video Conference Date &amp; Time</h4>
+          {/* Footer links */}
+          <Stack
+            direction="row"
+            spacing={1}
+            alignItems="center"
+            sx={{ mt: "auto", pt: 1 }}
+          >
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              sx={{ cursor: "pointer", "&:hover": { textDecoration: "underline" } }}
+            >
+              Cookie settings
+            </Typography>
+            <Typography variant="caption" color="text.disabled">
+              |
+            </Typography>
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              sx={{ cursor: "pointer", "&:hover": { textDecoration: "underline" } }}
+            >
+              Report abuse
+            </Typography>
+          </Stack>
+        </Box>
 
-          <div className={styles.card}>
-            {selectedDate ? renderDayView() : renderMonthView()}
+        {/* ── RIGHT PANE ── */}
+        <Box
+          sx={{
+            flex: 1,
+            p: { xs: 3, sm: 4 },
+            display: "flex",
+            flexDirection: "column",
+            gap: 3,
+          }}
+        >
+          {/* Calendar section */}
+          <Box>
+            <Typography
+              variant="caption"
+              sx={{
+                fontWeight: 600,
+                textTransform: "uppercase",
+                letterSpacing: 0.5,
+                color: "text.secondary",
+                display: "block",
+                mb: 1.5,
+              }}
+            >
+              Select Video Conference Date &amp; Time
+            </Typography>
 
-            <div className={styles.timezoneRow}>
-              <span style={{ color: "#22c55e", fontWeight: 600, fontSize: "20px", marginRight: 4, marginBottom: 4 }}>●</span> Slots available
-              &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
-              <span style={{ color: "#eab308", fontWeight: 600, fontSize: "20px", marginRight: 4, marginBottom: 4 }}>●</span> Limited availability
-              &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
-              <span style={{ color: "#ef4444", fontWeight: 600, fontSize: "20px", marginRight: 4, marginBottom: 4 }}>●</span> Fully booked
-            </div>
-          </div>
+            <Box
+              sx={{
+                border: "1px solid",
+                borderColor: "divider",
+                p: { xs: 1.5, sm: 2 },
+                boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
+              }}
+            >
+              {selectedDate ? renderDayView() : renderMonthView()}
 
-          {/* Bookings list below calendar */}
-          <div className={styles.bookingsSection}>
-            <h4 className={styles.sectionTitle}>My Scheduled Video Conferences</h4>
-            <div className={styles.card}>
-              {bookingsLoading ? (
-                <p>Loading your bookings...</p>
-              ) : bookingsError ? (
-                <p>Error loading bookings: {bookingsError}</p>
-              ) : myBookings.length === 0 ? (
-                <div className={styles.noSlots}>
-                  <p>You have no upcoming bookings.</p>
-                </div>
-              ) : (
-                <ul className={styles.bookingsList}>
-                  {myBookings.map((booking) => (
-                    <li key={booking.id} className={styles.bookingItem}>
-                      <div>
-                        <strong>{format(new Date(booking.start_time), "EEEE, MMMM d, yyyy")}</strong>
-                        <p className={styles.bookingTime}>
-                          {format(new Date(booking.start_time), "h:mm a")} – {format(new Date(booking.end_time), "h:mm a")}
-                        </p>
-                      </div>
-                      <span className={`${styles.statusTag} ${styles[booking.status]}`}>{booking.status}</span>
-                    </li>
+              {/* Availability legend */}
+              {!selectedDate && (
+                <Stack direction="row" spacing={3} sx={{ mt: 2 }} flexWrap="wrap">
+                  {[
+                    { color: "success.main", label: "Slots available" },
+                    { color: "warning.main", label: "Limited availability" },
+                    { color: "error.main", label: "Fully booked" },
+                  ].map(({ color, label }) => (
+                    <Stack key={label} direction="row" spacing={0.5} alignItems="center">
+                      <Box
+                        sx={{
+                          width: 10,
+                          height: 10,
+                          borderRadius: "50%",
+                          bgcolor: color,
+                          flexShrink: 0,
+                        }}
+                      />
+                      <Typography variant="caption" color="text.secondary">
+                        {label}
+                      </Typography>
+                    </Stack>
                   ))}
-                </ul>
+                </Stack>
               )}
-            </div>
-          </div>
-        </div>
-      </div>
+            </Box>
+          </Box>
 
-      {/* Chat Panel (keeps existing chat UI but not altering logic) */}
-      <div className={`${styles.chatPanel} ${chatOpen ? styles.chatPanelOpen : ""}`}>
-        <div className={styles.chatHeader}>
+          {/* My Bookings section — 4-branch state machine */}
+          <Box>
+            <Typography
+              variant="caption"
+              sx={{
+                fontWeight: 600,
+                textTransform: "uppercase",
+                letterSpacing: 0.5,
+                color: "text.secondary",
+                display: "block",
+                mb: 1.5,
+              }}
+            >
+              My Scheduled Video Conferences
+            </Typography>
 
-          <button
-            className={styles.chatCloseButton}
-            onClick={() => setChatOpen(false)}
-          >
+            <Box
+              sx={{
+                border: "1px solid",
+                borderColor: "divider",
+                boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
+              }}
+            >
+              {bookingsLoading ? (
+                <Box sx={{ p: 2 }}>
+                  <Skeleton variant="rounded" height={56} sx={{ mb: 1 }} />
+                  <Skeleton variant="rounded" height={56} />
+                </Box>
+              ) : bookingsError ? (
+                <Box sx={{ p: 2 }}>
+                  <Alert
+                    severity="error"
+                    action={
+                      <Button color="error" size="small" onClick={fetchMyBookings}>
+                        Retry
+                      </Button>
+                    }
+                  >
+                    {bookingsError}
+                  </Alert>
+                </Box>
+              ) : myBookings.length === 0 ? (
+                <Box
+                  sx={{
+                    py: 4,
+                    textAlign: "center",
+                    display: "flex",
+                    flexDirection: "column",
+                    alignItems: "center",
+                    gap: 1,
+                  }}
+                >
+                  <EventBusyIcon sx={{ fontSize: 36, color: "text.disabled" }} />
+                  <Typography variant="body2" color="text.secondary">
+                    You have no upcoming bookings.
+                  </Typography>
+                </Box>
+              ) : (
+                <List disablePadding>
+                  {myBookings.map((booking, index) => (
+                    <ListItem
+                      key={booking.id}
+                      divider={index < myBookings.length - 1}
+                      sx={{ py: 1.5, px: 2 }}
+                      secondaryAction={
+                        <Chip
+                          size="small"
+                          label={booking.status}
+                          color={
+                            booking.status === "booked"
+                              ? "success"
+                              : booking.status === "cancelled"
+                              ? "error"
+                              : "warning"
+                          }
+                        />
+                      }
+                    >
+                      <ListItemText
+                        primary={
+                          <Typography variant="body2" fontWeight={600}>
+                            {format(new Date(booking.start_time), "EEEE, MMMM d, yyyy")}
+                          </Typography>
+                        }
+                        secondary={
+                          <Typography variant="caption" color="text.secondary">
+                            {format(new Date(booking.start_time), "h:mm a")} –{" "}
+                            {format(new Date(booking.end_time), "h:mm a")}
+                          </Typography>
+                        }
+                      />
+                    </ListItem>
+                  ))}
+                </List>
+              )}
+            </Box>
+          </Box>
+        </Box>
+      </Box>
+
+      {/* ── CHAT PANEL (slide-up MUI Paper) ── */}
+      <Paper
+        elevation={8}
+        sx={{
+          position: "fixed",
+          bottom: chatOpen ? 0 : "-60vh",
+          left: { xs: "4%", md: "23%" },
+          width: { xs: "92%", md: 410 },
+          height: "54vh",
+          transition: "bottom 0.35s ease",
+          display: "flex",
+          flexDirection: "column",
+          zIndex: 2000,
+          border: "1px solid",
+          borderColor: "divider",
+          overflow: "hidden",
+        }}
+      >
+        {/* Chat header */}
+        <Box
+          sx={{
+            px: 2,
+            py: 1.5,
+            borderBottom: "1px solid",
+            borderColor: "divider",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+          }}
+        >
+          <Typography variant="subtitle2" fontWeight={600}>
+            NIP-17 Encrypted
+          </Typography>
+          <Button size="small" onClick={() => setChatOpen(false)}>
             Close
-          </button>
+          </Button>
+        </Box>
 
-          <div
-            className={styles.chatHeaderCenter}
-          >
-            <span className={styles.chatHeaderTitle}>NIP-17</span>
-          </div>
-
-        </div>
-
-        <div className={styles.chatMessages} ref={chatMessagesRef}>
+        {/* Messages */}
+        <Box
+          ref={chatMessagesRef}
+          sx={{
+            flex: 1,
+            overflowY: "auto",
+            px: 2,
+            py: 1.5,
+            display: "flex",
+            flexDirection: "column",
+            gap: 1,
+          }}
+        >
           {loadingMessages ? (
-            <div className={styles.loadingMessages}>Loading messages...</div>
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                height: "100%",
+              }}
+            >
+              <CircularProgress size={24} />
+            </Box>
           ) : (
             <>
-              <div className={styles.messageBubbleOther}>
-                Here you can send encrypted messages to your lawyer.
-              </div>
+              <Box
+                sx={{
+                  alignSelf: "flex-start",
+                  bgcolor: "grey.100",
+                  color: "text.primary",
+                  px: 2,
+                  py: 1.5,
+                  borderRadius: "20px 20px 20px 4px",
+                  maxWidth: "75%",
+                }}
+              >
+                <Typography variant="body2">
+                  Here you can send encrypted messages to your lawyer.
+                </Typography>
+              </Box>
 
               {messages.map((msg) => (
-                <div
+                <Box
                   key={msg.id}
-                  className={msg.isMe ? styles.messageBubbleMe : styles.messageBubbleOther}
+                  sx={{
+                    alignSelf: msg.isMe ? "flex-end" : "flex-start",
+                    bgcolor: msg.isMe ? "primary.main" : "grey.100",
+                    color: msg.isMe ? "primary.contrastText" : "text.primary",
+                    px: 2,
+                    py: 1.5,
+                    borderRadius: msg.isMe
+                      ? "20px 20px 4px 20px"
+                      : "20px 20px 20px 4px",
+                    maxWidth: "75%",
+                    wordBreak: "break-word",
+                  }}
                 >
-                  {msg.content}
-                  <div className={styles.messageTimestamp}>
+                  <Typography variant="body2">{msg.content}</Typography>
+                  <Typography
+                    variant="caption"
+                    sx={{
+                      display: "block",
+                      mt: 0.5,
+                      color: msg.isMe ? "rgba(255,255,255,0.7)" : "text.disabled",
+                    }}
+                  >
                     {format(new Date(msg.timestamp * 1000), "h:mm a")}
-                  </div>
-                </div>
+                  </Typography>
+                </Box>
               ))}
             </>
           )}
-        </div>
+        </Box>
 
-        <div className={styles.chatComposer}>
-          <textarea
+        {/* Composer */}
+        <Box
+          sx={{
+            px: 1.5,
+            py: 1,
+            borderTop: "1px solid",
+            borderColor: "divider",
+            display: "flex",
+            alignItems: "flex-end",
+            gap: 1,
+          }}
+        >
+          <TextField
+            multiline
+            maxRows={3}
             value={customDM}
             onChange={(e) => setCustomDM(e.target.value)}
-            placeholder="Aa"
-            className={styles.chatTextarea}
+            placeholder="Message your lawyer…"
+            variant="outlined"
+            size="small"
+            fullWidth
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
+              if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
                 handleSendCustomDM();
               }
             }}
+            sx={{
+              "& .MuiOutlinedInput-root": {
+                borderRadius: 2,
+                bgcolor: "grey.50",
+              },
+            }}
           />
+          <IconButton
+            color="primary"
+            onClick={handleSendCustomDM}
+            disabled={!customDM.trim()}
+            sx={{ mb: 0.25 }}
+          >
+            <SendIcon />
+          </IconButton>
+        </Box>
+      </Paper>
 
-          <button className={styles.sendButton} onClick={handleSendCustomDM}>
-            Send
-          </button>
-        </div>
-      </div>
+      {/* ── PRO BONO MODAL (MUI Dialog) ── */}
+      <Dialog
+        open={isProBonoOpen}
+        onClose={() => setIsProBonoOpen(false)}
+        maxWidth="sm"
+        fullWidth
+      >
+        <DialogTitle>Apply for Pro Bono Services</DialogTitle>
+        <DialogContent dividers>
+          <Alert severity="info" sx={{ mb: 2.5 }}>
+            Pro bono means free legal services provided to those who cannot afford them.
+          </Alert>
 
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+            To apply, please follow these steps:
+          </Typography>
+
+          <Stack spacing={0.5} sx={{ mb: 2.5, pl: 2 }}>
+            {[
+              <>
+                Download the form:{" "}
+                <Box component="span" fontWeight={600}>
+                  Qualified Beneficiary Declaration
+                </Box>
+              </>,
+              "Fill out and notarize the declaration.",
+              <>
+                Upload the completed declaration along with your{" "}
+                <Box component="span" fontWeight={600}>
+                  Certificate of Indigency
+                </Box>{" "}
+                below.
+              </>,
+            ].map((step, i) => (
+              <Typography key={i} variant="body2" color="text.secondary">
+                {i + 1}. {step}
+              </Typography>
+            ))}
+          </Stack>
+
+          <Box sx={{ mb: 2.5 }}>
+            <Button
+              variant="outlined"
+              component="a"
+              href="/Qualified-Beneficiary-Declaration.pdf"
+              download
+              startIcon={<ArticleOutlinedIcon />}
+            >
+              Download Form
+            </Button>
+          </Box>
+
+          <Box
+            component="form"
+            id="probono-form"
+            onSubmit={handleSubmitProBono}
+          >
+            <Stack spacing={2}>
+              <Box>
+                <Typography
+                  variant="caption"
+                  sx={{
+                    fontWeight: 600,
+                    textTransform: "uppercase",
+                    letterSpacing: 0.5,
+                    color: "text.secondary",
+                    display: "block",
+                    mb: 1,
+                  }}
+                >
+                  Completed Declaration (PDF only)
+                </Typography>
+                <Button
+                  variant="outlined"
+                  component="label"
+                  fullWidth
+                  color={declarationFile ? "success" : "primary"}
+                >
+                  {declarationFile
+                    ? declarationFile.name
+                    : "Choose Declaration PDF"}
+                  <input
+                    type="file"
+                    accept=".pdf"
+                    hidden
+                    onChange={(e) =>
+                      e.target.files && setDeclarationFile(e.target.files[0])
+                    }
+                    required
+                  />
+                </Button>
+              </Box>
+
+              <Box>
+                <Typography
+                  variant="caption"
+                  sx={{
+                    fontWeight: 600,
+                    textTransform: "uppercase",
+                    letterSpacing: 0.5,
+                    color: "text.secondary",
+                    display: "block",
+                    mb: 1,
+                  }}
+                >
+                  Certificate of Indigency (PDF only)
+                </Typography>
+                <Button
+                  variant="outlined"
+                  component="label"
+                  fullWidth
+                  color={indigencyFile ? "success" : "primary"}
+                >
+                  {indigencyFile
+                    ? indigencyFile.name
+                    : "Choose Certificate PDF"}
+                  <input
+                    type="file"
+                    accept=".pdf"
+                    hidden
+                    onChange={(e) =>
+                      e.target.files && setIndigencyFile(e.target.files[0])
+                    }
+                    required
+                  />
+                </Button>
+              </Box>
+            </Stack>
+          </Box>
+        </DialogContent>
+
+        <DialogActions sx={{ px: 3, py: 2 }}>
+          <Button onClick={() => setIsProBonoOpen(false)}>Cancel</Button>
+          <Button variant="contained" type="submit" form="probono-form">
+            Submit Application
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* ── LAWYER DETAILS DRAWER (bottom) ── */}
+      <Drawer
+        anchor="bottom"
+        open={showLawyerDetails}
+        onClose={() => setShowLawyerDetails(false)}
+        PaperProps={{
+          sx: {
+            maxHeight: "60%",
+            borderRadius: "12px 12px 0 0",
+            px: { xs: 2, sm: 4 },
+            pb: 4,
+          },
+        }}
+      >
+        {/* Drag handle */}
+        <Box sx={{ display: "flex", justifyContent: "center", pt: 1.5, pb: 0.5 }}>
+          <Box
+            sx={{
+              width: 36,
+              height: 4,
+              bgcolor: "divider",
+              borderRadius: 2,
+            }}
+          />
+        </Box>
+
+        <Box sx={{ display: "flex", justifyContent: "flex-end", pt: 0.5, pb: 1 }}>
+          <Button
+            size="small"
+            color="primary"
+            onClick={() => setShowLawyerDetails(false)}
+          >
+            Done
+          </Button>
+        </Box>
+
+        <Box
+          sx={{
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            gap: 1.5,
+            overflowY: "auto",
+          }}
+        >
+          <Avatar
+            src={lawyer.image}
+            alt={lawyer.name}
+            sx={{
+              width: 80,
+              height: 80,
+              border: "2px solid",
+              borderColor: "primary.main",
+            }}
+          />
+          <Typography variant="h6" fontWeight={700}>
+            {lawyer.name}
+          </Typography>
+          {lawyer.about && (
+            <Typography
+              variant="body2"
+              color="text.secondary"
+              sx={{ textAlign: "center", maxWidth: 400 }}
+            >
+              {lawyer.about}
+            </Typography>
+          )}
+
+          {/* npub display — established pattern: read-only monospace + copy */}
+          {lawyer.npub && (
+            <Box sx={{ width: "100%", maxWidth: 480 }}>
+              <Typography
+                variant="caption"
+                sx={{
+                  fontWeight: 600,
+                  textTransform: "uppercase",
+                  letterSpacing: 0.5,
+                  color: "text.secondary",
+                  display: "block",
+                  mb: 0.75,
+                }}
+              >
+                Nostr Public Key
+              </Typography>
+              <Box sx={{ display: "flex", gap: 1 }}>
+                <TextField
+                  value={lawyer.npub}
+                  size="small"
+                  fullWidth
+                  inputProps={{
+                    readOnly: true,
+                    style: { fontFamily: "monospace", fontSize: "0.78rem" },
+                  }}
+                />
+                <IconButton
+                  size="small"
+                  onClick={() => {
+                    navigator.clipboard.writeText(lawyer.npub);
+                    setCopiedNpub(true);
+                    setTimeout(() => setCopiedNpub(false), 1500);
+                  }}
+                  color={copiedNpub ? "success" : "default"}
+                  title="Copy npub"
+                >
+                  <ContentCopyIcon fontSize="small" />
+                </IconButton>
+              </Box>
+              {copiedNpub && (
+                <Typography
+                  variant="caption"
+                  color="success.main"
+                  sx={{ mt: 0.5, display: "block" }}
+                >
+                  Copied!
+                </Typography>
+              )}
+            </Box>
+          )}
+
+          <Button
+            variant="contained"
+            size="large"
+            fullWidth
+            sx={{ maxWidth: 480, mt: 1 }}
+            onClick={() => setShowLawyerDetails(false)}
+          >
+            Done
+          </Button>
+        </Box>
+      </Drawer>
+
+      {/* ── PAYMENT MODALS ── */}
       {lawyerId && (
         <LightningPaymentModal
           isOpen={showPaymentModal}
@@ -919,10 +1645,8 @@ export default function Calendar() {
           slotStartTime={getSelectedTimeSlotTimes().start}
           slotEndTime={getSelectedTimeSlotTimes().end}
           onPaymentSuccess={async () => {
-            console.log('Payment succeeded! Notify lawyer or refresh UI here.');
             const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
             const userNsec = accountInfo.nsec;
-
             if (!userNsec || !lawyerNpub) return;
 
             const availableSlots = getAvailableSlotsForDate(selectedDate!);
@@ -934,212 +1658,104 @@ export default function Calendar() {
                 relays: RELAYS,
                 senderNsec: userNsec,
                 recipientNpub: lawyerNpub,
-                message: `New video conference:
-Date: ${format(selectedDate!, "MMMM d, yyyy")}
-Time: ${slot.display}`,
+                message: `New video conference:\nDate: ${format(
+                  selectedDate!,
+                  "MMMM d, yyyy"
+                )}\nTime: ${slot.display}`,
               });
-
             } catch (err) {
               console.error("Failed to send DM after payment:", err);
-              alert("Payment successful, but failed to notify lawyer.");
+              showAlert("Payment successful, but failed to notify lawyer.", "warning");
             }
           }}
         />
       )}
 
+      {lawyerId && lawyerNpub && (
+        <OnchainPaymentModal
+          isOpen={showOnchainModal}
+          onClose={() => setShowOnchainModal(false)}
+          lawyerId={lawyerId}
+          lawyerNpub={lawyerNpub}
+          onPaymentSuccess={async (paymentData?: OnchainPaymentSuccessData) => {
+            const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
+            const userNsec = accountInfo.nsec;
 
+            if (!userNsec || !lawyerNpub) {
+              showAlert(
+                "Unable to send notification. Please contact the lawyer directly.",
+                "warning"
+              );
+              return;
+            }
 
-      {isProBonoOpen && (
-        <div className={styles.modalOverlay} onClick={() => setIsProBonoOpen(false)}>
-          <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
-            <p className={styles.instructions}>
-              To apply for pro bono legal services, please follow these steps:
-            </p>
-            <ol className={styles.instructionList}>
-              <li>
-                Download the form: <strong>Qualified Beneficiary Declaration</strong>
-              </li>
-              <li>Fill out and notarize the declaration</li>
-              <li>Upload the completed declaration along with your <strong>Certificate of Indigency</strong> below</li>
-            </ol>
+            try {
+              const message = paymentData?.forward_txid
+                ? `Bitcoin payment Received!\n\nTransaction ID: ${paymentData.forward_txid}\nAmount: ${
+                    paymentData.amount_sats?.toLocaleString() || "N/A"
+                  } sats\n\nThis transaction has been sent directly to your wallet!`
+                : `Bitcoin payment received but forwarding incomplete\n\nPayment received but forward transaction not yet available.\nOriginal TXID: ${
+                    paymentData?.incoming_txid || "N/A"
+                  }\nAmount: ${
+                    paymentData?.amount_sats?.toLocaleString() || "N/A"
+                  } sats\n\nPlease check your wallet or contact support.`;
 
-            <div className={styles.downloadSection}>
-              <a
-                href="/Qualified-Beneficiary-Declaration.pdf"
-                download
-                className={styles.downloadBtn}
-              >
-                Download Form
-              </a>
-            </div>
+              await sendNip04DM({
+                relays: RELAYS,
+                senderNsec: userNsec,
+                recipientNpub: lawyerNpub,
+                message,
+              });
 
-            <form
-              onSubmit={handleSubmitProBono}
-            >
-              <label>
-                Upload Completed Declaration (PDF only)
-                <input
-                  type="file"
-                  accept=".pdf"
-                  onChange={(e) =>
-                    e.target.files && setDeclarationFile(e.target.files[0])
-                  }
-                  required
-                />
-              </label>
-
-              {declarationFile && <p>Uploaded: {declarationFile.name}</p>}
-
-              <label>
-                Upload Certificate of Indigency (PDF only)
-                <input
-                  type="file"
-                  accept=".pdf"
-                  onChange={(e) =>
-                    e.target.files && setIndigencyFile(e.target.files[0])
-                  }
-                  required
-                />
-              </label>
-
-              {indigencyFile && <p>Uploaded: {indigencyFile.name}</p>}
-
-              <button type="submit" className={styles.submitBtn}>
-                Submit Application
-              </button>
-
-              <button
-                type="button"
-                className={styles.cancelBtn}
-                onClick={() => setIsProBonoOpen(false)}
-              >
-                Close
-              </button>
-            </form>
-          </div>
-        </div>
+              if (paymentData?.forward_txid) {
+                showAlert(
+                  `Payment successful! Your lawyer has been notified and will receive ${paymentData.amount_sats?.toLocaleString()} sats.`,
+                  "success"
+                );
+              } else {
+                showAlert(
+                  "Payment received but forwarding is still processing. Your lawyer will be notified once complete.",
+                  "info"
+                );
+              }
+            } catch (err) {
+              console.error("Failed to send DM after on-chain payment:", err);
+              const errorMessage = err instanceof Error ? err.message : "Unknown error";
+              const txidToShow =
+                paymentData?.forward_txid || paymentData?.incoming_txid || "N/A";
+              showAlert(
+                `Payment successful! However, we couldn't send an automatic notification to the lawyer.\n\nError: ${errorMessage}\n\nTransaction ID: ${txidToShow}\n\nPlease contact the lawyer directly to confirm they received the payment.`,
+                "warning"
+              );
+            }
+          }}
+        />
       )}
 
-{lawyerId && lawyerNpub && (
-  <OnchainPaymentModal
-    isOpen={showOnchainModal}
-    onClose={() => setShowOnchainModal(false)}
-    lawyerId={lawyerId}
-    lawyerNpub={lawyerNpub}
-    onPaymentSuccess={async (paymentData?: OnchainPaymentSuccessData) => {
-      console.log('✅ On-chain payment succeeded! Notifying lawyer...');
-      
-      const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
-      const userNsec = accountInfo.nsec;
-      
-      if (!userNsec || !lawyerNpub) {
-        console.error('Missing nsec or lawyer npub');
-        alert('Unable to send notification. Please contact the lawyer directly.');
-        return;
-      }
-
-      try {
-        // ✅ FIXED: Use forward_txid (the transaction lawyer will receive)
-        const message = paymentData?.forward_txid 
-          ? `Bitcoin payment Received!
-
-Transaction ID: ${paymentData.forward_txid}
-Amount: ${paymentData.amount_sats?.toLocaleString() || 'N/A'} sats
-
-This transaction has been sent directly to your wallet!`
-          : `⚠️ Bitcoin payment received but forwarding incomplete
-
-Payment received but forward transaction not yet available.
-Original TXID: ${paymentData?.incoming_txid || 'N/A'}
-Amount: ${paymentData?.amount_sats?.toLocaleString() || 'N/A'} sats
-
-Please check your wallet or contact support.`;
-
-        await sendNip04DM({
-          relays: RELAYS,
-          senderNsec: userNsec,
-          recipientNpub: lawyerNpub,
-          message: message,
-        });
-        
-        console.log('✅ Notification sent to lawyer via Nostr DM');
-        
-        // Show success message to user
-        if (paymentData?.forward_txid) {
-          alert(`Payment successful! Your lawyer has been notified and will receive ${paymentData.amount_sats?.toLocaleString()} sats.`);
-        } else {
-          alert('Payment received but forwarding is still processing. Your lawyer will be notified once complete.');
-        }
-        
-      } catch (err) {
-        console.error("Failed to send DM after on-chain payment:", err);
-        const errorMessage = err instanceof Error ? err.message : 'Unknown error';
-        const txidToShow = paymentData?.forward_txid || paymentData?.incoming_txid || 'N/A';  // ✅ MOVED INSIDE catch block
-        alert(
-          `Payment successful! However, we couldn't send an automatic notification to the lawyer.\n\n` +
-          `Error: ${errorMessage}\n\n` +
-          `Transaction ID: ${txidToShow}\n\n` +
-          `Please contact the lawyer directly to confirm they received the payment.`
-        );
-      }
-    }}
-  />
-)}
-
-{/* Optional: Add a tooltip explaining the button */}
-{!lawyerId || !lawyerNpub ? (
-  <div className={styles.hireButtonTooltip}>
-    ℹ️ Please select a lawyer to hire
-  </div>
-) : null}
-
-
-      {/* Lawyer Details Bottom Sheet */}
-      {showLawyerDetails && (
-        <div
-          className={styles.lawyerSheetOverlay}
-          onClick={() => setShowLawyerDetails(false)}
-        ></div>
-      )}
-      <div className={`${styles.lawyerSheet} ${showLawyerDetails ? styles.lawyerSheetOpen : ""}`}>
-        <div className={styles.lawyerSheetHeader}>
-          <span></span>
-          <button className={styles.doneButton}
-            onClick={() => setShowLawyerDetails(false)}>Done</button>
-        </div>
-
-        <div className={styles.lawyerSheetContent}>
-          <img src={lawyer.image} alt={lawyer.name} className={styles.lawyerSheetImage} />
-          <h3>{lawyer.name}</h3>
-          <p>{lawyer.about}</p>
-          <p
-            style={{ cursor: "pointer", fontWeight: "500" }}
-            onClick={() => {
-              navigator.clipboard.writeText(lawyer.npub);
-              setCopied(true);
-              setTimeout(() => setCopied(false), 1500);
-            }}
-            onMouseEnter={() => setHover(true)}
-            onMouseLeave={() => setHover(false)}
+      {/* Login prompt — shown when unauthenticated user clicks a protected action */}
+      <Dialog
+        open={loginPromptOpen}
+        onClose={() => setLoginPromptOpen(false)}
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogTitle sx={{ fontWeight: 700 }}>Login required</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary">
+            You need to be logged in as a client to book appointments, send messages, apply for
+            pro bono, or hire a lawyer.
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2.5, gap: 1 }}>
+          <Button onClick={() => setLoginPromptOpen(false)}>Cancel</Button>
+          <Button
+            variant="contained"
+            onClick={() => { setLoginPromptOpen(false); navigate(`/login?redirect=${encodeURIComponent(pathname)}&role=client`); }}
           >
-            {hover ? "Tap to copy lawyer's npub" : lawyer.npub}
-          </p>
-
-          {copied && (
-            <div style={{
-              textAlign: 'center',
-              fontSize: '14px',
-              color: '#007AFF',
-              fontWeight: 'bold',
-            }}>
-              Successfully Copied!
-            </div>
-          )}
-
-        </div>
-      </div>
-    </div>
-
-
+            Log in
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </Box>
   );
 }

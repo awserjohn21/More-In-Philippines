@@ -2,6 +2,7 @@ import { SimplePool, nip19, kinds, type Event } from "nostr-tools";
 import { Relay, Filter } from 'nostr-tools';
 
 import { useNostrState } from "../States/NostrStates";
+import { getNamespacedAccountInfo } from "./AuthContext";
 
 const pool = new SimplePool();
 export const DEFAULT_RELAYS = [
@@ -95,13 +96,15 @@ export const fetchMetadata = async (pubkey: string): Promise<any | null> => {
 
 /** Fetches the user's relay list (kind 10002) from the primary relay. */
 export const fetchRelays = async () => {
-  const accountInfo = localStorage.getItem("accountInfo");
-  const pk = accountInfo ? JSON.parse(accountInfo) : null;
-  const authors = [pk.pubkey];
+  const pk = getNamespacedAccountInfo();
+  const authors = [pk.pubkey as string];
 
   const relay = await Relay.connect(DEFAULT_RELAYS[0]);
   const allRelays = new Set<string>();
   const filter: Filter = { kinds: [10002], authors, limit: 10 };
+
+  let earlyResolve!: () => void;
+  const done = new Promise<void>((res) => { earlyResolve = res; });
 
   const sub = relay.subscribe([filter], {
     onevent(event) {
@@ -113,11 +116,12 @@ export const fetchRelays = async () => {
 
       if (urlTags.length > 0) {
         useNostrState.getState().setRelays(urlTags);
+        earlyResolve();
       }
     },
   });
 
-  await new Promise((res) => setTimeout(res, 3000));
+  await Promise.race([done, new Promise<void>((res) => setTimeout(res, 3000))]);
 
   sub.close();
   relay.close();
@@ -129,14 +133,16 @@ export const fetchRelays = async () => {
 
 /** Fetches the user's media server list (kind 10063) from the primary relay. */
 export const fetchServers = async (): Promise<string[]> => {
-  const accountInfo = localStorage.getItem("accountInfo");
-  const pk = accountInfo ? JSON.parse(accountInfo) : null;
-  const authors = [pk.pubkey];
+  const pk = getNamespacedAccountInfo();
+  const authors = [pk.pubkey as string];
 
   const relay = await Relay.connect(DEFAULT_RELAYS[0]);
   const foundServers = new Set<string>();
 
   const filter: Filter = { kinds: [10063], authors, limit: 10 };
+
+  let earlyResolve!: () => void;
+  const done = new Promise<void>((res) => { earlyResolve = res; });
 
   const sub = relay.subscribe([filter], {
     onevent(event) {
@@ -145,10 +151,13 @@ export const fetchServers = async (): Promise<string[]> => {
         .map(tag => tag[1]);
 
       urlTags.forEach(url => foundServers.add(url));
+      if (urlTags.length > 0) {
+        earlyResolve();
+      }
     }
   });
 
-  await new Promise(res => setTimeout(res, 5000));
+  await Promise.race([done, new Promise<void>(res => setTimeout(res, 5000))]);
 
   sub.close();
   relay.close();

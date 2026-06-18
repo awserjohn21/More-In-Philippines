@@ -2,18 +2,23 @@ import { useState } from "react";
 import {
     Container, Row, Col, Form, Button, InputGroup, FormControl
 } from "react-bootstrap";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import axios from "axios";
 
 import { API_URL } from "../../../config/api";
 import { generateSecretKey, getPublicKey, nip19 } from "nostr-tools";
 import { useRegisterState, useProfileState } from '../../States/AuthStates';
 import { publishMetadata } from "../../Utils/NostrUtilsMan";
+import { showAlert } from "../../Utils/AlertContext";
 // import { uploadBlossomExt } from "../../Utils/NostrUtilsExt";
 
 function CGenerateKey() {
     const { formData: registerData, clearFormData } = useRegisterState((state) => state);
-    const { formData: profileData, setFormData } = useProfileState((state) => state);
+    const { formData: profileData } = useProfileState((state) => state);
+
+    const [searchParams] = useSearchParams();
+    const rawRedirect = searchParams.get("redirect");
+    const redirect = rawRedirect?.startsWith("/") ? rawRedirect : null;
 
     const [npub, setNpub] = useState("");
     const [nsec, setNsec] = useState("");
@@ -81,7 +86,7 @@ function CGenerateKey() {
 
     const copyToClipboard = (text: string) => {
         navigator.clipboard.writeText(text);
-        alert("Copied to clipboard!"); // Let me know if you'd like to remove this too
+        showAlert("Copied to clipboard!", "success");
     };
 
     return (
@@ -131,7 +136,7 @@ function CGenerateKey() {
                             )}
 
                             {signupComplete && (
-                                <Button variant="primary" onClick={() => navigate("/login")}>
+                                <Button variant="primary" onClick={() => navigate(redirect ? `/login?redirect=${encodeURIComponent(redirect)}` : "/login")}>
                                     Go to Login
                                 </Button>
                             )}

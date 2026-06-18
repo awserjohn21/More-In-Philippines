@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { API_URL } from "../../../config/api";
 import styles from './LawyerCalendar.module.css';
-import { start } from 'repl';
 import { type CalendarEvent, fetchNostrCalendarEvents, waitForCookie } from './NostrCalendar';
 import { nip19 } from 'nostr-tools';
 

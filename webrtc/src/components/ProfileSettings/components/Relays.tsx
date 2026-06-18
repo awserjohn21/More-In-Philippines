@@ -1,14 +1,22 @@
-import { Accordion, Form, Button, ListGroup, InputGroup } from "react-bootstrap";
-import { FaPlug, FaTrash } from "react-icons/fa";
 import { useState } from "react";
+import {
+  Box,
+  Typography,
+  TextField,
+  Button,
+  List,
+  ListItem,
+  ListItemText,
+  IconButton,
+  Divider,
+} from "@mui/material";
+import DeleteIcon from "@mui/icons-material/Delete";
 import { useNostrState } from "../../States/NostrStates";
 
 function RelaySettings() {
   const { relays, addRelay, removeRelay } = useNostrState();
   const [relayInput, setRelayInput] = useState("");
 
-  // const accountInfo = localStorage.getItem("accountInfo");
-  // const sk = accountInfo ? JSON.parse(accountInfo).sk : null;
   const handleAddRelay = (e: React.FormEvent) => {
     e.preventDefault();
     if (!relayInput.trim()) return;
@@ -17,58 +25,111 @@ function RelaySettings() {
   };
 
   return (
-    <Accordion.Item eventKey="1" className="border rounded-3">
-      <Accordion.Header className="pe-4 fw-semibold">
-        <div className="d-flex align-items-center">
-          <FaPlug size={20} className="me-2 text-primary" />
-          Relay Connection
-        </div>
-      </Accordion.Header>
+    <Box>
+      {/* Relay list section */}
+      <Typography
+        variant="caption"
+        sx={{
+          fontWeight: 600,
+          textTransform: "uppercase",
+          letterSpacing: 0.5,
+          color: "text.secondary",
+          display: "block",
+          mb: 1,
+        }}
+      >
+        Your Relays
+      </Typography>
 
-      <Accordion.Body className="bg-light">
+      <Box
+        sx={{
+          borderLeft: "3px solid",
+          borderColor: "primary.light",
+          pl: 1.5,
+          py: 0.75,
+          bgcolor: "grey.50",
+          borderRadius: "0 4px 4px 0",
+          mb: 2,
+        }}
+      >
+        <Typography variant="body2" color="text.secondary">
+          These relays are pre-configured for stable access to the Auto Drafter network.
+          No changes are required for the platform to work.
+        </Typography>
+      </Box>
 
-        {/* Add Relay */}
-        <Form onSubmit={handleAddRelay} className="mb-3">
-          <Form.Label>Add Relay</Form.Label>
-
-          <InputGroup>
-            <Form.Control
-              type="text"
-              placeholder="wss://example.com"
-              value={relayInput}
-              onChange={(e) => setRelayInput(e.target.value)}
-            />
-            <Button type="submit" variant="primary">Add</Button>
-          </InputGroup>
-        </Form>
-
-        {/* List Relays */}
-        <ListGroup>
-          {relays.length === 0 && (
-            <ListGroup.Item className="text-muted">
-              No relays added yet.
-            </ListGroup.Item>
-          )}
-
-          {relays.map((relay) => (
-            <ListGroup.Item
+      {relays.length === 0 ? (
+        <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center", py: 2 }}>
+          No relays added yet.
+        </Typography>
+      ) : (
+        <List disablePadding sx={{ border: 1, borderColor: "divider", borderRadius: 1 }}>
+          {relays.map((relay, index) => (
+            <ListItem
               key={relay}
-              className="d-flex justify-content-between align-items-center"
+              divider={index < relays.length - 1}
+              secondaryAction={
+                <IconButton
+                  edge="end"
+                  size="small"
+                  onClick={() => removeRelay(relay)}
+                  sx={{ color: "error.main" }}
+                >
+                  <DeleteIcon fontSize="small" />
+                </IconButton>
+              }
             >
-              {relay}
-
-              <Button
-                variant="danger"
-                size="sm"
-                onClick={() => removeRelay(relay)}
-              >
-                <FaTrash size={14} />
-              </Button>
-            </ListGroup.Item>
+              <ListItemText
+                primary={relay}
+                slotProps={{
+                  primary: {
+                    style: { fontFamily: "monospace", fontSize: "0.82rem", wordBreak: "break-all" },
+                  },
+                }}
+              />
+            </ListItem>
           ))}
-        </ListGroup>
-      </Accordion.Body>
-    </Accordion.Item>
+        </List>
+      )}
+
+      <Divider sx={{ my: 3 }} />
+
+      {/* Add relay section */}
+      <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, mb: 1 }}>
+        <Typography
+          variant="caption"
+          sx={{
+            fontWeight: 600,
+            textTransform: "uppercase",
+            letterSpacing: 0.5,
+            color: "text.secondary",
+          }}
+        >
+          Add Custom Relay
+        </Typography>
+      </Box>
+
+      <Box
+        component="form"
+        onSubmit={handleAddRelay}
+        sx={{ display: "flex", gap: 1, alignItems: "flex-start" }}
+      >
+        <TextField
+          value={relayInput}
+          onChange={(e) => setRelayInput(e.target.value)}
+          placeholder="wss://example.com"
+          size="small"
+          fullWidth
+        />
+        <Button
+          type="submit"
+          variant="contained"
+          sx={{ textTransform: "none", flexShrink: 0, fontWeight: 600, mt: 0.25 }}
+        >
+          Add
+        </Button>
+      </Box>
+    </Box>
   );
 }
 

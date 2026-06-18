@@ -32,9 +32,22 @@ pub async fn register_user(
     form: web::Json<SignupRequest>,
 ) -> impl Responder {
     let user_result = sqlx::query!(
-        "INSERT INTO users (npub, is_lawyer) VALUES ($1, $2) RETURNING id, npub, is_lawyer",
+        "
+        INSERT INTO users (npub, is_lawyer, approval_status, profile_pic_url)
+        VALUES ($1, $2, CASE WHEN $2 THEN 'pending' ELSE 'approved' END, $3)
+        ON CONFLICT (npub)
+        DO UPDATE SET
+            is_lawyer = users.is_lawyer OR EXCLUDED.is_lawyer,
+            approval_status = CASE
+                WHEN NOT users.is_lawyer AND EXCLUDED.is_lawyer THEN 'pending'
+                ELSE users.approval_status
+            END,
+            profile_pic_url = COALESCE(EXCLUDED.profile_pic_url, users.profile_pic_url)
+        RETURNING id, npub, is_lawyer
+        ",
         form.npub,
-        form.is_lawyer
+        form.is_lawyer,
+        form.profile_pic_url.as_deref()
     )
     .fetch_one(pool.get_ref())
     .await;
@@ -44,9 +57,21 @@ pub async fn register_user(
             if user.is_lawyer {
                 if let Err(e) = create_room_for_user(pool.get_ref(), user.id, &user.npub).await {
                     error!(error = ?e, user_id = user.id, npub = %user.npub, "[AUTH] room creation failed during registration");
-                    return HttpResponse::InternalServerError()
-                        .body("User created, but failed to create room.");
+                    return HttpResponse::InternalServerError().json(serde_json::json!({
+                        "error": "User registered, but failed to create room.",
+                        "code": "ROOM_CREATE_FAILED"
+                    }));
                 }
+            }
+
+            if let Some(sid) = form.submission_id {
+                let _ = sqlx::query!(
+                    "UPDATE affidavit_screening_submissions SET lawyer_id = $1 WHERE id = $2 AND lawyer_id IS NULL",
+                    user.id,
+                    sid
+                )
+                .execute(pool.get_ref())
+                .await;
             }
 
             info!(user_id = user.id, npub = %user.npub, is_lawyer = user.is_lawyer, "[AUTH] user registered");
@@ -64,7 +89,10 @@ pub async fn register_user(
         }
         Err(e) => {
             error!(error = ?e, npub = %form.npub, is_lawyer = form.is_lawyer, "[AUTH] user registration failed");
-            HttpResponse::InternalServerError().body("Failed to register user.")
+            HttpResponse::InternalServerError().json(serde_json::json!({
+                "error": "Failed to register user.",
+                "code": "USER_REGISTER_FAILED"
+            }))
         }
     }
 }
@@ -265,10 +293,11 @@ pub async fn logout_user(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
 ) -> impl Responder {
-    // Use check_auth to extract user claims
-    let claims = match check_auth(&req) {
+    // Use bearer token to identify user — namespaced sessions send the access token in the
+    // Authorization header, not the legacy refresh_token cookie that check_auth reads.
+    let claims = match check_auth_bearer(&req) {
         Ok(claims) => claims,
-        Err(resp) => return resp, // Unauthorized if token is missing/invalid
+        Err(resp) => return resp,
     };
 
     // Use claims.sub (user_id) to deactivate the room
@@ -300,7 +329,13 @@ pub async fn logout_user(
 
     info!(user_id = claims.user_id, "[AUTH] user logged out");
 
-    let end_cookie = Cookie::build("refresh_token", "")
+    let refresh_cookie_name = if claims.role == "lawyer" {
+        "refresh_token_lawyer"
+    } else {
+        "refresh_token_client"
+    };
+
+    let end_cookie = Cookie::build(refresh_cookie_name, "")
         .path("/")
         .http_only(true)
         .same_site(SameSite::None)
@@ -512,12 +547,26 @@ pub async fn extract_jti(token: &str) -> Option<String> {
 /// Validates the `refresh_token` cookie, checks its JTI against the database,
 /// issues a new pair of access and refresh tokens (rotation), and updates the DB.
 pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
+    let auth_context = req
+        .headers()
+        .get("X-Auth-Context")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_lowercase());
+
+    let refresh_cookie_name = match auth_context.as_deref() {
+        Some("lawyer") => "refresh_token_lawyer",
+        Some("client") => "refresh_token_client",
+        _ => {
+            warn!("[AUTH] refresh request missing or invalid X-Auth-Context header");
+            return HttpResponse::Unauthorized().body("Missing auth context");
+        }
+    };
     
     // Read cookie
-    let cookie = match req.cookie("refresh_token") {
+    let cookie = match req.cookie(refresh_cookie_name) {
         Some(c) => c,
         None => {
-            warn!("[AUTH] refresh_token cookie missing");
+            warn!(cookie = refresh_cookie_name, "[AUTH] refresh cookie missing");
             return HttpResponse::Unauthorized().body("No refresh token cookie");
         }
     };
@@ -670,7 +719,13 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
 
     // Build refresh cookie
     // let use_https = std::env::var("USE_HTTPS").unwrap_or_else(|_| "true".into()) == "true";
-    let refresh_cookie = Cookie::build("refresh_token", new_refresh.clone())
+    let refresh_cookie_name = if role == "lawyer" {
+        "refresh_token_lawyer"
+    } else {
+        "refresh_token_client"
+    };
+
+    let refresh_cookie = Cookie::build(refresh_cookie_name, new_refresh.clone())
         .path("/")
         .http_only(true)
         .same_site(SameSite::None)

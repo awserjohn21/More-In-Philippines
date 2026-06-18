@@ -1,0 +1,34 @@
+export type ScreeningStatus = "pending" | "approved" | "rejected";
+
+export interface ScreeningSubmission {
+  id: number;
+  client_id?: number;
+  lawyer_id: number;
+  certificate_key: string;
+  status: ScreeningStatus;
+  reviewer_notes?: string | null;
+  created_at: string;
+  updated_at?: string | null;
+  ocr_text?: string | null;
+  classification_label?: string | null;
+  classification_confidence?: number | null;
+  processing_state?: string | null;
+}
+
+export interface CreateSubmissionRequest {
+  lawyer_id: number;
+  certificate_key: string;
+  note?: string;
+}
+
+export interface UpdateDecisionRequest {
+  status: "approved" | "rejected";
+  reviewer_notes?: string;
+}
+
+export interface LawyerOption {
+  id: number;
+  npub: string;
+  name?: string;
+  picture?: string;  // Nostr kind-0 meta.picture; undefined when not set
+}

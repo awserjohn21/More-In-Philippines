@@ -1,6 +1,7 @@
 import { SimplePool, nip19, getPublicKey, finalizeEvent } from "nostr-tools";
 import { sha256 } from "@noble/hashes/sha256";
 import axios from "axios";
+import { showAlert } from "./AlertContext";
 
 
 import { useNostrState } from "../States/NostrStates";
@@ -11,8 +12,8 @@ export const DEFUALT_RELAYS = [
   "wss://relay.damus.io",
   "wss://relay.snort.social",
   "wss://relay.primal.net",
-  "wss://nos.lol/",
-  "wss://nostr.wine/"
+  "wss://nos.lol",
+  "wss://nostr.wine"
 ];
 
 const PRIMARY_SERVERS = useNostrState.getState().servers;
@@ -158,7 +159,7 @@ export const uploadBlossom = async (file: File, nsec: string) => {
   const { type, data } = nip19.decode(nsec);
 
   if (!file) {
-    alert("Please select a file first.");
+    showAlert("Please select a file first.", "warning");
     return;
   }
 

@@ -1,0 +1,102 @@
+/* ── Notary Registry Note ── */
+.registryNote {
+  font-size: 0.75rem;
+  color: #6c757d;
+  margin-left: 0.5rem;
+  font-style: italic;
+}
+
+/* ── Seal Detection Section ── */
+.sealSection {
+  margin-top: 2rem;
+  padding: 1rem;
+  border: 1px solid #dee2e6;
+  border-radius: 4px;
+  background-color: #f8f9fa;
+}
+
+.sealSection h5 {
+  margin-top: 0;
+  margin-bottom: 0.75rem;
+  font-size: 1rem;
+  color: #495057;
+}
+
+.sealExplanation {
+  font-size: 0.9rem;
+  color: #6c757d;
+  margin-bottom: 1rem;
+  margin-top: 0.5rem;
+}
+
+/* ── Seal Status States ── */
+.sealDetected {
+  border-left: 4px solid #28a745;
+}
+
+.sealUncertain {
+  border-left: 4px solid #ffc107;
+}
+
+.sealNotDetected {
+  border-left: 4px solid #6c757d;
+}
+
+/* ── Seal Result Display ── */
+.sealResult {
+  margin: 1rem 0 0 0;
+  padding: 0.75rem 1rem;
+}
+
+.sealStatusLine {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.sealIcon {
+  font-size: 1.2rem;
+  flex-shrink: 0;
+}
+
+.sealLabel {
+  font-weight: 600;
+  color: inherit;
+}
+
+.sealConfidence {
+  font-size: 0.85rem;
+  color: #6c757d;
+  margin-left: auto;
+}
+
+.sealDetail {
+  font-size: 0.9rem;
+  margin: 0.5rem 0 0 0;
+  padding: 0.5rem;
+  background-color: rgba(255, 255, 255, 0.5);
+  border-radius: 2px;
+  margin-bottom: 0.5rem;
+}
+
+.sealHint {
+  font-size: 0.85rem;
+  color: #6c757d;
+  margin: 0.5rem 0 0 0;
+  padding: 0.5rem;
+  font-style: italic;
+  background-color: rgba(0, 0, 0, 0.02);
+  border-radius: 2px;
+}
+
+/* ── Seal Still Checking ── */
+.sealChecking {
+  text-align: center;
+  color: #6c757d;
+}
+
+.sealChecking p {
+  margin-bottom: 0.5rem;
+}

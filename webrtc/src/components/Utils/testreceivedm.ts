@@ -1,4 +1,4 @@
-import { sendNip17DM } from "./senddm";
+import { sendNip04DM } from "./senddm";
 
 /**
  * Test function to simulate receiving a message
@@ -22,7 +22,7 @@ export async function testReceiveMessage({
   console.log("🧪 Sending test message from lawyer to you...");
   
   try {
-    await sendNip17DM({
+    await sendNip04DM({
       relays,
       senderNsec: lawyerNsec, // Lawyer sends
       recipientNpub: yourNpub, // You receive
