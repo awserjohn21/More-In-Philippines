@@ -66,3 +66,4 @@ coverage/
 /.prettierignore
 logfile.txt
 webrtc/logfile.txt
+webrtc/github-issue-writing-conventions.instructions.md

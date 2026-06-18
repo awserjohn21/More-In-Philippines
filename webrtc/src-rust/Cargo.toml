@@ -27,7 +27,7 @@ tokio = { version = "1", features = ["full"] }
 
 
 # OTHER Dependencies
-reqwest = { version = "0.11", features = ["blocking", "json", "multipart", "stream"] }
+reqwest = { version = "0.12", features = ["json", "stream"] }
 dotenv = "0.15"
 warp = "0.3"
 futures = "0.3"
@@ -59,7 +59,6 @@ watch = "0.2.3"
 aws-config = "1"
 aws-sdk-s3 = "1"
 actix-multipart = "0.7.2"
-nostr-sdk = "0.44.1"
 aws-sdk-location = "1.97.0"
 geohash = "0.13.1"
 maxminddb = "0.27.2"
