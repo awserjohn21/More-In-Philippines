@@ -1,3 +1,4 @@
+// src/database.rs
 use sqlx::{postgres::PgPoolOptions, Pool, Postgres};
 
 #[derive(Clone)]
@@ -60,6 +61,8 @@ impl Database {
     }
 
     async fn create_probono_codes_table(pool: &Pool<Postgres>) -> Result<(), sqlx::Error> {
+        // Monthly-only: valid_month and valid_year are required (NOT NULL),
+        // expires_at removed since time-limited codes are no longer supported.
         sqlx::query(
             r#"
             CREATE TABLE IF NOT EXISTS pro_bono_codes (
@@ -67,9 +70,8 @@ impl Database {
                 code TEXT NOT NULL UNIQUE,
                 lawyer_id INTEGER NOT NULL,
                 description TEXT,
-                valid_month INTEGER CHECK (valid_month BETWEEN 1 AND 12),
-                valid_year INTEGER CHECK (valid_year >= 2024),
-                expires_at TIMESTAMP,
+                valid_month INTEGER NOT NULL CHECK (valid_month BETWEEN 1 AND 12),
+                valid_year INTEGER NOT NULL CHECK (valid_year >= 2024),
                 is_used BOOLEAN DEFAULT FALSE,
                 used_by_user_id INTEGER,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,

@@ -1,5 +1,5 @@
-pub mod alby;
+// src/services/mod.rs
+pub mod btcpay; 
 pub mod invoice;
 pub mod probono;
-pub mod ldk_onchain;
 pub mod forwarder;
