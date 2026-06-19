@@ -23,6 +23,9 @@ services:
 
   # 2. Rust Backend Server Service (New)
   backend:
+    # CI builds and loads this exact tag (with layer caching) before `up --no-build`.
+    # The build: block below is kept so local `docker compose up --build` still works.
+    image: auto_drafter_backend:ci
     build:
       context: . # Build context is the current directory (where Dockerfile.backend is)
       dockerfile: Dockerfile.backend

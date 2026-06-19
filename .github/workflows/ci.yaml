@@ -32,10 +32,20 @@ jobs:
           AUTODRAFTER_SECRET=${{ secrets.AUTODRAFTER_SECRET }}
           EOF
 
-      - name: Build and run tests
+      - name: Build backend image (with layer cache)
+        uses: docker/build-push-action@v6
+        with:
+          context: webrtc
+          file: webrtc/Dockerfile.backend
+          tags: auto_drafter_backend:ci      # MUST match compose `image:` exactly
+          load: true                          # load into local docker so compose can use it
+          cache-from: type=gha,scope=ad-backend
+          cache-to: type=gha,mode=max,scope=ad-backend
+
+      - name: Run integration tests
         run: |
           cd webrtc && docker compose up \
-            --build \
+            --no-build \
             --abort-on-container-exit \
             --exit-code-from newman
 
