@@ -8,6 +8,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **Architecture summary**: Frontend (React + Vite) → Node WebSocket servers (Yjs, PeerJS) → Rust backend (Actix Web) ← PostgreSQL 16
 
+### Key Architectural Decisions
+
+- **Nostr for identity & profiles**: Users authenticate via Nostr challenge-response (no passwords). Lawyer profiles are published as Nostr kind-0 events on public relays rather than stored in the database—this lets lawyers own and control their profile data. See [Why Nostr?](#why-nostr) section below for details.
+- **Three separate WebSocket processes**: Yjs (document sync), PeerJS (WebRTC signaling), and the Rust backend run as independent services during development, allowing targeted debugging if one layer fails.
+- **CRDT-based collaboration**: Yjs resolves concurrent edits deterministically, so multiple lawyers can edit the same document simultaneously without conflicts.
+- **Room-based sessions**: Each collaboration session is identified by a room ID; rooms track active participants, shared document state, and WebRTC connections.
+
 ## Common Development Commands
 
 All commands run from `/webrtc` unless otherwise noted.
@@ -19,8 +26,19 @@ All commands run from `/webrtc` unless otherwise noted.
 nvm use
 npm install
 
-# Start dev server (includes Yjs WebSocket server)
-npm run frontend  # Or: npm run dev
+# Start dev server with all three WebSocket servers (Yjs, PeerJS, Vite)
+npm run dev
+
+# Start individual services separately (useful for debugging specific layers)
+npm run frontend          # Just Vite dev server (port 5173)
+npm run yjs              # Just Yjs WebSocket server (port 1234)
+npm run peerjs           # Just PeerJS signaling server (port 9000)
+
+# LAN testing: Vite preview + Yjs + PeerJS (for testing on other machines)
+npm run lan
+
+# Kill stuck ports if services fail to clean up
+npm run kill-ports
 
 # Check TypeScript compilation
 npx tsc --noEmit
@@ -28,8 +46,13 @@ npx tsc --noEmit
 # Run ESLint
 npm run lint
 
-# Run Jest unit tests
+# Run all Jest tests
 npm test
+
+# Run a single test file by pattern
+npm test -- --testPathPattern=SessionPage
+# Or run tests matching a name pattern
+npm test -- --testNamePattern="authentication"
 ```
 
 ### Rust Backend
@@ -71,7 +94,7 @@ This updates `.sqlx/` for compile-time query validation.
 
 ## Directory Structure
 
-```
+```text
 webrtc/
 ├── src/
 │   ├── main.tsx                    # Vite entry point, React root
@@ -118,7 +141,27 @@ webrtc/
 
 paywall-server/                     # Separate Rust service (Lightning payments)
   └── Cargo.toml
+
+.env                               # Environment variables (API URL, WS URLs, JWT secret, AWS creds)
+.env.test                          # Test environment variables (for Docker Compose)
+.nvmrc                             # Node.js version pinning (for nvm)
 ```
+
+### Additional Services
+
+**paywall-server/** — Separate Rust microservice for Lightning Network payments (lawyer booking with Bitcoin). Runs on port 8084 (`VITE_PAYWALL_SERVER_URL`). Not required for basic development; only needed when testing the payment flow.
+
+## Why Nostr?
+
+MIL - Online uses [Nostr](https://nostr.com) (Notes and Other Stuff Transmitted by Relays) for **identity** and **lawyer profile storage**. This is a deliberate architectural choice:
+
+1. **Identity (authentication)**: Users have a keypair (public key `npub`, private key `nsec`). Login works via challenge-response: server issues a challenge, client signs it with their private key, server verifies the signature. No passwords, no private keys ever sent to the server.
+
+2. **Profile data (lawyer profiles)**: Instead of storing lawyer profiles in PostgreSQL, they're published as Nostr kind-0 events to public relays. When lawyers update their profile (name, bio, address), the frontend publishes the event and Nostr relays distribute it. When the "Available Lawyers" page loads, it fetches approved lawyer `npub` values from the backend, then subscribes to Nostr relays to fetch their profile data. This means **lawyers own their profile data**—it's not locked in MIL - Online's database.
+
+**Important caveat**: Relay URL consistency matters. A trailing slash difference (`wss://nos.lol/` vs `wss://nos.lol`) or a missing relay means published updates won't be seen by the UI after a refresh. Both the publishing relay list and the reading relay list must overlap.
+
+See the `src/components/States/NostrStates.tsx` for implementation details.
 
 ## Architecture Patterns
 
@@ -175,11 +218,15 @@ The Yjs server is a separate Node.js process (launched with `npm run yjs` or emb
 
 ### WebSocket Servers (Three Separate Processes)
 
-1. **Yjs y-websocket server**: Syncs Quill document state (`VITE_WS_URL_QUILL`, port 1234)
-2. **PeerJS signaling server**: WebRTC handshake (`VITE_WS_URL_PEER`, port 9000)
-3. **Rust backend**: Main API + health checks (port 6969)
+In dev, three independent WebSocket services run:
 
-In production, the Rust backend may handle more responsibilities; in dev, they run independently.
+1. **Yjs y-websocket server** (port 1234): Syncs Quill document state (`VITE_WS_URL_QUILL`). Manages CRDT updates across all clients editing the same document. If this crashes, document sync stops but video/chat continue.
+2. **PeerJS signaling server** (port 9000): WebRTC handshake and peer discovery (`VITE_WS_URL_PEER`). If this crashes, video calls can't establish but existing connections may persist.
+3. **Rust backend** (port 6969): Main API, database, auth, health checks. If this crashes, all API calls fail, but Yjs/PeerJS may still allow editing/video briefly before reconnect attempts fail.
+
+**Debugging tip**: Run each separately (`npm run frontend`, `npm run yjs`, `npm run peerjs`) to isolate which layer is failing. If one service restarts, WebSocket clients auto-reconnect with exponential backoff.
+
+In production, the Rust backend typically absorbs more responsibilities; in dev, separation aids debugging.
 
 ## Development Caveats & Patterns
 
@@ -207,23 +254,24 @@ In production, the Rust backend may handle more responsibilities; in dev, they r
 
 ### Important Caveats
 
-1. **No Rust backend in test mode?**: When running Jest locally, the backend is not running. Mock API responses in tests or run Docker Compose for end-to-end validation.
+1. **No Rust backend in test mode**: When running Jest locally, the backend is not running. Mock API responses in tests or run Docker Compose (`docker compose --env-file .env.test up`) for end-to-end validation.
 
-2. **Yjs conflicts**: If the Yjs server crashes or WebSocket drops, reconnection is automatic but there's a brief sync window. If editing occurs during downtime, conflicts are resolved by Yjs' CRDT algorithm (last-write-wins for certain operations).
+2. **Yjs conflicts**: If the Yjs server crashes or WebSocket drops, reconnection is automatic but there's a brief sync window. If editing occurs during downtime, Yjs' CRDT algorithm resolves conflicts deterministically (operations are position-based, not time-based). Test concurrent edits with multiple clients to verify behavior.
 
-3. **Private keys never leave client**: The Nostr authentication flow keeps private keys in-browser. Never send them to the server.
+3. **Private keys never leave client**: The Nostr authentication flow keeps private keys in-browser. Never send them to the server. Users sign challenges locally.
 
-4. **Token rotation on refresh**: Refresh tokens are invalidated after use. Old refresh tokens cannot be reused (prevents replay attacks).
+4. **Token rotation on refresh**: Refresh tokens are invalidated after use. Old refresh tokens cannot be reused (prevents replay attacks). Tokens are validated with HMAC SHA256 in the Rust backend.
 
-5. **sqlx offline mode**: The Rust backend uses `SQLX_OFFLINE=true` in Docker. If you change database queries, run `cargo sqlx prepare` locally to regenerate `.sqlx/`.
+5. **sqlx offline mode**: The Rust backend uses `SQLX_OFFLINE=true` in Docker for compile-time query validation. If you add/change database queries in `src-rust`, run `cargo sqlx prepare` locally to regenerate `.sqlx/` before building Docker images. Without this, the compile-time checks will fail.
 
-6. **Concurrent Yjs edits**: Multiple users editing simultaneously can create conflicts. Yjs resolves these deterministically, but test with multiple clients.
+6. **Relay consistency for Nostr**: Published profile updates only sync if the publishing relay is in the reading relay list. Check that relay URLs match exactly (trailing slashes, subdomains). This is a common source of "profile updated but didn't persist" bugs.
 
-7. **WebRTC NAT traversal**: STUN/TURN configuration is in `src/config/Peer.js`. In development on the same LAN, this usually works; for production, ensure TURN servers are reachable.
+7. **WebRTC NAT traversal**: STUN/TURN configuration is in `src/config/Peer.js`. On the same LAN, STUN usually works. For production or across WANs, ensure TURN servers are configured and reachable.
 
 ## Commit Message Convention
 
 Follow conventional commits:
+
 - `feat:` new feature
 - `fix:` bug fix
 - `docs:` documentation

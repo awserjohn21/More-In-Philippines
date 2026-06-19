@@ -1,6 +1,7 @@
 // LightningPaymentModal.tsx
 import { useState, useEffect, useRef } from "react";
-import { API_URL, PAYWALL_SERVER_URL } from "../../../config/api";
+import { PAYWALL_SERVER_URL } from "../../../config/api";
+import api from "../../Utils/apiClient";
 
 interface LightningPaymentModalProps {
   isOpen: boolean;
@@ -95,10 +96,7 @@ export default function LightningPaymentModal({
   useEffect(() => {
     const fetchUser = async () => {
       try {
-        const response = await fetch(`${API_URL}/db_api/user`, { 
-          credentials: 'include' 
-        });
-        const data = await response.json();
+        const { data } = await api.get(`/db_api/user`);
         if (data.user && data.user.id) {
           setUserId(data.user.id);
         }
@@ -367,19 +365,11 @@ export default function LightningPaymentModal({
       const seconds = String(date.getSeconds()).padStart(2, '0');
       return `${year}-${month}-${day}T${hours}:${minutes}:${seconds}`;
     };
-    const response = await fetch(`${API_URL}/add_booked_slot`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        start_time: formatForNaiveDateTime(slotStartTime),
-        end_time: formatForNaiveDateTime(slotEndTime),
-        lawyer_id: parseInt(lawyerId),
-      }),
+    await api.post('/add_booked_slot', {
+      start_time: formatForNaiveDateTime(slotStartTime),
+      end_time: formatForNaiveDateTime(slotEndTime),
+      lawyer_id: parseInt(lawyerId),
     });
-    if (!response.ok) {
-      throw new Error(`Failed to book slot: ${response.statusText}`);
-    }
     console.log('Slot booked successfully');
   };
 

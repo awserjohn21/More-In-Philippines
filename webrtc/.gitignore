@@ -104,5 +104,7 @@ localhost+2.pem
 localhost+2-key.pem
 
 ort-lib/
-192.168.1.144+2.pem
-192.168.1.144+2-key.pem
+# mkcert-generated certs (any hostname or IP)
+*.pem
+*+*.pem
+*+*-key.pem
