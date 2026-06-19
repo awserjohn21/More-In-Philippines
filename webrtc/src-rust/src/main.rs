@@ -39,6 +39,7 @@ use crate::components::services::affidavit_processor::start_affidavit_worker;
 //use crate::components::userchat::{ws_chat, ChatManager};
 
 /// Health check endpoint. Returns 200 with body "ok".
+/// Used by the docker-compose backend healthcheck (`curl /health`) to gate startup.
 async fn health() -> actix_web::HttpResponse {
     actix_web::HttpResponse::Ok().body("ok")
 }
