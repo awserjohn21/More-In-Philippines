@@ -1,29 +1,34 @@
-# Stage 1: Build the Rust application
-FROM rust:slim-bookworm AS builder
+# syntax=docker/dockerfile:1
 
-ENV DATABASE_URL=${DATABASE_URL}
-
-ENV SQLX_OFFLINE=true
-
-# Set the working directory
+# ---------- Base toolchain + cargo-chef ----------
+# cargo-chef lets us build dependencies in a layer that is invalidated only when
+# Cargo.toml / Cargo.lock change, so ordinary source edits reuse the cached deps.
+FROM rust:slim-bookworm AS chef
 WORKDIR /app
-
-# Install build dependencies:
 RUN apt-get update && \
     apt-get install -y \
     pkg-config \
     libssl-dev \
     gcc \
     && rm -rf /var/lib/apt/lists/*
+RUN cargo install cargo-chef --locked --version 0.1.77
 
-# Copy the source code
+# ---------- Planner: capture the dependency recipe ----------
+FROM chef AS planner
 COPY ./src-rust .
+RUN cargo chef prepare --recipe-path recipe.json
 
-# Build the release version
-# Assuming you have a standard Cargo.toml and src directory
+# ---------- Builder: cook deps (cached layer), then build the app ----------
+FROM chef AS builder
+ENV SQLX_OFFLINE=true
+COPY --from=planner /app/recipe.json recipe.json
+# Expensive step — reused from cache until Cargo.toml / Cargo.lock change.
+RUN cargo chef cook --release --recipe-path recipe.json
+# Real source copied last so the cook layer above stays cache-stable across edits.
+COPY ./src-rust .
 RUN cargo build --release
 
-# Stage 2: Create the final, smaller runtime image
+# ---------- Stage 2: final, smaller runtime image ----------
 FROM debian:bookworm-slim
 
 # Install the runtime OpenSSL library and CA certificates
