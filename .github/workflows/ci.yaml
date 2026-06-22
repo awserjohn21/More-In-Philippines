@@ -49,4 +49,46 @@ jobs:
             --abort-on-container-exit \
             --exit-code-from newman
 
+  # Static analysis. Runs in parallel with integration-tests (no Docker, no DB, no secrets).
+  code-quality:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: webrtc/src-rust   # crate root; fmt/clippy/test run here
 
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install system build deps
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev
+        # the openssl crate needs these headers to compile
+
+      - name: Install pinned Rust toolchain + components
+        run: rustup show
+        # reads rust-toolchain.toml -> installs 1.92.0 + rustfmt + clippy
+
+      - name: Cache cargo registry + target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: webrtc/src-rust
+
+      # Advisory for now: the crate has never been formatted (~4300-line diff today).
+      # Remove `continue-on-error` after a dedicated `cargo fmt` normalization commit to enforce.
+      - name: Formatting
+        continue-on-error: true
+        run: cargo fmt --check
+
+      # Advisory during warning burndown (66 clippy warnings today, 0 errors).
+      # Remove `continue-on-error` once warnings reach 0 to make this a hard gate.
+      - name: Lint
+        continue-on-error: true
+        env:
+          SQLX_OFFLINE: "true"
+        run: cargo clippy -- -D warnings
+
+      # Hard gate: runs the existing unit tests (auth, badge_generator). Both pass today.
+      - name: Unit tests
+        env:
+          SQLX_OFFLINE: "true"
+        run: cargo test
