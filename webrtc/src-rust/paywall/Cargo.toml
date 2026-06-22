@@ -19,9 +19,7 @@ urlencoding = "2.1"
 bech32 = "0.9"
 regex = "1.12.2"
 chrono = { version = "0.4", features = ["serde"] }
-nostr-sdk = "0.30.0"
 sha2 = "0.10"
 hex = "0.4"
 lightning-invoice = "0.22"
-sqlx = { version = "0.7", features = ["runtime-tokio-rustls", "postgres", "macros", "uuid", "chrono", "json"] }
-
+sqlx = { version = "0.7", features = ["runtime-tokio-native-tls", "postgres", "macros", "uuid", "chrono", "json"] }

@@ -4,6 +4,7 @@ import * as Y from "yjs";
 import { NavigateFunction } from "react-router-dom";
 import { fetchMetadata, convertToHex } from './NostrUtilsGlobal';
 import api from "../Utils/apiClient";
+import { useTokenState } from "../States/AuthStates";
 import { useRef } from "react";
 import { API_URL } from "../../config/api";
 import { clearReloadHistory } from "./SessionRecovery";
@@ -84,7 +85,10 @@ export const leaveRoomBeacon = (roomId: string) => {
     console.warn("⚠️ Beacon failed, trying fetch with keepalive");
     fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${useTokenState.getState().accessToken ?? ""}`,
+      },
       body: JSON.stringify({}),
       keepalive: true, // Ensures request completes even if page unloads
     }).catch(err => console.error("❌ Fetch keepalive also failed:", err));

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { API_URL } from "../../../config/api";
+import api from "../../Utils/apiClient";
 import styles from './LawyerCalendar.module.css';
 import { type CalendarEvent, fetchNostrCalendarEvents, waitForCookie } from './NostrCalendar';
 import { nip19 } from 'nostr-tools';
@@ -56,16 +56,8 @@ const LawyerCalendar: React.FC = () => {
       const [apiEvents, nostrEvents] = await Promise.all([
         // API fetch
         (async () => {
-          const response = await fetch(`${API_URL}/lawyer_unavailable_slots`, {
-            method: 'GET',
-            credentials: 'include'
-          });
-          
-          if (!response.ok) {
-            throw new Error('Failed to fetch unavailable slots');
-          }
-          const bookings: BookingResponse[] = await response.json();
-          
+          const { data: bookings } = await api.get<BookingResponse[]>('/lawyer_unavailable_slots');
+
           return bookings.map(booking => ({
             id: booking.id,
             client_id: booking.client_id,
@@ -220,26 +212,12 @@ const LawyerCalendar: React.FC = () => {
     };
 
     // send to backend using post request
-    const response = await fetch(`${API_URL}/add_unavailable_slot`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(
-        {
-          start_time: toLocalISOString(startTime),
-          end_time: toLocalISOString(endTime),
-          reason: newEvent.reason,
-          status: newEvent.status
-        }
-      ),
+    await api.post('/add_unavailable_slot', {
+      start_time: toLocalISOString(startTime),
+      end_time: toLocalISOString(endTime),
+      reason: newEvent.reason,
+      status: newEvent.status,
     });
-
-    if (!response.ok) {
-      console.error('Failed to add unavailable slot:', response.statusText);
-      return;
-    }
 
     setEvents([...events, newEvent]);
     setShowAddModal(false);

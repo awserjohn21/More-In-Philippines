@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import api from "../Utils/apiClient";
 import { useParams } from "react-router-dom";
 import * as Y from "yjs";
 import { WebsocketProvider } from "y-websocket";
@@ -71,16 +72,11 @@ const AiChatSidebar = ({ userName }: AiChatSidebarProps) => {
     setInput("");
 
     try {
-      const response = await fetch("http://localhost:6969/ai_chat", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ message: `${input}\n\n${plainQuill}`, model: "gemma3:12b" }),
-      }); 
-
       console.log(`${input}\n\n${plainQuill}`)
-      const data = await response.json();
+      const { data } = await api.post('/ai_chat', {
+        message: `${input}\n\n${plainQuill}`,
+        model: "gemma3:12b",
+      });
 
       const aiMessage: Message = {
         id: Date.now() + 1,

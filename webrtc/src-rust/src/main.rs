@@ -261,10 +261,10 @@ async fn main() -> std::io::Result<()> {
         info!(protocol = "https", bind = "0.0.0.0:6969", "[BOOT] server starting");
         let mut builder = SslAcceptor::mozilla_intermediate(SslMethod::tls()).unwrap();
         builder
-            .set_private_key_file("../192.168.1.144+2-key.pem", SslFiletype::PEM)
+            .set_private_key_file("localhost+2-key.pem", SslFiletype::PEM)
             .unwrap();
         builder
-            .set_certificate_chain_file("../192.168.1.144+2.pem")
+            .set_certificate_chain_file("localhost+2.pem")
             .unwrap();
 
         HttpServer::new(app_factory)

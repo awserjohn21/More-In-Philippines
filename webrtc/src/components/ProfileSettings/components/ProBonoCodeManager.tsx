@@ -18,8 +18,7 @@ import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import CheckIcon from "@mui/icons-material/Check";
 import InboxIcon from "@mui/icons-material/Inbox";
 import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
-
-const PAYWALL_SERVER_URL = "http://localhost:8084";
+import { PAYWALL_SERVER_URL } from "../../../config/api";
 
 interface MonthlyProBonoCode {
   id: number;

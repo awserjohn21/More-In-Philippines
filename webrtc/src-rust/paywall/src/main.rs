@@ -14,48 +14,51 @@ use dotenv::dotenv;
 use config::Config;
 use database::Database;
 use handlers::*;
-use crate::services::ldk_onchain;
-use crate::handlers::ldk_onchain as ldk_handlers;
+
+use crate::services::btcpay::init_btcpay_onchain_table;
+use crate::handlers::btcpay_onchain;
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
     dotenv().ok();
-    
-    // Load configuration
-    let config = Config::from_env()
-        .expect("Failed to load configuration from environment");
-    
-    // Initialize database
-    let db = Database::init(&config.database_url).await
-        .expect("Failed to initialize database");
-    
-    // Initialize LDK on-chain payments table
-    ldk_onchain::init_ldk_onchain_table(&db.pool).await
-        .expect("Failed to create ldk_onchain_payments table");
-    
-    // Spawn background cleanup task (existing)
+
+    let config = Config::from_env().expect("Failed to load configuration");
+    let db = Database::init(&config.database_url).await.expect("Failed to initialize database");
+
+    init_btcpay_onchain_table(&db.pool).await
+        .expect("Failed to create btcpay_onchain_payments table");
+
+    // Lightning invoice cleanup loop
     let db_clone = db.pool.clone();
     tokio::spawn(async move {
-        services::invoice::cleanup_expired_invoices(db_clone).await;
+        loop {
+            eprintln!("[invoice cleanup] task started");
+            services::invoice::cleanup_expired_invoices(db_clone.clone()).await;
+            eprintln!("[invoice cleanup] task exited unexpectedly — restarting in 5s");
+            tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
+        }
     });
-    
-    // ✨ NEW: Spawn on-chain payment forwarder task
+
+    // On-chain payment forwarder
     let db_clone = db.pool.clone();
     tokio::spawn(async move {
-        services::forwarder::onchain_payment_forwarder(db_clone).await;
+        loop {
+            eprintln!("[onchain forwarder] task started");
+            services::forwarder::onchain_payment_forwarder(db_clone.clone()).await;
+            eprintln!("[onchain forwarder] task exited unexpectedly — restarting in 5s");
+            tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
+        }
     });
-    
-    // Print startup info
+
     config.print_startup_info();
-    
-    // Start HTTP server
+
     HttpServer::new(move || {
         let cors = Cors::default()
             .allow_any_origin()
             .allowed_methods(vec!["GET", "POST", "DELETE"])
             .allowed_headers(vec!["Content-Type"])
             .supports_credentials();
-        
+
         App::new()
             .wrap(cors)
             .app_data(web::Data::new(config.clone()))
@@ -70,28 +73,19 @@ async fn main() -> std::io::Result<()> {
 
 fn configure_routes(cfg: &mut web::ServiceConfig) {
     cfg
-        // Invoice endpoints
+        // Lightning invoice endpoints
         .service(invoice::generate_invoice)
         .service(invoice::check_payment)
-        .service(invoice::verify_payment)
-        
-        // Time-limited pro bono endpoints
-        .service(probono::generate_probono_code)
-        .service(probono::get_lawyer_probono_codes)
-        .service(probono::validate_probono_code)
-        .service(probono::use_probono_code)
-        .service(probono::delete_probono_code)
-        
+
         // Monthly pro bono endpoints
         .service(probono::generate_monthly_probono_code)
         .service(probono::get_lawyer_monthly_probono_codes)
         .service(probono::validate_monthly_probono_code)
         .service(probono::use_monthly_probono_code)
         .service(probono::get_user_probono_usage)
-        
-        // LDK On-chain payment endpoints
-        .service(ldk_handlers::generate_ldk_onchain_payment)
-        .service(ldk_handlers::check_ldk_onchain_payment)
-        .service(ldk_handlers::list_ldk_onchain_payments)
-        .service(ldk_handlers::get_user_onchain_payments);
+
+        // On-chain payment endpoints
+        .service(btcpay_onchain::generate_onchain_payment)
+        .service(btcpay_onchain::check_onchain_payment)
+        .service(btcpay_onchain::get_user_onchain_payments);
 }

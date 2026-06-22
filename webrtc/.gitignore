@@ -30,9 +30,81 @@ dist-ssr
 src-rust/models/
 src/components/Admin/Auth/stash.md
 
+# Build & Compilation
+/target/
+node_modules/
+dist/
+dist-ssr/
+build/
+*.o
+*.a
+*.so
+*.dylib
+
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+.env.test
+*.pem
+*.key
+.secrets
+
+# IDE & Editor
+.vscode/
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+*.iml
+
+# Logs & Debug
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+
+# OS-specific
+.DS_Store
+.AppleDouble
+.LSOverride
+*.swp
+*.swo
+
+# Local development
+*.local
+dist-ssr/
+coverage/
+.coverage/
+
+# Node-specific
+.npm
+.yarn/cache/
+.yarn/unplugged/
+.yarn/build-state.yml
+.yarn/install-state.gz
+.pnp.*
+
+# Miscellaneous local files
+/.prettierignore
+logfile.txt
+webrtc/logfile.txt
+webrtc/github-issue-writing-conventions.instructions.md
+src-rust/Cargo.lock
 localhost+2.pem
 localhost+2-key.pem
 
 ort-lib/
-192.168.1.144+2.pem
-192.168.1.144+2-key.pem
+# mkcert-generated certs (any hostname or IP)
+*.pem
+*+*.pem
+*+*-key.pem
