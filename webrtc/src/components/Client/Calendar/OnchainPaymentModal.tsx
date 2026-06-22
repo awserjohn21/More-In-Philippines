@@ -18,6 +18,7 @@ interface OnchainPaymentModalProps {
   lawyerId: string;
   lawyerNpub: string | null;
   onPaymentSuccess?: (data?: OnchainPaymentSuccessData) => Promise<void>;
+  onOpenChat?: () => void;
 }
 
 interface OnchainPaymentResponse {
@@ -50,11 +51,12 @@ interface PaymentStatusResponse {
 // Removed 'forwarding' — paid=true jumps straight to success from user's perspective
 type Step = 'agreement' | 'loading' | 'address-display' | 'checking' | 'confirming' | 'success' | 'expired' | 'history';
 
-export default function OnchainPaymentModal({ 
-  isOpen, 
-  onClose, 
+export default function OnchainPaymentModal({
+  isOpen,
+  onClose,
   lawyerId,
-  onPaymentSuccess
+  onPaymentSuccess,
+  onOpenChat,
 }: OnchainPaymentModalProps) {
   const [step, setStep] = useState<Step>('agreement');
   const [agreed, setAgreed] = useState(false);
@@ -136,7 +138,8 @@ export default function OnchainPaymentModal({
       await doStatusCheck(data.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create payment');
-      setStep('address-display');
+      // Go back to agreement so the error renders outside the paymentData guard
+      setStep('agreement');
     }
   };
 
@@ -551,6 +554,12 @@ export default function OnchainPaymentModal({
             {/* AGREEMENT */}
             {step === 'agreement' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                {error && (
+                  <div style={{ background: '#fef2f2', border: '1px solid #fecaca', padding: '12px', color: '#991b1b', fontSize: '13px', display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
+                    <AlertCircle style={{ width: '16px', height: '16px', flexShrink: 0, marginTop: '2px' }} />
+                    <div><strong>Error:</strong> {error}</div>
+                  </div>
+                )}
                 <h2 style={{ fontSize: '16px', fontWeight: 600, margin: 0, color: '#111827' }}>User Agreement</h2>
                 <div style={{ border: '1px solid #d1d5db', padding: '12px', fontSize: '13px', color: '#374151', maxHeight: '200px', overflowY: 'auto' }}>
                   <ul style={{ listStyle: 'disc', paddingLeft: '20px', margin: 0 }}>
@@ -756,10 +765,20 @@ export default function OnchainPaymentModal({
                     </div>
                   )}
                 </div>
-                <button onClick={handleClose} style={{ width: '100%', padding: '12px', background: '#2563eb', color: 'white', fontWeight: 600, border: 'none', borderRadius: '0px', cursor: 'pointer', fontSize: '13px', marginLeft: '0px', transition: 'background 0.2s' }}
-                  onMouseEnter={(e) => e.currentTarget.style.background = '#1e4ec9'}
-                  onMouseLeave={(e) => e.currentTarget.style.background = '#2563eb'}
-                >Continue</button>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <button
+                    onClick={() => { handleClose(); onOpenChat?.(); }}
+                    style={{ width: '100%', padding: '12px', background: '#2563eb', color: 'white', fontWeight: 600, border: 'none', borderRadius: '0px', cursor: 'pointer', fontSize: '13px', transition: 'background 0.2s' }}
+                    onMouseEnter={(e) => e.currentTarget.style.background = '#1e4ec9'}
+                    onMouseLeave={(e) => e.currentTarget.style.background = '#2563eb'}
+                  >💬 Message Lawyer</button>
+                  <button
+                    onClick={handleClose}
+                    style={{ width: '100%', padding: '12px', background: 'transparent', color: '#2563eb', fontWeight: 600, border: '1px solid #2563eb', borderRadius: '0px', cursor: 'pointer', fontSize: '13px', transition: 'background 0.2s' }}
+                    onMouseEnter={(e) => e.currentTarget.style.background = '#eff6ff'}
+                    onMouseLeave={(e) => e.currentTarget.style.background = 'transparent'}
+                  >📅 Pick a Booking Slot</button>
+                </div>
               </div>
             )}
 

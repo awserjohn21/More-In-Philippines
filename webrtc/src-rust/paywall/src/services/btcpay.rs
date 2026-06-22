@@ -265,8 +265,8 @@ impl BtcPayClient {
 
         let chain_method = methods
             .into_iter()
-            .find(|m| m.payment_method_id == "BTC-CHAIN")
-            .ok_or_else(|| "No BTC-CHAIN payment method found".to_string())?;
+            .find(|m| m.payment_method_id == "BTC-CHAIN" || m.payment_method_id == "BTC")
+            .ok_or_else(|| "No on-chain payment method found (tried BTC-CHAIN and BTC)".to_string())?;
 
         Ok(chain_method.destination)
     }
@@ -326,7 +326,7 @@ impl BtcPayClient {
 
         let chain_method = methods
             .into_iter()
-            .find(|m| m.payment_method_id == "BTC-CHAIN");
+            .find(|m| m.payment_method_id == "BTC-CHAIN" || m.payment_method_id == "BTC");
 
         if let Some(method) = chain_method {
             if let Some(payment) = method.payments.first() {

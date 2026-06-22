@@ -15,9 +15,18 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **CRDT-based collaboration**: Yjs resolves concurrent edits deterministically, so multiple lawyers can edit the same document simultaneously without conflicts.
 - **Room-based sessions**: Each collaboration session is identified by a room ID; rooms track active participants, shared document state, and WebRTC connections.
 
+### Repository Layout (top level)
+
+This repo is a monorepo, but **`webrtc/` is the only actively developed application**. Be aware of the other top-level entries so you don't waste time in dead ends:
+
+- **`webrtc/`** — the real app (React frontend + `src-rust` Actix backend + `paywall-server`). Almost all work happens here.
+- **`letter_backend/`, `letter_frontend/`, `webrtc2/`** — scaffolding stubs (mostly empty `src/` subdirs, no `Cargo.toml`/`package.json`). Not wired into the build; treat as WIP/experimental unless told otherwise.
+- **`db/migrations/`** (root) — standalone SQL migrations (e.g. `001_super_admin_approval.sql`), separate from `webrtc/db/dump.sql` which is the full schema loaded at container startup.
+- **Root `*.md` files** (`CODEBASE.md`, `DESIGN.md`, `PAYMENT-SYSTEM.md`, `PAYWALL_SETUP.md`, `problems.md`, dated issue notes, etc.) — ad-hoc design/status docs. Useful for background but may be stale; trust the code over these.
+
 ## Common Development Commands
 
-All commands run from `/webrtc` unless otherwise noted.
+All commands run from `webrtc/` unless otherwise noted.
 
 ### Frontend Development
 
@@ -216,6 +225,15 @@ The Yjs server is a separate Node.js process (launched with `npm run yjs` or emb
 - **Endpoints**: Documented in Postman collection (`postman/collection.json`)
 - **Auth**: JWT passed in `Authorization` header; Rust backend validates and extracts `user_id`, `role`
 
+### Error Handling Contract (mandatory)
+
+`.github/instructions/error-handling.instructions.md` defines required, codebase-specific error patterns for all Rust backend (`src-rust`, `paywall-server`) and frontend (`src/**/*.ts(x)`) code. **Read it before editing those files.** Key rules:
+
+- **Single JSON error shape** for every error response: `{ "error": "<human message>", "code": "<MACHINE_CODE>", "details": {} }`. `error` is always present and safe to display; `code` is an optional slug for frontend branching (e.g. `CHALLENGE_NOT_FOUND`, `INVALID_SIGNATURE`); `details` must never contain stack traces or raw SQL.
+- **Frontend** narrows Axios errors via `extractApiError(err)` (in `src/components/Utils/apiClient.ts`) rather than reading `err.message` directly.
+- **Startup misconfig** (missing certs, missing `DATABASE_URL`) must fail loud and fast; **runtime handler errors must never crash the process**.
+- Auth, Yjs/WebRTC sync, and Lightning payment failures must surface to the user — silent failures here are treated as bugs.
+
 ### WebSocket Servers (Three Separate Processes)
 
 In dev, three independent WebSocket services run:
@@ -267,6 +285,8 @@ In production, the Rust backend typically absorbs more responsibilities; in dev,
 6. **Relay consistency for Nostr**: Published profile updates only sync if the publishing relay is in the reading relay list. Check that relay URLs match exactly (trailing slashes, subdomains). This is a common source of "profile updated but didn't persist" bugs.
 
 7. **WebRTC NAT traversal**: STUN/TURN configuration is in `src/config/Peer.js`. On the same LAN, STUN usually works. For production or across WANs, ensure TURN servers are configured and reachable.
+
+8. **CI runs only the integration tests**: `.github/workflows/ci.yaml` triggers on push/PR to `main`. It synthesizes `webrtc/.env` from GitHub secrets (`POSTGRES_*`, `DATABASE_URL`, `JWT_SECRET`, `USE_HTTPS`, `AUTODRAFTER_SECRET`) and runs `docker compose up --build --abort-on-container-exit --exit-code-from newman`. Jest/ESLint/clippy are **not** run in CI — run those locally before pushing.
 
 ## Commit Message Convention
 

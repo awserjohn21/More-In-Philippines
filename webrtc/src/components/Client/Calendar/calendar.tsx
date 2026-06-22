@@ -1729,6 +1729,7 @@ export default function Calendar() {
               );
             }
           }}
+          onOpenChat={() => setChatOpen(true)}
         />
       )}
 

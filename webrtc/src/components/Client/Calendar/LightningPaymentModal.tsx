@@ -48,14 +48,36 @@ interface ValidateMonthlyProBonoResponse {
 }
 
 // REMOVED: 'verification' and 'blocked' steps — BTCPay confirms automatically, no preimage needed
-type PaymentStep = 
-  | 'loading' 
+type PaymentStep =
+  | 'loading'
   | 'payment-choice'
-  | 'terms' 
+  | 'terms'
   | 'qr-display'        // now auto-polls /check-payment every 3s
   | 'probono-entry'
-  | 'success' 
+  | 'onchain-address'   // polls /check-onchain-payment every 15s, books slot on paid
+  | 'success'
   | 'error';
+
+interface OnchainPaymentResponse {
+  id: number;
+  address: string;
+  qr_svg: string;
+  message: string;
+  platform_fee_percentage: number;
+  expires_at: string;
+}
+
+interface OnchainStatusResponse {
+  payment_id: number;
+  address: string;
+  amount_received_sats: number | null;
+  paid: boolean;
+  txid: string | null;
+  status: 'waiting' | 'confirming' | 'paid' | 'expired' | 'forwarded';
+  message: string;
+  expires_at: string;
+  expired: boolean;
+}
 
 /** Modal for booking a slot: Lightning invoice (QR/verify) or Pro Bono code; fetches user, invoice, validates and books. */
 export default function LightningPaymentModal({
@@ -79,16 +101,31 @@ export default function LightningPaymentModal({
   // REMOVED: isBlocked, closeTimer states
   const [agreeToTerms, setAgreeToTerms] = useState(false);
   const [isProBono, setIsProBono] = useState(false);
+  const [isOnchain, setIsOnchain] = useState(false);
   const [userId, setUserId] = useState<number | null>(null);
 
-  // NEW: BTCPay polling — useRef avoids the stale-closure bug that useState<setInterval> had
+  // Lightning BTCPay polling
   const [pollStatus, setPollStatus] = useState("Waiting for payment...");
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // On-chain state
+  const [onchainData, setOnchainData] = useState<OnchainPaymentResponse | null>(null);
+  const [onchainPollStatus, setOnchainPollStatus] = useState("Waiting for payment...");
+  const [copiedAddress, setCopiedAddress] = useState(false);
+  const onchainDataRef = useRef<OnchainPaymentResponse | null>(null);
+  const onchainPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const stopPolling = () => {
     if (pollRef.current) {
       clearInterval(pollRef.current);
       pollRef.current = null;
+    }
+  };
+
+  const stopOnchainPolling = () => {
+    if (onchainPollRef.current) {
+      clearInterval(onchainPollRef.current);
+      onchainPollRef.current = null;
     }
   };
 
@@ -179,9 +216,48 @@ export default function LightningPaymentModal({
     return () => stopPolling();
   }, [step, invoiceData]);
 
+  // On-chain: poll /check-onchain-payment every 15s; on paid → book slot → success
+  useEffect(() => {
+    if (step !== 'onchain-address' || !onchainDataRef.current) return;
+    const id = onchainDataRef.current.id;
+
+    const poll = async () => {
+      try {
+        const res = await fetch(`${PAYWALL_SERVER_URL}/check-onchain-payment?payment_id=${id}`);
+        const data: OnchainStatusResponse = await res.json();
+
+        if (data.expired && !data.txid) {
+          stopOnchainPolling();
+          setErrorMessage('Payment address expired. Please start again.');
+          setStep('error');
+          return;
+        }
+
+        if (data.paid) {
+          stopOnchainPolling();
+          setOnchainPollStatus('Payment confirmed! Booking your slot...');
+          try { await bookSlot(); } catch (e) { console.error('Slot booking error (onchain):', e); }
+          setSuccessMessage('On-chain payment confirmed! Your slot is booked.');
+          setStep('success');
+          if (onPaymentSuccess) { try { await onPaymentSuccess(); } catch (err) { console.error(err); } }
+          setTimeout(() => handleClose(), 10000);
+          return;
+        }
+
+        setOnchainPollStatus(data.message || 'Waiting for payment...');
+      } catch (err) {
+        console.error('On-chain poll error:', err);
+      }
+    };
+
+    poll();
+    onchainPollRef.current = setInterval(poll, 15000);
+    return () => stopOnchainPolling();
+  }, [step]);
+
   // Cleanup on close/unmount
   useEffect(() => {
-    if (!isOpen) stopPolling();
+    if (!isOpen) { stopPolling(); stopOnchainPolling(); }
   }, [isOpen]);
 
   // Fetch invoice (unchanged)
@@ -210,7 +286,31 @@ export default function LightningPaymentModal({
       setStep('error');
     }
   };
-  
+
+  const generateOnchainPayment = async () => {
+    setStep('loading');
+    setErrorMessage('');
+    try {
+      const res = await fetch(`${PAYWALL_SERVER_URL}/generate-onchain-payment`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lawyer_id: parseInt(lawyerId) }),
+      });
+      if (!res.ok) {
+        const e = await res.json();
+        throw new Error(e.error || 'Failed to generate payment address');
+      }
+      const data: OnchainPaymentResponse = await res.json();
+      onchainDataRef.current = data;
+      setOnchainData(data);
+      setOnchainPollStatus('Waiting for payment...');
+      setStep('onchain-address');
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to generate payment address');
+      setStep('error');
+    }
+  };
+
   const validateMonthlyProBonoCode = async () => {
     if (verifying) return;
     const trimmedCode = proBonoCode.trim();
@@ -373,30 +473,31 @@ export default function LightningPaymentModal({
     console.log('Slot booked successfully');
   };
 
-  /** Clears close timer and calls onClose. */
   const handleClose = () => {
     stopPolling();
-    // Reset all state
+    stopOnchainPolling();
     setStep('payment-choice');
     setInvoiceData(null);
-    // REMOVED: setPreimage
     setProBonoCode("");
     setValidatedCodeId(null);
     setErrorMessage("");
     setSuccessMessage("");
     setVerifying(false);
-    // REMOVED: setIsBlocked, setCloseTimer
     setAgreeToTerms(false);
     setIsProBono(false);
+    setIsOnchain(false);
+    setOnchainData(null);
+    onchainDataRef.current = null;
+    setOnchainPollStatus("Waiting for payment...");
+    setCopiedAddress(false);
     setPollStatus("Waiting for payment...");
     onClose();
     window.location.reload();
   };
 
   const handleProceedToPayment = () => {
-    if (agreeToTerms) {
-      fetchInvoice();
-    }
+    if (!agreeToTerms) return;
+    if (isOnchain) { generateOnchainPayment(); } else { fetchInvoice(); }
   };
 
   // REMOVED: handleProceedToVerification
@@ -424,7 +525,7 @@ export default function LightningPaymentModal({
             {/* Modal Header */}
             <div className="modal-header border-bottom">
               <h5 className="modal-title fw-bold">
-                {isProBono ? '🎁 Pro Bono Booking' : '⚡ Lightning Network Payment'}
+                {isProBono ? '🎁 Pro Bono Booking' : isOnchain ? '₿ On-chain Bitcoin Payment' : '⚡ Lightning Network Payment'}
               </h5>
               <button
                 type="button"
@@ -517,6 +618,25 @@ export default function LightningPaymentModal({
                               <strong>⚠️</strong> Login required to use pro bono codes
                             </div>
                           )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="col-12">
+                      <div
+                        className="card h-100"
+                        style={{ cursor: 'pointer', border: '2px solid #f7931a' }}
+                        onClick={() => { setIsProBono(false); setIsOnchain(true); setStep('terms'); }}
+                      >
+                        <div className="card-body text-center p-4">
+                          <div className="mb-3" style={{ fontSize: '3rem', lineHeight: 1 }}>₿</div>
+                          <h5 className="card-title">₿ On-chain Bitcoin</h5>
+                          <p className="card-text text-muted small mb-3">Pay to a unique Bitcoin address</p>
+                          <ul className="list-unstyled text-start small">
+                            <li className="mb-1">✓ Unique address per booking</li>
+                            <li className="mb-1">✓ 24-hour payment window</li>
+                            <li className="mb-1">✓ Confirmed after blockchain settlement</li>
+                          </ul>
                         </div>
                       </div>
                     </div>
@@ -655,7 +775,7 @@ export default function LightningPaymentModal({
                   <div className="spinner-border text-primary mb-3" role="status">
                     <span className="visually-hidden">Loading...</span>
                   </div>
-                  <p className="text-muted">Generating Lightning invoice...</p>
+                  <p className="text-muted">{isOnchain ? 'Generating Bitcoin address...' : 'Generating Lightning invoice...'}</p>
                 </div>
               )}
 
@@ -702,6 +822,48 @@ export default function LightningPaymentModal({
               {/* REMOVED: 'verification' step block */}
               {/* REMOVED: 'blocked' step block */}
 
+              {/* On-chain Bitcoin Address */}
+              {step === 'onchain-address' && onchainData && (
+                <div className="text-center">
+                  <h6 className="mb-3 fw-semibold">Send Bitcoin to This Address</h6>
+                  <div
+                    className="d-flex justify-content-center mb-3 p-3 bg-light rounded"
+                    dangerouslySetInnerHTML={{ __html: onchainData.qr_svg }}
+                  />
+                  <div className="mb-3">
+                    <label className="form-label small text-muted">Bitcoin Address:</label>
+                    <div className="input-group">
+                      <input
+                        type="text"
+                        className="form-control form-control-sm font-monospace"
+                        value={onchainData.address}
+                        readOnly
+                        style={{ fontSize: '0.75rem' }}
+                      />
+                      <button
+                        className="btn btn-outline-secondary btn-sm"
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard.writeText(onchainData.address);
+                          setCopiedAddress(true);
+                          setTimeout(() => setCopiedAddress(false), 2000);
+                        }}
+                      >
+                        {copiedAddress ? '✓ Copied' : 'Copy'}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="alert alert-info small d-flex align-items-center gap-2" role="alert">
+                    <span className="spinner-border spinner-border-sm text-primary flex-shrink-0" role="status" aria-hidden="true" />
+                    <span>{onchainPollStatus}</span>
+                  </div>
+                  <p className="small text-muted">
+                    Send Bitcoin to the address above — this screen confirms automatically once your transaction is detected.
+                  </p>
+                  <p className="small text-warning mb-0">⏰ Address expires in 24 hours</p>
+                </div>
+              )}
+
               {/* Success — unchanged */}
               {step === 'success' && (
                 <div className="text-center py-4">
@@ -744,7 +906,7 @@ export default function LightningPaymentModal({
                   <div className="d-grid gap-2 mt-3">
                     <button
                       className="btn btn-primary"
-                      onClick={() => { if (isProBono) { setStep('probono-entry'); } else { fetchInvoice(); } }}
+                      onClick={() => { if (isProBono) { setStep('probono-entry'); } else if (isOnchain) { generateOnchainPayment(); } else { fetchInvoice(); } }}
                     >
                       Try Again
                     </button>
