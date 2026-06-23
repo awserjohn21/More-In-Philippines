@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE chat_messages\n        SET read_at = NOW()\n        WHERE conversation_id = $1\n          AND recipient_user_id = $2\n          AND read_at IS NULL\n          AND ($3::bigint IS NULL OR id <= $3)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int4",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b95c482815e19b3ed88963330a907af215fc09e7aca4ec8421f1cc75a1d10848"
+}
