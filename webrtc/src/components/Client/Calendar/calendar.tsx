@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useParams, useLocation, useNavigate } from "react-router-dom";
 import {
   format,
@@ -23,8 +23,7 @@ import styles from "./Calendar.module.css";
 import type { UnavailableSlotsWithNpub, UnavailableSlot } from "./NostrCalendar";
 import { fetchLawyerNostrCalendarEvents } from "./NostrCalendar";
 import LightningPaymentModal from "./LightningPaymentModal";
-import { sendNip04DM } from "../../Utils/senddm";
-import { subscribeToNip04DMs, fetchHistoricalDMs } from "../../Utils/receivedm";
+import { useChat } from "../../../hooks/useChat";
 import { nip19 } from "nostr-tools";
 import OnchainPaymentModal from "./OnchainPaymentModal";
 import { showAlert } from "../../Utils/AlertContext";
@@ -121,7 +120,8 @@ export default function Calendar() {
   };
 
   const [showLawyerDetails, setShowLawyerDetails] = useState(false);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  // Peer (lawyer) user id for the open conversation, used to label messages as mine vs theirs.
+  const [peerUserId, setPeerUserId] = useState<number | null>(null);
   const chatMessagesRef = useRef<HTMLDivElement>(null);
 
   // -- UI state
@@ -146,7 +146,21 @@ export default function Calendar() {
   const [bookingsLoading, setBookingsLoading] = useState(false);
   const [bookingsError, setBookingsError] = useState<string | null>(null);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
-  const [loadingMessages, setLoadingMessages] = useState(false);
+
+  // -- chat (encrypted WebSocket, Postgres-backed; replaces Nostr NIP-04 DMs)
+  const { messages: liveMessages, status: chatStatus, sendMessage: sendChat } =
+    useChat(chatOpen ? lawyerNpub : null);
+  const loadingMessages = chatStatus === "connecting";
+  const messages: ChatMessage[] = useMemo(
+    () =>
+      liveMessages.map((m) => ({
+        id: String(m.id),
+        content: m.body,
+        timestamp: Math.floor(new Date(m.created_at).getTime() / 1000),
+        isMe: peerUserId !== null ? m.sender_user_id !== peerUserId : false,
+      })),
+    [liveMessages, peerUserId]
+  );
 
   // -- onchain state
   const [showOnchainModal, setShowOnchainModal] = useState(false);
@@ -230,80 +244,30 @@ export default function Calendar() {
     scrollToBottom();
   }, [messages]);
 
+  // When the chat opens, resolve the lawyer's user id (to label messages) and
+  // mark the conversation read. History + realtime are handled by the useChat
+  // hook above; the WebSocket replays history on connect.
   useEffect(() => {
-    if (!chatOpen || !lawyerNpub) return;
-
+    if (!chatOpen || !lawyerNpub) {
+      setPeerUserId(null);
+      return;
+    }
     let isMounted = true;
-    setMessages([]);
-
-    const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
-    const userNsec = accountInfo.nsec;
-    if (!userNsec) return;
-
-    let unsubscribe: (() => void) | undefined;
-
-    const initChat = async () => {
+    (async () => {
       try {
-        setLoadingMessages(true);
-        const { type: npubType, data: npubData } = nip19.decode(lawyerNpub);
-        if (npubType !== "npub") throw new Error("Invalid lawyer npub");
-        const lawyerPubkey = npubData as string;
-
-        const historical = await fetchHistoricalDMs({
-          relays: RELAYS,
-          userNsec,
-          lawyerNpub,
-          limit: 100,
-        });
-
+        const resp = await api.get(`/api/chat/conversations/with/${lawyerNpub}`);
         if (!isMounted) return;
-
-        const filteredHistorical = historical
-          .filter((msg) => msg.sender === lawyerPubkey || (msg as any).isMe)
-          .map((msg) => ({
-            id: msg.id,
-            content: msg.content,
-            timestamp: msg.created_at,
-            isMe: (msg as any).isMe || false,
-          }));
-
-        setMessages(filteredHistorical);
-
-        unsubscribe = subscribeToNip04DMs({
-          relays: RELAYS,
-          userNsec,
-          onMessage: (msg) => {
-            const isFromCurrentLawyer = msg.sender === lawyerPubkey;
-            const isSentByMe = msg.isMe;
-            if (!isFromCurrentLawyer && !isSentByMe) return;
-
-            setMessages((prev) => {
-              if (prev.some((m) => m.id === msg.id)) return prev;
-              return [
-                ...prev,
-                {
-                  id: msg.id,
-                  content: msg.content,
-                  timestamp: msg.created_at,
-                  isMe: !!msg.isMe,
-                },
-              ];
-            });
-          },
-        });
+        const convId = resp.data?.conversation_id;
+        setPeerUserId(resp.data?.peer_user_id ?? null);
+        if (convId) {
+          api.post(`/api/chat/conversations/${convId}/read`, {}).catch(() => {});
+        }
       } catch (err) {
-        console.error("Failed to initialize chat:", err);
-      } finally {
-        if (isMounted) setLoadingMessages(false);
+        console.error("Failed to open conversation:", err);
       }
-    };
-
-    initChat();
-
+    })();
     return () => {
       isMounted = false;
-      if (unsubscribe) unsubscribe();
-      setMessages([]);
     };
   }, [chatOpen, lawyerNpub]);
 
@@ -419,47 +383,20 @@ export default function Calendar() {
     setShowPaymentModal(true);
   };
 
-  const handleSendCustomDM = async () => {
-    const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
-    const userNsec = accountInfo.nsec;
-
-    if (!userNsec) {
-      showAlert("You must log in first using Nostr private key", "warning");
-      return;
-    }
-
+  const handleSendCustomDM = () => {
     if (!lawyerNpub) {
-      showAlert("Lawyer npub not loaded yet.", "warning");
+      showAlert("Lawyer not loaded yet.", "warning");
       return;
     }
-
     if (!customDM.trim()) {
       showAlert("Message cannot be empty!", "warning");
       return;
     }
-
-    try {
-      await sendNip04DM({
-        relays: RELAYS,
-        senderNsec: userNsec,
-        recipientNpub: lawyerNpub,
-        message: customDM.trim(),
-      });
-
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `temp-${Date.now()}`,
-          content: customDM.trim(),
-          timestamp: Math.floor(Date.now() / 1000),
-          isMe: true,
-        },
-      ]);
-
+    // Send over the chat WebSocket; the server echoes it back into the thread.
+    if (sendChat(customDM.trim())) {
       setCustomDM("");
-    } catch (err) {
-      console.error(err);
-      showAlert("Failed to send custom DM.", "danger");
+    } else {
+      showAlert("Chat is reconnecting. Please try again in a moment.", "warning");
     }
   };
 
@@ -1645,26 +1582,22 @@ export default function Calendar() {
           slotStartTime={getSelectedTimeSlotTimes().start}
           slotEndTime={getSelectedTimeSlotTimes().end}
           onPaymentSuccess={async () => {
-            const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
-            const userNsec = accountInfo.nsec;
-            if (!userNsec || !lawyerNpub) return;
+            if (!lawyerNpub) return;
 
             const availableSlots = getAvailableSlotsForDate(selectedDate!);
             const slot = availableSlots.find((s) => s.id === selectedTimeSlot);
             if (!slot) return;
 
             try {
-              await sendNip04DM({
-                relays: RELAYS,
-                senderNsec: userNsec,
-                recipientNpub: lawyerNpub,
-                message: `New video conference:\nDate: ${format(
+              await api.post("/api/chat/send", {
+                peer_npub: lawyerNpub,
+                body: `New video conference:\nDate: ${format(
                   selectedDate!,
                   "MMMM d, yyyy"
                 )}\nTime: ${slot.display}`,
               });
             } catch (err) {
-              console.error("Failed to send DM after payment:", err);
+              console.error("Failed to notify lawyer after payment:", err);
               showAlert("Payment successful, but failed to notify lawyer.", "warning");
             }
           }}
@@ -1678,10 +1611,7 @@ export default function Calendar() {
           lawyerId={lawyerId}
           lawyerNpub={lawyerNpub}
           onPaymentSuccess={async (paymentData?: OnchainPaymentSuccessData) => {
-            const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
-            const userNsec = accountInfo.nsec;
-
-            if (!userNsec || !lawyerNpub) {
+            if (!lawyerNpub) {
               showAlert(
                 "Unable to send notification. Please contact the lawyer directly.",
                 "warning"
@@ -1700,11 +1630,9 @@ export default function Calendar() {
                     paymentData?.amount_sats?.toLocaleString() || "N/A"
                   } sats\n\nPlease check your wallet or contact support.`;
 
-              await sendNip04DM({
-                relays: RELAYS,
-                senderNsec: userNsec,
-                recipientNpub: lawyerNpub,
-                message,
+              await api.post("/api/chat/send", {
+                peer_npub: lawyerNpub,
+                body: message,
               });
 
               if (paymentData?.forward_txid) {
