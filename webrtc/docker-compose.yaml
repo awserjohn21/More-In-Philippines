@@ -38,6 +38,7 @@ services:
       USE_HTTPS: "false" # Example of another environment variable
       JWT_SECRET: ${JWT_SECRET}
       AUTODRAFTER_SECRET: ${AUTODRAFTER_SECRET} # Required for /api/badge lawyer attestation signing
+      CHAT_ENCRYPTION_KEY: ${CHAT_ENCRYPTION_KEY} # 32-byte (64-hex) key for chat message encryption-at-rest
       # Any other necessary environment variables for your Rust server
     depends_on:
       test-db:

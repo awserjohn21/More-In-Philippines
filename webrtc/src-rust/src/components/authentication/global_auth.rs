@@ -409,6 +409,25 @@ pub fn check_auth(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> 
 //     Err(actix_web::HttpResponse::Unauthorized().body("Missing Authorization bearer token"))
 // }
 
+/// Decodes and validates a raw access-token string into `Claims`.
+///
+/// Used where the token does not arrive in an `Authorization` header — notably
+/// the chat WebSocket upgrade, which carries the access token as a `?token=`
+/// query param because browsers cannot set headers on `new WebSocket(...)`.
+/// Header-based callers should use [`check_auth_bearer`].
+pub fn decode_access_token(token: &str) -> Result<Claims, jsonwebtoken::errors::Error> {
+    let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| {
+        warn!("[AUTH] JWT_SECRET not set, using fallback secret");
+        "secret".into()
+    });
+    decode::<Claims>(
+        token,
+        &DecodingKey::from_secret(secret.as_bytes()),
+        &Validation::default(),
+    )
+    .map(|data| data.claims)
+}
+
 pub fn check_auth_bearer(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> {
     if let Some(auth_header) = req.headers().get("Authorization") {
         if let Ok(auth_str) = auth_header.to_str() {

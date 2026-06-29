@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO conversations (user_a_id, user_b_id)\n         VALUES ($1, $2)\n         ON CONFLICT (user_a_id, user_b_id)\n         DO UPDATE SET user_a_id = conversations.user_a_id\n         RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "014ba46016c0a9e68e172490bb03201ad88897222867bc36b88dbd73539ac22c"
+}
