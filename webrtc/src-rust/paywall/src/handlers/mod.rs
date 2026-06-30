@@ -2,3 +2,4 @@
 pub mod btcpay_onchain;
 pub mod invoice;
 pub mod probono;
+pub mod split_payment;

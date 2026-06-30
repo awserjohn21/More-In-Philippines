@@ -84,3 +84,37 @@ pub struct ProBonoRestrictions {
     pub can_use_now: bool,
     pub used_with_lawyer: Option<String>,
 }
+
+// ==================== Split Payment Models ====================
+
+#[derive(Deserialize)]
+pub struct SplitPaymentQuery {
+    pub lawyer_id: i32,
+}
+
+#[derive(Deserialize)]
+pub struct CheckSplitPaymentQuery {
+    pub session_id: i32,
+}
+
+#[derive(Serialize)]
+pub struct SplitPaymentResponse {
+    pub session_id: i32,
+    pub attorney_invoice: String, // BOLT11 — client pays directly to lawyer
+    pub attorney_fee_sats: i32,
+    pub attorney_qr: String, // SVG
+    pub attorney_verify: bool, // true if LUD-21 verify URL is available
+    pub platform_invoice: String, // BOLT11
+    pub platform_fee_sats: i32,
+    pub platform_qr: String, // SVG
+    pub expires_at: String, // ISO 8601
+}
+
+#[derive(Serialize)]
+pub struct CheckSplitPaymentResponse {
+    pub platform_paid: bool,
+    pub attorney_paid: Option<bool>, // None = verify not supported by lawyer's wallet
+    pub expired: bool,
+    pub meeting_link: Option<String>,
+    pub expires_in_secs: Option<i64>,
+}

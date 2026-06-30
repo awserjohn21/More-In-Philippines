@@ -24,6 +24,37 @@ impl Database {
         Self::create_invoices_table(pool).await?;
         Self::create_probono_codes_table(pool).await?;
         Self::create_probono_monthly_usage_table(pool).await?;
+        Self::create_split_payment_sessions_table(pool).await?;
+        Ok(())
+    }
+
+    async fn create_split_payment_sessions_table(pool: &Pool<Postgres>) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            r#"
+            CREATE TABLE IF NOT EXISTS split_payment_sessions (
+                id SERIAL PRIMARY KEY,
+                lawyer_id INTEGER NOT NULL,
+                attorney_invoice TEXT NOT NULL,
+                attorney_payment_hash TEXT,
+                attorney_wallet TEXT NOT NULL,
+                attorney_fee_sats INTEGER NOT NULL,
+                attorney_verify_url TEXT,
+                platform_invoice TEXT NOT NULL,
+                platform_payment_hash TEXT NOT NULL,
+                platform_fee_sats INTEGER NOT NULL,
+                attorney_paid BOOLEAN DEFAULT FALSE,
+                platform_paid BOOLEAN DEFAULT FALSE,
+                platform_paid_at TIMESTAMP,
+                meeting_link_released BOOLEAN DEFAULT FALSE,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                expires_at TIMESTAMP NOT NULL
+            )
+            "#,
+        )
+        .execute(pool)
+        .await?;
+
+        println!("🗃️  Verified: 'split_payment_sessions' table is ready.");
         Ok(())
     }
 

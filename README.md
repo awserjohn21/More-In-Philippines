@@ -436,7 +436,43 @@ postgres://postgres:yourpassword@localhost:5432/your_db_name
 
 ---
 
-#### 6️⃣ Start Services
+#### 6️⃣ Configure Paywall (Lightning Payments)
+
+The paywall service enables non-custodial Lightning Network payments for consultations. Add these environment variables to your `.env`:
+
+```env
+# BTCPay Server configuration
+BTCPAY_URL=https://<YOUR_BTCPAY_INSTANCE>/
+BTCPAY_API_KEY=<YOUR_BTCPAY_API_KEY>
+BTCPAY_STORE_ID=<YOUR_BTCPAY_STORE_ID>
+PLATFORM_WALLET=<YOUR_LIGHTNING_ADDRESS>
+PLATFORM_FEE_PERCENTAGE=10
+```
+
+> **Note:** Replace placeholders with actual values:
+> - `BTCPAY_URL`: Your BTCPay Server instance URL (e.g., `https://btcpay.example.com/`)
+> - `BTCPAY_API_KEY`: API key generated in BTCPay Server settings
+> - `BTCPAY_STORE_ID`: Store ID from BTCPay Server
+> - `PLATFORM_WALLET`: Your platform's Lightning address (e.g., `platform@example.com`)
+> - `PLATFORM_FEE_PERCENTAGE`: Platform service fee (default 10%)
+
+#### How Split Payments Work
+
+The **split payment system** enables clients to pay consultations via Lightning without the platform ever holding the lawyer's funds:
+
+1. **Client initiates booking** → selects Lightning payment method.
+2. **Two invoices generated**:
+   - **Attorney invoice** — BOLT11 from the lawyer's own Lightning wallet (client pays lawyer directly).
+   - **Platform fee invoice** — BOLT11 from BTCPay (client pays platform's 10% fee).
+3. **Client scans both QRs** in any order.
+4. **Platform checks payment status** every 3 seconds:
+   - When lawyer's wallet supports LUD-21: meeting link released after both invoices paid.
+   - When lawyer's wallet lacks LUD-21: meeting link released after platform fee paid (lawyer verifies externally).
+5. **Meeting link released** → slot automatically booked + lawyer notified via Nostr DM.
+
+See [SPLIT_PAYMENT_FLOW.md](./docs/SPLIT_PAYMENT_FLOW.md) for detailed architecture and troubleshooting.
+
+#### 7️⃣ Start Services
 
 **Frontend (inside `webrtc/`):**
 
@@ -451,6 +487,15 @@ npm run dev
 cd src-rust
 cargo run
 ```
+
+**Paywall service (separate terminal, from `webrtc/`):**
+
+```sh
+cd src-rust/paywall
+cargo run
+```
+
+The paywall runs on port `8084` (configurable via environment).
 
 ---
 

@@ -763,24 +763,27 @@ pub async fn forward_onchain_to_lawyer(
     Ok(())
 }
 
-/// Forward Lightning payment to lawyer.
+/// Result of fetching a BOLT11 from a lawyer's LNURL endpoint.
+pub struct LnurlInvoiceResult {
+    pub bolt11: String,
+    /// LUD-21 verify URL, present only if the lawyer's wallet supports it.
+    pub verify_url: Option<String>,
+}
+
+/// Resolve a wallet's LNURL endpoint and fetch a BOLT11 invoice for `amount_sats`.
 ///
-/// FIX: no longer uses crate::utils::to_lnurl_endpoint (Lightning Address only).
-/// Now uses resolve_lnurl_endpoint which handles all three wallet formats:
+/// Handles all three wallet formats via `resolve_lnurl_endpoint`:
 ///   - Lightning Address:  user@domain.com
 ///   - LNURL bech32:       lnurl1dp68...
 ///   - Raw HTTPS URL:      https://domain/lnurlp/user
-pub async fn forward_lightning_to_lawyer(
-    btcpay: &BtcPayClient,
+///
+/// Also captures the LUD-21 `verify` URL when the callback response provides one.
+pub async fn fetch_lnurl_invoice(
     http_client: &reqwest::Client,
-    db: &Pool<Postgres>,
-    invoice_id: i32,
-    lawyer_wallet: &str,
+    wallet: &str,
     amount_sats: i32,
-) -> Result<(), String> {
-    println!("🔄 Forwarding {} sats to lawyer wallet: {}", amount_sats, lawyer_wallet);
-
-    let endpoint = resolve_lnurl_endpoint(lawyer_wallet)?;
+) -> Result<LnurlInvoiceResult, String> {
+    let endpoint = resolve_lnurl_endpoint(wallet)?;
     println!("🌐 Resolved LNURL endpoint: {}", endpoint);
 
     let msats = amount_sats as i64 * 1000;
@@ -858,10 +861,36 @@ pub async fn forward_lightning_to_lawyer(
             &inv_body[..inv_body.len().min(120)])
     })?;
 
-    let lawyer_bolt11 = inv_json.get("pr")
+    let bolt11 = inv_json.get("pr")
         .and_then(|v| v.as_str())
         .ok_or_else(|| format!("LNURL callback missing 'pr' field. Got: {}", inv_json))?
         .to_string();
+
+    // LUD-21: capture verify URL if present
+    let verify_url = inv_json.get("verify")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
+    Ok(LnurlInvoiceResult { bolt11, verify_url })
+}
+
+/// Forward Lightning payment to lawyer (legacy single-invoice path).
+///
+/// FIX: no longer uses crate::utils::to_lnurl_endpoint (Lightning Address only).
+/// Delegates LNURL resolution + BOLT11 fetch to `fetch_lnurl_invoice`.
+pub async fn forward_lightning_to_lawyer(
+    btcpay: &BtcPayClient,
+    http_client: &reqwest::Client,
+    db: &Pool<Postgres>,
+    invoice_id: i32,
+    lawyer_wallet: &str,
+    amount_sats: i32,
+) -> Result<(), String> {
+    println!("🔄 Forwarding {} sats to lawyer wallet: {}", amount_sats, lawyer_wallet);
+
+    let lawyer_bolt11 = fetch_lnurl_invoice(http_client, lawyer_wallet, amount_sats)
+        .await?
+        .bolt11;
 
     println!("📄 Got lawyer invoice: {}...", &lawyer_bolt11[..lawyer_bolt11.len().min(30)]);
 
