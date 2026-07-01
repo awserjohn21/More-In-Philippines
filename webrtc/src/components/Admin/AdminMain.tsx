@@ -8,6 +8,7 @@ import api from "../Utils/apiClient"
 import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal"
 import { useLoginState, useTokenState } from "../States/AuthStates"
 import { clearNamespacedAccountInfo } from "../Utils/AuthContext"
+import { clearChatCache } from "../Utils/chatCache"
 
 const MAX_USERS = 5;
 
@@ -101,12 +102,14 @@ const AdminMain = () => {
 
     /** Calls logout API and navigates to /admin. */
     const onLogout = async () => {
+        const npub = useTokenState.getState().npub
         try {
             await api.post(`/api/logout`, {}, { withCredentials: true })
             useLoginState.getState().clearFormData()
             useTokenState.getState().clearAccessToken()
             clearNamespacedAccountInfo("lawyer")
             localStorage.removeItem("accountInfo")
+            if (npub) void clearChatCache(npub)
             navigate("/admin")
         } catch (error) {
             console.error("Logout failed:", error)
@@ -114,6 +117,7 @@ const AdminMain = () => {
             useTokenState.getState().clearAccessToken()
             clearNamespacedAccountInfo("lawyer")
             localStorage.removeItem("accountInfo")
+            if (npub) void clearChatCache(npub)
             navigate("/admin")
         }
     }

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChatSocket, type ChatMessage } from "../components/Utils/chatSocket";
+import { getCachedMessages, putCachedMessages } from "../components/Utils/chatCache";
+import { useTokenState } from "../components/States/AuthStates";
 
 export type ChatStatus = "idle" | "connecting" | "open" | "closed";
 
@@ -32,6 +34,11 @@ const sortMessages = (list: ChatMessage[]) => {
  * Pass `peerUserId` (the other party's numeric id) so attribution and
  * reconciliation can tell "mine" apart from "theirs"; omit it only if the
  * caller doesn't have it yet (attribution then falls back to "assume mine").
+ *
+ * Recent messages are also read from and written through to a per-user
+ * IndexedDB cache (`chatCache.ts`), so a conversation paints instantly from
+ * disk on open/reload instead of waiting on the socket to connect and
+ * replay history.
  *
  * History pagination (`loadOlder`) and mark-as-read go through the REST API and
  * are handled by the consuming component, which holds the conversation id.
@@ -108,6 +115,7 @@ export function useChat(peerNpub: string | null, peerUserId: number | null = nul
 	useEffect(() => {
 		// Reset and tear down whenever the target conversation changes.
 		const timeouts = timeoutsRef.current;
+		let cancelled = false;
 		setMessages([]);
 		setError(null);
 		timeouts.forEach((timer) => clearTimeout(timer));
@@ -120,13 +128,34 @@ export function useChat(peerNpub: string | null, peerUserId: number | null = nul
 			return;
 		}
 
+		// Paint from the local cache immediately, ahead of the socket opening and
+		// replaying history — only if real history hasn't already arrived first.
+		const npub = useTokenState.getState().npub;
+		if (npub) {
+			getCachedMessages(npub, peerNpub).then((cached) => {
+				if (cancelled || cached.length === 0) {
+					return;
+				}
+				setMessages((prev) => (prev.length === 0 ? cached : prev));
+			});
+		}
+
 		setStatus("connecting");
 		const socket = new ChatSocket(peerNpub, {
 			onOpen: () => setStatus("open"),
 			onClose: () => setStatus("closed"),
-			onHistory: (history) =>
-				setMessages((prev) => sortMessages([...history, ...prev.filter((m) => m.status)])),
-			onMessage: (msg) => mergeMessage(msg),
+			onHistory: (history) => {
+				setMessages((prev) => sortMessages([...history, ...prev.filter((m) => m.status)]));
+				if (npub) {
+					void putCachedMessages(npub, peerNpub, history);
+				}
+			},
+			onMessage: (msg) => {
+				mergeMessage(msg);
+				if (npub) {
+					void putCachedMessages(npub, peerNpub, [msg]);
+				}
+			},
 			onError: (code) => {
 				setError(code);
 				if (code !== "NO_TOKEN") {
@@ -147,6 +176,7 @@ export function useChat(peerNpub: string | null, peerUserId: number | null = nul
 		socketRef.current = socket;
 
 		return () => {
+			cancelled = true;
 			socket.close();
 			socketRef.current = null;
 			timeouts.forEach((timer) => clearTimeout(timer));
