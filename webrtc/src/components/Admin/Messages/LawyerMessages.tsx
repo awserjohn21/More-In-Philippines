@@ -98,10 +98,10 @@ export default function LawyerMessages() {
 
   const threadRef = useRef<HTMLDivElement>(null);
 
-  // Live thread for the selected conversation (history + realtime over WebSocket).
-  const { messages, status, sendMessage } = useChat(selectedNpub);
-
   const activeConv = conversations.find((c) => c.peerNpub === selectedNpub) ?? null;
+
+  // Live thread for the selected conversation (history + realtime over WebSocket).
+  const { messages, status, sendMessage, retryMessage } = useChat(selectedNpub, activeConv?.peerUserId ?? null);
 
   // ── fetch conversations ────────────────────────────────────────────────────
 
@@ -464,6 +464,38 @@ export default function LawyerMessages() {
                     >
                       {format(date, "h:mm a")}
                     </Typography>
+                    {msg.status === "sending" && (
+                      <Typography
+                        variant="caption"
+                        sx={{
+                          display: "block",
+                          mt: 0.25,
+                          textAlign: "right",
+                          fontStyle: "italic",
+                          color: isMe ? "rgba(255,255,255,0.65)" : "text.disabled",
+                          fontSize: "0.68rem",
+                        }}
+                      >
+                        Sending…
+                      </Typography>
+                    )}
+                    {msg.status === "failed" && (
+                      <Typography
+                        variant="caption"
+                        onClick={() => msg.clientId && retryMessage(msg.clientId)}
+                        sx={{
+                          display: "block",
+                          mt: 0.25,
+                          textAlign: "right",
+                          fontSize: "0.68rem",
+                          color: "error.main",
+                          cursor: "pointer",
+                          textDecoration: "underline",
+                        }}
+                      >
+                        Failed — tap to retry
+                      </Typography>
+                    )}
                   </Box>
                 </Box>
               </Box>

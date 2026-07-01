@@ -82,6 +82,8 @@ interface ChatMessage {
   content: string;
   timestamp: number;
   isMe: boolean;
+  status?: "sending" | "sent" | "failed";
+  clientId?: string;
 }
 
 interface OnchainPaymentSuccessData {
@@ -148,8 +150,8 @@ export default function Calendar() {
   const [showPaymentModal, setShowPaymentModal] = useState(false);
 
   // -- chat (encrypted WebSocket, Postgres-backed; replaces Nostr NIP-04 DMs)
-  const { messages: liveMessages, status: chatStatus, sendMessage: sendChat } =
-    useChat(chatOpen ? lawyerNpub : null);
+  const { messages: liveMessages, status: chatStatus, sendMessage: sendChat, retryMessage: retryChat } =
+    useChat(chatOpen ? lawyerNpub : null, peerUserId);
   const loadingMessages = chatStatus === "connecting";
   const messages: ChatMessage[] = useMemo(
     () =>
@@ -158,6 +160,8 @@ export default function Calendar() {
         content: m.body,
         timestamp: Math.floor(new Date(m.created_at).getTime() / 1000),
         isMe: peerUserId !== null ? m.sender_user_id !== peerUserId : false,
+        status: m.status,
+        clientId: m.clientId,
       })),
     [liveMessages, peerUserId]
   );
@@ -1249,6 +1253,34 @@ export default function Calendar() {
                   >
                     {format(new Date(msg.timestamp * 1000), "h:mm a")}
                   </Typography>
+                  {msg.status === "sending" && (
+                    <Typography
+                      variant="caption"
+                      sx={{
+                        display: "block",
+                        mt: 0.25,
+                        fontStyle: "italic",
+                        color: msg.isMe ? "rgba(255,255,255,0.7)" : "text.disabled",
+                      }}
+                    >
+                      Sending…
+                    </Typography>
+                  )}
+                  {msg.status === "failed" && (
+                    <Typography
+                      variant="caption"
+                      onClick={() => msg.clientId && retryChat(msg.clientId)}
+                      sx={{
+                        display: "block",
+                        mt: 0.25,
+                        color: "#ffcdd2",
+                        cursor: "pointer",
+                        textDecoration: "underline",
+                      }}
+                    >
+                      Failed — tap to retry
+                    </Typography>
+                  )}
                 </Box>
               ))}
             </>

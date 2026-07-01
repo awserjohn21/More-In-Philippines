@@ -21,6 +21,10 @@ export interface ChatMessage {
 	created_at: string;
 	delivered_at?: string | null;
 	read_at?: string | null;
+	/** Optimistic-UI only. Absent for real, server-confirmed messages. */
+	status?: "sending" | "sent" | "failed";
+	/** Optimistic-UI only. Stable id for React keys + retry correlation while status is set. */
+	clientId?: string;
 }
 
 export interface ChatSocketHandlers {
