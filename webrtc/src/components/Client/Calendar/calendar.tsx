@@ -367,6 +367,17 @@ export default function Calendar() {
     fetchMyBookings();
   }, [fetchUnavailableSlots, fetchMyBookings]);
 
+  // Poll every 30s while any booking is awaiting attorney confirmation,
+  // so the join button appears automatically without a manual refresh.
+  const hasPendingConfirmation = myBookings.some(
+    (b: any) => b.payment_session_id && !b.attorney_confirmed
+  );
+  useEffect(() => {
+    if (!hasPendingConfirmation) return;
+    const id = setInterval(fetchMyBookings, 30_000);
+    return () => clearInterval(id);
+  }, [hasPendingConfirmation, fetchMyBookings]);
+
   // ---------------------- navigation ----------------------
   const monthStart = startOfMonth(currentDate);
   const monthEnd = endOfMonth(currentDate);
@@ -1164,40 +1175,63 @@ export default function Calendar() {
                 </Box>
               ) : (
                 <List disablePadding>
-                  {myBookings.map((booking, index) => (
-                    <ListItem
-                      key={booking.id}
-                      divider={index < myBookings.length - 1}
-                      sx={{ py: 1.5, px: 2 }}
-                      secondaryAction={
-                        <Chip
-                          size="small"
-                          label={booking.status}
-                          color={
-                            booking.status === "booked"
-                              ? "success"
-                              : booking.status === "cancelled"
-                              ? "error"
-                              : "warning"
+                  {myBookings.map((booking, index) => {
+                    const isConfirmed = booking.payment_session_id && booking.attorney_confirmed;
+                    const isPending = booking.payment_session_id && !booking.attorney_confirmed;
+                    return (
+                      <ListItem
+                        key={booking.id}
+                        divider={index < myBookings.length - 1}
+                        sx={{ py: 1.5, px: 2 }}
+                        secondaryAction={
+                          isConfirmed ? (
+                            <Button
+                              size="small"
+                              variant="contained"
+                              color="primary"
+                              href={`https://meet.jit.si/session-${booking.payment_session_id}`}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              Join
+                            </Button>
+                          ) : isPending ? (
+                            <Chip
+                              size="small"
+                              label="Pending confirmation"
+                              color="warning"
+                            />
+                          ) : (
+                            <Chip
+                              size="small"
+                              label={booking.status}
+                              color={
+                                booking.status === "booked"
+                                  ? "success"
+                                  : booking.status === "cancelled"
+                                  ? "error"
+                                  : "warning"
+                              }
+                            />
+                          )
+                        }
+                      >
+                        <ListItemText
+                          primary={
+                            <Typography variant="body2" fontWeight={600}>
+                              {format(new Date(booking.start_time), "EEEE, MMMM d, yyyy")}
+                            </Typography>
+                          }
+                          secondary={
+                            <Typography variant="caption" color="text.secondary">
+                              {format(new Date(booking.start_time), "h:mm a")} –{" "}
+                              {format(new Date(booking.end_time), "h:mm a")}
+                            </Typography>
                           }
                         />
-                      }
-                    >
-                      <ListItemText
-                        primary={
-                          <Typography variant="body2" fontWeight={600}>
-                            {format(new Date(booking.start_time), "EEEE, MMMM d, yyyy")}
-                          </Typography>
-                        }
-                        secondary={
-                          <Typography variant="caption" color="text.secondary">
-                            {format(new Date(booking.start_time), "h:mm a")} –{" "}
-                            {format(new Date(booking.end_time), "h:mm a")}
-                          </Typography>
-                        }
-                      />
-                    </ListItem>
-                  ))}
+                      </ListItem>
+                    );
+                  })}
                 </List>
               )}
             </Box>

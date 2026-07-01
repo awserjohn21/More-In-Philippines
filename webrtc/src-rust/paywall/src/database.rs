@@ -46,6 +46,8 @@ impl Database {
                 platform_paid BOOLEAN DEFAULT FALSE,
                 platform_paid_at TIMESTAMP,
                 meeting_link_released BOOLEAN DEFAULT FALSE,
+                attorney_confirmed BOOLEAN DEFAULT FALSE,
+                attorney_declined BOOLEAN DEFAULT FALSE,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 expires_at TIMESTAMP NOT NULL
             )

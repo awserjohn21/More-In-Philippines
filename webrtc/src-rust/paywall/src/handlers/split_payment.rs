@@ -40,7 +40,12 @@ pub async fn generate_split_payment(
 
     let (lawyer_wallet, consultation_fee_sats) = match lawyer_row {
         Ok(Some(row)) => {
-            let wallet: String = row.get::<String, _>("lightning_contact").trim().to_string();
+            let wallet: String = row.try_get::<Option<String>, _>("lightning_contact")
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+            .trim()
+            .to_string();
             let fee: i32 = row.try_get("consultation_fee_sats").unwrap_or(1000);
             (wallet, fee)
         }
@@ -179,7 +184,8 @@ pub async fn check_split_payment(
     let row = sqlx::query(
         r#"
         SELECT attorney_verify_url, attorney_paid, platform_paid,
-               meeting_link_released, platform_payment_hash,
+               meeting_link_released, attorney_confirmed, attorney_declined,
+               platform_payment_hash,
                EXTRACT(EPOCH FROM (expires_at - CURRENT_TIMESTAMP))::BIGINT AS expires_in_secs
         FROM split_payment_sessions
         WHERE id = $1
@@ -202,32 +208,52 @@ pub async fn check_split_payment(
     let mut platform_paid: bool = row.get("platform_paid");
     let meeting_released: bool = row.get("meeting_link_released");
     let mut attorney_paid: bool = row.get("attorney_paid");
+    let attorney_confirmed: bool = row.get("attorney_confirmed");
+    let attorney_declined: bool = row.get("attorney_declined");
     let verify_url: Option<String> = row.get("attorney_verify_url");
     let has_verify = verify_url.is_some();
 
-    // 2. Expired and platform fee never paid
-    if expires_in_secs <= 0 && !platform_paid {
-        return HttpResponse::Ok().json(CheckSplitPaymentResponse {
-            platform_paid: false,
-            attorney_paid: None,
-            expired: true,
-            meeting_link: None,
-            expires_in_secs: Some(0),
-        });
-    }
-
-    // 3. Already fully released
-    if meeting_released {
-        return HttpResponse::Ok().json(CheckSplitPaymentResponse {
-            platform_paid: true,
+    // Helper to shape the response consistently.
+    let respond = |platform_paid: bool,
+                   attorney_paid: bool,
+                   payment_complete: bool,
+                   declined: bool,
+                   expired: bool,
+                   meeting_link: Option<String>| {
+        HttpResponse::Ok().json(CheckSplitPaymentResponse {
+            platform_paid,
             attorney_paid: if has_verify { Some(attorney_paid) } else { None },
-            expired: false,
-            meeting_link: Some(format!("https://meet.jit.si/session-{}", session_id)),
-            expires_in_secs: Some(expires_in_secs),
-        });
+            payment_complete,
+            declined,
+            expired,
+            meeting_link,
+            expires_in_secs: Some(expires_in_secs.max(0)),
+        })
+    };
+
+    // 2. Attorney declined — terminal state, no link.
+    if attorney_declined {
+        return respond(platform_paid, attorney_paid, true, true, false, None);
     }
 
-    // 4. Check attorney payment via LUD-21 verify URL (only when supported)
+    // 3. Already released (attorney previously confirmed).
+    if meeting_released {
+        return respond(
+            true,
+            attorney_paid,
+            true,
+            false,
+            false,
+            Some(format!("https://meet.jit.si/session-{}", session_id)),
+        );
+    }
+
+    // 4. Expired and platform fee never paid.
+    if expires_in_secs <= 0 && !platform_paid {
+        return respond(false, false, false, false, true, None);
+    }
+
+    // 5. Check attorney payment via LUD-21 verify URL (only when supported).
     if !attorney_paid {
         if let Some(ref url) = verify_url {
             if let Ok(resp) = config.http_client.get(url).send().await {
@@ -247,7 +273,7 @@ pub async fn check_split_payment(
         }
     }
 
-    // 5. Check platform invoice via BTCPay (only if not already marked paid)
+    // 6. Check platform invoice via BTCPay (only if not already marked paid).
     if !platform_paid {
         let platform_payment_hash: String = row.get("platform_payment_hash");
         let btcpay = config.btcpay_client();
@@ -265,20 +291,18 @@ pub async fn check_split_payment(
                 .ok();
             }
             Ok(status) if status.status == "Expired" => {
-                return HttpResponse::Ok().json(CheckSplitPaymentResponse {
-                    platform_paid: false,
-                    attorney_paid: None,
-                    expired: true,
-                    meeting_link: None,
-                    expires_in_secs: Some(0),
-                });
+                return respond(false, attorney_paid, false, false, true, None);
             }
             _ => {}
         }
     }
 
-    // 6. Release rule: platform fee paid AND (attorney verified OR verify unsupported)
-    let release_ok = platform_paid && (!has_verify || attorney_paid);
+    // 7. Payment is complete when both legs are settled. The booking can now be
+    //    created (awaiting attorney confirmation) — but the meeting link is
+    //    withheld until the attorney explicitly confirms.
+    let payment_complete = platform_paid && (!has_verify || attorney_paid);
+    let release_ok = payment_complete && attorney_confirmed;
+
     if release_ok {
         sqlx::query(
             "UPDATE split_payment_sessions SET meeting_link_released = TRUE WHERE id = $1 AND meeting_link_released = FALSE",
@@ -289,15 +313,16 @@ pub async fn check_split_payment(
         .ok();
     }
 
-    HttpResponse::Ok().json(CheckSplitPaymentResponse {
+    respond(
         platform_paid,
-        attorney_paid: if has_verify { Some(attorney_paid) } else { None },
-        expired: false,
-        meeting_link: if release_ok {
+        attorney_paid,
+        payment_complete,
+        false,
+        false,
+        if release_ok {
             Some(format!("https://meet.jit.si/session-{}", session_id))
         } else {
             None
         },
-        expires_in_secs: Some(expires_in_secs),
-    })
+    )
 }

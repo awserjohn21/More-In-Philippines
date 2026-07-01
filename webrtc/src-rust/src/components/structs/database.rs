@@ -68,6 +68,10 @@ pub struct LawyerTimeSlot {
     pub status: String,
     /// Optional reason for unavailability.
     pub reason: Option<String>,
+    /// Linked split-payment session ID, if this was a Lightning booking.
+    pub payment_session_id: Option<i32>,
+    /// Whether the attorney has confirmed the booking (None when no payment session).
+    pub attorney_confirmed: Option<bool>,
 }
 
 /// Wrapper for a lawyer's Nostr public key.
@@ -107,7 +111,36 @@ pub struct NewBookedSlot {
     /// End time of the booking.
     pub end_time: chrono::NaiveDateTime,
     /// ID of the lawyer being booked.
-    pub lawyer_id: i32
+    pub lawyer_id: i32,
+    /// Optional split-payment session linking this booking to its Lightning payment.
+    /// `None` for pro-bono / on-chain / legacy bookings.
+    #[serde(default)]
+    pub payment_session_id: Option<i32>,
+}
+
+/// A booking as seen by the lawyer, enriched with payment + confirmation status
+/// from the linked `split_payment_sessions` row.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct LawyerBookingWithPayment {
+    pub id: i64,
+    pub client_id: Option<i64>,
+    pub client_npub: Option<String>,
+    pub start_time: chrono::NaiveDateTime,
+    pub end_time: chrono::NaiveDateTime,
+    pub status: String,
+    pub payment_session_id: Option<i32>,
+    /// Payment status (from split_payment_sessions); all None when no payment session.
+    pub platform_paid: Option<bool>,
+    pub attorney_paid: Option<bool>,
+    pub attorney_verify: Option<bool>,
+    pub attorney_confirmed: Option<bool>,
+    pub attorney_declined: Option<bool>,
+}
+
+/// Body for confirming or declining a paid booking (by its payment session).
+#[derive(Debug, Serialize, Deserialize)]
+pub struct BookingConfirmRequest {
+    pub payment_session_id: i32,
 }
 
 /// Information about a request for lawyer approval.

@@ -114,7 +114,9 @@ pub struct SplitPaymentResponse {
 pub struct CheckSplitPaymentResponse {
     pub platform_paid: bool,
     pub attorney_paid: Option<bool>, // None = verify not supported by lawyer's wallet
+    pub payment_complete: bool,      // both legs paid — booking can be created (awaiting attorney confirmation)
+    pub declined: bool,              // attorney declined the booking
     pub expired: bool,
-    pub meeting_link: Option<String>,
+    pub meeting_link: Option<String>, // released ONLY after the attorney confirms
     pub expires_in_secs: Option<i64>,
 }

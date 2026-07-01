@@ -3,6 +3,7 @@ import api from "../../Utils/apiClient";
 import styles from './LawyerCalendar.module.css';
 import { type CalendarEvent, fetchNostrCalendarEvents, waitForCookie } from './NostrCalendar';
 import { nip19 } from 'nostr-tools';
+import BookingRequests from './BookingRequests';
 
 interface BookingResponse {
   id: number;
@@ -360,6 +361,7 @@ const LawyerCalendar: React.FC = () => {
   return (
     <div className={styles.wrapper}>
       <div className={styles.container}>
+        <BookingRequests />
         <div className={styles.header}>
           <h1 className={styles.title}>My Calendar</h1>
           <button 
