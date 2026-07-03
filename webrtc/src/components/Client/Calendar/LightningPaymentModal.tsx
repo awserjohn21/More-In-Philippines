@@ -13,6 +13,8 @@ interface LightningPaymentModalProps {
   slotStartTime: Date | null;
   slotEndTime: Date | null;
   onPaymentSuccess?: () => Promise<void>;
+  /** When resuming after a reload, the persisted split-payment session to rehydrate. */
+  resumeSession?: PendingSplitPayment | null;
 }
 
 interface InvoiceResponse {
@@ -43,6 +45,50 @@ interface SplitPaymentSession {
 
 // REMOVED: VerifyResponse — no longer needed, BTCPay confirms automatically
 
+// Persisted so an in-flight split payment survives a reload / network blip. The paywall
+// server holds the authoritative state in `split_payment_sessions`; this is just enough
+// to re-open the modal and resume polling on the exact same session. Stored in
+// localStorage (the QR SVGs are a couple of KB — acceptable) under PENDING_SPLIT_KEY.
+export interface PendingSplitPayment {
+  version: 1;
+  lawyerId: string;
+  clientPubkey?: string;
+  session: SplitPaymentSession;
+  splitStep: 'platform' | 'attorney';
+  platformPaid: boolean;
+  selectedDateISO: string | null;
+  slotStartISO: string;
+  slotEndISO: string;
+  timeSlotDisplay: string;
+  savedAt: number;
+}
+
+export const PENDING_SPLIT_KEY = "autodrafter.pendingSplitPayment";
+
+export function readPendingSplitPayment(): PendingSplitPayment | null {
+  try {
+    const raw = localStorage.getItem(PENDING_SPLIT_KEY);
+    if (!raw) return null;
+    const rec = JSON.parse(raw) as PendingSplitPayment;
+    if (rec?.version !== 1 || !rec.session?.session_id) return null;
+    // Drop records whose session has fully expired AND nothing was collected — there is
+    // nothing to resume or refund. Platform-paid/expired sessions are kept so the client
+    // can still be shown a refund link.
+    const expiredMs = new Date(rec.session.expires_at).getTime();
+    if (!Number.isNaN(expiredMs) && expiredMs < Date.now() && !rec.platformPaid) {
+      localStorage.removeItem(PENDING_SPLIT_KEY);
+      return null;
+    }
+    return rec;
+  } catch {
+    return null;
+  }
+}
+
+export function clearPendingSplitPayment() {
+  try { localStorage.removeItem(PENDING_SPLIT_KEY); } catch { /* ignore */ }
+}
+
 interface ValidateProBonoResponse {
   valid: boolean;
   message: string;
@@ -70,6 +116,7 @@ type PaymentStep =
   | 'probono-entry'
   | 'onchain-address'   // polls /check-onchain-payment every 15s, books slot on paid
   | 'success'
+  | 'refunded'          // cancelled before the attorney leg — shows the fee refund link
   | 'error';
 
 interface OnchainPaymentResponse {
@@ -102,7 +149,8 @@ export default function LightningPaymentModal({
   timeSlotDisplay,
   slotStartTime,
   slotEndTime,
-  onPaymentSuccess, 
+  onPaymentSuccess,
+  resumeSession,
 }: LightningPaymentModalProps) {
   const [step, setStep] = useState<PaymentStep>('payment-choice');
   const [invoiceData, setInvoiceData] = useState<InvoiceResponse | null>(null);
@@ -127,12 +175,20 @@ export default function LightningPaymentModal({
   const [platformPaid, setPlatformPaid] = useState(false);
   const [attorneyPaid, setAttorneyPaid] = useState<boolean | null>(null);
   const [splitExpiresIn, setSplitExpiresIn] = useState<number>(300);
-  // Sequential sub-step: pay attorney first, then the platform fee.
-  const [splitStep, setSplitStep] = useState<'attorney' | 'platform'>('attorney');
-  // After both legs are paid, the booking awaits the attorney's confirmation
-  // before the meeting link is released.
-  const [awaitingConfirmation, setAwaitingConfirmation] = useState(false);
+  // Sequential sub-step: pay the (refundable) platform fee first, then the attorney
+  // (direct, irreversible — the point of no return).
+  const [splitStep, setSplitStep] = useState<'platform' | 'attorney'>('platform');
+  // Cancellation / refund of the platform fee.
+  const [refundUrl, setRefundUrl] = useState<string | null>(null);
+  const [refundLnurl, setRefundLnurl] = useState<string | null>(null);
+  const [refundQr, setRefundQr] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+  const [acking, setAcking] = useState(false);
   const bookedRef = useRef(false);
+  // Tracks the one-time platform→attorney advance so we don't rewrite localStorage every poll.
+  const advancedToAttorneyRef = useRef(false);
+  // Ensures we rehydrate a resumed session only once per open.
+  const resumeHydratedRef = useRef(false);
 
   // On-chain state
   const [onchainData, setOnchainData] = useState<OnchainPaymentResponse | null>(null);
@@ -155,6 +211,37 @@ export default function LightningPaymentModal({
     }
   };
 
+  // Persist just enough to resume this split payment after a reload. The paywall server
+  // is the source of truth for payment state; this only rehydrates the modal + session.
+  const persistPending = (
+    session: SplitPaymentSession,
+    step: 'platform' | 'attorney',
+    paidPlatform: boolean,
+  ) => {
+    if (!slotStartTime || !slotEndTime) return;
+    let clientPubkey: string | undefined;
+    try {
+      const acct = JSON.parse(
+        localStorage.getItem("accountInfo.client") || localStorage.getItem("accountInfo") || "{}",
+      );
+      clientPubkey = acct?.pubkey;
+    } catch { /* ignore */ }
+    const rec: PendingSplitPayment = {
+      version: 1,
+      lawyerId,
+      clientPubkey,
+      session,
+      splitStep: step,
+      platformPaid: paidPlatform,
+      selectedDateISO: selectedDate ? selectedDate.toISOString() : null,
+      slotStartISO: slotStartTime.toISOString(),
+      slotEndISO: slotEndTime.toISOString(),
+      timeSlotDisplay,
+      savedAt: Date.now(),
+    };
+    try { localStorage.setItem(PENDING_SPLIT_KEY, JSON.stringify(rec)); } catch { /* ignore */ }
+  };
+
   // Fetch the user ID when the modal opens (unchanged)
   useEffect(() => {
     const fetchUser = async () => {
@@ -172,6 +259,26 @@ export default function LightningPaymentModal({
       fetchUser();
     }
   }, [isOpen]);
+
+  // Resume a persisted split payment after a reload: rehydrate the session + step and
+  // let the polling effect below take over. Runs once per open.
+  useEffect(() => {
+    if (!isOpen) { resumeHydratedRef.current = false; return; }
+    if (!resumeSession || resumeHydratedRef.current) return;
+    resumeHydratedRef.current = true;
+    setIsProBono(false);
+    setIsOnchain(false);
+    setSplitSession(resumeSession.session);
+    setSplitStep(resumeSession.splitStep);
+    setPlatformPaid(resumeSession.platformPaid);
+    advancedToAttorneyRef.current = resumeSession.platformPaid;
+    setAttorneyPaid(null);
+    setRefundUrl(null);
+    bookedRef.current = false;
+    setErrorMessage("");
+    setPollStatus("Resuming your payment...");
+    setStep('qr-display');
+  }, [isOpen, resumeSession]);
 
   // REMOVED: isBlocked auto-close timer effect
   // REMOVED: closeTimer cleanup effect
@@ -195,32 +302,56 @@ export default function LightningPaymentModal({
         if (data.attorney_paid !== null && data.attorney_paid !== undefined) {
           setAttorneyPaid(data.attorney_paid);
         }
-        if (data.platform_paid) setPlatformPaid(true);
+
+        // Platform fee settled → advance to the (final, irreversible) attorney step.
+        if (data.platform_paid) {
+          setPlatformPaid(true);
+          if (!advancedToAttorneyRef.current) {
+            advancedToAttorneyRef.current = true;
+            setSplitStep('attorney');
+            persistPending(splitSession, 'attorney', true);
+          }
+        }
+
+        // Cancelled (by the client or the auto-refund reaper) → show the refund QR/link.
+        if (data.cancelled) {
+          stopPolling();
+          setRefundUrl(data.refund_url ?? null);
+          setRefundLnurl(data.refund_lnurl ?? null);
+          setRefundQr(data.refund_qr ?? null);
+          setStep('refunded');
+          clearPendingSplitPayment();
+          return;
+        }
 
         // Attorney declined the booking — terminal.
         if (data.declined) {
           stopPolling();
           setErrorMessage("The attorney could not confirm your booking (payment not verified on their side). If you were charged, please contact support for a refund.");
           setStep('error');
+          clearPendingSplitPayment();
           return;
         }
 
         // Attorney confirmed → meeting link released → done.
         if (data.meeting_link) {
           stopPolling();
+          if (!bookedRef.current) {
+            bookedRef.current = true;
+            try { await bookSlot(); } catch (e) { console.error("Slot booking error:", e); }
+          }
           setSuccessMessage("Confirmed by the attorney! Your consultation is booked.");
           setStep('success');
-
+          clearPendingSplitPayment();
           if (onPaymentSuccess) {
             try { await onPaymentSuccess(); } catch (err) { console.error(err); }
           }
-
           setTimeout(() => handleClose(), 10000);
           return;
         }
 
-        // Both legs paid → create the booking and close modal immediately.
-        // The join button will appear in "My Scheduled Video Conferences" once the attorney confirms.
+        // Both legs paid → create the booking (idempotent) and finish.
+        // The join button appears in "My Scheduled Video Conferences" once the attorney confirms.
         if (data.payment_complete) {
           stopPolling();
           if (!bookedRef.current) {
@@ -233,6 +364,7 @@ export default function LightningPaymentModal({
           }
           setSuccessMessage("Booking scheduled! You'll see a join link once the attorney confirms.");
           setStep('success');
+          clearPendingSplitPayment();
           if (onPaymentSuccess) {
             try { await onPaymentSuccess(); } catch (err) { console.error(err); }
           }
@@ -245,6 +377,7 @@ export default function LightningPaymentModal({
           stopPolling();
           setErrorMessage("Payment session expired. Please generate a new one.");
           setStep('error');
+          clearPendingSplitPayment();
           return;
         }
 
@@ -316,7 +449,8 @@ export default function LightningPaymentModal({
     setErrorMessage("");
     setPlatformPaid(false);
     setAttorneyPaid(null);
-    setSplitStep('attorney');
+    setRefundUrl(null);
+    setSplitStep('platform');
     bookedRef.current = false;
 
     try {
@@ -333,6 +467,8 @@ export default function LightningPaymentModal({
       setSplitSession(data);
       setSplitExpiresIn(300);
       setPollStatus("Waiting for payment...");
+      // Persist immediately so a reload right after generating the invoices can resume.
+      persistPending(data, 'platform', false);
       setStep('qr-display');
     } catch (error) {
       setErrorMessage(
@@ -526,9 +662,68 @@ export default function LightningPaymentModal({
       lawyer_id: parseInt(lawyerId),
       // Link the booking to its split-payment session so the attorney can
       // review payment status and confirm/decline it. Null for pro-bono.
+      // The backend is idempotent on payment_session_id, so a resumed/retried
+      // call after a reload can never create a duplicate slot.
       payment_session_id: splitSession?.session_id ?? null,
     });
     console.log('Slot booked successfully');
+  };
+
+  // Cancel before the (irreversible) attorney leg. Refunds the platform fee via a
+  // BTCPay pull-payment link if it was already paid.
+  const cancelBooking = async () => {
+    if (!splitSession || cancelling) return;
+    setCancelling(true);
+    try {
+      const res = await fetch(`${PAYWALL_SERVER_URL}/cancel-split-payment`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_id: splitSession.session_id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        // e.g. ATTORNEY_ALREADY_PAID — nothing to cancel.
+        setErrorMessage(data.error || 'This booking can no longer be cancelled.');
+        setStep('error');
+        return;
+      }
+      stopPolling();
+      setRefundUrl(data.refund_url ?? null);
+      setRefundLnurl(data.refund_lnurl ?? null);
+      setRefundQr(data.refund_qr ?? null);
+      setStep('refunded');
+      clearPendingSplitPayment();
+    } catch (e) {
+      setErrorMessage(e instanceof Error ? e.message : 'Could not cancel this booking.');
+      setStep('error');
+    } finally {
+      setCancelling(false);
+    }
+  };
+
+  // For lawyer wallets without LUD-21 verify: the client tells us they've paid the
+  // attorney. The next poll then observes payment_complete and books the slot.
+  const ackAttorneyPaid = async () => {
+    if (!splitSession || acking) return;
+    setAcking(true);
+    try {
+      const res = await fetch(`${PAYWALL_SERVER_URL}/ack-attorney-paid`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_id: splitSession.session_id }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setErrorMessage(data.error || 'Could not confirm the attorney payment.');
+        setStep('error');
+        return;
+      }
+      setPollStatus('Finalizing your booking...');
+    } catch (e) {
+      console.error('ack-attorney-paid error:', e);
+    } finally {
+      setAcking(false);
+    }
   };
 
   const handleClose = () => {
@@ -539,9 +734,14 @@ export default function LightningPaymentModal({
     setSplitSession(null);
     setPlatformPaid(false);
     setAttorneyPaid(null);
+    setRefundUrl(null);
+    setRefundLnurl(null);
+    setRefundQr(null);
     setSplitExpiresIn(300);
-    setSplitStep('attorney');
+    setSplitStep('platform');
     bookedRef.current = false;
+    advancedToAttorneyRef.current = false;
+    resumeHydratedRef.current = false;
     setProBonoCode("");
     setValidatedCodeId(null);
     setErrorMessage("");
@@ -555,8 +755,11 @@ export default function LightningPaymentModal({
     setOnchainPollStatus("Waiting for payment...");
     setCopiedAddress(false);
     setPollStatus("Waiting for payment...");
+    // NOTE: we intentionally do NOT clear the persisted pending payment here — closing
+    // mid-flow (X / backdrop) should still be resumable on the next load. Terminal states
+    // (success / refunded / declined / expired) clear it explicitly via the poll handlers.
+    // NOTE: no window.location.reload() — that was what destroyed in-flight state.
     onClose();
-    window.location.reload();
   };
 
   const handleProceedToPayment = () => {
@@ -843,23 +1046,9 @@ export default function LightningPaymentModal({
                 </div>
               )}
 
-              {/* Both legs paid — booking created, waiting for the attorney to confirm */}
-              {step === 'qr-display' && splitSession && awaitingConfirmation && (
-                <div className="text-center py-4">
-                  <div className="spinner-border text-primary mb-3" role="status">
-                    <span className="visually-hidden">Waiting...</span>
-                  </div>
-                  <h6 className="fw-semibold mb-2">Payment received ✓</h6>
-                  <div className="alert alert-info small mb-0" role="alert">
-                    Your payment is complete. The attorney is verifying it and will confirm
-                    your booking shortly — your meeting link will appear here automatically
-                    once they do. You can safely keep this window open.
-                  </div>
-                </div>
-              )}
-
-              {/* QR Code Display — sequential split: attorney first, then platform fee */}
-              {step === 'qr-display' && splitSession && !awaitingConfirmation && (
+              {/* QR Code Display — reordered split: platform fee first (refundable),
+                  attorney last (direct to lawyer, irreversible = point of no return). */}
+              {step === 'qr-display' && splitSession && (
                 <div>
                   <div className="d-flex justify-content-between align-items-center mb-3">
                     <h6 className="mb-0 fw-semibold">Complete Payment</h6>
@@ -869,103 +1058,26 @@ export default function LightningPaymentModal({
                     </span>
                   </div>
 
-                  {/* Step 1 — Attorney invoice (paid directly to the lawyer's wallet) */}
-                  <div className={`card mb-3 ${attorneyPaid ? 'border-success' : ''}`}>
+                  {/* Step 1 — Platform fee (custodial, refundable), paid FIRST */}
+                  <div className={`card mb-3 ${platformPaid ? 'border-success' : ''}`}>
                     <div className="card-body">
                       <div className="d-flex justify-content-between align-items-start mb-0">
                         <div>
-                          <h6 className="mb-0">Step 1 — Pay Attorney</h6>
+                          <h6 className="mb-0">Step 1 — Pay Platform Fee</h6>
                           <small className="text-muted">
-                            {splitSession.attorney_fee_sats.toLocaleString()} sats → directly to lawyer's wallet
+                            {splitSession.platform_fee_sats.toLocaleString()} sats → MIL - Online (refundable until you pay the attorney)
                           </small>
                         </div>
-                        {splitSession.attorney_verify
-                          ? <span className={`badge ${attorneyPaid ? 'bg-success' : 'bg-secondary'}`}>
-                              {attorneyPaid ? 'Confirmed ✓' : 'Waiting...'}
-                            </span>
-                          : <span className="badge bg-secondary">Pay in your wallet</span>}
+                        <span className={`badge ${platformPaid ? 'bg-success' : 'bg-secondary'}`}>
+                          {platformPaid ? 'Confirmed ✓' : 'Waiting...'}
+                        </span>
                       </div>
 
-                      {/* Expanded only while on the attorney step; collapses to title once done */}
-                      {splitStep === 'attorney' && (
+                      {/* Expanded only while on the platform step; collapses once paid */}
+                      {splitStep === 'platform' && (
                         <>
                           <div
                             className="d-flex justify-content-center mt-2 mb-2 p-2 bg-light rounded"
-                            dangerouslySetInnerHTML={{ __html: splitSession.attorney_qr }}
-                          />
-                          <div className="input-group input-group-sm">
-                            <input
-                              type="text"
-                              className="form-control font-monospace"
-                              value={splitSession.attorney_invoice}
-                              readOnly
-                              style={{ fontSize: '0.7rem' }}
-                            />
-                            <button
-                              className="btn btn-outline-secondary"
-                              type="button"
-                              onClick={() => navigator.clipboard.writeText(splitSession.attorney_invoice)}
-                            >
-                              Copy
-                            </button>
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Attorney-step controls: waiting indicator, then Continue button */}
-                  {splitStep === 'attorney' && (
-                    <>
-                      {(attorneyPaid || !splitSession.attorney_verify) ? (
-                        <div className="d-grid gap-2 mb-3">
-                          {attorneyPaid && (
-                            <div className="alert alert-success small text-center mb-0" role="alert">
-                              ✓ Attorney payment confirmed
-                            </div>
-                          )}
-                          <button
-                            className="btn btn-primary"
-                            type="button"
-                            onClick={() => setSplitStep('platform')}
-                          >
-                            {splitSession.attorney_verify
-                              ? 'Continue to Platform Fee →'
-                              : "I've Paid the Attorney — Continue →"}
-                          </button>
-                          {!splitSession.attorney_verify && (
-                            <small className="text-muted text-center">
-                              Only continue after your wallet confirms the attorney payment.
-                            </small>
-                          )}
-                        </div>
-                      ) : (
-                        <div className="alert alert-info small d-flex align-items-center gap-2" role="alert">
-                          <span className="spinner-border spinner-border-sm text-primary flex-shrink-0" role="status" aria-hidden="true" />
-                          <span>{pollStatus}</span>
-                        </div>
-                      )}
-                    </>
-                  )}
-
-                  {/* Step 2 — Platform fee invoice (appears after Continue) */}
-                  {splitStep === 'platform' && (
-                    <>
-                      <div className={`card mb-3 ${platformPaid ? 'border-success' : ''}`}>
-                        <div className="card-body">
-                          <div className="d-flex justify-content-between align-items-start mb-2">
-                            <div>
-                              <h6 className="mb-0">Step 2 — Pay Platform Fee</h6>
-                              <small className="text-muted">
-                                {splitSession.platform_fee_sats.toLocaleString()} sats → MIL - Online
-                              </small>
-                            </div>
-                            <span className={`badge ${platformPaid ? 'bg-success' : 'bg-secondary'}`}>
-                              {platformPaid ? 'Confirmed ✓' : 'Waiting...'}
-                            </span>
-                          </div>
-                          <div
-                            className="d-flex justify-content-center mb-2 p-2 bg-light rounded"
                             dangerouslySetInnerHTML={{ __html: splitSession.platform_qr }}
                           />
                           <div className="input-group input-group-sm">
@@ -984,16 +1096,119 @@ export default function LightningPaymentModal({
                               Copy
                             </button>
                           </div>
-                        </div>
-                      </div>
+                        </>
+                      )}
+                    </div>
+                  </div>
 
+                  {/* Platform-step controls: waiting indicator + cancel/refund */}
+                  {splitStep === 'platform' && (
+                    <>
                       <div className="alert alert-info small d-flex align-items-center gap-2" role="alert">
                         <span className="spinner-border spinner-border-sm text-primary flex-shrink-0" role="status" aria-hidden="true" />
                         <span>{pollStatus}</span>
                       </div>
-                      <p className="small text-muted text-center mb-0">
-                        Your booking is confirmed once the platform fee is paid.
+                      <p className="small text-muted text-center mb-2">
+                        Next you'll pay the attorney directly. You can back out for a full
+                        platform-fee refund any time before you pay the attorney.
                       </p>
+                      <div className="d-grid">
+                        <button
+                          className="btn btn-outline-secondary btn-sm"
+                          type="button"
+                          disabled={cancelling}
+                          onClick={cancelBooking}
+                        >
+                          {cancelling ? 'Cancelling…' : 'Cancel booking'}
+                        </button>
+                      </div>
+                    </>
+                  )}
+
+                  {/* Step 2 — Attorney invoice (direct to lawyer), shown once the fee is paid */}
+                  {splitStep === 'attorney' && (
+                    <>
+                      <div className={`card mb-3 ${attorneyPaid ? 'border-success' : ''}`}>
+                        <div className="card-body">
+                          <div className="d-flex justify-content-between align-items-start mb-2">
+                            <div>
+                              <h6 className="mb-0">Step 2 — Pay Attorney</h6>
+                              <small className="text-muted">
+                                {splitSession.attorney_fee_sats.toLocaleString()} sats → directly to lawyer's wallet
+                              </small>
+                            </div>
+                            {splitSession.attorney_verify
+                              ? <span className={`badge ${attorneyPaid ? 'bg-success' : 'bg-secondary'}`}>
+                                  {attorneyPaid ? 'Confirmed ✓' : 'Waiting...'}
+                                </span>
+                              : <span className="badge bg-secondary">Pay in your wallet</span>}
+                          </div>
+                          <div
+                            className="d-flex justify-content-center mb-2 p-2 bg-light rounded"
+                            dangerouslySetInnerHTML={{ __html: splitSession.attorney_qr }}
+                          />
+                          <div className="input-group input-group-sm">
+                            <input
+                              type="text"
+                              className="form-control font-monospace"
+                              value={splitSession.attorney_invoice}
+                              readOnly
+                              style={{ fontSize: '0.7rem' }}
+                            />
+                            <button
+                              className="btn btn-outline-secondary"
+                              type="button"
+                              onClick={() => navigator.clipboard.writeText(splitSession.attorney_invoice)}
+                            >
+                              Copy
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="alert alert-warning small mb-2" role="alert">
+                        <strong>Final step.</strong> Paying the attorney sends funds
+                        directly to the lawyer and <strong>cannot be reversed</strong>. Your
+                        booking is confirmed once this is paid.
+                      </div>
+
+                      {splitSession.attorney_verify ? (
+                        <div className="alert alert-info small d-flex align-items-center gap-2" role="alert">
+                          <span className="spinner-border spinner-border-sm text-primary flex-shrink-0" role="status" aria-hidden="true" />
+                          <span>{pollStatus}</span>
+                        </div>
+                      ) : (
+                        <div className="d-grid gap-2">
+                          <button
+                            className="btn btn-primary"
+                            type="button"
+                            disabled={acking}
+                            onClick={ackAttorneyPaid}
+                          >
+                            {acking ? 'Confirming…' : "I've Paid the Attorney — Finish"}
+                          </button>
+                          <small className="text-muted text-center">
+                            Only click after your wallet confirms the payment to the attorney.
+                          </small>
+                        </div>
+                      )}
+
+                      {/* Back-out path: fee already paid, attorney not yet paid → refund the fee. */}
+                      {!attorneyPaid && (
+                        <div className="d-grid mt-2 pt-2 border-top">
+                          <button
+                            className="btn btn-outline-danger btn-sm"
+                            type="button"
+                            disabled={cancelling}
+                            onClick={cancelBooking}
+                          >
+                            {cancelling ? 'Cancelling…' : 'Changed my mind — cancel & refund platform fee'}
+                          </button>
+                          <small className="text-muted text-center mt-1">
+                            Only the platform fee is refundable, and only before you pay the attorney.
+                          </small>
+                        </div>
+                      )}
                     </>
                   )}
                 </div>
@@ -1070,6 +1285,70 @@ export default function LightningPaymentModal({
                     </div>
                   </div>
                   <p className="small text-muted">Redirecting in a moment...</p>
+                </div>
+              )}
+
+              {/* Refunded State — cancelled before the attorney leg; platform fee returned */}
+              {step === 'refunded' && (
+                <div className="text-center py-4">
+                  <div className="mb-3">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" fill="currentColor" className="bi bi-arrow-counterclockwise text-primary" viewBox="0 0 16 16">
+                      <path d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2v1z"/>
+                      <path d="M8 4.466V.534a.25.25 0 0 0-.41-.192L5.23 2.308a.25.25 0 0 0 0 .384l2.36 1.966A.25.25 0 0 0 8 4.466z"/>
+                    </svg>
+                  </div>
+                  <h5 className="text-primary mb-2 fw-bold">Booking cancelled</h5>
+                  {(refundQr || refundUrl) ? (
+                    <>
+                      <p className="text-muted small mb-3">
+                        Your platform fee is being refunded. Scan the code with any Lightning
+                        wallet to claim it.
+                      </p>
+                      {refundQr && (
+                        <div
+                          className="d-flex justify-content-center mb-2 p-2 bg-light rounded"
+                          dangerouslySetInnerHTML={{ __html: refundQr }}
+                        />
+                      )}
+                      {refundLnurl && (
+                        <div className="input-group input-group-sm mb-2">
+                          <input
+                            type="text"
+                            className="form-control font-monospace"
+                            value={refundLnurl}
+                            readOnly
+                            style={{ fontSize: '0.72rem' }}
+                          />
+                          <button
+                            className="btn btn-outline-secondary"
+                            type="button"
+                            onClick={() => refundLnurl && navigator.clipboard.writeText(refundLnurl)}
+                          >
+                            Copy
+                          </button>
+                        </div>
+                      )}
+                      {refundUrl && (
+                        <a className="btn btn-outline-primary btn-sm" href={refundUrl} target="_blank" rel="noopener noreferrer">
+                          Or open the claim page
+                        </a>
+                      )}
+                    </>
+                  ) : platformPaid ? (
+                    <div className="alert alert-info small mb-0" role="alert">
+                      Your platform fee refund is being prepared. A claim link will appear
+                      here shortly — you can safely close this and it will still process.
+                    </div>
+                  ) : (
+                    <div className="alert alert-success small mb-0" role="alert">
+                      No charge was made — you cancelled before paying anything.
+                    </div>
+                  )}
+                  <div className="d-grid gap-2 mt-3">
+                    <button className="btn btn-outline-secondary btn-sm" onClick={handleClose}>
+                      Close
+                    </button>
+                  </div>
                 </div>
               )}
 

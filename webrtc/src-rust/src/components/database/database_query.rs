@@ -442,9 +442,14 @@ pub async fn add_booked_slot(
 
     let now = Local::now().naive_local();
 
+    // Idempotent on payment_session_id: a reload/retry that re-books the same paid
+    // session must never create a duplicate slot. Backed by the partial unique index
+    // uq_lawyer_time_slots_payment_session (payment_session_id IS NOT NULL). Pro-bono /
+    // on-chain bookings pass NULL and are unaffected by the constraint.
     let result = sqlx::query!(
         "INSERT INTO lawyer_time_slots (lawyer_id, client_id, start_time, end_time, status, payment_session_id, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         ON CONFLICT (payment_session_id) WHERE payment_session_id IS NOT NULL DO NOTHING",
         slot.lawyer_id as i64,
         client_id as i64,
         slot.start_time,
@@ -458,6 +463,8 @@ pub async fn add_booked_slot(
     .await;
 
     match result {
+        // rows_affected() == 0 means the slot for this session already existed — treat as
+        // success so resume flows are safely idempotent.
         Ok(_) => HttpResponse::Ok().body("Booked slot added successfully"),
         Err(e) => {
             eprintln!("Failed to add booked slot: {:?}", e);

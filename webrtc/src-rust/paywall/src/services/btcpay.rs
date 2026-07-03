@@ -197,6 +197,70 @@ impl BtcPayClient {
         Ok(())
     }
 
+    // ==================== Refunds (pull payments) ====================
+
+    /// Create a BTCPay pull payment for `amount_sats` and return a claim URL the client
+    /// can redeem into any Lightning wallet (LNURL-withdraw / paste an invoice).
+    ///
+    /// We use a pull payment rather than an invoice-scoped refund because the platform
+    /// fee is a Lightning-only invoice: pull payments are amount-based, need no prior
+    /// checkout invoice, and survive the client being offline (the link is claimable
+    /// later). This is the non-custodial-safe way to return the ONLY custodial leg.
+    pub async fn create_refund(
+        &self,
+        amount_sats: i64,
+        description: &str,
+    ) -> Result<String, String> {
+        let url = format!(
+            "{}/api/v1/stores/{}/pull-payments",
+            self.base_url, self.store_id
+        );
+
+        // Pull-payment amounts are denominated in the requested currency; use BTC.
+        let amount_btc = format!("{:.8}", (amount_sats as f64) / 100_000_000.0);
+
+        let response = self.http_client
+            .post(&url)
+            .header("Authorization", self.auth_header())
+            .header("Content-Type", "application/json")
+            .json(&json!({
+                "name": description,
+                "amount": amount_btc,
+                "currency": "BTC",
+                // Payment method id for Lightning differs across BTCPay versions
+                // ("BTC-LightningNetwork" on modern Greenfield). Include on-chain too
+                // so the claim never dead-ends if LN is momentarily unavailable.
+                "payoutMethods": ["BTC-LightningNetwork", "BTC-CHAIN"]
+            }))
+            .send()
+            .await
+            .map_err(|e| format!("Failed to create BTCPay refund: {}", e))?;
+
+        if !response.status().is_success() {
+            let status = response.status();
+            let body = response.text().await.unwrap_or_default();
+            return Err(format!("BTCPay pull-payment error {}: {}", status, body));
+        }
+
+        let pp: serde_json::Value = response.json().await
+            .map_err(|e| format!("Failed to parse pull-payment response: {}", e))?;
+
+        // Prefer the absolute viewLink BTCPay returns; fall back to constructing it.
+        let claim_url = pp
+            .get("viewLink")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .or_else(|| {
+                pp.get("id")
+                    .and_then(|v| v.as_str())
+                    .map(|id| format!("{}/pull-payments/{}", self.base_url, id))
+            })
+            .ok_or_else(|| "Pull-payment response missing viewLink/id".to_string())?;
+
+        println!("💸 Refund pull-payment created for {} sats: {}", amount_sats, claim_url);
+        Ok(claim_url)
+    }
+
     // ==================== On-chain Methods ====================
 
     pub async fn create_onchain_invoice(&self) -> Result<(String, String), String> {

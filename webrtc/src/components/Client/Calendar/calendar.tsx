@@ -22,7 +22,10 @@ import api from "../../Utils/apiClient";
 import styles from "./Calendar.module.css";
 import type { UnavailableSlotsWithNpub, UnavailableSlot } from "./NostrCalendar";
 import { fetchLawyerNostrCalendarEvents } from "./NostrCalendar";
-import LightningPaymentModal from "./LightningPaymentModal";
+import LightningPaymentModal, {
+  readPendingSplitPayment,
+  type PendingSplitPayment,
+} from "./LightningPaymentModal";
 import { sendNip04DM } from "../../Utils/senddm";
 import { subscribeToNip04DMs, fetchHistoricalDMs } from "../../Utils/receivedm";
 import { nip19 } from "nostr-tools";
@@ -146,6 +149,8 @@ export default function Calendar() {
   const [bookingsLoading, setBookingsLoading] = useState(false);
   const [bookingsError, setBookingsError] = useState<string | null>(null);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
+  // A persisted in-flight split payment to resume after a reload (null in the normal flow).
+  const [resumeRecord, setResumeRecord] = useState<PendingSplitPayment | null>(null);
   const [loadingMessages, setLoadingMessages] = useState(false);
 
   // -- onchain state
@@ -367,6 +372,19 @@ export default function Calendar() {
     fetchMyBookings();
   }, [fetchUnavailableSlots, fetchMyBookings]);
 
+  // Resume an in-flight split payment after a reload/network blip: if a persisted session
+  // for this lawyer exists, reopen the payment modal and let it rehydrate + resume polling.
+  useEffect(() => {
+    if (!isClientViewer || !lawyerId) return;
+    const rec = readPendingSplitPayment();
+    if (rec && rec.lawyerId === lawyerId) {
+      setResumeRecord(rec);
+      setShowPaymentModal(true);
+    }
+    // Run once on mount for this lawyer.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lawyerId]);
+
   // Poll every 30s while any booking is awaiting attorney confirmation,
   // so the join button appears automatically without a manual refresh.
   const hasPendingConfirmation = myBookings.some(
@@ -474,7 +492,12 @@ export default function Calendar() {
     }
   };
 
-  const handleCloseModal = () => setShowPaymentModal(false);
+  const handleCloseModal = () => {
+    setShowPaymentModal(false);
+    // Clear the in-memory resume prop; the persisted record (localStorage) is managed by
+    // the modal itself so a mid-flow close is still resumable on the next load.
+    setResumeRecord(null);
+  };
 
   const uploadProBonoS3 = async (file: File) => {
     const fileType = file.type || "application/pdf";
@@ -1673,12 +1696,15 @@ export default function Calendar() {
           isOpen={showPaymentModal}
           onClose={handleCloseModal}
           lawyerId={lawyerId}
-          selectedDate={selectedDate}
+          resumeSession={resumeRecord}
+          selectedDate={resumeRecord?.selectedDateISO ? new Date(resumeRecord.selectedDateISO) : selectedDate}
           selectedTimeSlot={selectedTimeSlot}
-          timeSlotDisplay={getSelectedTimeSlotDisplay()}
-          slotStartTime={getSelectedTimeSlotTimes().start}
-          slotEndTime={getSelectedTimeSlotTimes().end}
+          timeSlotDisplay={resumeRecord ? resumeRecord.timeSlotDisplay : getSelectedTimeSlotDisplay()}
+          slotStartTime={resumeRecord ? new Date(resumeRecord.slotStartISO) : getSelectedTimeSlotTimes().start}
+          slotEndTime={resumeRecord ? new Date(resumeRecord.slotEndISO) : getSelectedTimeSlotTimes().end}
           onPaymentSuccess={async () => {
+            // Refresh bookings now that the hard page reload is gone.
+            fetchMyBookings();
             const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
             const userNsec = accountInfo.nsec;
             if (!userNsec || !lawyerNpub) return;

@@ -110,6 +110,16 @@ pub struct SplitPaymentResponse {
     pub expires_at: String, // ISO 8601
 }
 
+#[derive(Deserialize)]
+pub struct AckAttorneyPaidRequest {
+    pub session_id: i32,
+}
+
+#[derive(Deserialize)]
+pub struct CancelSplitPaymentRequest {
+    pub session_id: i32,
+}
+
 #[derive(Serialize)]
 pub struct CheckSplitPaymentResponse {
     pub platform_paid: bool,
@@ -117,6 +127,10 @@ pub struct CheckSplitPaymentResponse {
     pub payment_complete: bool,      // both legs paid — booking can be created (awaiting attorney confirmation)
     pub declined: bool,              // attorney declined the booking
     pub expired: bool,
+    pub cancelled: bool,             // client cancelled before paying the attorney
+    pub refund_url: Option<String>,  // BTCPay pull-payment claim page for the platform fee
+    pub refund_lnurl: Option<String>, // LNURL-withdraw (bech32) for the refund — scan to claim
+    pub refund_qr: Option<String>,   // SVG QR of the LNURL-withdraw
     pub meeting_link: Option<String>, // released ONLY after the attorney confirms
     pub expires_in_secs: Option<i64>,
 }

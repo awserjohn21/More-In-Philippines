@@ -10,17 +10,19 @@
 // When the lawyer's wallet exposes a LUD-21 `verify` URL we wait for the attorney
 // payment to be verified too; otherwise we fall back to releasing on the platform fee.
 
-use actix_web::{get, web, HttpResponse, Responder};
+use actix_web::{get, post, web, HttpResponse, Responder};
+use bech32::{ToBase32, Variant};
 use qrcode::{render::svg, QrCode};
 use serde_json::json;
-use sqlx::Row;
+use sqlx::{Pool, Postgres, Row};
 
 use crate::config::Config;
 use crate::database::Database;
 use crate::models::{
-    CheckSplitPaymentQuery, CheckSplitPaymentResponse, SplitPaymentQuery, SplitPaymentResponse,
+    AckAttorneyPaidRequest, CancelSplitPaymentRequest, CheckSplitPaymentQuery,
+    CheckSplitPaymentResponse, SplitPaymentQuery, SplitPaymentResponse,
 };
-use crate::services::btcpay as btcpay_service;
+use crate::services::btcpay::{self as btcpay_service, BtcPayClient};
 
 #[get("/generate-split-payment")]
 pub async fn generate_split_payment(
@@ -183,9 +185,9 @@ pub async fn check_split_payment(
     // 1. Fetch session
     let row = sqlx::query(
         r#"
-        SELECT attorney_verify_url, attorney_paid, platform_paid,
+        SELECT attorney_verify_url, attorney_paid, attorney_ack, platform_paid,
                meeting_link_released, attorney_confirmed, attorney_declined,
-               platform_payment_hash,
+               cancelled, refund_url, platform_payment_hash,
                EXTRACT(EPOCH FROM (expires_at - CURRENT_TIMESTAMP))::BIGINT AS expires_in_secs
         FROM split_payment_sessions
         WHERE id = $1
@@ -208,8 +210,11 @@ pub async fn check_split_payment(
     let mut platform_paid: bool = row.get("platform_paid");
     let meeting_released: bool = row.get("meeting_link_released");
     let mut attorney_paid: bool = row.get("attorney_paid");
+    let attorney_ack: bool = row.get("attorney_ack");
     let attorney_confirmed: bool = row.get("attorney_confirmed");
     let attorney_declined: bool = row.get("attorney_declined");
+    let cancelled: bool = row.get("cancelled");
+    let refund_url: Option<String> = row.get("refund_url");
     let verify_url: Option<String> = row.get("attorney_verify_url");
     let has_verify = verify_url.is_some();
 
@@ -219,6 +224,8 @@ pub async fn check_split_payment(
                    payment_complete: bool,
                    declined: bool,
                    expired: bool,
+                   cancelled: bool,
+                   refund_url: Option<String>,
                    meeting_link: Option<String>| {
         HttpResponse::Ok().json(CheckSplitPaymentResponse {
             platform_paid,
@@ -226,14 +233,42 @@ pub async fn check_split_payment(
             payment_complete,
             declined,
             expired,
+            cancelled,
+            refund_url,
+            refund_lnurl: None,
+            refund_qr: None,
             meeting_link,
             expires_in_secs: Some(expires_in_secs.max(0)),
         })
     };
 
+    // 2a. Cancelled by the client — terminal; surface the refund as a scannable LNURL-withdraw.
+    if cancelled {
+        let (refund_lnurl, refund_qr) = match refund_url {
+            Some(ref link) => match refund_lnurl_qr(&config.btcpay_url, link) {
+                Some((l, q)) => (Some(l), Some(q)),
+                None => (None, None),
+            },
+            None => (None, None),
+        };
+        return HttpResponse::Ok().json(CheckSplitPaymentResponse {
+            platform_paid,
+            attorney_paid: if has_verify { Some(attorney_paid) } else { None },
+            payment_complete: false,
+            declined: false,
+            expired: false,
+            cancelled: true,
+            refund_url,
+            refund_lnurl,
+            refund_qr,
+            meeting_link: None,
+            expires_in_secs: Some(expires_in_secs.max(0)),
+        });
+    }
+
     // 2. Attorney declined — terminal state, no link.
     if attorney_declined {
-        return respond(platform_paid, attorney_paid, true, true, false, None);
+        return respond(platform_paid, attorney_paid, true, true, false, false, None, None);
     }
 
     // 3. Already released (attorney previously confirmed).
@@ -244,13 +279,15 @@ pub async fn check_split_payment(
             true,
             false,
             false,
+            false,
+            None,
             Some(format!("https://meet.jit.si/session-{}", session_id)),
         );
     }
 
     // 4. Expired and platform fee never paid.
     if expires_in_secs <= 0 && !platform_paid {
-        return respond(false, false, false, false, true, None);
+        return respond(false, false, false, false, true, false, None, None);
     }
 
     // 5. Check attorney payment via LUD-21 verify URL (only when supported).
@@ -291,16 +328,20 @@ pub async fn check_split_payment(
                 .ok();
             }
             Ok(status) if status.status == "Expired" => {
-                return respond(false, attorney_paid, false, false, true, None);
+                return respond(false, attorney_paid, false, false, true, false, None, None);
             }
             _ => {}
         }
     }
 
-    // 7. Payment is complete when both legs are settled. The booking can now be
-    //    created (awaiting attorney confirmation) — but the meeting link is
-    //    withheld until the attorney explicitly confirms.
-    let payment_complete = platform_paid && (!has_verify || attorney_paid);
+    // 7. Payment is complete when BOTH legs are settled. Since the platform fee is now
+    //    paid FIRST and the (irreversible) attorney leg LAST, completion requires the
+    //    attorney leg too: verified via LUD-21 for wallets that expose it, otherwise via
+    //    the client's explicit ack (/ack-attorney-paid) — the same trust level the flow
+    //    already relied on for non-verify wallets. The booking is then created (awaiting
+    //    attorney confirmation); the meeting link is still withheld until the attorney
+    //    confirms.
+    let payment_complete = platform_paid && (attorney_paid || (!has_verify && attorney_ack));
     let release_ok = payment_complete && attorney_confirmed;
 
     if release_ok {
@@ -319,10 +360,196 @@ pub async fn check_split_payment(
         payment_complete,
         false,
         false,
+        false,
+        None,
         if release_ok {
             Some(format!("https://meet.jit.si/session-{}", session_id))
         } else {
             None
         },
     )
+}
+
+/// Client acknowledgement that the (final) attorney leg has been paid.
+///
+/// Only meaningful once the platform fee is settled — the attorney is now the LAST
+/// step. For lawyer wallets without a LUD-21 verify URL this is what advances the
+/// session to `payment_complete` (honor-based, matching the pre-existing trust model).
+#[post("/ack-attorney-paid")]
+pub async fn ack_attorney_paid(
+    db: web::Data<Database>,
+    body: web::Json<AckAttorneyPaidRequest>,
+) -> impl Responder {
+    let session_id = body.session_id;
+
+    let result = sqlx::query(
+        r#"UPDATE split_payment_sessions
+           SET attorney_ack = TRUE
+           WHERE id = $1 AND platform_paid = TRUE AND cancelled = FALSE"#,
+    )
+    .bind(session_id)
+    .execute(&db.pool)
+    .await;
+
+    match result {
+        Ok(r) if r.rows_affected() == 1 => HttpResponse::Ok().json(json!({ "ok": true })),
+        Ok(_) => HttpResponse::Conflict().json(json!({
+            "error": "Cannot acknowledge attorney payment before the platform fee is paid, or the session was cancelled.",
+            "code": "ACK_NOT_ALLOWED"
+        })),
+        Err(e) => {
+            eprintln!("DB error in ack-attorney-paid: {:?}", e);
+            HttpResponse::InternalServerError().json(json!({"error": "Database error"}))
+        }
+    }
+}
+
+/// Cancel an in-flight split payment and, if the (refundable) platform fee was already
+/// paid, issue a BTCPay pull-payment refund link. Rejected once the attorney leg is
+/// paid/acked — that leg is non-custodial and irreversible, so there is nothing to undo.
+#[post("/cancel-split-payment")]
+pub async fn cancel_split_payment(
+    config: web::Data<Config>,
+    db: web::Data<Database>,
+    body: web::Json<CancelSplitPaymentRequest>,
+) -> impl Responder {
+    let session_id = body.session_id;
+
+    let row = sqlx::query(
+        r#"SELECT platform_paid, attorney_paid, attorney_ack, attorney_verify_url,
+                  platform_fee_sats, refund_url
+           FROM split_payment_sessions WHERE id = $1"#,
+    )
+    .bind(session_id)
+    .fetch_optional(&db.pool)
+    .await;
+
+    let row = match row {
+        Ok(Some(r)) => r,
+        Ok(None) => return HttpResponse::NotFound().json(json!({"error": "Session not found"})),
+        Err(e) => {
+            eprintln!("DB error in cancel-split-payment: {:?}", e);
+            return HttpResponse::InternalServerError().json(json!({"error": "Database error"}));
+        }
+    };
+
+    let platform_paid: bool = row.get("platform_paid");
+    let attorney_paid: bool = row.get("attorney_paid");
+    let attorney_ack: bool = row.get("attorney_ack");
+    let platform_fee_sats: i32 = row.get("platform_fee_sats");
+    let existing_refund: Option<String> = row.get("refund_url");
+
+    // Point of no return: the attorney leg is direct-to-lawyer and irreversible.
+    if attorney_paid || attorney_ack {
+        return HttpResponse::Conflict().json(json!({
+            "error": "This booking can no longer be cancelled — the attorney has already been paid directly, which cannot be reversed.",
+            "code": "ATTORNEY_ALREADY_PAID"
+        }));
+    }
+
+    // Mark cancelled regardless (idempotent).
+    sqlx::query("UPDATE split_payment_sessions SET cancelled = TRUE WHERE id = $1")
+        .bind(session_id)
+        .execute(&db.pool)
+        .await
+        .ok();
+
+    // Nothing collected yet → nothing to refund.
+    if !platform_paid {
+        return HttpResponse::Ok().json(json!({ "cancelled": true, "refund_url": null }));
+    }
+
+    // Already refunded (e.g. reaper beat us to it) → return the existing link.
+    if let Some(url) = existing_refund {
+        let (lnurl, qr) = split_refund_lnurl_qr(&config.btcpay_url, &url);
+        return HttpResponse::Ok().json(json!({
+            "cancelled": true, "refund_url": url, "refund_lnurl": lnurl, "refund_qr": qr
+        }));
+    }
+
+    let btcpay = config.btcpay_client();
+    match issue_platform_refund(&btcpay, &db.pool, session_id, platform_fee_sats as i64).await {
+        Ok(url) => {
+            let (lnurl, qr) = split_refund_lnurl_qr(&config.btcpay_url, &url);
+            HttpResponse::Ok().json(json!({
+                "cancelled": true, "refund_url": url, "refund_lnurl": lnurl, "refund_qr": qr
+            }))
+        }
+        Err(e) => {
+            eprintln!("Refund failed for session {}: {}", session_id, e);
+            // The session is cancelled; a refund link couldn't be minted right now.
+            // The forwarder reaper will retry (refund_url still NULL).
+            HttpResponse::Ok().json(json!({
+                "cancelled": true,
+                "refund_url": null,
+                "refund_pending": true,
+                "message": "Your platform fee refund is being processed; a claim link will appear shortly."
+            }))
+        }
+    }
+}
+
+/// Derive an LNURL-withdraw (bech32, uppercased) and an SVG QR from a BTCPay pull-payment
+/// view link, so the client can scan to claim the platform-fee refund into any Lightning
+/// wallet. Returns `None` if the pull-payment id can't be parsed or encoding fails.
+fn refund_lnurl_qr(btcpay_base: &str, view_link: &str) -> Option<(String, String)> {
+    // viewLink looks like `{base}/pull-payments/{id}` (possibly with a query string).
+    let pp_id = view_link
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()?
+        .split('?')
+        .next()?;
+    if pp_id.is_empty() {
+        return None;
+    }
+    // BTCPay serves the LNURL-withdraw for a pull payment at this path.
+    let withdraw_url = format!(
+        "{}/BTC/UILNURL/withdraw/pp/{}",
+        btcpay_base.trim_end_matches('/'),
+        pp_id
+    );
+    let lnurl = bech32::encode("lnurl", withdraw_url.as_bytes().to_base32(), Variant::Bech32)
+        .ok()?
+        .to_uppercase();
+    let qr = QrCode::new(lnurl.as_bytes())
+        .ok()
+        .map(|c| c.render::<svg::Color>().min_dimensions(240, 240).build())?;
+    Some((lnurl, qr))
+}
+
+/// Option-pair convenience over [`refund_lnurl_qr`] for building JSON responses.
+fn split_refund_lnurl_qr(btcpay_base: &str, view_link: &str) -> (Option<String>, Option<String>) {
+    match refund_lnurl_qr(btcpay_base, view_link) {
+        Some((l, q)) => (Some(l), Some(q)),
+        None => (None, None),
+    }
+}
+
+/// Create a BTCPay pull-payment refund for the platform fee and persist the claim URL.
+/// Shared by the cancel handler and the background reaper (`forwarder.rs`). Only writes
+/// `refund_url` when still NULL, so concurrent callers won't mint duplicate refunds.
+pub async fn issue_platform_refund(
+    btcpay: &BtcPayClient,
+    pool: &Pool<Postgres>,
+    session_id: i32,
+    platform_fee_sats: i64,
+) -> Result<String, String> {
+    let url = btcpay
+        .create_refund(
+            platform_fee_sats,
+            &format!("MIL - Online platform fee refund (session {})", session_id),
+        )
+        .await?;
+
+    sqlx::query(
+        "UPDATE split_payment_sessions SET refund_url = $1 WHERE id = $2 AND refund_url IS NULL",
+    )
+    .bind(&url)
+    .bind(session_id)
+    .execute(pool)
+    .await
+    .map_err(|e| format!("Failed to persist refund_url: {}", e))?;
+
+    Ok(url)
 }

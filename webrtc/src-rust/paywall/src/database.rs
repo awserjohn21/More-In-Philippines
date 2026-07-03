@@ -25,6 +25,38 @@ impl Database {
         Self::create_probono_codes_table(pool).await?;
         Self::create_probono_monthly_usage_table(pool).await?;
         Self::create_split_payment_sessions_table(pool).await?;
+        Self::migrate_split_payment_atomicity(pool).await?;
+        Ok(())
+    }
+
+    /// Idempotent migration (mirrors db/migrations/003_split_payment_atomicity.sql) so a
+    /// running dev environment picks up the atomicity/refund columns without a manual step.
+    /// CREATE TABLE IF NOT EXISTS above won't add columns to a pre-existing table, hence
+    /// the explicit ALTERs.
+    async fn migrate_split_payment_atomicity(pool: &Pool<Postgres>) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            r#"
+            ALTER TABLE split_payment_sessions
+                ADD COLUMN IF NOT EXISTS attorney_ack BOOLEAN DEFAULT FALSE,
+                ADD COLUMN IF NOT EXISTS cancelled    BOOLEAN DEFAULT FALSE,
+                ADD COLUMN IF NOT EXISTS refund_url   TEXT
+            "#,
+        )
+        .execute(pool)
+        .await?;
+
+        // Idempotent booking: at most one slot per payment session.
+        sqlx::query(
+            r#"
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_lawyer_time_slots_payment_session
+                ON lawyer_time_slots (payment_session_id)
+                WHERE payment_session_id IS NOT NULL
+            "#,
+        )
+        .execute(pool)
+        .await?;
+
+        println!("🗃️  Verified: split-payment atomicity columns + booking unique index.");
         Ok(())
     }
 
@@ -48,6 +80,9 @@ impl Database {
                 meeting_link_released BOOLEAN DEFAULT FALSE,
                 attorney_confirmed BOOLEAN DEFAULT FALSE,
                 attorney_declined BOOLEAN DEFAULT FALSE,
+                attorney_ack BOOLEAN DEFAULT FALSE,
+                cancelled BOOLEAN DEFAULT FALSE,
+                refund_url TEXT,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 expires_at TIMESTAMP NOT NULL
             )
