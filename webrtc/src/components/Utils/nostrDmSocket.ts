@@ -3,6 +3,7 @@ import type { ChatMessage, ChatSocketHandlers } from "./chatSocket";
 import { idCompare } from "./chatMessageOrder";
 import { convertToHex, fetchDmRelays, DEFAULT_RELAYS } from "./NostrUtilsGlobal";
 import { getNamespacedAccountInfo } from "./AuthContext";
+import { rankRelays } from "./relayScoring";
 
 /**
  * NIP-17 gift-wrapped DM transport (T5). Implements the same
@@ -41,9 +42,19 @@ const sortByCreatedAt = (list: ChatMessage[]): ChatMessage[] => {
 	return next;
 };
 
+/**
+ * Resolves a pubkey's DM relays, then ranks them by measured latency (T4),
+ * capping to the fastest reachable few instead of handing the whole list to
+ * `subscribeMany`/`publish` (which fan out to every relay they're given
+ * concurrently, so a smaller list is what actually reduces connection
+ * overhead — reordering alone wouldn't).
+ */
 async function resolveRelays(pubkeyHex: string): Promise<string[]> {
 	const relays = await fetchDmRelays(pubkeyHex);
-	return relays.length > 0 ? relays : DEFAULT_RELAYS;
+	if (relays.length === 0) {
+		return DEFAULT_RELAYS;
+	}
+	return rankRelays(pool, relays);
 }
 
 /**

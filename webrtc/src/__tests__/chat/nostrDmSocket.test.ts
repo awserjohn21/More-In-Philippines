@@ -16,6 +16,7 @@ import { createHash, randomBytes } from "crypto";
 const mockSubscribeMany = jest.fn();
 const mockPublish = jest.fn();
 const mockListConnectionStatus = jest.fn();
+const mockGet = jest.fn(); // relayScoring.ts's latency probe (T4)
 
 let wrapIdCounter = 0;
 const fakeGetPublicKey = (sk: Uint8Array): string =>
@@ -45,6 +46,7 @@ jest.mock("nostr-tools", () => ({
 		subscribeMany: mockSubscribeMany,
 		publish: mockPublish,
 		listConnectionStatus: mockListConnectionStatus,
+		get: mockGet,
 	})),
 	generateSecretKey: () => randomBytes(32),
 	getPublicKey: fakeGetPublicKey,
@@ -140,6 +142,7 @@ describe("sendNostrDm", () => {
 			pubkeyHex === peerPubkeyHex ? ["wss://peer.relay"] : ["wss://own.relay"],
 		);
 		mockPublish.mockReturnValue([Promise.resolve("accepted")]);
+		mockGet.mockResolvedValue(null); // relayScoring.ts's latency probe (T4) — single-relay lists always fall back to the full list regardless
 	});
 
 	it("publishes a peer-addressed wrap to the peer's relays and a self-addressed copy to own relays", async () => {
@@ -208,6 +211,7 @@ describe("NostrDmSocket", () => {
 		mockGetNamespacedAccountInfo.mockReturnValue({ nsec: ownNsec, signerType: undefined });
 		mockFetchDmRelays.mockResolvedValue(["wss://own.relay"]);
 		mockListConnectionStatus.mockReturnValue(new Map());
+		mockGet.mockResolvedValue(null); // relayScoring.ts's latency probe (T4) — single-relay lists always fall back to the full list regardless
 		mockSubscribeMany.mockImplementation((_relays, _filter, params) => {
 			capturedOnEvent = params.onevent;
 			capturedOnEose = params.oneose;
@@ -353,7 +357,78 @@ describe("NostrDmSocket", () => {
 		expect(onError).toHaveBeenCalledWith("PUBLISH_FAILED");
 	});
 
+	describe("relay selection by latency (T4)", () => {
+		// Fake timers make the relative ordering of the mock probe's simulated
+		// latencies deterministic — real setTimeout delays close enough together
+		// (a few ms apart) are not reliably ordered under a loaded test run.
+		beforeEach(() => {
+			jest.useFakeTimers();
+		});
+
+		afterEach(() => {
+			jest.useRealTimers();
+		});
+
+		it("caps subscribe to the top-3 fastest reachable relays when more are configured", async () => {
+			mockFetchDmRelays.mockResolvedValue([
+				"wss://t4-a.relay",
+				"wss://t4-b.relay",
+				"wss://t4-c.relay",
+				"wss://t4-d.relay",
+				"wss://t4-e.relay",
+			]);
+			const latencyMs: Record<string, number> = {
+				"wss://t4-a.relay": 50,
+				"wss://t4-b.relay": 5,
+				"wss://t4-c.relay": 30,
+				"wss://t4-d.relay": 10,
+				"wss://t4-e.relay": 40,
+			};
+			mockGet.mockImplementation(async (relays: string[]) => {
+				await new Promise((resolve) => setTimeout(resolve, latencyMs[relays[0]]));
+				return null;
+			});
+
+			open({});
+			await jest.advanceTimersByTimeAsync(100);
+
+			expect(mockSubscribeMany).toHaveBeenCalledWith(
+				["wss://t4-b.relay", "wss://t4-d.relay", "wss://t4-c.relay"],
+				expect.anything(),
+				expect.anything(),
+			);
+		});
+
+		it("widens back to the full list when fewer than 2 relays are reachable", async () => {
+			mockFetchDmRelays.mockResolvedValue(["wss://t4f-a.relay", "wss://t4f-b.relay", "wss://t4f-c.relay"]);
+			mockGet.mockImplementation(async (relays: string[]) => {
+				if (relays[0] === "wss://t4f-a.relay") {
+					return null; // only one of three reachable
+				}
+				throw new Error("unreachable");
+			});
+
+			open({});
+			await jest.advanceTimersByTimeAsync(100);
+
+			expect(mockSubscribeMany).toHaveBeenCalledWith(
+				["wss://t4f-a.relay", "wss://t4f-b.relay", "wss://t4f-c.relay"],
+				expect.anything(),
+				expect.anything(),
+			);
+		});
+	});
+
 	describe("connectivity polling (T3)", () => {
+		// resolveRelays() now also awaits rankRelays()'s latency probes (T4),
+		// which added a few more microtask hops than a couple of plain
+		// `await Promise.resolve()` calls can flush under fake timers.
+		const flushMicrotasks = async () => {
+			for (let i = 0; i < 10; i++) {
+				await Promise.resolve();
+			}
+		};
+
 		beforeEach(() => {
 			jest.useFakeTimers();
 		});
@@ -367,8 +442,7 @@ describe("NostrDmSocket", () => {
 			const onClose = jest.fn();
 			const onReconnected = jest.fn();
 			open({ onOpen, onClose, onReconnected });
-			await Promise.resolve();
-			await Promise.resolve();
+			await flushMicrotasks();
 
 			expect(onOpen).toHaveBeenCalledTimes(1); // initial open from subscribe()
 
@@ -386,8 +460,7 @@ describe("NostrDmSocket", () => {
 		it("does not repeatedly fire onClose while connectivity stays down", async () => {
 			const onClose = jest.fn();
 			open({ onClose });
-			await Promise.resolve();
-			await Promise.resolve();
+			await flushMicrotasks();
 
 			mockListConnectionStatus.mockReturnValue(new Map([["wss://own.relay", false]]));
 			jest.advanceTimersByTime(3_000);
