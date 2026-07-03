@@ -1,8 +1,11 @@
 import { act, renderHook } from '@testing-library/react';
 
 import { useChat } from '../../hooks/useChat';
+import { ChatSocket } from '../../components/Utils/chatSocket';
 import type { ChatSocketHandlers, ChatMessage } from '../../components/Utils/chatSocket';
+import { NostrDmSocket } from '../../components/Utils/nostrDmSocket';
 import { getCachedMessages, putCachedMessages } from '../../components/Utils/chatCache';
+import { getNamespacedAccountInfo } from '../../components/Utils/AuthContext';
 import { useTokenState } from '../../components/States/AuthStates';
 
 let capturedHandlers: ChatSocketHandlers | null = null;
@@ -14,6 +17,20 @@ jest.mock('../../components/Utils/chatSocket', () => ({
     capturedHandlers = handlers;
     return { send: mockSend, close: mockClose };
   }),
+  idCompare: (a: unknown, b: unknown) =>
+    typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b)),
+}));
+
+let capturedNostrHandlers: ChatSocketHandlers | null = null;
+const mockNostrSend = jest.fn<boolean, [string]>();
+const mockNostrClose = jest.fn();
+
+jest.mock('../../components/Utils/nostrDmSocket', () => ({
+  NostrDmSocket: jest.fn().mockImplementation((_peerNpub: string, handlers: ChatSocketHandlers) => {
+    capturedNostrHandlers = handlers;
+    return { send: mockNostrSend, close: mockNostrClose };
+  }),
+  sendNostrDm: jest.fn(),
 }));
 
 jest.mock('../../components/Utils/chatCache', () => ({
@@ -21,15 +38,36 @@ jest.mock('../../components/Utils/chatCache', () => ({
   putCachedMessages: jest.fn(),
 }));
 
+jest.mock('../../components/Utils/AuthContext', () => ({
+  getNamespacedAccountInfo: jest.fn().mockReturnValue({}),
+}));
+
+// Deterministic fake: nothing here needs real bech32 decoding, just a stable npub -> hex mapping.
+jest.mock('../../components/Utils/NostrUtilsGlobal', () => ({
+  convertToHex: (npub: string) => `hex-${npub}`,
+}));
+
+let mockChatTransport: 'websocket' | 'nostr' = 'websocket';
+jest.mock('../../config/api', () => ({
+  get CHAT_TRANSPORT() {
+    return mockChatTransport;
+  },
+}));
+
 const mockGetCachedMessages = getCachedMessages as jest.MockedFunction<typeof getCachedMessages>;
 const mockPutCachedMessages = putCachedMessages as jest.MockedFunction<typeof putCachedMessages>;
+const mockGetNamespacedAccountInfo = getNamespacedAccountInfo as jest.MockedFunction<
+  typeof getNamespacedAccountInfo
+>;
 
 describe('useChat optimistic send', () => {
   beforeEach(() => {
+    mockChatTransport = 'websocket';
     capturedHandlers = null;
     mockSend.mockReturnValue(true);
     mockGetCachedMessages.mockResolvedValue([]);
     mockPutCachedMessages.mockResolvedValue(undefined);
+    mockGetNamespacedAccountInfo.mockReturnValue({});
   });
 
   it('renders a sent message instantly with a sending state', () => {
@@ -206,5 +244,63 @@ describe('useChat IndexedDB cache integration', () => {
     });
 
     expect(mockGetCachedMessages).not.toHaveBeenCalled();
+  });
+});
+
+describe('useChat — Nostr transport', () => {
+  beforeEach(() => {
+    mockChatTransport = 'nostr';
+    capturedNostrHandlers = null;
+    mockNostrSend.mockReturnValue(true);
+    mockGetCachedMessages.mockResolvedValue([]);
+    mockPutCachedMessages.mockResolvedValue(undefined);
+    mockGetNamespacedAccountInfo.mockReturnValue({});
+  });
+
+  afterEach(() => {
+    mockChatTransport = 'websocket';
+  });
+
+  it('constructs NostrDmSocket, not ChatSocket, when the flag is on', () => {
+    renderHook(() => useChat('npub1peer', 42));
+
+    expect(NostrDmSocket).toHaveBeenCalled();
+    expect(ChatSocket).not.toHaveBeenCalled();
+  });
+
+  it('surfaces an unavailable status for a NIP-07 signer, constructing no socket at all', () => {
+    mockGetNamespacedAccountInfo.mockReturnValue({ signerType: 'nip-07' });
+
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+
+    expect(result.current.status).toBe('unavailable');
+    expect(NostrDmSocket).not.toHaveBeenCalled();
+    expect(ChatSocket).not.toHaveBeenCalled();
+  });
+
+  it('does not let a same-body message from the peer reconcile away my own pending optimistic send', () => {
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+
+    act(() => {
+      result.current.sendMessage('same text');
+    });
+    expect(result.current.messages).toHaveLength(1);
+    expect(result.current.messages[0].status).toBe('sending');
+
+    // A real message from the peer, not from me — under the old "assume mine when
+    // peerUserId is null" fallback this would have wrongly reconciled away my optimistic
+    // entry, since the WS transport's peerUserId concept doesn't apply under Nostr.
+    act(() => {
+      capturedNostrHandlers?.onMessage?.({
+        id: 'evt-from-peer',
+        conversation_id: -1,
+        sender_user_id: 'hex-npub1peer',
+        body: 'same text',
+        created_at: new Date().toISOString(),
+      });
+    });
+
+    expect(result.current.messages).toHaveLength(2);
+    expect(result.current.messages.some((m) => m.status === 'sending')).toBe(true);
   });
 });

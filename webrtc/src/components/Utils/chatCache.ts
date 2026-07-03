@@ -1,5 +1,6 @@
 import { openDB, type IDBPDatabase } from "idb";
 import type { ChatMessage } from "./chatSocket";
+import { idCompare } from "./chatMessageOrder";
 
 /**
  * Per-user IndexedDB read cache for chat messages. One database per npub
@@ -22,7 +23,7 @@ const canUseIndexedDB = () => typeof indexedDB !== "undefined";
 
 const dbName = (npub: string) => `chat-cache-v${DB_VERSION}-${npub}`;
 
-const cacheKey = (peerNpub: string, id: number) => `${peerNpub}::${id}`;
+const cacheKey = (peerNpub: string, id: ChatMessage["id"]) => `${peerNpub}::${id}`;
 
 const openCacheDb = (npub: string): Promise<IDBPDatabase> =>
 	openDB(dbName(npub), DB_VERSION, {
@@ -49,7 +50,7 @@ export async function getCachedMessages(npub: string, peerNpub: string): Promise
 			})
 			.sort((a, b) => {
 				const t = new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
-				return t !== 0 ? t : a.id - b.id;
+				return t !== 0 ? t : idCompare(a.id, b.id);
 			});
 	} catch {
 		return [];
@@ -88,7 +89,7 @@ async function trimToRetentionCap(db: IDBPDatabase, peerNpub: string): Promise<v
 	// cacheKey string, which does not sort ids numerically), then drop the overflow.
 	rows.sort((a, b) => {
 		const t = new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
-		return t !== 0 ? t : a.id - b.id;
+		return t !== 0 ? t : idCompare(a.id, b.id);
 	});
 	const tx = db.transaction(STORE_NAME, "readwrite");
 	for (const row of rows.slice(0, overflow)) {

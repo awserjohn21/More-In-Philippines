@@ -390,7 +390,13 @@ export default function LawyerMessages() {
           <Stack direction="row" alignItems="center" spacing={0.5} sx={{ ml: "auto" }}>
             <LockOutlinedIcon sx={{ fontSize: 14, color: "text.disabled" }} />
             <Typography variant="caption" color="text.disabled">
-              {status === "open" ? "Encrypted" : status === "connecting" ? "Connecting…" : "Reconnecting…"}
+              {status === "open"
+                ? "Encrypted"
+                : status === "connecting"
+                  ? "Connecting…"
+                  : status === "unavailable"
+                    ? "Unavailable"
+                    : "Reconnecting…"}
             </Typography>
           </Stack>
         </Box>
@@ -504,6 +510,12 @@ export default function LawyerMessages() {
         </Box>
 
         {/* Compose */}
+        {status === "unavailable" && (
+          <Alert severity="info" sx={{ mx: { xs: 1.5, sm: 2.5 }, mt: 1.5 }}>
+            Encrypted Nostr DMs require signing in with your private key directly — extension
+            (NIP-07) sign-in isn't supported for this yet.
+          </Alert>
+        )}
         <Box
           sx={{
             px: { xs: 1.5, sm: 2.5 },
@@ -525,6 +537,7 @@ export default function LawyerMessages() {
             variant="outlined"
             size="small"
             fullWidth
+            disabled={status === "unavailable"}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();

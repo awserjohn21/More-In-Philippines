@@ -1,5 +1,11 @@
 import "fake-indexeddb/auto";
 
+// chatCache.ts imports idCompare (a real value, not just types) from chatSocket.ts, which in
+// turn imports config/api.ts — that file uses Vite's `import.meta.env`, ESM-only syntax
+// ts-jest's default CJS transform can't parse. Shimmed here rather than reworking the
+// transform pipeline; nothing in this file needs real env values.
+jest.mock("../../config/api", () => ({ CHAT_WS_URL: "wss://test.invalid", CHAT_TRANSPORT: "websocket" }));
+
 import { clearChatCache, getCachedMessages, putCachedMessages } from "../../components/Utils/chatCache";
 import type { ChatMessage } from "../../components/Utils/chatSocket";
 

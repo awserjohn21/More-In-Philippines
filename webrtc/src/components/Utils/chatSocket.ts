@@ -13,10 +13,12 @@ import { useTokenState } from "../States/AuthStates";
  */
 
 export interface ChatMessage {
-	id: number;
+	/** Numeric under the WebSocket transport (Postgres serial); a real Nostr event/rumor id (hex string) under the Nostr transport. */
+	id: string | number;
 	conversation_id: number;
-	sender_user_id: number;
-	recipient_user_id?: number;
+	/** Numeric Postgres user id (WebSocket transport) or a hex pubkey (Nostr transport). */
+	sender_user_id: string | number;
+	recipient_user_id?: string | number;
 	body: string;
 	created_at: string;
 	delivered_at?: string | null;

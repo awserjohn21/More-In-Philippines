@@ -1,19 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChatSocket, type ChatMessage } from "../components/Utils/chatSocket";
+import { ChatSocket, type ChatMessage, type ChatSocketHandlers } from "../components/Utils/chatSocket";
+import { idCompare } from "../components/Utils/chatMessageOrder";
+import { NostrDmSocket } from "../components/Utils/nostrDmSocket";
 import { getCachedMessages, putCachedMessages } from "../components/Utils/chatCache";
 import { useTokenState } from "../components/States/AuthStates";
+import { getNamespacedAccountInfo } from "../components/Utils/AuthContext";
+import { convertToHex } from "../components/Utils/NostrUtilsGlobal";
+import { CHAT_TRANSPORT } from "../config/api";
 
-export type ChatStatus = "idle" | "connecting" | "open" | "closed";
+export type ChatStatus = "idle" | "connecting" | "open" | "closed" | "unavailable";
 
 const SEND_TIMEOUT_MS = 9_000;
-/** Sentinel attribution for optimistic entries: real Postgres serial ids are always positive. */
+/** Sentinel attribution for optimistic entries: real Postgres serial ids and Nostr pubkeys are never this. */
 const OPTIMISTIC_SENDER_ID = -1;
 
 const sortMessages = (list: ChatMessage[]) => {
 	const next = [...list];
 	next.sort((a, b) => {
 		const t = new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
-		return t !== 0 ? t : a.id - b.id;
+		return t !== 0 ? t : idCompare(a.id, b.id);
 	});
 	return next;
 };
@@ -31,9 +36,19 @@ const sortMessages = (list: ChatMessage[]) => {
  * `sender_user_id !== peerUserId` checks classify it as "mine"), which is
  * reconciled away once a real message with matching body arrives, or flipped
  * to `status: "failed"` on send failure, timeout, or a server error frame.
- * Pass `peerUserId` (the other party's numeric id) so attribution and
- * reconciliation can tell "mine" apart from "theirs"; omit it only if the
- * caller doesn't have it yet (attribution then falls back to "assume mine").
+ * Pass `peerUserId` (the other party's numeric Postgres id) so the WebSocket
+ * transport's attribution/reconciliation can tell "mine" apart from
+ * "theirs"; omit it only if the caller doesn't have it yet (attribution then
+ * falls back to "assume mine"). Unused by the Nostr transport, which derives
+ * the peer's hex pubkey from `peerNpub` itself and never needs to guess.
+ *
+ * Transport is chosen via `CHAT_TRANSPORT` (`src/config/api.ts`): the
+ * WebSocket+Postgres backend (`ChatSocket`, default) or NIP-17 gift-wrapped
+ * Nostr DMs (`NostrDmSocket`, opt-in via `VITE_CHAT_TRANSPORT=nostr`, T5).
+ * The Nostr transport only supports `nsec`-based logins — a NIP-07
+ * (browser-extension) signer surfaces `status: "unavailable"` instead of a
+ * socket, since NIP-44/NIP-59 need raw private-key bytes NIP-07 never
+ * exposes.
  *
  * Recent messages are also read from and written through to a per-user
  * IndexedDB cache (`chatCache.ts`), so a conversation paints instantly from
@@ -43,12 +58,13 @@ const sortMessages = (list: ChatMessage[]) => {
  * History pagination (`loadOlder`) and mark-as-read go through the REST API and
  * are handled by the consuming component, which holds the conversation id.
  */
-export function useChat(peerNpub: string | null, peerUserId: number | null = null) {
+export function useChat(peerNpub: string | null, peerUserId: string | number | null = null) {
 	const [messages, setMessages] = useState<ChatMessage[]>([]);
 	const [status, setStatus] = useState<ChatStatus>("idle");
 	const [error, setError] = useState<string | null>(null);
-	const socketRef = useRef<ChatSocket | null>(null);
+	const socketRef = useRef<ChatSocket | NostrDmSocket | null>(null);
 	const peerUserIdRef = useRef(peerUserId);
+	const peerPubkeyHexRef = useRef<string | null>(null);
 	const nextTempIdRef = useRef(-1);
 	const timeoutsRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 	const messagesRef = useRef<ChatMessage[]>(messages);
@@ -91,7 +107,11 @@ export function useChat(peerNpub: string | null, peerUserId: number | null = nul
 			}
 
 			const isMine =
-				peerUserIdRef.current !== null ? incoming.sender_user_id !== peerUserIdRef.current : true;
+				CHAT_TRANSPORT === "nostr"
+					? incoming.sender_user_id !== peerPubkeyHexRef.current
+					: peerUserIdRef.current !== null
+						? incoming.sender_user_id !== peerUserIdRef.current
+						: true;
 
 			let next = prev;
 			if (isMine) {
@@ -128,6 +148,16 @@ export function useChat(peerNpub: string | null, peerUserId: number | null = nul
 			return;
 		}
 
+		peerPubkeyHexRef.current = convertToHex(peerNpub);
+
+		if (CHAT_TRANSPORT === "nostr" && getNamespacedAccountInfo().signerType === "nip-07") {
+			// NIP-44/NIP-59 need raw private-key bytes, which NIP-07 never exposes.
+			setStatus("unavailable");
+			socketRef.current?.close();
+			socketRef.current = null;
+			return;
+		}
+
 		// Paint from the local cache immediately, ahead of the socket opening and
 		// replaying history — only if real history hasn't already arrived first.
 		const npub = useTokenState.getState().npub;
@@ -141,7 +171,7 @@ export function useChat(peerNpub: string | null, peerUserId: number | null = nul
 		}
 
 		setStatus("connecting");
-		const socket = new ChatSocket(peerNpub, {
+		const handlers: ChatSocketHandlers = {
 			onOpen: () => setStatus("open"),
 			onClose: () => setStatus("closed"),
 			onHistory: (history) => {
@@ -172,7 +202,8 @@ export function useChat(peerNpub: string | null, peerUserId: number | null = nul
 					});
 				}
 			},
-		});
+		};
+		const socket = CHAT_TRANSPORT === "nostr" ? new NostrDmSocket(peerNpub, handlers) : new ChatSocket(peerNpub, handlers);
 		socketRef.current = socket;
 
 		return () => {

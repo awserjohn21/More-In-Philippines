@@ -136,6 +136,31 @@ export const publishRelayListExt = async (relays: string[]) => {
 
 
 // ===============================================================================
+// ================ **Publish DM Relay List (NIP17 kind 10050)** =================
+// ===============================================================================
+/** Publishes user's DM relay list (NIP-17 kind 10050) using NIP-07 extension. */
+export const publishDmRelayListExt = async (relays: string[]) => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const nostr = (window as any).nostr;
+  if (!nostr) throw new Error("NIP-07 extension not available.");
+
+  const pubkey = await nostr.getPublicKey();
+
+  const unsignedEvent = {
+    kind: 10050,
+    content: "",
+    pubkey,
+    created_at: Math.floor(Date.now() / 1000),
+    tags: relays.map(r => ["r", r]),
+  };
+
+  const signedEvent = await nostr.signEvent(unsignedEvent);
+
+  await pool.publish(DEFAULT_RELAYS, signedEvent)
+}
+
+
+// ===============================================================================
 // ====================== **Publish Media Server List** ==========================
 // ===============================================================================
 /** Publishes list of media servers using NIP-07 extension. */

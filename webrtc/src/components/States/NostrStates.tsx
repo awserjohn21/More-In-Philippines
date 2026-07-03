@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { NostrType } from "./NostrTypes";
-import { publishRelayListExt, publishServerListExt } from "../Utils/NostrUtilsExt";
+import { publishRelayListExt, publishServerListExt, publishDmRelayListExt } from "../Utils/NostrUtilsExt";
 import { getNamespacedAccountInfo } from "../Utils/AuthContext";
 // import { publishRelayList } from "../Utils/NostrUtilsMan";
 
@@ -78,9 +78,13 @@ export const useNostrState = create<
                 const accountInfo = getNamespacedAccountInfo();
                 if (accountInfo.signerType === "nip-07") {
                     await publishRelayListExt(updated);
+                    // Also advertise as a DM relay list (kind 10050, NIP-17) —
+                    // defaults to the same relays until the app has a reason to split them.
+                    await publishDmRelayListExt(updated);
                 } else {
-                    const { publishRelayList } = await import("../Utils/NostrUtilsMan");
+                    const { publishRelayList, publishDmRelayList } = await import("../Utils/NostrUtilsMan");
                     await publishRelayList(accountInfo.nsec as string, updated);
+                    await publishDmRelayList(accountInfo.nsec as string, updated);
                 }
             }
         },
@@ -118,9 +122,11 @@ export const useNostrState = create<
             const accountInfo = getNamespacedAccountInfo();
             if (accountInfo.signerType === "nip-07") {
                 await publishRelayListExt(updated);
+                await publishDmRelayListExt(updated);
             } else {
-                const { publishRelayList } = await import("../Utils/NostrUtilsMan");
+                const { publishRelayList, publishDmRelayList } = await import("../Utils/NostrUtilsMan");
                 await publishRelayList(accountInfo.nsec as string, updated);
+                await publishDmRelayList(accountInfo.nsec as string, updated);
             }
         },
 
