@@ -15,8 +15,22 @@ import { getNamespacedAccountInfo } from "./AuthContext";
  * lone `wrapEvent` call only ever addresses the recipient.
  */
 
-const pool = new SimplePool();
+// enableReconnect/enablePing turn on the library's own exponential-backoff
+// reconnection and ping/pong health-checks for every relay this pool touches
+// (T3) — no need to hand-roll either.
+const pool = new SimplePool({ enableReconnect: true, enablePing: true });
 const EOSE_TIMEOUT_MS = 4_000;
+const CONNECTIVITY_POLL_MS = 3_000;
+
+/**
+ * `pool.publish()` resolves (not rejects) with a "connection failure: ..."
+ * string when a relay can't even be reached, but rejects or resolves with a
+ * real ack reason on other outcomes — so a settled promise's `status` alone
+ * isn't enough to tell success from failure. Checked directly against the
+ * library's own source (`abstract-pool.js`), not assumed.
+ */
+const isPublishSuccess = (result: PromiseSettledResult<string>): boolean =>
+	result.status === "fulfilled" && !result.value.startsWith("connection failure:");
 
 const sortByCreatedAt = (list: ChatMessage[]): ChatMessage[] => {
 	const next = [...list];
@@ -35,11 +49,14 @@ async function resolveRelays(pubkeyHex: string): Promise<string[]> {
 /**
  * Resolves the current user's nsec, wraps `body` for `peerNpub` (plus a
  * self-addressed copy), and publishes both. Returns `false` synchronously
- * for known-unusable states (no nsec, NIP-07 signer, invalid npub); a
- * publish attempt having started is otherwise enough to return `true`,
- * matching `ChatSocket.send`'s no-ack contract. Exported standalone so
- * one-off sends (e.g. booking/payment notifications) don't need a live
- * `NostrDmSocket` conversation open.
+ * for known-unusable states (no nsec, NIP-07 signer, invalid npub).
+ * Otherwise awaits the peer-relay publishes and returns `true` only if at
+ * least one relay actually accepted the peer's copy (T3 — this used to
+ * return `true` as soon as a publish merely started, silently swallowing
+ * total failures). The self-addressed echo copy's outcome is non-fatal —
+ * it's a nice-to-have for the sender's own view, not the delivery signal.
+ * Exported standalone so one-off sends (e.g. booking/payment notifications)
+ * don't need a live `NostrDmSocket` conversation open.
  */
 export async function sendNostrDm(peerNpub: string, body: string): Promise<boolean> {
 	const text = body.trim();
@@ -72,11 +89,11 @@ export async function sendNostrDm(peerNpub: string, body: string): Promise<boole
 			resolveRelays(peerPubkeyHex),
 		]);
 
-		pool.publish(peerRelays, peerWrap);
-		pool.publish(ownRelays, selfWrap);
-		return true;
+		void Promise.allSettled(pool.publish(ownRelays, selfWrap)); // best-effort echo, non-fatal
+		const peerResults = await Promise.allSettled(pool.publish(peerRelays, peerWrap));
+		return peerResults.some(isPublishSuccess);
 	} catch {
-		return false;
+		return false;   
 	}
 }
 
@@ -92,6 +109,9 @@ export class NostrDmSocket {
 	private historyFlushed = false;
 	private eoseTimer: ReturnType<typeof setTimeout> | null = null;
 	private closed = false;
+	private readRelays: string[] = [];
+	private connectivityTimer: ReturnType<typeof setInterval> | null = null;
+	private wasConnected = false;
 
 	constructor(peerNpub: string, handlers: ChatSocketHandlers) {
 		this.peerNpub = peerNpub;
@@ -127,21 +147,48 @@ export class NostrDmSocket {
 		if (!this.ownPubkeyHex) {
 			return;
 		}
-		const readRelays = await resolveRelays(this.ownPubkeyHex);
+		this.readRelays = await resolveRelays(this.ownPubkeyHex);
 		if (this.closed) {
 			return;
 		}
 
 		this.eoseTimer = setTimeout(() => this.flushHistory(), EOSE_TIMEOUT_MS);
 		this.subCloser = pool.subscribeMany(
-			readRelays,
+			this.readRelays,
 			{ kinds: [1059], "#p": [this.ownPubkeyHex] },
 			{
 				onevent: (event) => this.handleEvent(event),
 				oneose: () => this.flushHistory(),
 			},
 		);
+		this.wasConnected = true;
 		this.handlers.onOpen?.();
+		this.connectivityTimer = setInterval(() => this.checkConnectivity(), CONNECTIVITY_POLL_MS);
+	}
+
+	/**
+	 * `pool.subscribeMany`'s `enableReconnect` handles reconnecting the
+	 * underlying relay connections, but the library exposes no
+	 * disconnect/reconnect event — only a pollable snapshot (T3). At least
+	 * one connected read relay counts as "connected," matching Nostr's
+	 * redundant-relay design; a false->true transition also fires
+	 * `onReconnected` so callers can retry anything that failed mid-outage.
+	 */
+	private checkConnectivity(): void {
+		if (this.readRelays.length === 0) {
+			return;
+		}
+		const status = pool.listConnectionStatus();
+		const connected = this.readRelays.some((url) => status.get(url));
+
+		if (this.wasConnected && !connected) {
+			this.wasConnected = false;
+			this.handlers.onClose?.();
+		} else if (!this.wasConnected && connected) {
+			this.wasConnected = true;
+			this.handlers.onOpen?.();
+			this.handlers.onReconnected?.();
+		}
 	}
 
 	private handleEvent(event: NostrEvent): void {
@@ -193,13 +240,22 @@ export class NostrDmSocket {
 		this.historyBuffer = [];
 	}
 
-	/** Sends via {@link sendNostrDm}. Synchronous checks mirror ChatSocket.send's "not ready" false. */
+	/**
+	 * Sends via {@link sendNostrDm}. Synchronous checks mirror ChatSocket.send's
+	 * "not ready" false. A total publish failure surfaces through `onError`
+	 * near-immediately (T3), instead of only being noticed via the caller's
+	 * own multi-second optimistic-send timeout.
+	 */
 	send(body: string): boolean {
 		const text = body.trim();
 		if (!text || !this.ownPubkeyHex || !this.peerPubkeyHex) {
 			return false;
 		}
-		void sendNostrDm(this.peerNpub, text);
+		sendNostrDm(this.peerNpub, text).then((ok) => {
+			if (!ok) {
+				this.handlers.onError?.("PUBLISH_FAILED");
+			}
+		});
 		return true;
 	}
 
@@ -208,6 +264,10 @@ export class NostrDmSocket {
 		if (this.eoseTimer) {
 			clearTimeout(this.eoseTimer);
 			this.eoseTimer = null;
+		}
+		if (this.connectivityTimer) {
+			clearInterval(this.connectivityTimer);
+			this.connectivityTimer = null;
 		}
 		this.subCloser?.close();
 		this.handlers.onClose?.();

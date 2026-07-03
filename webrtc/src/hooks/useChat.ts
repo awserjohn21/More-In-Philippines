@@ -132,6 +132,35 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 		});
 	}, [clearTimeoutFor]);
 
+	const retryMessage = useCallback((clientId: string) => {
+		const target = messagesRef.current.find((m) => m.clientId === clientId && m.status === "failed");
+		if (!target) {
+			return false;
+		}
+
+		setMessages((prev) =>
+			prev.map((m) =>
+				m.clientId === clientId ? { ...m, status: "sending", created_at: new Date().toISOString() } : m,
+			),
+		);
+		clearTimeoutFor(clientId);
+		scheduleTimeout(clientId);
+
+		const ok = socketRef.current?.send(target.body) ?? false;
+		if (!ok) {
+			markFailed(clientId);
+		}
+		return true;
+	}, [clearTimeoutFor, scheduleTimeout, markFailed]);
+
+	const retryAllFailed = useCallback(() => {
+		messagesRef.current.filter((m) => m.status === "failed").forEach((m) => {
+			if (m.clientId) {
+				retryMessage(m.clientId);
+			}
+		});
+	}, [retryMessage]);
+
 	useEffect(() => {
 		// Reset and tear down whenever the target conversation changes.
 		const timeouts = timeoutsRef.current;
@@ -202,6 +231,10 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 					});
 				}
 			},
+			// Nostr-only: fires on a disconnect->reconnect transition. Reuses the
+			// existing retry/reconciliation path instead of a dedicated send
+			// queue — see T3 plan for why.
+			onReconnected: () => retryAllFailed(),
 		};
 		const socket = CHAT_TRANSPORT === "nostr" ? new NostrDmSocket(peerNpub, handlers) : new ChatSocket(peerNpub, handlers);
 		socketRef.current = socket;
@@ -213,7 +246,7 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 			timeouts.forEach((timer) => clearTimeout(timer));
 			timeouts.clear();
 		};
-	}, [peerNpub, mergeMessage, clearTimeoutFor]);
+	}, [peerNpub, mergeMessage, clearTimeoutFor, retryAllFailed]);
 
 	const sendMessage = useCallback((body: string) => {
 		const text = body.trim();
@@ -241,27 +274,6 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 		}
 		return true;
 	}, [scheduleTimeout, markFailed]);
-
-	const retryMessage = useCallback((clientId: string) => {
-		const target = messagesRef.current.find((m) => m.clientId === clientId && m.status === "failed");
-		if (!target) {
-			return false;
-		}
-
-		setMessages((prev) =>
-			prev.map((m) =>
-				m.clientId === clientId ? { ...m, status: "sending", created_at: new Date().toISOString() } : m,
-			),
-		);
-		clearTimeoutFor(clientId);
-		scheduleTimeout(clientId);
-
-		const ok = socketRef.current?.send(target.body) ?? false;
-		if (!ok) {
-			markFailed(clientId);
-		}
-		return true;
-	}, [clearTimeoutFor, scheduleTimeout, markFailed]);
 
 	return { messages, status, error, sendMessage, retryMessage };
 }

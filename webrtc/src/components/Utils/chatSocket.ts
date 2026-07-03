@@ -35,6 +35,8 @@ export interface ChatSocketHandlers {
 	onHistory?: (messages: ChatMessage[]) => void;
 	onMessage?: (message: ChatMessage) => void;
 	onError?: (code: string) => void;
+	/** Fired on a disconnect->reconnect transition (T3). ChatSocket never calls this — the WS transport has its own pre-existing reconnect path. */
+	onReconnected?: () => void;
 }
 
 const MAX_BACKOFF_MS = 15_000;

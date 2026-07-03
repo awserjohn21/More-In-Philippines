@@ -15,6 +15,7 @@ import { createHash, randomBytes } from "crypto";
 
 const mockSubscribeMany = jest.fn();
 const mockPublish = jest.fn();
+const mockListConnectionStatus = jest.fn();
 
 let wrapIdCounter = 0;
 const fakeGetPublicKey = (sk: Uint8Array): string =>
@@ -43,6 +44,7 @@ jest.mock("nostr-tools", () => ({
 	SimplePool: jest.fn().mockImplementation(() => ({
 		subscribeMany: mockSubscribeMany,
 		publish: mockPublish,
+		listConnectionStatus: mockListConnectionStatus,
 	})),
 	generateSecretKey: () => randomBytes(32),
 	getPublicKey: fakeGetPublicKey,
@@ -137,6 +139,7 @@ describe("sendNostrDm", () => {
 		mockFetchDmRelays.mockImplementation(async (pubkeyHex: string) =>
 			pubkeyHex === peerPubkeyHex ? ["wss://peer.relay"] : ["wss://own.relay"],
 		);
+		mockPublish.mockReturnValue([Promise.resolve("accepted")]);
 	});
 
 	it("publishes a peer-addressed wrap to the peer's relays and a self-addressed copy to own relays", async () => {
@@ -159,18 +162,52 @@ describe("sendNostrDm", () => {
 		expect(ok).toBe(false);
 		expect(mockPublish).not.toHaveBeenCalled();
 	});
+
+	it("returns false when every peer-relay publish fails (T3 — used to return true on mere attempt)", async () => {
+		mockPublish.mockImplementation((relays: string[]) =>
+			relays.map(() => Promise.resolve("connection failure: timed out")),
+		);
+		const ok = await sendNostrDm(peerNpub, "hello");
+		expect(ok).toBe(false);
+	});
+
+	it("returns true if at least one peer-relay publish succeeds, even if others fail", async () => {
+		mockFetchDmRelays.mockImplementation(async (pubkeyHex: string) =>
+			pubkeyHex === peerPubkeyHex ? ["wss://peer-a.relay", "wss://peer-b.relay"] : ["wss://own.relay"],
+		);
+		mockPublish.mockImplementation((relays: string[]) =>
+			relays.map((r) => (r === "wss://peer-b.relay" ? Promise.resolve("connection failure: down") : Promise.resolve("accepted"))),
+		);
+		const ok = await sendNostrDm(peerNpub, "hello");
+		expect(ok).toBe(true);
+	});
+
+	it("returns false when the peer-relay publish rejects outright", async () => {
+		mockPublish.mockImplementation((relays: string[], event: unknown) =>
+			relays.map(() =>
+				event && (event as { tags: string[][] }).tags[0][1] === peerPubkeyHex
+					? Promise.reject(new Error("publish timed out"))
+					: Promise.resolve("accepted"),
+			),
+		);
+		const ok = await sendNostrDm(peerNpub, "hello");
+		expect(ok).toBe(false);
+	});
 });
 
 describe("NostrDmSocket", () => {
 	let capturedOnEvent: ((event: FakeWrapEvent) => void) | undefined;
 	let capturedOnEose: (() => void) | undefined;
 	const mockClose = jest.fn();
+	let instances: NostrDmSocket[] = [];
 
 	beforeEach(() => {
 		capturedOnEvent = undefined;
 		capturedOnEose = undefined;
+		instances = [];
 		mockGetNamespacedAccountInfo.mockReturnValue({ nsec: ownNsec, signerType: undefined });
 		mockFetchDmRelays.mockResolvedValue(["wss://own.relay"]);
+		mockListConnectionStatus.mockReturnValue(new Map());
 		mockSubscribeMany.mockImplementation((_relays, _filter, params) => {
 			capturedOnEvent = params.onevent;
 			capturedOnEose = params.oneose;
@@ -178,8 +215,14 @@ describe("NostrDmSocket", () => {
 		});
 	});
 
+	// The connectivity poll (T3) is a repeating setInterval — always close every
+	// created instance so it doesn't keep firing past the test that created it.
+	afterEach(() => {
+		instances.forEach((s) => s.close());
+	});
+
 	function open(handlers: Partial<ChatSocketHandlers>) {
-		return new NostrDmSocket(peerNpub, {
+		const socket = new NostrDmSocket(peerNpub, {
 			onOpen: jest.fn(),
 			onClose: jest.fn(),
 			onHistory: jest.fn(),
@@ -187,6 +230,8 @@ describe("NostrDmSocket", () => {
 			onError: jest.fn(),
 			...handlers,
 		});
+		instances.push(socket);
+		return socket;
 	}
 
 	it("subscribes with a kind-1059 filter tagged to my own pubkey", async () => {
@@ -294,5 +339,62 @@ describe("NostrDmSocket", () => {
 
 		socket.close();
 		expect(mockClose).toHaveBeenCalled();
+	});
+
+	it("send() surfaces a total publish failure via onError instead of staying silent (T3)", async () => {
+		mockPublish.mockReturnValue([Promise.resolve("connection failure: timed out")]);
+		const onError = jest.fn();
+		const socket = open({ onError });
+		await flush();
+
+		socket.send("hello");
+		await flush();
+
+		expect(onError).toHaveBeenCalledWith("PUBLISH_FAILED");
+	});
+
+	describe("connectivity polling (T3)", () => {
+		beforeEach(() => {
+			jest.useFakeTimers();
+		});
+
+		afterEach(() => {
+			jest.useRealTimers();
+		});
+
+		it("fires onClose on disconnect and onOpen+onReconnected on reconnect", async () => {
+			const onOpen = jest.fn();
+			const onClose = jest.fn();
+			const onReconnected = jest.fn();
+			open({ onOpen, onClose, onReconnected });
+			await Promise.resolve();
+			await Promise.resolve();
+
+			expect(onOpen).toHaveBeenCalledTimes(1); // initial open from subscribe()
+
+			mockListConnectionStatus.mockReturnValue(new Map([["wss://own.relay", false]]));
+			jest.advanceTimersByTime(3_000);
+			expect(onClose).toHaveBeenCalledTimes(1);
+			expect(onReconnected).not.toHaveBeenCalled();
+
+			mockListConnectionStatus.mockReturnValue(new Map([["wss://own.relay", true]]));
+			jest.advanceTimersByTime(3_000);
+			expect(onOpen).toHaveBeenCalledTimes(2);
+			expect(onReconnected).toHaveBeenCalledTimes(1);
+		});
+
+		it("does not repeatedly fire onClose while connectivity stays down", async () => {
+			const onClose = jest.fn();
+			open({ onClose });
+			await Promise.resolve();
+			await Promise.resolve();
+
+			mockListConnectionStatus.mockReturnValue(new Map([["wss://own.relay", false]]));
+			jest.advanceTimersByTime(3_000);
+			jest.advanceTimersByTime(3_000);
+			jest.advanceTimersByTime(3_000);
+
+			expect(onClose).toHaveBeenCalledTimes(1);
+		});
 	});
 });

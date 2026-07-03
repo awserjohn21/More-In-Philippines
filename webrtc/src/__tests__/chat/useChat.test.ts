@@ -303,4 +303,32 @@ describe('useChat — Nostr transport', () => {
     expect(result.current.messages).toHaveLength(2);
     expect(result.current.messages.some((m) => m.status === 'sending')).toBe(true);
   });
+
+  it('onReconnected automatically retries every currently-failed message (T3)', () => {
+    mockNostrSend.mockReturnValueOnce(false); // the original send fails immediately
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+
+    act(() => {
+      result.current.sendMessage('will fail then retry');
+    });
+    expect(result.current.messages[0].status).toBe('failed');
+
+    mockNostrSend.mockReturnValue(true); // the auto-retry succeeds
+    act(() => {
+      capturedNostrHandlers?.onReconnected?.();
+    });
+
+    expect(result.current.messages[0].status).toBe('sending');
+    expect(mockNostrSend).toHaveBeenLastCalledWith('will fail then retry');
+  });
+
+  it('onReconnected does nothing when there are no failed messages', () => {
+    renderHook(() => useChat('npub1peer', 42));
+
+    act(() => {
+      capturedNostrHandlers?.onReconnected?.();
+    });
+
+    expect(mockNostrSend).not.toHaveBeenCalled();
+  });
 });
