@@ -587,10 +587,27 @@ export default function LightningPaymentModal({
         className="modal fade show d-block" 
         tabIndex={-1} 
         role="dialog"
-        style={{ display: 'block' }}
+        style={{ display: 'flex', 
+          flexDirection: 'row', 
+          flexWrap: 'wrap', 
+          justifyContent: 'center', 
+          alignItems: 'center',
+          paddingTop: '5rem',
+          paddingBottom: '1rem',
+          overflowY: 'auto',}}
       >
-        <div className="modal-dialog modal-dialog-centered" role="document">
-          <div className="modal-content">
+        <div className="modal-dialog modal-dialog-centered modal-lg" 
+        role="document"
+        style={{
+          width: '100%',
+          maxWidth: '900px',
+          maxHeight: 'calc(100vh - 5rem)',
+        }}>
+          <div className="modal-content"
+          style={{
+            maxHeight: '100%',
+            overflowY: 'auto',
+          }}>
             {/* Modal Header */}
             <div className="modal-header border-bottom">
               <h5 className="modal-title fw-bold">
@@ -637,7 +654,7 @@ export default function LightningPaymentModal({
                 <div>
                   <h6 className="text-center mb-4 fw-semibold">Choose Booking Method</h6>
                   <div className="row g-3">
-                    <div className="col-12">
+                    <div className="col-12 col-lg-4">
                       <div 
                         className="card h-100 border-primary cursor-pointer"
                         style={{ cursor: 'pointer' }}
@@ -663,7 +680,7 @@ export default function LightningPaymentModal({
                       </div>
                     </div>
 
-                    <div className="col-12">
+                    <div className="col-12 col-lg-4">
                       <div 
                         className="card h-100 border-success cursor-pointer"
                         style={{ cursor: 'pointer' }}
@@ -691,7 +708,7 @@ export default function LightningPaymentModal({
                       </div>
                     </div>
 
-                    <div className="col-12">
+                    <div className="col-12 col-lg-4">
                       <div
                         className="card h-100"
                         style={{ cursor: 'pointer', border: '2px solid #f7931a' }}
