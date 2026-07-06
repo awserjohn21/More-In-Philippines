@@ -5,7 +5,7 @@ committed, and the existing Nostr chat plan (`docs/chat-nostr-epic.md`) continue
 unchanged. Companion docs: `docs/chat-architecture-decision.md`,
 `docs/chat-nostr-epic.md`.
 
-> **Update (superseded by `docs/chat-marmot-decision-memo.md`):** the
+> **Update (superseded by `docs/chat-marmot-decision.md`):** the
 > Recommendation and "Where each option fits" below concluded "keep NIP-17 for
 > the web; Marmot is a future native-only option." That conclusion has been
 > **reversed for the web** because two of its premises changed:
@@ -73,7 +73,7 @@ real roadblocks, so we can choose a direction with eyes open.
    (for example OpenMLS — confirmed **MIT**) and write the Nostr part ourselves.
    That avoids the AGPL problem but is real engineering work.
 
-   > **Correction (see memo §5):** this roadblock rested on a misidentification.
+   > **Correction (see the decision doc §5):** this roadblock rested on a misidentification.
    > Only the White Noise **app** (`whitenoise`/`whitenoise-rs`) is AGPL-3.0; the
    > **MDK toolkit (`mdk-core`) and OpenMLS are MIT** (verified via GitHub license
    > API + crates.io). We reuse `mdk-core` (MIT) directly — no clean-room, and
@@ -89,7 +89,7 @@ real roadblocks, so we can choose a direction with eyes open.
    a native Marmot-based messenger is a much larger project than the web chat we
    already planned.
 
-## Where each option fits — SUPERSEDED (see docs/chat-marmot-decision-memo.md)
+## Where each option fits — SUPERSEDED (see docs/chat-marmot-decision.md)
 
 > **Current direction:** Marmot/MLS is the **web** chat transport (via
 > `mdk-core`-over-WASM), not native-only; NIP-17 is the fallback. The original
@@ -102,7 +102,7 @@ real roadblocks, so we can choose a direction with eyes open.
   native MIL - Offline messenger**: the strongest-security option, and the right
   place for SQLite-class native storage too, if and when we decide to go native.
 
-## Recommendation — SUPERSEDED (see docs/chat-marmot-decision-memo.md)
+## Recommendation — SUPERSEDED (see docs/chat-marmot-decision.md)
 
 > **Current decision: pivot the web chat to Marmot/MLS; NIP-17 is the fallback.**
 > The feasibility study this section called for was done (the AD-54 PoC passed),

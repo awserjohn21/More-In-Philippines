@@ -5,7 +5,7 @@ speed, privacy, and encryption. Each ticket below is in its own code block so it
 can be pasted verbatim into a GitHub issue (repo convention: Story / Acceptance
 Criteria / Notes / Resources). Companion analysis: `docs/chat-architecture-decision.md`.
 
-> **Update (pivot — see `docs/chat-marmot-decision-memo.md`):** after this
+> **Update (pivot — see `docs/chat-marmot-decision.md`):** after this
 > epic's demo day, the **web** chat transport pivoted from **NIP-17 to
 > Marmot/MLS** (MLS-over-Nostr via `mdk-core`-over-WASM), driven by
 > cross-platform interop with VD-mobile's `whitenoise-rs`. **NIP-17 (T1–T5,
@@ -31,7 +31,7 @@ research) ran in parallel and is **resolved** — see its ticket below. **T8
 (secret-storage hardening + cache encryption) is post-MVP.**
 
 **This sequence is the now-demoted NIP-17 fallback track.** The Marmot/MLS pivot
-(`docs/chat-marmot-decision-memo.md`) supersedes T6's resolution and becomes the
+(`docs/chat-marmot-decision.md`) supersedes T6's resolution and becomes the
 primary web transport; a separate Step-2 build plan (AD-55) will carry it. The
 NIP-17 tickets above remain valid for the fallback path.
 
@@ -303,18 +303,18 @@ We need to know whether to add Double Ratchet forward secrecy on top of NIP-44, 
 - [x] Evaluate the MLS-over-Nostr alternative (NIP-EE).
 - [x] Deliver a recommendation (build now / wait / adopt MLS) with effort and risk.
 
-## ✅ Findings (see docs/chat-marmot-strategy.md, -feasibility-plan.md, -poc-findings.md)
+## ✅ Findings (see docs/chat-marmot-research.md, -feasibility-plan.md, -poc-findings.md)
 - **NIP-104** (nostr-protocol/nips#1206) remains an unmerged, non-standard proposal — status unchanged, no indication it's converging toward acceptance.
 - **`mmalmi/nostr-double-ratchet`** is superseded rather than separately evaluated in depth: MLS-over-Nostr (Marmot/NIP-EE) is a standardized (IETF RFC 9420), better-specified path to the same forward-secrecy + post-compromise-security goals, so building on a research-grade, non-standard Double Ratchet implementation isn't the better bet even before weighing its specific maturity/license.
-- **MLS-over-Nostr (Marmot/NIP-EE)** was PoC'd successfully in a separate feasibility spike: `mdk-core`/OpenMLS compiles to WASM, a full create-group/encrypt/decrypt round-trip works in both native and browser/WASM contexts, and the IndexedDB storage-sync concern was resolved. **Licensing is not a blocker** (this bullet originally said it was, based on a misidentification): the MDK toolkit (`mdk-core`) and OpenMLS are **MIT** — only the White Noise *app* (`whitenoise`/`whitenoise-rs`) is AGPL-3.0. We reuse `mdk-core` (MIT) directly; no clean-room needed and the proprietary web app is unaffected. (Verified via GitHub license API + crates.io; see memo §5.)
+- **MLS-over-Nostr (Marmot/NIP-EE)** was PoC'd successfully in a separate feasibility spike: `mdk-core`/OpenMLS compiles to WASM, a full create-group/encrypt/decrypt round-trip works in both native and browser/WASM contexts, and the IndexedDB storage-sync concern was resolved. **Licensing is not a blocker** (this bullet originally said it was, based on a misidentification): the MDK toolkit (`mdk-core`) and OpenMLS are **MIT** — only the White Noise *app* (`whitenoise`/`whitenoise-rs`) is AGPL-3.0. We reuse `mdk-core` (MIT) directly; no clean-room needed and the proprietary web app is unaffected. (Verified via GitHub license API + crates.io; see the decision doc §5.)
 - Marmot/MLS also adds **native group chat**, which Double Ratchet does not.
 
-## 📌 Recommendation: SUPERSEDED — pivot (see docs/chat-marmot-decision-memo.md)
+## 📌 Recommendation: SUPERSEDED — pivot (see docs/chat-marmot-decision.md)
 The original "wait" recommendation below no longer holds for two reasons:
-- **The "one real blocker is licensing" finding was wrong.** The MDK toolkit (`mdk-core`) and OpenMLS are **MIT**; only the White Noise *app* (`whitenoise`/`whitenoise-rs`) is AGPL. We reuse `mdk-core` (MIT) directly — no clean-room, and the MIL - Online web app stays proprietary. (Verified via GitHub license API + crates.io; see memo §5.)
+- **The "one real blocker is licensing" finding was wrong.** The MDK toolkit (`mdk-core`) and OpenMLS are **MIT**; only the White Noise *app* (`whitenoise`/`whitenoise-rs`) is AGPL. We reuse `mdk-core` (MIT) directly — no clean-room, and the MIL - Online web app stays proprietary. (Verified via GitHub license API + crates.io; see the decision doc §5.)
 - **Interop became a forcing function.** VD-mobile is committing to `whitenoise-rs`/MLS; NIP-17 and MLS are different protocols on the same `nsec`, so a web app on NIP-17 would give one user two mutually-unreadable inboxes across platforms. The web must speak MLS too.
 
-**Current decision: pivot the web chat to Marmot/MLS (`mdk-core`-over-WASM); NIP-17 (T1–T5) becomes the fallback behind `CHAT_TRANSPORT`.** A Step-2 build plan (AD-55) carries it. Full rationale, licensing analysis, and effort/risk: `docs/chat-marmot-decision-memo.md`.
+**Current decision: pivot the web chat to Marmot/MLS (`mdk-core`-over-WASM); NIP-17 (T1–T5) becomes the fallback behind `CHAT_TRANSPORT`.** A Step-2 build plan (AD-55) carries it. Full rationale, licensing analysis, and effort/risk: `docs/chat-marmot-decision.md`.
 
 <details><summary>Original "wait" recommendation (superseded, kept for history)</summary>
 
@@ -330,7 +330,7 @@ The original "wait" recommendation below no longer holds for two reasons:
 
 ## 📚 Resources
 - https://github.com/nostr-protocol/nips/pull/1206 ; https://github.com/mmalmi/nostr-double-ratchet ; https://nips.nostr.com/ee
-- docs/chat-marmot-strategy.md ; docs/chat-marmot-feasibility-plan.md ; docs/chat-marmot-poc-findings.md
+- docs/chat-marmot-research.md ; docs/chat-marmot-feasibility-plan.md ; docs/chat-marmot-poc-findings.md
 ```
 
 ---

@@ -3,7 +3,7 @@
 **Status: a plan for a small validation step. Nothing is committed.** This proposes
 a short proof of concept before any large build, so we can decide with evidence.
 The existing Nostr chat plan (`docs/chat-nostr-epic.md`) stays in place and is not
-changed by this. Companion docs: `docs/chat-marmot-strategy.md`,
+changed by this. Companion docs: `docs/chat-marmot-research.md`,
 `docs/chat-architecture-decision.md`.
 
 ## The question we are answering

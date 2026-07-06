@@ -1,9 +1,9 @@
-# Decision Memo — Web chat: NIP-17 → Marmot/MLS (White Noise via MDK-over-WASM)
+# Decision — Web chat: NIP-17 → Marmot/MLS (White Noise via MDK-over-WASM)
 
 **Status: DECIDED.** Supersedes the
 "wait / native-only" recommendation in `chat-nostr-epic.md` (T6) and
-`chat-marmot-strategy.md` for the **web** path. Companion docs:
-`chat-marmot-strategy.md`, `chat-marmot-feasibility-plan.md`,
+`chat-marmot-research.md` for the **web** path. Companion docs:
+`chat-marmot-research.md`, `chat-marmot-feasibility-plan.md`,
 `chat-marmot-poc-findings.md`, `chat-nostr-epic.md`.
 
 ## 1. Decision (TL;DR)
@@ -70,7 +70,7 @@ copyleft and stays proprietary**: there is no AGPL obligation and no whole-app
 open-sourcing. AGPL applies only to the White Noise *application* code, which we
 do not use.
 
-> Earlier drafts of this memo and the research docs called "the toolkit" AGPL.
+> Earlier drafts of this doc and the research docs called "the toolkit" AGPL.
 > That conflated the **MIT toolkit (MDK/`mdk-core`)** with the **AGPL app core
 > (`whitenoise-rs`)** — different artifacts. Corrected here.
 
