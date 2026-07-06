@@ -16,8 +16,15 @@ shipped; this epic owns the MLS architecture without rewriting that record.
 
 - **Licensing:** `mdk-core` + OpenMLS are MIT → MIL - Online web stays proprietary
   (see decision doc §5). Do **not** vendor the AGPL White Noise app/`whitenoise-rs`.
-- **Interop:** `whitenoise-rs` (VD-mobile's likely core) is built on MDK → same
-  protocol; web-on-`mdk-core` ↔ mobile is the goal.
+- **Interop (confirmed):** VD-mobile is committed to `whitenoise-rs`/MLS, which is
+  built on MDK → same protocol; web-on-`mdk-core` ↔ mobile is the goal.
+- **Execution model:** run `mdk-core`/OpenMLS on the **main thread** behind a narrow
+  **async facade** (`mlsEngine`). OpenMLS is single-threaded in WASM (needs only
+  secure randomness + current time via the `js` feature — OpenMLS Book), so **no
+  wasm threads / SharedArrayBuffer / COOP-COEP** — which also avoids breaking the
+  app's cross-origin resources (video/PeerJS/S3/CDN). Because the facade is
+  Promise-returning, moving it into a Web Worker later is a zero-cost migration if
+  profiling ever demands it.
 - **Flag:** add `"mls"` to `CHAT_TRANSPORT`; ship behind it, NIP-17 stays default
   until this epic is verified.
 - **NIP-07 signers:** unsupported (MLS needs the nsec locally), same as NIP-17.
@@ -55,20 +62,23 @@ We are making Marmot/MLS (MLS-over-Nostr, via the MIT mdk-core toolkit compiled 
 ---
 
 ```md
-# M1 — Compile mdk-core to WebAssembly and load it in the app
+# M1 — Compile mdk-core to WebAssembly and expose it via an async mlsEngine facade
 ## 💡 Story
-We need mdk-core running in the browser so all MLS crypto happens client-side. Produce a thin Rust wrapper crate over mdk-core (+ mdk-memory-storage), build it with wasm-pack --target web (media features off), and load it via Vite's ?url path.
+We need mdk-core running in the browser so all MLS crypto happens client-side. Produce a thin Rust wrapper crate over mdk-core (+ mdk-memory-storage), build it with wasm-pack --target web (media features off), and expose it to the app through a narrow async TS facade (mlsEngine) — so callers never touch wasm directly and the engine can later move to a Web Worker without any caller change.
 ## 🛠️ Acceptance Criteria
 - [ ] New wasm32 build: add the wasm32-unknown-unknown target and a cargo→wasm-pack build step (script + CI); decide in-repo crate location.
-- [ ] A minimal exported API (create identity, create/join group, encrypt, decrypt) callable from TS.
-- [ ] The .wasm loads in-app via the ?url asset pattern (per NoiseSuppression.ts) with no third-party Vite wasm plugin; if ESM-import/top-level-await proves necessary, evaluate vite-plugin-wasm against rolldown-vite first.
+- [ ] An async `mlsEngine` TS facade is the ONLY wasm entry point, exposing create-identity, create/join-group, encrypt, decrypt (all Promise-returning).
+- [ ] The .wasm loads via the ?url asset pattern (per NoiseSuppression.ts) with no third-party Vite wasm plugin; if ESM-import/top-level-await proves necessary, evaluate vite-plugin-wasm against rolldown-vite first.
+- [ ] Wasm is lazily, asynchronously instantiated on first chat open (not on app startup).
+- [ ] Runs on the main thread; NO SharedArrayBuffer / COOP-COEP for the MVP.
 - [ ] Optimized wasm size recorded; media code excluded.
 ## 📜 Notes
-- Precedent: src/components/Utils/NoiseSuppression.ts loads rnnoise.wasm via `?url`; no plugin needed. Bundler is rolldown-vite (Vite 8) — verify any plugin's compat.
+- Threading decision (RESOLVED): run on the MAIN THREAD. OpenMLS is single-threaded in WASM — it needs only secure randomness + current time via the `js` feature, no threads/SharedArrayBuffer (OpenMLS Book: https://book.openmls.tech/user_manual/wasm.html). 1:1 per-message ops are sub-ms–low-ms (under a frame); the only real cost is the one-time ~2.4MB instantiation, handled by lazy async instantiateStreaming. Avoiding COOP/COEP is deliberate — enabling it would break the app's cross-origin resources (video/PeerJS/S3/CDN).
+- Web Worker is DEFERRED, not rejected: there's no Worker precedent in-repo (only AudioWorklet) and rolldown-vite worker bundling is unexercised, so it's greenfield risk for no proven gain now. The async mlsEngine facade makes a later move to a Worker (Comlink/postMessage) transparent to callers — do it only if profiling shows a stall (e.g. large-group commits).
+- Precedent: src/components/Utils/NoiseSuppression.ts loads rnnoise.wasm via `?url` and feature-detects `typeof WebAssembly` — reuse both patterns. Bundler is rolldown-vite (Vite 8) — verify any plugin's compat.
 - Toolchain today has no wasm target / cdylib / wasm-pack (rust-toolchain.toml, src-rust). This ticket adds that wiring.
-- Decide now: MLS crypto on the main thread vs a Web Worker. No Worker precedent exists in-repo (only AudioWorklet) — if Worker, that harness is greenfield. COOP/COEP headers only needed if wasm threads/SharedArrayBuffer are used.
 ## 📚 Resources
-- src/components/Utils/NoiseSuppression.ts ; vite.config.ts ; src-rust/rust-toolchain.toml ; wasm-pack --target web
+- OpenMLS Book (WASM) https://book.openmls.tech/user_manual/wasm.html ; src/components/Utils/NoiseSuppression.ts ; vite.config.ts ; src-rust/rust-toolchain.toml ; wasm-pack --target web
 ```
 
 ---
@@ -178,7 +188,8 @@ Prove correctness from cheap to strict before any client use.
 
 ## Downstream / open items
 
-- Confirm VD-mobile's protocol commitment (the interop driver) and decide
-  group-chat scope (decision doc §10) before M4.
+- VD-mobile's protocol commitment (`whitenoise-rs`/MLS, the interop driver) is
+  **confirmed** — the interop premise holds.
+- Decide group-chat scope (decision doc §10) before M4.
 - NIP-17 fallback live verification still outstanding (see `chat-nostr-epic.md`).
 - Child ticket numbers (M1–M7) get GitHub AD-numbers at issue-creation time.
