@@ -5,6 +5,15 @@ speed, privacy, and encryption. Each ticket below is in its own code block so it
 can be pasted verbatim into a GitHub issue (repo convention: Story / Acceptance
 Criteria / Notes / Resources). Companion analysis: `docs/chat-architecture-decision.md`.
 
+> **Update (pivot — see `docs/chat-marmot-decision-memo.md`):** after this
+> epic's demo day, the **web** chat transport pivoted from **NIP-17 to
+> Marmot/MLS** (MLS-over-Nostr via `mdk-core`-over-WASM), driven by
+> cross-platform interop with VD-mobile's `whitenoise-rs`. **NIP-17 (T1–T5,
+> shipped) is now the fallback behind `CHAT_TRANSPORT`, not the primary
+> transport.** T6's "wait / Marmot-is-native-only" resolution is **superseded**
+> (see the T6 ticket). Everything else in this epic still stands; the transport
+> choice is what changed.
+
 ## Locked decisions
 
 - **D1 - Direction:** commit fully to Nostr, reversing the decision memo. We
@@ -16,9 +25,15 @@ Criteria / Notes / Resources). Companion analysis: `docs/chat-architecture-decis
 
 ## Kanban sequence
 
-`T1 + T2 (now)` → `T5 (NIP-17 core)` → `T3` → `T4` → `T7 (cutover/retire)` →
-`T6 (Double Ratchet research task, can run in parallel)`. **T8 (secret-storage
-hardening + cache encryption) is post-MVP.**
+`T1 + T2` → `T5 (NIP-17 core)` → `T3` → `T4` → `T9 (conversation list from
+cache — blocks T7 Phase 2)` → `T7 (cutover/retire)`. `T6` (Double Ratchet
+research) ran in parallel and is **resolved** — see its ticket below. **T8
+(secret-storage hardening + cache encryption) is post-MVP.**
+
+**This sequence is the now-demoted NIP-17 fallback track.** The Marmot/MLS pivot
+(`docs/chat-marmot-decision-memo.md`) supersedes T6's resolution and becomes the
+primary web transport; a separate Step-2 build plan (AD-55) will carry it. The
+NIP-17 tickets above remain valid for the fallback path.
 
 ## Notes for the team
 
@@ -239,8 +254,9 @@ We need to switch the chat UI onto the Nostr client and remove the now-unused We
 - [ ] Backend builds, tsc passes, Newman/integration suite green.
 
 ## 📜 Notes
-- Size M, risk Med. Depends on NIP-17 + reliability tickets shipping and being verified behind a flag first.
+- Size M, risk Med. Depends on NIP-17 + reliability tickets shipping and being verified behind a flag first, **and now also on T9** (see below) — found during live verification that `LawyerMessages.tsx`'s conversation list sidebar still depends entirely on the Postgres `GET /api/chat/conversations` endpoint this ticket deletes, with no Nostr-native replacement yet. Do not execute this ticket's deletions until T9 ships.
 - Keep Nostr identity/profiles and Postgres for non-chat features.
+- Live verification also caught and fixed a message-attribution bug (fixed directly in `useChat.ts`/`LawyerMessages.tsx`/`calendar.tsx` — see git history) where the UI's own "is this message mine" checks still used the old Postgres-numeric-id comparison instead of `useChat`'s new transport-aware `resolvedPeerId`. Confirms this ticket's own "verify behind a flag first" dependency is doing real work — worth re-verifying live again after any further chat changes, not just trusting unit tests.
 
 ## 📚 Resources
 - Files listed in the plan's migration section; `docs/chat-architecture-decision.md`
@@ -248,7 +264,32 @@ We need to switch the chat UI onto the Nostr client and remove the now-unused We
 
 ---
 
-## T6 - Research task: Double Ratchet over Nostr (parallel)
+## T9 - Derive the Nostr chat conversation list from the local cache
+
+```md
+# Replace the Postgres conversation-list endpoint with a local-cache-derived list
+
+## 💡 Story
+We need to know "who has this lawyer/client chatted with" without a backend index, so the chat UI's conversation list keeps working once T7 retires the WebSocket + Postgres backend it currently depends on.
+
+## 🛠️ Acceptance Criteria
+- [ ] `chatCache.ts` exposes a way to list distinct peers with cached messages for the current user (e.g. `listCachedPeers(npub): Promise<{ peerNpub, lastMessage, lastAt }[]>`).
+- [ ] `LawyerMessages.tsx` (and the equivalent client-side conversation list, if any) uses this instead of `GET /api/chat/conversations`.
+- [ ] Sorted by most recent message, matching the current conversation list's ordering.
+- [ ] Documented, accepted limitation: only shows conversations this device has already seen locally — no cross-device sync, consistent with IndexedDB's already-accepted non-durability under D1.
+
+## 📜 Notes
+- Found during T7's live-verification gate: the conversation list sidebar was never migrated to Nostr across T1-T5 — only messages *within* an already-selected conversation moved. `LawyerMessages.tsx` currently only shows anything because a pre-existing WS-based conversation row exists from earlier testing.
+- Blocks T7's Phase 2 (the actual backend/DB deletions) — do not retire `GET /api/chat/conversations` until this ships and is verified.
+- Size S-M, risk Low — additive read on already-stored cache data, no new write path or schema change.
+
+## 📚 Resources
+- `src/components/Utils/chatCache.ts`, `src/components/Admin/Messages/LawyerMessages.tsx`
+```
+
+---
+
+## T6 - Research task: Double Ratchet over Nostr (parallel) — RESOLVED
 
 ```md
 # Research task: assess Double Ratchet (forward secrecy) over Nostr
@@ -257,17 +298,39 @@ We need to switch the chat UI onto the Nostr client and remove the now-unused We
 We need to know whether to add Double Ratchet forward secrecy on top of NIP-44, so we can build/wait/choose an alternative before sinking time into a hard, non-standard crypto feature.
 
 ## 🛠️ Acceptance Criteria
-- [ ] Document NIP-104 status (unmerged proposal).
-- [ ] Evaluate `mmalmi/nostr-double-ratchet` (maturity, interop, license).
-- [ ] Evaluate the MLS-over-Nostr alternative (NIP-EE).
-- [ ] Deliver a recommendation (build now / wait / adopt MLS) with effort and risk.
+- [x] Document NIP-104 status (unmerged proposal).
+- [x] Evaluate `mmalmi/nostr-double-ratchet` (maturity, interop, license).
+- [x] Evaluate the MLS-over-Nostr alternative (NIP-EE).
+- [x] Deliver a recommendation (build now / wait / adopt MLS) with effort and risk.
+
+## ✅ Findings (see docs/chat-marmot-strategy.md, -feasibility-plan.md, -poc-findings.md)
+- **NIP-104** (nostr-protocol/nips#1206) remains an unmerged, non-standard proposal — status unchanged, no indication it's converging toward acceptance.
+- **`mmalmi/nostr-double-ratchet`** is superseded rather than separately evaluated in depth: MLS-over-Nostr (Marmot/NIP-EE) is a standardized (IETF RFC 9420), better-specified path to the same forward-secrecy + post-compromise-security goals, so building on a research-grade, non-standard Double Ratchet implementation isn't the better bet even before weighing its specific maturity/license.
+- **MLS-over-Nostr (Marmot/NIP-EE)** was PoC'd successfully in a separate feasibility spike: `mdk-core`/OpenMLS compiles to WASM, a full create-group/encrypt/decrypt round-trip works in both native and browser/WASM contexts, and the IndexedDB storage-sync concern was resolved. The one real blocker is licensing — the reference implementation (White Noise) is AGPL-3.0, which a proprietary firm product can't link against; the clean path is building from the open Marmot/MLS protocol spec (e.g. OpenMLS) directly, not their code.
+- Marmot/MLS also adds **native group chat**, which Double Ratchet does not.
+
+## 📌 Recommendation: SUPERSEDED — pivot (see docs/chat-marmot-decision-memo.md)
+The original "wait" recommendation below was made under two constraints that have since changed, so it no longer holds:
+- **AGPL is now acceptable.** The web app will be open-sourced, so we reuse `mdk-core` directly on the web instead of clean-rooming on OpenMLS. (The Findings' "one real blocker is licensing" is resolved, not outstanding.)
+- **Interop became a forcing function.** VD-mobile is committing to `whitenoise-rs`/MLS; NIP-17 and MLS are different protocols on the same `nsec`, so a web app on NIP-17 would give one user two mutually-unreadable inboxes across platforms. The web must speak MLS too.
+
+**Current decision: pivot the web chat to Marmot/MLS (`mdk-core`-over-WASM); NIP-17 (T1–T5) becomes the fallback behind `CHAT_TRANSPORT`.** A Step-2 build plan (AD-55) carries it. Full rationale, licensing analysis, and effort/risk: `docs/chat-marmot-decision-memo.md`.
+
+<details><summary>Original "wait" recommendation (superseded, kept for history)</summary>
+
+- **Keep NIP-17 (T5, shipped) as the web chat transport.** It's the lower-risk, already-working near-term path for the WebView MVP; do not build Double Ratchet on top of it.
+- **Treat Marmot/MLS as a future *native* MIL - Offline option**, not a web-chat concern — it fits when/if the chat goes native in VD (native Rust/MLS core under Tauri, per the feasibility PoC), and is the right path *if* group chat becomes a real requirement.
+- **Effort/risk if revisited later**: building a clean-room Marmot/MLS client (avoiding AGPL) is real engineering work — reusing the Rust/MLS core under Tauri, writing a native UI — not a small addition. Not worth starting without a concrete native-VD or group-chat driver.
+
+</details>
 
 ## 📜 Notes
-- A short, time-boxed research task (about 2-3 days), not a build. Highest uncertainty. Its findings feed a future build ticket.
-- NIP-44 alone has no forward secrecy; Double Ratchet adds it but is research-grade on Nostr today.
+- Originally scoped as a 2-3 day time-boxed research task; answered by research already completed for a related "replicate White Noise" investigation, so no new work was needed here.
+- NIP-44 alone has no forward secrecy; this is still true and unchanged by this resolution — it's simply not being addressed via Double Ratchet.
 
 ## 📚 Resources
 - https://github.com/nostr-protocol/nips/pull/1206 ; https://github.com/mmalmi/nostr-double-ratchet ; https://nips.nostr.com/ee
+- docs/chat-marmot-strategy.md ; docs/chat-marmot-feasibility-plan.md ; docs/chat-marmot-poc-findings.md
 ```
 
 ---
