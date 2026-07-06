@@ -42,6 +42,13 @@ const sortMessages = (list: ChatMessage[]) => {
  * falls back to "assume mine"). Unused by the Nostr transport, which derives
  * the peer's hex pubkey from `peerNpub` itself and never needs to guess.
  *
+ * Also returns `resolvedPeerId` — whichever identifier actually represents
+ * "the peer" for the active transport (their hex pubkey under Nostr, the
+ * passed-through `peerUserId` under WebSocket). Callers should use this
+ * (not their own transport-specific comparison) for any "is this message
+ * mine" UI logic, so that check never has to be duplicated/kept in sync by
+ * hand in more than one place.
+ *
  * Transport is chosen via `CHAT_TRANSPORT` (`src/config/api.ts`): the
  * WebSocket+Postgres backend (`ChatSocket`, default) or NIP-17 gift-wrapped
  * Nostr DMs (`NostrDmSocket`, opt-in via `VITE_CHAT_TRANSPORT=nostr`, T5).
@@ -275,5 +282,8 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 		return true;
 	}, [scheduleTimeout, markFailed]);
 
-	return { messages, status, error, sendMessage, retryMessage };
+	const resolvedPeerId: string | number | null =
+		CHAT_TRANSPORT === "nostr" ? (peerNpub ? convertToHex(peerNpub) : null) : peerUserId;
+
+	return { messages, status, error, sendMessage, retryMessage, resolvedPeerId };
 }

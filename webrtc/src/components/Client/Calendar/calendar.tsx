@@ -173,8 +173,13 @@ export default function Calendar() {
   const [showPaymentModal, setShowPaymentModal] = useState(false);
 
   // -- chat (encrypted WebSocket, Postgres-backed; replaces Nostr NIP-04 DMs)
-  const { messages: liveMessages, status: chatStatus, sendMessage: sendChat, retryMessage: retryChat } =
-    useChat(chatOpen ? lawyerNpub : null, peerUserId);
+  const {
+    messages: liveMessages,
+    status: chatStatus,
+    sendMessage: sendChat,
+    retryMessage: retryChat,
+    resolvedPeerId,
+  } = useChat(chatOpen ? lawyerNpub : null, peerUserId);
   const loadingMessages = chatStatus === "connecting";
   const messages: ChatMessage[] = useMemo(
     () =>
@@ -182,11 +187,11 @@ export default function Calendar() {
         id: String(m.id),
         content: m.body,
         timestamp: Math.floor(new Date(m.created_at).getTime() / 1000),
-        isMe: peerUserId !== null ? m.sender_user_id !== peerUserId : false,
+        isMe: resolvedPeerId !== null ? m.sender_user_id !== resolvedPeerId : false,
         status: m.status,
         clientId: m.clientId,
       })),
-    [liveMessages, peerUserId]
+    [liveMessages, resolvedPeerId]
   );
 
   // -- onchain state
@@ -522,7 +527,7 @@ export default function Calendar() {
             <ChevronLeftIcon />
           </IconButton>
 
-          <Typography variant="h6" fontWeight={600}>
+          <Typography variant="h6" sx={{ fontWeight: 600 }}>
             {format(currentDate, "MMMM yyyy")}
           </Typography>
 
@@ -616,7 +621,7 @@ export default function Calendar() {
           Back to Calendar
         </Button>
 
-        <Typography variant="h6" fontWeight={600} sx={{ mb: 2.5 }}>
+        <Typography variant="h6" sx={{ fontWeight: 600, mb: 2.5 }}>
           {format(selectedDate, "EEEE, MMMM d, yyyy")}
         </Typography>
 
@@ -683,7 +688,7 @@ export default function Calendar() {
               <Box sx={{ mb: 2 }}>
                 <Alert severity="info" sx={{ mb: 1.5 }}>
                   Selected:{" "}
-                  <Box component="span" fontWeight={600}>
+                  <Box component="span" sx={{ fontWeight: 600 }}>
                     {selectedSlot.display}
                   </Box>
                 </Alert>
@@ -709,7 +714,7 @@ export default function Calendar() {
               }}
             >
               <Typography variant="body2" color="text.secondary">
-                <Box component="span" fontWeight={600}>
+                <Box component="span" sx={{ fontWeight: 600 }}>
                   {availableSlots.length}
                 </Box>{" "}
                 time slot{availableSlots.length !== 1 ? "s" : ""} available
@@ -875,20 +880,20 @@ export default function Calendar() {
                 "&:hover": { opacity: 0.85 },
               }}
             />
-            <Typography variant="h6" fontWeight={700}>
+            <Typography variant="h6" sx={{ fontWeight: 700 }}>
               {lawyer.name}
             </Typography>
           </Box>
 
           {/* Info rows */}
           <Stack spacing={1}>
-            <Stack direction="row" spacing={1} alignItems="flex-start">
+            <Stack direction="row" spacing={1} sx={{ alignItems: "flex-start" }}>
               <AccessTimeIcon sx={{ color: "text.secondary", fontSize: 18, mt: 0.25 }} />
               <Typography variant="body2" color="text.secondary">
                 1 hour duration
               </Typography>
             </Stack>
-            <Stack direction="row" spacing={1} alignItems="flex-start">
+            <Stack direction="row" spacing={1} sx={{ alignItems: "flex-start" }}>
               <VideocamOutlinedIcon sx={{ color: "text.secondary", fontSize: 18, mt: 0.25 }} />
               <Typography variant="body2" color="text.secondary">
                 Web conferencing details provided upon confirmation.
@@ -937,7 +942,7 @@ export default function Calendar() {
                   flexShrink: 0,
                 }}
               />
-              <Typography variant="caption" color="success.dark" fontWeight={600} noWrap>
+              <Typography variant="caption" color="success.dark" noWrap sx={{ fontWeight: 600 }}>
                 Logged in as {clientDisplayName || "client"}
               </Typography>
             </Box>
@@ -988,8 +993,7 @@ export default function Calendar() {
           <Stack
             direction="row"
             spacing={1}
-            alignItems="center"
-            sx={{ mt: "auto", pt: 1 }}
+            sx={{ alignItems: "center", mt: "auto", pt: 1 }}
           >
             <Typography
               variant="caption"
@@ -1049,13 +1053,13 @@ export default function Calendar() {
 
               {/* Availability legend */}
               {!selectedDate && (
-                <Stack direction="row" spacing={3} sx={{ mt: 2 }} flexWrap="wrap">
+                <Stack direction="row" spacing={3} sx={{ mt: 2, flexWrap: "wrap" }}>
                   {[
                     { color: "success.main", label: "Slots available" },
                     { color: "warning.main", label: "Limited availability" },
                     { color: "error.main", label: "Fully booked" },
                   ].map(({ color, label }) => (
-                    <Stack key={label} direction="row" spacing={0.5} alignItems="center">
+                    <Stack key={label} direction="row" spacing={0.5} sx={{ alignItems: "center" }}>
                       <Box
                         sx={{
                           width: 10,
@@ -1155,7 +1159,7 @@ export default function Calendar() {
                     >
                       <ListItemText
                         primary={
-                          <Typography variant="body2" fontWeight={600}>
+                          <Typography variant="body2" sx={{ fontWeight: 600 }}>
                             {format(new Date(booking.start_time), "EEEE, MMMM d, yyyy")}
                           </Typography>
                         }
@@ -1205,7 +1209,7 @@ export default function Calendar() {
             justifyContent: "space-between",
           }}
         >
-          <Typography variant="subtitle2" fontWeight={600}>
+          <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
             NIP-17 Encrypted
           </Typography>
           <Button size="small" onClick={() => setChatOpen(false)}>
@@ -1389,14 +1393,14 @@ export default function Calendar() {
             {[
               <>
                 Download the form:{" "}
-                <Box component="span" fontWeight={600}>
+                <Box component="span" sx={{ fontWeight: 600 }}>
                   Qualified Beneficiary Declaration
                 </Box>
               </>,
               "Fill out and notarize the declaration.",
               <>
                 Upload the completed declaration along with your{" "}
-                <Box component="span" fontWeight={600}>
+                <Box component="span" sx={{ fontWeight: 600 }}>
                   Certificate of Indigency
                 </Box>{" "}
                 below.
@@ -1512,12 +1516,14 @@ export default function Calendar() {
         anchor="bottom"
         open={showLawyerDetails}
         onClose={() => setShowLawyerDetails(false)}
-        PaperProps={{
-          sx: {
-            maxHeight: "60%",
-            borderRadius: "12px 12px 0 0",
-            px: { xs: 2, sm: 4 },
-            pb: 4,
+        slotProps={{
+          paper: {
+            sx: {
+              maxHeight: "60%",
+              borderRadius: "12px 12px 0 0",
+              px: { xs: 2, sm: 4 },
+              pb: 4,
+            },
           },
         }}
       >
@@ -1562,7 +1568,7 @@ export default function Calendar() {
               borderColor: "primary.main",
             }}
           />
-          <Typography variant="h6" fontWeight={700}>
+          <Typography variant="h6" sx={{ fontWeight: 700 }}>
             {lawyer.name}
           </Typography>
           {lawyer.about && (
@@ -1596,9 +1602,11 @@ export default function Calendar() {
                   value={lawyer.npub}
                   size="small"
                   fullWidth
-                  inputProps={{
-                    readOnly: true,
-                    style: { fontFamily: "monospace", fontSize: "0.78rem" },
+                  slotProps={{
+                    htmlInput: {
+                      readOnly: true,
+                      style: { fontFamily: "monospace", fontSize: "0.78rem" },
+                    },
                   }}
                 />
                 <IconButton

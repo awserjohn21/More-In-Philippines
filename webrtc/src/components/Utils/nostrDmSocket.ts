@@ -1,4 +1,5 @@
-import { SimplePool, nip19, nip17, getPublicKey, type Event as NostrEvent, type SubCloser } from "nostr-tools";
+import { SimplePool, nip19, nip17, getPublicKey, type Event as NostrEvent } from "nostr-tools";
+import type { SubCloser } from "nostr-tools/abstract-pool";
 import type { ChatMessage, ChatSocketHandlers } from "./chatSocket";
 import { idCompare } from "./chatMessageOrder";
 import { convertToHex, fetchDmRelays, DEFAULT_RELAYS } from "./NostrUtilsGlobal";

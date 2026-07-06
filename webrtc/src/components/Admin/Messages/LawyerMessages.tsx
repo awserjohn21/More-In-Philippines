@@ -101,7 +101,10 @@ export default function LawyerMessages() {
   const activeConv = conversations.find((c) => c.peerNpub === selectedNpub) ?? null;
 
   // Live thread for the selected conversation (history + realtime over WebSocket).
-  const { messages, status, sendMessage, retryMessage } = useChat(selectedNpub, activeConv?.peerUserId ?? null);
+  const { messages, status, sendMessage, retryMessage, resolvedPeerId } = useChat(
+    selectedNpub,
+    activeConv?.peerUserId ?? null,
+  );
 
   // ── fetch conversations ────────────────────────────────────────────────────
 
@@ -226,7 +229,7 @@ export default function LawyerMessages() {
         {loadPhase === "empty" && (
           <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 1, py: 6, px: 3 }}>
             <ForumOutlinedIcon sx={{ fontSize: 40, color: "text.disabled" }} />
-            <Typography variant="body2" color="text.secondary" textAlign="center">
+            <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center" }}>
               No messages yet. Clients who book appointments will appear here.
             </Typography>
           </Box>
@@ -272,12 +275,11 @@ export default function LawyerMessages() {
                 </Avatar>
 
                 <Box sx={{ flex: 1, minWidth: 0 }}>
-                  <Stack direction="row" justifyContent="space-between" alignItems="baseline">
+                  <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "baseline" }}>
                     <Typography
                       variant="body2"
-                      fontWeight={conv.unread > 0 ? 700 : 500}
                       noWrap
-                      sx={{ maxWidth: "70%" }}
+                      sx={{ maxWidth: "70%", fontWeight: conv.unread > 0 ? 700 : 500 }}
                     >
                       {conv.displayName}
                     </Typography>
@@ -288,7 +290,7 @@ export default function LawyerMessages() {
                     )}
                   </Stack>
 
-                  <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mt: 0.25 }}>
+                  <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center", mt: 0.25 }}>
                     <Typography
                       variant="caption"
                       color="text.secondary"
@@ -376,7 +378,7 @@ export default function LawyerMessages() {
             {avatarLetter(activeConv.peerNpub)}
           </Avatar>
           <Box>
-            <Typography variant="body2" fontWeight={700}>
+            <Typography variant="body2" sx={{ fontWeight: 700 }}>
               {activeConv.displayName}
             </Typography>
             <Typography
@@ -387,7 +389,7 @@ export default function LawyerMessages() {
               {shortNpub(activeConv.peerNpub)}
             </Typography>
           </Box>
-          <Stack direction="row" alignItems="center" spacing={0.5} sx={{ ml: "auto" }}>
+          <Stack direction="row" spacing={0.5} sx={{ alignItems: "center", ml: "auto" }}>
             <LockOutlinedIcon sx={{ fontSize: 14, color: "text.disabled" }} />
             <Typography variant="caption" color="text.disabled">
               {status === "open"
@@ -416,7 +418,7 @@ export default function LawyerMessages() {
           }}
         >
           {messages.map((msg, i) => {
-            const isMe = msg.sender_user_id !== activeConv.peerUserId;
+            const isMe = resolvedPeerId !== null ? msg.sender_user_id !== resolvedPeerId : true;
             const date = new Date(msg.created_at);
             const prevMsg = messages[i - 1];
             const showDate =
@@ -568,8 +570,8 @@ export default function LawyerMessages() {
           <IconButton edge="start" onClick={() => navigate("/admin/dashboard")} sx={{ mr: 1.5 }}>
             <ArrowBackIcon />
           </IconButton>
-          <Stack direction="row" alignItems="center" spacing={1} sx={{ flexGrow: 1 }}>
-            <Typography variant="h6" fontWeight={700}>
+          <Stack direction="row" spacing={1} sx={{ alignItems: "center", flexGrow: 1 }}>
+            <Typography variant="h6" sx={{ fontWeight: 700 }}>
               Client Messages
             </Typography>
             <LockOutlinedIcon sx={{ fontSize: 16, color: "text.disabled" }} />

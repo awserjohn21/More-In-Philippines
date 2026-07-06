@@ -60,7 +60,7 @@ export async function acquireWithRecovery(opts: AcquireOptions): Promise<MediaSt
   }
 
   // ── Tier 2: Relax video to ideal device (drop exact constraint) ─────────────
-  if (constraints.video && constraints.video !== false) {
+  if (constraints.video) {
     try {
       attempted.push("tier2-relaxed-video");
       closeAudioContexts();

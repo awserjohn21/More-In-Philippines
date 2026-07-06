@@ -86,6 +86,16 @@ describe('useChat optimistic send', () => {
     expect(mockSend).toHaveBeenCalledWith('hello there');
   });
 
+  it('resolvedPeerId passes the WebSocket transport\'s peerUserId straight through (T7 live-verification regression)', () => {
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+    expect(result.current.resolvedPeerId).toBe(42);
+  });
+
+  it('resolvedPeerId is null when peerUserId is not yet known', () => {
+    const { result } = renderHook(() => useChat('npub1peer', null));
+    expect(result.current.resolvedPeerId).toBeNull();
+  });
+
   it('reconciles the optimistic entry once the server echo arrives, with no duplicate', () => {
     const { result } = renderHook(() => useChat('npub1peer', 42));
 
@@ -266,6 +276,15 @@ describe('useChat — Nostr transport', () => {
 
     expect(NostrDmSocket).toHaveBeenCalled();
     expect(ChatSocket).not.toHaveBeenCalled();
+  });
+
+  it('resolvedPeerId is the peer\'s hex pubkey, not the (unused, WS-only) peerUserId (T7 live-verification regression)', () => {
+    // This is the exact bug found in live verification: LawyerMessages.tsx/calendar.tsx
+    // compared a real hex sender_user_id against a numeric peerUserId (always mismatched,
+    // or forced null), making every message misattribute. resolvedPeerId must resolve to
+    // the real hex pubkey under Nostr regardless of what peerUserId (a WS-only concept) is.
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+    expect(result.current.resolvedPeerId).toBe('hex-npub1peer');
   });
 
   it('surfaces an unavailable status for a NIP-07 signer, constructing no socket at all', () => {
