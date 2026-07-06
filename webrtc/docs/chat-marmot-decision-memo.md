@@ -1,6 +1,6 @@
 # Decision Memo — Web chat: NIP-17 → Marmot/MLS (White Noise via MDK-over-WASM)
 
-**Status: DECIDED (pending named verification items below).** Supersedes the
+**Status: DECIDED.** Supersedes the
 "wait / native-only" recommendation in `chat-nostr-epic.md` (T6) and
 `chat-marmot-strategy.md` for the **web** path. Companion docs:
 `chat-marmot-strategy.md`, `chat-marmot-feasibility-plan.md`,
@@ -11,9 +11,9 @@ Pivot the MIL - Online **web** chat off NIP-17 onto **Marmot/MLS (MLS-over-Nostr
 using `mdk-core` compiled to WebAssembly — the same protocol family VD-mobile
 will run via `whitenoise-rs`. The shipped NIP-17 stack (T1–T5) becomes the
 **fallback behind the `CHAT_TRANSPORT` flag, not the primary**. Licensing:
-MIL - Online web will be open-sourced under AGPL-3.0 (accepted), so we **reuse
-`mdk-core` directly** — the fastest, PoC-proven path — instead of clean-rooming
-on OpenMLS.
+`mdk-core` and OpenMLS are **MIT**, so reusing them keeps MIL - Online web
+**proprietary** (no AGPL) — we **reuse `mdk-core` directly**, the fastest,
+PoC-proven path, rather than clean-rooming on OpenMLS. (See §5.)
 
 ## 2. Why pivot — the forcing function
 - **Primary — cross-platform interop.** Same `nsec`, but NIP-17 (kind 1059 → 14
@@ -43,13 +43,12 @@ on OpenMLS.
 - **`marmot-ts` (TypeScript Marmot impl) — rejected.** Repo self-warns: Alpha,
   under heavy development, "API subject to breaking changes without notice,"
   relies on `ts-mls`, "not for production." Attorney rejected.
-- **Clean-room MLS on OpenMLS (permissive) + own NIP-EE wiring — not chosen.**
-  Viable and keeps AGPL out, but is real from-spec engineering, not PoC-proven,
-  and the licensing constraint that motivated it (keeping web proprietary) no
-  longer applies.
-- **`mdk-core` (Rust White Noise/Marmot core) via WASM — CHOSEN.** PoC-proven,
-  reuses the same core VD-mobile uses → maximum web↔mobile interop fidelity,
-  fastest route to MVP.
+- **Clean-room MLS on OpenMLS + own NIP-EE wiring — not chosen.** Viable, but
+  real from-spec engineering and not PoC-proven — and unnecessary: `mdk-core` is
+  MIT, so there was never an AGPL constraint to engineer around (see §5).
+- **`mdk-core` (the MIT Marmot toolkit core, on OpenMLS) via WASM — CHOSEN.**
+  PoC-proven, and `whitenoise-rs` (VD-mobile's likely core) is itself built on
+  MDK → maximum web↔mobile interop fidelity, fastest route to MVP.
 
 ## 4. Platform reality
 White Noise support today: Android ✅, iOS ✅; **web, macOS, Windows, Linux =
@@ -58,31 +57,30 @@ covers Android/iOS natively via `whitenoise-rs`. Web is "planned" upstream, so
 **we implement web support ourselves via WebAssembly** — which is exactly what
 AD-54 validated.
 
-## 5. Licensing decision (resolved)
-AGPL-3.0 binds **each program that bundles the code**, per-program:
-- VD-mobile links `whitenoise-rs` → VD is AGPL-bound (already accepted).
-- AD-54 bundles `mdk-core` (same AGPL codebase) into the **MIL - Online web app**
-  → MIL - Online web becomes a program incorporating AGPL, so **MIL - Online web
-  inherits AGPL** (must offer its source under AGPL; the network clause triggers
-  on *serving* it, not just distributing a binary).
+## 5. Licensing (resolved — the toolkit is MIT)
+Verified against the canonical `marmot-protocol/*` repos (GitHub license API,
+crates.io API, raw LICENSE files):
+- **MDK / `mdk-core`** (the reusable toolkit) = **MIT**; **OpenMLS** = **MIT**.
+- **`whitenoise-rs`** (the White Noise app's Rust core) = **AGPL-3.0**;
+  **`whitenoise`** (the app) = **AGPL-3.0**.
 
-**Decision: accepted** — both VD and MIL - Online web will be open-sourced under
-AGPL, so we reuse `mdk-core` directly. This **overrides** the earlier
-T6/strategy recommendation to avoid AGPL via OpenMLS-from-spec — that was
-contingent on MIL - Online staying proprietary, which is no longer the
-constraint.
+The AD-54 PoC and the web build use **`mdk-core` (MIT)** plus our own
+UI/relay/storage — **not** `whitenoise-rs`. So **MIL - Online web carries no
+copyleft and stays proprietary**: there is no AGPL obligation and no whole-app
+open-sourcing. AGPL applies only to the White Noise *application* code, which we
+do not use.
 
-**Consequence to acknowledge (not re-decide):** AGPL is not per-module — linking
-`mdk-core` into the web app makes the *entire combined MIL - Online web app* (auth,
-bookings, payments, admin — not just the chat) subject to AGPL source-offer
-obligations. That is a bigger commitment than open-sourcing VD alone.
+> Earlier drafts of this memo and the research docs called "the toolkit" AGPL.
+> That conflated the **MIT toolkit (MDK/`mdk-core`)** with the **AGPL app core
+> (`whitenoise-rs`)** — different artifacts. Corrected here.
 
-**Verification TODO before build kickoff:**
-- Confirm exact licenses of `mdk-core`, `mdk-memory-storage`, and OpenMLS
-  (docs assert toolkit = AGPL, OpenMLS = permissive "to confirm").
-- Confirm the firm/business formally accepts open-sourcing the *whole* MIL - Online
-  web app, and that AGPL §13 network-clause compliance (public source offer) is
-  planned.
+**VD-mobile note:** if VD links `whitenoise-rs` (AGPL) it becomes AGPL-bound;
+alternatively VD can build on MDK (MIT) directly and stay proprietary. That is a
+mobile-side choice, out of scope for this web decision.
+
+**Sources:** `marmot-protocol/mdk` (MIT), crates.io `mdk-core` v0.8.0 (MIT),
+`openmls/openmls` (MIT), `marmot-protocol/whitenoise-rs` (AGPL-3.0),
+`marmot-protocol/whitenoise` (AGPL-3.0).
 
 ## 6. What the PoC proved / didn't (from chat-marmot-poc-findings.md)
 - **Proved:** `mdk-core` compiles to `wasm32`; full create-group + encrypt +
@@ -98,8 +96,7 @@ obligations. That is a bigger commitment than open-sourcing VD alone.
 ~**a few weeks for one capable developer** to a working web MVP, then interop
 testing + security review before production. Risks: protocol is pre-release and
 evolving; media (images) complicate the WASM build (defer, off for MVP); interop
-against a moving upstream; AGPL compliance execution; the from-scratch relay +
-IndexedDB-snapshot plumbing.
+against a moving upstream; the from-scratch relay + IndexedDB-snapshot plumbing.
 
 ## 8. Impact on the shipped NIP-17 work (T1–T5)
 Keep NIP-17 as the fallback behind `CHAT_TRANSPORT`; do **not** delete it.
@@ -110,11 +107,11 @@ Keep NIP-17 as the fallback behind `CHAT_TRANSPORT`; do **not** delete it.
 
 ## 9. Recommendation / next step
 Proceed to a **Step-2 build plan** (new ticket, e.g. AD-55) for the MLS-over-WASM
-web chat. Before build kickoff: close the §5 verification TODOs and reconcile the
-now-stale docs (T6 resolution, `chat-marmot-strategy.md`) to record this pivot.
+web chat. Licensing (§5) is confirmed; the docs are reconciled. Remaining before
+build kickoff: confirm VD-mobile's protocol commitment (the interop driver) and
+complete the NIP-17 fallback live verification.
 
 ## 10. Open items
-- License verification + firm sign-off on open-sourcing the whole web app (§5).
 - Is **group chat** a near-term requirement? MLS's biggest edge is groups; even
   1:1-only, the pivot still buys interop + forward secrecy.
 - Trim the ~2.4 MB wasm (drop image code) — bundle-size budget for the web app.

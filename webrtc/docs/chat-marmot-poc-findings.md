@@ -80,5 +80,7 @@ hold, the NIP-17 plan remains the fallback for the web chat.
   output `"Hi Bob!"` with a success exit.
 - A browser build (`wasm-pack --target web`) plus `index.html` is ready for the
   in-browser and VD-WebView confirmation.
-- All artifacts are in a scratch folder outside the repo; the AGPL toolkit was
-  used as a dependency, not copied into the project.
+- All artifacts are in a scratch folder outside the repo; `mdk-core` /
+  `mdk-memory-storage` (both **MIT**, on MIT OpenMLS) were used as dependencies,
+  not copied into the project. (The AGPL-3.0 code is the separate White Noise
+  *app*/`whitenoise-rs`, which the PoC does not use.)
