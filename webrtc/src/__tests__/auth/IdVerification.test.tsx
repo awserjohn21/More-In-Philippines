@@ -1,0 +1,136 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+
+import IdVerification from '../../components/Admin/Auth/signup/idVerification';
+import api from '../../components/Utils/apiClient';
+import { useIdState } from '../../components/States/AuthStates';
+import { showAlert } from '../../components/Utils/AlertContext';
+
+// apiClient.ts transitively imports config/api.ts, which reads import.meta.env (Vite-only
+// syntax Jest can't execute) — so this mock reimplements extractApiError's logic rather
+// than requireActual-ing the real module.
+jest.mock('../../components/Utils/apiClient', () => ({
+  __esModule: true,
+  default: {
+    post: jest.fn(),
+  },
+  extractApiError: jest.fn((err: unknown) => (err instanceof Error ? err.message : 'An unexpected error occurred.')),
+}));
+
+jest.mock('../../components/Utils/AlertContext', () => ({
+  showAlert: jest.fn(),
+}));
+
+const mockedApi = api as unknown as { post: jest.Mock };
+const mockedShowAlert = showAlert as jest.Mock;
+
+/** Selects a fake file into the QR upload input, exercising the same FileReader path a real upload would. */
+async function uploadFakeQrPhoto() {
+  const file = new File(['qr-bytes'], 'qr.jpg', { type: 'image/jpeg' });
+  const input = document.getElementById('ibp_qr') as HTMLInputElement;
+  await userEvent.upload(input, file);
+  // FileReader resolves asynchronously even in jsdom.
+  await waitFor(() => expect(input.files?.[0]).toBe(file));
+}
+
+describe('IdVerification (IBP QR-scan step)', () => {
+  beforeEach(() => {
+    useIdState.setState({ formData: { id: '' } });
+    mockedApi.post.mockReset();
+    mockedShowAlert.mockReset();
+  });
+
+  it('warns and does not call the API if submitted with no QR photo selected', async () => {
+    const onNext = jest.fn();
+    render(<IdVerification onNext={onNext} onPrev={jest.fn()} />);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Verify' }));
+
+    expect(mockedShowAlert).toHaveBeenCalledWith(
+      'Please select a close-up photo of the QR code first',
+      'warning'
+    );
+    expect(mockedApi.post).not.toHaveBeenCalled();
+    expect(onNext).not.toHaveBeenCalled();
+  });
+
+  it('writes the IBP photo (not the QR photo) into formData.id and advances on a valid match', async () => {
+    mockedApi.post.mockResolvedValue({
+      data: { valid: true, name: 'Juan Dela Cruz', roll_number: '00000', photo_base64: 'data:image/jpeg;base64,IBP_PHOTO' },
+    });
+    const onNext = jest.fn();
+    render(<IdVerification onNext={onNext} onPrev={jest.fn()} />);
+
+    await uploadFakeQrPhoto();
+    await userEvent.click(screen.getByRole('button', { name: 'Verify' }));
+
+    await waitFor(() => expect(onNext).toHaveBeenCalled());
+    expect(useIdState.getState().formData.id).toBe('data:image/jpeg;base64,IBP_PHOTO');
+    expect(mockedShowAlert).toHaveBeenCalledWith('IBP ID verified', 'success');
+  });
+
+  it('advances but warns explicitly when the IBP record matched but no photo could be fetched', async () => {
+    mockedApi.post.mockResolvedValue({
+      data: { valid: true, name: 'Juan Dela Cruz', roll_number: '00000', photo_base64: null },
+    });
+    const onNext = jest.fn();
+    render(<IdVerification onNext={onNext} onPrev={jest.fn()} />);
+
+    await uploadFakeQrPhoto();
+    await userEvent.click(screen.getByRole('button', { name: 'Verify' }));
+
+    await waitFor(() => expect(onNext).toHaveBeenCalled());
+    expect(mockedShowAlert).toHaveBeenCalledWith(
+      'IBP record matched, but the reference photo could not be retrieved. Continuing with your uploaded ID card as the reference photo instead.',
+      'warning'
+    );
+    expect(mockedShowAlert).not.toHaveBeenCalledWith('IBP ID verified', 'success');
+    expect(useIdState.getState().formData.id).toBe('');
+  });
+
+  it('does not advance and leaves formData.id untouched when no matching IBP record is found', async () => {
+    mockedApi.post.mockResolvedValue({ data: { valid: false } });
+    const onNext = jest.fn();
+    render(<IdVerification onNext={onNext} onPrev={jest.fn()} />);
+
+    await uploadFakeQrPhoto();
+    await userEvent.click(screen.getByRole('button', { name: 'Verify' }));
+
+    await waitFor(() =>
+      expect(mockedShowAlert).toHaveBeenCalledWith(
+        'No matching IBP record found. You can continue and upload your ID card instead.',
+        'warning'
+      )
+    );
+    expect(onNext).not.toHaveBeenCalled();
+    expect(useIdState.getState().formData.id).toBe('');
+  });
+
+  it('shows the extracted API error plus a self-upload hint, and leaves formData.id untouched, when the request errors (e.g. no QR found)', async () => {
+    mockedApi.post.mockRejectedValue(new Error('QR decode error'));
+    const onNext = jest.fn();
+    render(<IdVerification onNext={onNext} onPrev={jest.fn()} />);
+
+    await uploadFakeQrPhoto();
+    await userEvent.click(screen.getByRole('button', { name: 'Verify' }));
+
+    await waitFor(() =>
+      expect(mockedShowAlert).toHaveBeenCalledWith(
+        'QR decode error You can continue and upload your ID card instead.',
+        'danger'
+      )
+    );
+    expect(onNext).not.toHaveBeenCalled();
+    expect(useIdState.getState().formData.id).toBe('');
+  });
+
+  it('lets the lawyer skip straight to the self-upload step without calling the API', async () => {
+    const onNext = jest.fn();
+    render(<IdVerification onNext={onNext} onPrev={jest.fn()} />);
+
+    await userEvent.click(screen.getByRole('button', { name: "Skip — I'll upload my ID card instead" }));
+
+    expect(mockedApi.post).not.toHaveBeenCalled();
+    expect(onNext).toHaveBeenCalled();
+  });
+});
