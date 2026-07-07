@@ -13,6 +13,7 @@ import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import { keyframes } from "@mui/system";
 
 import { SignupProps } from "../../../Props/SignupProps";
+import IdVerification from "./idVerification";
 
 // ── Country list ──────────────────────────────────────────────────────────────
 // Philippines is pinned first (primary market). All 195 UN-recognised states follow
@@ -219,7 +220,7 @@ import { useAffidavitState, useIdState } from "../../../States/AuthStates";
 import { uploadAffidavitFile, createAffidavitSubmission } from "../../../Screening/affidavitApi";
 import { extractApiError } from "../../../Utils/apiClient";
 
-type Phase = "form" | "generating" | "preview" | "upload" | "submitting";
+type Phase = "form" | "ibp_scan" | "generating" | "preview" | "upload" | "submitting";
 
 const float = keyframes`
   0%, 100% { transform: translateY(0); }
@@ -239,6 +240,7 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
     const [searchParams] = useSearchParams();
 
     const [phase, setPhase] = useState<Phase>("form");
+    const [ibpAttempted, setIbpAttempted] = useState(false);
     const [pdfBlobUrl, setPdfBlobUrl] = useState<string>("");
     const [uploadFile, setUploadFile] = useState<File | null>(null);
     const [error, setError] = useState("");
@@ -561,6 +563,7 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
 
     const phaseSubtitle: Record<Phase, string> = {
         form:       "Enter your legal details. These will be embedded in your affidavit document.",
+        ibp_scan:   "Scan your IBP QR code to verify your identity against official records.",
         generating: "Please wait while your affidavit is being prepared.",
         preview:    "Your affidavit is generated. Print, sign, notarize, and apostille it — then upload the scan.",
         upload:     "Upload a clear scan of your signed, notarized, and apostilled affidavit.",
@@ -592,6 +595,15 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
                 </Typography>
 
                 {error && <Alert severity="error" sx={{ mb: 2.5 }}>{error}</Alert>}
+
+                {/* ── Phase: IBP QR scan (Philippine lawyers only; runs in addition to,
+                    not instead of, the ID-card self-upload below) ── */}
+                {phase === "ibp_scan" && (
+                    <IdVerification
+                        onNext={() => setPhase("form")}
+                        onPrev={() => setPhase("form")}
+                    />
+                )}
 
                 {/* ── Phase: Form ── */}
                 {phase === "form" && (
@@ -629,7 +641,14 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
                         <Autocomplete<CountryOption>
                             options={COUNTRIES}
                             value={COUNTRIES.find(c => c.label === formData.country) ?? null}
-                            onChange={(_, val) => setFormData("country", val?.label ?? "")}
+                            onChange={(_, val) => {
+                                const country = val?.label ?? "";
+                                setFormData("country", country);
+                                if (country === "Philippines" && !ibpAttempted) {
+                                    setIbpAttempted(true);
+                                    setPhase("ibp_scan");
+                                }
+                            }}
                             getOptionLabel={(opt) => opt.label}
                             isOptionEqualToValue={(opt, val) => opt.label === val.label}
                             renderOption={(props, opt) => (
