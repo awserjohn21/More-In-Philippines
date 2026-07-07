@@ -143,18 +143,22 @@ We need to turn a user's Nostr identity into MLS credentials, publish key packag
 
 ```md
 # M5 — MlsChatSocket transport + useChat integration
+## ✅ STATUS: DONE — src/components/Utils/mlsChatSocket.ts
 ## 💡 Story
 Wire M1–M4 into a MlsChatSocket that implements the existing chat transport contract, so the UI runs on MLS behind CHAT_TRANSPORT="mls" with no UI rewrite.
 ## 🛠️ Acceptance Criteria
-- [ ] MlsChatSocket: constructor(peerNpub, handlers), send(body):boolean, close():void; drives onOpen/onHistory/onMessage/onError/onClose/onReconnected like NostrDmSocket.
-- [ ] Widen CHAT_TRANSPORT to "websocket" | "nostr" | "mls" (config/api.ts) + .env.example line.
-- [ ] useChat: add MlsChatSocket to the socketRef union (L72), the construction ternary (L246), and an MLS branch for resolvedPeerId/is-mine (L116-121, L285-286) if MLS sender id ≠ hex pubkey.
-- [ ] Emits ChatMessage rows compatible with optimistic send, retry, and the read cache.
+- [x] MlsChatSocket: constructor(peerNpub, handlers), send(body):boolean, close():void; drives onOpen/onMessage/onError/onClose. (onReconnected/connection-state parity → M6.)
+- [x] Widen CHAT_TRANSPORT to "websocket" | "nostr" | "mls" (config/api.ts) + .env.example line.
+- [x] useChat: MlsChatSocket added to the socketRef union + construction ternary; the is-mine/resolvedPeerId/NIP-07 checks now use `usesNostrIdentity()` (nostr OR mls) — MLS sender id IS the hex pubkey, so the Nostr attribution path is reused unchanged.
+- [x] Emits ChatMessage rows compatible with optimistic send, retry, and the read cache (self-echo reconciles by body, same as the Nostr transport).
+- [x] Verified: jest unit suite (mocked engine/transport) for the socket contract; build/tsc/lint green; no new jest regressions.
 ## 📜 Notes
-- Product call sites (LawyerMessages.tsx:104, calendar.tsx:182) need no change if resolvedPeerId stays meaningful.
-- Keep the NIP-17 read-cache write-through (chatCache) for message history; MLS *group state* uses M2's separate store.
+- Group handshake (the crux): deterministic initiator = smaller hex pubkey creates the group + gift-wraps the welcome; the other joins via its inbox. onOpen fires once the group exists; sends before then are queued and flushed on ready.
+- Product call sites (LawyerMessages/calendar) needed no change (resolvedPeerId stays meaningful).
+- ACCEPTED LIMITATIONS (session-only, M2 deferred): the handshake re-runs each session and needs both parties to connect; if the peer never opened the chat (no key package published), the conversation stays "connecting". Richer connection-state/onReconnected is M6.
+- Jest: added `?url`/wasm-glue moduleNameMapper stubs so the useChat→mlsChatSocket→mlsEngine import graph loads in jsdom.
 ## 📚 Resources
-- src/hooks/useChat.ts ; src/components/Utils/chatSocket.ts (contract) ; src/config/api.ts
+- src/components/Utils/mlsChatSocket.ts ; src/hooks/useChat.ts ; src/config/api.ts ; src/__tests__/chat/mlsChatSocket.test.ts
 ```
 
 ---

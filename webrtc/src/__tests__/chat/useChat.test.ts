@@ -33,6 +33,13 @@ jest.mock('../../components/Utils/nostrDmSocket', () => ({
   sendNostrDm: jest.fn(),
 }));
 
+// Mocked so useChat's static import of it doesn't pull in the wasm/nostr-tools
+// chain (MlsChatSocket is covered by its own suite). The WS-focused tests here
+// never select the "mls" transport.
+jest.mock('../../components/Utils/mlsChatSocket', () => ({
+  MlsChatSocket: jest.fn().mockImplementation(() => ({ send: jest.fn(), close: jest.fn() })),
+}));
+
 jest.mock('../../components/Utils/chatCache', () => ({
   getCachedMessages: jest.fn(),
   putCachedMessages: jest.fn(),

@@ -41,7 +41,7 @@ export interface MlsMessage {
 
 /** Result of processing an incoming MLS event. */
 export type MlsIncoming =
-  | { type: "message"; sender: string; content: string; createdAt: number }
+  | { type: "message"; id: string; sender: string; content: string; createdAt: number }
   | { type: "control" };
 
 export interface MlsGroupInfo {

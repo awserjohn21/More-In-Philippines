@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ChatSocket, type ChatMessage, type ChatSocketHandlers } from "../components/Utils/chatSocket";
 import { idCompare } from "../components/Utils/chatMessageOrder";
 import { NostrDmSocket } from "../components/Utils/nostrDmSocket";
+import { MlsChatSocket } from "../components/Utils/mlsChatSocket";
 import { getCachedMessages, putCachedMessages } from "../components/Utils/chatCache";
 import { useTokenState } from "../components/States/AuthStates";
 import { getNamespacedAccountInfo } from "../components/Utils/AuthContext";
@@ -13,6 +14,15 @@ export type ChatStatus = "idle" | "connecting" | "open" | "closed" | "unavailabl
 const SEND_TIMEOUT_MS = 9_000;
 /** Sentinel attribution for optimistic entries: real Postgres serial ids and Nostr pubkeys are never this. */
 const OPTIMISTIC_SENDER_ID = -1;
+/**
+ * Transports keyed on the Nostr identity: `sender_user_id` is the sender's hex
+ * pubkey, the peer id is `convertToHex(peerNpub)`, and an nsec-based login is
+ * required (NIP-07 unsupported). Both NIP-17 (nostr) and Marmot/MLS (mls) share
+ * this model, so attribution/reconciliation logic treats them identically.
+ * A function (not a module-level const) so `CHAT_TRANSPORT` is read lazily at
+ * call time, not at import.
+ */
+const usesNostrIdentity = () => CHAT_TRANSPORT === "nostr" || CHAT_TRANSPORT === "mls";
 
 const sortMessages = (list: ChatMessage[]) => {
 	const next = [...list];
@@ -69,7 +79,7 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 	const [messages, setMessages] = useState<ChatMessage[]>([]);
 	const [status, setStatus] = useState<ChatStatus>("idle");
 	const [error, setError] = useState<string | null>(null);
-	const socketRef = useRef<ChatSocket | NostrDmSocket | null>(null);
+	const socketRef = useRef<ChatSocket | NostrDmSocket | MlsChatSocket | null>(null);
 	const peerUserIdRef = useRef(peerUserId);
 	const peerPubkeyHexRef = useRef<string | null>(null);
 	const nextTempIdRef = useRef(-1);
@@ -114,7 +124,7 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 			}
 
 			const isMine =
-				CHAT_TRANSPORT === "nostr"
+				usesNostrIdentity()
 					? incoming.sender_user_id !== peerPubkeyHexRef.current
 					: peerUserIdRef.current !== null
 						? incoming.sender_user_id !== peerUserIdRef.current
@@ -186,7 +196,7 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 
 		peerPubkeyHexRef.current = convertToHex(peerNpub);
 
-		if (CHAT_TRANSPORT === "nostr" && getNamespacedAccountInfo().signerType === "nip-07") {
+		if (usesNostrIdentity() && getNamespacedAccountInfo().signerType === "nip-07") {
 			// NIP-44/NIP-59 need raw private-key bytes, which NIP-07 never exposes.
 			setStatus("unavailable");
 			socketRef.current?.close();
@@ -243,7 +253,12 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 			// queue — see T3 plan for why.
 			onReconnected: () => retryAllFailed(),
 		};
-		const socket = CHAT_TRANSPORT === "nostr" ? new NostrDmSocket(peerNpub, handlers) : new ChatSocket(peerNpub, handlers);
+		const socket =
+			CHAT_TRANSPORT === "mls"
+				? new MlsChatSocket(peerNpub, handlers)
+				: CHAT_TRANSPORT === "nostr"
+					? new NostrDmSocket(peerNpub, handlers)
+					: new ChatSocket(peerNpub, handlers);
 		socketRef.current = socket;
 
 		return () => {
@@ -283,7 +298,7 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 	}, [scheduleTimeout, markFailed]);
 
 	const resolvedPeerId: string | number | null =
-		CHAT_TRANSPORT === "nostr" ? (peerNpub ? convertToHex(peerNpub) : null) : peerUserId;
+		usesNostrIdentity() ? (peerNpub ? convertToHex(peerNpub) : null) : peerUserId;
 
 	return { messages, status, error, sendMessage, retryMessage, resolvedPeerId };
 }

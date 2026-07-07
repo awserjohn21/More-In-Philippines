@@ -40,12 +40,16 @@ export const PRESENCE_WS_URL = toWebSocketBaseUrl(
 /** WebSocket base URL for the encrypted 1:1 chat. Shares the Rust backend origin. */
 export const CHAT_WS_URL = PRESENCE_WS_URL;
 /**
- * Chat transport (from VITE_CHAT_TRANSPORT). "nostr" opts into NIP-17
- * gift-wrapped DMs (T5); any other value (including unset) keeps the
- * existing WebSocket+Postgres transport, which stays the default until T7.
+ * Chat transport (from VITE_CHAT_TRANSPORT):
+ *  - "nostr" — NIP-17 gift-wrapped DMs (T5).
+ *  - "mls"   — Marmot/MLS over WebAssembly (AD-65).
+ *  - anything else (incl. unset) — the WebSocket+Postgres transport (default).
+ * "nostr" and "mls" both require an nsec-based login (no NIP-07 signer).
  */
-export const CHAT_TRANSPORT: "websocket" | "nostr" =
-	readEnv(import.meta.env.VITE_CHAT_TRANSPORT, "websocket") === "nostr" ? "nostr" : "websocket";
+export const CHAT_TRANSPORT: "websocket" | "nostr" | "mls" = ((): "websocket" | "nostr" | "mls" => {
+	const value = readEnv(import.meta.env.VITE_CHAT_TRANSPORT, "websocket");
+	return value === "nostr" || value === "mls" ? value : "websocket";
+})();
 
 const parsedPeerUrl = new URL(readEnv(import.meta.env.VITE_WS_URL_PEER, "ws://localhost:9000/peerjs"));
 

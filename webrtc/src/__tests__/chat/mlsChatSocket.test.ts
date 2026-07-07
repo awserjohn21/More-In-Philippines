@@ -1,0 +1,153 @@
+/**
+ * MlsChatSocket contract tests (AD-65 / M5). The wasm engine + relay transport
+ * are mocked (the real crypto+relay flow is covered by `npm run verify:mls-relay`);
+ * these assert MlsChatSocket drives the ChatSocketHandlers contract correctly:
+ * NIP-07 rejection, the deterministic-initiator handshake, onMessage mapping,
+ * queued-send-then-flush, and teardown.
+ */
+jest.mock("../../components/Utils/mlsEngine", () => ({
+	createEngine: jest.fn(),
+}));
+jest.mock("../../components/Utils/mlsTransport", () => ({
+	publishKeyPackage: jest.fn(async () => true),
+	fetchPeerKeyPackage: jest.fn(async () => null),
+	sendWelcome: jest.fn(async () => true),
+	sendGroupMessage: jest.fn(async () => true),
+	openInbox: jest.fn(),
+}));
+jest.mock("../../components/Utils/AuthContext", () => ({
+	getNamespacedAccountInfo: jest.fn(),
+}));
+jest.mock("../../components/Utils/NostrUtilsGlobal", () => ({
+	convertToHex: jest.fn((npub: string) => npub.replace("npub", "hex")),
+	fetchDmRelays: jest.fn(async () => ["wss://relay.one"]),
+	DEFAULT_RELAYS: ["wss://default"],
+}));
+jest.mock("nostr-tools", () => ({
+	nip19: { decode: jest.fn(() => ({ type: "nsec", data: new Uint8Array(32) })) },
+}));
+
+import { MlsChatSocket } from "../../components/Utils/mlsChatSocket";
+import { createEngine } from "../../components/Utils/mlsEngine";
+import {
+	publishKeyPackage,
+	fetchPeerKeyPackage,
+	sendWelcome,
+	sendGroupMessage,
+	openInbox,
+} from "../../components/Utils/mlsTransport";
+import { getNamespacedAccountInfo } from "../../components/Utils/AuthContext";
+import type { InboxHandlers } from "../../components/Utils/mlsTransport";
+import type { ChatSocketHandlers } from "../../components/Utils/chatSocket";
+
+const flush = async () => {
+	for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0));
+};
+
+// A fake MlsSession whose pubkey is configurable so we can force the
+// initiator/non-initiator branch (initiator = smaller hex pubkey).
+const makeSession = (ownHex: string) => ({
+	publicKeyHex: jest.fn(async () => ownHex),
+	createKeyPackage: jest.fn(async () => "{}"),
+	createGroup: jest.fn(async () => ({ mlsGroupId: "group-1", welcomeRumors: ["welcome-json"] })),
+	joinGroup: jest.fn(async () => ({ mlsGroupId: "group-1" })),
+	createMessage: jest.fn(async () => "message-event-json"),
+	processMessage: jest.fn(),
+	getGroups: jest.fn(async () => []),
+	getMessages: jest.fn(async () => []),
+});
+
+let inboxHandlers: Required<InboxHandlers>;
+const makeHandlers = (): ChatSocketHandlers => ({
+	onOpen: jest.fn(),
+	onClose: jest.fn(),
+	onHistory: jest.fn(),
+	onMessage: jest.fn(),
+	onError: jest.fn(),
+});
+
+beforeEach(() => {
+	jest.clearAllMocks();
+	(openInbox as jest.Mock).mockImplementation((...args: unknown[]) => {
+		inboxHandlers = args[4] as Required<InboxHandlers>;
+		return { refresh: jest.fn(async () => {}), close: jest.fn() };
+	});
+	(getNamespacedAccountInfo as jest.Mock).mockReturnValue({ signerType: "nsec", nsec: "nsec1xxx" });
+});
+
+test("rejects NIP-07 signers without setup", () => {
+	(getNamespacedAccountInfo as jest.Mock).mockReturnValue({ signerType: "nip-07" });
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+	expect(handlers.onError).toHaveBeenCalledWith("NIP07_UNSUPPORTED");
+	expect(createEngine).not.toHaveBeenCalled();
+});
+
+test("initiator (smaller pubkey) fetches peer key package, creates group, sends welcome, opens", async () => {
+	(createEngine as jest.Mock).mockResolvedValue(makeSession("aaa")); // own "hexPEER" > "aaa"? peer = npubPEER->hexPEER
+	(fetchPeerKeyPackage as jest.Mock).mockResolvedValue("peer-kp-json");
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers); // peer hex = "hexPEER"; own "aaa" < "hexPEER" => initiator
+	await flush();
+
+	expect(publishKeyPackage).toHaveBeenCalled();
+	expect(fetchPeerKeyPackage).toHaveBeenCalledWith("hexPEER", ["wss://relay.one"]);
+	expect(sendWelcome).toHaveBeenCalledWith("welcome-json", "hexPEER", expect.any(Uint8Array), ["wss://relay.one"]);
+	expect(handlers.onOpen).toHaveBeenCalledTimes(1);
+});
+
+test("non-initiator (larger pubkey) waits and opens on inbox onGroupJoined", async () => {
+	(createEngine as jest.Mock).mockResolvedValue(makeSession("zzz")); // own "zzz" > "hexPEER" => non-initiator
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+	await flush();
+
+	expect(fetchPeerKeyPackage).not.toHaveBeenCalled();
+	expect(handlers.onOpen).not.toHaveBeenCalled();
+
+	inboxHandlers.onGroupJoined({ mlsGroupId: "group-1" });
+	expect(handlers.onOpen).toHaveBeenCalledTimes(1);
+});
+
+test("maps an incoming MLS message to a ChatMessage", async () => {
+	(createEngine as jest.Mock).mockResolvedValue(makeSession("zzz"));
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+	await flush();
+
+	inboxHandlers.onMessage({ id: "evt1", sender: "hexPEER", content: "hi", createdAt: 1700000000 });
+	expect(handlers.onMessage).toHaveBeenCalledWith({
+		id: "evt1",
+		conversation_id: -1,
+		sender_user_id: "hexPEER",
+		body: "hi",
+		created_at: new Date(1700000000 * 1000).toISOString(),
+	});
+});
+
+test("send before the group is ready queues, then flushes on ready", async () => {
+	const session = makeSession("aaa");
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	(fetchPeerKeyPackage as jest.Mock).mockResolvedValue(null); // handshake stalls -> not ready
+	const handlers = makeHandlers();
+	const socket = new MlsChatSocket("npubPEER", handlers);
+	await flush();
+
+	expect(handlers.onOpen).not.toHaveBeenCalled();
+	expect(socket.send("queued")).toBe(true);
+	expect(session.createMessage).not.toHaveBeenCalled();
+
+	inboxHandlers.onGroupJoined({ mlsGroupId: "group-1" }); // becomes ready
+	await flush();
+	expect(session.createMessage).toHaveBeenCalledWith("group-1", "queued");
+	expect(sendGroupMessage).toHaveBeenCalled();
+});
+
+test("close tears down the inbox and fires onClose", async () => {
+	(createEngine as jest.Mock).mockResolvedValue(makeSession("zzz"));
+	const handlers = makeHandlers();
+	const socket = new MlsChatSocket("npubPEER", handlers);
+	await flush();
+	socket.close();
+	expect(handlers.onClose).toHaveBeenCalled();
+});

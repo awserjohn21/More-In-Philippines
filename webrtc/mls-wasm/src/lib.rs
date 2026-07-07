@@ -159,6 +159,7 @@ impl MlsEngine {
         let out = match result {
             MessageProcessingResult::ApplicationMessage(m) => json!({
                 "type": "message",
+                "id": m.id.to_hex(),
                 "sender": m.pubkey.to_hex(),
                 "content": m.content,
                 "createdAt": m.created_at.as_secs(),
