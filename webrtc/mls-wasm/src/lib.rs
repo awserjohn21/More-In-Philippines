@@ -1,99 +1,236 @@
+//! Marmot/MLS WebAssembly bindings for the MIL - Online web chat (AD-65).
+//!
+//! `MlsEngine` is the per-user MLS engine: it wraps one `MDK<MdkMemoryStorage>`
+//! plus the user's `nostr::Keys`, and exposes the real per-call MLS API (M4) to
+//! JS through the `mlsEngine` TS facade. Every Nostr event crosses the wasm
+//! boundary as a JSON string (serde ↔ `nostr` types); MLS group ids cross as hex.
+//!
+//! In-memory only (session-scoped) — snapshot/restore persistence is M2, relay
+//! I/O is M3, and wiring into MlsChatSocket/useChat is M5. Signing is synchronous
+//! (`EventBuilder::sign_with_keys`), so the whole engine is sync — no async/futures
+//! and no `&self`-across-await concerns at the wasm-bindgen boundary.
+
 use wasm_bindgen::prelude::*;
 
-use mdk_core::key_packages::KeyPackageEventData;
+use mdk_core::messages::MessageProcessingResult;
 use mdk_core::prelude::*;
 use mdk_memory_storage::MdkMemoryStorage;
 use nostr::event::builder::EventBuilder;
-use nostr::{EventId, Keys, Kind, RelayUrl};
+use nostr::{Event, EventId, Keys, Kind, RelayUrl, UnsignedEvent};
+use serde_json::json;
 
-/// Stage-1 pipeline smoke export (AD-65 / M1): proves the wasm-pack -> Vite
-/// `?url` load path. Kept as a trivial liveness check.
-#[wasm_bindgen]
-pub fn ping(x: u32) -> u32 {
-    x.wrapping_add(1)
+const KIND_KEY_PACKAGE_ADDRESSABLE: u16 = 30443;
+const KIND_CHAT_MESSAGE: u16 = 9;
+
+fn err(msg: impl std::fmt::Display) -> JsError {
+    JsError::new(&msg.to_string())
 }
 
-/// Runs a full 1:1 MLS round-trip entirely in-process (AD-65 / M1 smoke test):
-/// Alice creates a group inviting Bob, sends "Hi Bob!", Bob joins and decrypts.
-/// Returns Bob's decrypted message content (expected: "Hi Bob!").
-///
-/// This mirrors `mdk-core`'s own `examples/mls_memory.rs`, trimmed to the 1:1
-/// path, and is the M1 proof that MLS works through `mdk-core` — first natively
-/// (`cargo test`), then compiled to wasm and driven from JS via `mlsEngine`.
-pub async fn run_round_trip() -> Result<String, Box<dyn std::error::Error>> {
-    let relay_url = RelayUrl::parse("ws://localhost:8080")?;
-
-    let alice_keys = Keys::generate();
-    let alice_mdk = MDK::new(MdkMemoryStorage::default());
-    let bob_keys = Keys::generate();
-    let bob_mdk = MDK::new(MdkMemoryStorage::default());
-
-    // Bob publishes a key package (kind 30443) for Alice to find.
-    let KeyPackageEventData {
-        content: bob_kp_content,
-        tags_30443,
-        ..
-    } = bob_mdk.create_key_package_for_event(&bob_keys.public_key(), [relay_url.clone()])?;
-    let bob_kp_event = EventBuilder::new(Kind::Custom(30443), bob_kp_content)
-        .tags(tags_30443)
-        .build(bob_keys.public_key())
-        .sign(&bob_keys)
-        .await?;
-
-    // Alice creates the group with Bob in it (no group image → None x3).
-    let config = NostrGroupConfigData::new(
-        "Bob & Alice".to_owned(),
-        "M1 smoke test".to_owned(),
-        None,
-        None,
-        None,
-        vec![relay_url.clone()],
-        vec![alice_keys.public_key(), bob_keys.public_key()],
-    );
-    let created = alice_mdk.create_group(&alice_keys.public_key(), vec![bob_kp_event], config)?;
-    let alice_group = created.group;
-    let welcome_rumor = created
-        .welcome_rumors
-        .first()
-        .ok_or("no welcome rumor")?
-        .clone();
-
-    // Alice sends the first message (kind 9 rumor) before Bob has even joined.
-    let rumor = EventBuilder::new(Kind::Custom(9), "Hi Bob!").build(alice_keys.public_key());
-    let message_event = alice_mdk.create_message(&alice_group.mls_group_id, rumor, None)?;
-
-    // Bob receives the welcome, joins, then decrypts Alice's message.
-    bob_mdk.process_welcome(&EventId::all_zeros(), &welcome_rumor)?;
-    let welcomes = bob_mdk.get_pending_welcomes(None)?;
-    let welcome = welcomes.first().ok_or("no pending welcome")?;
-    bob_mdk.accept_welcome(welcome)?;
-    let bobs_group = bob_mdk.get_groups()?.first().ok_or("bob has no group")?.clone();
-
-    bob_mdk.process_message(&message_event)?;
-    let messages = bob_mdk
-        .get_messages(&bobs_group.mls_group_id, None)
-        .map_err(|e| e.to_string())?;
-    let first = messages.first().ok_or("bob received no message")?;
-    Ok(first.content.clone())
+fn parse_relays(relays: Vec<String>) -> Result<Vec<RelayUrl>, JsError> {
+    relays.into_iter().map(|r| RelayUrl::parse(&r).map_err(err)).collect()
 }
 
-/// wasm entry point for the M1 smoke test — runs the full 1:1 MLS round-trip in
-/// the browser and returns Bob's decrypted message ("Hi Bob!"). Driven from JS
-/// via `mlsEngine.selfTest()`.
+fn group_id_hex(id: &GroupId) -> String {
+    hex::encode(id.as_slice())
+}
+
+fn group_id_from_hex(s: &str) -> Result<GroupId, JsError> {
+    Ok(GroupId::from_slice(&hex::decode(s).map_err(err)?))
+}
+
+/// A per-user MLS engine. Create one with the logged-in user's secret key.
 #[wasm_bindgen]
-pub async fn mls_self_test() -> Result<String, JsError> {
-    run_round_trip()
-        .await
-        .map_err(|e| JsError::new(&e.to_string()))
+pub struct MlsEngine {
+    keys: Keys,
+    mdk: MDK<MdkMemoryStorage>,
+}
+
+#[wasm_bindgen]
+impl MlsEngine {
+    /// Build an engine from the user's secret key (hex, `nsec`, or bech32).
+    #[wasm_bindgen(js_name = create)]
+    pub fn create(secret_key: &str) -> Result<MlsEngine, JsError> {
+        let keys = Keys::parse(secret_key).map_err(err)?;
+        Ok(MlsEngine {
+            keys,
+            mdk: MDK::new(MdkMemoryStorage::default()),
+        })
+    }
+
+    /// This user's public key (hex).
+    #[wasm_bindgen(js_name = publicKeyHex)]
+    pub fn public_key_hex(&self) -> String {
+        self.keys.public_key().to_hex()
+    }
+
+    /// Create + sign this user's key-package event (kind 30443) to publish so
+    /// peers can add them to a group. Returns the signed Nostr event as JSON.
+    #[wasm_bindgen(js_name = createKeyPackage)]
+    pub fn create_key_package(&self, relays: Vec<String>) -> Result<String, JsError> {
+        let relays = parse_relays(relays)?;
+        let data = self
+            .mdk
+            .create_key_package_for_event(&self.keys.public_key(), relays)
+            .map_err(err)?;
+        let event = EventBuilder::new(Kind::Custom(KIND_KEY_PACKAGE_ADDRESSABLE), data.content)
+            .tags(data.tags_30443)
+            .build(self.keys.public_key())
+            .sign_with_keys(&self.keys)
+            .map_err(err)?;
+        serde_json::to_string(&event).map_err(err)
+    }
+
+    /// Create a group inviting the peer identified by their key-package event
+    /// (JSON of a kind-30443/443 event). Returns `{ mlsGroupId, welcomeRumors }`,
+    /// where each welcome rumor is a JSON kind-444 unsigned event to gift-wrap to
+    /// the peer.
+    #[wasm_bindgen(js_name = createGroup)]
+    pub fn create_group(
+        &self,
+        peer_key_package_event_json: &str,
+        relays: Vec<String>,
+    ) -> Result<String, JsError> {
+        let peer_kp: Event = serde_json::from_str(peer_key_package_event_json).map_err(err)?;
+        let relays = parse_relays(relays)?;
+        let config = NostrGroupConfigData::new(
+            "Direct message".to_owned(),
+            String::new(),
+            None,
+            None,
+            None,
+            relays,
+            vec![self.keys.public_key(), peer_kp.pubkey],
+        );
+        let result = self
+            .mdk
+            .create_group(&self.keys.public_key(), vec![peer_kp], config)
+            .map_err(err)?;
+        let welcome_rumors: Vec<String> = result
+            .welcome_rumors
+            .iter()
+            .map(|r| serde_json::to_string(r))
+            .collect::<Result<_, _>>()
+            .map_err(err)?;
+        Ok(json!({
+            "mlsGroupId": group_id_hex(&result.group.mls_group_id),
+            "welcomeRumors": welcome_rumors,
+        })
+        .to_string())
+    }
+
+    /// Join a group from a received welcome rumor (JSON kind-444 unsigned event).
+    /// Processes and accepts it in one step. Returns `{ mlsGroupId }`.
+    ///
+    /// (Combines `process_welcome` + `accept_welcome`: the intermediate `Welcome`
+    /// is an internal MDK type that would otherwise have to cross the wasm
+    /// boundary, so joining in one call keeps the boundary to Nostr JSON only.)
+    #[wasm_bindgen(js_name = joinGroup)]
+    pub fn join_group(&self, welcome_rumor_json: &str) -> Result<String, JsError> {
+        let rumor: UnsignedEvent = serde_json::from_str(welcome_rumor_json).map_err(err)?;
+        // Wrapper event id is only meaningful for relay-delivered gift wraps (M3);
+        // for a directly-passed rumor an all-zeros id is fine.
+        self.mdk
+            .process_welcome(&EventId::all_zeros(), &rumor)
+            .map_err(err)?;
+        let welcomes = self.mdk.get_pending_welcomes(None).map_err(err)?;
+        let welcome = welcomes.first().ok_or_else(|| err("no pending welcome"))?;
+        self.mdk.accept_welcome(welcome).map_err(err)?;
+        Ok(json!({ "mlsGroupId": group_id_hex(&welcome.mls_group_id) }).to_string())
+    }
+
+    /// Encrypt a chat message (kind 9) into the group. Returns the MLS message
+    /// event (JSON) to publish to relays.
+    #[wasm_bindgen(js_name = createMessage)]
+    pub fn create_message(&self, mls_group_id: &str, text: &str) -> Result<String, JsError> {
+        let group_id = group_id_from_hex(mls_group_id)?;
+        let rumor =
+            EventBuilder::new(Kind::Custom(KIND_CHAT_MESSAGE), text).build(self.keys.public_key());
+        let event = self.mdk.create_message(&group_id, rumor, None).map_err(err)?;
+        serde_json::to_string(&event).map_err(err)
+    }
+
+    /// Process an incoming MLS event (JSON). For an application (chat) message,
+    /// returns `{ type: "message", sender, content, createdAt }`; for control
+    /// traffic (commits/proposals) returns `{ type: "control" }`.
+    #[wasm_bindgen(js_name = processMessage)]
+    pub fn process_message(&self, message_event_json: &str) -> Result<String, JsError> {
+        let event: Event = serde_json::from_str(message_event_json).map_err(err)?;
+        let result = self.mdk.process_message(&event).map_err(err)?;
+        let out = match result {
+            MessageProcessingResult::ApplicationMessage(m) => json!({
+                "type": "message",
+                "sender": m.pubkey.to_hex(),
+                "content": m.content,
+                "createdAt": m.created_at.as_secs(),
+            }),
+            _ => json!({ "type": "control" }),
+        };
+        Ok(out.to_string())
+    }
+
+    /// List this user's groups as `[{ mlsGroupId, name }]` (JSON).
+    #[wasm_bindgen(js_name = getGroups)]
+    pub fn get_groups(&self) -> Result<String, JsError> {
+        let groups: Vec<serde_json::Value> = self
+            .mdk
+            .get_groups()
+            .map_err(err)?
+            .into_iter()
+            .map(|g| json!({ "mlsGroupId": group_id_hex(&g.mls_group_id), "name": g.name }))
+            .collect();
+        Ok(json!(groups).to_string())
+    }
+
+    /// List decrypted messages in a group as `[{ sender, content, createdAt }]`.
+    #[wasm_bindgen(js_name = getMessages)]
+    pub fn get_messages(&self, mls_group_id: &str) -> Result<String, JsError> {
+        let group_id = group_id_from_hex(mls_group_id)?;
+        let messages: Vec<serde_json::Value> = self
+            .mdk
+            .get_messages(&group_id, None)
+            .map_err(err)?
+            .into_iter()
+            .map(|m| {
+                json!({
+                    "sender": m.pubkey.to_hex(),
+                    "content": m.content,
+                    "createdAt": m.created_at.as_secs(),
+                })
+            })
+            .collect();
+        Ok(json!(messages).to_string())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn mls_round_trip_hi_bob() {
-        let decrypted = run_round_trip().await.expect("round trip should succeed");
-        assert_eq!(decrypted, "Hi Bob!");
+    // Drives the per-call MlsEngine API through a full 1:1 flow, mirroring
+    // mdk-core's own example: Alice creates a group from Bob's key package,
+    // sends "Hi Bob!", Bob joins from the welcome and decrypts it.
+    #[test]
+    fn per_call_round_trip_hi_bob() {
+        let relays = vec!["ws://localhost:8080".to_owned()];
+        let alice = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+
+        // Bob publishes a key package; Alice creates the group with it.
+        let bob_kp = bob.create_key_package(relays.clone()).unwrap();
+        let group = alice.create_group(&bob_kp, relays).unwrap();
+        let group: serde_json::Value = serde_json::from_str(&group).unwrap();
+        let group_id = group["mlsGroupId"].as_str().unwrap().to_owned();
+        let welcome = group["welcomeRumors"][0].as_str().unwrap().to_owned();
+
+        // Alice sends a message before Bob has joined.
+        let message_event = alice.create_message(&group_id, "Hi Bob!").unwrap();
+
+        // Bob joins and decrypts.
+        bob.join_group(&welcome).unwrap();
+        let processed = bob.process_message(&message_event).unwrap();
+        let processed: serde_json::Value = serde_json::from_str(&processed).unwrap();
+        assert_eq!(processed["type"], "message");
+        assert_eq!(processed["content"], "Hi Bob!");
+        assert_eq!(processed["sender"], alice.public_key_hex());
     }
 }
