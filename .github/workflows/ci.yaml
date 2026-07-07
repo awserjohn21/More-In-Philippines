@@ -135,3 +135,10 @@ jobs:
       - name: Verify MLS round-trip in wasm
         working-directory: webrtc
         run: npm run verify:mls
+
+      # Drives the mlsTransport relay layer + wasm engines through a full 1:1
+      # flow over an in-memory fake relay (key package -> group -> welcome ->
+      # message -> decrypt).
+      - name: Verify MLS relay transport (M3)
+        working-directory: webrtc
+        run: npm run verify:mls-relay

@@ -176,7 +176,13 @@ impl MlsEngine {
             .get_groups()
             .map_err(err)?
             .into_iter()
-            .map(|g| json!({ "mlsGroupId": group_id_hex(&g.mls_group_id), "name": g.name }))
+            .map(|g| {
+                json!({
+                    "mlsGroupId": group_id_hex(&g.mls_group_id),
+                    "nostrGroupId": hex::encode(g.nostr_group_id),
+                    "name": g.name,
+                })
+            })
             .collect();
         Ok(json!(groups).to_string())
     }

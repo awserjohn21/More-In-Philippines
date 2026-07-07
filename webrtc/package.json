@@ -13,6 +13,7 @@
     "frontend:preview": "vite preview",
     "build:mls": "wasm-pack build mls-wasm --target web --out-dir ../src/mls-wasm-pkg --release",
     "verify:mls": "node mls-wasm/verify-wasm.mjs",
+    "verify:mls-relay": "node --experimental-strip-types mls-wasm/verify-relay.ts",
     "build": "npm run build:mls && tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",

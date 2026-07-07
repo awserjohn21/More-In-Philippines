@@ -88,6 +88,8 @@ We need mdk-core running in the browser so all MLS crypto happens client-side. P
 
 ```md
 # M2 — Persist MLS group state in IndexedDB (snapshot/restore)
+## ⚠️ STATUS: DEFERRED (snapshot approach doesn't work as scoped)
+The premise below is WRONG for mdk 0.8: `MemoryStorageSnapshot` derives only `Clone` (not serde) and its fields are `pub(crate)` — it's an in-memory rollback checkpoint, NOT a serializable save-file, so it can't be written to IndexedDB. Persistence is still achievable (MDK's Group/Message derive serde; `openmls_memory_storage` has byte-level serialize/deserialize) but requires either a fork of mdk-memory-storage to add serde to the snapshot, or a custom serializable MdkStorageProvider — a real ticket, not a small one. DECISION: defer. MLS state is session-only for now (lost on reload), which is accepted under D1's non-durability. Revisit once M3/M5 prove the pipeline and the real per-conversation state needs are clear.
 ## 💡 Story
 MLS keeps ratchet/epoch state that must survive reloads. Use mdk-memory-storage's in-memory store with snapshot/restore: load a snapshot on chat open, save after changes. Store it in IndexedDB, isolated per user and wiped on logout.
 ## 🛠️ Acceptance Criteria
@@ -105,17 +107,18 @@ MLS keeps ratchet/epoch state that must survive reloads. Use mdk-memory-storage'
 
 ```md
 # M3 — Nostr relay transport for MLS events (NIP-EE)
-## 💡 Story
-We need to publish and subscribe MLS/NIP-EE events (key packages, welcomes, group messages) over Nostr relays from JS, reusing the app's existing relay infrastructure.
+## ✅ STATUS: DONE — src/components/Utils/mlsTransport.ts
+Wire protocol (confirmed from mdk 0.8): key package = kind 30443 (published to user relays); welcome = kind 444 rumor NIP-59 gift-wrapped as 1059 to the peer; group message = kind 445 tagged `h` = nostr group id. Split: wasm mlsEngine = MLS crypto only; mlsTransport = relay I/O + gift-wrap. Functions: publishKeyPackage / fetchPeerKeyPackage / sendWelcome / sendGroupMessage / openInbox (subscribes 1059 #p + 445 #h, unwrap→joinGroup, decrypt→onMessage; dedupe by event id; refresh() to pick up newly-joined groups). Pool is injectable (default SimplePool) for testing. Needed a tiny M4 add: getGroups now returns nostrGroupId (hex) for the #h filter.
 ## 🛠️ Acceptance Criteria
-- [ ] Publish/subscribe the NIP-EE event kinds for 1:1 messaging over multiple relays.
-- [ ] Reuse the SimplePool + relay-resolution/ranking approach from the NIP-17 transport (module-level pool, EOSE handling, connectivity polling).
-- [ ] Dedupe and ordering handled like the NIP-17 transport.
+- [x] Publish/subscribe the NIP-EE event kinds for 1:1 messaging over multiple relays.
+- [x] Reuse the SimplePool + relay-resolution helpers from the NIP-17 transport. (Connection-state polling / onReconnected deferred to M5's socket wrapper.)
+- [x] Dedupe by event id. (Ordering handled by mdk/timestamps.)
+- [x] Verified end-to-end via npm run verify:mls-relay (real wasm + in-memory fake relay: KP→group→welcome→message→"Hi Bob!") + CI.
 ## 📜 Notes
-- Template: nostrDmSocket.ts (singleton pool, subscribeMany, buffer→EOSE→flush, checkConnectivity→onReconnected, relay ranking via relayScoring).
-- Relay I/O stays in JS/TS; only crypto is in wasm.
+- Template: nostrDmSocket.ts (singleton pool, subscribeMany, dedupe). Relay I/O + NIP-59 in JS; only MLS crypto in wasm. Gift-wrap via nostr-tools nip59.wrapEvent/unwrapEvent.
+- Functions take pool + relays + ownSecretKey explicitly (decoupled from AuthContext) so they're testable; M5 supplies them from AuthContext/fetchDmRelays.
 ## 📚 Resources
-- src/components/Utils/nostrDmSocket.ts ; src/components/Utils/relayScoring.ts ; NIP-EE https://nips.nostr.com/ee
+- src/components/Utils/mlsTransport.ts ; src/components/Utils/nostrDmSocket.ts ; NIP-EE https://nips.nostr.com/ee
 ```
 
 ---

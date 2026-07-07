@@ -46,6 +46,8 @@ export type MlsIncoming =
 
 export interface MlsGroupInfo {
   mlsGroupId: string;
+  /** Hex nostr group id — used as the `h` tag / subscription filter for kind-445. */
+  nostrGroupId: string;
   name: string;
 }
 

@@ -1,0 +1,213 @@
+/**
+ * mlsTransport — Nostr relay I/O for Marmot/MLS events (AD-65 / M3).
+ *
+ * Split of responsibilities: the wasm `mlsEngine` does all MLS crypto and
+ * produces/consumes MLS events as JSON; this module moves those events over
+ * Nostr relays and does the NIP-59 gift-wrapping of welcomes. It holds no MLS
+ * state.
+ *
+ * Wire protocol (Marmot / NIP-EE):
+ *  - Key package  — kind 30443, published to the user's relays.
+ *  - Welcome      — kind 444 rumor, NIP-59 gift-wrapped as kind 1059 to the peer.
+ *  - Group message— kind 445 (built + signed by mdk), tagged `h` = nostr group id.
+ *
+ * Functions take the relay `pool` and `relays` explicitly (and the user's secret
+ * key where signing is needed) so they're pure and testable with an in-memory
+ * fake relay. M5 supplies the real pool/relays/nsec (from AuthContext) when it
+ * wraps this in the ChatSocket contract + useChat. No persistence (M2 deferred).
+ */
+import { SimplePool, nip59, type Event as NostrEvent, type Filter } from "nostr-tools";
+import type { MlsSession } from "./mlsEngine";
+
+const KIND_KEY_PACKAGE = 30443;
+const KIND_WELCOME = 444;
+const KIND_GROUP_MESSAGE = 445;
+const KIND_GIFT_WRAP = 1059;
+
+const EOSE_TIMEOUT_MS = 4_000;
+
+/** The slice of SimplePool this module uses — lets tests inject a fake relay. */
+export interface RelayPool {
+  publish(relays: string[], event: NostrEvent): Promise<string>[];
+  subscribeMany(
+    relays: string[],
+    filter: Filter,
+    handlers: { onevent: (e: NostrEvent) => void; oneose?: () => void },
+  ): { close: () => void };
+}
+
+let sharedPool: RelayPool | null = null;
+/** Process-wide SimplePool (default); tests pass their own {@link RelayPool}. */
+export function defaultPool(): RelayPool {
+  if (!sharedPool) {
+    sharedPool = new SimplePool() as unknown as RelayPool;
+  }
+  return sharedPool;
+}
+
+const anyAccepted = (results: PromiseSettledResult<string>[]): boolean =>
+  results.some((r) => r.status === "fulfilled" && !r.value.startsWith("connection failure:"));
+
+/** Publish this user's key-package event (kind 30443) to their relays. */
+export async function publishKeyPackage(
+  session: MlsSession,
+  relays: string[],
+  pool: RelayPool = defaultPool(),
+): Promise<boolean> {
+  const event = JSON.parse(await session.createKeyPackage(relays)) as NostrEvent;
+  const results = await Promise.allSettled(pool.publish(relays, event));
+  return anyAccepted(results);
+}
+
+/**
+ * Fetch a peer's newest key-package event (kind 30443) from their relays.
+ * Resolves the event JSON, or null if none arrives before EOSE/timeout.
+ */
+export function fetchPeerKeyPackage(
+  peerPubkeyHex: string,
+  relays: string[],
+  pool: RelayPool = defaultPool(),
+): Promise<string | null> {
+  return new Promise((resolve) => {
+    let newest: NostrEvent | null = null;
+    let done = false;
+    // Deferred so it runs after `subscribeMany` returns (a fast/in-memory relay
+    // can fire `oneose` synchronously, before `sub` is assigned).
+    const finish = () => {
+      if (done) return;
+      done = true;
+      queueMicrotask(() => sub.close());
+      resolve(newest ? JSON.stringify(newest) : null);
+    };
+    const sub = pool.subscribeMany(
+      relays,
+      { kinds: [KIND_KEY_PACKAGE], authors: [peerPubkeyHex] },
+      {
+        onevent: (e) => {
+          if (!newest || e.created_at > newest.created_at) newest = e;
+        },
+        oneose: finish,
+      },
+    );
+    setTimeout(finish, EOSE_TIMEOUT_MS);
+  });
+}
+
+/**
+ * Gift-wrap a welcome rumor (kind 444) to the peer via NIP-59 and publish the
+ * kind-1059 wrap to their DM relays. `ownSecretKey` is the sender's nsec bytes.
+ */
+export async function sendWelcome(
+  welcomeRumorJson: string,
+  peerPubkeyHex: string,
+  ownSecretKey: Uint8Array,
+  relays: string[],
+  pool: RelayPool = defaultPool(),
+): Promise<boolean> {
+  const rumor = JSON.parse(welcomeRumorJson);
+  const wrap = nip59.wrapEvent(rumor, ownSecretKey, peerPubkeyHex);
+  const results = await Promise.allSettled(pool.publish(relays, wrap));
+  return anyAccepted(results);
+}
+
+/** Publish an MLS group message (kind 445, already built+signed by mdk). */
+export async function sendGroupMessage(
+  messageEventJson: string,
+  relays: string[],
+  pool: RelayPool = defaultPool(),
+): Promise<boolean> {
+  const event = JSON.parse(messageEventJson) as NostrEvent;
+  const results = await Promise.allSettled(pool.publish(relays, event));
+  return anyAccepted(results);
+}
+
+export interface InboxHandlers {
+  onMessage?: (msg: { sender: string; content: string; createdAt: number }) => void;
+  onGroupJoined?: (info: { mlsGroupId: string }) => void;
+  onError?: (code: string) => void;
+}
+
+export interface Inbox {
+  /** Re-scan the engine's groups and subscribe to any new ones' kind-445 feed. */
+  refresh: () => Promise<void>;
+  close: () => void;
+}
+
+/**
+ * Subscribe to this user's inbox:
+ *  - kind 1059 `#p:[own]` gift wraps → unwrap → if kind 444, join the group and
+ *    subscribe to its message feed → `onGroupJoined`.
+ *  - kind 445 `#h:[groupId]` for each joined group → decrypt → `onMessage`.
+ *
+ * Call `refresh()` after locally creating/joining a group so its message feed is
+ * subscribed. Deduplicates by event id. Returns an {@link Inbox} closer.
+ */
+export function openInbox(
+  session: MlsSession,
+  ownPubkeyHex: string,
+  ownSecretKey: Uint8Array,
+  relays: string[],
+  handlers: InboxHandlers,
+  pool: RelayPool = defaultPool(),
+): Inbox {
+  const seen = new Set<string>();
+  const subs: { close: () => void }[] = [];
+  const subscribedGroups = new Set<string>();
+
+  const onGroupMessage = async (e: NostrEvent) => {
+    if (seen.has(e.id)) return;
+    seen.add(e.id);
+    try {
+      const res = await session.processMessage(JSON.stringify(e));
+      if (res.type === "message") handlers.onMessage?.(res);
+    } catch {
+      handlers.onError?.("PROCESS_FAILED");
+    }
+  };
+
+  const refresh = async () => {
+    const groups = await session.getGroups();
+    for (const g of groups) {
+      if (subscribedGroups.has(g.nostrGroupId)) continue;
+      subscribedGroups.add(g.nostrGroupId);
+      subs.push(
+        pool.subscribeMany(
+          relays,
+          { kinds: [KIND_GROUP_MESSAGE], "#h": [g.nostrGroupId] },
+          { onevent: onGroupMessage },
+        ),
+      );
+    }
+  };
+
+  subs.push(
+    pool.subscribeMany(
+      relays,
+      { kinds: [KIND_GIFT_WRAP], "#p": [ownPubkeyHex] },
+      {
+        onevent: async (e) => {
+          if (seen.has(e.id)) return;
+          seen.add(e.id);
+          try {
+            const rumor = nip59.unwrapEvent(e, ownSecretKey);
+            if (rumor.kind === KIND_WELCOME) {
+              const res = await session.joinGroup(JSON.stringify(rumor));
+              await refresh();
+              handlers.onGroupJoined?.(res);
+            }
+          } catch {
+            // Not decryptable by us / not a welcome — expected relay noise.
+          }
+        },
+      },
+    ),
+  );
+
+  // Subscribe to any groups already joined this session (e.g. as the creator).
+  void refresh();
+
+  return {
+    refresh,
+    close: () => subs.forEach((s) => s.close()),
+  };
+}
