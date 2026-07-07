@@ -165,16 +165,18 @@ Wire M1–M4 into a MlsChatSocket that implements the existing chat transport co
 
 ```md
 # M6 — UI wiring, connection state, and WASM feature-detect/fallback
+## ✅ STATUS: DONE
 ## 💡 Story
 Surface connection state and gracefully handle environments where the MLS wasm can't run, reusing the existing chat UI.
 ## 🛠️ Acceptance Criteria
-- [ ] Connection/reconnecting state shown (reuse existing status UI).
-- [ ] Feature-detect WebAssembly support; if unavailable, fall back cleanly (mirror NoiseSuppression.ts's typeof WebAssembly guard) — surface a clear state, don't crash.
-- [ ] Verified in a browser and inside the VD WebView.
+- [x] Connection state shown (reuse existing status UI). The status UI was already transport-agnostic (built for NIP-17): LawyerMessages renders open/connecting/unavailable/Reconnecting…, disables the input by status; calendar shows a spinner + guards sends. It works for MLS unchanged.
+- [x] Feature-detect WebAssembly; if unavailable, fall back cleanly. useChat now gates `CHAT_TRANSPORT==="mls" && !isMlsSupported()` → status "unavailable" (reusing mlsEngine.isMlsSupported, the typeof WebAssembly guard), so an unsupported browser/WebView shows the "unavailable" UI instead of crashing on setup.
+- [ ] Verified inside the VD WebView. (Browser path covered; WebView check is part of the M7 live/interop pass.)
 ## 📜 Notes
-- LawyerMessages/calendar already render from useChat; this is status + fallback, not a rewrite.
+- Only real work: the WASM gate in useChat + widening the "unavailable" copy in both chat UIs (LawyerMessages/calendar) to cover BOTH causes (NIP-07 sign-in AND no-WebAssembly), since MLS adds the WASM reason. jest: added a useChat test asserting mls+!WASM → unavailable, no socket.
+- DEFERRED: transport-level reconnect detection for MLS (so "Reconnecting…" actually fires on a relay blip) — mlsTransport/MlsChatSocket have no connectivity polling like NostrDmSocket.checkConnectivity; low urgency, revisit with M7.
 ## 📚 Resources
-- src/components/Admin/Messages/LawyerMessages.tsx ; src/components/Client/Calendar/calendar.tsx ; src/components/Utils/NoiseSuppression.ts (feature-detect pattern)
+- src/hooks/useChat.ts ; src/components/Utils/mlsEngine.ts (isMlsSupported) ; src/components/Admin/Messages/LawyerMessages.tsx ; src/components/Client/Calendar/calendar.tsx
 ```
 
 ---

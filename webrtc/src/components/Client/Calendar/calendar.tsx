@@ -1323,8 +1323,9 @@ export default function Calendar() {
         {/* Composer */}
         {chatStatus === "unavailable" && (
           <Alert severity="info" sx={{ mx: 1.5, mt: 1 }}>
-            Encrypted Nostr DMs require signing in with your private key directly — extension
-            (NIP-07) sign-in isn't supported for this yet.
+            Encrypted chat isn't available here yet. It needs signing in with your private key
+            directly (extension / NIP-07 sign-in isn't supported), and — for the MLS transport —
+            a browser with WebAssembly support.
           </Alert>
         )}
         <Box

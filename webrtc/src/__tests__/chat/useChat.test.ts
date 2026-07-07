@@ -4,6 +4,8 @@ import { useChat } from '../../hooks/useChat';
 import { ChatSocket } from '../../components/Utils/chatSocket';
 import type { ChatSocketHandlers, ChatMessage } from '../../components/Utils/chatSocket';
 import { NostrDmSocket } from '../../components/Utils/nostrDmSocket';
+import { MlsChatSocket } from '../../components/Utils/mlsChatSocket';
+import { isMlsSupported } from '../../components/Utils/mlsEngine';
 import { getCachedMessages, putCachedMessages } from '../../components/Utils/chatCache';
 import { getNamespacedAccountInfo } from '../../components/Utils/AuthContext';
 import { useTokenState } from '../../components/States/AuthStates';
@@ -40,6 +42,13 @@ jest.mock('../../components/Utils/mlsChatSocket', () => ({
   MlsChatSocket: jest.fn().mockImplementation(() => ({ send: jest.fn(), close: jest.fn() })),
 }));
 
+// Mocked so useChat's WebAssembly feature-detect gate can be driven, and to keep
+// the wasm import out of jsdom.
+jest.mock('../../components/Utils/mlsEngine', () => ({
+  isMlsSupported: jest.fn(() => true),
+  createEngine: jest.fn(),
+}));
+
 jest.mock('../../components/Utils/chatCache', () => ({
   getCachedMessages: jest.fn(),
   putCachedMessages: jest.fn(),
@@ -54,7 +63,7 @@ jest.mock('../../components/Utils/NostrUtilsGlobal', () => ({
   convertToHex: (npub: string) => `hex-${npub}`,
 }));
 
-let mockChatTransport: 'websocket' | 'nostr' = 'websocket';
+let mockChatTransport: 'websocket' | 'nostr' | 'mls' = 'websocket';
 jest.mock('../../config/api', () => ({
   get CHAT_TRANSPORT() {
     return mockChatTransport;
@@ -302,6 +311,17 @@ describe('useChat — Nostr transport', () => {
     expect(result.current.status).toBe('unavailable');
     expect(NostrDmSocket).not.toHaveBeenCalled();
     expect(ChatSocket).not.toHaveBeenCalled();
+  });
+
+  it('mls: surfaces unavailable and constructs no socket when WebAssembly is unsupported', () => {
+    mockChatTransport = 'mls';
+    mockGetNamespacedAccountInfo.mockReturnValue({ signerType: 'nsec', nsec: 'nsec1xxx' });
+    (isMlsSupported as jest.Mock).mockReturnValue(false);
+
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+
+    expect(result.current.status).toBe('unavailable');
+    expect(MlsChatSocket).not.toHaveBeenCalled();
   });
 
   it('does not let a same-body message from the peer reconcile away my own pending optimistic send', () => {

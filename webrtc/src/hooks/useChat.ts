@@ -3,6 +3,7 @@ import { ChatSocket, type ChatMessage, type ChatSocketHandlers } from "../compon
 import { idCompare } from "../components/Utils/chatMessageOrder";
 import { NostrDmSocket } from "../components/Utils/nostrDmSocket";
 import { MlsChatSocket } from "../components/Utils/mlsChatSocket";
+import { isMlsSupported } from "../components/Utils/mlsEngine";
 import { getCachedMessages, putCachedMessages } from "../components/Utils/chatCache";
 import { useTokenState } from "../components/States/AuthStates";
 import { getNamespacedAccountInfo } from "../components/Utils/AuthContext";
@@ -198,6 +199,15 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 
 		if (usesNostrIdentity() && getNamespacedAccountInfo().signerType === "nip-07") {
 			// NIP-44/NIP-59 need raw private-key bytes, which NIP-07 never exposes.
+			setStatus("unavailable");
+			socketRef.current?.close();
+			socketRef.current = null;
+			return;
+		}
+
+		if (CHAT_TRANSPORT === "mls" && !isMlsSupported()) {
+			// MLS chat needs WebAssembly (mdk-core); surface a clean "unavailable"
+			// state on browsers/WebViews without it instead of crashing on setup.
 			setStatus("unavailable");
 			socketRef.current?.close();
 			socketRef.current = null;
