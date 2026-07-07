@@ -233,6 +233,10 @@ pub struct VerificationResponse {
     pub roll_number: Option<String>,
     /// URL of the lawyer's photo, parsed from the IBP verification page. `None` when not valid.
     pub photo_url: Option<String>,
+    /// Lawyer's photo, fetched server-side and base64-encoded as a data URL. `None` when not
+    /// valid, or when the photo fetch itself failed (fetch failure does not invalidate the
+    /// rest of the verification — name/roll_number remain useful without a photo).
+    pub photo_base64: Option<String>,
 }
 
 /// Internal payload for QR code actions.

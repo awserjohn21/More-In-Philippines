@@ -18,6 +18,8 @@ use secp256k1::{
 };
 use sha2::{Digest, Sha256};
 use scraper::{Html, Selector};
+use tracing::warn;
+use std::time::Duration as StdDuration;
 
 use crate::components::structs::auth::{
     Base64Request, 
@@ -357,8 +359,13 @@ pub async fn promote_user(
 fn decode_qr(base64_str: &str) -> Result<String, Box<dyn std::error::Error>> {
     println!("Striping base64 prefix...");
 
+    // Strips any "data:<mime-type>;base64," prefix (png, jpeg, webp, etc.) — browsers set
+    // the data URL's mime type from the file's extension/File.type, not its real encoding,
+    // so this can't be hardcoded to one type. Falls back to the raw input unchanged when no
+    // such prefix is present (e.g. already-raw base64, as sent by test_verify_id.sh).
     let base64_data = base64_str
-        .strip_prefix("data:image/jpeg;base64,")
+        .split_once(";base64,")
+        .map(|(_, data)| data)
         .unwrap_or(base64_str);
 
     println!("Decoding QR code: {}", base64_data);
@@ -438,6 +445,70 @@ fn parse_ibp_verification_html(html: &str) -> Result<IbpVerificationData, String
     }
 
     Ok(IbpVerificationData { name, roll_number, photo_url })
+}
+
+/// Fetches an IBP-hosted photo server-side and returns it as a base64 data URL.
+///
+/// Fetching server-side (rather than handing the client the raw `photo_url`) avoids a
+/// cross-origin canvas when the photo is later compared via face-api.js, which draws the
+/// image to a canvas for pixel access. Returns `None` on any failure — a missing photo does
+/// not invalidate the rest of the verification, since name/roll_number are still useful.
+///
+/// Retries up to 3 times with a short backoff before giving up: IBP's photo endpoint has
+/// been observed to fail transiently (network blips, momentary upstream slowness) even
+/// when the same request succeeds moments later, so a single attempt understates how often
+/// a usable photo is actually available.
+async fn fetch_photo_as_base64(photo_url: &str) -> Option<String> {
+    const MAX_ATTEMPTS: u32 = 3;
+
+    for attempt in 1..=MAX_ATTEMPTS {
+        match fetch_photo_as_base64_once(photo_url).await {
+            Ok(data_url) => return Some(data_url),
+            Err(e) => {
+                warn!("IBP photo fetch attempt {attempt}/{MAX_ATTEMPTS} failed for {photo_url}: {e}");
+                if attempt < MAX_ATTEMPTS {
+                    tokio::time::sleep(StdDuration::from_millis(300 * attempt as u64)).await;
+                }
+            }
+        }
+    }
+
+    None
+}
+
+/// A single, non-retrying attempt at fetching and base64-encoding the IBP photo.
+async fn fetch_photo_as_base64_once(photo_url: &str) -> Result<String, String> {
+    let client = Client::builder()
+        .timeout(StdDuration::from_secs(10))
+        .build()
+        .map_err(|e| format!("failed to build IBP photo fetch client: {e}"))?;
+
+    let response = client
+        .get(photo_url)
+        .send()
+        .await
+        .map_err(|e| format!("request error: {e}"))?;
+
+    if !response.status().is_success() {
+        return Err(format!("unexpected status {}", response.status()));
+    }
+
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("image/jpeg")
+        .to_string();
+
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|e| format!("failed to read response bytes: {e}"))?;
+
+    Ok(format!(
+        "data:{content_type};base64,{}",
+        general_purpose::STANDARD.encode(&bytes)
+    ))
 }
 
 /// Returns a random 5-digit number (10000..99999) for IBP API.
@@ -537,12 +608,19 @@ pub async fn verify_id(req: web::Json<Base64Request>) -> impl Responder {
             };
 
             match parse_ibp_verification_html(&body) {
-                Ok(data) => HttpResponse::Ok().json(VerificationResponse {
-                    valid: true,
-                    name: Some(data.name),
-                    roll_number: data.roll_number,
-                    photo_url: data.photo_url,
-                }),
+                Ok(data) => {
+                    let photo_base64 = match &data.photo_url {
+                        Some(url) => fetch_photo_as_base64(url).await,
+                        None => None,
+                    };
+                    HttpResponse::Ok().json(VerificationResponse {
+                        valid: true,
+                        name: Some(data.name),
+                        roll_number: data.roll_number,
+                        photo_url: data.photo_url,
+                        photo_base64,
+                    })
+                }
                 Err(e) => error_response(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     &format!("Failed to parse IBP verification page: {e}"),
@@ -555,6 +633,7 @@ pub async fn verify_id(req: web::Json<Base64Request>) -> impl Responder {
             name: None,
             roll_number: None,
             photo_url: None,
+            photo_base64: None,
         }),
         other => error_response(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -869,5 +948,166 @@ mod ibp_verification_tests {
             result.is_err(),
             "a 'Page not found' response should not parse as valid"
         );
+    }
+}
+
+#[cfg(test)]
+mod decode_qr_tests {
+    use super::*;
+
+    const QR_PNG_BYTES: &[u8] = include_bytes!("../../../assets/test/ibp_qr_test/qr_test.png");
+
+    #[test]
+    fn decodes_with_jpeg_data_url_prefix() {
+        let b64 = format!(
+            "data:image/jpeg;base64,{}",
+            general_purpose::STANDARD.encode(QR_PNG_BYTES)
+        );
+        assert!(decode_qr(&b64).is_ok());
+    }
+
+    #[test]
+    fn decodes_with_png_data_url_prefix() {
+        // Regression test: browsers set the data URL's declared mime type from the
+        // uploaded file's name/File.type, not its real encoding — a QR photo saved as
+        // "photo.png" produces a "data:image/png;base64,..." prefix even if decode_qr
+        // used to only strip the jpeg variant. That mismatch left the "data:image/png;
+        // base64," text in the string handed to the base64 decoder, which fails on the
+        // literal ':' in "data:" (byte 58, offset 4) — exactly the bug this guards against.
+        let b64 = format!(
+            "data:image/png;base64,{}",
+            general_purpose::STANDARD.encode(QR_PNG_BYTES)
+        );
+        assert!(decode_qr(&b64).is_ok());
+    }
+
+    #[test]
+    fn decodes_raw_base64_with_no_data_url_prefix() {
+        // test_verify_id.sh sends raw base64 with no "data:...;base64," prefix at all.
+        let b64 = general_purpose::STANDARD.encode(QR_PNG_BYTES);
+        assert!(decode_qr(&b64).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod ibp_photo_fetch_tests {
+    use super::*;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[tokio::test]
+    async fn returns_base64_data_url_on_success() {
+        let server = MockServer::start().await;
+        let fake_bytes = b"fake-image-bytes";
+
+        Mock::given(method("GET"))
+            .and(path("/photo.jpg"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_bytes(fake_bytes.to_vec())
+                    .insert_header("content-type", "image/jpeg"),
+            )
+            .mount(&server)
+            .await;
+
+        let url = format!("{}/photo.jpg", server.uri());
+        let result = fetch_photo_as_base64(&url).await;
+
+        let expected = format!(
+            "data:image/jpeg;base64,{}",
+            general_purpose::STANDARD.encode(fake_bytes)
+        );
+        assert_eq!(result, Some(expected));
+    }
+
+    #[tokio::test]
+    async fn returns_none_on_non_success_status() {
+        let server = MockServer::start().await;
+
+        Mock::given(method("GET"))
+            .and(path("/photo.jpg"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+
+        let url = format!("{}/photo.jpg", server.uri());
+        let result = fetch_photo_as_base64(&url).await;
+
+        assert_eq!(result, None);
+    }
+
+    #[tokio::test]
+    async fn returns_none_on_connection_error() {
+        // Nothing listens on this address — the request itself should fail to send.
+        let result = fetch_photo_as_base64("http://127.0.0.1:1/photo.jpg").await;
+        assert_eq!(result, None);
+    }
+
+    #[tokio::test]
+    async fn retries_and_succeeds_after_transient_failures() {
+        let server = MockServer::start().await;
+        let fake_bytes = b"fake-image-bytes";
+
+        // First 2 requests hit this mock (transient failure); once its limit is used up,
+        // matching falls through to the success mock below — reproducing a real IBP blip
+        // that clears up within a couple of attempts.
+        Mock::given(method("GET"))
+            .and(path("/photo.jpg"))
+            .respond_with(ResponseTemplate::new(500))
+            .up_to_n_times(2)
+            .mount(&server)
+            .await;
+
+        Mock::given(method("GET"))
+            .and(path("/photo.jpg"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_bytes(fake_bytes.to_vec())
+                    .insert_header("content-type", "image/jpeg"),
+            )
+            .mount(&server)
+            .await;
+
+        let url = format!("{}/photo.jpg", server.uri());
+        let result = fetch_photo_as_base64(&url).await;
+
+        let expected = format!(
+            "data:image/jpeg;base64,{}",
+            general_purpose::STANDARD.encode(fake_bytes)
+        );
+        assert_eq!(result, Some(expected));
+    }
+
+    #[tokio::test]
+    async fn gives_up_after_max_attempts_all_failing() {
+        let server = MockServer::start().await;
+
+        Mock::given(method("GET"))
+            .and(path("/photo.jpg"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+
+        let url = format!("{}/photo.jpg", server.uri());
+        let result = fetch_photo_as_base64(&url).await;
+
+        assert_eq!(result, None);
+    }
+
+    #[tokio::test]
+    async fn defaults_to_jpeg_when_content_type_missing() {
+        let server = MockServer::start().await;
+        let fake_bytes = b"fake-image-bytes";
+
+        Mock::given(method("GET"))
+            .and(path("/photo.jpg"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(fake_bytes.to_vec()))
+            .mount(&server)
+            .await;
+
+        let url = format!("{}/photo.jpg", server.uri());
+        let result = fetch_photo_as_base64(&url).await;
+
+        assert!(result.unwrap_or_default().starts_with("data:image/jpeg;base64,"));
     }
 }

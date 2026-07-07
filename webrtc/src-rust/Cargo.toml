@@ -72,3 +72,6 @@ erased-serde = "0.4.9"
 ort = { version = "2.0.0-rc.12", features = ["load-dynamic"] }
 tokenizers = { version = "0.21", default-features = false, features = ["onig"] }
 ndarray = "0.17"
+
+[dev-dependencies]
+wiremock = "0.6"
