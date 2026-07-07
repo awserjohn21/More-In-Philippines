@@ -17,6 +17,7 @@ use secp256k1::{
     SecretKey as SecpSecretKey, XOnlyPublicKey,
 };
 use sha2::{Digest, Sha256};
+use scraper::{Html, Selector};
 
 use crate::components::structs::auth::{
     Base64Request, 
@@ -386,6 +387,59 @@ fn decode_qr(base64_str: &str) -> Result<String, Box<dyn std::error::Error>> {
     Err("No valid QR code found".into())
 }
 
+/// Parsed lawyer details from a successful IBP verification page.
+struct IbpVerificationData {
+    name: String,
+    roll_number: Option<String>,
+    photo_url: Option<String>,
+}
+
+/// Parses the HTML returned by a successful (HTTP 200) IBP verification request.
+///
+/// Expects the lawyer's name in `h3.theme-large-title`, their photo URL in
+/// `img.data-photo`'s `src` attribute, and their roll number inside a `.form-group`
+/// whose first `label` reads "Roll Number". Matching by label text (rather than
+/// positional index) tolerates IBP reordering the other fields (admission date,
+/// chapter, issued-on) without breaking this parser.
+fn parse_ibp_verification_html(html: &str) -> Result<IbpVerificationData, String> {
+    let document = Html::parse_document(html);
+
+    let name_selector = Selector::parse("h3.theme-large-title")
+        .map_err(|e| format!("invalid name selector: {e}"))?;
+    let name = document
+        .select(&name_selector)
+        .next()
+        .map(|el| el.text().collect::<String>().trim().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or("name element not found")?;
+
+    let photo_selector =
+        Selector::parse("img.data-photo").map_err(|e| format!("invalid photo selector: {e}"))?;
+    let photo_url = document
+        .select(&photo_selector)
+        .next()
+        .and_then(|el| el.value().attr("src"))
+        .map(str::to_string);
+
+    let form_group_selector = Selector::parse(".form-group")
+        .map_err(|e| format!("invalid form-group selector: {e}"))?;
+    let label_selector = Selector::parse("label")
+        .map_err(|e| format!("invalid label selector: {e}"))?;
+
+    let mut roll_number = None;
+    for group in document.select(&form_group_selector) {
+        let labels: Vec<String> = group
+            .select(&label_selector)
+            .map(|el| el.text().collect::<String>().trim().to_string())
+            .collect();
+        if labels.first().map(String::as_str) == Some("Roll Number") {
+            roll_number = labels.get(1).cloned();
+        }
+    }
+
+    Ok(IbpVerificationData { name, roll_number, photo_url })
+}
+
 /// Returns a random 5-digit number (10000..99999) for IBP API.
 fn generate_5_digits() -> u64 {
     let mut rng = rand::thread_rng();
@@ -470,8 +524,38 @@ pub async fn verify_id(req: web::Json<Base64Request>) -> impl Responder {
     };
 
     match response.status().as_u16() {
-        200 => HttpResponse::Ok().json(VerificationResponse { valid: true }),
-        404 => HttpResponse::Ok().json(VerificationResponse { valid: false }),
+        200 => {
+            let body = match response.text().await {
+                Ok(b) => b,
+                Err(e) => {
+                    return error_response(
+                        StatusCode::BAD_GATEWAY,
+                        &format!("Failed to read IBP response body: {e}"),
+                        "IBP_RESPONSE_READ_ERROR",
+                    )
+                }
+            };
+
+            match parse_ibp_verification_html(&body) {
+                Ok(data) => HttpResponse::Ok().json(VerificationResponse {
+                    valid: true,
+                    name: Some(data.name),
+                    roll_number: data.roll_number,
+                    photo_url: data.photo_url,
+                }),
+                Err(e) => error_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    &format!("Failed to parse IBP verification page: {e}"),
+                    "IBP_PARSE_ERROR",
+                ),
+            }
+        }
+        404 => HttpResponse::Ok().json(VerificationResponse {
+            valid: false,
+            name: None,
+            roll_number: None,
+            photo_url: None,
+        }),
         other => error_response(
             StatusCode::INTERNAL_SERVER_ERROR,
             &format!("Unexpected status code: {other}"),
@@ -679,4 +763,111 @@ fn create_secp() -> Result<(Secp256k1<All>, Keypair), String> {
         Keypair::from_secret_key(&secp, &sk)
     };
     Ok((secp, key_pair))
+}
+
+#[cfg(test)]
+mod ibp_verification_tests {
+    use super::*;
+
+    // Scrubbed copy of a real "record found" IBP verification page: name, roll number,
+    // admission date, and chapter have been replaced with placeholder values, but the
+    // surrounding markup/classes are unchanged from the live response.
+    const IBP_HTML_FOUND: &str = r#"<!DOCTYPE html>
+<html lang="en" class="h-100" style="background-color: white;">
+<head>
+    <meta charset="utf-8">
+    <title>myIBP</title>
+</head>
+<body class="h-100">
+<div class="container-fluid h-100">
+    <div class="row d-flex h-100">
+        <div class="col-lg-8 col-md-10 m-auto mx-auto">
+            <div class="card">
+                <div class="card-header" style="margin-bottom: 80px">
+                    <div class="row align-items-center mt-4">
+                        <h4 class="col-md-8 d-none d-md-block theme-tint theme-large-title font-weight-bold mx-auto text-center">LAWYER ID VERIFICATION</h4>
+                    </div>
+                    <div class="w-100 text-center position-absolute" style="left: 0; right: 0">
+    <img class="data-photo" src="https://admin.myibp.ph/image?type=&filename=placeholder.png&file_type=png"
+         width="162" height="164"
+         style="object-fit: contain;" />
+</div>                </div>
+                <div class="card-body" style="background-color: var(--theme-tint)">
+                    <div class="d-flex flex-column align-items-center theme-white">
+                        <div style="height: 50px"></div>
+<h3 class="theme-large-title font-weight-bold text-uppercase text-center">JUAN D. CRUZ</h3>
+<div class="col-md-6 mx-auto">
+    <div class="form-group d-flex align-items-center w-100">
+        <label class="col-md-6 theme-footnote theme-white">Roll Number</label>
+        <label class="col-md-6 theme-white theme-body">00000</label>
+    </div>
+    <div class="form-group d-flex align-items-center w-100">
+        <label class="col-md-6 theme-footnote theme-white">Date Admitted to Bar</label>
+        <label class="col-md-6 theme-white theme-body">January 1, 2000</label>
+    </div>
+    <div class="form-group d-flex align-items-center w-100">
+        <label class="col-md-6 theme-footnote theme-white">IBP Chapter</label>
+        <label class="col-md-6 theme-white theme-body">Sample Chapter</label>
+    </div>
+    <div class="form-group d-flex align-items-center w-100">
+        <label class="col-md-6 theme-footnote theme-white">Issued On</label>
+        <label class="col-md-6 theme-white theme-body">January 1, 2020</label>
+    </div>
+</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+</body>
+</html>"#;
+
+    // Actual "record not found" IBP verification page (unmodified — contains no PII).
+    const IBP_HTML_NOT_FOUND: &str = r#"<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <title>myIBP</title>
+    </head>
+    <body>
+        <div class="container body">
+            <div class="main_container">
+                <div class="wrapper wrapper-full-page">
+    <div class="page-header error-page">
+        <div class="content-center">
+            <div class="row">
+                <div class="col-md-12">
+                    <h1 class="theme-darker">Page not found</h1>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+            </div>
+        </div>
+    </body>
+</html>"#;
+
+    #[test]
+    fn parses_found_page() {
+        let data = parse_ibp_verification_html(IBP_HTML_FOUND)
+            .expect("should parse a valid IBP verification page");
+
+        assert_eq!(data.name, "JUAN D. CRUZ");
+        assert_eq!(data.roll_number.as_deref(), Some("00000"));
+        assert_eq!(
+            data.photo_url.as_deref(),
+            Some("https://admin.myibp.ph/image?type=&filename=placeholder.png&file_type=png")
+        );
+    }
+
+    #[test]
+    fn errors_on_not_found_page() {
+        let result = parse_ibp_verification_html(IBP_HTML_NOT_FOUND);
+        assert!(
+            result.is_err(),
+            "a 'Page not found' response should not parse as valid"
+        );
+    }
 }

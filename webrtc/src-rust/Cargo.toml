@@ -48,6 +48,7 @@ image = "0.24"
 imageproc = "0.23"
 rusttype = "0.9"
 base64 = "0.21"
+scraper = "0.20"
 
 nostr = "0.33.0"
 secp256k1 = { version = "0.28", features = ["rand", "serde", "hashes", "std"] }

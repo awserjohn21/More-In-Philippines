@@ -227,6 +227,12 @@ pub struct Base64Request {
 pub struct VerificationResponse {
     /// Whether the verification was successful.
     pub valid: bool,
+    /// Lawyer's full name, parsed from the IBP verification page. `None` when not valid.
+    pub name: Option<String>,
+    /// Lawyer's IBP roll number, parsed from the IBP verification page. `None` when not valid.
+    pub roll_number: Option<String>,
+    /// URL of the lawyer's photo, parsed from the IBP verification page. `None` when not valid.
+    pub photo_url: Option<String>,
 }
 
 /// Internal payload for QR code actions.
