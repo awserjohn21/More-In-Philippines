@@ -53,7 +53,10 @@ We are making Marmot/MLS (MLS-over-Nostr, via the MIT mdk-core toolkit compiled 
 ## 📜 Notes
 - Licensing: mdk-core/OpenMLS are MIT (decision doc §5) — do not vendor AGPL whitenoise-rs/app code.
 - Reuse transport-agnostic NIP-17 pieces (optimistic UI, connection-state UI, resolvedPeerId attribution). Do not reuse chatCache for MLS state.
-- Media (images/files) deferred — build mdk-core with media features off (~2.4MB wasm).
+- Media (images/files) is a later product phase. NOTE (found during M1): media deps
+  (`image`/`blurhash`/`fast-thumbhash`) are **non-optional** in `mdk-core` 0.8.0 — they
+  cannot be feature-disabled, so the wasm includes them (~2.9M release). Trimming needs
+  an upstream feature gate or a fork; not MVP-blocking.
 ## 📚 Resources
 - docs/chat-marmot-decision.md ; docs/chat-marmot-poc-findings.md ; docs/chat-marmot-feasibility-plan.md
 - MDK https://github.com/marmot-protocol/mdk ; OpenMLS https://github.com/openmls/openmls ; NIP-EE https://nips.nostr.com/ee ; MLS RFC 9420
@@ -64,16 +67,16 @@ We are making Marmot/MLS (MLS-over-Nostr, via the MIT mdk-core toolkit compiled 
 ```md
 # M1 — Compile mdk-core to WebAssembly and expose it via an async mlsEngine facade
 ## 💡 Story
-We need mdk-core running in the browser so all MLS crypto happens client-side. Produce a thin Rust wrapper crate over mdk-core (+ mdk-memory-storage), build it with wasm-pack --target web (media features off), and expose it to the app through a narrow async TS facade (mlsEngine) — so callers never touch wasm directly and the engine can later move to a Web Worker without any caller change.
+We need mdk-core running in the browser so all MLS crypto happens client-side. Produce a thin Rust wrapper crate over mdk-core (+ mdk-memory-storage), build it with wasm-pack --target web, and expose it to the app through a narrow async TS facade (mlsEngine) — so callers never touch wasm directly and the engine can later move to a Web Worker without any caller change.
 ## 🛠️ Acceptance Criteria
 - [ ] New wasm32 build: add the wasm32-unknown-unknown target and a cargo→wasm-pack build step (script + CI); decide in-repo crate location.
 - [ ] An async `mlsEngine` TS facade is the ONLY wasm entry point, exposing create-identity, create/join-group, encrypt, decrypt (all Promise-returning).
 - [ ] The .wasm loads via the ?url asset pattern (per NoiseSuppression.ts) with no third-party Vite wasm plugin; if ESM-import/top-level-await proves necessary, evaluate vite-plugin-wasm against rolldown-vite first.
 - [ ] Wasm is lazily, asynchronously instantiated on first chat open (not on app startup).
 - [ ] Runs on the main thread; NO SharedArrayBuffer / COOP-COEP for the MVP.
-- [ ] Optimized wasm size recorded; media code excluded.
+- [ ] Optimized wasm size recorded (~2.9M release; media deps non-optional in mdk-core 0.8, so included — trimming deferred upstream).
 ## 📜 Notes
-- Threading decision (RESOLVED): run on the MAIN THREAD. OpenMLS is single-threaded in WASM — it needs only secure randomness + current time via the `js` feature, no threads/SharedArrayBuffer (OpenMLS Book: https://book.openmls.tech/user_manual/wasm.html). 1:1 per-message ops are sub-ms–low-ms (under a frame); the only real cost is the one-time ~2.4MB instantiation, handled by lazy async instantiateStreaming. Avoiding COOP/COEP is deliberate — enabling it would break the app's cross-origin resources (video/PeerJS/S3/CDN).
+- Threading decision (RESOLVED): run on the MAIN THREAD. OpenMLS is single-threaded in WASM — it needs only secure randomness + current time via the `js` feature, no threads/SharedArrayBuffer (OpenMLS Book: https://book.openmls.tech/user_manual/wasm.html). 1:1 per-message ops are sub-ms–low-ms (under a frame); the only real cost is the one-time ~2.9M wasm instantiation, handled by lazy async instantiateStreaming. Avoiding COOP/COEP is deliberate — enabling it would break the app's cross-origin resources (video/PeerJS/S3/CDN).
 - Web Worker is DEFERRED, not rejected: there's no Worker precedent in-repo (only AudioWorklet) and rolldown-vite worker bundling is unexercised, so it's greenfield risk for no proven gain now. The async mlsEngine facade makes a later move to a Worker (Comlink/postMessage) transparent to callers — do it only if profiling shows a stall (e.g. large-group commits).
 - Precedent: src/components/Utils/NoiseSuppression.ts loads rnnoise.wasm via `?url` and feature-detects `typeof WebAssembly` — reuse both patterns. Bundler is rolldown-vite (Vite 8) — verify any plugin's compat.
 - Toolchain today has no wasm target / cdylib / wasm-pack (rust-toolchain.toml, src-rust). This ticket adds that wiring.

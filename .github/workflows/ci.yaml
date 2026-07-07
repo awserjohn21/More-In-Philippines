@@ -99,3 +99,39 @@ jobs:
         env:
           SQLX_OFFLINE: "true"
         run: cargo test
+
+  # Builds the MLS/mdk-core WebAssembly module (AD-65 / M1) and runs its
+  # in-wasm round-trip smoke check, so the wasm build + getrandom/openmls-js
+  # feature wiring can't silently break. Independent of the Rust backend job.
+  mls-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Add wasm32 target
+        run: rustup target add wasm32-unknown-unknown
+
+      - name: Install wasm-pack
+        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+
+      - name: Cache cargo registry + target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: webrtc/mls-wasm
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: webrtc/.nvmrc
+
+      # Hard gate: the wasm must compile and a full MLS round-trip must decrypt
+      # correctly inside the wasm ("Hi Bob!"). No npm install needed — these
+      # scripts only shell out to wasm-pack and node.
+      - name: Build MLS wasm
+        working-directory: webrtc
+        run: npm run build:mls
+
+      - name: Verify MLS round-trip in wasm
+        working-directory: webrtc
+        run: npm run verify:mls

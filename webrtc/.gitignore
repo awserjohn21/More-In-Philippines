@@ -103,6 +103,10 @@ src-rust/Cargo.lock
 localhost+2.pem
 localhost+2-key.pem
 
+# MLS wasm (AD-65 / M1): generated wasm-pack output + Rust build dir (built via `npm run build:mls`)
+mls-wasm/target/
+src/mls-wasm-pkg/
+
 ort-lib/
 # mkcert-generated certs (any hostname or IP)
 *.pem

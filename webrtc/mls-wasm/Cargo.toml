@@ -1,0 +1,39 @@
+[package]
+name = "mls-wasm"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "WebAssembly bindings over mdk-core (Marmot/MLS) for the MIL - Online web chat (AD-65 / M1)."
+
+# Standalone crate — deliberately NOT part of the src-rust backend workspace,
+# which is a native (Actix) build. This one targets wasm32 via wasm-pack.
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+mdk-core = "0.8"
+mdk-memory-storage = "0.8"
+nostr = "0.44"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+
+# The dependency tree pulls three getrandom majors; each needs a browser backend
+# selected for wasm32 or it won't compile. 0.2 uses the `js` feature; 0.3/0.4 use
+# `wasm_js` (paired with the cfg in .cargo/config.toml). Scoped to wasm32 so the
+# native build/test is unaffected. (AD-65 / M1)
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# OpenMLS needs its `js` feature for wasm (browser time + secure randomness).
+openmls = { version = "0.8", default-features = false, features = ["js"] }
+getrandom_02 = { package = "getrandom", version = "0.2", features = ["js"] }
+getrandom_03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
+getrandom_04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }
+
+[profile.release]
+# Smaller wasm; MLS crypto is not hot enough to need opt-level=3 here.
+opt-level = "s"
+lto = true

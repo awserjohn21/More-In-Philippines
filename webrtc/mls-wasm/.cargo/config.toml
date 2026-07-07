@@ -1,0 +1,6 @@
+# getrandom 0.3/0.4 need an explicit backend selected for wasm32; the browser
+# (Web Crypto) backend is chosen via this cfg. getrandom 0.2 uses its `js`
+# feature instead (see Cargo.toml). Without this, the crate fails to compile for
+# wasm32-unknown-unknown. (AD-65 / M1)
+[target.wasm32-unknown-unknown]
+rustflags = ['--cfg', 'getrandom_backend="wasm_js"']
