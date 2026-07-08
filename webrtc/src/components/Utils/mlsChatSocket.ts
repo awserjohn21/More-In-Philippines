@@ -37,6 +37,16 @@ const KEY_PACKAGE_RETRY_MS = 3_000;
  * relay/propagation delays can still resolve later; there is no hard give-up).
  */
 const HANDSHAKE_TIMEOUT_MS = 60_000;
+/**
+ * MLS state is session-only (no persistence, M2 deferred), and mdk-core mints a
+ * fresh random `d` tag on every key-package publish (NIP-33 addressable, so it
+ * never replaces the previous one — old key packages stay fetchable forever).
+ * A key package older than this is almost certainly a leftover from an earlier
+ * page load whose in-memory store no longer exists, not the peer's current
+ * session — treat it as "not found yet" rather than joining against dead
+ * key material. Generous enough for a peer who opened slightly before us.
+ */
+const STALE_KEY_PACKAGE_MAX_AGE_S = 180;
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -87,49 +97,60 @@ export class MlsChatSocket {
     void this.setup(accountInfo.nsec as string);
   }
 
+  /**
+   * Runs the full setup chain, retrying indefinitely (every `KEY_PACKAGE_RETRY_MS`,
+   * while the socket is open) if any step throws — e.g. a transient relay
+   * WebSocket failure during `resolveRelays()`. Matches the "no permanent
+   * give-up" treatment used everywhere else in this file: without this, a single
+   * network hiccup during startup would kill the session until the user reloads.
+   */
   private async setup(nsec: string): Promise<void> {
-    try {
-      log("creating engine (loading wasm)…");
-      this.session = await createEngine(nsec);
-      this.ownPubkeyHex = await this.session.publicKeyHex();
-      log("engine ready, own pubkey", this.ownPubkeyHex);
-      if (this.closed || !this.peerPubkeyHex) {
+    for (let attempt = 1; !this.closed; attempt++) {
+      try {
+        log("creating engine (loading wasm)…");
+        this.session = await createEngine(nsec);
+        this.ownPubkeyHex = await this.session.publicKeyHex();
+        log("engine ready, own pubkey", this.ownPubkeyHex);
+        if (this.closed || !this.peerPubkeyHex) {
+          return;
+        }
+        this.relays = await this.resolveRelays();
+        log("relays resolved", this.relays);
+
+        await this.publishOwnKeyPackage();
+        if (this.closed) {
+          return;
+        }
+
+        this.inbox = openInbox(
+          this.session,
+          this.ownPubkeyHex,
+          this.ownSk as Uint8Array,
+          this.relays,
+          {
+            onMessage: (m) => {
+              log("group message received", m);
+              this.handlers.onMessage?.(this.toChatMessage(m));
+            },
+            onGroupJoined: (g) => {
+              log("joined group via welcome", g.mlsGroupId);
+              this.markReady(g.mlsGroupId);
+            },
+            onError: (code) => {
+              log("inbox error", code);
+              this.handlers.onError?.(code);
+            },
+          },
+        );
+
+        void this.establishGroup();
         return;
-      }
-      this.relays = await this.resolveRelays();
-      log("relays resolved", this.relays);
-
-      await this.publishOwnKeyPackage();
-      if (this.closed) {
-        return;
-      }
-
-      this.inbox = openInbox(
-        this.session,
-        this.ownPubkeyHex,
-        this.ownSk as Uint8Array,
-        this.relays,
-        {
-          onMessage: (m) => {
-            log("group message received", m);
-            this.handlers.onMessage?.(this.toChatMessage(m));
-          },
-          onGroupJoined: (g) => {
-            log("joined group via welcome", g.mlsGroupId);
-            this.markReady(g.mlsGroupId);
-          },
-          onError: (code) => {
-            log("inbox error", code);
-            this.handlers.onError?.(code);
-          },
-        },
-      );
-
-      void this.establishGroup();
-    } catch (e) {
-      log("setup failed", e);
-      if (!this.closed) {
-        this.handlers.onError?.("MLS_SETUP_FAILED");
+      } catch (e) {
+        log(`setup attempt ${attempt} failed, retrying:`, e);
+        if (!this.closed) {
+          this.handlers.onError?.("MLS_SETUP_FAILED");
+        }
+        await delay(KEY_PACKAGE_RETRY_MS);
       }
     }
   }
@@ -194,10 +215,15 @@ export class MlsChatSocket {
     const startedAt = Date.now();
     let timedOut = false;
     for (let attempt = 1; !this.closed && !this.groupId; attempt++) {
-      const peerKeyPackage = await fetchPeerKeyPackage(this.peerPubkeyHex, this.relays);
-      log(`fetch peer key package attempt ${attempt}:`, peerKeyPackage ? "found" : "not found yet");
-      if (peerKeyPackage) {
-        const group = await this.session.createGroup(peerKeyPackage, this.relays);
+      const fetched = await fetchPeerKeyPackage(this.peerPubkeyHex, this.relays);
+      const ageS = fetched ? Math.round(Date.now() / 1000 - fetched.createdAt) : null;
+      const stale = fetched !== null && ageS !== null && ageS > STALE_KEY_PACKAGE_MAX_AGE_S;
+      log(
+        `fetch peer key package attempt ${attempt}:`,
+        !fetched ? "not found yet" : stale ? `found but STALE (age ${ageS}s), ignoring` : "found",
+      );
+      if (fetched && !stale) {
+        const group = await this.session.createGroup(fetched.eventJson, this.relays);
         log("group created", group.mlsGroupId);
         this.markReady(group.mlsGroupId);
         await this.inbox?.refresh(); // subscribe to the new group's message feed

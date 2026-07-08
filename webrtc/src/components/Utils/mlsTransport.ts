@@ -59,15 +59,23 @@ export async function publishKeyPackage(
   return anyAccepted(results);
 }
 
+export interface FetchedKeyPackage {
+  eventJson: string;
+  /** Unix seconds — lets callers reject key packages too old to plausibly
+   * belong to the peer's current (unpersisted, session-only) MLS store. */
+  createdAt: number;
+}
+
 /**
  * Fetch a peer's newest key-package event (kind 30443) from their relays.
- * Resolves the event JSON, or null if none arrives before EOSE/timeout.
+ * Resolves the event (JSON + created_at), or null if none arrives before
+ * EOSE/timeout.
  */
 export function fetchPeerKeyPackage(
   peerPubkeyHex: string,
   relays: string[],
   pool: RelayPool = defaultPool(),
-): Promise<string | null> {
+): Promise<FetchedKeyPackage | null> {
   return new Promise((resolve) => {
     let newest: NostrEvent | null = null;
     let done = false;
@@ -77,7 +85,7 @@ export function fetchPeerKeyPackage(
       if (done) return;
       done = true;
       queueMicrotask(() => sub.close());
-      resolve(newest ? JSON.stringify(newest) : null);
+      resolve(newest ? { eventJson: JSON.stringify(newest), createdAt: newest.created_at } : null);
     };
     const sub = pool.subscribeMany(
       relays,

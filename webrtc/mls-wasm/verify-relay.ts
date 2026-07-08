@@ -92,7 +92,7 @@ await tick();
 const bobKp = await transport.fetchPeerKeyPackage(bobPub, relays, pool as any);
 if (!bobKp) throw new Error("Alice could not fetch Bob's key package");
 
-const group = await alice.createGroup(bobKp, relays);
+const group = await alice.createGroup(bobKp.eventJson, relays);
 await transport.sendWelcome(group.welcomeRumors[0], bobPub, hexToBytes(aliceSk), relays, pool as any);
 await tick(); await tick(); // let Bob unwrap + join + subscribe
 

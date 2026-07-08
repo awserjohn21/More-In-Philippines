@@ -44,6 +44,14 @@ const flush = async () => {
 	for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0));
 };
 
+// A fresh (just-published) key package fetch result, vs. one old enough to be
+// a leftover from a prior (unpersisted) session — see STALE_KEY_PACKAGE_MAX_AGE_S.
+const freshKp = (eventJson = "peer-kp-json") => ({ eventJson, createdAt: Math.floor(Date.now() / 1000) });
+const staleKp = (ageS: number, eventJson = "peer-kp-json") => ({
+	eventJson,
+	createdAt: Math.floor(Date.now() / 1000) - ageS,
+});
+
 // A fake MlsSession whose pubkey is configurable so we can force the
 // initiator/non-initiator branch (initiator = smaller hex pubkey).
 const makeSession = (ownHex: string) => ({
@@ -85,7 +93,7 @@ test("rejects NIP-07 signers without setup", () => {
 
 test("initiator (smaller pubkey) fetches peer key package, creates group, sends welcome, opens", async () => {
 	(createEngine as jest.Mock).mockResolvedValue(makeSession("aaa")); // own "hexPEER" > "aaa"? peer = npubPEER->hexPEER
-	(fetchPeerKeyPackage as jest.Mock).mockResolvedValue("peer-kp-json");
+	(fetchPeerKeyPackage as jest.Mock).mockResolvedValue(freshKp());
 	const handlers = makeHandlers();
 	new MlsChatSocket("npubPEER", handlers); // peer hex = "hexPEER"; own "aaa" < "hexPEER" => initiator
 	await flush();
@@ -171,7 +179,7 @@ test("initiator keeps retrying fetchPeerKeyPackage indefinitely, past the old fi
 	let calls = 0;
 	(fetchPeerKeyPackage as jest.Mock).mockImplementation(async () => {
 		calls++;
-		return calls > 8 ? "peer-kp-json" : null; // succeeds well past the old 5-attempt cap
+		return calls > 8 ? freshKp() : null; // succeeds well past the old 5-attempt cap
 	});
 	const handlers = makeHandlers();
 	new MlsChatSocket("npubPEER", handlers);
@@ -190,7 +198,7 @@ test("initiator keeps retrying fetchPeerKeyPackage indefinitely, past the old fi
 test("initiator retries sendWelcome until a relay accepts it (result no longer ignored)", async () => {
 	jest.useFakeTimers();
 	(createEngine as jest.Mock).mockResolvedValue(makeSession("aaa")); // initiator
-	(fetchPeerKeyPackage as jest.Mock).mockResolvedValue("peer-kp-json");
+	(fetchPeerKeyPackage as jest.Mock).mockResolvedValue(freshKp());
 	let welcomeCalls = 0;
 	(sendWelcome as jest.Mock).mockImplementation(async () => {
 		welcomeCalls++;
@@ -206,6 +214,59 @@ test("initiator retries sendWelcome until a relay accepts it (result no longer i
 	await Promise.resolve();
 
 	expect(welcomeCalls).toBe(3); // 2 rejections + the accepted attempt, then stops
+	jest.useRealTimers();
+});
+
+test("ignores a stale key package (leftover from a prior session) and keeps retrying until a fresh one appears", async () => {
+	// The live bug: mdk-core mints a fresh random `d` tag every publish (NIP-33
+	// addressable), so old key packages from earlier page loads never get
+	// replaced and stay fetchable forever. Joining against one whose session no
+	// longer exists fails with "no matching key package in the key store" — so a
+	// key package older than STALE_KEY_PACKAGE_MAX_AGE_S must be treated as not
+	// found, not used.
+	jest.useFakeTimers();
+	(createEngine as jest.Mock).mockResolvedValue(makeSession("aaa")); // initiator
+	let calls = 0;
+	(fetchPeerKeyPackage as jest.Mock).mockImplementation(async () => {
+		calls++;
+		return calls <= 2 ? staleKp(999) : freshKp(); // stale twice, then a fresh one
+	});
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+
+	for (let i = 0; i < 2; i++) {
+		await Promise.resolve();
+		await jest.advanceTimersByTimeAsync(3000);
+	}
+	await Promise.resolve();
+
+	expect(calls).toBe(3); // 2 stale (ignored) + the fresh one that succeeds
+	expect(handlers.onOpen).toHaveBeenCalledTimes(1);
+	jest.useRealTimers();
+});
+
+test("setup retries after a thrown error (e.g. a transient relay failure) instead of dying permanently", async () => {
+	jest.useFakeTimers();
+	let calls = 0;
+	(createEngine as jest.Mock).mockImplementation(async () => {
+		calls++;
+		if (calls === 1) throw new Error("connection failed");
+		return makeSession("zzz");
+	});
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+
+	await Promise.resolve();
+	await Promise.resolve();
+	expect(handlers.onError).toHaveBeenCalledWith("MLS_SETUP_FAILED");
+	expect(openInbox).not.toHaveBeenCalled();
+
+	await jest.advanceTimersByTimeAsync(3000);
+	await Promise.resolve();
+	await Promise.resolve();
+
+	expect(calls).toBe(2);
+	expect(openInbox).toHaveBeenCalled(); // second attempt succeeded
 	jest.useRealTimers();
 });
 
