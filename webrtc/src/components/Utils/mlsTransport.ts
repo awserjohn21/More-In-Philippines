@@ -159,8 +159,10 @@ export function openInbox(
     seen.add(e.id);
     try {
       const res = await session.processMessage(JSON.stringify(e));
+      console.debug("[mls] group message event processed", res.type);
       if (res.type === "message") handlers.onMessage?.(res);
     } catch {
+      console.debug("[mls] group message event failed to process", e.id);
       handlers.onError?.("PROCESS_FAILED");
     }
   };
@@ -188,8 +190,10 @@ export function openInbox(
         onevent: async (e) => {
           if (seen.has(e.id)) return;
           seen.add(e.id);
+          console.debug("[mls] gift wrap received", e.id);
           try {
             const rumor = nip59.unwrapEvent(e, ownSecretKey);
+            console.debug("[mls] gift wrap unwrapped, rumor kind", rumor.kind);
             if (rumor.kind === KIND_WELCOME) {
               const res = await session.joinGroup(JSON.stringify(rumor));
               await refresh();
@@ -197,6 +201,7 @@ export function openInbox(
             }
           } catch {
             // Not decryptable by us / not a welcome — expected relay noise.
+            console.debug("[mls] gift wrap not decryptable by us / not a welcome");
           }
         },
       },

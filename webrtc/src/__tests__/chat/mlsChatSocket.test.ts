@@ -143,6 +143,28 @@ test("send before the group is ready queues, then flushes on ready", async () =>
 	expect(sendGroupMessage).toHaveBeenCalled();
 });
 
+test("initiator keeps retrying fetchPeerKeyPackage indefinitely, past the old fixed-5 limit, until it succeeds", async () => {
+	jest.useFakeTimers();
+	(createEngine as jest.Mock).mockResolvedValue(makeSession("aaa")); // initiator
+	let calls = 0;
+	(fetchPeerKeyPackage as jest.Mock).mockImplementation(async () => {
+		calls++;
+		return calls > 8 ? "peer-kp-json" : null; // succeeds well past the old 5-attempt cap
+	});
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+
+	for (let i = 0; i < 8; i++) {
+		await Promise.resolve();
+		await jest.advanceTimersByTimeAsync(3000);
+	}
+	await Promise.resolve();
+
+	expect(calls).toBeGreaterThan(5); // proves it didn't give up at the old cap
+	expect(handlers.onOpen).toHaveBeenCalledTimes(1); // and it eventually connects
+	jest.useRealTimers();
+});
+
 test("close tears down the inbox and fires onClose", async () => {
 	(createEngine as jest.Mock).mockResolvedValue(makeSession("zzz"));
 	const handlers = makeHandlers();

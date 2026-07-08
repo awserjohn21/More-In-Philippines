@@ -30,10 +30,17 @@ import {
  * raw nsec bytes), matching the NIP-17 transport.
  */
 
-const KEY_PACKAGE_FETCH_RETRIES = 5;
-const KEY_PACKAGE_RETRY_MS = 1_500;
+const KEY_PACKAGE_RETRY_MS = 3_000;
+/**
+ * If the handshake hasn't completed by this point, fire onError once so the
+ * caller has *something* observable — but keep retrying after it (transient
+ * relay/propagation delays can still resolve later; there is no hard give-up).
+ */
+const HANDSHAKE_TIMEOUT_MS = 60_000;
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+const log = (...args: unknown[]) => console.debug("[mls]", ...args);
 
 export class MlsChatSocket {
   private handlers: ChatSocketHandlers;
@@ -79,12 +86,15 @@ export class MlsChatSocket {
     try {
       this.session = await createEngine(nsec);
       this.ownPubkeyHex = await this.session.publicKeyHex();
+      log("engine ready, own pubkey", this.ownPubkeyHex);
       if (this.closed || !this.peerPubkeyHex) {
         return;
       }
       this.relays = await this.resolveRelays();
+      log("relays resolved", this.relays);
 
       await publishKeyPackage(this.session, this.relays);
+      log("own key package published");
       if (this.closed) {
         return;
       }
@@ -95,14 +105,24 @@ export class MlsChatSocket {
         this.ownSk as Uint8Array,
         this.relays,
         {
-          onMessage: (m) => this.handlers.onMessage?.(this.toChatMessage(m)),
-          onGroupJoined: (g) => this.markReady(g.mlsGroupId),
-          onError: (code) => this.handlers.onError?.(code),
+          onMessage: (m) => {
+            log("group message received", m);
+            this.handlers.onMessage?.(this.toChatMessage(m));
+          },
+          onGroupJoined: (g) => {
+            log("joined group via welcome", g.mlsGroupId);
+            this.markReady(g.mlsGroupId);
+          },
+          onError: (code) => {
+            log("inbox error", code);
+            this.handlers.onError?.(code);
+          },
         },
       );
 
-      await this.establishGroup();
-    } catch {
+      void this.establishGroup();
+    } catch (e) {
+      log("setup failed", e);
       if (!this.closed) {
         this.handlers.onError?.("MLS_SETUP_FAILED");
       }
@@ -126,8 +146,15 @@ export class MlsChatSocket {
 
   /**
    * Deterministic initiator = the smaller hex pubkey. The initiator fetches the
-   * peer's key package (retrying until it appears), creates the group and sends
-   * the welcome; the other side just waits for `onGroupJoined` via its inbox.
+   * peer's key package, retrying indefinitely (while the socket is open and no
+   * group exists yet) until it appears, then creates the group and sends the
+   * welcome; the other side just waits for `onGroupJoined` via its inbox.
+   *
+   * No fixed give-up: the peer may open the chat well after we do (their own
+   * relay-resolution + key-package publish can legitimately take a few
+   * seconds), and there is no persistence (M2 deferred) to resume from later —
+   * so this session's only chance to connect is to keep trying. `onError` fires
+   * once as a soft timeout signal, not a stop condition.
    */
   private async establishGroup(): Promise<void> {
     if (!this.session || !this.peerPubkeyHex || !this.ownPubkeyHex) {
@@ -135,22 +162,30 @@ export class MlsChatSocket {
     }
     const isInitiator = this.ownPubkeyHex < this.peerPubkeyHex;
     if (!isInitiator) {
+      log("non-initiator; waiting for welcome via inbox");
       return; // non-initiator joins when the welcome arrives (inbox → markReady)
     }
 
-    for (let i = 0; i < KEY_PACKAGE_FETCH_RETRIES && !this.closed; i++) {
+    const startedAt = Date.now();
+    let timedOut = false;
+    for (let attempt = 1; !this.closed && !this.groupId; attempt++) {
       const peerKeyPackage = await fetchPeerKeyPackage(this.peerPubkeyHex, this.relays);
+      log(`fetch peer key package attempt ${attempt}:`, peerKeyPackage ? "found" : "not found yet");
       if (peerKeyPackage) {
         const group = await this.session.createGroup(peerKeyPackage, this.relays);
+        log("group created", group.mlsGroupId);
         this.markReady(group.mlsGroupId);
         await this.inbox?.refresh(); // subscribe to the new group's message feed
         await sendWelcome(group.welcomeRumors[0], this.peerPubkeyHex, this.ownSk as Uint8Array, this.relays);
+        log("welcome sent to peer");
         return;
+      }
+      if (!timedOut && Date.now() - startedAt > HANDSHAKE_TIMEOUT_MS) {
+        timedOut = true;
+        this.handlers.onError?.("MLS_HANDSHAKE_TIMEOUT");
       }
       await delay(KEY_PACKAGE_RETRY_MS);
     }
-    // Peer never published a key package (never opened the chat). Stay in the
-    // pre-open state; useChat shows "connecting" until both sides have connected.
   }
 
   private markReady(groupId: string): void {
@@ -173,7 +208,7 @@ export class MlsChatSocket {
     return {
       id: m.id,
       conversation_id: -1,
-      sender_user_id: m.sender,
+      sender_user_id: m.se                                                                                                                                                                                                                                        nder,
       body: m.content,
       created_at: new Date(m.createdAt * 1000).toISOString(),
     };
