@@ -697,14 +697,14 @@ Under ```webrtc/```, create:
 Paste:
 ```env
 USE_HTTPS=false
-DATABASE_URL=postgres://test_user:test_pass@test-db:5432/auto_drafter_test
-JWT_SECRET=[redacted]
+DATABASE_URL=postgres://<test_user>:<test_password>@test-db:5432/auto_drafter_test
+JWT_SECRET=<your-test-jwt-secret>
 AUTODRAFTER_SECRET=<32-byte-hex-secp256k1-private-key-for-testing>
 CHAT_ENCRYPTION_KEY=<32-byte-hex-key-for-testing>
 
 POSTGRES_DB=auto_drafter_test
-POSTGRES_USER=test_user
-POSTGRES_PASSWORD=test_pass
+POSTGRES_USER=<test_user>
+POSTGRES_PASSWORD=<test_password>
 ```
 
 > **Note:** The initial database schema and test data are loaded from the SQL dump file located at:
