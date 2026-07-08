@@ -197,12 +197,20 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 
 		peerPubkeyHexRef.current = convertToHex(peerNpub);
 
-		if (usesNostrIdentity() && getNamespacedAccountInfo().signerType === "nip-07") {
-			// NIP-44/NIP-59 need raw private-key bytes, which NIP-07 never exposes.
-			setStatus("unavailable");
-			socketRef.current?.close();
-			socketRef.current = null;
-			return;
+		if (usesNostrIdentity()) {
+			// NIP-17/MLS do their crypto client-side and need the raw private key
+			// (nsec). Neither a NIP-07 signer (never exposes it) nor an account
+			// with no locally-stored nsec (e.g. logged in via extension, or a
+			// stale account-info blob) can drive them — surface a clear
+			// "unavailable" state instead of constructing a socket that would
+			// silently hang at "connecting" forever.
+			const accountInfo = getNamespacedAccountInfo();
+			if (accountInfo.signerType === "nip-07" || !accountInfo.nsec) {
+				setStatus("unavailable");
+				socketRef.current?.close();
+				socketRef.current = null;
+				return;
+			}
 		}
 
 		if (CHAT_TRANSPORT === "mls" && !isMlsSupported()) {

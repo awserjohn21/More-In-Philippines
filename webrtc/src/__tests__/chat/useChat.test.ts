@@ -280,7 +280,8 @@ describe('useChat — Nostr transport', () => {
     mockNostrSend.mockReturnValue(true);
     mockGetCachedMessages.mockResolvedValue([]);
     mockPutCachedMessages.mockResolvedValue(undefined);
-    mockGetNamespacedAccountInfo.mockReturnValue({});
+    // A normal nsec-based login: the nsec transports require the private key.
+    mockGetNamespacedAccountInfo.mockReturnValue({ signerType: 'nsec', nsec: 'nsec1xxx' });
   });
 
   afterEach(() => {
@@ -317,6 +318,20 @@ describe('useChat — Nostr transport', () => {
     mockChatTransport = 'mls';
     mockGetNamespacedAccountInfo.mockReturnValue({ signerType: 'nsec', nsec: 'nsec1xxx' });
     (isMlsSupported as jest.Mock).mockReturnValue(false);
+
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+
+    expect(result.current.status).toBe('unavailable');
+    expect(MlsChatSocket).not.toHaveBeenCalled();
+  });
+
+  it('mls: surfaces unavailable and constructs no socket when the account has no local nsec', () => {
+    // The live bug: an admin/lawyer whose stored account info has no nsec (e.g.
+    // extension login or a stale blob) previously slipped past the gate, built a
+    // socket, and hung at "connecting" forever. It must fail loudly as unavailable.
+    mockChatTransport = 'mls';
+    mockGetNamespacedAccountInfo.mockReturnValue({ pubkey: 'abc', signerType: 'nsec' }); // no nsec field
+    (isMlsSupported as jest.Mock).mockReturnValue(true);
 
     const { result } = renderHook(() => useChat('npub1peer', 42));
 
