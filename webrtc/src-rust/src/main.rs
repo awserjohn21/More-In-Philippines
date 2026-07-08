@@ -161,6 +161,8 @@ async fn main() -> std::io::Result<()> {
             .allowed_origin("https://192.168.1.144:5173")
             .allowed_origin("http://192.168.1.144:4173")
             .allowed_origin("https://192.168.1.144:4173")
+            .allowed_origin("https://192.168.1.80:5173")
+            .allowed_origin("http://192.168.1.80:5173")
             // Allow common methods including OPTIONS for preflight
             .allowed_methods(vec!["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
             // Allow auth headers used by bearer verification and context-scoped refresh
