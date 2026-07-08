@@ -50,6 +50,17 @@ async fn main() -> std::io::Result<()> {
         }
     });
 
+    // Lightning payment forwarder (retryable — mirrors the on-chain forwarder)
+    let db_clone = db.pool.clone();
+    tokio::spawn(async move {
+        loop {
+            eprintln!("[lightning forwarder] task started");
+            services::forwarder::lightning_payment_forwarder(db_clone.clone()).await;
+            eprintln!("[lightning forwarder] task exited unexpectedly — restarting in 5s");
+            tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
+        }
+    });
+
     config.print_startup_info();
 
     HttpServer::new(move || {
