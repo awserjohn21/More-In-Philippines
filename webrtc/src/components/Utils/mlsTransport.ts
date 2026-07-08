@@ -25,6 +25,23 @@ const KIND_GROUP_MESSAGE = 445;
 const KIND_GIFT_WRAP = 1059;
 
 const EOSE_TIMEOUT_MS = 4_000;
+/**
+ * A decrypted welcome older than this is almost certainly a leftover from an
+ * earlier (unpersisted, M2 deferred) session, not a genuine current handshake
+ * — mirrors `MlsChatSocket`'s `STALE_KEY_PACKAGE_MAX_AGE_S`.
+ *
+ * NOTE: this MUST be checked on the UNWRAPPED RUMOR's `created_at`, never on
+ * the outer kind-1059 gift-wrap event's own timestamp. NIP-59 deliberately
+ * randomizes the wrap's `created_at` up to ~2 days in the past (see nip59.js's
+ * `randomNow`) as an anti-correlation privacy measure — a relay-side `since`
+ * filter on the wrap itself would discard genuinely fresh welcomes essentially
+ * at random (confirmed by a failing verify:mls-relay run before this comment
+ * was written). The rumor's own `created_at`, set by mdk-core's `EventBuilder`
+ * to the real time the group was created, is unaffected by that randomization
+ * and only visible after decryption — hence a client-side check here, not a
+ * relay filter.
+ */
+const STALE_WELCOME_MAX_AGE_S = 180;
 
 /** The slice of SimplePool this module uses — lets tests inject a fake relay. */
 export interface RelayPool {
@@ -212,6 +229,18 @@ export function openInbox(
           console.debug("[mls] gift wrap unwrapped, rumor kind", rumor.kind);
           if (rumor.kind !== KIND_WELCOME) {
             return; // e.g. a NIP-17 kind-14 DM sharing the 1059 gift-wrap kind
+          }
+
+          // Reject stale welcomes BEFORE attempting to join: mdk-core caches a
+          // failed join ("previously failed to process") forever, so a dead
+          // welcome from an earlier (unpersisted) session would otherwise
+          // permanently poison retries of that exact event. Checked on the
+          // rumor's own created_at (real time), never the outer wrap's
+          // (NIP-59-randomized) timestamp — see STALE_WELCOME_MAX_AGE_S.
+          const createdAt = typeof rumor.created_at === "number" ? rumor.created_at : null;
+          if (createdAt !== null && Date.now() / 1000 - createdAt > STALE_WELCOME_MAX_AGE_S) {
+            console.debug("[mls] welcome is STALE (age", Math.round(Date.now() / 1000 - createdAt), "s), ignoring");
+            return;
           }
 
           // A welcome addressed to us: a failure joining is a REAL error, not

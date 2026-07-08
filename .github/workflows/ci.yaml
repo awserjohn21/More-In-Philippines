@@ -142,3 +142,11 @@ jobs:
       - name: Verify MLS relay transport (M3)
         working-directory: webrtc
         run: npm run verify:mls-relay
+
+      # Guards the live-bug fix: a decrypted welcome older than the staleness
+      # threshold must be rejected before joinGroup is ever attempted, checked
+      # on the rumor's real created_at (never the NIP-59-randomized outer wrap
+      # timestamp) with real gift-wrap crypto, not mocks.
+      - name: Verify stale-welcome rejection
+        working-directory: webrtc
+        run: npm run verify:mls-stale-welcome
