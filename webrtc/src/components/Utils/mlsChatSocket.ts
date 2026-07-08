@@ -93,8 +93,7 @@ export class MlsChatSocket {
       this.relays = await this.resolveRelays();
       log("relays resolved", this.relays);
 
-      await publishKeyPackage(this.session, this.relays);
-      log("own key package published");
+      await this.publishOwnKeyPackage();
       if (this.closed) {
         return;
       }
@@ -126,6 +125,26 @@ export class MlsChatSocket {
       if (!this.closed) {
         this.handlers.onError?.("MLS_SETUP_FAILED");
       }
+    }
+  }
+
+  /**
+   * Publish this user's own key package, retrying indefinitely (every
+   * `KEY_PACKAGE_RETRY_MS`, while the socket is open) until at least one relay
+   * actually accepts it. `publishKeyPackage` returns a boolean — a single
+   * unchecked attempt would silently leave the whole handshake unreachable
+   * (nothing downstream can work without this), with no visible signal, if
+   * every relay rejects it (e.g. size limits) or the attempt is otherwise
+   * dropped. Logs the true accepted/rejected result each attempt.
+   */
+  private async publishOwnKeyPackage(): Promise<void> {
+    for (let attempt = 1; !this.closed; attempt++) {
+      const accepted = await publishKeyPackage(this.session as MlsSession, this.relays);
+      log(`own key package publish attempt ${attempt}:`, accepted ? "accepted" : "rejected by all relays, retrying");
+      if (accepted) {
+        return;
+      }
+      await delay(KEY_PACKAGE_RETRY_MS);
     }
   }
 
@@ -208,7 +227,7 @@ export class MlsChatSocket {
     return {
       id: m.id,
       conversation_id: -1,
-      sender_user_id: m.se                                                                                                                                                                                                                                        nder,
+      sender_user_id: m.sender,
       body: m.content,
       created_at: new Date(m.createdAt * 1000).toISOString(),
     };

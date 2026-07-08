@@ -143,6 +143,28 @@ test("send before the group is ready queues, then flushes on ready", async () =>
 	expect(sendGroupMessage).toHaveBeenCalled();
 });
 
+test("retries publishing its own key package until a relay actually accepts it, before doing anything else", async () => {
+	jest.useFakeTimers();
+	(createEngine as jest.Mock).mockResolvedValue(makeSession("zzz")); // non-initiator; isolates this from establishGroup
+	let calls = 0;
+	(publishKeyPackage as jest.Mock).mockImplementation(async () => {
+		calls++;
+		return calls > 3; // rejected by all relays for the first 3 attempts
+	});
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+
+	for (let i = 0; i < 3; i++) {
+		await Promise.resolve();
+		await jest.advanceTimersByTimeAsync(3000);
+	}
+	await Promise.resolve();
+
+	expect(calls).toBe(4); // 3 rejections + the accepted attempt, then it stops
+	expect(openInbox).toHaveBeenCalled(); // only proceeds once the publish actually succeeded
+	jest.useRealTimers();
+});
+
 test("initiator keeps retrying fetchPeerKeyPackage indefinitely, past the old fixed-5 limit, until it succeeds", async () => {
 	jest.useFakeTimers();
 	(createEngine as jest.Mock).mockResolvedValue(makeSession("aaa")); // initiator
