@@ -191,17 +191,31 @@ export function openInbox(
           if (seen.has(e.id)) return;
           seen.add(e.id);
           console.debug("[mls] gift wrap received", e.id);
+
+          // Unwrap on its own: failure here is expected steady-state noise
+          // (someone else's DM / not addressed to us).
+          let rumor: { kind: number } & Record<string, unknown>;
           try {
-            const rumor = nip59.unwrapEvent(e, ownSecretKey);
-            console.debug("[mls] gift wrap unwrapped, rumor kind", rumor.kind);
-            if (rumor.kind === KIND_WELCOME) {
-              const res = await session.joinGroup(JSON.stringify(rumor));
-              await refresh();
-              handlers.onGroupJoined?.(res);
-            }
+            rumor = nip59.unwrapEvent(e, ownSecretKey);
           } catch {
-            // Not decryptable by us / not a welcome — expected relay noise.
-            console.debug("[mls] gift wrap not decryptable by us / not a welcome");
+            console.debug("[mls] gift wrap not decryptable by us (expected noise)");
+            return;
+          }
+          console.debug("[mls] gift wrap unwrapped, rumor kind", rumor.kind);
+          if (rumor.kind !== KIND_WELCOME) {
+            return; // e.g. a NIP-17 kind-14 DM sharing the 1059 gift-wrap kind
+          }
+
+          // A welcome addressed to us: a failure joining is a REAL error, not
+          // noise — surface it instead of swallowing it as "not a welcome".
+          try {
+            const res = await session.joinGroup(JSON.stringify(rumor));
+            await refresh();
+            console.debug("[mls] joined group via welcome", res.mlsGroupId);
+            handlers.onGroupJoined?.(res);
+          } catch (err) {
+            console.debug("[mls] welcome received but joinGroup FAILED", err);
+            handlers.onError?.("MLS_JOIN_FAILED");
           }
         },
       },

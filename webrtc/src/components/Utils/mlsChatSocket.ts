@@ -58,13 +58,16 @@ export class MlsChatSocket {
   constructor(peerNpub: string, handlers: ChatSocketHandlers) {
     this.handlers = handlers;
     this.peerPubkeyHex = convertToHex(peerNpub);
+    log("constructing socket; peerNpub set:", !!peerNpub, "peerPubkeyHex resolved:", !!this.peerPubkeyHex);
 
     const accountInfo = getNamespacedAccountInfo();
     if (accountInfo.signerType === "nip-07") {
+      log("aborted: NIP-07 signer unsupported");
       this.handlers.onError?.("NIP07_UNSUPPORTED");
       return;
     }
     if (!accountInfo.nsec || !this.peerPubkeyHex) {
+      log("aborted: missing nsec or peer pubkey (nsec present:", !!accountInfo.nsec, ", peerPubkeyHex:", !!this.peerPubkeyHex, ")");
       this.handlers.onError?.("INVALID_PEER_NPUB");
       return;
     }
@@ -75,15 +78,18 @@ export class MlsChatSocket {
       }
       this.ownSk = decoded.data as Uint8Array;
     } catch {
+      log("aborted: nsec decode failed");
       this.handlers.onError?.("INVALID_NSEC");
       return;
     }
 
+    log("constructor OK, starting setup()");
     void this.setup(accountInfo.nsec as string);
   }
 
   private async setup(nsec: string): Promise<void> {
     try {
+      log("creating engine (loading wasm)…");
       this.session = await createEngine(nsec);
       this.ownPubkeyHex = await this.session.publicKeyHex();
       log("engine ready, own pubkey", this.ownPubkeyHex);
@@ -195,8 +201,22 @@ export class MlsChatSocket {
         log("group created", group.mlsGroupId);
         this.markReady(group.mlsGroupId);
         await this.inbox?.refresh(); // subscribe to the new group's message feed
-        await sendWelcome(group.welcomeRumors[0], this.peerPubkeyHex, this.ownSk as Uint8Array, this.relays);
-        log("welcome sent to peer");
+        // Welcomes carry the group's ratchet tree and are large — a single relay
+        // rejection (e.g. size limit) would leave the peer unable to join, so
+        // retry until at least one relay accepts, checking the real result.
+        for (let w = 1; !this.closed; w++) {
+          const accepted = await sendWelcome(
+            group.welcomeRumors[0],
+            this.peerPubkeyHex,
+            this.ownSk as Uint8Array,
+            this.relays,
+          );
+          log(`welcome send attempt ${w}:`, accepted ? "accepted" : "rejected by all relays, retrying");
+          if (accepted) {
+            return;
+          }
+          await delay(KEY_PACKAGE_RETRY_MS);
+        }
         return;
       }
       if (!timedOut && Date.now() - startedAt > HANDSHAKE_TIMEOUT_MS) {

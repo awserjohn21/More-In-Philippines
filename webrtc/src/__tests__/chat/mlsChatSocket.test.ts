@@ -187,6 +187,28 @@ test("initiator keeps retrying fetchPeerKeyPackage indefinitely, past the old fi
 	jest.useRealTimers();
 });
 
+test("initiator retries sendWelcome until a relay accepts it (result no longer ignored)", async () => {
+	jest.useFakeTimers();
+	(createEngine as jest.Mock).mockResolvedValue(makeSession("aaa")); // initiator
+	(fetchPeerKeyPackage as jest.Mock).mockResolvedValue("peer-kp-json");
+	let welcomeCalls = 0;
+	(sendWelcome as jest.Mock).mockImplementation(async () => {
+		welcomeCalls++;
+		return welcomeCalls > 2; // rejected by all relays for the first 2 attempts
+	});
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+
+	for (let i = 0; i < 3; i++) {
+		await Promise.resolve();
+		await jest.advanceTimersByTimeAsync(3000);
+	}
+	await Promise.resolve();
+
+	expect(welcomeCalls).toBe(3); // 2 rejections + the accepted attempt, then stops
+	jest.useRealTimers();
+});
+
 test("close tears down the inbox and fires onClose", async () => {
 	(createEngine as jest.Mock).mockResolvedValue(makeSession("zzz"));
 	const handlers = makeHandlers();

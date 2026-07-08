@@ -84,7 +84,17 @@ async function ensureInit(): Promise<void> {
     throw new Error("MLS_UNSUPPORTED");
   }
   if (!initPromise) {
-    initPromise = init({ module_or_path: wasmUrl }).then(() => undefined);
+    console.debug("[mls] instantiating wasm from", wasmUrl);
+    initPromise = init({ module_or_path: wasmUrl }).then(
+      () => {
+        console.debug("[mls] wasm instantiated");
+      },
+      (e) => {
+        console.debug("[mls] wasm instantiation FAILED", e);
+        initPromise = null; // allow a later retry instead of caching the failure
+        throw e;
+      },
+    );
   }
   return initPromise;
 }
