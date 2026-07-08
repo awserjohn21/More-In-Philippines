@@ -98,61 +98,83 @@ export class MlsChatSocket {
   }
 
   /**
-   * Runs the full setup chain, retrying indefinitely (every `KEY_PACKAGE_RETRY_MS`,
-   * while the socket is open) if any step throws — e.g. a transient relay
-   * WebSocket failure during `resolveRelays()`. Matches the "no permanent
-   * give-up" treatment used everywhere else in this file: without this, a single
-   * network hiccup during startup would kill the session until the user reloads.
+   * Runs setup as independently-retried phases: create the engine, resolve
+   * relays, publish the key package, open the inbox. Each phase retries only
+   * itself on failure (every `KEY_PACKAGE_RETRY_MS`, while the socket is open)
+   * — matching the "no permanent give-up" treatment used everywhere else in
+   * this file — but a later phase's failure NEVER re-runs an already-succeeded
+   * earlier one. In particular, `this.session` (the engine) is created **at
+   * most once**: if it were recreated after a key package had already been
+   * published, that publish's private key material would be silently
+   * orphaned in the discarded engine, and the peer would fail to join with
+   * "no matching key package" even though a fresh-looking package is on the
+   * relays — the same class of bug the staleness filter guards against, via a
+   * different path.
    */
   private async setup(nsec: string): Promise<void> {
-    for (let attempt = 1; !this.closed; attempt++) {
+    while (!this.session && !this.closed) {
       try {
         log("creating engine (loading wasm)…");
         this.session = await createEngine(nsec);
         this.ownPubkeyHex = await this.session.publicKeyHex();
         log("engine ready, own pubkey", this.ownPubkeyHex);
-        if (this.closed || !this.peerPubkeyHex) {
-          return;
-        }
-        this.relays = await this.resolveRelays();
-        log("relays resolved", this.relays);
-
-        await this.publishOwnKeyPackage();
-        if (this.closed) {
-          return;
-        }
-
-        this.inbox = openInbox(
-          this.session,
-          this.ownPubkeyHex,
-          this.ownSk as Uint8Array,
-          this.relays,
-          {
-            onMessage: (m) => {
-              log("group message received", m);
-              this.handlers.onMessage?.(this.toChatMessage(m));
-            },
-            onGroupJoined: (g) => {
-              log("joined group via welcome", g.mlsGroupId);
-              this.markReady(g.mlsGroupId);
-            },
-            onError: (code) => {
-              log("inbox error", code);
-              this.handlers.onError?.(code);
-            },
-          },
-        );
-
-        void this.establishGroup();
-        return;
       } catch (e) {
-        log(`setup attempt ${attempt} failed, retrying:`, e);
+        log("engine creation failed, retrying:", e);
         if (!this.closed) {
           this.handlers.onError?.("MLS_SETUP_FAILED");
         }
         await delay(KEY_PACKAGE_RETRY_MS);
       }
     }
+    if (this.closed || !this.peerPubkeyHex || !this.session) {
+      return;
+    }
+    const session = this.session;
+    const ownPubkeyHex = this.ownPubkeyHex as string;
+
+    while (this.relays.length === 0 && !this.closed) {
+      try {
+        this.relays = await this.resolveRelays();
+        log("relays resolved", this.relays);
+      } catch (e) {
+        log("relay resolution failed, retrying:", e);
+        if (!this.closed) {
+          this.handlers.onError?.("MLS_SETUP_FAILED");
+        }
+        await delay(KEY_PACKAGE_RETRY_MS);
+      }
+    }
+    if (this.closed) {
+      return;
+    }
+
+    await this.publishOwnKeyPackage();
+    if (this.closed) {
+      return;
+    }
+
+    this.inbox = openInbox(
+      session,
+      ownPubkeyHex,
+      this.ownSk as Uint8Array,
+      this.relays,
+      {
+        onMessage: (m) => {
+          log("group message received", m);
+          this.handlers.onMessage?.(this.toChatMessage(m));
+        },
+        onGroupJoined: (g) => {
+          log("joined group via welcome", g.mlsGroupId);
+          this.markReady(g.mlsGroupId);
+        },
+        onError: (code) => {
+          log("inbox error", code);
+          this.handlers.onError?.(code);
+        },
+      },
+    );
+
+    void this.establishGroup();
   }
 
   /**
@@ -166,10 +188,17 @@ export class MlsChatSocket {
    */
   private async publishOwnKeyPackage(): Promise<void> {
     for (let attempt = 1; !this.closed; attempt++) {
-      const accepted = await publishKeyPackage(this.session as MlsSession, this.relays);
-      log(`own key package publish attempt ${attempt}:`, accepted ? "accepted" : "rejected by all relays, retrying");
-      if (accepted) {
-        return;
+      try {
+        const accepted = await publishKeyPackage(this.session as MlsSession, this.relays);
+        log(`own key package publish attempt ${attempt}:`, accepted ? "accepted" : "rejected by all relays, retrying");
+        if (accepted) {
+          return;
+        }
+      } catch (e) {
+        log(`own key package publish attempt ${attempt} threw, retrying:`, e);
+        if (!this.closed) {
+          this.handlers.onError?.("MLS_SETUP_FAILED");
+        }
       }
       await delay(KEY_PACKAGE_RETRY_MS);
     }

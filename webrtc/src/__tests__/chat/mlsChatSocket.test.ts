@@ -37,6 +37,7 @@ import {
 	openInbox,
 } from "../../components/Utils/mlsTransport";
 import { getNamespacedAccountInfo } from "../../components/Utils/AuthContext";
+import { fetchDmRelays } from "../../components/Utils/NostrUtilsGlobal";
 import type { InboxHandlers } from "../../components/Utils/mlsTransport";
 import type { ChatSocketHandlers } from "../../components/Utils/chatSocket";
 
@@ -267,6 +268,38 @@ test("setup retries after a thrown error (e.g. a transient relay failure) instea
 
 	expect(calls).toBe(2);
 	expect(openInbox).toHaveBeenCalled(); // second attempt succeeded
+	jest.useRealTimers();
+});
+
+test("a relay-resolution failure after the engine already exists does NOT recreate the engine", async () => {
+	// The FIX 6 bug: setup() used to retry EVERYTHING (including engine
+	// creation) on any later failure, silently orphaning an already-published
+	// key package's private material in the discarded engine. Each phase must
+	// now retry only itself.
+	jest.useFakeTimers();
+	let engineCalls = 0;
+	(createEngine as jest.Mock).mockImplementation(async () => {
+		engineCalls++;
+		return makeSession("zzz");
+	});
+	// resolveRelays calls fetchDmRelays twice per attempt (own + peer); queue
+	// one-time rejections for both calls of the first attempt only. Falls back
+	// to the default resolved value (set in the module mock above) once the
+	// queue is exhausted — avoids leaking a custom implementation into later
+	// tests.
+	(fetchDmRelays as jest.Mock)
+		.mockRejectedValueOnce(new Error("connection failed"))
+		.mockRejectedValueOnce(new Error("connection failed"));
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+
+	await Promise.resolve();
+	await jest.advanceTimersByTimeAsync(3000);
+	await Promise.resolve();
+	await Promise.resolve();
+
+	expect(engineCalls).toBe(1); // engine creation never re-ran
+	expect(openInbox).toHaveBeenCalled(); // and setup completed once relays resolved
 	jest.useRealTimers();
 });
 
