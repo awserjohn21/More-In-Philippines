@@ -14,10 +14,17 @@ use wasm_bindgen::prelude::*;
 
 use mdk_core::messages::MessageProcessingResult;
 use mdk_core::prelude::*;
-use mdk_memory_storage::MdkMemoryStorage;
 use nostr::event::builder::EventBuilder;
 use nostr::{Event, EventId, Keys, Kind, RelayUrl, UnsignedEvent};
 use serde_json::json;
+use storage::MdkMemoryStorage;
+
+// Vendored `mdk-memory-storage` 0.8.0 (MIT-licensed) source, with its two
+// fields Arc-wrapped for shared-clone semantics (AD-65 M2) — the upstream crate
+// keeps its `MDK::storage()` handle `pub(crate)`, so a caller outside mdk-core
+// can't reach into an existing engine's storage to snapshot it; vendoring lets
+// this crate hold its own extra handle to the same underlying state instead.
+mod storage;
 
 const KIND_KEY_PACKAGE_ADDRESSABLE: u16 = 30443;
 const KIND_CHAT_MESSAGE: u16 = 9;

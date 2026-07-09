@@ -14,11 +14,20 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 mdk-core = "0.8"
-mdk-memory-storage = "0.8"
 nostr = "0.44"
 wasm-bindgen = "0.2"
+serde = { version = "1.0", features = ["std", "derive"] }
 serde_json = "1"
 hex = "0.4"
+
+# Vendored `mdk-memory-storage` (src/storage/, MIT-licensed, AD-65 M2) needs
+# these directly now instead of pulling them in transitively.
+mdk-storage-traits = "0.8"
+openmls_traits = "0.5"
+openmls = { version = "0.8", default-features = false }
+lru = "0.16"
+parking_lot = "0.12"
+pastey = "0.2"
 
 # The dependency tree pulls three getrandom majors; each needs a browser backend
 # selected for wasm32 or it won't compile. 0.2 uses the `js` feature; 0.3/0.4 use
@@ -30,6 +39,11 @@ openmls = { version = "0.8", default-features = false, features = ["js"] }
 getrandom_02 = { package = "getrandom", version = "0.2", features = ["js"] }
 getrandom_03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
 getrandom_04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
+
+[dev-dependencies]
+# Vendored test code (src/storage/) uses mdk-storage-traits' cross-storage test
+# helpers, matching upstream mdk-memory-storage's own dev-dependency.
+mdk-storage-traits = { version = "0.8", features = ["test-utils"] }
 
 [profile.release]
 # Smaller wasm; MLS crypto is not hot enough to need opt-level=3 here.
