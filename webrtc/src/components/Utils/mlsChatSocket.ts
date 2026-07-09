@@ -2,9 +2,9 @@ import { nip19 } from "nostr-tools";
 import type { ChatMessage, ChatSocketHandlers } from "./chatSocket";
 import { convertToHex, fetchDmRelays, DEFAULT_RELAYS } from "./NostrUtilsGlobal";
 import { getNamespacedAccountInfo } from "./AuthContext";
-import { createEngine, type MlsSession } from "./mlsEngine";
+import type { MlsSession } from "./mlsEngine";
+import { getSharedMlsSession, ensureOwnKeyPackagePublished } from "./mlsEngineShared";
 import {
-  publishKeyPackage,
   fetchPeerKeyPackage,
   sendWelcome,
   sendGroupMessage,
@@ -98,24 +98,27 @@ export class MlsChatSocket {
   }
 
   /**
-   * Runs setup as independently-retried phases: create the engine, resolve
-   * relays, publish the key package, open the inbox. Each phase retries only
-   * itself on failure (every `KEY_PACKAGE_RETRY_MS`, while the socket is open)
-   * — matching the "no permanent give-up" treatment used everywhere else in
-   * this file — but a later phase's failure NEVER re-runs an already-succeeded
-   * earlier one. In particular, `this.session` (the engine) is created **at
-   * most once**: if it were recreated after a key package had already been
-   * published, that publish's private key material would be silently
-   * orphaned in the discarded engine, and the peer would fail to join with
-   * "no matching key package" even though a fresh-looking package is on the
-   * relays — the same class of bug the staleness filter guards against, via a
-   * different path.
+   * Runs setup as independently-retried phases: get the shared engine,
+   * resolve relays, ensure the key package is published, open the inbox.
+   * Each phase retries only itself on failure (every `KEY_PACKAGE_RETRY_MS`,
+   * while the socket is open) — matching the "no permanent give-up" treatment
+   * used everywhere else in this file — but a later phase's failure NEVER
+   * re-runs an already-succeeded earlier one. In particular, `this.session`
+   * (the engine) is fetched **at most once** per socket: if it were
+   * re-fetched after a key package had already been published, that
+   * publish's private key material would be silently orphaned relative to
+   * this socket's reference, and the peer would fail to join with "no
+   * matching key package" even though a fresh-looking package is on the
+   * relays — the same class of bug the staleness filter guards against, via
+   * a different path. The engine itself is shared across every open
+   * conversation's socket (AD-65 M2 phase 4), so most sockets after the first
+   * just borrow an already-created one instead of loading the wasm again.
    */
   private async setup(nsec: string): Promise<void> {
     while (!this.session && !this.closed) {
       try {
-        log("creating engine (loading wasm)…");
-        this.session = await createEngine(nsec);
+        log("getting shared engine (loading wasm on first call)…");
+        this.session = await getSharedMlsSession(nsec);
         this.ownPubkeyHex = await this.session.publicKeyHex();
         log("engine ready, own pubkey", this.ownPubkeyHex);
       } catch (e) {
@@ -148,7 +151,7 @@ export class MlsChatSocket {
       return;
     }
 
-    await this.publishOwnKeyPackage();
+    await this.publishOwnKeyPackage(nsec);
     if (this.closed) {
       return;
     }
@@ -178,18 +181,18 @@ export class MlsChatSocket {
   }
 
   /**
-   * Publish this user's own key package, retrying indefinitely (every
-   * `KEY_PACKAGE_RETRY_MS`, while the socket is open) until at least one relay
-   * actually accepts it. `publishKeyPackage` returns a boolean — a single
-   * unchecked attempt would silently leave the whole handshake unreachable
-   * (nothing downstream can work without this), with no visible signal, if
-   * every relay rejects it (e.g. size limits) or the attempt is otherwise
-   * dropped. Logs the true accepted/rejected result each attempt.
+   * Ensure this user's own key package has been published, retrying
+   * indefinitely (every `KEY_PACKAGE_RETRY_MS`, while the socket is open)
+   * until it's actually accepted by a relay. The publish itself is shared
+   * across every open conversation's `MlsChatSocket` (AD-65 M2 phase 4) — at
+   * most one publish per session, not one per conversation — so a later
+   * socket's call here typically resolves instantly against an
+   * already-accepted publish instead of firing a new one.
    */
-  private async publishOwnKeyPackage(): Promise<void> {
+  private async publishOwnKeyPackage(nsec: string): Promise<void> {
     for (let attempt = 1; !this.closed; attempt++) {
       try {
-        const accepted = await publishKeyPackage(this.session as MlsSession, this.relays);
+        const accepted = await ensureOwnKeyPackagePublished(nsec, this.relays);
         log(`own key package publish attempt ${attempt}:`, accepted ? "accepted" : "rejected by all relays, retrying");
         if (accepted) {
           return;

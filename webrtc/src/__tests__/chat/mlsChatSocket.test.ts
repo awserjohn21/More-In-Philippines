@@ -29,6 +29,7 @@ jest.mock("nostr-tools", () => ({
 
 import { MlsChatSocket } from "../../components/Utils/mlsChatSocket";
 import { createEngine } from "../../components/Utils/mlsEngine";
+import { resetSharedMlsEngine } from "../../components/Utils/mlsEngineShared";
 import {
 	publishKeyPackage,
 	fetchPeerKeyPackage,
@@ -77,6 +78,11 @@ const makeHandlers = (): ChatSocketHandlers => ({
 
 beforeEach(() => {
 	jest.clearAllMocks();
+	// mlsEngineShared caches the engine + key-package-publish per nsec across
+	// every open conversation (AD-65 M2 phase 4) -- reset it so each test's own
+	// createEngine/publishKeyPackage mocks actually get exercised, instead of
+	// silently reusing whatever a prior test's shared engine already resolved.
+	resetSharedMlsEngine();
 	(openInbox as jest.Mock).mockImplementation((...args: unknown[]) => {
 		inboxHandlers = args[4] as Required<InboxHandlers>;
 		return { refresh: jest.fn(async () => {}), close: jest.fn() };
@@ -259,6 +265,7 @@ test("setup retries after a thrown error (e.g. a transient relay failure) instea
 
 	await Promise.resolve();
 	await Promise.resolve();
+	await Promise.resolve(); // mlsEngineShared adds one more microtask hop (its own .catch)
 	expect(handlers.onError).toHaveBeenCalledWith("MLS_SETUP_FAILED");
 	expect(openInbox).not.toHaveBeenCalled();
 
@@ -310,4 +317,22 @@ test("close tears down the inbox and fires onClose", async () => {
 	await flush();
 	socket.close();
 	expect(handlers.onClose).toHaveBeenCalled();
+});
+
+test("opening a second conversation reuses the shared engine and does not republish the key package", async () => {
+	// AD-65 M2 phase 4: one engine + one key-package publish per logged-in user,
+	// not one per conversation. Previously each MlsChatSocket created its own
+	// engine and republished unconditionally -- part of why stale key-package
+	// debris piled up on relays so fast.
+	(createEngine as jest.Mock).mockResolvedValue(makeSession("zzz"));
+	const handlers1 = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers1);
+	await flush();
+
+	const handlers2 = makeHandlers();
+	new MlsChatSocket("npubOTHERPEER", handlers2);
+	await flush();
+
+	expect(createEngine).toHaveBeenCalledTimes(1);
+	expect(publishKeyPackage).toHaveBeenCalledTimes(1);
 });
