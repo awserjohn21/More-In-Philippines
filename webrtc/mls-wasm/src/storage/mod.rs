@@ -71,6 +71,8 @@ use parking_lot::RwLock;
 mod groups;
 mod messages;
 mod mls_storage;
+// New (not vendored): serde glue over the two methods below, for AD-65 M2.
+pub(crate) mod persist;
 mod snapshot;
 mod welcomes;
 
