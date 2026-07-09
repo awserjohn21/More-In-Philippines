@@ -285,8 +285,12 @@ export function openInbox(
 
           // A welcome addressed to us: a failure joining is a REAL error, not
           // noise — surface it instead of swallowing it as "not a welcome".
+          // Pass the REAL gift-wrap event id (`e.id`) as the join's dedup key
+          // -- see joinGroup's doc comment; every welcome on a shared/persisted
+          // engine must get its own real id or later ones silently reuse the
+          // first one's result.
           try {
-            const res = await session.joinGroup(JSON.stringify(rumor));
+            const res = await session.joinGroup(JSON.stringify(rumor), e.id);
             await refresh();
             console.debug("[mls] joined group via welcome", res.mlsGroupId);
             handlers.onGroupJoined?.(res);

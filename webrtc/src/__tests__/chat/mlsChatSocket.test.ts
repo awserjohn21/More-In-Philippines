@@ -24,7 +24,11 @@ jest.mock("../../components/Utils/NostrUtilsGlobal", () => ({
 	DEFAULT_RELAYS: ["wss://default"],
 }));
 jest.mock("nostr-tools", () => ({
-	nip19: { decode: jest.fn(() => ({ type: "nsec", data: new Uint8Array(32) })) },
+	nip19: {
+		decode: jest.fn(() => ({ type: "nsec", data: new Uint8Array(32) })),
+		npubEncode: jest.fn(() => "npubOWN"),
+	},
+	getPublicKey: jest.fn(() => "ownhex"),
 }));
 
 import { MlsChatSocket } from "../../components/Utils/mlsChatSocket";
@@ -65,6 +69,7 @@ const makeSession = (ownHex: string) => ({
 	processMessage: jest.fn(),
 	getGroups: jest.fn(async () => []),
 	getMessages: jest.fn(async () => []),
+	exportSnapshot: jest.fn(async () => "snapshot-hex"),
 });
 
 let inboxHandlers: Required<InboxHandlers>;
@@ -263,15 +268,12 @@ test("setup retries after a thrown error (e.g. a transient relay failure) instea
 	const handlers = makeHandlers();
 	new MlsChatSocket("npubPEER", handlers);
 
-	await Promise.resolve();
-	await Promise.resolve();
-	await Promise.resolve(); // mlsEngineShared adds one more microtask hop (its own .catch)
+	await jest.advanceTimersByTimeAsync(0); // flush microtasks (mlsEngineShared awaits the cache lookup first)
 	expect(handlers.onError).toHaveBeenCalledWith("MLS_SETUP_FAILED");
 	expect(openInbox).not.toHaveBeenCalled();
 
 	await jest.advanceTimersByTimeAsync(3000);
-	await Promise.resolve();
-	await Promise.resolve();
+	await jest.advanceTimersByTimeAsync(0);
 
 	expect(calls).toBe(2);
 	expect(openInbox).toHaveBeenCalled(); // second attempt succeeded

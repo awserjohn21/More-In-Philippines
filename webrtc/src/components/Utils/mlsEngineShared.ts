@@ -56,8 +56,8 @@ function withPersistence(session: MlsSession, npub: string): MlsSession {
       persist();
       return result;
     },
-    async joinGroup(welcomeRumorJson) {
-      const result = await session.joinGroup(welcomeRumorJson);
+    async joinGroup(welcomeRumorJson, wrapperEventIdHex) {
+      const result = await session.joinGroup(welcomeRumorJson, wrapperEventIdHex);
       persist();
       return result;
     },

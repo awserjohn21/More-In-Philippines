@@ -34,7 +34,10 @@ fn err(msg: impl std::fmt::Display) -> JsError {
 }
 
 fn parse_relays(relays: Vec<String>) -> Result<Vec<RelayUrl>, JsError> {
-    relays.into_iter().map(|r| RelayUrl::parse(&r).map_err(err)).collect()
+    relays
+        .into_iter()
+        .map(|r| RelayUrl::parse(&r).map_err(err))
+        .collect()
 }
 
 fn group_id_hex(id: &GroupId) -> String {
@@ -78,7 +81,10 @@ impl MlsEngine {
     /// empty, so callers can pass through a possibly-absent cached snapshot
     /// without a separate branch.
     #[wasm_bindgen(js_name = createWithSnapshot)]
-    pub fn create_with_snapshot(secret_key: &str, snapshot_hex: &str) -> Result<MlsEngine, JsError> {
+    pub fn create_with_snapshot(
+        secret_key: &str,
+        snapshot_hex: &str,
+    ) -> Result<MlsEngine, JsError> {
         let keys = Keys::parse(secret_key).map_err(err)?;
         let storage = MdkMemoryStorage::default();
         if !snapshot_hex.is_empty() {
@@ -162,16 +168,39 @@ impl MlsEngine {
     /// Join a group from a received welcome rumor (JSON kind-444 unsigned event).
     /// Processes and accepts it in one step. Returns `{ mlsGroupId }`.
     ///
+    /// `wrapper_event_id_hex` should be the REAL kind-1059 gift-wrap event's id
+    /// (hex) when this welcome came from a relay; pass `""` only for a
+    /// directly-passed rumor with no real wrapper (e.g. a same-process test).
+    ///
+    /// This id is NOT cosmetic: mdk-core's `process_welcome` treats it as the
+    /// de-duplication key ("has this exact welcome delivery already been
+    /// processed?") via `find_processed_welcome_by_event_id`. Passing the same
+    /// id (e.g. always `EventId::all_zeros()`) for every call makes every call
+    /// AFTER THE FIRST on a given engine silently return the first welcome's
+    /// stored result (or its stored failure) instead of processing the new
+    /// rumor — invisible with a fresh throwaway engine per conversation, but a
+    /// real and severe bug now that engines are shared across conversations
+    /// and persisted across reloads (AD-65 M2): the very first welcome this
+    /// engine EVER processes permanently decides the outcome of every later
+    /// one, for the lifetime of the persisted snapshot.
+    ///
     /// (Combines `process_welcome` + `accept_welcome`: the intermediate `Welcome`
     /// is an internal MDK type that would otherwise have to cross the wasm
     /// boundary, so joining in one call keeps the boundary to Nostr JSON only.)
     #[wasm_bindgen(js_name = joinGroup)]
-    pub fn join_group(&self, welcome_rumor_json: &str) -> Result<String, JsError> {
+    pub fn join_group(
+        &self,
+        welcome_rumor_json: &str,
+        wrapper_event_id_hex: &str,
+    ) -> Result<String, JsError> {
         let rumor: UnsignedEvent = serde_json::from_str(welcome_rumor_json).map_err(err)?;
-        // Wrapper event id is only meaningful for relay-delivered gift wraps (M3);
-        // for a directly-passed rumor an all-zeros id is fine.
+        let wrapper_event_id = if wrapper_event_id_hex.is_empty() {
+            EventId::all_zeros()
+        } else {
+            EventId::from_hex(wrapper_event_id_hex).map_err(err)?
+        };
         self.mdk
-            .process_welcome(&EventId::all_zeros(), &rumor)
+            .process_welcome(&wrapper_event_id, &rumor)
             .map_err(err)?;
         let welcomes = self.mdk.get_pending_welcomes(None).map_err(err)?;
         let welcome = welcomes.first().ok_or_else(|| err("no pending welcome"))?;
@@ -186,7 +215,10 @@ impl MlsEngine {
         let group_id = group_id_from_hex(mls_group_id)?;
         let rumor =
             EventBuilder::new(Kind::Custom(KIND_CHAT_MESSAGE), text).build(self.keys.public_key());
-        let event = self.mdk.create_message(&group_id, rumor, None).map_err(err)?;
+        let event = self
+            .mdk
+            .create_message(&group_id, rumor, None)
+            .map_err(err)?;
         serde_json::to_string(&event).map_err(err)
     }
 
@@ -274,11 +306,71 @@ mod tests {
         let message_event = alice.create_message(&group_id, "Hi Bob!").unwrap();
 
         // Bob joins and decrypts.
-        bob.join_group(&welcome).unwrap();
+        bob.join_group(&welcome, "").unwrap();
         let processed = bob.process_message(&message_event).unwrap();
         let processed: serde_json::Value = serde_json::from_str(&processed).unwrap();
         assert_eq!(processed["type"], "message");
         assert_eq!(processed["content"], "Hi Bob!");
         assert_eq!(processed["sender"], alice.public_key_hex());
+    }
+
+    // Guards the live-test bug (AD-65 M2): mdk-core's `process_welcome` treats
+    // its wrapper_event_id argument as a dedup key ("already processed this
+    // exact delivery?"), so passing the same id for every welcome silently
+    // makes every call after the first return the first welcome's stored
+    // result. With a shared engine (Phase 4) receiving welcomes for MULTIPLE
+    // different groups, this must not happen -- each welcome needs its own
+    // real wrapper id (mirroring what mlsTransport.ts now passes: the real
+    // kind-1059 gift-wrap event's own id).
+    #[test]
+    fn shared_engine_joins_multiple_distinct_welcomes() {
+        let relays = vec!["ws://localhost:8080".to_owned()];
+        let alice = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let carol = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        // Bob is the one shared engine, joining groups from two different peers.
+        let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+
+        let bob_kp_for_alice = bob.create_key_package(relays.clone()).unwrap();
+        let group_with_alice = alice
+            .create_group(&bob_kp_for_alice, relays.clone())
+            .unwrap();
+        let group_with_alice: serde_json::Value = serde_json::from_str(&group_with_alice).unwrap();
+        let welcome_from_alice = group_with_alice["welcomeRumors"][0]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        let bob_kp_for_carol = bob.create_key_package(relays.clone()).unwrap();
+        let group_with_carol = carol.create_group(&bob_kp_for_carol, relays).unwrap();
+        let group_with_carol: serde_json::Value = serde_json::from_str(&group_with_carol).unwrap();
+        let welcome_from_carol = group_with_carol["welcomeRumors"][0]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        // Two distinct real event ids, exactly as mlsTransport.ts would supply
+        // from two different kind-1059 gift-wrap events.
+        bob.join_group(
+            &welcome_from_alice,
+            "1111111111111111111111111111111111111111111111111111111111111111",
+        )
+        .unwrap();
+        let carol_join_result = bob.join_group(
+            &welcome_from_carol,
+            "2222222222222222222222222222222222222222222222222222222222222222",
+        );
+
+        assert!(
+            carol_join_result.is_ok(),
+            "joining a second, distinct welcome must succeed, not silently reuse the first: {:?}",
+            carol_join_result.err()
+        );
+
+        let groups: serde_json::Value = serde_json::from_str(&bob.get_groups().unwrap()).unwrap();
+        assert_eq!(
+            groups.as_array().unwrap().len(),
+            2,
+            "bob must be in both groups, not just the first"
+        );
     }
 }

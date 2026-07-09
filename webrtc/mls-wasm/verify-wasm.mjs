@@ -28,7 +28,7 @@ const group = JSON.parse(alice.createGroup(bobKeyPackage, relays));
 const messageEvent = alice.createMessage(group.mlsGroupId, "Hi Bob!");
 
 // Bob joins from the welcome and decrypts.
-bob.joinGroup(group.welcomeRumors[0]);
+bob.joinGroup(group.welcomeRumors[0], "");
 const processed = JSON.parse(bob.processMessage(messageEvent));
 
 const ok =

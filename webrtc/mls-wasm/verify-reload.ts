@@ -25,7 +25,7 @@ const session = (e: any) => ({
   publicKeyHex: async () => e.publicKeyHex(),
   createKeyPackage: async (r: string[]) => e.createKeyPackage(r),
   createGroup: async (kp: string, r: string[]) => JSON.parse(e.createGroup(kp, r)),
-  joinGroup: async (w: string) => JSON.parse(e.joinGroup(w)),
+  joinGroup: async (w: string, wid: string) => JSON.parse(e.joinGroup(w, wid)),
   createMessage: async (id: string, t: string) => e.createMessage(id, t),
   processMessage: async (j: string) => JSON.parse(e.processMessage(j)),
   getGroups: async () => JSON.parse(e.getGroups()),
@@ -44,7 +44,7 @@ const bob = session(MlsEngine.create(bobSk));
 // snapshotting happens.
 const bobKp = await bob.createKeyPackage(relays);
 const group = await alice.createGroup(bobKp, relays);
-await bob.joinGroup(group.welcomeRumors[0]);
+await bob.joinGroup(group.welcomeRumors[0], "");
 
 const firstMessage = await alice.createMessage(group.mlsGroupId, "before reload");
 await bob.processMessage(firstMessage);

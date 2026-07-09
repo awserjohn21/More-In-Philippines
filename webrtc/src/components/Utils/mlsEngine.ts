@@ -60,7 +60,17 @@ export interface MlsSession {
   /** Signed kind-30443 key-package event JSON to publish. */
   createKeyPackage(relays: string[]): Promise<string>;
   createGroup(peerKeyPackageEventJson: string, relays: string[]): Promise<MlsGroup>;
-  joinGroup(welcomeRumorJson: string): Promise<{ mlsGroupId: string }>;
+  /**
+   * `wrapperEventIdHex` should be the real kind-1059 gift-wrap event's id
+   * (hex) whenever one exists (i.e. always, outside tests) -- it's mdk-core's
+   * de-duplication key for "has this welcome delivery already been
+   * processed?", not a cosmetic parameter. Reusing the same id (or omitting
+   * it) across multiple welcomes on one engine makes every call after the
+   * first silently return the first one's stored result instead of
+   * processing the new rumor. Pass `""` only when there is genuinely no real
+   * wrapper event (a directly-passed rumor in a same-process test).
+   */
+  joinGroup(welcomeRumorJson: string, wrapperEventIdHex: string): Promise<{ mlsGroupId: string }>;
   /** MLS message event JSON to publish. */
   createMessage(mlsGroupId: string, text: string): Promise<string>;
   processMessage(messageEventJson: string): Promise<MlsIncoming>;
@@ -124,8 +134,8 @@ export async function createEngine(secretKey: string, snapshotHex?: string): Pro
     async createGroup(peerKeyPackageEventJson, relays) {
       return JSON.parse(inner.createGroup(peerKeyPackageEventJson, relays)) as MlsGroup;
     },
-    async joinGroup(welcomeRumorJson) {
-      return JSON.parse(inner.joinGroup(welcomeRumorJson)) as { mlsGroupId: string };
+    async joinGroup(welcomeRumorJson, wrapperEventIdHex) {
+      return JSON.parse(inner.joinGroup(welcomeRumorJson, wrapperEventIdHex)) as { mlsGroupId: string };
     },
     async createMessage(mlsGroupId, text) {
       return inner.createMessage(mlsGroupId, text);
