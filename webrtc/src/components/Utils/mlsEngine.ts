@@ -66,6 +66,8 @@ export interface MlsSession {
   processMessage(messageEventJson: string): Promise<MlsIncoming>;
   getGroups(): Promise<MlsGroupInfo[]>;
   getMessages(mlsGroupId: string): Promise<MlsMessage[]>;
+  /** Hex-encoded full storage state, to cache and pass to `createEngine` on reload (AD-65 M2). */
+  exportSnapshot(): Promise<string>;
 }
 
 let initPromise: Promise<void> | null = null;
@@ -102,10 +104,16 @@ async function ensureInit(): Promise<void> {
 /**
  * Create an MLS session for the logged-in user from their secret key (hex,
  * `nsec`, or bech32). Instantiates the wasm on first call.
+ *
+ * `snapshotHex`, if given (a previously exported, non-empty snapshot),
+ * restores the engine's groups/messages/key material instead of starting
+ * empty — the reload/persistence path (AD-65 M2).
  */
-export async function createEngine(secretKey: string): Promise<MlsSession> {
+export async function createEngine(secretKey: string, snapshotHex?: string): Promise<MlsSession> {
   await ensureInit();
-  const inner = WasmMlsEngine.create(secretKey);
+  const inner = snapshotHex
+    ? WasmMlsEngine.createWithSnapshot(secretKey, snapshotHex)
+    : WasmMlsEngine.create(secretKey);
   return {
     async publicKeyHex() {
       return inner.publicKeyHex();
@@ -130,6 +138,9 @@ export async function createEngine(secretKey: string): Promise<MlsSession> {
     },
     async getMessages(mlsGroupId) {
       return JSON.parse(inner.getMessages(mlsGroupId)) as MlsMessage[];
+    },
+    async exportSnapshot() {
+      return inner.exportSnapshot();
     },
   };
 }

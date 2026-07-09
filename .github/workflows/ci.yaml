@@ -150,3 +150,11 @@ jobs:
       - name: Verify stale-welcome rejection
         working-directory: webrtc
         run: npm run verify:mls-stale-welcome
+
+      # Guards the M2 persistence work: an engine's exported snapshot, fed
+      # into a brand-new engine (simulating a page reload discarding the old
+      # one), must still decrypt a message sent afterwards by a peer who was
+      # never reloaded -- the real-world case, not just metadata surviving.
+      - name: Verify snapshot reload round-trip
+        working-directory: webrtc
+        run: npm run verify:mls-reload

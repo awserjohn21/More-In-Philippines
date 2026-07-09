@@ -15,6 +15,7 @@
     "verify:mls": "node mls-wasm/verify-wasm.mjs",
     "verify:mls-relay": "node --experimental-strip-types mls-wasm/verify-relay.ts",
     "verify:mls-stale-welcome": "node --experimental-strip-types mls-wasm/verify-stale-welcome.ts",
+    "verify:mls-reload": "node --experimental-strip-types mls-wasm/verify-reload.ts",
     "build": "npm run build:mls && tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",

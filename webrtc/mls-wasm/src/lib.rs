@@ -46,22 +46,56 @@ fn group_id_from_hex(s: &str) -> Result<GroupId, JsError> {
 }
 
 /// A per-user MLS engine. Create one with the logged-in user's secret key.
+///
+/// Holds its own `storage` handle alongside `mdk` (rather than reaching into
+/// `mdk` for it) because `MDK::storage()` is `pub(crate)` upstream — a caller
+/// outside mdk-core can't get to it. Since `MdkMemoryStorage` now derives
+/// `Clone` over Arc-wrapped locks (AD-65 M2), both fields share the same
+/// underlying state; `storage` exists solely so `export_snapshot` has
+/// something to call `create_snapshot()` on.
 #[wasm_bindgen]
 pub struct MlsEngine {
     keys: Keys,
     mdk: MDK<MdkMemoryStorage>,
+    storage: MdkMemoryStorage,
 }
 
 #[wasm_bindgen]
 impl MlsEngine {
-    /// Build an engine from the user's secret key (hex, `nsec`, or bech32).
+    /// Build an engine from the user's secret key (hex, `nsec`, or bech32),
+    /// with empty (session-only) storage.
     #[wasm_bindgen(js_name = create)]
     pub fn create(secret_key: &str) -> Result<MlsEngine, JsError> {
         let keys = Keys::parse(secret_key).map_err(err)?;
-        Ok(MlsEngine {
-            keys,
-            mdk: MDK::new(MdkMemoryStorage::default()),
-        })
+        let storage = MdkMemoryStorage::default();
+        let mdk = MDK::new(storage.clone());
+        Ok(MlsEngine { keys, mdk, storage })
+    }
+
+    /// Build an engine restoring state from a previously exported snapshot
+    /// (hex-encoded bytes from `exportSnapshot`) — the reload/persistence
+    /// path (AD-65 M2). Falls back to empty storage if `snapshot_hex` is
+    /// empty, so callers can pass through a possibly-absent cached snapshot
+    /// without a separate branch.
+    #[wasm_bindgen(js_name = createWithSnapshot)]
+    pub fn create_with_snapshot(secret_key: &str, snapshot_hex: &str) -> Result<MlsEngine, JsError> {
+        let keys = Keys::parse(secret_key).map_err(err)?;
+        let storage = MdkMemoryStorage::default();
+        if !snapshot_hex.is_empty() {
+            let bytes = hex::decode(snapshot_hex).map_err(err)?;
+            storage::persist::import_snapshot_bytes(&storage, &bytes).map_err(err)?;
+        }
+        let mdk = MDK::new(storage.clone());
+        Ok(MlsEngine { keys, mdk, storage })
+    }
+
+    /// Export this engine's full storage state as hex-encoded bytes, to be
+    /// cached (e.g. IndexedDB) and passed to `createWithSnapshot` on the next
+    /// reload.
+    #[wasm_bindgen(js_name = exportSnapshot)]
+    pub fn export_snapshot(&self) -> Result<String, JsError> {
+        let bytes = storage::persist::export_snapshot_bytes(&self.storage).map_err(err)?;
+        Ok(hex::encode(bytes))
     }
 
     /// This user's public key (hex).
