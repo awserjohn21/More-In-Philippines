@@ -11,6 +11,8 @@ import { useTokenState } from '../States/AuthStates';
 import { useNostrState } from '../States/NostrStates';
 import { clearNamespacedAccountInfo } from '../Utils/AuthContext';
 import { clearChatCache } from '../Utils/chatCache';
+import { clearMlsStateCache } from '../Utils/mlsStateCache';
+import { resetSharedMlsEngine } from '../Utils/mlsEngineShared';
 
 const MAX_USERS = 5;
 
@@ -114,6 +116,8 @@ function CHome() {
       clearNamespacedAccountInfo("client");
       localStorage.removeItem("accountInfo");
       if (npub) void clearChatCache(npub);
+      if (npub) void clearMlsStateCache(npub);
+      resetSharedMlsEngine();
       navigate("/login");
     } catch (error) {
       console.error("Logout failed:", error);
@@ -121,6 +125,8 @@ function CHome() {
       clearNamespacedAccountInfo("client");
       localStorage.removeItem("accountInfo");
       if (npub) void clearChatCache(npub);
+      if (npub) void clearMlsStateCache(npub);
+      resetSharedMlsEngine();
       navigate("/login");
     }
   };

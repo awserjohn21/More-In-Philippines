@@ -9,6 +9,8 @@ import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal"
 import { useLoginState, useTokenState } from "../States/AuthStates"
 import { clearNamespacedAccountInfo } from "../Utils/AuthContext"
 import { clearChatCache } from "../Utils/chatCache"
+import { clearMlsStateCache } from "../Utils/mlsStateCache"
+import { resetSharedMlsEngine } from "../Utils/mlsEngineShared"
 
 const MAX_USERS = 5;
 
@@ -110,6 +112,8 @@ const AdminMain = () => {
             clearNamespacedAccountInfo("lawyer")
             localStorage.removeItem("accountInfo")
             if (npub) void clearChatCache(npub)
+            if (npub) void clearMlsStateCache(npub)
+            resetSharedMlsEngine()
             navigate("/admin")
         } catch (error) {
             console.error("Logout failed:", error)
@@ -118,6 +122,8 @@ const AdminMain = () => {
             clearNamespacedAccountInfo("lawyer")
             localStorage.removeItem("accountInfo")
             if (npub) void clearChatCache(npub)
+            if (npub) void clearMlsStateCache(npub)
+            resetSharedMlsEngine()
             navigate("/admin")
         }
     }
