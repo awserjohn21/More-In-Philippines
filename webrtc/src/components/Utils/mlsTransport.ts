@@ -65,6 +65,43 @@ export function defaultPool(): RelayPool {
 const anyAccepted = (results: PromiseSettledResult<string>[]): boolean =>
   results.some((r) => r.status === "fulfilled" && !r.value.startsWith("connection failure:"));
 
+/**
+ * Diagnostic only (AD-65 M2 live-retest follow-up), zero behavior change: logs
+ * which SPECIFIC relay(s) accepted/rejected a publish, not just the aggregate
+ * boolean. A welcome can be "accepted" by one relay while the recipient's inbox
+ * has no live connection to that exact relay — invisible with only the
+ * aggregate result, which is all `anyAccepted` on its own can tell us.
+ */
+function logPerRelayPublishResult(label: string, relays: string[], results: PromiseSettledResult<string>[]): void {
+  results.forEach((r, i) => {
+    const relay = relays[i] ?? "?";
+    if (r.status === "fulfilled") {
+      console.debug(`[mls] ${label} -> ${relay}: OK (${r.value})`);
+    } else {
+      console.debug(`[mls] ${label} -> ${relay}: REJECTED (${String(r.reason)})`);
+    }
+  });
+}
+
+/**
+ * Diagnostic only, zero behavior change: logs which relays a pool actually has
+ * a live WebSocket connection to, when available (the real `SimplePool` from
+ * `defaultPool()` exposes this; the `RelayPool` test-fake interface doesn't,
+ * so this silently no-ops there).
+ */
+function logConnectionStatus(label: string, pool: RelayPool): void {
+  const withStatus = pool as unknown as { listConnectionStatus?: () => Map<string, boolean> };
+  if (typeof withStatus.listConnectionStatus !== "function") {
+    return;
+  }
+  // Log the pool's own (normalized) URLs directly, rather than looking ours up
+  // in it -- SimplePool normalizes relay URLs (e.g. strips trailing slashes),
+  // so comparing against our un-normalized `relays` strings could miss a match.
+  const status = withStatus.listConnectionStatus();
+  const summary = [...status.entries()].map(([url, connected]) => `${url}=${connected}`).join(", ") || "(no relays tracked yet)";
+  console.debug(`[mls] ${label} connection status: ${summary}`);
+}
+
 /** Publish this user's key-package event (kind 30443) to their relays. */
 export async function publishKeyPackage(
   session: MlsSession,
@@ -73,6 +110,7 @@ export async function publishKeyPackage(
 ): Promise<boolean> {
   const event = JSON.parse(await session.createKeyPackage(relays)) as NostrEvent;
   const results = await Promise.allSettled(pool.publish(relays, event));
+  logPerRelayPublishResult("key package publish", relays, results);
   return anyAccepted(results);
 }
 
@@ -132,6 +170,7 @@ export async function sendWelcome(
   const rumor = JSON.parse(welcomeRumorJson);
   const wrap = nip59.wrapEvent(rumor, ownSecretKey, peerPubkeyHex);
   const results = await Promise.allSettled(pool.publish(relays, wrap));
+  logPerRelayPublishResult("welcome publish", relays, results);
   return anyAccepted(results);
 }
 
@@ -143,6 +182,7 @@ export async function sendGroupMessage(
 ): Promise<boolean> {
   const event = JSON.parse(messageEventJson) as NostrEvent;
   const results = await Promise.allSettled(pool.publish(relays, event));
+  logPerRelayPublishResult("group message publish", relays, results);
   return anyAccepted(results);
 }
 
@@ -261,6 +301,14 @@ export function openInbox(
 
   // Subscribe to any groups already joined this session (e.g. as the creator).
   void refresh();
+
+  // Diagnostic only: log which relays the gift-wrap subscription actually has
+  // a live connection to, once immediately and once after connections have
+  // had time to establish -- a welcome can be accepted by a relay the SENDER
+  // is connected to while the RECIPIENT's inbox has no live connection to that
+  // same relay, which silently looks identical to "the welcome never arrived."
+  logConnectionStatus("inbox subscribed", pool);
+  setTimeout(() => logConnectionStatus("inbox subscribed (+3s)", pool), 3000);
 
   return {
     refresh,
