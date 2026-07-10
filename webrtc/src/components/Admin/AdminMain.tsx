@@ -11,10 +11,6 @@ import { clearNamespacedAccountInfo } from "../Utils/AuthContext"
 import { clearChatCache } from "../Utils/chatCache"
 import { clearMlsStateCache } from "../Utils/mlsStateCache"
 import { resetSharedMlsEngine } from "../Utils/mlsEngineShared"
-import { startGlobalMlsInbox, stopGlobalMlsInbox } from "../Utils/mlsGlobalInbox"
-import { getConversationIndex, clearConversationIndex } from "../Utils/mlsConversationIndex"
-import { getNamespacedAccountInfo } from "../Utils/AuthContext"
-import { CHAT_TRANSPORT } from "../../config/api"
 
 const MAX_USERS = 5;
 
@@ -106,37 +102,6 @@ const AdminMain = () => {
         }
     }, [])
 
-    /**
-     * MLS messages never touch the backend (client-side E2E over Nostr
-     * relays, per product requirement -- no message content in the backend
-     * DB), so the unread badge for that transport can't come from the
-     * `/db_api`-style polling above. Starts the persistent global inbox once
-     * per session and polls the local IndexedDB index it fills in (AD-65 M7).
-     */
-    useEffect(() => {
-        if (CHAT_TRANSPORT !== "mls") return
-        const nsec = getNamespacedAccountInfo("lawyer").nsec as string | undefined
-        if (!nsec) return
-        const npub = useTokenState.getState().npub
-        if (!npub) return
-
-        let mounted = true
-        void startGlobalMlsInbox(nsec, npub)
-
-        const pollUnread = async () => {
-            const index = await getConversationIndex(npub)
-            const total = index.reduce((sum, c) => sum + c.unreadCount, 0)
-            if (mounted) setUnreadMessages(total)
-        }
-        pollUnread()
-        const mlsInterval = setInterval(pollUnread, 5000)
-
-        return () => {
-            mounted = false
-            clearInterval(mlsInterval)
-        }
-    }, [])
-
     /** Calls logout API and navigates to /admin. */
     const onLogout = async () => {
         const npub = useTokenState.getState().npub
@@ -148,8 +113,6 @@ const AdminMain = () => {
             localStorage.removeItem("accountInfo")
             if (npub) void clearChatCache(npub)
             if (npub) void clearMlsStateCache(npub)
-            if (npub) void clearConversationIndex(npub)
-            stopGlobalMlsInbox()
             resetSharedMlsEngine()
             navigate("/admin")
         } catch (error) {
@@ -160,8 +123,6 @@ const AdminMain = () => {
             localStorage.removeItem("accountInfo")
             if (npub) void clearChatCache(npub)
             if (npub) void clearMlsStateCache(npub)
-            if (npub) void clearConversationIndex(npub)
-            stopGlobalMlsInbox()
             resetSharedMlsEngine()
             navigate("/admin")
         }

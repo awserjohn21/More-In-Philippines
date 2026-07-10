@@ -13,8 +13,6 @@ import { clearNamespacedAccountInfo } from '../Utils/AuthContext';
 import { clearChatCache } from '../Utils/chatCache';
 import { clearMlsStateCache } from '../Utils/mlsStateCache';
 import { resetSharedMlsEngine } from '../Utils/mlsEngineShared';
-import { stopGlobalMlsInbox } from '../Utils/mlsGlobalInbox';
-import { clearConversationIndex } from '../Utils/mlsConversationIndex';
 
 const MAX_USERS = 5;
 
@@ -119,8 +117,6 @@ function CHome() {
       localStorage.removeItem("accountInfo");
       if (npub) void clearChatCache(npub);
       if (npub) void clearMlsStateCache(npub);
-      if (npub) void clearConversationIndex(npub);
-      stopGlobalMlsInbox();
       resetSharedMlsEngine();
       navigate("/login");
     } catch (error) {
@@ -130,8 +126,6 @@ function CHome() {
       localStorage.removeItem("accountInfo");
       if (npub) void clearChatCache(npub);
       if (npub) void clearMlsStateCache(npub);
-      if (npub) void clearConversationIndex(npub);
-      stopGlobalMlsInbox();
       resetSharedMlsEngine();
       navigate("/login");
     }

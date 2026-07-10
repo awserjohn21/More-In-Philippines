@@ -5,8 +5,6 @@ import { NostrDmSocket } from "../components/Utils/nostrDmSocket";
 import { MlsChatSocket } from "../components/Utils/mlsChatSocket";
 import { isMlsSupported } from "../components/Utils/mlsEngine";
 import { getCachedMessages, putCachedMessages } from "../components/Utils/chatCache";
-import { markPeerActive, markPeerInactive } from "../components/Utils/mlsGlobalInbox";
-import { markConversationRead } from "../components/Utils/mlsConversationIndex";
 import { useTokenState } from "../components/States/AuthStates";
 import { getNamespacedAccountInfo } from "../components/Utils/AuthContext";
 import { convertToHex } from "../components/Utils/NostrUtilsGlobal";
@@ -199,17 +197,6 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 
 		peerPubkeyHexRef.current = convertToHex(peerNpub);
 
-		if (CHAT_TRANSPORT === "mls" && peerPubkeyHexRef.current) {
-			// This conversation is now the open one -- the global inbox (AD-65 M7)
-			// shouldn't count its messages as unread, and any unread already
-			// recorded for it (e.g. from before this chat was opened) is now read.
-			const ownNpub = useTokenState.getState().npub;
-			markPeerActive(peerPubkeyHexRef.current);
-			if (ownNpub) {
-				void markConversationRead(ownNpub, peerPubkeyHexRef.current);
-			}
-		}
-
 		if (usesNostrIdentity()) {
 			// NIP-17/MLS do their crypto client-side and need the raw private key
 			// (nsec). Neither a NIP-07 signer (never exposes it) nor an account
@@ -298,9 +285,6 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 			socketRef.current = null;
 			timeouts.forEach((timer) => clearTimeout(timer));
 			timeouts.clear();
-			if (CHAT_TRANSPORT === "mls" && peerPubkeyHexRef.current) {
-				markPeerInactive(peerPubkeyHexRef.current);
-			}
 		};
 	}, [peerNpub, mergeMessage, clearTimeoutFor, retryAllFailed]);
 

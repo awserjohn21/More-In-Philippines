@@ -12,12 +12,6 @@ import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import ForumOutlinedIcon from "@mui/icons-material/ForumOutlined";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { useChat } from "../../../hooks/useChat";
-import { CHAT_TRANSPORT } from "../../../config/api";
-import { convertToHex } from "../../Utils/NostrUtilsGlobal";
-import { getNamespacedAccountInfo } from "../../Utils/AuthContext";
-import { useTokenState } from "../../States/AuthStates";
-import { startGlobalMlsInbox } from "../../Utils/mlsGlobalInbox";
-import { getConversationIndex } from "../../Utils/mlsConversationIndex";
 
 const AVATAR_COLORS = ["#1e3a5f", "#0f766e", "#6d28d9", "#b45309", "#be123c", "#0369a1"];
 /** Background poll cadence so unread counts / new conversations stay fresh. */
@@ -114,44 +108,11 @@ export default function LawyerMessages() {
 
   // ── fetch conversations ────────────────────────────────────────────────────
 
-  /**
-   * MLS messages never reach Postgres (client-side E2E over Nostr relays, no
-   * message content in the backend DB), so `last_message_body`/`unread_count`
-   * from `/api/chat/conversations` are always empty for MLS conversations --
-   * not a bug, just the wrong data source for that transport. Overrides both
-   * fields from the local IndexedDB index (AD-65 M7) when it has something
-   * newer, keyed by peer pubkey hex (which the API row doesn't include, only
-   * npub). The roster itself (which peers exist) still comes from Postgres --
-   * `get_or_create_conversation` tracks that pair regardless of transport.
-   */
-  const applyMlsPreviews = useCallback(async (convs: Conversation[]): Promise<Conversation[]> => {
-    if (CHAT_TRANSPORT !== "mls") {
-      return convs;
-    }
-    const npub = useTokenState.getState().npub;
-    if (!npub) {
-      return convs;
-    }
-    const index = await getConversationIndex(npub);
-    if (index.length === 0) {
-      return convs;
-    }
-    const byPeerHex = new Map(index.map((row) => [row.peerPubkeyHex, row]));
-    return convs.map((c) => {
-      const peerHex = convertToHex(c.peerNpub);
-      const local = peerHex ? byPeerHex.get(peerHex) : undefined;
-      if (!local) {
-        return c;
-      }
-      return { ...c, lastBody: local.lastBody, lastMessageAt: new Date(local.lastAt * 1000).toISOString(), unread: local.unreadCount };
-    });
-  }, []);
-
   const loadConversations = useCallback(async (showSpinner: boolean) => {
     if (showSpinner) setLoadPhase("loading");
     try {
       const resp = await api.get<{ conversations: ConversationApiRow[] }>("/api/chat/conversations");
-      const convs = await applyMlsPreviews(resp.data.conversations.map(mapConversation));
+      const convs = resp.data.conversations.map(mapConversation);
       setConversations(convs);
       setLoadPhase(convs.length === 0 ? "empty" : "loaded");
 
@@ -164,24 +125,13 @@ export default function LawyerMessages() {
         setLoadPhase("error");
       }
     }
-  }, [applyMlsPreviews]);
+  }, []);
 
   useEffect(() => {
     loadConversations(true);
     const interval = setInterval(() => loadConversations(false), CONVERSATIONS_POLL_MS);
     return () => clearInterval(interval);
   }, [loadConversations]);
-
-  // Start the persistent global MLS inbox once for this session (AD-65 M7) --
-  // idempotent, so it's harmless if AdminMain's own AppBar already started it.
-  useEffect(() => {
-    if (CHAT_TRANSPORT !== "mls") return;
-    const nsec = getNamespacedAccountInfo("lawyer").nsec as string | undefined;
-    const npub = useTokenState.getState().npub;
-    if (nsec && npub) {
-      void startGlobalMlsInbox(nsec, npub);
-    }
-  }, []);
 
   // ── scroll to bottom on new messages ──────────────────────────────────────
 
