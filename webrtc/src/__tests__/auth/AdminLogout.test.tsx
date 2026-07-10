@@ -31,6 +31,13 @@ jest.mock('../../components/Utils/NostrUtilsGlobal', () => ({
   convertToHex: jest.fn().mockReturnValue('pubkey-hex'),
 }));
 
+// AdminMain reads CHAT_TRANSPORT for the MLS unread-badge poll (AD-65 M7);
+// config/api.ts uses Vite's `import.meta.env`, which ts-jest's CJS transform
+// can't parse, so it must be mocked rather than imported for real.
+jest.mock('../../config/api', () => ({
+  CHAT_TRANSPORT: 'websocket',
+}));
+
 // Reuse one typed API mock so each test only sets the response it cares about.
 const mockedApi = api as unknown as { get: jest.Mock; post: jest.Mock };
 

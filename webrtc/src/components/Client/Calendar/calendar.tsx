@@ -1210,7 +1210,7 @@ export default function Calendar() {
           }}
         >
           <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
-            NIP-17 Encrypted
+            {lawyer.name}
           </Typography>
           <Button size="small" onClick={() => setChatOpen(false)}>
             Close
