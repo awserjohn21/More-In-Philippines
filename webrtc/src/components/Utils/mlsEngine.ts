@@ -49,6 +49,13 @@ export interface MlsGroupInfo {
   /** Hex nostr group id — used as the `h` tag / subscription filter for kind-445. */
   nostrGroupId: string;
   name: string;
+  /**
+   * Hex pubkeys of the group's admins. Every group this app creates is a 1:1
+   * direct message with both parties passed as admins (see MlsEngine::create_group
+   * on the Rust side), so this is a reliable way to find "the group with peer
+   * X" — not a dedicated membership field.
+   */
+  memberPubkeys: string[];
 }
 
 /**

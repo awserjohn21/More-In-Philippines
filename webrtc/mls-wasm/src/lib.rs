@@ -242,7 +242,16 @@ impl MlsEngine {
         Ok(out.to_string())
     }
 
-    /// List this user's groups as `[{ mlsGroupId, name }]` (JSON).
+    /// List this user's groups as `[{ mlsGroupId, name, memberPubkeys }]` (JSON).
+    ///
+    /// `memberPubkeys` is `admin_pubkeys` (hex), not a dedicated membership
+    /// field — this codebase only ever creates 1:1 direct-message groups with
+    /// BOTH parties passed as admins (see `create_group`), so for every group
+    /// this app produces, admins == the full 2-person membership. Callers use
+    /// this to find "the group with peer X" across a shared engine holding
+    /// groups for multiple peers (AD-65 M2 phase 4/6) — if this app ever adds
+    /// groups with non-admin members, this stops being a reliable membership
+    /// signal and a real membership field would be needed instead.
     #[wasm_bindgen(js_name = getGroups)]
     pub fn get_groups(&self) -> Result<String, JsError> {
         let groups: Vec<serde_json::Value> = self
@@ -255,6 +264,7 @@ impl MlsEngine {
                     "mlsGroupId": group_id_hex(&g.mls_group_id),
                     "nostrGroupId": hex::encode(g.nostr_group_id),
                     "name": g.name,
+                    "memberPubkeys": g.admin_pubkeys.iter().map(|pk| pk.to_hex()).collect::<Vec<_>>(),
                 })
             })
             .collect();

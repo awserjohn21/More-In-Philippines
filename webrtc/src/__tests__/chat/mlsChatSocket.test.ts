@@ -67,7 +67,9 @@ const makeSession = (ownHex: string) => ({
 	joinGroup: jest.fn(async () => ({ mlsGroupId: "group-1" })),
 	createMessage: jest.fn(async () => "message-event-json"),
 	processMessage: jest.fn(),
-	getGroups: jest.fn(async () => []),
+	getGroups: jest.fn(
+		async (): Promise<{ mlsGroupId: string; nostrGroupId: string; name: string; memberPubkeys: string[] }[]> => [],
+	),
 	getMessages: jest.fn(async () => []),
 	exportSnapshot: jest.fn(async () => "snapshot-hex"),
 });
@@ -337,4 +339,25 @@ test("opening a second conversation reuses the shared engine and does not republ
 
 	expect(createEngine).toHaveBeenCalledTimes(1);
 	expect(publishKeyPackage).toHaveBeenCalledTimes(1);
+});
+
+test("recognizes a group with this peer already restored from a snapshot, instead of creating a redundant one", async () => {
+	// AD-65 M2 live-retest bug: after a reload, a restored engine may already
+	// have a group with this peer, but MlsChatSocket always starts with
+	// groupId=null. Without checking getGroups() first, establishGroup would
+	// fetch-and-create a brand new group instead of recognizing the existing
+	// one -- and onOpen would never fire even though messages are already
+	// decrypting fine via the inbox's own refresh().
+	const session = makeSession("aaa"); // would be the initiator if it ever ran establishGroup
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "restored-group-1", nostrGroupId: "ng1", name: "Direct message", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+	await flush();
+
+	expect(handlers.onOpen).toHaveBeenCalledTimes(1);
+	expect(fetchPeerKeyPackage).not.toHaveBeenCalled();
+	expect(session.createGroup).not.toHaveBeenCalled();
 });

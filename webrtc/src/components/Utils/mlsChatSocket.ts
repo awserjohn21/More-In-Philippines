@@ -177,7 +177,35 @@ export class MlsChatSocket {
       },
     );
 
+    // A group with this peer may already exist in a restored snapshot (AD-65
+    // M2) -- e.g. this exact chat, from before a reload. `this.groupId` is
+    // per-socket-instance and starts null every time regardless, so without
+    // this check `establishGroup()` would fetch-and-create a brand new
+    // (redundant) group instead of recognizing the one it already has, and
+    // this socket would never call `onOpen` even though the inbox's own
+    // `refresh()` is already decrypting this group's incoming messages fine.
+    const existingGroupId = await this.findExistingGroupWithPeer(session, ownPubkeyHex);
+    if (existingGroupId) {
+      log("found existing group with this peer from restored session", existingGroupId);
+      this.markReady(existingGroupId);
+    }
+
     void this.establishGroup();
+  }
+
+  /**
+   * Every group this app creates is a 1:1 direct message with both parties
+   * passed as admins (see `MlsEngine::create_group`), so a group's admin set
+   * being exactly `{own, peer}` reliably identifies "the group with this
+   * peer" -- there is no dedicated membership field to check instead.
+   */
+  private async findExistingGroupWithPeer(session: MlsSession, ownPubkeyHex: string): Promise<string | null> {
+    const groups = await session.getGroups();
+    const match = groups.find((g) => {
+      const members = new Set(g.memberPubkeys);
+      return members.size === 2 && members.has(ownPubkeyHex) && members.has(this.peerPubkeyHex as string);
+    });
+    return match?.mlsGroupId ?? null;
   }
 
   /**
