@@ -27,12 +27,7 @@ pub async fn generate_invoice(
 
     let (lawyer_wallet, consultation_fee_sats) = match lawyer_result {
         Ok(row) => {
-            let wallet: String = row.try_get::<Option<String>, _>("lightning_contact")
-                .ok()
-                .flatten()
-                .unwrap_or_default()
-                .trim()
-                .to_string();
+            let wallet: String = row.get::<String, _>("lightning_contact").trim().to_string();
             let fee: i32 = row.try_get("consultation_fee_sats").unwrap_or(1000);
             (wallet, fee)
         }

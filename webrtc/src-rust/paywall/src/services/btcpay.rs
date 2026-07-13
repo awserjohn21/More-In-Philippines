@@ -197,70 +197,6 @@ impl BtcPayClient {
         Ok(())
     }
 
-    // ==================== Refunds (pull payments) ====================
-
-    /// Create a BTCPay pull payment for `amount_sats` and return a claim URL the client
-    /// can redeem into any Lightning wallet (LNURL-withdraw / paste an invoice).
-    ///
-    /// We use a pull payment rather than an invoice-scoped refund because the platform
-    /// fee is a Lightning-only invoice: pull payments are amount-based, need no prior
-    /// checkout invoice, and survive the client being offline (the link is claimable
-    /// later). This is the non-custodial-safe way to return the ONLY custodial leg.
-    pub async fn create_refund(
-        &self,
-        amount_sats: i64,
-        description: &str,
-    ) -> Result<String, String> {
-        let url = format!(
-            "{}/api/v1/stores/{}/pull-payments",
-            self.base_url, self.store_id
-        );
-
-        // Pull-payment amounts are denominated in the requested currency; use BTC.
-        let amount_btc = format!("{:.8}", (amount_sats as f64) / 100_000_000.0);
-
-        let response = self.http_client
-            .post(&url)
-            .header("Authorization", self.auth_header())
-            .header("Content-Type", "application/json")
-            .json(&json!({
-                "name": description,
-                "amount": amount_btc,
-                "currency": "BTC",
-                // Payment method id for Lightning differs across BTCPay versions
-                // ("BTC-LightningNetwork" on modern Greenfield). Include on-chain too
-                // so the claim never dead-ends if LN is momentarily unavailable.
-                "payoutMethods": ["BTC-LightningNetwork", "BTC-CHAIN"]
-            }))
-            .send()
-            .await
-            .map_err(|e| format!("Failed to create BTCPay refund: {}", e))?;
-
-        if !response.status().is_success() {
-            let status = response.status();
-            let body = response.text().await.unwrap_or_default();
-            return Err(format!("BTCPay pull-payment error {}: {}", status, body));
-        }
-
-        let pp: serde_json::Value = response.json().await
-            .map_err(|e| format!("Failed to parse pull-payment response: {}", e))?;
-
-        // Prefer the absolute viewLink BTCPay returns; fall back to constructing it.
-        let claim_url = pp
-            .get("viewLink")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string())
-            .or_else(|| {
-                pp.get("id")
-                    .and_then(|v| v.as_str())
-                    .map(|id| format!("{}/pull-payments/{}", self.base_url, id))
-            })
-            .ok_or_else(|| "Pull-payment response missing viewLink/id".to_string())?;
-
-        println!("💸 Refund pull-payment created for {} sats: {}", amount_sats, claim_url);
-        Ok(claim_url)
-    }
-
     // ==================== On-chain Methods ====================
 
     pub async fn create_onchain_invoice(&self) -> Result<(String, String), String> {
@@ -827,27 +763,24 @@ pub async fn forward_onchain_to_lawyer(
     Ok(())
 }
 
-/// Result of fetching a BOLT11 from a lawyer's LNURL endpoint.
-pub struct LnurlInvoiceResult {
-    pub bolt11: String,
-    /// LUD-21 verify URL, present only if the lawyer's wallet supports it.
-    pub verify_url: Option<String>,
-}
-
-/// Resolve a wallet's LNURL endpoint and fetch a BOLT11 invoice for `amount_sats`.
+/// Forward Lightning payment to lawyer.
 ///
-/// Handles all three wallet formats via `resolve_lnurl_endpoint`:
+/// FIX: no longer uses crate::utils::to_lnurl_endpoint (Lightning Address only).
+/// Now uses resolve_lnurl_endpoint which handles all three wallet formats:
 ///   - Lightning Address:  user@domain.com
 ///   - LNURL bech32:       lnurl1dp68...
 ///   - Raw HTTPS URL:      https://domain/lnurlp/user
-///
-/// Also captures the LUD-21 `verify` URL when the callback response provides one.
-pub async fn fetch_lnurl_invoice(
+pub async fn forward_lightning_to_lawyer(
+    btcpay: &BtcPayClient,
     http_client: &reqwest::Client,
-    wallet: &str,
+    db: &Pool<Postgres>,
+    invoice_id: i32,
+    lawyer_wallet: &str,
     amount_sats: i32,
-) -> Result<LnurlInvoiceResult, String> {
-    let endpoint = resolve_lnurl_endpoint(wallet)?;
+) -> Result<(), String> {
+    println!("🔄 Forwarding {} sats to lawyer wallet: {}", amount_sats, lawyer_wallet);
+
+    let endpoint = resolve_lnurl_endpoint(lawyer_wallet)?;
     println!("🌐 Resolved LNURL endpoint: {}", endpoint);
 
     let msats = amount_sats as i64 * 1000;
@@ -925,36 +858,10 @@ pub async fn fetch_lnurl_invoice(
             &inv_body[..inv_body.len().min(120)])
     })?;
 
-    let bolt11 = inv_json.get("pr")
+    let lawyer_bolt11 = inv_json.get("pr")
         .and_then(|v| v.as_str())
         .ok_or_else(|| format!("LNURL callback missing 'pr' field. Got: {}", inv_json))?
         .to_string();
-
-    // LUD-21: capture verify URL if present
-    let verify_url = inv_json.get("verify")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
-
-    Ok(LnurlInvoiceResult { bolt11, verify_url })
-}
-
-/// Forward Lightning payment to lawyer (legacy single-invoice path).
-///
-/// FIX: no longer uses crate::utils::to_lnurl_endpoint (Lightning Address only).
-/// Delegates LNURL resolution + BOLT11 fetch to `fetch_lnurl_invoice`.
-pub async fn forward_lightning_to_lawyer(
-    btcpay: &BtcPayClient,
-    http_client: &reqwest::Client,
-    db: &Pool<Postgres>,
-    invoice_id: i32,
-    lawyer_wallet: &str,
-    amount_sats: i32,
-) -> Result<(), String> {
-    println!("🔄 Forwarding {} sats to lawyer wallet: {}", amount_sats, lawyer_wallet);
-
-    let lawyer_bolt11 = fetch_lnurl_invoice(http_client, lawyer_wallet, amount_sats)
-        .await?
-        .bolt11;
 
     println!("📄 Got lawyer invoice: {}...", &lawyer_bolt11[..lawyer_bolt11.len().min(30)]);
 

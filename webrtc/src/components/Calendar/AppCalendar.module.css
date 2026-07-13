@@ -1,0 +1,77 @@
+/*
+ * Overrides FullCalendar's own CSS custom properties to match the existing
+ * MUI/Bootstrap palette already used across Calendar.module.css /
+ * LawyerCalendar.module.css, so swapping the rendering engine reads as an
+ * incremental upgrade rather than a redesign.
+ */
+.wrapper {
+  --fc-border-color: #e5e7eb;
+  --fc-page-bg-color: #f9fafb;
+  --fc-neutral-bg-color: #f8fafc;
+  --fc-list-event-hover-bg-color: rgba(37, 99, 235, 0.08);
+  --fc-today-bg-color: rgba(37, 99, 235, 0.08);
+  --fc-button-bg-color: #2563eb;
+  --fc-button-border-color: #2563eb;
+  --fc-button-hover-bg-color: #1d4ed8;
+  --fc-button-hover-border-color: #1d4ed8;
+  --fc-button-active-bg-color: #1e40af;
+  --fc-button-active-border-color: #1e40af;
+  --fc-event-bg-color: #2563eb;
+  --fc-event-border-color: #2563eb;
+  --fc-now-indicator-color: #ef4444;
+
+  font-family: inherit;
+  color: #374151;
+}
+
+.wrapper :global(.fc) {
+  font-family: inherit;
+}
+
+.wrapper :global(.fc-toolbar-title) {
+  font-size: 1.1rem;
+  font-weight: 600;
+  color: #374151;
+}
+
+.wrapper :global(.fc-button) {
+  text-transform: capitalize;
+  box-shadow: none !important;
+}
+
+.holidayLabel {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #b91c1c;
+}
+
+/* Day-cell availability dots, matching the existing green/yellow/red convention. */
+.day-green,
+.day-yellow,
+.day-red {
+  position: relative;
+}
+
+.day-green::after,
+.day-yellow::after,
+.day-red::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.day-green::after {
+  background-color: #22c55e;
+}
+
+.day-yellow::after {
+  background-color: #eab308;
+}
+
+.day-red::after {
+  background-color: #ef4444;
+}

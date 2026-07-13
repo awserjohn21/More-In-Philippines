@@ -6,7 +6,6 @@
 use tokio::time::{sleep, Duration};
 use sqlx::{Pool, Postgres, Row};
 use crate::services::btcpay::{BtcPayClient, forward_onchain_to_lawyer, record_btcpay_forward_error};
-use crate::handlers::split_payment::issue_platform_refund;
 
 pub async fn onchain_payment_forwarder(db: Pool<Postgres>) {
     let check_interval = Duration::from_secs(60); // 60s — BTCPay is slower than LDK polling
@@ -77,48 +76,6 @@ pub async fn onchain_payment_forwarder(db: Pool<Postgres>) {
             Ok(_) => {} // Nothing to forward
             Err(e) => eprintln!("❌ Forwarder query error: {:?}", e),
         }
-
-        // Auto-refund abandoned split payments: platform fee paid, attorney never paid,
-        // and the session was cancelled or expired. Covers the client who closed the tab.
-        refund_abandoned_split_payments(&btcpay, &db).await;
-    }
-}
-
-/// Mint BTCPay pull-payment refunds for split sessions where the (custodial) platform
-/// fee was collected but the client backed out before the (non-custodial) attorney leg.
-/// The claim link is stored on the session so it can be surfaced on the client's next load.
-async fn refund_abandoned_split_payments(btcpay: &BtcPayClient, db: &Pool<Postgres>) {
-    let result = sqlx::query(
-        r#"
-        SELECT id, platform_fee_sats
-        FROM split_payment_sessions
-        WHERE platform_paid = TRUE
-          AND attorney_paid = FALSE
-          AND attorney_ack  = FALSE
-          AND refund_url IS NULL
-          AND (cancelled = TRUE OR expires_at < CURRENT_TIMESTAMP)
-        ORDER BY platform_paid_at ASC NULLS LAST
-        LIMIT 10
-        "#,
-    )
-    .fetch_all(db)
-    .await;
-
-    match result {
-        Ok(sessions) if !sessions.is_empty() => {
-            println!("💸 {} abandoned split payment(s) to refund", sessions.len());
-            for s in sessions {
-                let session_id: i32 = s.get("id");
-                let fee_sats: i32 = s.get("platform_fee_sats");
-                match issue_platform_refund(btcpay, db, session_id, fee_sats as i64).await {
-                    Ok(url) => println!("✅ Refund link for session #{}: {}", session_id, url),
-                    Err(e) => eprintln!("❌ Refund failed for session #{}: {}", session_id, e),
-                }
-                sleep(Duration::from_secs(1)).await;
-            }
-        }
-        Ok(_) => {} // nothing to refund
-        Err(e) => eprintln!("❌ Refund reaper query error: {:?}", e),
     }
 }
 

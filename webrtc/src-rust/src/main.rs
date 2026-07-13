@@ -30,7 +30,7 @@ use crate::components::api::superadmin_screening::{list_screenings, get_screenin
 use crate::components::api::approval_status::get_approval_status;
 use crate::components::api::badge::get_lawyer_badge;
 
-use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyers, log_location, get_lawyer_unavailable_slots, get_my_unavailable_slots, add_unavailable_slot, add_booked_slot, get_user_bookings_from_a_lawyer, get_lawyer_bookings, confirm_booking, decline_booking, store_probono_docs};
+use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyers, log_location, get_lawyer_unavailable_slots, get_my_unavailable_slots, add_unavailable_slot, add_booked_slot, get_user_bookings_from_a_lawyer, store_probono_docs};
 use crate::components::database::database_admin::{get_user_room, get_user_info, get_data, fetch_approvals, approve_request, reject_request};
 use crate::components::api::screening::{create_screening_submission, list_screening_submissions, update_screening_decision};
 use crate::components::api::affidavit_screening::{create_affidavit_submission, list_affidavit_submissions, get_affidavit_submission, update_selfie_key};
@@ -244,9 +244,6 @@ async fn main() -> std::io::Result<()> {
             .route("/lawyer_unavailable_slots/{lawyer_id}", web::get().to(get_lawyer_unavailable_slots))
             .route("/add_booked_slot", web::post().to(add_booked_slot))
             .route("/get_my_bookings/{lawyer_id}", web::get().to(get_user_bookings_from_a_lawyer))
-            .route("/lawyer_bookings", web::get().to(get_lawyer_bookings))
-            .route("/confirm_booking", web::post().to(confirm_booking))
-            .route("/decline_booking", web::post().to(decline_booking))
             .route("/lawyers", web::get().to(get_lawyers))
             .route("/api/log_location", web::post().to(log_location))
             .route("/db_api/users", web::get().to(get_users_table))

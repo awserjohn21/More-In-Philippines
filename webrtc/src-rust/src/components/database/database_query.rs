@@ -6,8 +6,7 @@ use serde::Deserialize;
 use crate::components::authentication::global_auth::check_auth_bearer;
 use crate::components::structs::auth::{LawyerInfo, UserInfo};
 use crate::components::structs::database::{
-    CalendarSlot, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithNpub, NewUnavailableSlot, RoomInfo, NewBookedSlot, ProBonoDocs,
-    LawyerBookingWithPayment, BookingConfirmRequest
+    CalendarSlot, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithNpub, NewUnavailableSlot, RoomInfo, NewBookedSlot, ProBonoDocs
 };
 // use crate::components::authentication::global_auth::check_auth;
 
@@ -284,11 +283,10 @@ pub async fn get_lawyer_unavailable_slots(
     // Fetch unavailable and booked slots for the lawyer
     let result = sqlx::query_as!(
         LawyerTimeSlot,
-        r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason,
-                  NULL::integer AS payment_session_id, NULL::boolean AS attorney_confirmed
-           FROM lawyer_time_slots ts
-           WHERE lawyer_id = $1 AND status IN ('unavailable', 'booked')
-           ORDER BY start_time ASC"#,
+        r#"SELECT id, lawyer_id, client_id, start_time, end_time,status, reason
+         FROM lawyer_time_slots ts
+         WHERE lawyer_id = $1 AND status IN ('unavailable', 'booked')
+         ORDER BY start_time ASC"#,
         lawyer_id_i64
     )
     .fetch_all(pool.get_ref())
@@ -368,11 +366,10 @@ pub async fn get_my_unavailable_slots(
     // Fetch unavailable and booked slots for the lawyer
     let result = sqlx::query_as!(
         LawyerTimeSlot,
-        r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason,
-                  NULL::integer AS payment_session_id, NULL::boolean AS attorney_confirmed
-           FROM lawyer_time_slots ts
-           WHERE lawyer_id = $1 AND status IN ('unavailable', 'booked')
-           ORDER BY start_time ASC"#,
+        r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason
+         FROM lawyer_time_slots ts
+         WHERE lawyer_id = $1 AND status IN ('unavailable', 'booked')
+         ORDER BY start_time ASC"#,
         lawyer_id_i64
     )
     .fetch_all(pool.get_ref())
@@ -402,21 +399,23 @@ pub async fn add_unavailable_slot(
 
     let lawyer_id = f64::from(_claims.user_id) as i64;
 
-    // Insert the unavailable slot into the database
+    // Insert the unavailable slot into the database, returning its id so the frontend
+    // can derive a stable Nostr `d` tag (NIP-33 replaceable event) for this slot.
     let result = sqlx::query!(
-        "INSERT INTO lawyer_time_slots (lawyer_id, start_time, end_time, status, reason) 
-         VALUES ($1, $2, $3, $4, $5)",
+        "INSERT INTO lawyer_time_slots (lawyer_id, start_time, end_time, status, reason)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING id",
         lawyer_id,
         slot.start_time,
         slot.end_time,
         "unavailable",
         slot.reason
     )
-    .execute(pool.get_ref())
+    .fetch_one(pool.get_ref())
     .await;
 
     match result {
-        Ok(_) => HttpResponse::Ok().body("Unavailable slot added successfully"),
+        Ok(row) => HttpResponse::Ok().json(serde_json::json!({ "id": row.id })),
         Err(e) => {
             eprintln!("Failed to add unavailable slot: {:?}", e);
             HttpResponse::InternalServerError().body("Could not add unavailable slot")
@@ -442,20 +441,14 @@ pub async fn add_booked_slot(
 
     let now = Local::now().naive_local();
 
-    // Idempotent on payment_session_id: a reload/retry that re-books the same paid
-    // session must never create a duplicate slot. Backed by the partial unique index
-    // uq_lawyer_time_slots_payment_session (payment_session_id IS NOT NULL). Pro-bono /
-    // on-chain bookings pass NULL and are unaffected by the constraint.
     let result = sqlx::query!(
-        "INSERT INTO lawyer_time_slots (lawyer_id, client_id, start_time, end_time, status, payment_session_id, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-         ON CONFLICT (payment_session_id) WHERE payment_session_id IS NOT NULL DO NOTHING",
+        "INSERT INTO lawyer_time_slots (lawyer_id, client_id, start_time, end_time, status, created_at, updated_at) 
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
         slot.lawyer_id as i64,
         client_id as i64,
         slot.start_time,
         slot.end_time,
         "booked",
-        slot.payment_session_id,
         now,
         now
     )
@@ -463,8 +456,6 @@ pub async fn add_booked_slot(
     .await;
 
     match result {
-        // rows_affected() == 0 means the slot for this session already existed — treat as
-        // success so resume flows are safely idempotent.
         Ok(_) => HttpResponse::Ok().body("Booked slot added successfully"),
         Err(e) => {
             eprintln!("Failed to add booked slot: {:?}", e);
@@ -497,13 +488,10 @@ pub async fn get_user_bookings_from_a_lawyer(
 
     let result = sqlx::query_as!(
         LawyerTimeSlot,
-        r#"SELECT lts.id, lts.lawyer_id, lts.client_id, lts.start_time, lts.end_time,
-                  lts.status, lts.reason, lts.payment_session_id,
-                  sps.attorney_confirmed
-           FROM lawyer_time_slots lts
-           LEFT JOIN split_payment_sessions sps ON sps.id = lts.payment_session_id
-           WHERE lts.lawyer_id = $1 AND lts.client_id = $2 AND lts.status = 'booked'
-           ORDER BY lts.start_time ASC"#,
+        r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason
+         FROM lawyer_time_slots
+         WHERE lawyer_id = $1 AND client_id = $2 AND status = 'booked'
+         ORDER BY start_time ASC"#,
         *lawyer_id as i64,
         client_id as i64
     )
@@ -515,198 +503,6 @@ pub async fn get_user_bookings_from_a_lawyer(
         Err(e) => {
             eprintln!("Database query failed: {:?}", e);
             HttpResponse::InternalServerError().body("Database error")
-        }
-    }
-}
-
-/// Lists ALL bookings made WITH the authenticated lawyer, enriched with payment +
-/// confirmation status from the linked split-payment session. The caller must be
-/// the lawyer (filtered by `lawyer_id = claims.user_id`). Used by the attorney's
-/// booking-review panel to confirm/decline paid consultations.
-pub async fn get_lawyer_bookings(
-    req: HttpRequest,
-    pool: web::Data<sqlx::PgPool>,
-) -> impl Responder {
-    let _claims = match check_auth_bearer(&req) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
-
-    let lawyer_id = _claims.user_id as i64;
-
-    let result = sqlx::query_as!(
-        LawyerBookingWithPayment,
-        r#"
-        SELECT
-            lts.id                       AS "id!",
-            lts.client_id                AS client_id,
-            u.npub                       AS "client_npub?",
-            lts.start_time               AS "start_time!",
-            lts.end_time                 AS "end_time!",
-            lts.status                   AS "status!",
-            lts.payment_session_id       AS payment_session_id,
-            sps.platform_paid            AS "platform_paid?",
-            sps.attorney_paid            AS "attorney_paid?",
-            (sps.attorney_verify_url IS NOT NULL) AS "attorney_verify?",
-            sps.attorney_confirmed       AS "attorney_confirmed?",
-            sps.attorney_declined        AS "attorney_declined?"
-        FROM lawyer_time_slots lts
-        LEFT JOIN split_payment_sessions sps ON sps.id = lts.payment_session_id
-        LEFT JOIN users u ON u.id = lts.client_id
-        WHERE lts.lawyer_id = $1 AND lts.status = 'booked'
-        ORDER BY lts.start_time ASC
-        "#,
-        lawyer_id
-    )
-    .fetch_all(pool.get_ref())
-    .await;
-
-    match result {
-        Ok(rows) => HttpResponse::Ok().json(rows),
-        Err(e) => {
-            eprintln!("get_lawyer_bookings query failed: {:?}", e);
-            HttpResponse::InternalServerError().body("Database error")
-        }
-    }
-}
-
-/// Attorney confirms a paid booking: releases the client's meeting link.
-/// Verifies the booking's lawyer is the caller before flipping the session flags.
-pub async fn confirm_booking(
-    req: HttpRequest,
-    body: web::Json<BookingConfirmRequest>,
-    pool: web::Data<sqlx::PgPool>,
-) -> impl Responder {
-    let _claims = match check_auth_bearer(&req) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
-    let lawyer_id = _claims.user_id as i64;
-    let session_id = body.payment_session_id;
-
-    // Authorize: the booking linked to this session must belong to the caller.
-    let owns = sqlx::query_scalar!(
-        "SELECT EXISTS(SELECT 1 FROM lawyer_time_slots WHERE payment_session_id = $1 AND lawyer_id = $2)",
-        session_id,
-        lawyer_id
-    )
-    .fetch_one(pool.get_ref())
-    .await;
-
-    match owns {
-        Ok(Some(true)) => {}
-        Ok(_) => return HttpResponse::Forbidden().body("Not your booking"),
-        Err(e) => {
-            eprintln!("confirm_booking ownership check failed: {:?}", e);
-            return HttpResponse::InternalServerError().body("Database error");
-        }
-    }
-
-    // Guard: never release the meeting link before payment is complete.
-    // For LUD-21 wallets we require the attorney payment to be verified too;
-    // otherwise (no verify URL) the platform fee is all the server can confirm.
-    let status = sqlx::query!(
-        r#"SELECT platform_paid AS "platform_paid!",
-                  attorney_paid AS "attorney_paid!",
-                  (attorney_verify_url IS NOT NULL) AS "has_verify!"
-           FROM split_payment_sessions WHERE id = $1"#,
-        session_id
-    )
-    .fetch_optional(pool.get_ref())
-    .await;
-
-    match status {
-        Ok(Some(s)) => {
-            let payment_complete = s.platform_paid && (!s.has_verify || s.attorney_paid);
-            if !payment_complete {
-                return HttpResponse::Conflict().json(serde_json::json!({
-                    "error": "Payment is not complete for this booking yet.",
-                    "code": "PAYMENT_INCOMPLETE",
-                    "details": {}
-                }));
-            }
-        }
-        Ok(None) => {
-            return HttpResponse::NotFound().json(serde_json::json!({
-                "error": "Booking session not found.",
-                "code": "SESSION_NOT_FOUND",
-                "details": {}
-            }));
-        }
-        Err(e) => {
-            eprintln!("confirm_booking payment check failed: {:?}", e);
-            return HttpResponse::InternalServerError().body("Database error");
-        }
-    }
-
-    let result = sqlx::query!(
-        "UPDATE split_payment_sessions
-         SET attorney_confirmed = TRUE, meeting_link_released = TRUE
-         WHERE id = $1 AND attorney_declined = FALSE",
-        session_id
-    )
-    .execute(pool.get_ref())
-    .await;
-
-    match result {
-        Ok(_) => HttpResponse::Ok().body("Booking confirmed"),
-        Err(e) => {
-            eprintln!("confirm_booking failed: {:?}", e);
-            HttpResponse::InternalServerError().body("Could not confirm booking")
-        }
-    }
-}
-
-/// Attorney declines a paid booking: cancels the slot and blocks link release.
-pub async fn decline_booking(
-    req: HttpRequest,
-    body: web::Json<BookingConfirmRequest>,
-    pool: web::Data<sqlx::PgPool>,
-) -> impl Responder {
-    let _claims = match check_auth_bearer(&req) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
-    let lawyer_id = _claims.user_id as i64;
-    let session_id = body.payment_session_id;
-
-    let owns = sqlx::query_scalar!(
-        "SELECT EXISTS(SELECT 1 FROM lawyer_time_slots WHERE payment_session_id = $1 AND lawyer_id = $2)",
-        session_id,
-        lawyer_id
-    )
-    .fetch_one(pool.get_ref())
-    .await;
-
-    match owns {
-        Ok(Some(true)) => {}
-        Ok(_) => return HttpResponse::Forbidden().body("Not your booking"),
-        Err(e) => {
-            eprintln!("decline_booking ownership check failed: {:?}", e);
-            return HttpResponse::InternalServerError().body("Database error");
-        }
-    }
-
-    // Mark the session declined and free up the slot.
-    let _ = sqlx::query!(
-        "UPDATE split_payment_sessions SET attorney_declined = TRUE WHERE id = $1",
-        session_id
-    )
-    .execute(pool.get_ref())
-    .await;
-
-    let result = sqlx::query!(
-        "UPDATE lawyer_time_slots SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP WHERE payment_session_id = $1",
-        session_id
-    )
-    .execute(pool.get_ref())
-    .await;
-
-    match result {
-        Ok(_) => HttpResponse::Ok().body("Booking declined"),
-        Err(e) => {
-            eprintln!("decline_booking failed: {:?}", e);
-            HttpResponse::InternalServerError().body("Could not decline booking")
         }
     }
 }

@@ -77,12 +77,6 @@ fn configure_routes(cfg: &mut web::ServiceConfig) {
         .service(invoice::generate_invoice)
         .service(invoice::check_payment)
 
-        // Split (two-invoice) payment endpoints
-        .service(split_payment::generate_split_payment)
-        .service(split_payment::check_split_payment)
-        .service(split_payment::ack_attorney_paid)
-        .service(split_payment::cancel_split_payment)
-
         // Monthly pro bono endpoints
         .service(probono::generate_monthly_probono_code)
         .service(probono::get_lawyer_monthly_probono_codes)
