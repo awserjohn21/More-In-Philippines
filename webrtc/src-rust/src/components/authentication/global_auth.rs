@@ -33,8 +33,8 @@ pub async fn register_user(
 ) -> impl Responder {
     let user_result = sqlx::query!(
         "
-        INSERT INTO users (npub, is_lawyer, approval_status, profile_pic_url)
-        VALUES ($1, $2, CASE WHEN $2 THEN 'pending' ELSE 'approved' END, $3)
+        INSERT INTO users (npub, is_lawyer, approval_status, profile_pic_url, live_check_photo)
+        VALUES ($1, $2, CASE WHEN $2 THEN 'pending' ELSE 'approved' END, $3, $4)
         ON CONFLICT (npub)
         DO UPDATE SET
             is_lawyer = users.is_lawyer OR EXCLUDED.is_lawyer,
@@ -42,12 +42,14 @@ pub async fn register_user(
                 WHEN NOT users.is_lawyer AND EXCLUDED.is_lawyer THEN 'pending'
                 ELSE users.approval_status
             END,
-            profile_pic_url = COALESCE(EXCLUDED.profile_pic_url, users.profile_pic_url)
+            profile_pic_url = COALESCE(EXCLUDED.profile_pic_url, users.profile_pic_url),
+            live_check_photo = COALESCE(EXCLUDED.live_check_photo, users.live_check_photo)
         RETURNING id, npub, is_lawyer
         ",
         form.npub,
         form.is_lawyer,
-        form.profile_pic_url.as_deref()
+        form.profile_pic_url.as_deref(),
+        form.live_check_photo.as_deref()
     )
     .fetch_one(pool.get_ref())
     .await;
