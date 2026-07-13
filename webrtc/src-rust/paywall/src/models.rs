@@ -1,5 +1,5 @@
 // src/models.rs
-use chrono::NaiveDateTime;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 // ==================== Invoice Models ====================
@@ -57,8 +57,8 @@ pub struct MonthlyProBonoCode {
     pub valid_period: String,
     pub is_used: bool,
     pub used_by_user_id: Option<i32>,
-    pub created_at: NaiveDateTime,
-    pub used_at: Option<NaiveDateTime>,
+    pub created_at: DateTime<Utc>,
+    pub used_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Deserialize)]

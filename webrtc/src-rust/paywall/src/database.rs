@@ -95,12 +95,32 @@ impl Database {
                 valid_year INTEGER NOT NULL CHECK (valid_year >= 2024),
                 is_used BOOLEAN DEFAULT FALSE,
                 used_by_user_id INTEGER,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                used_at TIMESTAMP,
+                created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+                used_at TIMESTAMPTZ,
                 CONSTRAINT fk_lawyer FOREIGN KEY (lawyer_id) REFERENCES users(id) ON DELETE CASCADE,
                 CONSTRAINT fk_used_by_user FOREIGN KEY (used_by_user_id) REFERENCES users(id) ON DELETE SET NULL
             )
             "#
+        )
+        .execute(pool)
+        .await?;
+
+        // Idempotent migration for a pre-existing table (mirrors
+        // db/migrations/005_probono_utc_timestamps.sql) so a running dev environment picks up
+        // the timestamptz conversion without a manual step.
+        sqlx::query(
+            r#"
+            DO $$
+            BEGIN
+                IF (SELECT data_type FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = 'pro_bono_codes' AND column_name = 'created_at')
+                   = 'timestamp without time zone' THEN
+                    ALTER TABLE pro_bono_codes
+                        ALTER COLUMN created_at TYPE timestamptz USING created_at AT TIME ZONE 'UTC',
+                        ALTER COLUMN used_at    TYPE timestamptz USING used_at    AT TIME ZONE 'UTC';
+                END IF;
+            END $$;
+            "#,
         )
         .execute(pool)
         .await?;
@@ -120,13 +140,32 @@ impl Database {
                 booking_year INTEGER NOT NULL,
                 code_id INTEGER NOT NULL,
                 booking_id INTEGER,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
                 CONSTRAINT fk_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
                 CONSTRAINT fk_lawyer_usage FOREIGN KEY (lawyer_id) REFERENCES users(id) ON DELETE CASCADE,
                 CONSTRAINT fk_code FOREIGN KEY (code_id) REFERENCES pro_bono_codes(id) ON DELETE CASCADE,
                 CONSTRAINT unique_user_month UNIQUE (user_id, booking_month, booking_year)
             )
             "#
+        )
+        .execute(pool)
+        .await?;
+
+        // Idempotent migration for a pre-existing table (mirrors
+        // db/migrations/005_probono_utc_timestamps.sql) so a running dev environment picks up
+        // the timestamptz conversion without a manual step.
+        sqlx::query(
+            r#"
+            DO $$
+            BEGIN
+                IF (SELECT data_type FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = 'pro_bono_monthly_usage' AND column_name = 'created_at')
+                   = 'timestamp without time zone' THEN
+                    ALTER TABLE pro_bono_monthly_usage
+                        ALTER COLUMN created_at TYPE timestamptz USING created_at AT TIME ZONE 'UTC';
+                END IF;
+            END $$;
+            "#,
         )
         .execute(pool)
         .await?;
