@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO chat_messages\n            (conversation_id, sender_user_id, recipient_user_id,\n             content_ciphertext, content_nonce, enc_version)\n        VALUES ($1, $2, $3, $4, $5, $6)\n        RETURNING id, created_at\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "created_at",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int4",
+        "Int4",
+        "Bytea",
+        "Bytea",
+        "Int2"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "ff9721cda463655d898a6fdeacc75277ff3fa94ff5ca200c426e990ec18dcb1e"
+}

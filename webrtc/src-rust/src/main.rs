@@ -15,8 +15,11 @@ use tracing_subscriber::{fmt, EnvFilter};
 mod components;
 
 use crate::components::api::ai_chat::handle_chat;
+use crate::components::api::chat::{list_conversations, list_messages, mark_read, conversation_with, send_message};
 use crate::components::structs::auth::ChallengeStore;
+use crate::components::services::message_crypto::{self, ChatKey};
 use crate::components::websockets::video_conference::{ws_index, get_room_occupancy, WebSocketManager, reconcile_room_presence_on_startup};
+use crate::components::websockets::chat::{ws_dm, ChatManager};
 
 use crate::components::authentication::global_auth::{get_challenge, logout_user, register_user, verify_token, verify_bearer, refresh_token};
 use crate::components::authentication::client_auth::verify_login;
@@ -36,7 +39,6 @@ use crate::components::api::aws::{get_upload_url, get_pro_bono_upload_url, get_a
 use crate::components::services::screening_inference::GemmaOnnxClient;
 use crate::components::services::screening_processor::start_screening_worker;
 use crate::components::services::affidavit_processor::start_affidavit_worker;
-//use crate::components::userchat::{ws_chat, ChatManager};
 
 /// Health check endpoint. Returns 200 with body "ok".
 /// Used by the docker-compose backend healthcheck (`curl /health`) to gate startup.
@@ -86,6 +88,13 @@ async fn main() -> std::io::Result<()> {
     SecretKey::from_str(&autodrafter_secret)
         .expect("AUTODRAFTER_SECRET is invalid. Expected a 32-byte secp256k1 private key in hex format.");
 
+    // Chat message encryption-at-rest key. Validate at startup so a missing/malformed
+    // key fails the boot loud and fast rather than on the first message sent.
+    let chat_key = ChatKey(
+        message_crypto::load_key()
+            .expect("CHAT_ENCRYPTION_KEY not set or invalid. Expected a 32-byte key as 64-char hex."),
+    );
+
     // Initialize database pool
     let db_url = std::env::var("DATABASE_URL").expect("DATABASE_URL not set");
     let pool = PgPoolOptions::new()
@@ -132,6 +141,9 @@ async fn main() -> std::io::Result<()> {
     // Initialize WebSocket server
     let server = WebSocketManager::new(pool.clone()).start();
 
+    // Initialize chat WebSocket manager (encrypted, Postgres-backed DMs).
+    let chat_server = ChatManager::new(pool.clone(), chat_key.clone()).start();
+
     // Initialize challenge store
     let store = web::Data::new(ChallengeStore {
         challenges: Mutex::new(HashMap::new()),
@@ -161,6 +173,8 @@ async fn main() -> std::io::Result<()> {
             .wrap(cors)
             .app_data(store.clone())
             .app_data(web::Data::new(server.clone()))
+            .app_data(web::Data::new(chat_server.clone()))
+            .app_data(web::Data::new(chat_key.clone()))
             .app_data(web::Data::new(pool.clone()))
             // Raised from the 2 MB default to accommodate base64-encoded images stored
             // directly in PostgreSQL while AWS S3 is disabled. Revert to a lower limit
@@ -176,8 +190,16 @@ async fn main() -> std::io::Result<()> {
             .route("/api/get_document", web::post().to(sign_url))
             
             // WebSockets
+            .route("/ws/dm/{peer_npub}", web::get().to(ws_dm)) // Encrypted 1:1 chat
             .route("/ws/{room_id}", web::get().to(ws_index)) // VideoConference
             .route("/ws/rooms/{room_id}/occupancy", web::get().to(get_room_occupancy))
+
+            // Chat (WebSocket-backed DMs) — REST read paths
+            .route("/api/chat/conversations", web::get().to(list_conversations))
+            .route("/api/chat/send", web::post().to(send_message))
+            .route("/api/chat/conversations/with/{peer_npub}", web::get().to(conversation_with))
+            .route("/api/chat/conversations/{id}/messages", web::get().to(list_messages))
+            .route("/api/chat/conversations/{id}/read", web::post().to(mark_read))
 
             // Global Authentication
             .route("/api/login/challenge", web::get().to(get_challenge))

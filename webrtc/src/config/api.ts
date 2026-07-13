@@ -37,6 +37,8 @@ export const WS_URL_YJS = toWebSocketBaseUrl(readEnv(import.meta.env.VITE_WS_URL
 export const PRESENCE_WS_URL = toWebSocketBaseUrl(
 	readEnv(import.meta.env.VITE_WS_URL_PRESENCE, API_URL),
 );
+/** WebSocket base URL for the encrypted 1:1 chat. Shares the Rust backend origin. */
+export const CHAT_WS_URL = PRESENCE_WS_URL;
 
 const parsedPeerUrl = new URL(readEnv(import.meta.env.VITE_WS_URL_PEER, "ws://localhost:9000/peerjs"));
 

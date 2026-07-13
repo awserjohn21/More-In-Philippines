@@ -33,6 +33,7 @@ warp = "0.3"
 futures = "0.3"
 futures-util = "0.3"
 rand = "0.8"
+aes-gcm = "0.10"
 
 jsonwebtoken = "9"
 sqlx = { version = "0.7.1", features = ["postgres", "runtime-tokio-native-tls", "macros", "chrono"] }
@@ -47,6 +48,7 @@ image = "0.24"
 imageproc = "0.23"
 rusttype = "0.9"
 base64 = "0.21"
+scraper = "0.20"
 
 nostr = "0.33.0"
 secp256k1 = { version = "0.28", features = ["rand", "serde", "hashes", "std"] }
@@ -61,7 +63,6 @@ watch = "0.2.3"
 aws-config = "1"
 aws-sdk-s3 = "1"
 actix-multipart = "0.7.2"
-nostr-sdk = { version = "0.44.1", features = ["nip59"] }
 aws-sdk-location = "1.97.0"
 geohash = "0.13.1"
 maxminddb = "0.27.2"
@@ -71,3 +72,6 @@ erased-serde = "0.4.9"
 ort = { version = "2.0.0-rc.12", features = ["load-dynamic"] }
 tokenizers = { version = "0.21", default-features = false, features = ["onig"] }
 ndarray = "0.17"
+
+[dev-dependencies]
+wiremock = "0.6"

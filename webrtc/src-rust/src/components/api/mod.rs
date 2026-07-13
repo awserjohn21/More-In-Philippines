@@ -2,6 +2,7 @@
 
 pub mod ai_chat;
 pub mod affidavit_screening;
+pub mod chat;
 pub mod approval_status;
 pub mod aws;
 pub mod badge;

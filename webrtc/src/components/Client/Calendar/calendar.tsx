@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useParams, useLocation, useNavigate } from "react-router-dom";
 import {
   format,
@@ -22,12 +22,8 @@ import api from "../../Utils/apiClient";
 import styles from "./Calendar.module.css";
 import type { UnavailableSlotsWithNpub, UnavailableSlot } from "./NostrCalendar";
 import { fetchLawyerNostrCalendarEvents } from "./NostrCalendar";
-import LightningPaymentModal, {
-  readPendingSplitPayment,
-  type PendingSplitPayment,
-} from "./LightningPaymentModal";
-import { sendNip04DM } from "../../Utils/senddm";
-import { subscribeToNip04DMs, fetchHistoricalDMs } from "../../Utils/receivedm";
+import LightningPaymentModal from "./LightningPaymentModal";
+import { useChat } from "../../../hooks/useChat";
 import { nip19 } from "nostr-tools";
 import OnchainPaymentModal from "./OnchainPaymentModal";
 import { showAlert } from "../../Utils/AlertContext";
@@ -124,7 +120,8 @@ export default function Calendar() {
   };
 
   const [showLawyerDetails, setShowLawyerDetails] = useState(false);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  // Peer (lawyer) user id for the open conversation, used to label messages as mine vs theirs.
+  const [peerUserId, setPeerUserId] = useState<number | null>(null);
   const chatMessagesRef = useRef<HTMLDivElement>(null);
 
   // -- UI state
@@ -149,9 +146,21 @@ export default function Calendar() {
   const [bookingsLoading, setBookingsLoading] = useState(false);
   const [bookingsError, setBookingsError] = useState<string | null>(null);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
-  // A persisted in-flight split payment to resume after a reload (null in the normal flow).
-  const [resumeRecord, setResumeRecord] = useState<PendingSplitPayment | null>(null);
-  const [loadingMessages, setLoadingMessages] = useState(false);
+
+  // -- chat (encrypted WebSocket, Postgres-backed; replaces Nostr NIP-04 DMs)
+  const { messages: liveMessages, status: chatStatus, sendMessage: sendChat } =
+    useChat(chatOpen ? lawyerNpub : null);
+  const loadingMessages = chatStatus === "connecting";
+  const messages: ChatMessage[] = useMemo(
+    () =>
+      liveMessages.map((m) => ({
+        id: String(m.id),
+        content: m.body,
+        timestamp: Math.floor(new Date(m.created_at).getTime() / 1000),
+        isMe: peerUserId !== null ? m.sender_user_id !== peerUserId : false,
+      })),
+    [liveMessages, peerUserId]
+  );
 
   // -- onchain state
   const [showOnchainModal, setShowOnchainModal] = useState(false);
@@ -235,80 +244,30 @@ export default function Calendar() {
     scrollToBottom();
   }, [messages]);
 
+  // When the chat opens, resolve the lawyer's user id (to label messages) and
+  // mark the conversation read. History + realtime are handled by the useChat
+  // hook above; the WebSocket replays history on connect.
   useEffect(() => {
-    if (!chatOpen || !lawyerNpub) return;
-
+    if (!chatOpen || !lawyerNpub) {
+      setPeerUserId(null);
+      return;
+    }
     let isMounted = true;
-    setMessages([]);
-
-    const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
-    const userNsec = accountInfo.nsec;
-    if (!userNsec) return;
-
-    let unsubscribe: (() => void) | undefined;
-
-    const initChat = async () => {
+    (async () => {
       try {
-        setLoadingMessages(true);
-        const { type: npubType, data: npubData } = nip19.decode(lawyerNpub);
-        if (npubType !== "npub") throw new Error("Invalid lawyer npub");
-        const lawyerPubkey = npubData as string;
-
-        const historical = await fetchHistoricalDMs({
-          relays: RELAYS,
-          userNsec,
-          lawyerNpub,
-          limit: 100,
-        });
-
+        const resp = await api.get(`/api/chat/conversations/with/${lawyerNpub}`);
         if (!isMounted) return;
-
-        const filteredHistorical = historical
-          .filter((msg) => msg.sender === lawyerPubkey || (msg as any).isMe)
-          .map((msg) => ({
-            id: msg.id,
-            content: msg.content,
-            timestamp: msg.created_at,
-            isMe: (msg as any).isMe || false,
-          }));
-
-        setMessages(filteredHistorical);
-
-        unsubscribe = subscribeToNip04DMs({
-          relays: RELAYS,
-          userNsec,
-          onMessage: (msg) => {
-            const isFromCurrentLawyer = msg.sender === lawyerPubkey;
-            const isSentByMe = msg.isMe;
-            if (!isFromCurrentLawyer && !isSentByMe) return;
-
-            setMessages((prev) => {
-              if (prev.some((m) => m.id === msg.id)) return prev;
-              return [
-                ...prev,
-                {
-                  id: msg.id,
-                  content: msg.content,
-                  timestamp: msg.created_at,
-                  isMe: !!msg.isMe,
-                },
-              ];
-            });
-          },
-        });
+        const convId = resp.data?.conversation_id;
+        setPeerUserId(resp.data?.peer_user_id ?? null);
+        if (convId) {
+          api.post(`/api/chat/conversations/${convId}/read`, {}).catch(() => {});
+        }
       } catch (err) {
-        console.error("Failed to initialize chat:", err);
-      } finally {
-        if (isMounted) setLoadingMessages(false);
+        console.error("Failed to open conversation:", err);
       }
-    };
-
-    initChat();
-
+    })();
     return () => {
       isMounted = false;
-      if (unsubscribe) unsubscribe();
-      setMessages([]);
     };
   }, [chatOpen, lawyerNpub]);
 
@@ -372,30 +331,6 @@ export default function Calendar() {
     fetchMyBookings();
   }, [fetchUnavailableSlots, fetchMyBookings]);
 
-  // Resume an in-flight split payment after a reload/network blip: if a persisted session
-  // for this lawyer exists, reopen the payment modal and let it rehydrate + resume polling.
-  useEffect(() => {
-    if (!isClientViewer || !lawyerId) return;
-    const rec = readPendingSplitPayment();
-    if (rec && rec.lawyerId === lawyerId) {
-      setResumeRecord(rec);
-      setShowPaymentModal(true);
-    }
-    // Run once on mount for this lawyer.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lawyerId]);
-
-  // Poll every 30s while any booking is awaiting attorney confirmation,
-  // so the join button appears automatically without a manual refresh.
-  const hasPendingConfirmation = myBookings.some(
-    (b: any) => b.payment_session_id && !b.attorney_confirmed
-  );
-  useEffect(() => {
-    if (!hasPendingConfirmation) return;
-    const id = setInterval(fetchMyBookings, 30_000);
-    return () => clearInterval(id);
-  }, [hasPendingConfirmation, fetchMyBookings]);
-
   // ---------------------- navigation ----------------------
   const monthStart = startOfMonth(currentDate);
   const monthEnd = endOfMonth(currentDate);
@@ -448,56 +383,24 @@ export default function Calendar() {
     setShowPaymentModal(true);
   };
 
-  const handleSendCustomDM = async () => {
-    const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
-    const userNsec = accountInfo.nsec;
-
-    if (!userNsec) {
-      showAlert("You must log in first using Nostr private key", "warning");
-      return;
-    }
-
+  const handleSendCustomDM = () => {
     if (!lawyerNpub) {
-      showAlert("Lawyer npub not loaded yet.", "warning");
+      showAlert("Lawyer not loaded yet.", "warning");
       return;
     }
-
     if (!customDM.trim()) {
       showAlert("Message cannot be empty!", "warning");
       return;
     }
-
-    try {
-      await sendNip04DM({
-        relays: RELAYS,
-        senderNsec: userNsec,
-        recipientNpub: lawyerNpub,
-        message: customDM.trim(),
-      });
-
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `temp-${Date.now()}`,
-          content: customDM.trim(),
-          timestamp: Math.floor(Date.now() / 1000),
-          isMe: true,
-        },
-      ]);
-
+    // Send over the chat WebSocket; the server echoes it back into the thread.
+    if (sendChat(customDM.trim())) {
       setCustomDM("");
-    } catch (err) {
-      console.error(err);
-      showAlert("Failed to send custom DM.", "danger");
+    } else {
+      showAlert("Chat is reconnecting. Please try again in a moment.", "warning");
     }
   };
 
-  const handleCloseModal = () => {
-    setShowPaymentModal(false);
-    // Clear the in-memory resume prop; the persisted record (localStorage) is managed by
-    // the modal itself so a mid-flow close is still resumable on the next load.
-    setResumeRecord(null);
-  };
+  const handleCloseModal = () => setShowPaymentModal(false);
 
   const uploadProBonoS3 = async (file: File) => {
     const fileType = file.type || "application/pdf";
@@ -1198,63 +1101,40 @@ export default function Calendar() {
                 </Box>
               ) : (
                 <List disablePadding>
-                  {myBookings.map((booking, index) => {
-                    const isConfirmed = booking.payment_session_id && booking.attorney_confirmed;
-                    const isPending = booking.payment_session_id && !booking.attorney_confirmed;
-                    return (
-                      <ListItem
-                        key={booking.id}
-                        divider={index < myBookings.length - 1}
-                        sx={{ py: 1.5, px: 2 }}
-                        secondaryAction={
-                          isConfirmed ? (
-                            <Button
-                              size="small"
-                              variant="contained"
-                              color="primary"
-                              href={`https://meet.jit.si/session-${booking.payment_session_id}`}
-                              target="_blank"
-                              rel="noreferrer"
-                            >
-                              Join
-                            </Button>
-                          ) : isPending ? (
-                            <Chip
-                              size="small"
-                              label="Pending confirmation"
-                              color="warning"
-                            />
-                          ) : (
-                            <Chip
-                              size="small"
-                              label={booking.status}
-                              color={
-                                booking.status === "booked"
-                                  ? "success"
-                                  : booking.status === "cancelled"
-                                  ? "error"
-                                  : "warning"
-                              }
-                            />
-                          )
-                        }
-                      >
-                        <ListItemText
-                          primary={
-                            <Typography variant="body2" fontWeight={600}>
-                              {format(new Date(booking.start_time), "EEEE, MMMM d, yyyy")}
-                            </Typography>
-                          }
-                          secondary={
-                            <Typography variant="caption" color="text.secondary">
-                              {format(new Date(booking.start_time), "h:mm a")} –{" "}
-                              {format(new Date(booking.end_time), "h:mm a")}
-                            </Typography>
+                  {myBookings.map((booking, index) => (
+                    <ListItem
+                      key={booking.id}
+                      divider={index < myBookings.length - 1}
+                      sx={{ py: 1.5, px: 2 }}
+                      secondaryAction={
+                        <Chip
+                          size="small"
+                          label={booking.status}
+                          color={
+                            booking.status === "booked"
+                              ? "success"
+                              : booking.status === "cancelled"
+                              ? "error"
+                              : "warning"
                           }
                         />
-                      </ListItem>
-                    );
-                  })}
+                      }
+                    >
+                      <ListItemText
+                        primary={
+                          <Typography variant="body2" fontWeight={600}>
+                            {format(new Date(booking.start_time), "EEEE, MMMM d, yyyy")}
+                          </Typography>
+                        }
+                        secondary={
+                          <Typography variant="caption" color="text.secondary">
+                            {format(new Date(booking.start_time), "h:mm a")} –{" "}
+                            {format(new Date(booking.end_time), "h:mm a")}
+                          </Typography>
+                        }
+                      />
+                    </ListItem>
+                  ))}
                 </List>
               )}
             </Box>
@@ -1696,35 +1576,28 @@ export default function Calendar() {
           isOpen={showPaymentModal}
           onClose={handleCloseModal}
           lawyerId={lawyerId}
-          resumeSession={resumeRecord}
-          selectedDate={resumeRecord?.selectedDateISO ? new Date(resumeRecord.selectedDateISO) : selectedDate}
+          selectedDate={selectedDate}
           selectedTimeSlot={selectedTimeSlot}
-          timeSlotDisplay={resumeRecord ? resumeRecord.timeSlotDisplay : getSelectedTimeSlotDisplay()}
-          slotStartTime={resumeRecord ? new Date(resumeRecord.slotStartISO) : getSelectedTimeSlotTimes().start}
-          slotEndTime={resumeRecord ? new Date(resumeRecord.slotEndISO) : getSelectedTimeSlotTimes().end}
+          timeSlotDisplay={getSelectedTimeSlotDisplay()}
+          slotStartTime={getSelectedTimeSlotTimes().start}
+          slotEndTime={getSelectedTimeSlotTimes().end}
           onPaymentSuccess={async () => {
-            // Refresh bookings now that the hard page reload is gone.
-            fetchMyBookings();
-            const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
-            const userNsec = accountInfo.nsec;
-            if (!userNsec || !lawyerNpub) return;
+            if (!lawyerNpub) return;
 
             const availableSlots = getAvailableSlotsForDate(selectedDate!);
             const slot = availableSlots.find((s) => s.id === selectedTimeSlot);
             if (!slot) return;
 
             try {
-              await sendNip04DM({
-                relays: RELAYS,
-                senderNsec: userNsec,
-                recipientNpub: lawyerNpub,
-                message: `New video conference:\nDate: ${format(
+              await api.post("/api/chat/send", {
+                peer_npub: lawyerNpub,
+                body: `New video conference:\nDate: ${format(
                   selectedDate!,
                   "MMMM d, yyyy"
                 )}\nTime: ${slot.display}`,
               });
             } catch (err) {
-              console.error("Failed to send DM after payment:", err);
+              console.error("Failed to notify lawyer after payment:", err);
               showAlert("Payment successful, but failed to notify lawyer.", "warning");
             }
           }}
@@ -1738,10 +1611,7 @@ export default function Calendar() {
           lawyerId={lawyerId}
           lawyerNpub={lawyerNpub}
           onPaymentSuccess={async (paymentData?: OnchainPaymentSuccessData) => {
-            const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
-            const userNsec = accountInfo.nsec;
-
-            if (!userNsec || !lawyerNpub) {
+            if (!lawyerNpub) {
               showAlert(
                 "Unable to send notification. Please contact the lawyer directly.",
                 "warning"
@@ -1760,11 +1630,9 @@ export default function Calendar() {
                     paymentData?.amount_sats?.toLocaleString() || "N/A"
                   } sats\n\nPlease check your wallet or contact support.`;
 
-              await sendNip04DM({
-                relays: RELAYS,
-                senderNsec: userNsec,
-                recipientNpub: lawyerNpub,
-                message,
+              await api.post("/api/chat/send", {
+                peer_npub: lawyerNpub,
+                body: message,
               });
 
               if (paymentData?.forward_txid) {
