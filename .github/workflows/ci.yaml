@@ -125,9 +125,14 @@ jobs:
         with:
           node-version-file: webrtc/.nvmrc
 
+      # verify:mls-relay / verify:mls-stale-welcome import mlsTransport.ts,
+      # which pulls in nostr-tools -- needs node_modules present.
+      - name: Install Node dependencies
+        working-directory: webrtc
+        run: npm install
+
       # Hard gate: the wasm must compile and a full MLS round-trip must decrypt
-      # correctly inside the wasm ("Hi Bob!"). No npm install needed — these
-      # scripts only shell out to wasm-pack and node.
+      # correctly inside the wasm ("Hi Bob!").
       - name: Build MLS wasm
         working-directory: webrtc
         run: npm run build:mls
