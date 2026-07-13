@@ -763,6 +763,85 @@ pub async fn forward_onchain_to_lawyer(
     Ok(())
 }
 
+/// Atomically claim an invoice for a Lightning forward attempt.
+///
+/// Increments `forward_attempts`, stamps `last_forward_attempt`, and clears any
+/// stale `forward_error` — but only while the invoice is still unforwarded
+/// (`AND forwarded_to_lawyer = FALSE`). Returns `Ok(true)` if this call claimed
+/// the row (caller owns the attempt), `Ok(false)` if it was already forwarded.
+///
+/// The claim owns the attempt counter, so other failure paths only record error
+/// text — they must NOT increment `forward_attempts` again.
+pub async fn claim_lightning_forward(
+    db: &Pool<Postgres>,
+    invoice_id: i32,
+) -> Result<bool, sqlx::Error> {
+    let row = sqlx::query(
+        r#"
+        UPDATE invoices
+        SET forward_attempts = COALESCE(forward_attempts, 0) + 1,
+            last_forward_attempt = CURRENT_TIMESTAMP,
+            forward_error = NULL
+        WHERE id = $1 AND forwarded_to_lawyer = FALSE
+        RETURNING id
+        "#,
+    )
+    .bind(invoice_id)
+    .fetch_optional(db)
+    .await?;
+
+    Ok(row.is_some())
+}
+
+/// Invoices eligible for a Lightning forward: paid, not yet forwarded, and under
+/// the retry cap of 5. Returns `(id, lawyer_wallet, amount_forwarded_to_lawyer_sats,
+/// forward_attempts)`. Shared by the forwarder loop and its tests.
+// ─── TEMPORARY (test scaffolding — REMOVE after forwarding-retry testing is signed off) ───
+// Exposes a pure, DB-free unit test of the retry cap so the retry logic can be
+// checked from the terminal without Postgres. On removal: delete this block and
+// revert the lightning loop's check in services/forwarder.rs back to the inline
+// `attempts + 1 >= 5`. The production cap in the SQL (`< 5`) is intentionally
+// left untouched.
+/// Max forward attempts before a payment is left for manual intervention.
+pub const MAX_FORWARD_ATTEMPTS: i32 = 5;
+
+/// Pure rule: was `attempts` (the count AFTER an attempt) the last allowed one?
+pub fn attempts_exhausted(attempts: i32) -> bool {
+    attempts >= MAX_FORWARD_ATTEMPTS
+}
+// ─── end TEMPORARY ────────────────────────────────────────────────────────────────────
+
+pub async fn select_forwardable_lightning_invoices(
+    db: &Pool<Postgres>,
+) -> Result<Vec<(i32, String, i32, i32)>, sqlx::Error> {
+    let rows = sqlx::query(
+        r#"
+        SELECT id, lawyer_wallet, amount_forwarded_to_lawyer_sats,
+               COALESCE(forward_attempts, 0) AS forward_attempts
+        FROM invoices
+        WHERE paid = TRUE
+          AND forwarded_to_lawyer = FALSE
+          AND COALESCE(forward_attempts, 0) < 5
+        ORDER BY created_at ASC
+        LIMIT 10
+        "#,
+    )
+    .fetch_all(db)
+    .await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            (
+                r.get::<i32, _>("id"),
+                r.get::<String, _>("lawyer_wallet"),
+                r.get::<i32, _>("amount_forwarded_to_lawyer_sats"),
+                r.get::<i32, _>("forward_attempts"),
+            )
+        })
+        .collect())
+}
+
 /// Forward Lightning payment to lawyer.
 ///
 /// FIX: no longer uses crate::utils::to_lnurl_endpoint (Lightning Address only).
@@ -779,6 +858,17 @@ pub async fn forward_lightning_to_lawyer(
     amount_sats: i32,
 ) -> Result<(), String> {
     println!("🔄 Forwarding {} sats to lawyer wallet: {}", amount_sats, lawyer_wallet);
+
+    // Claim the invoice before doing any network work. This increments the
+    // attempt counter (so every failure path counts toward the retry cap) and
+    // skips the forward if the row was already forwarded — no double-pay.
+    if !claim_lightning_forward(db, invoice_id)
+        .await
+        .map_err(|e| format!("Failed to claim invoice {} for forwarding: {}", invoice_id, e))?
+    {
+        println!("↩️  Invoice {} already forwarded — skipping", invoice_id);
+        return Ok(());
+    }
 
     let endpoint = resolve_lnurl_endpoint(lawyer_wallet)?;
     println!("🌐 Resolved LNURL endpoint: {}", endpoint);
@@ -876,26 +966,26 @@ pub async fn forward_lightning_to_lawyer(
     // Step 4: Pay via BTCPay
     match btcpay.pay_lightning_invoice(&lawyer_bolt11, 1.0).await {
         Ok(()) => {
+            // Idempotent success-mark: only flips a still-unforwarded row and
+            // clears any stale forward_error from earlier attempts.
             sqlx::query(
-                "UPDATE invoices SET forwarded_to_lawyer = TRUE, forwarded_at = CURRENT_TIMESTAMP WHERE id = $1"
+                "UPDATE invoices
+                 SET forwarded_to_lawyer = TRUE, forwarded_at = CURRENT_TIMESTAMP, forward_error = NULL
+                 WHERE id = $1 AND forwarded_to_lawyer = FALSE
+                 RETURNING id"
             )
             .bind(invoice_id)
-            .execute(db)
+            .fetch_optional(db)
             .await
             .map_err(|e| format!("Failed to mark forwarded: {}", e))?;
 
             println!("✅ Lightning payment forwarded to lawyer");
             Ok(())
         }
-        Err(e) => {
-            sqlx::query("UPDATE invoices SET forward_error = $1 WHERE id = $2")
-                .bind(&e)
-                .bind(invoice_id)
-                .execute(db)
-                .await
-                .ok();
-            Err(e)
-        }
+        // The forwarder loop records forward_error for ALL failure paths
+        // (pre-pay LNURL errors included) and the claim already counted this
+        // attempt, so just propagate the error.
+        Err(e) => Err(e),
     }
 }
 
