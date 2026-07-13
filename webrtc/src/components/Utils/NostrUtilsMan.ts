@@ -8,12 +8,12 @@ import { useNostrState } from "../States/NostrStates";
 
 const pool = new SimplePool();
 /** Default Nostr relays for manual connection. */
-export const DEFUALT_RELAYS = [
+export const DEFAULT_RELAYS = [
   "wss://relay.damus.io",
   "wss://relay.snort.social",
   "wss://relay.primal.net",
   "wss://nos.lol",
-  "wss://nostr.wine"
+  "wss://relay.nostr.band"
 ];
 
 const PRIMARY_SERVERS = useNostrState.getState().servers;
