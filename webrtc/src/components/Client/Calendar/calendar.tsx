@@ -966,7 +966,7 @@ export default function Calendar() {
               startIcon={<ChatBubbleOutlineIcon />}
               onClick={() => requireClient(() => setChatOpen(true))}
             >
-              Send Encrypted Message
+              INQUIRE
             </Button>
 
             <Button
@@ -1209,8 +1209,8 @@ export default function Calendar() {
             justifyContent: "space-between",
           }}
         >
-          <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
-            NIP-17 Encrypted
+          <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>  
+            {lawyer.name}
           </Typography>
           <Button size="small" onClick={() => setChatOpen(false)}>
             Close
