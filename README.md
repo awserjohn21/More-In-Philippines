@@ -11,26 +11,27 @@
 1. [📘 About The Project](#about-the-project)
     * [💡 Description](#description)
     * [🛠️ Tech Stack](#tech-stack)
-2. [🔮 Why Nostr?](#why-nostr)
-3. [🔒 Security Design](#security-design)
+2. [💳 Paywall Service — Lightning & On-Chain Payments](#paywall-service)
+3. [🔮 Why Nostr?](#why-nostr)
+4. [🔒 Security Design](#security-design)
     * [🔑 Authentication](#authentication)
     * [🪪 Authorization](#authorization)
     * [🔁 Token Lifecycle & Rotation](#token-lifecycle-rotation)
     * [🗄️ Refresh Token Storage Strategy](#refresh-token-storage)
     * [🛡️ Security Principles Applied](#security-principles)
-4. [⚙️ Setup](#setup)
+5. [⚙️ Setup](#setup)
     * [✅ Prerequisites](#prerequisites)
     * [🚀 Installation](#installation)
-5. [🧪 Tests](#tests)
+6. [🧪 Tests](#tests)
     * [🔎 Overview](#tests-overview)
     * [🧪 Testing Prerequisites](#tests-prerequisites)
-    * [👮 Postman Setup](#postman-setup)
+    * [👮 Postman](#postman-setup)
     * [🐳 Local Integration Testing (Docker Compose)](#local-integration-testing)
     * [🧪 Simulating CI with Act](#simulating-ci-with-act)
     * [🗄 Database Updates & SQLx Cache](#database-updates-sqlx-cache)
     * [📋 Testing Methods Summary](#testing-methods-summary)
-6. [🗂️ File Tree](#file-tree)
-7. [🧾 Version History](#version-history)
+7. [🗂️ File Tree](#file-tree)
+8. [🧾 Version History](#version-history)
 
 ---
 
@@ -319,7 +320,7 @@ This enables:
 
 Ensure the following are installed:
 
-* **Node.js** (v18+ recommended)
+* **Node.js** (version pinned in `.nvmrc` — currently v22.22.0; use `nvm install && nvm use`)
 * **nvm** (Node Version Manager)
 * **Docker** (with Compose v2)
 * **Rust** (for `src-rust` backend)
@@ -379,7 +380,10 @@ BTCPAY_URL=<https://btcpay-server-url>
 BTCPAY_API_KEY=<btcpay-api-key>
 BTCPAY_STORE_ID=<btcpay-store-id>
 PLATFORM_WALLET=<lawyer-lnurl-or-lightning-address>
-PLATFORM_FEE_PERCENTAGE=<fee-percentage-e.g.-10>
+
+# Logging & Screening (optional)
+LOG_FORMAT=<json-or-plain>
+SCREENING_MODEL_DIR=<path-to-screening-model>
 ```
 
 ---
@@ -395,6 +399,14 @@ This generates:
 
 * `localhost+2.pem` → Certificate
 * `localhost+2-key.pem` → Private key
+
+> **Note:** If `cargo run` in `src-rust/` later fails with a TLS/certificate-not-found error, the Rust backend looks for `localhost+2.pem` / `localhost+2-key.pem` relative to `src-rust/`, but mkcert generates them in `webrtc/`. Symlink them in as needed:
+> ```sh
+> cd src-rust
+> ln -s ../localhost+2.pem localhost+2.pem
+> ln -s ../localhost+2-key.pem localhost+2-key.pem
+> cd ..
+> ```
 
 ---
 
@@ -585,7 +597,7 @@ act --version
 ---
 
 <a id="postman-setup"></a>
-### 👮 Postman
+### 3️⃣ 👮 Postman
 
 
 You can use Postman to manually test and explore the API endpoints. The project provides ready-to-use Postman files:
@@ -684,7 +696,7 @@ This project uses a custom Postman pre-request script to generate a JWT access t
 ---
 
 <a id="local-integration-testing"></a>
-## 🐳 Local Integration Testing (Docker Compose)
+### 4️⃣ 🐳 Local Integration Testing (Docker Compose)
 
 ### 1️⃣ Create Test Environment File
 
@@ -734,7 +746,7 @@ docker compose --env-file .env.test up --exit-code-from newman --abort-on-contai
 ---
 
 <a id="simulating-ci-with-act"></a>
-## 🧪 Simulating CI with Act
+### 5️⃣ 🧪 Simulating CI with Act
 
 ### 1️⃣ Run Act
 
@@ -753,7 +765,7 @@ This will:
 ---
 
 <a id="database-updates-sqlx-cache"></a>
-## 🗄 Database Updates & SQLx Cache
+### 6️⃣ 🗄 Database Updates & SQLx Cache
 
 After any schema change:
 
