@@ -45,12 +45,33 @@ impl Database {
                 forwarded_to_lawyer BOOLEAN DEFAULT FALSE,
                 lawyer_invoice TEXT,
                 lawyer_payment_hash TEXT,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                paid_at TIMESTAMP,
-                forwarded_at TIMESTAMP,
+                created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+                paid_at TIMESTAMPTZ,
+                forwarded_at TIMESTAMPTZ,
                 verification_attempts INTEGER DEFAULT 0,
                 forward_error TEXT
             )
+            "#,
+        )
+        .execute(pool)
+        .await?;
+
+        // Idempotent migration for a pre-existing table (mirrors
+        // db/migrations/004_payment_utc_timestamps.sql) so a running dev environment picks up
+        // the timestamptz conversion without a manual step.
+        sqlx::query(
+            r#"
+            DO $$
+            BEGIN
+                IF (SELECT data_type FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = 'invoices' AND column_name = 'created_at')
+                   = 'timestamp without time zone' THEN
+                    ALTER TABLE invoices
+                        ALTER COLUMN created_at   TYPE timestamptz USING created_at   AT TIME ZONE 'UTC',
+                        ALTER COLUMN paid_at      TYPE timestamptz USING paid_at      AT TIME ZONE 'UTC',
+                        ALTER COLUMN forwarded_at TYPE timestamptz USING forwarded_at AT TIME ZONE 'UTC';
+                END IF;
+            END $$;
             "#,
         )
         .execute(pool)
