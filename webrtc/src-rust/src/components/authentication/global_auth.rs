@@ -1,5 +1,5 @@
 
-use actix_web::{web, HttpResponse, Responder, HttpRequest};
+use actix_web::{web, HttpResponse, Responder, HttpRequest, HttpMessage};
 
 use aws_config::default_provider::token;
 use jsonwebtoken::{encode, EncodingKey, Header, decode, DecodingKey, Validation, errors::ErrorKind};
@@ -504,6 +504,25 @@ pub fn check_auth_bearer(req: &HttpRequest) -> Result<Claims, actix_web::HttpRes
 
     Err(actix_web::HttpResponse::Unauthorized().body("Missing Authorization bearer token"))
 }
+
+/// `middleware::from_fn` guard for scopes that should require a bearer token.
+///
+/// Runs `check_auth_bearer` once per request and stores the resulting `Claims`
+/// in the request extensions for handlers to read, instead of each handler
+/// calling `check_auth_bearer` itself. Short-circuits with the 401 response on
+/// failure — `next` is never invoked and no handler code runs.
+pub async fn bearer_auth_middleware(
+    req: actix_web::dev::ServiceRequest,
+    next: actix_web::middleware::Next<impl actix_web::body::MessageBody + 'static>,
+) -> Result<actix_web::dev::ServiceResponse<actix_web::body::BoxBody>, actix_web::Error> {
+    let claims = match check_auth_bearer(req.request()) {
+        Ok(c) => c,
+        Err(resp) => return Ok(req.into_response(resp).map_into_boxed_body()),
+    };
+    req.extensions_mut().insert(claims);
+    next.call(req).await.map(|res| res.map_into_boxed_body())
+}
+
 /// Actix-web handler to verify a cookie-based JWT.
 /// 
 /// Returns a JSON response with user information if the token is valid.

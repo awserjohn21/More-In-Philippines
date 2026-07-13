@@ -1,5 +1,6 @@
 use std::vec;   
 use actix_web::{web, App, HttpServer};
+use actix_web::middleware::from_fn;
 use actix_cors::Cors;
 use actix::Actor;
 use dotenv::dotenv;
@@ -21,7 +22,7 @@ use crate::components::services::message_crypto::{self, ChatKey};
 use crate::components::websockets::video_conference::{ws_index, get_room_occupancy, WebSocketManager, reconcile_room_presence_on_startup};
 use crate::components::websockets::chat::{ws_dm, ChatManager};
 
-use crate::components::authentication::global_auth::{get_challenge, logout_user, register_user, verify_token, verify_bearer, refresh_token};
+use crate::components::authentication::global_auth::{get_challenge, logout_user, register_user, verify_token, verify_bearer, refresh_token, bearer_auth_middleware};
 use crate::components::authentication::client_auth::verify_login;
 use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promote_user, verify_id, sign_lawyer};
 use crate::components::authentication::super_admin_auth::verify_super_admin_login;
@@ -191,6 +192,7 @@ async fn main() -> std::io::Result<()> {
             // Health Check
             .route("/health", web::get().to(health))
             
+            // No Authorization and Authentication middleware (as of the moment)
             .route("/api/upload", web::post().to(get_upload_url))
             .route("/api/upload/selfie", web::post().to(get_selfie_upload_url))
             .route("/api/pro_bono_upload", web::post().to(get_pro_bono_upload_url))
@@ -202,12 +204,16 @@ async fn main() -> std::io::Result<()> {
             .route("/ws/{room_id}", web::get().to(ws_index)) // VideoConference
             .route("/ws/rooms/{room_id}/occupancy", web::get().to(get_room_occupancy))
 
-            // Chat (WebSocket-backed DMs) — REST read paths
-            .route("/api/chat/conversations", web::get().to(list_conversations))
-            .route("/api/chat/send", web::post().to(send_message))
-            .route("/api/chat/conversations/with/{peer_npub}", web::get().to(conversation_with))
-            .route("/api/chat/conversations/{id}/messages", web::get().to(list_messages))
-            .route("/api/chat/conversations/{id}/read", web::post().to(mark_read))
+            // Chat (WebSocket-backed DMs) — REST read paths, auth enforced by middleware
+            .service(
+                web::scope("/api/chat")
+                    .wrap(from_fn(bearer_auth_middleware))
+                    .route("/conversations", web::get().to(list_conversations))
+                    .route("/send", web::post().to(send_message))
+                    .route("/conversations/with/{peer_npub}", web::get().to(conversation_with))
+                    .route("/conversations/{id}/messages", web::get().to(list_messages))
+                    .route("/conversations/{id}/read", web::post().to(mark_read))
+            )
 
             // Global Authentication
             .route("/api/login/challenge", web::get().to(get_challenge))

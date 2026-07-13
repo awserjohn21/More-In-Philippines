@@ -144,7 +144,7 @@ impl NostrEventPayload {
 }
 
 /// JWT Claims structure representing the token payload.
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Claims {
     /// Subject (usually the user's npub or unique identifier).
     pub sub: String,

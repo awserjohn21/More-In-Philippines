@@ -7,15 +7,24 @@
 //! leaves the server. Error responses follow the `{error, code, details}` shape.
 
 use actix::Addr;
-use actix_web::{web, HttpRequest, HttpResponse, Responder};
+use actix_web::{web, HttpRequest, HttpResponse, Responder, HttpMessage};
 use serde::Deserialize;
 use serde_json::json;
 use sqlx::PgPool;
 use tracing::error;
 
-use crate::components::authentication::global_auth::check_auth_bearer;
 use crate::components::services::message_crypto::{self, ChatKey};
+use crate::components::structs::auth::Claims;
 use crate::components::websockets::chat::{ChatManager, DeliverMessage};
+
+/// Pulls the `Claims` inserted by `bearer_auth_middleware`. Safe to unwrap:
+/// the middleware rejects the request before any handler in this scope runs
+/// if the claims aren't present.
+fn claims_from_req(req: &HttpRequest) -> Claims {
+    req.extensions().get::<Claims>().cloned().expect(
+        "Claims missing from request extensions — is this route wrapped with bearer_auth_middleware?",
+    )
+}
 
 /// Maximum accepted message body size (bytes); mirrors the WebSocket cap.
 const MAX_MESSAGE_LEN: usize = 8 * 1024;
@@ -96,10 +105,7 @@ pub async fn list_conversations(
     pool: web::Data<PgPool>,
     key: web::Data<ChatKey>,
 ) -> impl Responder {
-    let claims = match check_auth_bearer(&req) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
+    let claims = claims_from_req(&req);
     let me = claims.user_id;
 
     let rows = sqlx::query!(
@@ -189,10 +195,7 @@ pub async fn list_messages(
     path: web::Path<i64>,
     query: web::Query<HistoryQuery>,
 ) -> impl Responder {
-    let claims = match check_auth_bearer(&req) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
+    let claims = claims_from_req(&req);
     let conversation_id = path.into_inner();
 
     if let Err(resp) = ensure_participant(pool.get_ref(), conversation_id, claims.user_id).await {
@@ -275,10 +278,7 @@ pub async fn mark_read(
     path: web::Path<i64>,
     body: Option<web::Json<MarkReadBody>>,
 ) -> impl Responder {
-    let claims = match check_auth_bearer(&req) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
+    let claims = claims_from_req(&req);
     let conversation_id = path.into_inner();
     let up_to = body.and_then(|b| b.up_to_message_id);
 
@@ -332,10 +332,7 @@ pub async fn send_message(
     manager: web::Data<Addr<ChatManager>>,
     body: web::Json<SendBody>,
 ) -> impl Responder {
-    let claims = match check_auth_bearer(&req) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
+    let claims = claims_from_req(&req);
     let sender = claims.user_id;
 
     let text = body.body.trim();
@@ -466,10 +463,7 @@ pub async fn conversation_with(
     pool: web::Data<PgPool>,
     path: web::Path<String>,
 ) -> impl Responder {
-    let claims = match check_auth_bearer(&req) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
+    let claims = claims_from_req(&req);
     let peer_npub = path.into_inner();
 
     let peer = sqlx::query!("SELECT id FROM users WHERE npub = $1", peer_npub)
