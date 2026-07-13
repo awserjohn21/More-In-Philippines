@@ -70,7 +70,9 @@ const makeSession = (ownHex: string) => ({
 	getGroups: jest.fn(
 		async (): Promise<{ mlsGroupId: string; nostrGroupId: string; name: string; memberPubkeys: string[] }[]> => [],
 	),
-	getMessages: jest.fn(async () => []),
+	getMessages: jest.fn(
+		async (): Promise<{ id: string; sender: string; content: string; createdAt: number }[]> => [],
+	),
 	exportSnapshot: jest.fn(async () => "snapshot-hex"),
 });
 
@@ -360,4 +362,32 @@ test("recognizes a group with this peer already restored from a snapshot, instea
 	expect(handlers.onOpen).toHaveBeenCalledTimes(1);
 	expect(fetchPeerKeyPackage).not.toHaveBeenCalled();
 	expect(session.createGroup).not.toHaveBeenCalled();
+});
+
+test("replays message history via onHistory when a restored group is recognized (reload bug)", async () => {
+	// The actual reported bug: after a reload, the chat reconnected and could
+	// send/receive NEW messages fine, but showed an EMPTY message list -- the
+	// engine's own persisted message history was never replayed to the UI.
+	const session = makeSession("aaa");
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "restored-group-1", nostrGroupId: "ng1", name: "Direct message", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	session.getMessages.mockResolvedValue([
+		{ id: "evt1", sender: "hexPEER", content: "before reload", createdAt: 1700000000 },
+	]);
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+	await flush();
+
+	expect(session.getMessages).toHaveBeenCalledWith("restored-group-1");
+	expect(handlers.onHistory).toHaveBeenCalledWith([
+		{
+			id: "evt1",
+			conversation_id: -1,
+			sender_user_id: "hexPEER",
+			body: "before reload",
+			created_at: new Date(1700000000 * 1000).toISOString(),
+		},
+	]);
 });

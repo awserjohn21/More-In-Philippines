@@ -61,8 +61,16 @@ const groups = await alice.getGroups();
 const groupsOk = groups.length === 1 && groups[0].mlsGroupId === group.mlsGroupId;
 console.log(`reloaded groups intact: ${JSON.stringify(groups)} ${groupsOk ? "OK" : "FAIL"}`);
 
+// The exact regression this guards: message HISTORY (as opposed to just the
+// group/key material) surviving a reload, with a real, non-empty id each --
+// mlsChatSocket.ts's loadHistory() needs that id for React keys/dedup when
+// replaying this via onHistory after recognizing a restored group.
 const messages = await alice.getMessages(group.mlsGroupId);
-const messagesOk = messages.length === 1 && messages[0].content === "before reload";
+const messagesOk =
+  messages.length === 1 &&
+  messages[0].content === "before reload" &&
+  typeof messages[0].id === "string" &&
+  messages[0].id.length > 0;
 console.log(`reloaded messages intact: ${JSON.stringify(messages)} ${messagesOk ? "OK" : "FAIL"}`);
 
 // (b) The real-world case: Bob (never reloaded) sends a NEW message after

@@ -271,7 +271,12 @@ impl MlsEngine {
         Ok(json!(groups).to_string())
     }
 
-    /// List decrypted messages in a group as `[{ sender, content, createdAt }]`.
+    /// List decrypted messages in a group as `[{ id, sender, content, createdAt }]`.
+    ///
+    /// `id` is the message's real event id (hex) — needed so the JS side can
+    /// give each history entry a stable identity for React keys and the
+    /// dedup logic in `useChat.mergeMessage`, same as `processMessage`'s
+    /// live-message path already provides.
     #[wasm_bindgen(js_name = getMessages)]
     pub fn get_messages(&self, mls_group_id: &str) -> Result<String, JsError> {
         let group_id = group_id_from_hex(mls_group_id)?;
@@ -282,6 +287,7 @@ impl MlsEngine {
             .into_iter()
             .map(|m| {
                 json!({
+                    "id": m.id.to_hex(),
                     "sender": m.pubkey.to_hex(),
                     "content": m.content,
                     "createdAt": m.created_at.as_secs(),
@@ -322,6 +328,39 @@ mod tests {
         assert_eq!(processed["type"], "message");
         assert_eq!(processed["content"], "Hi Bob!");
         assert_eq!(processed["sender"], alice.public_key_hex());
+    }
+
+    // Guards the "message history is empty after a reload" bug: getMessages()
+    // must include each message's real event id (not just sender/content/
+    // createdAt), matching what processMessage's live-message path already
+    // returns -- the JS side needs a stable id for React keys and dedup.
+    #[test]
+    fn get_messages_includes_real_event_id() {
+        let relays = vec!["ws://localhost:8080".to_owned()];
+        let alice = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+
+        let bob_kp = bob.create_key_package(relays.clone()).unwrap();
+        let group = alice.create_group(&bob_kp, relays).unwrap();
+        let group: serde_json::Value = serde_json::from_str(&group).unwrap();
+        let group_id = group["mlsGroupId"].as_str().unwrap().to_owned();
+        let welcome = group["welcomeRumors"][0].as_str().unwrap().to_owned();
+
+        let message_event = alice.create_message(&group_id, "Hi Bob!").unwrap();
+        bob.join_group(&welcome, "").unwrap();
+        let processed = bob.process_message(&message_event).unwrap();
+        let processed: serde_json::Value = serde_json::from_str(&processed).unwrap();
+        let processed_id = processed["id"].as_str().unwrap().to_owned();
+
+        let messages: serde_json::Value = serde_json::from_str(&bob.get_messages(&group_id).unwrap()).unwrap();
+        let messages = messages.as_array().unwrap();
+        assert_eq!(messages.len(), 1, "expected exactly one message in history");
+        let history_id = messages[0]["id"].as_str().unwrap();
+        assert!(!history_id.is_empty(), "history entry must have a non-empty id");
+        assert_eq!(
+            history_id, processed_id,
+            "history's id must match the same message's id from live processing"
+        );
     }
 
     // Guards the live-test bug (AD-65 M2): mdk-core's `process_welcome` treats

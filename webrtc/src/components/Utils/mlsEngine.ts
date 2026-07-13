@@ -34,6 +34,7 @@ export interface MlsGroup {
 
 /** A decrypted message row. */
 export interface MlsMessage {
+  id: string;
   sender: string;
   content: string;
   createdAt: number;

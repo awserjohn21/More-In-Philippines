@@ -327,6 +327,31 @@ export class MlsChatSocket {
       this.pending = [];
       queued.forEach((text) => this.publish(text));
     }
+    void this.loadHistory(groupId);
+  }
+
+  /**
+   * Replay this group's decrypted message history from the (possibly
+   * reload-restored) MLS engine. Without this, a reload mid-conversation
+   * left the chat connected and able to send/receive new messages, but with
+   * an empty message list -- the engine's own persisted MessageStorage had
+   * the history the whole time, it just was never plumbed to the UI. Safe
+   * to call every time `markReady` fires (fresh group, restored group, or a
+   * rejoin via welcome): an empty history is harmless, and `onHistory`'s
+   * handler in useChat.ts does a full-replace, not an append, so repeat
+   * calls don't accumulate duplicates.
+   */
+  private async loadHistory(groupId: string): Promise<void> {
+    if (!this.session || this.closed) {
+      return;
+    }
+    try {
+      const messages = await this.session.getMessages(groupId);
+      log(`loaded ${messages.length} message(s) of history for group`, groupId);
+      this.handlers.onHistory?.(messages.map((m) => this.toChatMessage(m)));
+    } catch (e) {
+      log("failed to load message history", e);
+    }
   }
 
   private toChatMessage(m: { id: string; sender: string; content: string; createdAt: number }): ChatMessage {
