@@ -12,10 +12,11 @@ import VpnKeyIcon from "@mui/icons-material/VpnKey";
 import HourglassTopIcon from "@mui/icons-material/HourglassTop";
 import BadgeIcon from "@mui/icons-material/Badge";
 import HistoryEduIcon from "@mui/icons-material/HistoryEdu";
+import UploadFileIcon from "@mui/icons-material/UploadFile";
 import axios from "axios";
 import { API_URL } from "../../../../config/api";
 import { generateSecretKey, getPublicKey, nip19 } from "nostr-tools";
-import { useAffidavitState } from "../../../States/AuthStates";
+import { useAffidavitState, useIdState } from "../../../States/AuthStates";
 import { CountryOption, COUNTRIES } from "../../../Utils/countries";
 import { publishBadge, publishMetadata } from "../../../Utils/NostrUtilsMan";
 import { showAlert } from "../../../Utils/AlertContext";
@@ -23,15 +24,15 @@ import { extractApiError } from "../../../Utils/apiClient";
 import { SignupProps } from "../../../Props/SignupProps";
 import IdVerification from "./idVerification";
 
-type Phase = "intro" | "details" | "ibp_scan" | "keys";
+type Phase = "intro" | "details" | "lawyer_id" | "ibp_scan" | "keys";
 type KeyPhase = "idle" | "generating" | "complete";
 
 const requirements = [
     {
         icon: <BadgeIcon sx={{ fontSize: 28, color: "#1565c0" }} />,
         bg: "#e3f2fd",
-        label: "Name & Country",
-        detail: "Your legal name and country of practice — used to route you to the right verification path.",
+        label: "Name, Country & Lawyer ID",
+        detail: "Your legal name, country of practice, and a photo of your lawyer ID card — used to route you to the right verification path.",
     },
     {
         icon: <HistoryEduIcon sx={{ fontSize: 28, color: "#2e7d32" }} />,
@@ -56,6 +57,7 @@ const requirements = [
  */
 const AccountCreation = ({ onNext }: SignupProps) => {
     const { formData, setFormData } = useAffidavitState((state) => state);
+    const { setFormData: setIdFormData } = useIdState((state) => state);
 
     const [phase, setPhase] = useState<Phase>("intro");
     const [ibpAttempted, setIbpAttempted] = useState(false);
@@ -87,6 +89,22 @@ const AccountCreation = ({ onNext }: SignupProps) => {
     const copyToClipboard = (text: string) => {
         navigator.clipboard.writeText(text);
         showAlert("Copied to clipboard!", "success");
+    };
+
+    /** Reads the selected lawyer ID card photo as a data URL — same pattern as the
+     * old affidavitGeneration.tsx upload, writing to both the affidavit form data
+     * (embedded in a future affidavit) and the reference photo used for face-match. */
+    const handleIdCardUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (file) {
+            const reader = new FileReader();
+            reader.onload = () => {
+                const base64 = reader.result as string;
+                setFormData("idCardImage", base64);
+                setIdFormData("id", base64);
+            };
+            reader.readAsDataURL(file);
+        }
     };
 
     const detailsValid = formData.firstName.trim() && formData.lastName.trim() && formData.country.trim();
@@ -228,13 +246,7 @@ const AccountCreation = ({ onNext }: SignupProps) => {
                         <Autocomplete<CountryOption>
                             options={COUNTRIES}
                             value={COUNTRIES.find(c => c.label === formData.country) ?? null}
-                            onChange={(_, val) => {
-                                setFormData("country", val?.label ?? "");
-                                if (val?.code === "PH" && !ibpAttempted) {
-                                    setIbpAttempted(true);
-                                    setPhase("ibp_scan");
-                                }
-                            }}
+                            onChange={(_, val) => setFormData("country", val?.label ?? "")}
                             getOptionLabel={(opt) => opt.label}
                             isOptionEqualToValue={(opt, val) => opt.label === val.label}
                             renderOption={(props, opt) => (
@@ -252,7 +264,7 @@ const AccountCreation = ({ onNext }: SignupProps) => {
                         variant="contained"
                         size="large"
                         disabled={!detailsValid}
-                        onClick={() => setPhase("keys")}
+                        onClick={() => setPhase("lawyer_id")}
                         sx={{ mt: 3, textTransform: "none", fontWeight: 600, borderRadius: 2 }}
                     >
                         Continue
@@ -262,15 +274,88 @@ const AccountCreation = ({ onNext }: SignupProps) => {
         );
     }
 
+    // ── Phase: Lawyer ID (photo of the lawyer's ID card) ─────────────────────────
+    if (phase === "lawyer_id") {
+        return (
+            <Box sx={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", bgcolor: "grey.50", px: 2 }}>
+                <Box sx={{ width: "100%", maxWidth: 460, bgcolor: "white", borderRadius: 3, border: "1px solid", borderColor: "divider", p: { xs: 3, sm: 4 }, boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }}>
+                    <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>Step 1 of 4</Typography>
+                    <LinearProgress variant="determinate" value={25} sx={{ mb: 3, borderRadius: 1 }} />
+
+                    <Typography variant="h5" sx={{ fontWeight: 700, mb: 0.5 }}>Upload your lawyer ID</Typography>
+                    <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
+                        A clear photo of your lawyer ID card. This also becomes the reference photo used to verify your identity later.
+                    </Typography>
+
+                    <Box
+                        component="label"
+                        htmlFor="lawyer-id-upload"
+                        sx={{
+                            display: "flex",
+                            flexDirection: "column",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            gap: 1,
+                            border: "2px dashed",
+                            borderColor: formData.idCardImage ? "success.main" : "divider",
+                            borderRadius: 2,
+                            p: formData.idCardImage ? 1.5 : 3,
+                            cursor: "pointer",
+                            transition: "border-color 0.2s",
+                            "&:hover": { borderColor: "primary.main" },
+                        }}
+                    >
+                        {formData.idCardImage ? (
+                            <>
+                                <img src={formData.idCardImage} alt="Lawyer ID preview" style={{ maxHeight: 180, borderRadius: 8, display: "block" }} />
+                                <Typography variant="caption" color="text.secondary">Click to replace</Typography>
+                            </>
+                        ) : (
+                            <>
+                                <UploadFileIcon sx={{ fontSize: 36, color: "text.disabled" }} />
+                                <Typography variant="body2" color="text.secondary">Click to upload</Typography>
+                                <Typography variant="caption" color="text.disabled">JPEG or PNG</Typography>
+                            </>
+                        )}
+                        <input id="lawyer-id-upload" type="file" accept="image/*" hidden onChange={handleIdCardUpload} />
+                    </Box>
+
+                    <Box sx={{ display: "flex", justifyContent: "space-between", pt: 3 }}>
+                        <Button variant="outlined" onClick={() => setPhase("details")} sx={{ textTransform: "none" }}>
+                            Previous
+                        </Button>
+                        <Button
+                            variant="contained"
+                            disabled={!formData.idCardImage}
+                            onClick={() => {
+                                const isPH = COUNTRIES.find(c => c.label === formData.country)?.code === "PH";
+                                if (isPH && !ibpAttempted) {
+                                    setIbpAttempted(true);
+                                    setPhase("ibp_scan");
+                                } else {
+                                    setPhase("keys");
+                                }
+                            }}
+                            sx={{ textTransform: "none", fontWeight: 600 }}
+                        >
+                            Continue
+                        </Button>
+                    </Box>
+                </Box>
+            </Box>
+        );
+    }
+
     // ── Phase: IBP QR scan (Philippine lawyers only; runs in addition to,
-    // not instead of, the ID-card self-upload in affidavit generation) ──────────
+    // not instead of, the ID-card self-upload just captured above) — shown after
+    // clicking Continue on the lawyer-ID upload. ──────────
     if (phase === "ibp_scan") {
         return (
             <Box sx={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", bgcolor: "grey.50", p: 2 }}>
                 <Box sx={{ width: "100%", maxWidth: 560, bgcolor: "white", borderRadius: 3, border: "1px solid", borderColor: "divider", p: { xs: 3, sm: 4 }, boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }}>
                     <IdVerification
-                        onNext={() => setPhase("details")}
-                        onPrev={() => setPhase("details")}
+                        onNext={() => setPhase("keys")}
+                        onPrev={() => setPhase("lawyer_id")}
                     />
                 </Box>
             </Box>
