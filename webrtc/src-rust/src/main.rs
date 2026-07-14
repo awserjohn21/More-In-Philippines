@@ -338,6 +338,7 @@ async fn main() -> std::io::Result<()> {
             )
 
             // Affidavit of Lawyer Screening
+            // No auth on any of these 4 — not sure if its intentional<>
             .route("/affidavit_screening/submissions", web::post().to(create_affidavit_submission))
             .route("/affidavit_screening/submissions", web::get().to(list_affidavit_submissions))
             .route("/affidavit_screening/submissions/{id}", web::get().to(get_affidavit_submission))
