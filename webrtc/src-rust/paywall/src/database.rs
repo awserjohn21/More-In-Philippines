@@ -72,6 +72,23 @@ impl Database {
                         ALTER COLUMN forwarded_at TYPE timestamptz USING forwarded_at AT TIME ZONE 'UTC';
                 END IF;
             END $$;
+        // Lightning-forward retry columns. The CREATE TABLE IF NOT EXISTS above
+        // won't add columns to a pre-existing table, so add them idempotently.
+        // Mirrors the on-chain btcpay_onchain_payments retry fields
+        // (forward_attempts + last_forward_attempt) created in
+        // services::btcpay::init_btcpay_onchain_table.
+        sqlx::query("ALTER TABLE invoices ADD COLUMN IF NOT EXISTS forward_attempts INTEGER DEFAULT 0")
+            .execute(pool)
+            .await?;
+        sqlx::query("ALTER TABLE invoices ADD COLUMN IF NOT EXISTS last_forward_attempt TIMESTAMP")
+            .execute(pool)
+            .await?;
+        // Partial index for the forwarder's hot query (analogous to idx_btcpay_forward_ready).
+        sqlx::query(
+            r#"
+            CREATE INDEX IF NOT EXISTS idx_invoices_forward_ready
+            ON invoices(paid, forwarded_to_lawyer)
+            WHERE forwarded_to_lawyer = FALSE
             "#,
         )
         .execute(pool)

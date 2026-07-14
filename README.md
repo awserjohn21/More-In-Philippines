@@ -11,26 +11,27 @@
 1. [📘 About The Project](#about-the-project)
     * [💡 Description](#description)
     * [🛠️ Tech Stack](#tech-stack)
-2. [🔮 Why Nostr?](#why-nostr)
-3. [🔒 Security Design](#security-design)
+2. [💳 Paywall Service — Lightning & On-Chain Payments](#paywall-service)
+3. [🔮 Why Nostr?](#why-nostr)
+4. [🔒 Security Design](#security-design)
     * [🔑 Authentication](#authentication)
     * [🪪 Authorization](#authorization)
     * [🔁 Token Lifecycle & Rotation](#token-lifecycle-rotation)
     * [🗄️ Refresh Token Storage Strategy](#refresh-token-storage)
     * [🛡️ Security Principles Applied](#security-principles)
-4. [⚙️ Setup](#setup)
+5. [⚙️ Setup](#setup)
     * [✅ Prerequisites](#prerequisites)
     * [🚀 Installation](#installation)
-5. [🧪 Tests](#tests)
+6. [🧪 Tests](#tests)
     * [🔎 Overview](#tests-overview)
     * [🧪 Testing Prerequisites](#tests-prerequisites)
-    * [👮 Postman Setup](#postman-setup)
+    * [👮 Postman](#postman-setup)
     * [🐳 Local Integration Testing (Docker Compose)](#local-integration-testing)
     * [🧪 Simulating CI with Act](#simulating-ci-with-act)
     * [🗄 Database Updates & SQLx Cache](#database-updates-sqlx-cache)
     * [📋 Testing Methods Summary](#testing-methods-summary)
-6. [🗂️ File Tree](#file-tree)
-7. [🧾 Version History](#version-history)
+7. [🗂️ File Tree](#file-tree)
+8. [🧾 Version History](#version-history)
 
 ---
 
@@ -64,7 +65,7 @@ The app is built for legal practitioners who need to draft letters, affidavits, 
 |----------------|------------|
 | **Framework**  | React 18 |
 | **Language**   | TypeScript |
-| **Build**      | Vite 6 |
+| **Build**      | Vite 8 |
 | **Routing**    | React Router DOM 7 |
 | **State**      | Zustand |
 
@@ -72,10 +73,10 @@ The app is built for legal practitioners who need to draft letters, affidavits, 
 
 | Category        | Technology |
 |----------------|------------|
-| **Components** | React Bootstrap 5 |
-| **Icons**      | Font Awesome, React Icons |
+| **Components** | React Bootstrap 2 (+ Bootstrap 5 CSS), Material UI (MUI) |
+| **Icons**      | Font Awesome, React Icons, Lucide React |
 | **Calendar**   | React Big Calendar, date-fns, Moment |
-| **Alerts**     | SweetAlert2 |
+| **Alerts**     | Material UI (MUI) |
 
 #### Real-time & collaboration
 
@@ -83,7 +84,7 @@ The app is built for legal practitioners who need to draft letters, affidavits, 
 |----------------|------------|
 | **Video / WebRTC** | Simple-Peer, PeerJS, `peer` (signaling) |
 | **Collaborative editor** | Quill, Quill Delta, Quill Cursors, y-quill |
-| **CRDT sync**  | Yjs, y-websocket, y-websocket-server |
+| **CRDT sync**  | Yjs, y-websocket, custom server (`yjs-server.cjs`) |
 | **Export**     | quill-to-word |
 
 #### Backend & API
@@ -103,9 +104,48 @@ The database is running in the server.
 |----------------|------------|
 | **Nostr**      | nostr-tools, @nostr-dev-kit/ndk, @noble/secp256k1 |
 | **Face / liveness** | face-api.js, react-camera-pro |
+| **Document export** | jspdf |
+| **MUI styling** | @emotion/react, @emotion/styled |
+| **Audio processing** | @sapphi-red/web-noise-suppressor |
+| **Location** | ngeohash |
+| **Utilities** | uuid, canvas-confetti |
+| **WebSocket** | ws |
 | **Testing**    | Newman (Postman) in Docker |
 | **Lint**       | ESLint, TypeScript ESLint |
 
+
+---
+
+<a id="paywall-service"></a>
+
+## 💳 Paywall Service — Lightning & On-Chain Payments
+
+MIL - Online includes a **standalone Rust microservice** (`webrtc/src-rust/paywall/`) for consultation fee payments via Bitcoin. It supports two payment methods:
+
+### Lightning Network (Node-to-Node Forward)
+1. **Client** requests a Lightning invoice for a lawyer consultation (amount = lawyer's fee + platform fee).
+2. **Platform node** receives the payment via the invoice, then **forwards the lawyer's share** to their LNURL endpoint (lawyer's node/wallet).
+3. **Retry loop** (`lightning_payment_forwarder`) ensures failed forwards are retried up to 5 times before manual intervention is required.
+
+### On-Chain (Address Forward)
+Similar pattern: create address, poll for payment, forward lawyer's share to their on-chain address with retries.
+
+### Key Components
+- **BTCPay Server integration** — Greenfield API for invoice creation, payment polling, and LNURL resolution.
+- **Async retry loops** — background tasks that sweep for unpaid/unforwarded invoices every 60 seconds.
+- **Claim-before-pay pattern** — atomic DB update ensures idempotency (no double-pays even if concurrent forwards race).
+
+### Environment Variables (Paywall)
+- `BTCPAY_URL` — BTCPay server base URL
+- `BTCPAY_API_KEY` — Greenfield API token
+- `BTCPAY_STORE_ID` — single platform store ID
+- `PLATFORM_WALLET` — LNURL or Lightning Address the platform node forwards into
+- `PLATFORM_FEE_PERCENTAGE` — service fee (e.g., `10` for 10%)
+
+### Related Documentation
+- **[PAYWALL_CONTEXT.md](webrtc/src-rust/paywall/PAYWALL_CONTEXT.md)** — detailed architecture, DB schema, test instructions
+- **[PAYWALL_SETUP.md](PAYWALL_SETUP.md)** — BTCPay server setup and configuration
+- **Port**: 8084 (via `VITE_PAYWALL_SERVER_URL`)
 
 ---
 
@@ -280,7 +320,7 @@ This enables:
 
 Ensure the following are installed:
 
-* **Node.js** (v18+ recommended)
+* **Node.js** (version pinned in `.nvmrc` — currently v22.22.0; use `nvm install && nvm use`)
 * **nvm** (Node Version Manager)
 * **Docker** (with Compose v2)
 * **Rust** (for `src-rust` backend)
@@ -314,18 +354,36 @@ cd webrtc/
 Create a `.env` file:
 
 ```env
-DATABASE_URL=postgres://auto_admin:<yourpassword>@192.168.1.74:5432/auto_db
-JWT_SECRET=[redacted]
-USE_HTTPS=true
+# Database (ask current developers or Ralph for connection details)
+DATABASE_URL=postgres://auto_admin:<password>@<host>:5432/auto_db
 
+# Authentication & Encryption (required for backend)
+JWT_SECRET=<your-jwt-secret>
+AUTODRAFTER_SECRET=<32-byte-hex-secp256k1-private-key>
+CHAT_ENCRYPTION_KEY=<32-byte-hex-key>
+
+# Frontend URLs
+USE_HTTPS=true
 VITE_API_URL=https://localhost:6969
 VITE_WS_URL_QUILL=https://localhost:1234
 VITE_WS_URL_PEER=https://localhost:9000
+VITE_WS_URL_PRESENCE=https://localhost:6969  # optional, falls back to VITE_API_URL
 VITE_PAYWALL_SERVER_URL=http://localhost:8084
 
-AWS_ACCESS_KEY_ID=
-AWS_SECRET_ACCESS_KEY=
+# AWS S3 (optional, for file uploads)
+AWS_ACCESS_KEY_ID=<your-access-key>
+AWS_SECRET_ACCESS_KEY=<your-secret-key>
 AWS_REGION=ap-southeast-1
+
+# Paywall / Lightning (BTCPay integration)
+BTCPAY_URL=<https://btcpay-server-url>
+BTCPAY_API_KEY=<btcpay-api-key>
+BTCPAY_STORE_ID=<btcpay-store-id>
+PLATFORM_WALLET=<lawyer-lnurl-or-lightning-address>
+
+# Logging & Screening (optional)
+LOG_FORMAT=<json-or-plain>
+SCREENING_MODEL_DIR=<path-to-screening-model>
 ```
 
 ---
@@ -341,6 +399,14 @@ This generates:
 
 * `localhost+2.pem` → Certificate
 * `localhost+2-key.pem` → Private key
+
+> **Note:** If `cargo run` in `src-rust/` later fails with a TLS/certificate-not-found error, the Rust backend looks for `localhost+2.pem` / `localhost+2-key.pem` relative to `src-rust/`, but mkcert generates them in `webrtc/`. Symlink them in as needed:
+> ```sh
+> cd src-rust
+> ln -s ../localhost+2.pem localhost+2.pem
+> ln -s ../localhost+2-key.pem localhost+2-key.pem
+> cd ..
+> ```
 
 ---
 
@@ -391,7 +457,7 @@ Host: 192.168.1.74
 Port: 5432
 Database: auto_db
 Username: auto_admin
-Password: [redacted] password provided by James)
+Password: [redacted] password provided by current developers or Ralph)
 ```
 
 5. Click **Test Connection**
@@ -413,7 +479,7 @@ Then provide:
 
 ```
 Username: auto_admin
-Password: [redacted] password provided by James)
+Password: [redacted] password provided by current developers or Ralph)
 ```
 
 ---
@@ -576,7 +642,7 @@ act --version
 ---
 
 <a id="postman-setup"></a>
-### 👮 Postman
+### 3️⃣ 👮 Postman
 
 
 You can use Postman to manually test and explore the API endpoints. The project provides ready-to-use Postman files:
@@ -675,7 +741,7 @@ This project uses a custom Postman pre-request script to generate a JWT access t
 ---
 
 <a id="local-integration-testing"></a>
-## 🐳 Local Integration Testing (Docker Compose)
+### 4️⃣ 🐳 Local Integration Testing (Docker Compose)
 
 ### 1️⃣ Create Test Environment File
 
@@ -688,11 +754,14 @@ Under ```webrtc/```, create:
 Paste:
 ```env
 USE_HTTPS=false
-DATABASE_URL=postgres://test_user:test_pass@test-db:5432/auto_drafter_test
-JWT_SECRET=[redacted]
+DATABASE_URL=postgres://<test_user>:<test_password>@test-db:5432/auto_drafter_test
+JWT_SECRET=<your-test-jwt-secret>
+AUTODRAFTER_SECRET=<32-byte-hex-secp256k1-private-key-for-testing>
+CHAT_ENCRYPTION_KEY=<32-byte-hex-key-for-testing>
+
 POSTGRES_DB=auto_drafter_test
-POSTGRES_USER=test_user
-POSTGRES_PASSWORD=test_pass
+POSTGRES_USER=<test_user>
+POSTGRES_PASSWORD=<test_password>
 ```
 
 > **Note:** The initial database schema and test data are loaded from the SQL dump file located at:
@@ -722,7 +791,7 @@ docker compose --env-file .env.test up --exit-code-from newman --abort-on-contai
 ---
 
 <a id="simulating-ci-with-act"></a>
-## 🧪 Simulating CI with Act
+### 5️⃣ 🧪 Simulating CI with Act
 
 ### 1️⃣ Run Act
 
@@ -741,7 +810,7 @@ This will:
 ---
 
 <a id="database-updates-sqlx-cache"></a>
-## 🗄 Database Updates & SQLx Cache
+### 6️⃣ 🗄 Database Updates & SQLx Cache
 
 After any schema change:
 
@@ -771,45 +840,68 @@ Failure to update `.sqlx` may cause compile-time errors.
 
 | Method         | Purpose                   | Command                                                                                    |
 | -------------- | ------------------------- | ------------------------------------------------------------------------------------------ |
-| Docker Compose | Local integration testing | `docker compose --env-file .env.test up --exit-code-from newman --abort-on-container-exit` |
-| Act            | Simulate GitHub Actions   | `act push --secret-file webrtc/.env.test`                                                  |
+| Docker Compose | Local integration testing (API + DB + Newman tests) | `docker compose --env-file .env.test up --exit-code-from newman --abort-on-container-exit` |
+| GitHub Actions CI | Actual CI workflow (integration-tests + code-quality jobs) | Triggered on push/PR to `main`; see `.github/workflows/ci.yaml` |
+| Act            | Simulate GitHub Actions locally   | `act push --secret-file webrtc/.env.test`                                                  |
 
 ---
 
 <a id="file-tree"></a>
 ## 🗂️ File Tree 
 ```
-webrtc/
-├── src/
-│   ├── main.tsx              # Entry, routes
-│   ├── App.tsx                # Landing / nav
-│   ├── config/
-│   │   └── api.ts             # VITE_* env (API_URL, WS URLs)
-│   ├── components/
-│   │   ├── Routes/            # Router, ProtectedRoute
-│   │   ├── SessionPage.tsx    # Session UI (Quill + Video + Chat)
-│   │   ├── Video/             # VideoConference, WebRTC
-│   │   ├── Quill/             # QuillEditor (Yjs)
-│   │   ├── Chat/              # Chat sidebar
-│   │   ├── Admin/             # Sidebar, Calendar, Auth, Approvals
-│   │   ├── Client/            # Home, Lawyers, Calendar, Auth
-│   │   ├── States/            # Zustand (Global, Auth, Quill, Nostr, Feed)
-│   │   ├── Utils/              # RoomUtils, apiClient, MediaTrack, Nostr, etc.
-│   │   └── ...
-│   └── ...
-├── src-rust/                  # Rust backend
-├── docs/                      # e.g. CAMERA_MIC_CLEANUP.md, TESTING.md
-├── postman/                   # Newman/Postman API tests
-├── docker-compose.yaml        # DB + backend + newman
-├── Dockerfile.backend         # Backend dockerfile
-├── vite.config.ts
-├── package.json
-└── README.md
+MIL-Online/
+├── .github/
+│   ├── workflows/ci.yaml      # Docker Compose + Newman integration tests, code-quality job
+│   └── instructions/          # error-handling.instructions.md, etc.
+└── webrtc/
+    ├── src/
+    │   ├── main.tsx              # Entry, routes
+    │   ├── App.tsx                # Landing / nav
+    │   ├── config/
+    │   │   └── api.ts             # VITE_* env (API_URL, WS URLs)
+    │   ├── constants/
+    │   │   └── texts.ts           # Long static strings (help text, copy)
+    │   ├── components/
+    │   │   ├── Routes/            # Router, ProtectedRoute
+    │   │   ├── SessionPage.tsx    # Session UI (Quill + Video + Chat)
+    │   │   ├── Video/             # VideoConference, WebRTC
+    │   │   ├── Quill/             # QuillEditor (Yjs)
+    │   │   ├── Chat/              # Chat sidebar
+    │   │   ├── Admin/             # Sidebar, Calendar, Auth, Approvals
+    │   │   ├── Client/            # Home, Lawyers, Calendar, Auth
+    │   │   ├── Feed/              # Nostr feed integration
+    │   │   ├── Screening/         # Lawyer screening / affidavit checks
+    │   │   ├── SuperAdmin/        # Super-admin tools
+    │   │   ├── ProfileSettings/   # User profile configuration
+    │   │   ├── States/            # Zustand (Global, Auth, Quill, Nostr, Feed)
+    │   │   ├── Utils/              # RoomUtils, apiClient, MediaTrack, Nostr, etc.
+    │   │   ├── Props/             # Shared prop-type definitions
+    │   │   ├── css/               # Per-component styles
+    │   │   └── ...
+    │   └── ...
+    ├── src-rust/                  # Rust backend workspace (2 crates)
+    │   ├── src/                   # main backend (auth, lawyers, bookings, chat)
+    │   └── paywall/               # Lightning/BTCPay payment microservice
+    ├── db/
+    │   ├── dump.sql                # full Postgres schema, loaded on container startup
+    │   └── INSTRUCTIONS.md
+    ├── docs/                      # e.g. CAMERA_MIC_CLEANUP.md, TESTING.md
+    ├── postman/                   # Newman/Postman API tests
+    ├── docker-compose.yaml        # DB + backend + newman
+    ├── Dockerfile.backend         # Backend dockerfile
+    ├── vite.config.ts
+    ├── package.json
+    └── README.md
 ```
 
 ---
 
 <a id="version-history"></a>
-## 🧾 Version History #TODO
+## 🧾 Version History
+
+### Unreleased
+- **Paywall System Reversion** — Lightning forwarding retry loop for missed payments
+- **Chat** — Nostr chat migrated to Marmot/MLS-based encrypted messaging
+- **Lawyer Onboarding** — IBP verification HTML parsing for Philippine bar verification
 
 ---
