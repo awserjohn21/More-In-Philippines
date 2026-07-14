@@ -4,13 +4,18 @@ import { jsPDF } from "jspdf";
 import {
     Box, Typography, Button, Stack, LinearProgress,
     TextField, CircularProgress, Alert, AlertTitle, Divider, Fade,
+    Stepper, Step, StepLabel, Card, CardContent,
 } from "@mui/material";
 import UploadFileIcon from "@mui/icons-material/UploadFile";
 import DownloadIcon from "@mui/icons-material/Download";
 import PrintIcon from "@mui/icons-material/Print";
 import DescriptionIcon from "@mui/icons-material/Description";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
+import PersonIcon from "@mui/icons-material/Person";
+import VideocamIcon from "@mui/icons-material/Videocam";
 import { keyframes } from "@mui/system";
+import axios from "axios";
+import { API_URL } from "../../../../config/api";
 
 import { SignupProps } from "../../../Props/SignupProps";
 
@@ -18,12 +23,21 @@ import { COUNTRIES } from "../../../Utils/countries";
 import { useAffidavitState, useIdState } from "../../../States/AuthStates";
 import { uploadAffidavitFile, createAffidavitSubmission } from "../../../Screening/affidavitApi";
 import { extractApiError } from "../../../Utils/apiClient";
+import { compressImage, IMAGE_LIMITS } from "../../../Utils/imageUtils";
+import { useLivenessChallenge, cameraErrorMessages } from "../../../Utils/livenessChallenge";
+import { Camera } from "react-camera-pro";
 
-type Phase = "form" | "generating" | "preview" | "upload" | "submitting";
+type Phase = "form" | "generating" | "preview" | "liveness" | "upload" | "submitting";
 
 const float = keyframes`
   0%, 100% { transform: translateY(0); }
   50%       { transform: translateY(-6px); }
+`;
+
+const pulse = keyframes`
+  0%   { box-shadow: 0 0 0 0 rgba(25,118,210,0.4); }
+  70%  { box-shadow: 0 0 0 16px rgba(25,118,210,0); }
+  100% { box-shadow: 0 0 0 0 rgba(25,118,210,0); }
 `;
 
 const genStages = [
@@ -42,6 +56,9 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
     const [pdfBlobUrl, setPdfBlobUrl] = useState<string>("");
     const [uploadFile, setUploadFile] = useState<File | null>(null);
     const [error, setError] = useState("");
+    const [liveCheckSaveError, setLiveCheckSaveError] = useState(false);
+
+    const liveness = useLivenessChallenge();
     const [genStageIdx, setGenStageIdx] = useState(0);
     const [genProgress, setGenProgress] = useState(0);
     const [genDone, setGenDone] = useState(false);
@@ -52,6 +69,39 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
             setFormData("npub", urlNpub);
         }
     }, []);
+
+    // Liveness photo captured — compress, keep it in client state for the Step 4
+    // face-match, persist it server-side (npub is already known by this point from
+    // account creation), then move on to the actual scan upload.
+    useEffect(() => {
+        if (!liveness.image || phase !== "liveness") return;
+
+        const saveLiveCheck = async () => {
+            try {
+                const compressed = await compressImage(liveness.image, IMAGE_LIMITS.selfie.maxWidthPx, IMAGE_LIMITS.selfie.quality);
+                setIdFormData("liveCheckPhoto", compressed);
+
+                const npub = formData.npub || searchParams.get("npub") || "";
+                if (npub) {
+                    await axios.post(`${API_URL}/api/signup`, {
+                        npub,
+                        is_lawyer: true,
+                        live_check_photo: compressed,
+                    });
+                }
+            } catch (err) {
+                console.error("[AffidavitGeneration] failed to save live-check photo:", err);
+                // Non-blocking for the server-side copy — the compressed photo is
+                // already in client state, which is all Step 4 actually needs this
+                // session. Flag it so the lawyer knows the durable copy may be missing.
+                setLiveCheckSaveError(true);
+            } finally {
+                setPhase("upload");
+            }
+        };
+
+        saveLiveCheck();
+    }, [liveness.image, phase]);
 
     useEffect(() => {
         if (phase !== "generating") return;
@@ -363,6 +413,7 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
         form:       "Enter your legal details. These will be embedded in your affidavit document.",
         generating: "Please wait while your affidavit is being prepared.",
         preview:    "Your affidavit is generated. Print, sign, notarize, and apostille it — then upload the scan.",
+        liveness:   "A quick liveness check — this confirms you're the one uploading the scan.",
         upload:     "Upload a clear scan of your signed, notarized, and apostilled affidavit.",
         submitting: "Uploading and submitting your affidavit for AI screening...",
     };
@@ -536,7 +587,7 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
 
                         <Divider />
 
-                        <Button fullWidth variant="contained" size="large" onClick={() => setPhase("upload")} sx={{ textTransform: "none", fontWeight: 600 }}>
+                        <Button fullWidth variant="contained" size="large" onClick={() => setPhase("liveness")} sx={{ textTransform: "none", fontWeight: 600 }}>
                             I have my signed, notarized document
                         </Button>
 
@@ -544,6 +595,67 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
                             Go back and edit
                         </Button>
                     </Stack>
+                )}
+
+                {/* ── Phase: Liveness (right before uploading the scan — see the
+                    file header for why this doesn't happen back at account creation) ── */}
+                {phase === "liveness" && liveness.phase === "ready" && (
+                    <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", py: 2 }}>
+                        {liveCheckSaveError && (
+                            <Alert severity="warning" sx={{ mb: 2, width: "100%" }}>
+                                Your last live-check photo couldn't be saved to your account, but you can still continue.
+                            </Alert>
+                        )}
+                        <Box sx={{ display: "flex", justifyContent: "center", mb: 4 }}>
+                            <Box sx={{ width: 220, height: 220, borderRadius: "50%", border: "4px solid", borderColor: "primary.main", display: "flex", alignItems: "center", justifyContent: "center", animation: `${pulse} 2s infinite` }}>
+                                <PersonIcon sx={{ fontSize: 100, color: "primary.light" }} />
+                            </Box>
+                        </Box>
+                        <Button fullWidth variant="contained" size="large" onClick={liveness.start} sx={{ py: 1.5 }}>
+                            I'm Ready — Start Verification
+                        </Button>
+                    </Box>
+                )}
+
+                {phase === "liveness" && liveness.phase === "retry" && (
+                    <Card sx={{ textAlign: "center" }}>
+                        <CardContent sx={{ p: 4 }}>
+                            <VideocamIcon sx={{ fontSize: 72, color: "success.main", mb: 2 }} />
+                            <Typography variant="h6" sx={{ fontWeight: "bold", mb: 1 }}>Let's try another take</Typography>
+                            <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>We could not capture clearly. Please retry.</Typography>
+                            <Button fullWidth variant="contained" onClick={liveness.reset}>Retry Capture</Button>
+                        </CardContent>
+                    </Card>
+                )}
+
+                {phase === "liveness" && (liveness.phase === "active" || liveness.phase === "loading") && (
+                    <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", py: 2 }}>
+                        {liveness.phase === "loading" ? (
+                            <LinearProgress sx={{ width: 200, my: 4 }} />
+                        ) : (
+                            <>
+                                <Stepper activeStep={liveness.passedChallenges.length} sx={{ mb: 3, width: "100%" }}>
+                                    {[0, 1, 2].map((i) => <Step key={i}><StepLabel /></Step>)}
+                                </Stepper>
+
+                                <Box sx={{ width: 220, height: 220, borderRadius: "50%", overflow: "hidden", border: "4px solid", borderColor: liveness.challengeFeedback === "pass" ? "success.main" : "primary.main", transition: "border-color 0.2s", mb: 2 }}>
+                                    <Camera ref={liveness.videoRef} facingMode="user" aspectRatio={1} errorMessages={cameraErrorMessages} />
+                                </Box>
+
+                                <Typography variant="h6" sx={{ textAlign: "center", fontWeight: "bold", mb: 0.5 }}>
+                                    {liveness.isVerified
+                                        ? liveness.getReadyPhase
+                                            ? "Get ready!"
+                                            : liveness.countdown !== null
+                                            ? `Taking photo in ${liveness.countdown}…`
+                                            : "Processing photo…"
+                                        : liveness.currentChallenge
+                                        ? `Challenge ${liveness.passedChallenges.length + 1} of 3 — ${liveness.friendlyChallengeText(liveness.currentChallenge)}`
+                                        : "Loading…"}
+                                </Typography>
+                            </>
+                        )}
+                    </Box>
                 )}
 
                 {/* ── Phase: Upload ── */}

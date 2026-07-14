@@ -1,9 +1,9 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import {
     Box, Typography, Button, Stack, LinearProgress,
     TextField, IconButton, Alert, AlertTitle, Divider,
-    Autocomplete, Stepper, Step, StepLabel, Fade, Card, CardContent,
+    Autocomplete,
 } from "@mui/material";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import VisibilityIcon from "@mui/icons-material/Visibility";
@@ -12,31 +12,18 @@ import VpnKeyIcon from "@mui/icons-material/VpnKey";
 import HourglassTopIcon from "@mui/icons-material/HourglassTop";
 import BadgeIcon from "@mui/icons-material/Badge";
 import HistoryEduIcon from "@mui/icons-material/HistoryEdu";
-import PersonIcon from "@mui/icons-material/Person";
-import CheckCircleIcon from "@mui/icons-material/CheckCircle";
-import VideocamIcon from "@mui/icons-material/Videocam";
-import { keyframes } from "@mui/system";
 import axios from "axios";
 import { API_URL } from "../../../../config/api";
 import { generateSecretKey, getPublicKey, nip19 } from "nostr-tools";
 import { useAffidavitState } from "../../../States/AuthStates";
 import { CountryOption, COUNTRIES } from "../../../Utils/countries";
-import { compressImage, IMAGE_LIMITS } from "../../../Utils/imageUtils";
 import { publishBadge, publishMetadata } from "../../../Utils/NostrUtilsMan";
-import { useLivenessChallenge, cameraErrorMessages } from "../../../Utils/livenessChallenge";
-import { Camera } from "react-camera-pro";
 import { showAlert } from "../../../Utils/AlertContext";
 import { extractApiError } from "../../../Utils/apiClient";
 import { SignupProps } from "../../../Props/SignupProps";
 import IdVerification from "./idVerification";
 
-const pulse = keyframes`
-  0%   { box-shadow: 0 0 0 0 rgba(25,118,210,0.4); }
-  70%  { box-shadow: 0 0 0 16px rgba(25,118,210,0); }
-  100% { box-shadow: 0 0 0 0 rgba(25,118,210,0); }
-`;
-
-type Phase = "intro" | "details" | "ibp_scan" | "liveness" | "keys";
+type Phase = "intro" | "details" | "ibp_scan" | "keys";
 type KeyPhase = "idle" | "generating" | "complete";
 
 const requirements = [
@@ -47,27 +34,25 @@ const requirements = [
         detail: "Your legal name and country of practice — used to route you to the right verification path.",
     },
     {
-        icon: <VideocamIcon sx={{ fontSize: 28, color: "#6a1b9a" }} />,
-        bg: "#f3e5f5",
-        label: "Working Camera",
-        detail: "A brief liveness check (look around, smile) captures a live-check photo used later to verify you're really you.",
-    },
-    {
         icon: <HistoryEduIcon sx={{ fontSize: 28, color: "#2e7d32" }} />,
         bg: "#e8f5e9",
         label: "Notary Access (later)",
-        detail: "After this, you'll generate an affidavit to print, notarize, apostille, and upload — that's the next step.",
+        detail: "After this, you'll generate an affidavit to print, notarize, apostille, and upload. A brief liveness check happens then too, right before you upload the scan.",
     },
 ];
 
 /**
  * Signup step 1: account creation. Captures name + country (moved earlier so the
  * rest of the wizard, including AD-63's IBP QR-scan routing, can read them before
- * the affidavit form renders), runs the liveness challenge, generates the Nostr
- * keypair, and creates the account. The live-check photo captured here doubles as
- * a placeholder profile picture — fine since lawyers aren't publicly listed until
- * Super Admin approval — and is persisted server-side (`live_check_photo`) so the
- * later face-comparison step can compare against it without re-capturing.
+ * the affidavit form renders) and generates the Nostr keypair to create the account.
+ *
+ * The liveness challenge deliberately does NOT happen here — it lives in
+ * affidavitGeneration.tsx's upload phase instead. Notarization/apostille is a
+ * real-world process that can take days between generating the affidavit and
+ * returning to upload the scan; capturing "proof of a live person" here, before
+ * that gap, would mean the photo used for the Step 4 face-match could be stale by
+ * the time it matters. Capturing it at upload time instead keeps it fresh through
+ * to the face-comparison step, with no multi-day gap in between.
  */
 const AccountCreation = ({ onNext }: SignupProps) => {
     const { formData, setFormData } = useAffidavitState((state) => state);
@@ -81,26 +66,16 @@ const AccountCreation = ({ onNext }: SignupProps) => {
     const [genProgress, setGenProgress] = useState(0);
     const [genLabel, setGenLabel] = useState("Generating your keys…");
 
-    const liveness = useLivenessChallenge();
-
-    // Photo captured — advance straight into key generation.
-    useEffect(() => {
-        if (liveness.image && phase === "liveness") {
-            setPhase("keys");
-        }
-    }, [liveness.image, phase]);
-
     const genStages = [
         { progress: 20, label: "Generating your keys…" },
-        { progress: 50, label: "Creating your account…" },
-        { progress: 78, label: "Publishing your profile…" },
+        { progress: 55, label: "Creating your account…" },
         { progress: 88, label: "Almost done…" },
     ];
 
     const runGenStages = () => {
         setGenProgress(genStages[0].progress);
         setGenLabel(genStages[0].label);
-        const timings = [900, 1800, 2700];
+        const timings = [900, 1800];
         timings.forEach((t, i) => {
             setTimeout(() => {
                 setGenProgress(genStages[i + 1].progress);
@@ -127,25 +102,12 @@ const AccountCreation = ({ onNext }: SignupProps) => {
         const pubkeyHex = getPublicKey(privateKey);
 
         try {
-            // The live-check photo doubles as a placeholder profile picture — fine
-            // pre-approval, since lawyers aren't publicly listed until a Super Admin
-            // approves them. Compressed separately at each preset's target size.
-            let profilePicUrl: string | undefined;
-            let liveCheckPhoto: string | undefined;
-            if (liveness.image) {
-                try {
-                    liveCheckPhoto = await compressImage(liveness.image, IMAGE_LIMITS.selfie.maxWidthPx, IMAGE_LIMITS.selfie.quality);
-                    profilePicUrl = await compressImage(liveness.image, IMAGE_LIMITS.profilePic.maxWidthPx, IMAGE_LIMITS.profilePic.quality);
-                } catch {
-                    // non-fatal — signup proceeds without a photo either way
-                }
-            }
-
+            // No live-check photo exists yet at this point (see file header) — profile
+            // pic is left blank for now rather than substituted with something else;
+            // it can be set properly later once a real photo exists.
             await axios.post(`${API_URL}/api/signup`, {
                 npub: newNpub,
                 is_lawyer: true,
-                profile_pic_url: profilePicUrl,
-                live_check_photo: liveCheckPhoto,
             });
 
             // Unlike the old last-step generateKey.tsx, this does NOT clear
@@ -162,9 +124,7 @@ const AccountCreation = ({ onNext }: SignupProps) => {
                     tags: [],
                 });
                 const fullName = `${formData.firstName} ${formData.lastName}`.trim();
-                // profilePicture is the 5th positional arg — bio/lnUrl passed as
-                // undefined so the photo lands in the right field.
-                await publishMetadata(newNsec, fullName, undefined, undefined, profilePicUrl);
+                await publishMetadata(newNsec, fullName);
                 await publishBadge(newNsec, badge.data);
             } catch (postSignupErr) {
                 console.error("[AccountCreation] post-signup publishing failed:", postSignupErr);
@@ -292,7 +252,7 @@ const AccountCreation = ({ onNext }: SignupProps) => {
                         variant="contained"
                         size="large"
                         disabled={!detailsValid}
-                        onClick={() => setPhase("liveness")}
+                        onClick={() => setPhase("keys")}
                         sx={{ mt: 3, textTransform: "none", fontWeight: 600, borderRadius: 2 }}
                     >
                         Continue
@@ -312,122 +272,6 @@ const AccountCreation = ({ onNext }: SignupProps) => {
                         onNext={() => setPhase("details")}
                         onPrev={() => setPhase("details")}
                     />
-                </Box>
-            </Box>
-        );
-    }
-
-    // ── Phase: Liveness ───────────────────────────────────────────────────────────
-    if (phase === "liveness") {
-        if (liveness.phase === "loading") {
-            return (
-                <Box sx={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                    <LinearProgress sx={{ width: 200 }} />
-                </Box>
-            );
-        }
-
-        if (liveness.phase === "ready") {
-            return (
-                <Box sx={{ minHeight: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", px: 2 }}>
-                    <Box sx={{ width: "100%", maxWidth: 480 }}>
-                        <Typography variant="body2" color="text.secondary" sx={{ mb: 1, textAlign: "center" }}>Step 1 of 4</Typography>
-                        <LinearProgress variant="determinate" value={25} sx={{ mb: 4, borderRadius: 1 }} />
-
-                        <Typography variant="h5" sx={{ fontWeight: "bold", textAlign: "center", mb: 1 }}>Live-Check</Typography>
-                        <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center", mb: 4 }}>
-                            A quick liveness check — this photo is used later to verify you're really you.
-                        </Typography>
-
-                        <Box sx={{ display: "flex", justifyContent: "center", mb: 4 }}>
-                            <Box sx={{ width: 260, height: 260, borderRadius: "50%", border: "4px solid", borderColor: "primary.main", display: "flex", alignItems: "center", justifyContent: "center", animation: `${pulse} 2s infinite` }}>
-                                <PersonIcon sx={{ fontSize: 120, color: "primary.light" }} />
-                            </Box>
-                        </Box>
-
-                        <Button fullWidth variant="contained" size="large" onClick={liveness.start} sx={{ py: 1.5 }}>
-                            I'm Ready — Start Verification
-                        </Button>
-                    </Box>
-                </Box>
-            );
-        }
-
-        if (liveness.phase === "retry") {
-            return (
-                <Box sx={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", px: 2 }}>
-                    <Card sx={{ maxWidth: 360, width: "100%", textAlign: "center" }}>
-                        <CardContent sx={{ p: 4 }}>
-                            <VideocamIcon sx={{ fontSize: 80, color: "success.main", mb: 2 }} />
-                            <Typography variant="h5" sx={{ fontWeight: "bold", mb: 1 }}>Let's try another take</Typography>
-                            <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>We could not capture clearly. Please retry.</Typography>
-                            <Button fullWidth variant="contained" onClick={liveness.reset}>Retry Capture</Button>
-                        </CardContent>
-                    </Card>
-                </Box>
-            );
-        }
-
-        // liveness.phase === "active" — the useEffect above transitions phase once
-        // liveness.image is captured, so this just renders the in-progress challenge UI.
-        return (
-            <Box sx={{ minHeight: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", px: 2 }}>
-                <Box sx={{ width: "100%", maxWidth: 480 }}>
-                    <Typography variant="body2" color="text.secondary" sx={{ mb: 1, textAlign: "center" }}>Step 1 of 4</Typography>
-                    <LinearProgress variant="determinate" value={25} sx={{ mb: 3, borderRadius: 1 }} />
-
-                    <Stepper activeStep={liveness.passedChallenges.length} sx={{ mb: 3 }}>
-                        {[0, 1, 2].map((i) => <Step key={i}><StepLabel /></Step>)}
-                    </Stepper>
-
-                    <Box sx={{ display: "flex", justifyContent: "center", mb: 2, position: "relative" }}>
-                        <Box sx={{ width: 260, height: 260, borderRadius: "50%", overflow: "hidden", border: "4px solid", borderColor: liveness.challengeFeedback === "pass" ? "success.main" : "primary.main", transition: "border-color 0.2s", flexShrink: 0, position: "relative" }}>
-                            <Camera ref={liveness.videoRef} facingMode="user" aspectRatio={1} errorMessages={cameraErrorMessages} />
-                            {liveness.isVerified && liveness.getReadyPhase && (
-                                <Box sx={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", bgcolor: "rgba(0,0,0,0.78)", px: 2 }}>
-                                    <CheckCircleIcon sx={{ fontSize: 52, color: "success.main", mb: 1.5 }} />
-                                    <Typography variant="body1" sx={{ fontWeight: "bold", color: "white", textAlign: "center", lineHeight: 1.4 }}>
-                                        All challenges passed!
-                                    </Typography>
-                                    <Typography variant="body2" sx={{ color: "rgba(255,255,255,0.85)", textAlign: "center", mt: 0.75 }}>
-                                        Hold still and look straight at the camera.
-                                    </Typography>
-                                </Box>
-                            )}
-                            {liveness.isVerified && !liveness.getReadyPhase && liveness.countdown !== null && (
-                                <Box sx={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", bgcolor: "rgba(0,0,0,0.55)" }}>
-                                    <Typography variant="h2" sx={{ fontWeight: "bold", color: "white" }}>{liveness.countdown}</Typography>
-                                    <Typography variant="body2" sx={{ color: "rgba(255,255,255,0.8)" }}>Hold still…</Typography>
-                                </Box>
-                            )}
-                        </Box>
-
-                        <Fade in={liveness.challengeFeedback === "pass"} timeout={200}>
-                            <Box sx={{ position: "absolute", bottom: 0, left: "50%", transform: "translateX(-50%)", display: "flex", alignItems: "center", gap: 0.5, bgcolor: "success.main", color: "white", px: 2, py: 0.5, borderRadius: 2 }}>
-                                <CheckCircleIcon fontSize="small" />
-                                <Typography variant="body2" sx={{ fontWeight: "bold" }}>Got it!</Typography>
-                            </Box>
-                        </Fade>
-                    </Box>
-
-                    <Typography variant="h6" sx={{ textAlign: "center", fontWeight: "bold", mb: 0.5 }}>
-                        {liveness.isVerified
-                            ? liveness.getReadyPhase
-                                ? "Get ready!"
-                                : liveness.countdown !== null
-                                ? `Taking photo in ${liveness.countdown}…`
-                                : "Processing photo…"
-                            : liveness.currentChallenge
-                            ? `Challenge ${liveness.passedChallenges.length + 1} of 3 — ${liveness.friendlyChallengeText(liveness.currentChallenge)}`
-                            : "Loading…"}
-                    </Typography>
-                    <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center" }}>
-                        {liveness.isVerified
-                            ? liveness.getReadyPhase
-                                ? "The photo will be taken in just a moment."
-                                : "Hold still and look straight at the camera."
-                            : "Perform the action shown above."}
-                    </Typography>
                 </Box>
             </Box>
         );

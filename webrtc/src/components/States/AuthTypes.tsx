@@ -31,6 +31,7 @@ export type ProfileType = {
 export type IdType = {
     formData: {
         id: string
+        liveCheckPhoto: string
     }
     setFormData: (key: string, value: string) => void
     clearFormData: () => void
