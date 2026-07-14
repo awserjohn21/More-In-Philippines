@@ -285,20 +285,28 @@ pub fn verify_signature(event: &NostrEventPayload, sig_hex: &str) -> bool {
     }
 }
 
+/// Pulls the `Claims` inserted by `bearer_auth_middleware`. Safe to unwrap:
+/// the middleware rejects the request before any handler it wraps runs if
+/// the claims aren't present. Shared by every module whose routes are
+/// wrapped with `bearer_auth_middleware` (chat REST handlers, this module's).
+pub fn claims_from_req(req: &HttpRequest) -> Claims {
+    req.extensions().get::<Claims>().cloned().expect(
+        "Claims missing from request extensions — is this route wrapped with bearer_auth_middleware?",
+    )
+}
+
 /// Deactivates the user's room and logs them out.
-/// 
+///
 /// Extracts user identity from the JWT, sets their room to inactive in the DB,
 /// and clears the `refresh_token` cookie.
 pub async fn logout_user(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
 ) -> impl Responder {
-    // Use bearer token to identify user — namespaced sessions send the access token in the
-    // Authorization header, not the legacy refresh_token cookie that check_auth reads.
-    let claims = match check_auth_bearer(&req) {
-        Ok(claims) => claims,
-        Err(resp) => return resp,
-    };
+    // Bearer token identity is validated by `bearer_auth_middleware` before this
+    // handler runs; namespaced sessions send the access token in the Authorization
+    // header, not the legacy refresh_token cookie that check_auth reads.
+    let claims = claims_from_req(&req);
 
     // Use claims.sub (user_id) to deactivate the room
     let result = sqlx::query!(
@@ -523,6 +531,32 @@ pub async fn bearer_auth_middleware(
     next.call(req).await.map(|res| res.map_into_boxed_body())
 }
 
+/// `middleware::from_fn` guard for scopes that require the `super_admin` role.
+///
+/// Reads the `Claims` already inserted by `bearer_auth_middleware` — does NOT
+/// decode the bearer token itself. Must be registered *before*
+/// `bearer_auth_middleware` in `.wrap()` order, since actix runs middleware in
+/// reverse of registration (last `.wrap()` = first to execute): `.wrap(from_fn(
+/// require_super_admin_role)).wrap(from_fn(bearer_auth_middleware))` — bearer
+/// auth executes first and populates `Claims`, then this reads them.
+pub async fn require_super_admin_role(
+    req: actix_web::dev::ServiceRequest,
+    next: actix_web::middleware::Next<impl actix_web::body::MessageBody + 'static>,
+) -> Result<actix_web::dev::ServiceResponse<actix_web::body::BoxBody>, actix_web::Error> {
+    let claims = claims_from_req(req.request());
+
+    if claims.role != "super_admin" {
+        warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] super admin access denied");
+        let resp = HttpResponse::Forbidden().json(serde_json::json!({
+            "error": "Super admin access required",
+            "code": "FORBIDDEN"
+        }));
+        return Ok(req.into_response(resp).map_into_boxed_body());
+    }
+
+    next.call(req).await.map(|res| res.map_into_boxed_body())
+}
+
 /// Actix-web handler to verify a cookie-based JWT.
 /// 
 /// Returns a JSON response with user information if the token is valid.
@@ -543,10 +577,7 @@ pub async fn verify_token(req: HttpRequest) -> impl Responder {
 /// 
 /// Returns a JSON response with user information if the token is valid.
 pub async fn verify_bearer(req: HttpRequest) -> impl Responder {
-    let claims = match check_auth_bearer(&req) {
-        Ok(claims) => claims,
-        Err(resp) => return resp,
-    };
+    let claims = claims_from_req(&req);
 
     HttpResponse::Ok().json(serde_json::json!({
         "message": "Authorized access",

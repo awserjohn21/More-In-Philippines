@@ -7,24 +7,15 @@
 //! leaves the server. Error responses follow the `{error, code, details}` shape.
 
 use actix::Addr;
-use actix_web::{web, HttpRequest, HttpResponse, Responder, HttpMessage};
+use actix_web::{web, HttpRequest, HttpResponse, Responder};
 use serde::Deserialize;
 use serde_json::json;
 use sqlx::PgPool;
 use tracing::error;
 
+use crate::components::authentication::global_auth::claims_from_req;
 use crate::components::services::message_crypto::{self, ChatKey};
-use crate::components::structs::auth::Claims;
 use crate::components::websockets::chat::{ChatManager, DeliverMessage};
-
-/// Pulls the `Claims` inserted by `bearer_auth_middleware`. Safe to unwrap:
-/// the middleware rejects the request before any handler in this scope runs
-/// if the claims aren't present.
-fn claims_from_req(req: &HttpRequest) -> Claims {
-    req.extensions().get::<Claims>().cloned().expect(
-        "Claims missing from request extensions — is this route wrapped with bearer_auth_middleware?",
-    )
-}
 
 /// Maximum accepted message body size (bytes); mirrors the WebSocket cap.
 const MAX_MESSAGE_LEN: usize = 8 * 1024;
