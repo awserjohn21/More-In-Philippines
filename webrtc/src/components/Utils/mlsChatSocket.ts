@@ -238,16 +238,19 @@ export class MlsChatSocket {
   /**
    * Shared relay set for both parties: the union of both users' DM relays (both
    * sides compute the same set since both know both npubs), so key packages,
-   * welcomes and group messages all land on overlapping relays. Falls back to
-   * DEFAULT_RELAYS. (Per-purpose relay routing is a later refinement.)
+   * welcomes and group messages all land on overlapping relays. DEFAULT_RELAYS
+   * is always included, not just a last-resort fallback -- a brand-new account
+   * has never published a relay list (fetchDmRelays returns []), so without
+   * this it would rely entirely on the peer's relay set with zero redundancy
+   * of its own, and a single unreachable/rejecting relay there silently stalls
+   * the whole handshake. (Per-purpose relay routing is a later refinement.)
    */
   private async resolveRelays(): Promise<string[]> {
     const [own, peer] = await Promise.all([
       fetchDmRelays(this.ownPubkeyHex as string),
       fetchDmRelays(this.peerPubkeyHex as string),
     ]);
-    const merged = [...new Set([...own, ...peer])];
-    return merged.length > 0 ? merged : DEFAULT_RELAYS;
+    return [...new Set([...own, ...peer, ...DEFAULT_RELAYS])];
   }
 
   /**

@@ -115,9 +115,31 @@ test("initiator (smaller pubkey) fetches peer key package, creates group, sends 
 	await flush();
 
 	expect(publishKeyPackage).toHaveBeenCalled();
-	expect(fetchPeerKeyPackage).toHaveBeenCalledWith("hexPEER", ["wss://relay.one"]);
-	expect(sendWelcome).toHaveBeenCalledWith("welcome-json", "hexPEER", expect.any(Uint8Array), ["wss://relay.one"]);
+	expect(fetchPeerKeyPackage).toHaveBeenCalledWith("hexPEER", ["wss://relay.one", "wss://default"]);
+	expect(sendWelcome).toHaveBeenCalledWith(
+		"welcome-json",
+		"hexPEER",
+		expect.any(Uint8Array),
+		["wss://relay.one", "wss://default"],
+	);
 	expect(handlers.onOpen).toHaveBeenCalledTimes(1);
+});
+
+test("a brand-new account (no published relay list) still gets DEFAULT_RELAYS, not just the peer's relays", async () => {
+	// A fresh signup never publishes a NIP-65/NIP-17 relay list, so
+	// fetchDmRelays(own) is []. Without DEFAULT_RELAYS always included, the
+	// handshake would run entirely on the peer's relay set with zero
+	// redundancy of its own -- the bug behind "new accounts stuck connecting".
+	(fetchDmRelays as jest.Mock).mockImplementation(async (pubkeyHex: string) =>
+		pubkeyHex === "hexPEER" ? ["wss://peer-relay"] : [],
+	);
+	(createEngine as jest.Mock).mockResolvedValue(makeSession("aaa"));
+	(fetchPeerKeyPackage as jest.Mock).mockResolvedValue(freshKp());
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+	await flush();
+
+	expect(fetchPeerKeyPackage).toHaveBeenCalledWith("hexPEER", ["wss://peer-relay", "wss://default"]);
 });
 
 test("non-initiator (larger pubkey) waits and opens on inbox onGroupJoined", async () => {
