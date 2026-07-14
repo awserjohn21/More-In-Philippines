@@ -292,27 +292,29 @@ async fn main() -> std::io::Result<()> {
 
 
             // Database
-            //
-            // NOTE: auth below is enforced per-handler (manual check_auth_bearer calls
-            // inside the handler body), not via scope middleware — grouped here by
-            // current auth tier for visibility only. Nothing about the actual
-            // auth/authz behavior has been changed.
 
-            // -- Bearer token required (checked inside the handler) --
-            .route("/lawyer_unavailable_slots", web::get().to(get_my_unavailable_slots))
-            .route("/add_booked_slot", web::post().to(add_booked_slot))
-            .route("/get_my_bookings/{lawyer_id}", web::get().to(get_user_bookings_from_a_lawyer))
-            .route("/db_api/user", web::get().to(get_user_info))
-            .route("/db_api/rooms", web::get().to(get_rooms))
-            .route("/db_api/user_room", web::get().to(get_user_room))
-            .route("/db_api/data", web::get().to(get_data))
-            .route("/db_api/approvals", web::get().to(fetch_approvals))
             // approve/reject only validate that the token is well-formed — no role
             // check beyond that (any authenticated user can approve/reject any id)
-            .route("/db_api/approvals/{id}/approve", web::post().to(approve_request))
-            .route("/db_api/approvals/{id}/reject", web::post().to(reject_request))
-            .route("/add_unavailable_slot", web::post().to(add_unavailable_slot))
-            .route("/db_api/pro_bono_store", web::post().to(store_probono_docs))
+            .service(
+                web::scope("")
+                    .wrap(from_fn(bearer_auth_middleware))
+                    .route("/lawyer_unavailable_slots", web::get().to(get_my_unavailable_slots))
+                    .route("/add_booked_slot", web::post().to(add_booked_slot))
+                    .route("/get_my_bookings/{lawyer_id}", web::get().to(get_user_bookings_from_a_lawyer))
+                    .route("/db_api/user", web::get().to(get_user_info))
+                    .route("/db_api/rooms", web::get().to(get_rooms))
+                    .route("/db_api/user_room", web::get().to(get_user_room))
+                    .route("/db_api/data", web::get().to(get_data))
+                    .route("/db_api/approvals", web::get().to(fetch_approvals))
+
+                    // Only proves the token is valid, not that the user doing the rejection
+                    // So any authenticated user can approve/reject any approval id.
+                    .route("/db_api/approvals/{id}/approve", web::post().to(approve_request))
+                    .route("/db_api/approvals/{id}/reject", web::post().to(reject_request))
+
+                    .route("/add_unavailable_slot", web::post().to(add_unavailable_slot))
+                    .route("/db_api/pro_bono_store", web::post().to(store_probono_docs))
+            )
 
             // -- No auth check at all --
             .route("/lawyer_unavailable_slots/{lawyer_id}", web::get().to(get_lawyer_unavailable_slots)) // intentional: doc comment says public
@@ -323,6 +325,9 @@ async fn main() -> std::io::Result<()> {
             .route("/db_api/users", web::get().to(get_users_table))
             .route("/db_api/join_room/{room_id}", web::post().to(join_room))
             .route("/db_api/leave_room/{room_id}", web::post().to(leave_room))
+
+
+
 
             // Certificate of Indigency Screening
             .route("/screening/submissions", web::post().to(create_screening_submission))

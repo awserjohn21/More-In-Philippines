@@ -2,17 +2,14 @@ use actix_web::{web, HttpResponse, Responder, HttpRequest};
 
 use crate::components::structs::auth::UserInfo; 
 use crate::components::structs::database::{RoomInfo, DataInfo, RequestApproval};
-use crate::components::authentication::global_auth::check_auth_bearer;
+use crate::components::authentication::global_auth::claims_from_req;
 
 /// Fetches information for the currently authenticated user.
 /// 
 /// Returns a JSON response containing the user's ID, npub, and lawyer status.
 /// Requires a valid Bearer token.
 pub async fn get_user_info(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
-    let claims = match check_auth_bearer(&req) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
+    let claims = claims_from_req(&req);
 
     let result = sqlx::query_as!(
         UserInfo,
@@ -33,10 +30,7 @@ pub async fn get_user_info(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
 /// Returns room details (ID, name, user count, active status) in JSON format.
 /// Requires a valid Bearer token.
 pub async fn get_user_room(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
-    let claims = match check_auth_bearer(&req) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
+    let claims = claims_from_req(&req);
 
     let result = sqlx::query_as!(
         RoomInfo,
@@ -60,12 +54,8 @@ pub async fn get_data(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>
 ) -> impl Responder {
-    let claims = match check_auth_bearer(&req) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
+    let claims = claims_from_req(&req);
 
-    
     let result = sqlx::query_as!(
         DataInfo,
         "Select id, ticket_number, name, description, docs, image, lawyer_id, created_at::date as created_at from tickets WHERE lawyer_id = $1",
@@ -91,11 +81,8 @@ pub async fn fetch_approvals (
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>
 ) -> impl Responder {
-    let claims = match check_auth_bearer(&req) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
-    
+    let claims = claims_from_req(&req);
+
     let result = sqlx::query_as!(
         RequestApproval,
         "Select id, lawyer_id, document1, document2, status, created_at::date as created_at, updated_at::date as updated_at from approval WHERE lawyer_id = $1",
@@ -118,15 +105,10 @@ pub async fn fetch_approvals (
 /// Updates the request status to 'approved' and sets the `updated_at` timestamp.
 /// Requires a valid Bearer token and an ID in the URL path.
 pub async fn approve_request(
-    req: HttpRequest,
+    _req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     path: web::Path<i64>,
 ) -> impl Responder {
-    let _claims = match check_auth_bearer(&req) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
-
     let approval_id = path.into_inner();
 
     let result = sqlx::query!(
@@ -154,15 +136,10 @@ pub async fn approve_request(
 /// Updates the request status to 'rejected' and sets the `updated_at` timestamp.
 /// Requires a valid Bearer token and an ID in the URL path.
 pub async fn reject_request(
-    req: HttpRequest,
+    _req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     path: web::Path<i64>,
 ) -> impl Responder {
-    let _claims = match check_auth_bearer(&req) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
-
     let approval_id = path.into_inner();
 
     let result = sqlx::query!(

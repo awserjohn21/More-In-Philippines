@@ -3,7 +3,7 @@ use maxminddb::{Reader, geoip2};
 use std::net::IpAddr;
 use serde::Deserialize;
 
-use crate::components::authentication::global_auth::check_auth_bearer;
+use crate::components::authentication::global_auth::{check_auth_bearer, claims_from_req};
 use crate::components::structs::auth::{LawyerInfo, UserInfo};
 use crate::components::structs::database::{
     CalendarSlot, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithNpub, NewUnavailableSlot, RoomInfo, NewBookedSlot, ProBonoDocs
@@ -76,12 +76,7 @@ pub async fn create_room_for_user(
 /// Fetches a list of all existing rooms.
 /// 
 /// Returns a JSON array of `RoomInfo` objects. Requires a valid Bearer token.
-pub async fn get_rooms(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
-    let _claims = match check_auth_bearer(&req) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
-
+pub async fn get_rooms(_req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
     let result = sqlx::query_as!(
         RoomInfo,
         "SELECT room_id, room_name, user_count, active FROM rooms"
@@ -329,11 +324,8 @@ pub async fn get_my_unavailable_slots(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
 ) -> impl Responder {
-    let _claims = match check_auth_bearer(&req) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
-    let lawyer_id = _claims.user_id;
+    let claims = claims_from_req(&req);
+    let lawyer_id = claims.user_id;
 
     println!(
         "Fetching unavailable slots for authenticated lawyer ID: {}",
@@ -391,12 +383,8 @@ pub async fn add_unavailable_slot(
     pool: web::Data<sqlx::PgPool>,
     slot: web::Json<NewUnavailableSlot>,
 ) -> impl Responder {
-    let _claims = match check_auth_bearer(&req) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
-
-    let lawyer_id = f64::from(_claims.user_id) as i64;
+    let claims = claims_from_req(&req);
+    let lawyer_id = f64::from(claims.user_id) as i64;
 
     // Insert the unavailable slot into the database, returning its id so the frontend
     // can derive a stable Nostr `d` tag (NIP-33 replaceable event) for this slot.
@@ -430,13 +418,8 @@ pub async fn add_booked_slot(
     slot: web::Json<NewBookedSlot>,
     pool: web::Data<sqlx::PgPool>,
 ) -> impl Responder {
-
-    let _claims = match check_auth_bearer(&req) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
-
-    let client_id = f64::from(_claims.user_id) as i64;
+    let claims = claims_from_req(&req);
+    let client_id = f64::from(claims.user_id) as i64;
 
     let now = chrono::Utc::now();
 
@@ -473,12 +456,8 @@ pub async fn get_user_bookings_from_a_lawyer(
     pool: web::Data<sqlx::PgPool>,
     lawyer_id: web::Path<i32>,
 ) -> impl Responder {
-    let _claims = match check_auth_bearer(&req) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
-
-    let client_id = _claims.user_id;
+    let claims = claims_from_req(&req);
+    let client_id = claims.user_id;
 
     println!(
         "Fetching booked slots for lawyer ID: {} and client ID: {}",
@@ -510,15 +489,10 @@ pub async fn get_user_bookings_from_a_lawyer(
 /// 
 /// Inserts a new row in the `approval` table with a 'pending' status. Requires Bearer authentication.
 pub async fn store_probono_docs(
-    req: HttpRequest,
+    _req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     docs: web::Json<ProBonoDocs>,
 ) -> impl Responder {
-    let _claims = match check_auth_bearer(&req) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
-
     print!("lawyer_id: {}", docs.lawyer_id);
     print!("document1: {:?}", docs.document1);
     print!("document2: {:?}", docs.document2);
