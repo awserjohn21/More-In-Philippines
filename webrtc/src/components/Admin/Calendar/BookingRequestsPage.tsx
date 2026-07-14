@@ -14,7 +14,7 @@ export default function BookingRequestsPage() {
           <IconButton edge="start" onClick={() => navigate("/admin/dashboard")} sx={{ mr: 1.5 }}>
             <ArrowBackIcon />
           </IconButton>
-          <Typography variant="h6" fontWeight={700} sx={{ flexGrow: 1 }}>
+          <Typography variant="h6" sx={{ fontWeight: 700, flexGrow: 1 }}>
             Booking Requests
           </Typography>
         </Toolbar>

@@ -1,4 +1,4 @@
-import { SimplePool, Filter, Event, nip19, getPublicKey, finalizeEvent } from 'nostr-tools';
+import { SimplePool, Filter, Event, nip19, finalizeEvent } from 'nostr-tools';
 import { getNamespacedAccountInfo } from '../../Utils/AuthContext';
 import { showAlert } from '../../Utils/AlertContext';
 
@@ -186,8 +186,7 @@ async function signAsLawyer(unsigned: UnsignedCalendarEvent): Promise<Event> {
   if (signerType === 'nsec' && typeof accountInfo.nsec === 'string') {
     const { type, data } = nip19.decode(accountInfo.nsec);
     if (type !== 'nsec') throw new Error('Invalid nsec key format');
-    const pubkey = getPublicKey(data as Uint8Array);
-    return finalizeEvent({ ...unsigned, pubkey }, data as Uint8Array);
+    return finalizeEvent(unsigned, data as Uint8Array);
   }
 
   throw new Error('No Nostr signer available for this lawyer session');
