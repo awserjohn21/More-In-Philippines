@@ -132,12 +132,6 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
         setFormData(key, e.target.value);
     };
 
-    const fullName = [
-        formData.firstName,
-        formData.middleInitial ? formData.middleInitial + "." : "",
-        formData.lastName,
-    ].filter(Boolean).join(" ");
-
     const handleIdCardUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         if (file) {
@@ -154,7 +148,7 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
     // ── Generate PDF ──────────────────────────────────────────────────────
 
     const generatePdf = () => {
-        if (!formData.firstName.trim() || !formData.lastName.trim() || !formData.country.trim() || !formData.address.trim()
+        if (!formData.fullName.trim() || !formData.country.trim() || !formData.address.trim()
             || !formData.idCardImage || !formData.lawyerRegistryWebsite.trim()) {
             setError("Please fill in all fields and upload your Lawyer ID card.");
             return;
@@ -178,7 +172,7 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
 
         doc.setFontSize(10);
         const prefix = "I, ";
-        const nameStr = `ATTY. ${fullName.toUpperCase()},`;
+        const nameStr = `ATTY. ${formData.fullName.toUpperCase()},`;
         const suffixRaw = `of legal age, a citizen of ${formData.country}, with address at ${formData.address}, after having been duly sworn in accordance with law, hereby depose and state:`;
 
         doc.setFont("helvetica", "normal");
@@ -253,7 +247,7 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
         y += closingLines.length * lineH + 10;
 
         doc.setFont("helvetica", "bold");
-        doc.text(`ATTY. ${fullName.toUpperCase()}`, pageW / 2, y, { align: "center" });
+        doc.text(`ATTY. ${formData.fullName.toUpperCase()}`, pageW / 2, y, { align: "center" });
         y += lineH;
         doc.setFont("helvetica", "normal");
         doc.text("Affiant", pageW / 2, y, { align: "center" });
@@ -286,7 +280,7 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
         if (pdfBlobUrl) {
             const a = document.createElement("a");
             a.href = pdfBlobUrl;
-            a.download = `Affidavit_of_Lawyer_${fullName.replace(/\s+/g, "_")}.pdf`;
+            a.download = `Affidavit_of_Lawyer_${formData.fullName.replace(/\s+/g, "_")}.pdf`;
             a.click();
         }
     };
@@ -343,7 +337,7 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
                     npub: npub || undefined,
                     affidavit_key: affidavitKey,
                     id_card_key: idCardKey,
-                    full_name: fullName,
+                    full_name: formData.fullName,
                     country: formData.country,
                     address: formData.address,
                     lawyer_registry_website: formData.lawyerRegistryWebsite,
@@ -454,7 +448,7 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
                                 </span>
                             )}
                             <Typography variant="body2">
-                                {fullName || "—"} · {formData.country || "—"}
+                                {formData.fullName || "—"} · {formData.country || "—"}
                             </Typography>
                         </Box>
 

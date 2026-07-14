@@ -97,7 +97,7 @@ const AccountCreation = () => {
         }
     };
 
-    const detailsValid = formData.firstName.trim() && formData.lastName.trim() && formData.country.trim();
+    const detailsValid = formData.fullName.trim() && formData.country.trim();
 
     const handleSignup = async () => {
         setKeyPhase("generating");
@@ -128,8 +128,7 @@ const AccountCreation = () => {
                     pubkey: pubkeyHex,
                     tags: [],
                 });
-                const fullName = `${formData.firstName} ${formData.lastName}`.trim();
-                await publishMetadata(newNsec, fullName);
+                await publishMetadata(newNsec, formData.fullName);
                 await publishBadge(newNsec, badge.data);
             } catch (postSignupErr) {
                 console.error("[AccountCreation] post-signup publishing failed:", postSignupErr);
@@ -212,29 +211,13 @@ const AccountCreation = () => {
                     </Typography>
 
                     <Stack spacing={2}>
-                        <Stack direction="row" spacing={1.5}>
-                            <TextField
-                                label="First name"
-                                size="small"
-                                fullWidth
-                                value={formData.firstName}
-                                onChange={(e) => setFormData("firstName", e.target.value)}
-                            />
-                            <TextField
-                                label="M.I."
-                                size="small"
-                                sx={{ maxWidth: 90 }}
-                                value={formData.middleInitial}
-                                onChange={(e) => setFormData("middleInitial", e.target.value)}
-                            />
-                            <TextField
-                                label="Last name"
-                                size="small"
-                                fullWidth
-                                value={formData.lastName}
-                                onChange={(e) => setFormData("lastName", e.target.value)}
-                            />
-                        </Stack>
+                        <TextField
+                            label="Full name"
+                            size="small"
+                            fullWidth
+                            value={formData.fullName}
+                            onChange={(e) => setFormData("fullName", e.target.value)}
+                        />
 
                         <Autocomplete<CountryOption>
                             options={COUNTRIES}

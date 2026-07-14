@@ -86,9 +86,7 @@ export const useAffidavitState = create<AffidavitType>((set) => ({
     formData: {
         npub: "",
         submissionId: null,
-        firstName: "",
-        middleInitial: "",
-        lastName: "",
+        fullName: "",
         country: "",
         address: "",
         idCardImage: "",
@@ -102,7 +100,7 @@ export const useAffidavitState = create<AffidavitType>((set) => ({
             [key]: value
         }
     })),
-    clearFormData: () => set({ formData: { npub: "", submissionId: null, firstName: "", middleInitial: "", lastName: "", country: "", address: "", idCardImage: "", lawyerRegistryWebsite: "", generatedPdfBlob: null, uploadedAffidavit: "" } })
+    clearFormData: () => set({ formData: { npub: "", submissionId: null, fullName: "", country: "", address: "", idCardImage: "", lawyerRegistryWebsite: "", generatedPdfBlob: null, uploadedAffidavit: "" } })
 }))
 
 /** In-memory auth store: access token only (not persisted). Used for Bearer auth and refresh. */
