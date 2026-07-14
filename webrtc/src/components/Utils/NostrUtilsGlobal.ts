@@ -10,7 +10,7 @@ export const DEFAULT_RELAYS = [
   "wss://relay.snort.social",
   "wss://relay.primal.net",
   "wss://nos.lol/",
-  "wss://nostr.wine/"
+  "wss://relay.nostr.band"
 ];
 
 /** Fetches the list of media servers from the Nostr state or localStorage. */
@@ -94,14 +94,11 @@ export const fetchMetadata = async (pubkey: string): Promise<any | null> => {
   });
 };
 
-/** Fetches the user's relay list (kind 10002) from the primary relay. */
-export const fetchRelays = async () => {
-  const pk = getNamespacedAccountInfo();
-  const authors = [pk.pubkey as string];
-
+/** Fetches the `r`-tag values from a pubkey's most recent event of the given kind. */
+async function fetchRTagsForKind(pubkeyHex: string, kind: number, timeoutMs = 3000): Promise<string[]> {
   const relay = await Relay.connect(DEFAULT_RELAYS[0]);
-  const allRelays = new Set<string>();
-  const filter: Filter = { kinds: [10002], authors, limit: 10 };
+  const found = new Set<string>();
+  const filter: Filter = { kinds: [kind], authors: [pubkeyHex], limit: 10 };
 
   let earlyResolve!: () => void;
   const done = new Promise<void>((res) => { earlyResolve = res; });
@@ -112,23 +109,48 @@ export const fetchRelays = async () => {
         .filter(tag => tag[0] === "r")
         .map(tag => tag[1]);
 
-      urlTags.forEach((url) => allRelays.add(url));
+      urlTags.forEach((url) => found.add(url));
 
       if (urlTags.length > 0) {
-        useNostrState.getState().setRelays(urlTags);
         earlyResolve();
       }
     },
   });
 
-  await Promise.race([done, new Promise<void>((res) => setTimeout(res, 3000))]);
+  await Promise.race([done, new Promise<void>((res) => setTimeout(res, timeoutMs))]);
 
   sub.close();
   relay.close();
 
-  const finalList = Array.from(allRelays);
+  return Array.from(found);
+}
 
-  return finalList.length > 0 ? finalList : DEFAULT_RELAYS;
+/** Fetches the user's relay list (kind 10002) from the primary relay. */
+export const fetchRelays = async () => {
+  const pk = getNamespacedAccountInfo();
+  const urlTags = await fetchRTagsForKind(pk.pubkey as string, 10002);
+
+  if (urlTags.length > 0) {
+    useNostrState.getState().setRelays(urlTags);
+    return urlTags;
+  }
+
+  return DEFAULT_RELAYS;
+};
+
+/**
+ * Fetches a pubkey's NIP-17 DM relay list (kind 10050), falling back to
+ * their general relay list (kind 10002) if they haven't published one.
+ * Returns `[]` if neither exists — callers apply their own final fallback
+ * (e.g. DEFAULT_RELAYS), since "what did I find" and "what should I use"
+ * are different concerns for a caller looking up an arbitrary peer.
+ */
+export const fetchDmRelays = async (pubkeyHex: string): Promise<string[]> => {
+  const dmRelays = await fetchRTagsForKind(pubkeyHex, 10050);
+  if (dmRelays.length > 0) {
+    return dmRelays;
+  }
+  return fetchRTagsForKind(pubkeyHex, 10002);
 };
 
 /** Fetches the user's media server list (kind 10063) from the primary relay. */

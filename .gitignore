@@ -102,3 +102,6 @@ logfile.txt
 webrtc/logfile.txt
 webrtc/github-issue-writing-conventions.instructions.md
 src-rust/Cargo.lock
+
+# Ralph's
+webrtc/paywall-server/target/

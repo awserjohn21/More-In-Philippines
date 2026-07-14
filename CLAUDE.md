@@ -310,7 +310,7 @@ Key patterns to preserve when touching this code:
 
 7. **WebRTC NAT traversal**: STUN/TURN configuration is in `src/config/Peer.js`. On the same LAN, STUN usually works. For production or across WANs, ensure TURN servers are configured and reachable.
 
-8. **CI runs only the integration tests**: `.github/workflows/ci.yaml` triggers on push/PR to `main`. It synthesizes `webrtc/.env` from GitHub secrets (`POSTGRES_*`, `DATABASE_URL`, `JWT_SECRET`, `USE_HTTPS`, `AUTODRAFTER_SECRET`) and runs `docker compose up --build --abort-on-container-exit --exit-code-from newman`. Jest/ESLint/clippy are **not** run in CI — run those locally before pushing.
+8. **CI has two parallel jobs**: `.github/workflows/ci.yaml` triggers on push/PR to `main`. `integration-tests` synthesizes `webrtc/.env` from GitHub secrets and runs `docker compose up --abort-on-container-exit --exit-code-from newman` (the full Docker stack). `code-quality` runs `cargo fmt --check`, `cargo clippy`, and `cargo test` with no Docker or DB. Jest and ESLint are not run in CI yet -- run them locally before pushing.
 
 ## Commit Message Convention
 

@@ -13,14 +13,20 @@ import { useTokenState } from "../States/AuthStates";
  */
 
 export interface ChatMessage {
-	id: number;
+	/** Numeric under the WebSocket transport (Postgres serial); a real Nostr event/rumor id (hex string) under the Nostr transport. */
+	id: string | number;
 	conversation_id: number;
-	sender_user_id: number;
-	recipient_user_id?: number;
+	/** Numeric Postgres user id (WebSocket transport) or a hex pubkey (Nostr transport). */
+	sender_user_id: string | number;
+	recipient_user_id?: string | number;
 	body: string;
 	created_at: string;
 	delivered_at?: string | null;
 	read_at?: string | null;
+	/** Optimistic-UI only. Absent for real, server-confirmed messages. */
+	status?: "sending" | "sent" | "failed";
+	/** Optimistic-UI only. Stable id for React keys + retry correlation while status is set. */
+	clientId?: string;
 }
 
 export interface ChatSocketHandlers {
@@ -29,6 +35,8 @@ export interface ChatSocketHandlers {
 	onHistory?: (messages: ChatMessage[]) => void;
 	onMessage?: (message: ChatMessage) => void;
 	onError?: (code: string) => void;
+	/** Fired on a disconnect->reconnect transition (T3). ChatSocket never calls this — the WS transport has its own pre-existing reconnect path. */
+	onReconnected?: () => void;
 }
 
 const MAX_BACKOFF_MS = 15_000;

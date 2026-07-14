@@ -8,12 +8,12 @@ import { useNostrState } from "../States/NostrStates";
 
 const pool = new SimplePool();
 /** Default Nostr relays for manual connection. */
-export const DEFUALT_RELAYS = [
+export const DEFAULT_RELAYS = [
   "wss://relay.damus.io",
   "wss://relay.snort.social",
   "wss://relay.primal.net",
   "wss://nos.lol",
-  "wss://nostr.wine"
+  "wss://relay.nostr.band"
 ];
 
 const PRIMARY_SERVERS = useNostrState.getState().servers;
@@ -124,6 +124,34 @@ export const publishRelayList = async (nsec: string, relays: string[]) => {
 // ===============================================================================
 // =========== ** Publish Server List Manually using nsec ** =====================
 // ===============================================================================
+// ===============================================================================
+// ====== ** Publish DM Relay List (NIP17 kind 10050) Manually using nsec ** =====
+// ===============================================================================
+/** Publishes a DM relay list (kind 10050) manually using a private key. */
+export const publishDmRelayList = async (nsec: string, relays: string[]) => {
+
+  const { type, data } = nip19.decode(nsec);
+
+  if (type !== "nsec") {
+    throw new Error("Invalid nsec key format");
+  }
+
+  const pubkey = getPublicKey(data);
+
+  const event = {
+    kind: 10050,
+    created_at: Math.floor(Date.now() / 1000),
+    tags: relays.map(r => ["r", r]),
+    content: "",
+    pubkey: pubkey,
+  };
+
+  const signedEvent = finalizeEvent(event, data);
+
+  console.log("DM Relay List Published");
+  await pool.publish(relaysToUse, signedEvent)
+};
+
 /** Publishes a media server list (kind 10063) manually using a private key. */
 export const publishServerList = async (nsec: string, servers: string[]) => {
 
