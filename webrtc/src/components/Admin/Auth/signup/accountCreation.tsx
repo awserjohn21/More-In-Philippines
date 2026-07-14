@@ -9,9 +9,8 @@ import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import VisibilityIcon from "@mui/icons-material/Visibility";
 import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
 import VpnKeyIcon from "@mui/icons-material/VpnKey";
-import HourglassTopIcon from "@mui/icons-material/HourglassTop";
+import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import BadgeIcon from "@mui/icons-material/Badge";
-import HistoryEduIcon from "@mui/icons-material/HistoryEdu";
 import UploadFileIcon from "@mui/icons-material/UploadFile";
 import axios from "axios";
 import { API_URL } from "../../../../config/api";
@@ -21,7 +20,6 @@ import { CountryOption, COUNTRIES } from "../../../Utils/countries";
 import { publishBadge, publishMetadata } from "../../../Utils/NostrUtilsMan";
 import { showAlert } from "../../../Utils/AlertContext";
 import { extractApiError } from "../../../Utils/apiClient";
-import { SignupProps } from "../../../Props/SignupProps";
 import IdVerification from "./idVerification";
 
 type Phase = "intro" | "details" | "lawyer_id" | "ibp_scan" | "keys";
@@ -34,30 +32,22 @@ const requirements = [
         label: "Name, Country & Lawyer ID",
         detail: "Your legal name, country of practice, and a photo of your lawyer ID card — used to route you to the right verification path.",
     },
-    {
-        icon: <HistoryEduIcon sx={{ fontSize: 28, color: "#2e7d32" }} />,
-        bg: "#e8f5e9",
-        label: "Notary Access (later)",
-        detail: "After this, you'll generate an affidavit to print, notarize, apostille, and upload. A brief liveness check happens then too, right before you upload the scan.",
-    },
 ];
 
 /**
- * Signup step 1: account creation. Captures name + country (moved earlier so the
- * rest of the wizard, including AD-63's IBP QR-scan routing, can read them before
- * the affidavit form renders) and generates the Nostr keypair to create the account.
+ * Lawyer Sign Up — the entire signup flow. Captures name, country, and a lawyer ID
+ * photo, then generates the Nostr keypair to create the account. That's it — there
+ * is no next wizard step.
  *
- * The liveness challenge deliberately does NOT happen here — it lives in
- * affidavitGeneration.tsx's upload phase instead. Notarization/apostille is a
- * real-world process that can take days between generating the affidavit and
- * returning to upload the scan; capturing "proof of a live person" here, before
- * that gap, would mean the photo used for the Step 4 face-match could be stale by
- * the time it matters. Capturing it at upload time instead keeps it fresh through
- * to the face-comparison step, with no multi-day gap in between.
+ * Affidavit generation/submission and face verification are out of scope here for
+ * now; they're deferred to a later part of the program (the lawyer profile), not
+ * part of account creation. `affidavitGeneration.tsx`, `affidavitScreening.tsx`,
+ * `faceVerification.tsx`, and `livenessChallenge.ts` are left in place, unreferenced
+ * by this signup flow, for that future reintroduction rather than deleted.
  */
-const AccountCreation = ({ onNext }: SignupProps) => {
-    const { formData, setFormData } = useAffidavitState((state) => state);
-    const { setFormData: setIdFormData } = useIdState((state) => state);
+const AccountCreation = () => {
+    const { formData, setFormData, clearFormData: clearAffidavitData } = useAffidavitState((state) => state);
+    const { setFormData: setIdFormData, clearFormData: clearIdData } = useIdState((state) => state);
 
     const [phase, setPhase] = useState<Phase>("intro");
     const [ibpAttempted, setIbpAttempted] = useState(false);
@@ -128,9 +118,6 @@ const AccountCreation = ({ onNext }: SignupProps) => {
                 is_lawyer: true,
             });
 
-            // Unlike the old last-step generateKey.tsx, this does NOT clear
-            // useAffidavitState — firstName/lastName/country/npub captured here
-            // are still needed by the affidavit-generation step that follows.
             setFormData("npub", newNpub);
 
             try {
@@ -151,6 +138,12 @@ const AccountCreation = ({ onNext }: SignupProps) => {
                     "warning"
                 );
             }
+
+            // This is now the last step — nothing downstream needs the captured
+            // form data anymore, so clear it (npub/nsec for display are already
+            // held in this component's own local state below).
+            clearAffidavitData();
+            clearIdData();
 
             setNpub(newNpub);
             setNsec(newNsec);
@@ -396,9 +389,9 @@ const AccountCreation = ({ onNext }: SignupProps) => {
 
                 {keyPhase === "complete" && (
                     <Stack spacing={2.5}>
-                        <Alert severity="info" icon={<HourglassTopIcon />}>
+                        <Alert severity="success" icon={<CheckCircleIcon />}>
                             <AlertTitle>Account Created</AlertTitle>
-                            Save your keys above — you'll need them to log back in. Next, you'll generate your affidavit.
+                            Save your keys above — you'll need them to log back in.
                         </Alert>
 
                         <Box>
@@ -433,8 +426,8 @@ const AccountCreation = ({ onNext }: SignupProps) => {
 
                         <Divider />
 
-                        <Button fullWidth variant="contained" onClick={onNext} sx={{ textTransform: "none", fontWeight: 600 }}>
-                            Continue to Affidavit
+                        <Button fullWidth variant="contained" component={Link} to="/admin" sx={{ textTransform: "none", fontWeight: 600 }}>
+                            Go to Login
                         </Button>
                     </Stack>
                 )}

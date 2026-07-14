@@ -1,35 +1,10 @@
-import { useState, useEffect } from "react";
-import { useSearchParams } from "react-router-dom";
-import Step1 from "../signup/accountCreation";
-import Step2 from "../signup/affidavitGeneration";
-import Step3 from "../signup/affidavitScreening";
-import Step4 from "../signup/faceVerification";
-import { useAffidavitState } from "../../../States/AuthStates";
+import AccountCreation from "../signup/accountCreation";
 
-const Signup = () => {
-    const [searchParams] = useSearchParams();
-    // Start at step 2 (affidavit) when entering via needs_verification redirect — credentials already exist
-    const [step, setStep] = useState(() => searchParams.get("npub") ? 2 : 1);
-    const { setFormData: setAffidavitData } = useAffidavitState((state) => state);
-
-    useEffect(() => {
-        const npub = searchParams.get("npub");
-        if (npub) {
-            setAffidavitData("npub", npub);
-        }
-    }, []);
-
-    const next = () => setStep((s) => s + 1);
-    const prev = () => setStep((s) => s - 1);
-
-    return (
-        <>
-        {step === 1 && <Step1 onNext={next}/>}
-        {step === 2 && <Step2 onNext={next} onPrev={prev}/>}
-        {step === 3 && <Step3 onNext={next} onPrev={prev}/>}
-        {step === 4 && <Step4 isExisting={!!searchParams.get("npub")} onPrev={prev}/>}
-        </>
-    )
-};
+// Lawyer Sign Up is now a single, self-contained flow (name, country, lawyer ID,
+// key generation) — affidavit generation/submission and face verification are out
+// of scope here, deferred to the lawyer profile (see accountCreation.tsx's header
+// comment). There's no multi-step wizard left to orchestrate, so this is just a
+// thin wrapper around the one screen.
+const Signup = () => <AccountCreation />;
 
 export default Signup;
