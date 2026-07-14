@@ -431,9 +431,9 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
                 boxShadow: "0 2px 12px rgba(0,0,0,0.06)",
             }}>
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-                    Step 2 of 5
+                    Step 2 of 4
                 </Typography>
-                <LinearProgress variant="determinate" value={20} sx={{ mb: 3, borderRadius: 1 }} />
+                <LinearProgress variant="determinate" value={50} sx={{ mb: 3, borderRadius: 1 }} />
 
                 <Typography variant="h5" sx={{ fontWeight: 600, mb: 0.5 }}>
                     Affidavit of Lawyer
