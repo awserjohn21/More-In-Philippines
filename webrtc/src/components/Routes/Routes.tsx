@@ -15,6 +15,7 @@ import Feed from '../Feed/feed';
 import Calendar from '../Client/Calendar/calendar';
 import LawyersPage from '../Client/Lawyers/lawyers';
 import LawyerCalendar from '../Admin/Calendar/LawyerCalendar';
+import BookingRequestsPage from '../Admin/Calendar/BookingRequestsPage';
 import ApprovalRequests from '../Admin/Approvals/ApprovalRequestsPage';
 import Profile from '../ProfileSettings/Profile';
 import CertificateScreeningPage from '../Screening/CertificateScreeningPage';
@@ -38,6 +39,14 @@ function Main() {
         <Route path="/" element={<App />} />
         <Route path="/session/:room" element={<SessionPage />} />
 <Route path="/admin/calendar" element={<LawyerCalendar />} />
+        <Route
+          path="/admin/bookings"
+          element={
+            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]}>
+              <BookingRequestsPage />
+            </ProtectedRoute>
+          }
+        />
         <Route
           path="/admin"
           element={

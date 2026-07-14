@@ -572,11 +572,11 @@ pub struct BtcPayOnchainPayment {
     pub forward_txid: Option<String>,
     pub forward_error: Option<String>,
     pub forward_attempts: Option<i32>,
-    pub last_forward_attempt: Option<chrono::NaiveDateTime>,
-    pub created_at: chrono::NaiveDateTime,
-    pub paid_at: Option<chrono::NaiveDateTime>,
-    pub forwarded_at: Option<chrono::NaiveDateTime>,
-    pub expires_at: chrono::NaiveDateTime,
+    pub last_forward_attempt: Option<chrono::DateTime<chrono::Utc>>,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub paid_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub forwarded_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub expires_at: chrono::DateTime<chrono::Utc>,
 }
 
 // ==================== Database Operations ====================
@@ -586,7 +586,7 @@ pub async fn create_btcpay_onchain_payment(
     lawyer_id: i32,
     btcpay_invoice_id: String,
     address: String,
-    expires_at: chrono::NaiveDateTime,
+    expires_at: chrono::DateTime<chrono::Utc>,
 ) -> Result<i32, sqlx::Error> {
     let result = sqlx::query(
         r#"
@@ -1007,11 +1007,11 @@ pub async fn init_btcpay_onchain_table(db: &Pool<Postgres>) -> Result<(), sqlx::
             forward_txid TEXT,
             forward_error TEXT,
             forward_attempts INTEGER DEFAULT 0,
-            last_forward_attempt TIMESTAMP,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            paid_at TIMESTAMP,
-            forwarded_at TIMESTAMP,
-            expires_at TIMESTAMP NOT NULL
+            last_forward_attempt TIMESTAMPTZ,
+            created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+            paid_at TIMESTAMPTZ,
+            forwarded_at TIMESTAMPTZ,
+            expires_at TIMESTAMPTZ NOT NULL
         )
     "#).execute(db).await?;
 
@@ -1024,6 +1024,24 @@ pub async fn init_btcpay_onchain_table(db: &Pool<Postgres>) -> Result<(), sqlx::
     sqlx::query(r#"
         CREATE INDEX IF NOT EXISTS idx_btcpay_invoice_id
         ON btcpay_onchain_payments(btcpay_invoice_id)
+    "#).execute(db).await?;
+
+    // Idempotent migration for a pre-existing table (mirrors db/migrations/004_payment_utc_timestamps.sql)
+    // so a running dev environment picks up the timestamptz conversion without a manual step.
+    sqlx::query(r#"
+        DO $$
+        BEGIN
+            IF (SELECT data_type FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'btcpay_onchain_payments' AND column_name = 'created_at')
+               = 'timestamp without time zone' THEN
+                ALTER TABLE btcpay_onchain_payments
+                    ALTER COLUMN last_forward_attempt TYPE timestamptz USING last_forward_attempt AT TIME ZONE 'UTC',
+                    ALTER COLUMN created_at           TYPE timestamptz USING created_at           AT TIME ZONE 'UTC',
+                    ALTER COLUMN paid_at              TYPE timestamptz USING paid_at              AT TIME ZONE 'UTC',
+                    ALTER COLUMN forwarded_at         TYPE timestamptz USING forwarded_at         AT TIME ZONE 'UTC',
+                    ALTER COLUMN expires_at           TYPE timestamptz USING expires_at           AT TIME ZONE 'UTC';
+            END IF;
+        END $$;
     "#).execute(db).await?;
 
     println!("🗃️  Verified: 'btcpay_onchain_payments' table is ready.");

@@ -71,7 +71,7 @@ async fn btcpay_onchain_create_and_fetch_roundtrip() {
     let lawyer_id = 1;
     let btcpay_invoice_id = unique_invoice_id();
     let address = "bcrt1qtestaddress1234567890fake".to_string();
-    let expires_at = chrono::Utc::now().naive_utc() + chrono::Duration::hours(1);
+    let expires_at = chrono::Utc::now() + chrono::Duration::hours(1);
 
     let payment_id = create_btcpay_onchain_payment(
         &pool,
@@ -103,7 +103,7 @@ async fn btcpay_onchain_update_and_error_recording() {
     let lawyer_id = 2;
     let btcpay_invoice_id = unique_invoice_id();
     let address = "bcrt1qtestaddress9876543210fake".to_string();
-    let expires_at = chrono::Utc::now().naive_utc() + chrono::Duration::hours(1);
+    let expires_at = chrono::Utc::now() + chrono::Duration::hours(1);
 
     let payment_id = create_btcpay_onchain_payment(
         &pool,

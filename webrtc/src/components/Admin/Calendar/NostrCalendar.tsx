@@ -1,4 +1,8 @@
-import { SimplePool, Filter, Event } from 'nostr-tools';
+import { SimplePool, Filter, Event, nip19, finalizeEvent } from 'nostr-tools';
+import { getNamespacedAccountInfo } from '../../Utils/AuthContext';
+import { showAlert } from '../../Utils/AlertContext';
+
+const CALENDAR_PUBLISH_RELAYS = ['wss://relay.damus.io', 'wss://relay.nostr.band'];
 
 export interface CalendarEvent {
   id: number;
@@ -151,6 +155,86 @@ function transformNostrEventToCalendarEvent(event: Event): CalendarEvent | null 
     status: 'unavailable', // Treat Nostr calendar events as unavailable slots
     reason: titleTag?.[1] || content || null,
   };
+}
+
+interface UnsignedCalendarEvent {
+  kind: number;
+  created_at: number;
+  tags: string[][];
+  content: string;
+}
+
+/**
+ * Signs an event as the currently logged-in lawyer, supporting both signer types
+ * (browser extension / NIP-07, and in-memory nsec) — mirrors the dual-path dispatch
+ * already used for kind-0 profile publishes in ProfileSettings/components/Account.tsx.
+ */
+async function signAsLawyer(unsigned: UnsignedCalendarEvent): Promise<Event> {
+  const accountInfo = getNamespacedAccountInfo('lawyer');
+  const signerType = accountInfo.signerType;
+
+  if (signerType === 'nip-07') {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const nostrExtension = (window as any).nostr;
+    if (!nostrExtension || typeof nostrExtension.signEvent !== 'function') {
+      throw new Error('Nostr extension not found or does not support signEvent');
+    }
+    const pubkey: string = await nostrExtension.getPublicKey();
+    return await nostrExtension.signEvent({ ...unsigned, pubkey });
+  }
+
+  if (signerType === 'nsec' && typeof accountInfo.nsec === 'string') {
+    const { type, data } = nip19.decode(accountInfo.nsec);
+    if (type !== 'nsec') throw new Error('Invalid nsec key format');
+    return finalizeEvent(unsigned, data as Uint8Array);
+  }
+
+  throw new Error('No Nostr signer available for this lawyer session');
+}
+
+/**
+ * Publishes an anonymized "Busy" block (NIP-52 kind 31923, time-based) to Nostr relays
+ * for a lawyer's unavailable slot or confirmed booking. PostgreSQL remains the source of
+ * truth for booking logic — this is a best-effort mirror so the lawyer's schedule
+ * interoperates with any NIP-52-compatible calendar client.
+ *
+ * Deliberately excludes client identity and booking reason/case text — only the time
+ * range is published, to avoid exposing the attorney-client relationship on public relays.
+ *
+ * The `d` tag is derived from the DB row id (NIP-33 replaceable event), so re-publishing
+ * the same slot (e.g. on cancellation) replaces the prior event rather than duplicating it.
+ * Never throws — a relay hiccup must not block the underlying DB write, which already
+ * succeeded by the time this is called.
+ */
+export async function publishCalendarEvent(
+  slot: { id: number; startTime: Date; endTime: Date },
+  opts?: { cancelled?: boolean }
+): Promise<void> {
+  const pool = new SimplePool();
+  try {
+    const unsigned: UnsignedCalendarEvent = {
+      kind: 31923,
+      created_at: Math.floor(Date.now() / 1000),
+      tags: [
+        ['d', `autodrafter-slot-${slot.id}`],
+        ['title', opts?.cancelled ? 'Cancelled' : 'Busy'],
+        ['start', Math.floor(slot.startTime.getTime() / 1000).toString()],
+        ['end', Math.floor(slot.endTime.getTime() / 1000).toString()],
+      ],
+      content: opts?.cancelled ? 'cancelled' : '',
+    };
+
+    const signed = await signAsLawyer(unsigned);
+    await Promise.allSettled(pool.publish(CALENDAR_PUBLISH_RELAYS, signed));
+  } catch (err) {
+    console.error('[NostrCalendar] Failed to publish calendar event to Nostr:', err);
+    showAlert(
+      'Saved to your calendar, but could not sync it to Nostr relays right now.',
+      'warning'
+    );
+  } finally {
+    pool.close(CALENDAR_PUBLISH_RELAYS);
+  }
 }
 
 /**

@@ -13,6 +13,9 @@ export default defineConfig({
   server: {
     host: true,
     https: tlsOptions,
+    watch: {
+      ignored: ['**/src-rust/target/**'],
+    },
   },
   preview: {
     host: true,

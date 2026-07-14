@@ -1,6 +1,6 @@
 // src/handlers/probono.rs
 use actix_web::{get, post, web, HttpResponse, Responder};
-use chrono::{Datelike, NaiveDateTime};
+use chrono::{DateTime, Datelike, Utc};
 use serde_json::json;
 use sqlx::Row;
 
@@ -91,8 +91,8 @@ pub async fn get_lawyer_monthly_probono_codes(
             i32,
             bool,
             Option<i32>,
-            NaiveDateTime,
-            Option<NaiveDateTime>,
+            DateTime<Utc>,
+            Option<DateTime<Utc>>,
         ),
     >(
         r#"
@@ -179,7 +179,7 @@ pub async fn validate_monthly_probono_code(
             let valid_year: i32 = row.get("valid_year");
             let is_used: bool = row.get("is_used");
 
-            let now = chrono::Utc::now().naive_utc();
+            let now = chrono::Utc::now();
             let current_month = now.month() as i32;
             let current_year = now.year();
 
@@ -319,7 +319,7 @@ pub async fn use_monthly_probono_code(
         }
     };
 
-    let now = chrono::Utc::now().naive_utc();
+    let now = chrono::Utc::now();
     let current_month = now.month() as i32;
     let current_year = now.year();
 
@@ -445,7 +445,7 @@ pub async fn get_user_probono_usage(
                     json!({
                         "period": period,
                         "lawyer_name": row.get::<String, _>("lawyer_name"),
-                        "used_at": row.get::<NaiveDateTime, _>("created_at"),
+                        "used_at": row.get::<DateTime<Utc>, _>("created_at"),
                     })
                 })
                 .collect();

@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use chrono::{NaiveDate};
+use chrono::{NaiveDate, DateTime, Utc};
 use crate::components::structs::auth::LawyerInfo;
 
 /// Information about a chat or conference room.
@@ -46,7 +46,7 @@ pub struct CalendarSlot {
     /// ID of the client who booked the slot, if booked.
     pub client_id: Option<i32>,
     /// Start time of the slot.
-    pub start_time: chrono::NaiveDateTime,
+    pub start_time: DateTime<Utc>,
     /// Status of the slot (e.g., "available", "booked").
     pub status: String,
 }
@@ -61,9 +61,9 @@ pub struct LawyerTimeSlot {
     /// ID of the client, if any.
     pub client_id: Option<i64>,
     /// Start time of the availability/booking.
-    pub start_time: chrono::NaiveDateTime,
+    pub start_time: DateTime<Utc>,
     /// End time of the availability/booking.
-    pub end_time: chrono::NaiveDateTime,
+    pub end_time: DateTime<Utc>,
     /// Current status (e.g., "unavailable", "booked").
     pub status: String,
     /// Optional reason for unavailability.
@@ -90,9 +90,9 @@ pub struct LawyerTimeSlotWithNpub {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct NewUnavailableSlot {
     /// Start of the period.
-    pub start_time: chrono::NaiveDateTime,
+    pub start_time: DateTime<Utc>,
     /// End of the period.
-    pub end_time: chrono::NaiveDateTime,
+    pub end_time: DateTime<Utc>,
     /// Reason for being unavailable.
     pub reason: Option<String>,
     /// Status description.
@@ -103,11 +103,11 @@ pub struct NewUnavailableSlot {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct NewBookedSlot {
     /// Start time of the booking.
-    pub start_time: chrono::NaiveDateTime,
+    pub start_time: DateTime<Utc>,
     /// End time of the booking.
-    pub end_time: chrono::NaiveDateTime,
+    pub end_time: DateTime<Utc>,
     /// ID of the lawyer being booked.
-    pub lawyer_id: i32
+    pub lawyer_id: i32,
 }
 
 /// Information about a request for lawyer approval.

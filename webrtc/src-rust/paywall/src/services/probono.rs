@@ -6,7 +6,7 @@ pub async fn has_user_used_probono_this_month(
     db: &Pool<Postgres>,
     user_id: i32,
 ) -> Result<Option<(i32, String)>, sqlx::Error> {
-    let now = chrono::Utc::now().naive_utc();
+    let now = chrono::Utc::now();
     let current_month = now.month() as i32;
     let current_year = now.year();
 

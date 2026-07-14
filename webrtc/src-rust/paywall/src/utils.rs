@@ -28,7 +28,7 @@ pub fn get_month_name(month: i32) -> &'static str {
 }
 
 pub fn is_code_valid_for_current_period(code_month: i32, code_year: i32) -> bool {
-    let now = chrono::Utc::now().naive_utc();
+    let now = chrono::Utc::now();
     let current_month = now.month() as i32;
     let current_year = now.year();
     code_month == current_month && code_year == current_year

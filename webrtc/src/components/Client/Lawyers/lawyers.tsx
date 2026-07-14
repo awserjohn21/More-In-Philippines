@@ -30,6 +30,7 @@ import { SimplePool } from "nostr-tools";
 import { nip19 } from "nostr-tools";
 import * as geohash from 'ngeohash';
 import api from '../../Utils/apiClient';
+import { useGeolocation } from '../../Utils/useGeolocation';
 
 
 interface PlaceType {
@@ -52,8 +53,6 @@ interface Lawyer {
   geohash?: string;
   distance?: number;
 }
-
-type LocationStatus = "idle" | "requesting" | "granted" | "denied" | "unavailable";
 
 const lawyerCardEnter = keyframes`
   from { opacity: 0; transform: translateY(10px); }
@@ -94,9 +93,7 @@ const CONTENT_SX = {
 const LawyersPage: React.FC = () => {
   const navigate = useNavigate();
   const [lawyers, setLawyers] = useState<Lawyer[]>([]);
-  const [clientGeohash, setClientGeohash] = useState<string | null>(null);
-  const [locationAccuracy, setLocationAccuracy] = useState<number | null>(null);
-  const [locationStatus, setLocationStatus] = useState<LocationStatus>("idle");
+  const { status: locationStatus, geohash: clientGeohash, accuracyMeters: locationAccuracy } = useGeolocation();
   const [isLoading, setIsLoading] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [selectedCountry, setSelectedCountry] = useState<string | null>(null);
@@ -177,75 +174,6 @@ const LawyersPage: React.FC = () => {
 
 
   // --- Effects ---
-
-  // Geolocation: watchPosition for accuracy, stops as soon as a good fix is obtained.
-  // Raw coordinates never leave the callback — only the geohash is stored in state.
-  // No coordinates are logged or transmitted to the server.
-  useEffect(() => {
-    if (!navigator.geolocation) {
-      setLocationStatus("unavailable");
-      return;
-    }
-    setLocationStatus("requesting");
-
-    const MAX_ACCURACY_M = 50;
-    const MAX_WAIT_MS = 12000;
-    let watchId: number | null = null;
-    let bestGeohash: string | null = null;
-    let bestAccuracy = Infinity;
-    let settled = false;
-
-    const finish = (finalGeohash: string, finalAccuracy: number) => {
-      if (settled) return;
-      settled = true;
-      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
-      setClientGeohash(finalGeohash);
-      setLocationAccuracy(Math.round(finalAccuracy));
-      setLocationStatus("granted");
-      console.log("[LOCATION] Geohash (precision 8):", finalGeohash);
-    };
-
-    const timeout = setTimeout(() => {
-      if (!settled) {
-        if (bestGeohash) finish(bestGeohash, bestAccuracy);
-        else { settled = true; setLocationStatus("unavailable"); }
-      }
-    }, MAX_WAIT_MS);
-
-    watchId = navigator.geolocation.watchPosition(
-      ({ coords }) => {
-        // Encode to geohash immediately — raw coords discarded after this line
-        const hash = geohash.encode(coords.latitude, coords.longitude, 8);
-        if (coords.accuracy < bestAccuracy) {
-          bestAccuracy = coords.accuracy;
-          bestGeohash = hash;
-        }
-        if (coords.accuracy <= MAX_ACCURACY_M) {
-          clearTimeout(timeout);
-          finish(hash, coords.accuracy);
-        }
-      },
-      (err) => {
-        clearTimeout(timeout);
-        if (!settled) {
-          if (err.code === 3 /* TIMEOUT */ && bestGeohash) {
-            // watchPosition timed out but we have a partial fix — use it
-            finish(bestGeohash, bestAccuracy);
-          } else {
-            settled = true;
-            setLocationStatus(err.code === 1 ? "denied" : "unavailable");
-          }
-        }
-      },
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 }
-    );
-
-    return () => {
-      settled = true;
-      clearTimeout(timeout);
-      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
-    };
-  }, []);
 
   // Re-sort lawyers by distance whenever geolocation resolves
   useEffect(() => {

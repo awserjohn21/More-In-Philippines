@@ -10,7 +10,6 @@ use crate::components::structs::database::{
 };
 // use crate::components::authentication::global_auth::check_auth;
 
-use chrono::Local;
 use tracing::{info, warn, error};
 
 // pub async fn get_data(
@@ -399,21 +398,23 @@ pub async fn add_unavailable_slot(
 
     let lawyer_id = f64::from(_claims.user_id) as i64;
 
-    // Insert the unavailable slot into the database
+    // Insert the unavailable slot into the database, returning its id so the frontend
+    // can derive a stable Nostr `d` tag (NIP-33 replaceable event) for this slot.
     let result = sqlx::query!(
-        "INSERT INTO lawyer_time_slots (lawyer_id, start_time, end_time, status, reason) 
-         VALUES ($1, $2, $3, $4, $5)",
+        "INSERT INTO lawyer_time_slots (lawyer_id, start_time, end_time, status, reason)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING id",
         lawyer_id,
         slot.start_time,
         slot.end_time,
         "unavailable",
         slot.reason
     )
-    .execute(pool.get_ref())
+    .fetch_one(pool.get_ref())
     .await;
 
     match result {
-        Ok(_) => HttpResponse::Ok().body("Unavailable slot added successfully"),
+        Ok(row) => HttpResponse::Ok().json(serde_json::json!({ "id": row.id })),
         Err(e) => {
             eprintln!("Failed to add unavailable slot: {:?}", e);
             HttpResponse::InternalServerError().body("Could not add unavailable slot")
@@ -437,7 +438,7 @@ pub async fn add_booked_slot(
 
     let client_id = f64::from(_claims.user_id) as i64;
 
-    let now = Local::now().naive_local();
+    let now = chrono::Utc::now();
 
     let result = sqlx::query!(
         "INSERT INTO lawyer_time_slots (lawyer_id, client_id, start_time, end_time, status, created_at, updated_at) 

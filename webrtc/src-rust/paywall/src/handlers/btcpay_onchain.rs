@@ -59,7 +59,7 @@ pub async fn generate_onchain_payment(
         }
     };
 
-    let expires_at = chrono::Utc::now().naive_utc() + chrono::Duration::hours(24);
+    let expires_at = chrono::Utc::now() + chrono::Duration::hours(24);
 
     let payment_id = match create_btcpay_onchain_payment(
         &db.pool,
@@ -118,7 +118,7 @@ pub async fn check_onchain_payment(
         }
     };
 
-    let now = chrono::Utc::now().naive_utc();
+    let now = chrono::Utc::now();
     let expired = now > payment.expires_at;
 
     // Poll BTCPay for current status
@@ -226,7 +226,7 @@ pub async fn get_user_onchain_payments(
 
     match payments {
         Ok(rows) => {
-            let now = chrono::Utc::now().naive_utc();
+            let now = chrono::Utc::now();
             let response: Vec<serde_json::Value> = rows.into_iter().map(|p| {
                 let expired = now > p.expires_at;
                 let status = if p.forwarded { "forwarded" }

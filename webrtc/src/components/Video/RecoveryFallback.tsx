@@ -1,4 +1,3 @@
-import React from "react";
 import {
   Box,
   Button,
@@ -75,7 +74,7 @@ export default function RecoveryFallback({
                 <ListItem key={i} disableGutters sx={{ py: 0 }}>
                   <ListItemText
                     primary={d.label || `${d.kind} (${d.deviceId.slice(0, 8)}…)`}
-                    primaryTypographyProps={{ variant: "caption", color: "text.secondary" }}
+                    slotProps={{ primary: { variant: "caption", color: "text.secondary" } }}
                   />
                 </ListItem>
               ))}

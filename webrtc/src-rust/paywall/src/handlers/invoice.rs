@@ -105,7 +105,7 @@ pub async fn generate_invoice(
     };
 
     let invoice_id: i32 = row.get("id");
-    let created_at: chrono::NaiveDateTime = row.get("created_at");
+    let created_at: chrono::DateTime<chrono::Utc> = row.get("created_at");
     println!("📝 Generated invoice {} at {}", invoice_id, created_at.format("%H:%M:%S"));
 
     let qr_svg = QrCode::new(bolt11.as_bytes())
