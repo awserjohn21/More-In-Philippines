@@ -587,32 +587,6 @@ export default function LightningPaymentModal({
                   <div className="row g-3">
                     <div className="col-12 col-lg-4">
                       <div 
-                        className="card h-100 border-primary cursor-pointer"
-                        style={{ cursor: 'pointer' }}
-                        onClick={() => { setIsProBono(false); setStep('terms'); }}
-                      >
-                        <div className="card-body text-center p-4">
-                          <div className="mb-3">
-                            <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" fill="currentColor" className="text-warning" viewBox="0 0 16 16">
-                              <path d="M11.251.068a.5.5 0 0 1 .227.58L9.677 6.5H13a.5.5 0 0 1 .364.843l-8 8.5a.5.5 0 0 1-.842-.49L6.323 9.5H3a.5.5 0 0 1-.364-.843l8-8.5a.5.5 0 0 1 .615-.09z"/>
-                            </svg>
-                          </div>
-                          <h5 className="card-title">⚡ Lightning Payment</h5>
-                          <p className="card-text text-muted small mb-3">
-                            {invoiceData 
-                              ? `Pay ${invoiceData.total_amount_sats.toLocaleString()} sats` 
-                              : "Pay via Lightning Network"}
-                          </p>
-                          <ul className="list-unstyled text-start small">
-                            <li className="mb-1">✓ Automatic confirmation — no preimage needed</li>
-                            <li className="mb-1">✓ Secure Bitcoin payment</li>
-                          </ul>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="col-12 col-lg-4">
-                      <div 
                         className="card h-100 border-success cursor-pointer"
                         style={{ cursor: 'pointer' }}
                         onClick={() => { if (!userId) return; setIsProBono(true); setStep('probono-entry'); }}
@@ -640,6 +614,32 @@ export default function LightningPaymentModal({
                     </div>
 
                     <div className="col-12 col-lg-4">
+                      <div 
+                        className="card h-100 border-primary cursor-pointer"
+                        style={{ cursor: 'pointer' }}
+                        onClick={() => { setIsProBono(false); setStep('terms'); }}
+                      >
+                        <div className="card-body text-center p-4">
+                          <div className="mb-3">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" fill="currentColor" className="text-warning" viewBox="0 0 16 16">
+                              <path d="M11.251.068a.5.5 0 0 1 .227.58L9.677 6.5H13a.5.5 0 0 1 .364.843l-8 8.5a.5.5 0 0 1-.842-.49L6.323 9.5H3a.5.5 0 0 1-.364-.843l8-8.5a.5.5 0 0 1 .615-.09z"/>
+                            </svg>
+                          </div>
+                          <h5 className="card-title">⚡ Lightning URL</h5>
+                          <p className="card-text text-muted small mb-3">
+                            {invoiceData 
+                              ? `Pay ${invoiceData.total_amount_sats.toLocaleString()} sats` 
+                              : "Pay via Lightning Network"}
+                          </p>
+                          <ul className="list-unstyled text-start small">
+                            <li className="mb-1">✓ Automatic confirmation — no preimage needed</li>
+                            <li className="mb-1">✓ Secure Bitcoin payment</li>
+                          </ul>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="col-12 col-lg-4">
                       <div
                         className="card h-100"
                         style={{ cursor: 'pointer', border: '2px solid #f7931a' }}
@@ -647,7 +647,7 @@ export default function LightningPaymentModal({
                       >
                         <div className="card-body text-center p-4">
                           <div className="mb-3" style={{ fontSize: '3rem', lineHeight: 1 }}>₿</div>
-                          <h5 className="card-title">₿ On-chain Bitcoin</h5>
+                          <h5 className="card-title">₿ BTCPay Server</h5>
                           <p className="card-text text-muted small mb-3">Pay to a unique Bitcoin address</p>
                           <ul className="list-unstyled text-start small">
                             <li className="mb-1">✓ Unique address per booking</li>
