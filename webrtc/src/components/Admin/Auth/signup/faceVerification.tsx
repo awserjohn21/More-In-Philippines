@@ -57,9 +57,9 @@ const errMessages = {
 //     return new Blob([bytes], { type });
 // }
 
-type UiPhase = "ready" | "active" | "retry" | "failure" | "success";
+type UiPhase = "ready" | "active" | "retry" | "failure" | "success" | "submitted";
 
-const Step3: React.FC<SignupFaceProps> = ({ isExisting, onNext, onPrev }) => {
+const Step3: React.FC<SignupFaceProps> = ({ isExisting, onPrev }) => {
     const videoRef = useRef<CameraType>(null);
     const navigate = useNavigate();
     const realVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -274,7 +274,13 @@ const Step3: React.FC<SignupFaceProps> = ({ isExisting, onNext, onPrev }) => {
                 await publishBadge(accountInfo.seckey, badge.data);
                 navigate("/admin/dashboard");
             } else {
-                onNext?.();
+                // Account already exists (created in Step 1) and there's no next wizard
+                // step — this is the end of the road. Can't redirect straight into the
+                // dashboard yet: signup doesn't issue a JWT, and login.tsx currently
+                // blocks 'pending' status from reaching it anyway. Once the three-tier
+                // lawyer status work lands (login stops blocking pending + an auto-login
+                // step is added here), this can become a real redirect instead.
+                setUiPhase("submitted");
             }
         } catch (error) {
             console.error("Signup failed:", error);
@@ -519,39 +525,65 @@ const Step3: React.FC<SignupFaceProps> = ({ isExisting, onNext, onPrev }) => {
     // ── Screen 5: Success ────────────────────────────────────────────────────────
     // Peak-End Rule: most polished screen — this is what the lawyer remembers
     // Green-bordered avatar with glow, large checkmark, success-colored CTA
-    return (
-        <Box sx={{ minHeight: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", px: 2 }}>
-            <Box sx={{ maxWidth: 400, width: "100%", textAlign: "center" }}>
-                <CheckCircleIcon sx={{ fontSize: 64, color: "success.main", mb: 2 }} />
-                <Avatar
-                    src={image}
-                    sx={{
-                        width: 160,
-                        height: 160,
-                        mx: "auto",
-                        mb: 3,
-                        border: "4px solid",
-                        borderColor: "success.main",
-                        boxShadow: "0 0 0 6px rgba(46,125,50,0.15)",
-                    }}
-                />
-                <Typography variant="h4" sx={{ fontWeight: "bold", mb: 1 }}>
-                    Identity Verified
-                </Typography>
-                <Typography variant="body1" color="text.secondary" sx={{ mb: 4 }}>
-                    Your face matched your ID. Welcome.
-                </Typography>
-                <Button
-                    fullWidth
-                    variant="contained"
-                    color="success"
-                    size="large"
-                    onClick={handleSubmit}
-                    sx={{ py: 1.5 }}
-                >
-                    Continue
-                </Button>
+    if (uiPhase === "success") {
+        return (
+            <Box sx={{ minHeight: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", px: 2 }}>
+                <Box sx={{ maxWidth: 400, width: "100%", textAlign: "center" }}>
+                    <CheckCircleIcon sx={{ fontSize: 64, color: "success.main", mb: 2 }} />
+                    <Avatar
+                        src={image}
+                        sx={{
+                            width: 160,
+                            height: 160,
+                            mx: "auto",
+                            mb: 3,
+                            border: "4px solid",
+                            borderColor: "success.main",
+                            boxShadow: "0 0 0 6px rgba(46,125,50,0.15)",
+                        }}
+                    />
+                    <Typography variant="h4" sx={{ fontWeight: "bold", mb: 1 }}>
+                        Identity Verified
+                    </Typography>
+                    <Typography variant="body1" color="text.secondary" sx={{ mb: 4 }}>
+                        Your face matched your ID. Welcome.
+                    </Typography>
+                    <Button
+                        fullWidth
+                        variant="contained"
+                        color="success"
+                        size="large"
+                        onClick={handleSubmit}
+                        sx={{ py: 1.5 }}
+                    >
+                        Continue
+                    </Button>
+                </Box>
             </Box>
+        );
+    }
+
+    // ── Screen 6: Submitted (end of wizard for a brand-new lawyer) ───────────────
+    // No further step to advance to — account creation already happened in Step 1.
+    // Can't redirect into the dashboard yet (see handleSubmit's comment), so this
+    // just confirms submission and points the lawyer at login.
+    return (
+        <Box sx={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", px: 2 }}>
+            <Card sx={{ maxWidth: 400, width: "100%", textAlign: "center" }}>
+                <CardContent sx={{ p: 4 }}>
+                    <CheckCircleIcon sx={{ fontSize: 64, color: "success.main", mb: 2 }} />
+                    <Typography variant="h5" sx={{ fontWeight: "bold", mb: 1 }}>
+                        Application Submitted
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
+                        Your registration has been received and will be reviewed by our team.
+                        Log in anytime with the keys you saved earlier to check your status.
+                    </Typography>
+                    <Button fullWidth variant="contained" onClick={() => navigate("/admin")}>
+                        Go to Login
+                    </Button>
+                </CardContent>
+            </Card>
         </Box>
     );
 };

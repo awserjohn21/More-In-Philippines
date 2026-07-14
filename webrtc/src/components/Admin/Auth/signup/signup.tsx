@@ -1,10 +1,9 @@
 import { useState, useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
-import Step1 from "../signup/credsVerification";
+import Step1 from "../signup/accountCreation";
 import Step2 from "../signup/affidavitGeneration";
 import Step3 from "../signup/affidavitScreening";
 import Step4 from "../signup/faceVerification";
-import Step5 from "../signup/generateKey";
 import { useAffidavitState } from "../../../States/AuthStates";
 
 const Signup = () => {
@@ -28,8 +27,7 @@ const Signup = () => {
         {step === 1 && <Step1 onNext={next}/>}
         {step === 2 && <Step2 onNext={next} onPrev={prev}/>}
         {step === 3 && <Step3 onNext={next} onPrev={prev}/>}
-        {step === 4 && <Step4 isExisting={!!searchParams.get("npub")} onNext={next} onPrev={prev}/>}
-        {step === 5 && <Step5 />}
+        {step === 4 && <Step4 isExisting={!!searchParams.get("npub")} onPrev={prev}/>}
         </>
     )
 };
