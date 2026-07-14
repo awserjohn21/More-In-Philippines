@@ -23,6 +23,7 @@ const AdminMain = () => {
     const [data, setData] = useState<any>(null)
     const [dataLoading, setDataLoading] = useState(true)
     const [pendingApprovals, setPendingApprovals] = useState<number>(0)
+    const [pendingBookings, setPendingBookings] = useState<number>(0)
     const [unreadMessages, setUnreadMessages] = useState<number>(
         parseInt(localStorage.getItem("lawyer_unread_messages") || "0", 10)
     )
@@ -41,8 +42,19 @@ const AdminMain = () => {
                 console.warn("Could not fetch approvals count", err)
             }
         }
+        const fetchPendingBookings = async () => {
+            try {
+                const resp = await api.get(`/lawyer_bookings`)
+                const list = Array.isArray(resp.data) ? resp.data : []
+                const count = list.filter((b: any) => b.payment_session_id != null && !b.attorney_confirmed).length
+                if (mounted) setPendingBookings(count)
+            } catch (err) {
+                console.warn("Could not fetch booking requests count", err)
+            }
+        }
         fetchPendingCount()
-        const interval = setInterval(fetchPendingCount, 30000)
+        fetchPendingBookings()
+        const interval = setInterval(() => { fetchPendingCount(); fetchPendingBookings(); }, 30000)
 
         const fetchUser = async () => {
             try {
@@ -143,6 +155,15 @@ const AdminMain = () => {
                     >
                         <MuiBadge badgeContent={pendingApprovals > 0 ? pendingApprovals : null} color="error">
                             Approvals
+                        </MuiBadge>
+                    </Button>
+                    <Button
+                        color="inherit"
+                        onClick={() => navigate("/admin/bookings")}
+                        sx={{ mr: 1 }}
+                    >
+                        <MuiBadge badgeContent={pendingBookings > 0 ? pendingBookings : null} color="error">
+                            Bookings
                         </MuiBadge>
                     </Button>
                     <Button

@@ -27,6 +27,51 @@ interface InvoiceResponse {
   total_amount_sats: number;
 }
 
+// --- Pending-invoice persistence ---
+// A reload/network blip while a Lightning QR is on screen must not orphan the invoice —
+// the client could pay it without the UI ever noticing. We persist just enough to
+// rehydrate and resume polling; the invoice itself isn't re-generated, only re-watched.
+const PENDING_INVOICE_KEY_PREFIX = "autodrafter.pendingInvoice.";
+
+export interface PendingInvoice {
+  lawyerId: string;
+  invoice: InvoiceResponse;
+  selectedDateISO: string | null;
+  timeSlotDisplay: string;
+  slotStartISO: string | null;
+  slotEndISO: string | null;
+}
+
+function pendingInvoiceKey(lawyerId: string): string {
+  return `${PENDING_INVOICE_KEY_PREFIX}${lawyerId}`;
+}
+
+export function readPendingInvoice(lawyerId: string): PendingInvoice | null {
+  try {
+    const raw = localStorage.getItem(pendingInvoiceKey(lawyerId));
+    if (!raw) return null;
+    return JSON.parse(raw) as PendingInvoice;
+  } catch {
+    return null;
+  }
+}
+
+function persistPendingInvoice(record: PendingInvoice): void {
+  try {
+    localStorage.setItem(pendingInvoiceKey(record.lawyerId), JSON.stringify(record));
+  } catch {
+    // localStorage unavailable — non-fatal, resume-on-reload just won't work this session.
+  }
+}
+
+function clearPendingInvoice(lawyerId: string): void {
+  try {
+    localStorage.removeItem(pendingInvoiceKey(lawyerId));
+  } catch {
+    // ignore
+  }
+}
+
 // REMOVED: VerifyResponse — no longer needed, BTCPay confirms automatically
 
 interface ValidateProBonoResponse {
@@ -92,6 +137,10 @@ export default function LightningPaymentModal({
 }: LightningPaymentModalProps) {
   const [step, setStep] = useState<PaymentStep>('payment-choice');
   const [invoiceData, setInvoiceData] = useState<InvoiceResponse | null>(null);
+  // When a persisted invoice is rehydrated after a reload, its own display fields
+  // (recorded at generation time) take precedence over the live props, since the
+  // parent's selection state doesn't survive a reload.
+  const [resumed, setResumed] = useState<PendingInvoice | null>(null);
   // REMOVED: preimage state
   const [proBonoCode, setProBonoCode] = useState("");
   const [, setValidatedCodeId] = useState<number | null>(null);
@@ -147,6 +196,19 @@ export default function LightningPaymentModal({
     }
   }, [isOpen]);
 
+  // Resume an in-flight Lightning invoice after a reload/network blip: if a persisted
+  // invoice for this lawyer exists, rehydrate it and jump straight to polling instead of
+  // generating a new (and now duplicate) invoice.
+  useEffect(() => {
+    if (!isOpen || !lawyerId) return;
+    const pending = readPendingInvoice(lawyerId);
+    if (pending) {
+      setResumed(pending);
+      setInvoiceData(pending.invoice);
+      setStep('qr-display');
+    }
+  }, [isOpen, lawyerId]);
+
   // REMOVED: isBlocked auto-close timer effect
   // REMOVED: closeTimer cleanup effect
 
@@ -165,6 +227,7 @@ export default function LightningPaymentModal({
 
         if (data.expired) {
           stopPolling();
+          clearPendingInvoice(lawyerId);
           setErrorMessage("Invoice expired. Please generate a new one.");
           setStep('error');
           return;
@@ -180,6 +243,7 @@ export default function LightningPaymentModal({
             // Payment went through even if booking call errored — don't block success
             console.error("Slot booking error:", e);
           }
+          clearPendingInvoice(lawyerId);
 
           setSuccessMessage(
             data.forwarded
@@ -279,6 +343,15 @@ export default function LightningPaymentModal({
       setInvoiceData(data);
       setPollStatus("Waiting for payment...");
       setStep('qr-display');
+
+      persistPendingInvoice({
+        lawyerId,
+        invoice: data,
+        selectedDateISO: selectedDate ? selectedDate.toISOString() : null,
+        timeSlotDisplay,
+        slotStartISO: slotStartTime ? slotStartTime.toISOString() : null,
+        slotEndISO: slotEndTime ? slotEndTime.toISOString() : null,
+      });
     } catch (error) {
       setErrorMessage(
         error instanceof Error ? error.message : 'Failed to generate invoice'
@@ -450,24 +523,20 @@ export default function LightningPaymentModal({
 
   // REMOVED: verifyPayment function — no preimage needed, BTCPay confirms server-side
 
-  // Book the time slot in the database (unchanged)
+  // Book the time slot in the database.
   const bookSlot = async () => {
-    if (!slotStartTime || !slotEndTime) {
+    // A resumed invoice (after a reload) carries its own slot times, since the parent's
+    // selection state doesn't survive a reload — prefer those over the live props.
+    const startTime = resumed?.slotStartISO ? new Date(resumed.slotStartISO) : slotStartTime;
+    const endTime = resumed?.slotEndISO ? new Date(resumed.slotEndISO) : slotEndTime;
+    if (!startTime || !endTime) {
       console.error('Missing slot start or end time');
       return;
     }
-    const formatForNaiveDateTime = (date: Date): string => {
-      const year = date.getFullYear();
-      const month = String(date.getMonth() + 1).padStart(2, '0');
-      const day = String(date.getDate()).padStart(2, '0');
-      const hours = String(date.getHours()).padStart(2, '0');
-      const minutes = String(date.getMinutes()).padStart(2, '0');
-      const seconds = String(date.getSeconds()).padStart(2, '0');
-      return `${year}-${month}-${day}T${hours}:${minutes}:${seconds}`;
-    };
+    // UTC end-to-end: send proper UTC ISO strings (backend columns are now `timestamptz`).
     await api.post('/add_booked_slot', {
-      start_time: formatForNaiveDateTime(slotStartTime),
-      end_time: formatForNaiveDateTime(slotEndTime),
+      start_time: startTime.toISOString(),
+      end_time: endTime.toISOString(),
       lawyer_id: parseInt(lawyerId),
     });
     console.log('Slot booked successfully');
@@ -553,11 +622,11 @@ export default function LightningPaymentModal({
                     <strong>Booking Details:</strong>
                     <div className="mt-1">
                       <small className="d-block text-muted">
-                        {selectedDate?.toLocaleDateString('en-US', {
+                        {(resumed?.selectedDateISO ? new Date(resumed.selectedDateISO) : selectedDate)?.toLocaleDateString('en-US', {
                           weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
                         })}
                       </small>
-                      <small className="d-block text-muted">Time: {timeSlotDisplay}</small>
+                      <small className="d-block text-muted">Time: {resumed?.timeSlotDisplay ?? timeSlotDisplay}</small>
                     </div>
                   </div>
                 </div>

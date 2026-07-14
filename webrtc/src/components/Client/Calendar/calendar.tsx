@@ -2,27 +2,19 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useParams, useLocation, useNavigate } from "react-router-dom";
 import {
   format,
-  startOfMonth,
-  endOfMonth,
-  eachDayOfInterval,
-  isSameMonth,
-  isToday,
-  addMonths,
-  subMonths,
   parseISO,
   setHours,
   setMinutes,
   startOfDay,
   endOfDay,
   isBefore,
-  getISODay,
 } from "date-fns";
 import axios from "axios";
 import api from "../../Utils/apiClient";
 import styles from "./Calendar.module.css";
 import type { UnavailableSlotsWithNpub, UnavailableSlot } from "./NostrCalendar";
 import { fetchLawyerNostrCalendarEvents } from "./NostrCalendar";
-import LightningPaymentModal from "./LightningPaymentModal";
+import LightningPaymentModal, { readPendingInvoice } from "./LightningPaymentModal";
 import { useChat } from "../../../hooks/useChat";
 import { nip19 } from "nostr-tools";
 import { CHAT_TRANSPORT } from "../../../config/api";
@@ -30,6 +22,10 @@ import { sendNostrDm } from "../../Utils/nostrDmSocket";
 import { getNamespacedAccountInfo } from "../../Utils/AuthContext";
 import OnchainPaymentModal from "./OnchainPaymentModal";
 import { showAlert } from "../../Utils/AlertContext";
+import AppCalendar from "../../Calendar/AppCalendar";
+import { unavailableSlotToEvent } from "../../Calendar/types";
+import { fetchHolidays, isHoliday, type PublicHoliday } from "../../Calendar/holidays";
+import { detectUserCountry } from "../../Calendar/timezone";
 import {
   Box,
   Typography,
@@ -56,7 +52,6 @@ import {
   Toolbar,
 } from "@mui/material";
 import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
-import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import AccessTimeIcon from "@mui/icons-material/AccessTime";
 import VideocamOutlinedIcon from "@mui/icons-material/VideocamOutlined";
 import ChatBubbleOutlineIcon from "@mui/icons-material/ChatBubbleOutlined";
@@ -150,7 +145,6 @@ export default function Calendar() {
   const chatMessagesRef = useRef<HTMLDivElement>(null);
 
   // -- UI state
-  const [currentDate, setCurrentDate] = useState(new Date());
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
   const [selectedTimeSlot, setSelectedTimeSlot] = useState<string>("");
   const [customDM, setCustomDM] = useState("");
@@ -164,6 +158,7 @@ export default function Calendar() {
   const [unavailableSlots, setUnavailableSlots] = useState<UnavailableSlot[]>([]);
   const [lawyerNpub, setLawyerNpub] = useState<string | null>(null);
   const [myBookings, setMyBookings] = useState<any[]>([]);
+  const [holidays, setHolidays] = useState<PublicHoliday[]>([]);
 
   // -- loading / error
   const [loading, setLoading] = useState(false);
@@ -171,6 +166,19 @@ export default function Calendar() {
   const [bookingsLoading, setBookingsLoading] = useState(false);
   const [bookingsError, setBookingsError] = useState<string | null>(null);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
+
+  // Resume an in-flight Lightning invoice after a reload/network blip: if a persisted
+  // invoice for this lawyer exists, reopen the payment modal and let it rehydrate +
+  // resume polling (LightningPaymentModal's own resume effect does the rehydration;
+  // this just needs to make the modal visible again).
+  useEffect(() => {
+    if (!isClientViewer || !lawyerId) return;
+    if (readPendingInvoice(lawyerId)) {
+      setShowPaymentModal(true);
+    }
+    // Run once on mount for this lawyer.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lawyerId]);
 
   // -- chat (encrypted WebSocket, Postgres-backed; replaces Nostr NIP-04 DMs)
   const {
@@ -242,6 +250,9 @@ export default function Calendar() {
   };
 
   const isDayCompletelyUnavailable = (date: Date): boolean => {
+    // Public holidays are treated as fully unavailable, blocking booking for the whole day.
+    if (isHoliday(date, holidays)) return true;
+
     const dayStart = startOfDay(date);
     const dayEnd = endOfDay(date);
     return unavailableSlots.some((unavailable) => {
@@ -360,23 +371,18 @@ export default function Calendar() {
     }
   }, [lawyerId]);
 
+  // Public holidays for the viewer's detected country (best-effort, non-blocking).
+  useEffect(() => {
+    const year = new Date().getFullYear();
+    const countryCode = detectUserCountry() ?? "PH";
+    fetchHolidays(year, countryCode).then(setHolidays);
+  }, []);
+
   useEffect(() => {
     fetchUnavailableSlots();
     fetchMyBookings();
   }, [fetchUnavailableSlots, fetchMyBookings]);
 
-  // ---------------------- navigation ----------------------
-  const monthStart = startOfMonth(currentDate);
-  const monthEnd = endOfMonth(currentDate);
-  const monthDays = eachDayOfInterval({ start: monthStart, end: monthEnd });
-  const todayStartOfMonth = startOfMonth(startOfDay(new Date()));
-  const canGoToPreviousMonth = monthStart.getTime() > todayStartOfMonth.getTime();
-
-  const goToPreviousMonth = () => {
-    if (!canGoToPreviousMonth) return;
-    setCurrentDate((d) => subMonths(d, 1));
-  };
-  const goToNextMonth = () => setCurrentDate((d) => addMonths(d, 1));
 
   // ---------------------- handlers ----------------------
   const handleDayClick = (day: Date) => {
@@ -502,98 +508,21 @@ export default function Calendar() {
   };
 
   // ---------------------- render helpers ----------------------
-  const renderMonthView = () => {
-    const daysOfWeek = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-    const leadingEmptyCount = getISODay(monthStart) - 1;
+  const monthViewEvents = unavailableSlots.map(unavailableSlotToEvent);
 
+  const renderMonthView = () => {
     return (
       <div className={styles.monthView}>
-        {/* Month header */}
-        <Box
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            mb: 2,
-            px: 0.5,
-          }}
-        >
-          <IconButton
-            onClick={goToPreviousMonth}
-            disabled={!canGoToPreviousMonth}
-            size="small"
-            aria-label="Previous month"
-          >
-            <ChevronLeftIcon />
-          </IconButton>
-
-          <Typography variant="h6" sx={{ fontWeight: 600 }}>
-            {format(currentDate, "MMMM yyyy")}
-          </Typography>
-
-          <IconButton onClick={goToNextMonth} size="small" aria-label="Next month">
-            <ChevronRightIcon />
-          </IconButton>
-        </Box>
-
-        {/* Weekday headers */}
-        <div className={styles.weekDays}>
-          {daysOfWeek.map((day) => (
-            <div key={day} className={styles.weekDay}>
-              {day}
-            </div>
-          ))}
-        </div>
-
-        {/* Day grid */}
-        <div className={styles.daysGrid}>
-          {Array.from({ length: leadingEmptyCount }).map((_, i) => (
-            <div key={`empty-${i}`} className={`${styles.dayCell} ${styles.otherMonth}`} />
-          ))}
-
-          {monthDays.map((day) => {
-            const indicator = getAvailabilityIndicator(day);
-            const isPastDate = isBefore(startOfDay(day), startOfDay(new Date()));
-            const isOtherMonth = !isSameMonth(day, currentDate);
-            const isAvailable =
-              !isDayCompletelyUnavailable(day) && getAvailableSlotsForDate(day).length > 0;
-            const isSelected =
-              selectedDate &&
-              format(selectedDate, "yyyy-MM-dd") === format(day, "yyyy-MM-dd");
-
-            return (
-              <div
-                key={day.toISOString()}
-                className={`${styles.dayCell} ${isToday(day) ? styles.today : ""} ${
-                  isOtherMonth ? styles.otherMonth : ""
-                } ${isPastDate ? styles.disabledDay : ""}`}
-                onClick={() => {
-                  if (!isPastDate) handleDayClick(day);
-                }}
-              >
-                <span
-                  className={`${styles.dayNumber} ${
-                    isSelected ? styles.selectedDayNumber : ""
-                  } ${isAvailable ? styles.availableDayNumber : ""}`}
-                >
-                  {format(day, "d")}
-                </span>
-
-                {isSameMonth(day, currentDate) && !isPastDate && (
-                  <span className={`${styles.indicator} ${styles[indicator]}`} />
-                )}
-
-                {isAvailable ? (
-                  <div
-                    className={`${styles.dateCircle} ${
-                      isSelected ? styles.dateCircleActive : ""
-                    }`}
-                  />
-                ) : null}
-              </div>
-            );
-          })}
-        </div>
+        <AppCalendar
+          mode="book"
+          initialView="dayGridMonth"
+          events={monthViewEvents}
+          holidays={holidays}
+          getDayAvailability={(day) =>
+            isBefore(startOfDay(day), startOfDay(new Date())) ? null : getAvailabilityIndicator(day)
+          }
+          onSelectSlot={(start) => handleDayClick(start)}
+        />
       </div>
     );
   };
@@ -1209,7 +1138,7 @@ export default function Calendar() {
             justifyContent: "space-between",
           }}
         >
-          <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>  
+          <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
             {lawyer.name}
           </Typography>
           <Button size="small" onClick={() => setChatOpen(false)}>

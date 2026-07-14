@@ -12,6 +12,9 @@ dist
 dist-ssr
 *.local
 
+# Local planning docs (not tracked)
+plans/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

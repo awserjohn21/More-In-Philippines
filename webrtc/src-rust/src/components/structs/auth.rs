@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use chrono::{DateTime, NaiveDateTime, Utc};
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 
@@ -191,7 +191,7 @@ pub struct PendingLawyerItem {
     pub lawyer_registry_website: Option<String>,
     pub classification_label: Option<String>,
     pub classification_confidence: Option<f64>,
-    pub created_at: Option<NaiveDateTime>,
+    pub created_at: Option<DateTime<Utc>>,
     pub submission_id: Option<i64>,
     pub submission_status: Option<String>,
     pub selfie_key: Option<String>,

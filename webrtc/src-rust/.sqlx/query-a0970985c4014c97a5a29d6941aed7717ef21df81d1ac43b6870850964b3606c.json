@@ -7,11 +7,11 @@
       "Left": [
         "Int8",
         "Int8",
-        "Timestamp",
-        "Timestamp",
+        "Timestamptz",
+        "Timestamptz",
         "Varchar",
-        "Timestamp",
-        "Timestamp"
+        "Timestamptz",
+        "Timestamptz"
       ]
     },
     "nullable": []

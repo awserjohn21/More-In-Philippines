@@ -246,6 +246,29 @@ In dev, three independent WebSocket services run:
 
 In production, the Rust backend typically absorbs more responsibilities; in dev, separation aids debugging.
 
+### AI Screening & Background Workers (Rust backend)
+
+The backend runs **on-device ML inference** (no external AI API) to screen legal-aid documents. Two independent subsystems live in `src-rust/src/components/services/`:
+
+1. **Certificate-of-indigency screening** (`screening_inference.rs` + `screening_processor.rs`): a **Gemma-4-E2B-IT ONNX** classifier (three ONNX sessions: `vision_encoder`, `embed_tokens`, `decoder_model_merged`, loaded once at startup, CPU). Backs the `screening_submissions` table and the frontend `src/components/Screening/` + `SuperAdmin/IndigencyScreening/`.
+2. **Affidavit-of-lawyer screening** (`affidavit_inference.rs` + `affidavit_processor.rs`): reuses the same `GemmaOnnxClient`/`InferenceClient` trait with an **OCR-extraction** prompt plus a deterministic rule-based compliance check. Backs `affidavit_screening_submissions`.
+
+Key patterns to preserve when touching this code:
+
+- **Non-fatal model load**: the model dir (`SCREENING_MODEL_DIR`, default `models/gemma4-e2b-onnx-q4`) is loaded at startup; if missing, the backend logs and **continues without workers** rather than crashing. Two separate `GemmaOnnxClient` instances are created (one per worker) so their ONNX sessions don't contend.
+- **DB-polling worker model**: `start_screening_worker` / `start_affidavit_worker` are spawned background tasks that poll for queued rows, run inference, and write results back. Tunable via `*_WORKER_POLL_MS`, `*_MAX_CONCURRENCY`, `*_INFERENCE_TIMEOUT_SECS`.
+- **Two orthogonal status columns** on submission tables: `processing_state` (`queued`→`running`→`completed`/`failed`, machine-owned by the worker) vs. `status` (`pending`/`approved`/`rejected`, the human reviewer's decision). Don't conflate them — the ML result is advisory; a human still approves/rejects.
+
+### Other backend services
+
+- **Chat encryption at rest** (`message_crypto.rs`): chat is stored as AES-256-GCM ciphertext + per-message nonce (`chat_messages.content_ciphertext` / `content_nonce`). The server holds the key (`CHAT_ENCRYPTION_KEY`, 32-byte hex) and decrypts on demand. **This is NOT end-to-end** — the platform can read chat (for compliance/audit export).
+- **Badge generation** (`badge_generator.rs`): renders lawyer verification badges as images (backs `lawyer_badges`).
+- **Payments**: beyond the Lightning `paywall-server`, the main backend has a **BTCPay on-chain** flow (`btcpay_onchain_payments`, `invoices` tables). Timestamps here use `chrono::DateTime<Utc>` / `timestamptz`.
+
+### Calendar (frontend)
+
+`src/components/Calendar/` is a reusable FullCalendar component with holiday blocking (`holidays.ts`), geolocation, and **UTC-normalized** date handling (`timezone.ts`) — booking times are stored/compared in UTC. This is actively developed; prefer it over older ad-hoc calendar code.
+
 ## Development Caveats & Patterns
 
 ### Environment Setup
@@ -256,6 +279,7 @@ In production, the Rust backend typically absorbs more responsibilities; in dev,
    - `VITE_API_URL`, `VITE_WS_URL_QUILL`, `VITE_WS_URL_PEER`: Point to your local servers
    - `JWT_SECRET`: Shared with Rust backend (must match for token validation)
    - AWS credentials (if using S3 uploads)
+4. **Backend-only env** (Rust `src-rust`, not `VITE_`-prefixed): `DATABASE_URL`, `JWT_SECRET`, `AUTODRAFTER_SECRET`, `USE_HTTPS`, `LOG_FORMAT`. For AI screening + chat encryption also: `CHAT_ENCRYPTION_KEY` (32-byte hex, **required** — startup asserts it), `SCREENING_MODEL_DIR`, and the worker tunables `SCREENING_*` / `AFFIDAVIT_*` (`_WORKER_POLL_MS`, `_MAX_CONCURRENCY`, `_INFERENCE_TIMEOUT_SECS`). See [AI Screening & Background Workers](#ai-screening--background-workers-rust-backend).
 
 ### Styling & CSS
 

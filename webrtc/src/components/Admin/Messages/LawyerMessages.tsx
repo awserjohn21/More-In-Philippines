@@ -279,7 +279,7 @@ export default function LawyerMessages() {
                     <Typography
                       variant="body2"
                       noWrap
-                      sx={{ maxWidth: "70%", fontWeight: conv.unread > 0 ? 700 : 500 }}
+                      sx={{ fontWeight: conv.unread > 0 ? 700 : 500, maxWidth: "70%" }}
                     >
                       {conv.displayName}
                     </Typography>

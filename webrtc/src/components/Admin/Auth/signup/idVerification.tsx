@@ -122,7 +122,7 @@ const IdVerification = ({onNext, onPrev}: SignupProps) => {
                 </Typography>
             )}
 
-            <Stack direction="row" justifyContent="space-between" sx={{ pt: 2.5 }}>
+            <Stack direction="row" sx={{ justifyContent: "space-between", pt: 2.5 }}>
                 <Button variant="outlined" onClick={onPrev} disabled={submitting} sx={{ textTransform: "none" }}>
                     Previous
                 </Button>
