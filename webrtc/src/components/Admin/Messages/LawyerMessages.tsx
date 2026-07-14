@@ -98,10 +98,13 @@ export default function LawyerMessages() {
 
   const threadRef = useRef<HTMLDivElement>(null);
 
-  // Live thread for the selected conversation (history + realtime over WebSocket).
-  const { messages, status, sendMessage } = useChat(selectedNpub);
-
   const activeConv = conversations.find((c) => c.peerNpub === selectedNpub) ?? null;
+
+  // Live thread for the selected conversation (history + realtime over WebSocket).
+  const { messages, status, sendMessage, retryMessage, resolvedPeerId } = useChat(
+    selectedNpub,
+    activeConv?.peerUserId ?? null,
+  );
 
   // ── fetch conversations ────────────────────────────────────────────────────
 
@@ -389,7 +392,13 @@ export default function LawyerMessages() {
           <Stack direction="row" spacing={0.5} sx={{ alignItems: "center", ml: "auto" }}>
             <LockOutlinedIcon sx={{ fontSize: 14, color: "text.disabled" }} />
             <Typography variant="caption" color="text.disabled">
-              {status === "open" ? "Encrypted" : status === "connecting" ? "Connecting…" : "Reconnecting…"}
+              {status === "open"
+                ? "Encrypted"
+                : status === "connecting"
+                  ? "Connecting…"
+                  : status === "unavailable"
+                    ? "Unavailable"
+                    : "Reconnecting…"}
             </Typography>
           </Stack>
         </Box>
@@ -409,7 +418,7 @@ export default function LawyerMessages() {
           }}
         >
           {messages.map((msg, i) => {
-            const isMe = msg.sender_user_id !== activeConv.peerUserId;
+            const isMe = resolvedPeerId !== null ? msg.sender_user_id !== resolvedPeerId : true;
             const date = new Date(msg.created_at);
             const prevMsg = messages[i - 1];
             const showDate =
@@ -463,6 +472,38 @@ export default function LawyerMessages() {
                     >
                       {format(date, "h:mm a")}
                     </Typography>
+                    {msg.status === "sending" && (
+                      <Typography
+                        variant="caption"
+                        sx={{
+                          display: "block",
+                          mt: 0.25,
+                          textAlign: "right",
+                          fontStyle: "italic",
+                          color: isMe ? "rgba(255,255,255,0.65)" : "text.disabled",
+                          fontSize: "0.68rem",
+                        }}
+                      >
+                        Sending…
+                      </Typography>
+                    )}
+                    {msg.status === "failed" && (
+                      <Typography
+                        variant="caption"
+                        onClick={() => msg.clientId && retryMessage(msg.clientId)}
+                        sx={{
+                          display: "block",
+                          mt: 0.25,
+                          textAlign: "right",
+                          fontSize: "0.68rem",
+                          color: "error.main",
+                          cursor: "pointer",
+                          textDecoration: "underline",
+                        }}
+                      >
+                        Failed — tap to retry
+                      </Typography>
+                    )}
                   </Box>
                 </Box>
               </Box>
@@ -471,6 +512,13 @@ export default function LawyerMessages() {
         </Box>
 
         {/* Compose */}
+        {status === "unavailable" && (
+          <Alert severity="info" sx={{ mx: { xs: 1.5, sm: 2.5 }, mt: 1.5 }}>
+            Encrypted chat isn't available here yet. It needs signing in with your private key
+            directly (extension / NIP-07 sign-in isn't supported), and — for the MLS transport —
+            a browser with WebAssembly support.
+          </Alert>
+        )}
         <Box
           sx={{
             px: { xs: 1.5, sm: 2.5 },
@@ -492,6 +540,7 @@ export default function LawyerMessages() {
             variant="outlined"
             size="small"
             fullWidth
+            disabled={status === "unavailable"}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();

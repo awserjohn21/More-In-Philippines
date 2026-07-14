@@ -1,0 +1,48 @@
+WHY THE MLS CHAT'S PERSISTENCE ACTUALLY WORKS NOW
+
+The core idea: the MLS engine (the thing holding your encryption keys and
+group state) used to live only in memory. Close the tab or reload, and it
+was gone. Everything else (stuck-connecting bugs, missing messages, lost
+invites) was a symptom of that one root problem. Persistence works now
+because we fixed it at four different layers, and all four had to be right
+together.
+
+1. The engine can export and reload its own memory.
+   Rust's MLS library didn't offer this out of the box, so we copied its
+   storage code into our own project and added export_snapshot() /
+   createWithSnapshot(). This is the actual save/restore mechanism.
+
+2. The saved snapshot goes somewhere that survives a reload.
+   IndexedDB (the browser's own on-device database) is where it lands, one
+   file per logged-in user. Every time something changes (a message sent, a
+   group joined), the whole engine gets re-saved there.
+
+3. One engine per person, not per conversation.
+   Before, opening a new chat created a brand new throwaway engine each
+   time, which defeated the whole point of persistence. Now there's one
+   shared engine per user that holds every conversation, and it's the one
+   that gets saved and restored.
+
+4. Two bugs that would have silently broken it even with all of the above
+   working. These were the sneaky ones:
+
+   - Every "invite" (welcome) needs its own unique ID internally so the
+     library can tell them apart. We were reusing the same placeholder ID
+     for all of them, which meant the very first invite ever processed
+     permanently blocked every invite after it, on a shared, persisted
+     engine. Fixed by using each invite's real ID.
+
+   - After a reload, the code never told the chat "hey, you already have
+     this conversation, here's its old messages." It reconnected fine and
+     could send new messages, but showed an empty chat. Fixed by pulling
+     the saved message history out of the engine and handing it to the
+     screen the moment a conversation is recognized as already existing.
+
+So it's not one fix, it's the save mechanism, the storage location, the
+one-engine-per-user model, and two correctness bugs in how the library's
+internals get used, all landing together. Miss any one of the four and
+you'd get exactly the kind of partial, confusing failures we saw during
+testing this week.
+
+See also: webrtc/docs/mls-chat-architecture.md for the same explanation
+with file references and code lines to verify it yourself.

@@ -1,0 +1,395 @@
+import { act, renderHook } from '@testing-library/react';
+
+import { useChat } from '../../hooks/useChat';
+import { ChatSocket } from '../../components/Utils/chatSocket';
+import type { ChatSocketHandlers, ChatMessage } from '../../components/Utils/chatSocket';
+import { NostrDmSocket } from '../../components/Utils/nostrDmSocket';
+import { MlsChatSocket } from '../../components/Utils/mlsChatSocket';
+import { isMlsSupported } from '../../components/Utils/mlsEngine';
+import { getCachedMessages, putCachedMessages } from '../../components/Utils/chatCache';
+import { getNamespacedAccountInfo } from '../../components/Utils/AuthContext';
+import { useTokenState } from '../../components/States/AuthStates';
+
+let capturedHandlers: ChatSocketHandlers | null = null;
+const mockSend = jest.fn<boolean, [string]>();
+const mockClose = jest.fn();
+
+jest.mock('../../components/Utils/chatSocket', () => ({
+  ChatSocket: jest.fn().mockImplementation((_peerNpub: string, handlers: ChatSocketHandlers) => {
+    capturedHandlers = handlers;
+    return { send: mockSend, close: mockClose };
+  }),
+  idCompare: (a: unknown, b: unknown) =>
+    typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b)),
+}));
+
+let capturedNostrHandlers: ChatSocketHandlers | null = null;
+const mockNostrSend = jest.fn<boolean, [string]>();
+const mockNostrClose = jest.fn();
+
+jest.mock('../../components/Utils/nostrDmSocket', () => ({
+  NostrDmSocket: jest.fn().mockImplementation((_peerNpub: string, handlers: ChatSocketHandlers) => {
+    capturedNostrHandlers = handlers;
+    return { send: mockNostrSend, close: mockNostrClose };
+  }),
+  sendNostrDm: jest.fn(),
+}));
+
+// Mocked so useChat's static import of it doesn't pull in the wasm/nostr-tools
+// chain (MlsChatSocket is covered by its own suite). The WS-focused tests here
+// never select the "mls" transport.
+jest.mock('../../components/Utils/mlsChatSocket', () => ({
+  MlsChatSocket: jest.fn().mockImplementation(() => ({ send: jest.fn(), close: jest.fn() })),
+}));
+
+// Mocked so useChat's WebAssembly feature-detect gate can be driven, and to keep
+// the wasm import out of jsdom.
+jest.mock('../../components/Utils/mlsEngine', () => ({
+  isMlsSupported: jest.fn(() => true),
+  createEngine: jest.fn(),
+}));
+
+jest.mock('../../components/Utils/chatCache', () => ({
+  getCachedMessages: jest.fn(),
+  putCachedMessages: jest.fn(),
+}));
+
+jest.mock('../../components/Utils/AuthContext', () => ({
+  getNamespacedAccountInfo: jest.fn().mockReturnValue({}),
+}));
+
+// Deterministic fake: nothing here needs real bech32 decoding, just a stable npub -> hex mapping.
+jest.mock('../../components/Utils/NostrUtilsGlobal', () => ({
+  convertToHex: (npub: string) => `hex-${npub}`,
+}));
+
+let mockChatTransport: 'websocket' | 'nostr' | 'mls' = 'websocket';
+jest.mock('../../config/api', () => ({
+  get CHAT_TRANSPORT() {
+    return mockChatTransport;
+  },
+}));
+
+const mockGetCachedMessages = getCachedMessages as jest.MockedFunction<typeof getCachedMessages>;
+const mockPutCachedMessages = putCachedMessages as jest.MockedFunction<typeof putCachedMessages>;
+const mockGetNamespacedAccountInfo = getNamespacedAccountInfo as jest.MockedFunction<
+  typeof getNamespacedAccountInfo
+>;
+
+describe('useChat optimistic send', () => {
+  beforeEach(() => {
+    mockChatTransport = 'websocket';
+    capturedHandlers = null;
+    mockSend.mockReturnValue(true);
+    mockGetCachedMessages.mockResolvedValue([]);
+    mockPutCachedMessages.mockResolvedValue(undefined);
+    mockGetNamespacedAccountInfo.mockReturnValue({});
+  });
+
+  it('renders a sent message instantly with a sending state', () => {
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+
+    act(() => {
+      result.current.sendMessage('hello there');
+    });
+
+    expect(result.current.messages).toHaveLength(1);
+    expect(result.current.messages[0]).toMatchObject({
+      body: 'hello there',
+      status: 'sending',
+      sender_user_id: -1, // sentinel: always distinct from a real peerUserId
+    });
+    expect(mockSend).toHaveBeenCalledWith('hello there');
+  });
+
+  it('resolvedPeerId passes the WebSocket transport\'s peerUserId straight through (T7 live-verification regression)', () => {
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+    expect(result.current.resolvedPeerId).toBe(42);
+  });
+
+  it('resolvedPeerId is null when peerUserId is not yet known', () => {
+    const { result } = renderHook(() => useChat('npub1peer', null));
+    expect(result.current.resolvedPeerId).toBeNull();
+  });
+
+  it('reconciles the optimistic entry once the server echo arrives, with no duplicate', () => {
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+
+    act(() => {
+      result.current.sendMessage('hello there');
+    });
+    expect(result.current.messages).toHaveLength(1);
+
+    act(() => {
+      capturedHandlers?.onMessage?.({
+        id: 101,
+        conversation_id: 5,
+        sender_user_id: 7, // "mine" per peerUserId=42, even though not the sentinel id
+        body: 'hello there',
+        created_at: new Date().toISOString(),
+      });
+    });
+
+    expect(result.current.messages).toHaveLength(1);
+    expect(result.current.messages[0].id).toBe(101);
+    expect(result.current.messages[0].status).toBeUndefined();
+  });
+
+  it('marks the message failed immediately when the socket is not open', () => {
+    mockSend.mockReturnValue(false);
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+
+    act(() => {
+      result.current.sendMessage('will not send');
+    });
+
+    expect(result.current.messages[0].status).toBe('failed');
+  });
+
+  it('marks the message failed after a timeout with no echo', () => {
+    jest.useFakeTimers();
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+
+    act(() => {
+      result.current.sendMessage('slow message');
+    });
+    expect(result.current.messages[0].status).toBe('sending');
+
+    act(() => {
+      jest.advanceTimersByTime(9_000);
+    });
+
+    expect(result.current.messages[0].status).toBe('failed');
+    jest.useRealTimers();
+  });
+
+  it('retryMessage resends a failed message and clears the failed state', () => {
+    mockSend.mockReturnValueOnce(false);
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+
+    act(() => {
+      result.current.sendMessage('retry me');
+    });
+    const clientId = result.current.messages[0].clientId!;
+    expect(result.current.messages[0].status).toBe('failed');
+
+    mockSend.mockReturnValue(true);
+    act(() => {
+      result.current.retryMessage(clientId);
+    });
+
+    expect(result.current.messages[0].status).toBe('sending');
+    expect(mockSend).toHaveBeenLastCalledWith('retry me');
+  });
+});
+
+describe('useChat IndexedDB cache integration', () => {
+  const cachedMsg: ChatMessage = {
+    id: 5,
+    conversation_id: 1,
+    sender_user_id: 7,
+    body: 'cached hello',
+    created_at: new Date().toISOString(),
+  };
+
+  beforeEach(() => {
+    capturedHandlers = null;
+    mockSend.mockReturnValue(true);
+    mockGetCachedMessages.mockResolvedValue([]);
+    mockPutCachedMessages.mockResolvedValue(undefined);
+    useTokenState.setState({ npub: 'npubMe' });
+  });
+
+  it('paints from the cache immediately, ahead of history arriving', async () => {
+    mockGetCachedMessages.mockResolvedValue([cachedMsg]);
+
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(result.current.messages).toEqual([cachedMsg]);
+    expect(mockGetCachedMessages).toHaveBeenCalledWith('npubMe', 'npub1peer');
+  });
+
+  it('does not let a late-resolving cache read clobber real history that already arrived', async () => {
+    let resolveCache: (value: ChatMessage[]) => void = () => {};
+    mockGetCachedMessages.mockReturnValue(
+      new Promise((resolve) => {
+        resolveCache = resolve;
+      }),
+    );
+
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+    const realHistory: ChatMessage[] = [
+      { id: 9, conversation_id: 1, sender_user_id: 7, body: 'real', created_at: new Date().toISOString() },
+    ];
+    act(() => {
+      capturedHandlers?.onHistory?.(realHistory);
+    });
+    expect(result.current.messages).toEqual(realHistory);
+
+    await act(async () => {
+      resolveCache([cachedMsg]);
+      await Promise.resolve();
+    });
+
+    expect(result.current.messages).toEqual(realHistory);
+  });
+
+  it('writes history and incoming messages through to the cache', () => {
+    renderHook(() => useChat('npub1peer', 42));
+
+    const history: ChatMessage[] = [
+      { id: 1, conversation_id: 1, sender_user_id: 7, body: 'a', created_at: new Date().toISOString() },
+    ];
+    act(() => {
+      capturedHandlers?.onHistory?.(history);
+    });
+    expect(mockPutCachedMessages).toHaveBeenCalledWith('npubMe', 'npub1peer', history);
+
+    const incoming: ChatMessage = {
+      id: 2,
+      conversation_id: 1,
+      sender_user_id: 7,
+      body: 'b',
+      created_at: new Date().toISOString(),
+    };
+    act(() => {
+      capturedHandlers?.onMessage?.(incoming);
+    });
+    expect(mockPutCachedMessages).toHaveBeenCalledWith('npubMe', 'npub1peer', [incoming]);
+  });
+
+  it('skips the cache entirely when there is no logged-in npub', async () => {
+    useTokenState.setState({ npub: null });
+
+    renderHook(() => useChat('npub1peer', 42));
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(mockGetCachedMessages).not.toHaveBeenCalled();
+  });
+});
+
+describe('useChat — Nostr transport', () => {
+  beforeEach(() => {
+    mockChatTransport = 'nostr';
+    capturedNostrHandlers = null;
+    mockNostrSend.mockReturnValue(true);
+    mockGetCachedMessages.mockResolvedValue([]);
+    mockPutCachedMessages.mockResolvedValue(undefined);
+    // A normal nsec-based login: the nsec transports require the private key.
+    mockGetNamespacedAccountInfo.mockReturnValue({ signerType: 'nsec', nsec: 'nsec1xxx' });
+  });
+
+  afterEach(() => {
+    mockChatTransport = 'websocket';
+  });
+
+  it('constructs NostrDmSocket, not ChatSocket, when the flag is on', () => {
+    renderHook(() => useChat('npub1peer', 42));
+
+    expect(NostrDmSocket).toHaveBeenCalled();
+    expect(ChatSocket).not.toHaveBeenCalled();
+  });
+
+  it('resolvedPeerId is the peer\'s hex pubkey, not the (unused, WS-only) peerUserId (T7 live-verification regression)', () => {
+    // This is the exact bug found in live verification: LawyerMessages.tsx/calendar.tsx
+    // compared a real hex sender_user_id against a numeric peerUserId (always mismatched,
+    // or forced null), making every message misattribute. resolvedPeerId must resolve to
+    // the real hex pubkey under Nostr regardless of what peerUserId (a WS-only concept) is.
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+    expect(result.current.resolvedPeerId).toBe('hex-npub1peer');
+  });
+
+  it('surfaces an unavailable status for a NIP-07 signer, constructing no socket at all', () => {
+    mockGetNamespacedAccountInfo.mockReturnValue({ signerType: 'nip-07' });
+
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+
+    expect(result.current.status).toBe('unavailable');
+    expect(NostrDmSocket).not.toHaveBeenCalled();
+    expect(ChatSocket).not.toHaveBeenCalled();
+  });
+
+  it('mls: surfaces unavailable and constructs no socket when WebAssembly is unsupported', () => {
+    mockChatTransport = 'mls';
+    mockGetNamespacedAccountInfo.mockReturnValue({ signerType: 'nsec', nsec: 'nsec1xxx' });
+    (isMlsSupported as jest.Mock).mockReturnValue(false);
+
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+
+    expect(result.current.status).toBe('unavailable');
+    expect(MlsChatSocket).not.toHaveBeenCalled();
+  });
+
+  it('mls: surfaces unavailable and constructs no socket when the account has no local nsec', () => {
+    // The live bug: an admin/lawyer whose stored account info has no nsec (e.g.
+    // extension login or a stale blob) previously slipped past the gate, built a
+    // socket, and hung at "connecting" forever. It must fail loudly as unavailable.
+    mockChatTransport = 'mls';
+    mockGetNamespacedAccountInfo.mockReturnValue({ pubkey: 'abc', signerType: 'nsec' }); // no nsec field
+    (isMlsSupported as jest.Mock).mockReturnValue(true);
+
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+
+    expect(result.current.status).toBe('unavailable');
+    expect(MlsChatSocket).not.toHaveBeenCalled();
+  });
+
+  it('does not let a same-body message from the peer reconcile away my own pending optimistic send', () => {
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+
+    act(() => {
+      result.current.sendMessage('same text');
+    });
+    expect(result.current.messages).toHaveLength(1);
+    expect(result.current.messages[0].status).toBe('sending');
+
+    // A real message from the peer, not from me — under the old "assume mine when
+    // peerUserId is null" fallback this would have wrongly reconciled away my optimistic
+    // entry, since the WS transport's peerUserId concept doesn't apply under Nostr.
+    act(() => {
+      capturedNostrHandlers?.onMessage?.({
+        id: 'evt-from-peer',
+        conversation_id: -1,
+        sender_user_id: 'hex-npub1peer',
+        body: 'same text',
+        created_at: new Date().toISOString(),
+      });
+    });
+
+    expect(result.current.messages).toHaveLength(2);
+    expect(result.current.messages.some((m) => m.status === 'sending')).toBe(true);
+  });
+
+  it('onReconnected automatically retries every currently-failed message (T3)', () => {
+    mockNostrSend.mockReturnValueOnce(false); // the original send fails immediately
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+
+    act(() => {
+      result.current.sendMessage('will fail then retry');
+    });
+    expect(result.current.messages[0].status).toBe('failed');
+
+    mockNostrSend.mockReturnValue(true); // the auto-retry succeeds
+    act(() => {
+      capturedNostrHandlers?.onReconnected?.();
+    });
+
+    expect(result.current.messages[0].status).toBe('sending');
+    expect(mockNostrSend).toHaveBeenLastCalledWith('will fail then retry');
+  });
+
+  it('onReconnected does nothing when there are no failed messages', () => {
+    renderHook(() => useChat('npub1peer', 42));
+
+    act(() => {
+      capturedNostrHandlers?.onReconnected?.();
+    });
+
+    expect(mockNostrSend).not.toHaveBeenCalled();
+  });
+});

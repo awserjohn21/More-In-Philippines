@@ -93,6 +93,19 @@ npm install
 
 ### 2. Environment variables (frontend)
 
+> **Fastest path:** copy the committed template — `cp .env.example .env` — then fill in the
+> secrets from the team password manager. `.env` itself is gitignored, so it is never pushed.
+>
+> **Required backend vars (the Rust API panics at startup if any is missing):**
+> `DATABASE_URL`, `JWT_SECRET`, `AUTODRAFTER_SECRET`, and `CHAT_ENCRYPTION_KEY`. A missing
+> `CHAT_ENCRYPTION_KEY` (added with the chat feature) is the usual cause of a backend that
+> won't start and a frontend stuck on *"Failed to fetch challenge from server. Network Error."*
+> — check the backend terminal for `CHAT_ENCRYPTION_KEY not set or invalid`.
+>
+> `CHAT_ENCRYPTION_KEY` must be 32 bytes as 64-char hex (`openssl rand -hex 32`). **If you share
+> a database with the team, use the team's single shared value** — chat messages are encrypted
+> at rest, so a per-dev key makes everyone else's messages undecryptable.
+
 Create a `.env` file in the `webrtc` directory. The app expects:
 
 ```env

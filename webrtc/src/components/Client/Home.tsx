@@ -10,6 +10,9 @@ import api from '../Utils/apiClient';
 import { useTokenState } from '../States/AuthStates';
 import { useNostrState } from '../States/NostrStates';
 import { clearNamespacedAccountInfo } from '../Utils/AuthContext';
+import { clearChatCache } from '../Utils/chatCache';
+import { clearMlsStateCache } from '../Utils/mlsStateCache';
+import { resetSharedMlsEngine } from '../Utils/mlsEngineShared';
 
 const MAX_USERS = 5;
 
@@ -106,17 +109,24 @@ function CHome() {
 
   /** Calls logout API and navigates to /. */
   const onLogout = async () => {
+    const npub = useTokenState.getState().npub;
     try {
       await api.post(`/api/logout`, {}, { withCredentials: true });
       useTokenState.getState().clearAccessToken();
       clearNamespacedAccountInfo("client");
       localStorage.removeItem("accountInfo");
+      if (npub) void clearChatCache(npub);
+      if (npub) void clearMlsStateCache(npub);
+      resetSharedMlsEngine();
       navigate("/login");
     } catch (error) {
       console.error("Logout failed:", error);
       useTokenState.getState().clearAccessToken();
       clearNamespacedAccountInfo("client");
       localStorage.removeItem("accountInfo");
+      if (npub) void clearChatCache(npub);
+      if (npub) void clearMlsStateCache(npub);
+      resetSharedMlsEngine();
       navigate("/login");
     }
   };

@@ -17,6 +17,9 @@ import { fetchLawyerNostrCalendarEvents } from "./NostrCalendar";
 import LightningPaymentModal, { readPendingInvoice } from "./LightningPaymentModal";
 import { useChat } from "../../../hooks/useChat";
 import { nip19 } from "nostr-tools";
+import { CHAT_TRANSPORT } from "../../../config/api";
+import { sendNostrDm } from "../../Utils/nostrDmSocket";
+import { getNamespacedAccountInfo } from "../../Utils/AuthContext";
 import OnchainPaymentModal from "./OnchainPaymentModal";
 import { showAlert } from "../../Utils/AlertContext";
 import AppCalendar from "../../Calendar/AppCalendar";
@@ -77,6 +80,8 @@ interface ChatMessage {
   content: string;
   timestamp: number;
   isMe: boolean;
+  status?: "sending" | "sent" | "failed";
+  clientId?: string;
 }
 
 interface OnchainPaymentSuccessData {
@@ -84,6 +89,26 @@ interface OnchainPaymentSuccessData {
   forward_txid: string | null;
   amount_sats: number;
   confirmations: number;
+}
+
+/**
+ * Sends a booking/payment notification to the lawyer over whichever chat
+ * transport is active. Under the Nostr transport, the client already has
+ * its own nsec in scope right here (right after a successful payment), so
+ * this publishes directly instead of going through the backend's
+ * `/api/chat/send` (which requires the caller's own auth and has no Nostr
+ * key material to sign on anyone's behalf). Returns `false` for a NIP-07
+ * signer, since NIP-17 sends aren't supported for that signer type (T5).
+ */
+async function notifyLawyer(lawyerNpub: string, body: string): Promise<boolean> {
+  if (CHAT_TRANSPORT === "nostr") {
+    if (getNamespacedAccountInfo().signerType === "nip-07") {
+      return false;
+    }
+    return sendNostrDm(lawyerNpub, body);
+  }
+  await api.post("/api/chat/send", { peer_npub: lawyerNpub, body });
+  return true;
 }
 
 export default function Calendar() {
@@ -156,8 +181,13 @@ export default function Calendar() {
   }, [lawyerId]);
 
   // -- chat (encrypted WebSocket, Postgres-backed; replaces Nostr NIP-04 DMs)
-  const { messages: liveMessages, status: chatStatus, sendMessage: sendChat } =
-    useChat(chatOpen ? lawyerNpub : null);
+  const {
+    messages: liveMessages,
+    status: chatStatus,
+    sendMessage: sendChat,
+    retryMessage: retryChat,
+    resolvedPeerId,
+  } = useChat(chatOpen ? lawyerNpub : null, peerUserId);
   const loadingMessages = chatStatus === "connecting";
   const messages: ChatMessage[] = useMemo(
     () =>
@@ -165,9 +195,11 @@ export default function Calendar() {
         id: String(m.id),
         content: m.body,
         timestamp: Math.floor(new Date(m.created_at).getTime() / 1000),
-        isMe: peerUserId !== null ? m.sender_user_id !== peerUserId : false,
+        isMe: resolvedPeerId !== null ? m.sender_user_id !== resolvedPeerId : false,
+        status: m.status,
+        clientId: m.clientId,
       })),
-    [liveMessages, peerUserId]
+    [liveMessages, resolvedPeerId]
   );
 
   // -- onchain state
@@ -259,7 +291,9 @@ export default function Calendar() {
   // mark the conversation read. History + realtime are handled by the useChat
   // hook above; the WebSocket replays history on connect.
   useEffect(() => {
-    if (!chatOpen || !lawyerNpub) {
+    if (!chatOpen || !lawyerNpub || CHAT_TRANSPORT === "nostr") {
+      // Postgres-only concept — pointless (and implies a conversation that
+      // doesn't exist) once the Nostr transport is active.
       setPeerUserId(null);
       return;
     }
@@ -396,6 +430,10 @@ export default function Calendar() {
     }
     if (!customDM.trim()) {
       showAlert("Message cannot be empty!", "warning");
+      return;
+    }
+    if (chatStatus === "unavailable") {
+      showAlert("Encrypted Nostr DMs require signing in with your private key directly.", "warning");
       return;
     }
     // Send over the chat WebSocket; the server echoes it back into the thread.
@@ -857,7 +895,7 @@ export default function Calendar() {
               startIcon={<ChatBubbleOutlineIcon />}
               onClick={() => requireClient(() => setChatOpen(true))}
             >
-              Send Encrypted Message
+              INQUIRE
             </Button>
 
             <Button
@@ -1101,7 +1139,7 @@ export default function Calendar() {
           }}
         >
           <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
-            NIP-17 Encrypted
+            {lawyer.name}
           </Typography>
           <Button size="small" onClick={() => setChatOpen(false)}>
             Close
@@ -1177,6 +1215,34 @@ export default function Calendar() {
                   >
                     {format(new Date(msg.timestamp * 1000), "h:mm a")}
                   </Typography>
+                  {msg.status === "sending" && (
+                    <Typography
+                      variant="caption"
+                      sx={{
+                        display: "block",
+                        mt: 0.25,
+                        fontStyle: "italic",
+                        color: msg.isMe ? "rgba(255,255,255,0.7)" : "text.disabled",
+                      }}
+                    >
+                      Sending…
+                    </Typography>
+                  )}
+                  {msg.status === "failed" && (
+                    <Typography
+                      variant="caption"
+                      onClick={() => msg.clientId && retryChat(msg.clientId)}
+                      sx={{
+                        display: "block",
+                        mt: 0.25,
+                        color: "#ffcdd2",
+                        cursor: "pointer",
+                        textDecoration: "underline",
+                      }}
+                    >
+                      Failed — tap to retry
+                    </Typography>
+                  )}
                 </Box>
               ))}
             </>
@@ -1184,6 +1250,13 @@ export default function Calendar() {
         </Box>
 
         {/* Composer */}
+        {chatStatus === "unavailable" && (
+          <Alert severity="info" sx={{ mx: 1.5, mt: 1 }}>
+            Encrypted chat isn't available here yet. It needs signing in with your private key
+            directly (extension / NIP-07 sign-in isn't supported), and — for the MLS transport —
+            a browser with WebAssembly support.
+          </Alert>
+        )}
         <Box
           sx={{
             px: 1.5,
@@ -1204,6 +1277,7 @@ export default function Calendar() {
             variant="outlined"
             size="small"
             fullWidth
+            disabled={chatStatus === "unavailable"}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
@@ -1220,7 +1294,7 @@ export default function Calendar() {
           <IconButton
             color="primary"
             onClick={handleSendCustomDM}
-            disabled={!customDM.trim()}
+            disabled={!customDM.trim() || chatStatus === "unavailable"}
             sx={{ mb: 0.25 }}
           >
             <SendIcon />
@@ -1521,13 +1595,19 @@ export default function Calendar() {
             if (!slot) return;
 
             try {
-              await api.post("/api/chat/send", {
-                peer_npub: lawyerNpub,
-                body: `New video conference:\nDate: ${format(
+              const notified = await notifyLawyer(
+                lawyerNpub,
+                `New video conference:\nDate: ${format(
                   selectedDate!,
                   "MMMM d, yyyy"
                 )}\nTime: ${slot.display}`,
-              });
+              );
+              if (!notified) {
+                showAlert(
+                  "Payment successful, but the lawyer notification requires signing in with your private key directly.",
+                  "warning",
+                );
+              }
             } catch (err) {
               console.error("Failed to notify lawyer after payment:", err);
               showAlert("Payment successful, but failed to notify lawyer.", "warning");
@@ -1562,12 +1642,14 @@ export default function Calendar() {
                     paymentData?.amount_sats?.toLocaleString() || "N/A"
                   } sats\n\nPlease check your wallet or contact support.`;
 
-              await api.post("/api/chat/send", {
-                peer_npub: lawyerNpub,
-                body: message,
-              });
+              const notified = await notifyLawyer(lawyerNpub, message);
 
-              if (paymentData?.forward_txid) {
+              if (!notified) {
+                showAlert(
+                  "Payment successful, but the lawyer notification requires signing in with your private key directly.",
+                  "warning",
+                );
+              } else if (paymentData?.forward_txid) {
                 showAlert(
                   `Payment successful! Your lawyer has been notified and will receive ${paymentData.amount_sats?.toLocaleString()} sats.`,
                   "success"
