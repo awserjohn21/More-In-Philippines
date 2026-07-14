@@ -255,11 +255,6 @@ async fn main() -> std::io::Result<()> {
 
             
             // Super Admin — Lawyer Onboarding
-            //
-            // Layered middleware: `.wrap()` runs in REVERSE of registration order,
-            // so bearer_auth_middleware (registered last) executes first and
-            // populates `Claims`; require_super_admin_role (registered first)
-            // executes second and reads them.
             .service(
                 web::scope("/api/superadmin/lawyers")
                     .wrap(from_fn(require_super_admin_role))
@@ -282,6 +277,7 @@ async fn main() -> std::io::Result<()> {
                     .route("/{id}", web::get().to(get_screening))
             )
 
+            
             // Lawyer — Badge and approval status (requires bearer auth + role == "lawyer")
             .route("/api/lawyers/badge", web::get().to(get_lawyer_badge))
 
@@ -320,9 +316,12 @@ async fn main() -> std::io::Result<()> {
             .route("/lawyer_unavailable_slots/{lawyer_id}", web::get().to(get_lawyer_unavailable_slots)) // intentional: doc comment says public
             .route("/lawyers", web::get().to(get_lawyers))
             .route("/api/log_location", web::post().to(log_location)) // intentional: doc comment says no auth required
+          
             // doc comment claims "Requires a valid Bearer token" but the handler takes
-            // no HttpRequest and performs no auth check — stale comment / likely bug
             .route("/db_api/users", web::get().to(get_users_table))
+
+
+            // no HttpRequest and performs no auth check
             .route("/db_api/join_room/{room_id}", web::post().to(join_room))
             .route("/db_api/leave_room/{room_id}", web::post().to(leave_room))
 
@@ -330,9 +329,13 @@ async fn main() -> std::io::Result<()> {
 
 
             // Certificate of Indigency Screening
-            .route("/screening/submissions", web::post().to(create_screening_submission))
-            .route("/screening/submissions", web::get().to(list_screening_submissions))
-            .route("/screening/submissions/{id}/decision", web::post().to(update_screening_decision))
+            .service(
+                web::scope("/screening/submissions")
+                    .wrap(from_fn(bearer_auth_middleware))
+                    .route("", web::post().to(create_screening_submission))
+                    .route("", web::get().to(list_screening_submissions))
+                    .route("/{id}/decision", web::post().to(update_screening_decision))
+            )
 
             // Affidavit of Lawyer Screening
             .route("/affidavit_screening/submissions", web::post().to(create_affidavit_submission))
