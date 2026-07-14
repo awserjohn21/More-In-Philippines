@@ -3,7 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { jsPDF } from "jspdf";
 import {
     Box, Typography, Button, Stack, LinearProgress,
-    TextField, CircularProgress, Alert, AlertTitle, Divider, Fade, Autocomplete,
+    TextField, CircularProgress, Alert, AlertTitle, Divider, Fade,
 } from "@mui/material";
 import UploadFileIcon from "@mui/icons-material/UploadFile";
 import DownloadIcon from "@mui/icons-material/Download";
@@ -13,14 +13,13 @@ import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import { keyframes } from "@mui/system";
 
 import { SignupProps } from "../../../Props/SignupProps";
-import IdVerification from "./idVerification";
 
-import { CountryOption, COUNTRIES } from "../../../Utils/countries";
+import { COUNTRIES } from "../../../Utils/countries";
 import { useAffidavitState, useIdState } from "../../../States/AuthStates";
 import { uploadAffidavitFile, createAffidavitSubmission } from "../../../Screening/affidavitApi";
 import { extractApiError } from "../../../Utils/apiClient";
 
-type Phase = "form" | "ibp_scan" | "generating" | "preview" | "upload" | "submitting";
+type Phase = "form" | "generating" | "preview" | "upload" | "submitting";
 
 const float = keyframes`
   0%, 100% { transform: translateY(0); }
@@ -40,7 +39,6 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
     const [searchParams] = useSearchParams();
 
     const [phase, setPhase] = useState<Phase>("form");
-    const [ibpAttempted, setIbpAttempted] = useState(false);
     const [pdfBlobUrl, setPdfBlobUrl] = useState<string>("");
     const [uploadFile, setUploadFile] = useState<File | null>(null);
     const [error, setError] = useState("");
@@ -363,7 +361,6 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
 
     const phaseSubtitle: Record<Phase, string> = {
         form:       "Enter your legal details. These will be embedded in your affidavit document.",
-        ibp_scan:   "Scan your IBP QR code to verify your identity against official records.",
         generating: "Please wait while your affidavit is being prepared.",
         preview:    "Your affidavit is generated. Print, sign, notarize, and apostille it — then upload the scan.",
         upload:     "Upload a clear scan of your signed, notarized, and apostilled affidavit.",
@@ -396,87 +393,19 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
 
                 {error && <Alert severity="error" sx={{ mb: 2.5 }}>{error}</Alert>}
 
-                {/* ── Phase: IBP QR scan (Philippine lawyers only; runs in addition to,
-                    not instead of, the ID-card self-upload below) ── */}
-                {phase === "ibp_scan" && (
-                    <IdVerification
-                        onNext={() => setPhase("form")}
-                        onPrev={() => setPhase("form")}
-                    />
-                )}
-
                 {/* ── Phase: Form ── */}
                 {phase === "form" && (
                     <Stack spacing={2.5}>
-                        <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 2 }}>
-                            <TextField
-                                label="First Name"
-                                value={formData.firstName}
-                                onChange={(e) => handleInput("firstName", e)}
-                                placeholder="e.g. Juan"
-                                size="small"
-                                fullWidth
-                            />
-                            <TextField
-                                label="Last Name"
-                                value={formData.lastName}
-                                onChange={(e) => handleInput("lastName", e)}
-                                placeholder="e.g. Dela Cruz"
-                                size="small"
-                                fullWidth
-                            />
+                        <Box sx={{ display: "flex", alignItems: "center", gap: 1, p: 1.5, bgcolor: "grey.50", borderRadius: 2 }}>
+                            {COUNTRIES.find(c => c.label === formData.country)?.flag && (
+                                <span style={{ fontSize: "1.3em", lineHeight: 1 }}>
+                                    {COUNTRIES.find(c => c.label === formData.country)?.flag}
+                                </span>
+                            )}
+                            <Typography variant="body2">
+                                {fullName || "—"} · {formData.country || "—"}
+                            </Typography>
                         </Box>
-
-                        <TextField
-                            label="Middle Initial"
-                            value={formData.middleInitial}
-                            onChange={(e) => handleInput("middleInitial", e)}
-                            placeholder="e.g. P"
-                            size="small"
-                            helperText="Optional"
-                            slotProps={{ htmlInput: { maxLength: 2 } }}
-                            sx={{ maxWidth: 140 }}
-                        />
-
-                        <Autocomplete<CountryOption>
-                            options={COUNTRIES}
-                            value={COUNTRIES.find(c => c.label === formData.country) ?? null}
-                            onChange={(_, val) => {
-                                setFormData("country", val?.label ?? "");
-                                if (val?.code === "PH" && !ibpAttempted) {
-                                    setIbpAttempted(true);
-                                    setPhase("ibp_scan");
-                                }
-                            }}
-                            getOptionLabel={(opt) => opt.label}
-                            isOptionEqualToValue={(opt, val) => opt.label === val.label}
-                            renderOption={(props, opt) => (
-                                <li {...props} key={opt.label}>
-                                    <span style={{ marginRight: 8, fontSize: "1.2em" }}>{opt.flag}</span>
-                                    {opt.label}
-                                </li>
-                            )}
-                            renderInput={(params) => (
-                                <TextField
-                                    {...params}
-                                    label="Country"
-                                    size="small"
-                                    fullWidth
-                                    slotProps={{
-                                        ...params.slotProps,
-                                        input: {
-                                            ...(params.slotProps?.input as object | undefined),
-                                            startAdornment: formData.country
-                                                ? <span style={{ fontSize: "1.2em", marginRight: 4, lineHeight: 1, flexShrink: 0 }}>
-                                                    {COUNTRIES.find(c => c.label === formData.country)?.flag}
-                                                  </span>
-                                                : null,
-                                        },
-                                    }}
-                                />
-                            )}
-                            fullWidth
-                        />
 
                         <TextField
                             label="Address"

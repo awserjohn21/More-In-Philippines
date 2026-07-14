@@ -28,6 +28,7 @@ import { Camera } from "react-camera-pro";
 import { showAlert } from "../../../Utils/AlertContext";
 import { extractApiError } from "../../../Utils/apiClient";
 import { SignupProps } from "../../../Props/SignupProps";
+import IdVerification from "./idVerification";
 
 const pulse = keyframes`
   0%   { box-shadow: 0 0 0 0 rgba(25,118,210,0.4); }
@@ -35,7 +36,7 @@ const pulse = keyframes`
   100% { box-shadow: 0 0 0 0 rgba(25,118,210,0); }
 `;
 
-type Phase = "intro" | "details" | "liveness" | "keys";
+type Phase = "intro" | "details" | "ibp_scan" | "liveness" | "keys";
 type KeyPhase = "idle" | "generating" | "complete";
 
 const requirements = [
@@ -72,6 +73,7 @@ const AccountCreation = ({ onNext }: SignupProps) => {
     const { formData, setFormData } = useAffidavitState((state) => state);
 
     const [phase, setPhase] = useState<Phase>("intro");
+    const [ibpAttempted, setIbpAttempted] = useState(false);
     const [keyPhase, setKeyPhase] = useState<KeyPhase>("idle");
     const [npub, setNpub] = useState("");
     const [nsec, setNsec] = useState("");
@@ -266,7 +268,13 @@ const AccountCreation = ({ onNext }: SignupProps) => {
                         <Autocomplete<CountryOption>
                             options={COUNTRIES}
                             value={COUNTRIES.find(c => c.label === formData.country) ?? null}
-                            onChange={(_, val) => setFormData("country", val?.label ?? "")}
+                            onChange={(_, val) => {
+                                setFormData("country", val?.label ?? "");
+                                if (val?.code === "PH" && !ibpAttempted) {
+                                    setIbpAttempted(true);
+                                    setPhase("ibp_scan");
+                                }
+                            }}
                             getOptionLabel={(opt) => opt.label}
                             isOptionEqualToValue={(opt, val) => opt.label === val.label}
                             renderOption={(props, opt) => (
@@ -289,6 +297,21 @@ const AccountCreation = ({ onNext }: SignupProps) => {
                     >
                         Continue
                     </Button>
+                </Box>
+            </Box>
+        );
+    }
+
+    // ── Phase: IBP QR scan (Philippine lawyers only; runs in addition to,
+    // not instead of, the ID-card self-upload in affidavit generation) ──────────
+    if (phase === "ibp_scan") {
+        return (
+            <Box sx={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", bgcolor: "grey.50", p: 2 }}>
+                <Box sx={{ width: "100%", maxWidth: 560, bgcolor: "white", borderRadius: 3, border: "1px solid", borderColor: "divider", p: { xs: 3, sm: 4 }, boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }}>
+                    <IdVerification
+                        onNext={() => setPhase("details")}
+                        onPrev={() => setPhase("details")}
+                    />
                 </Box>
             </Box>
         );
