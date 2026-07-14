@@ -137,7 +137,7 @@ async fn probono_usage_finds_current_month_record() {
     let unique_code = format!("TESTCODE_{}", Utc::now().timestamp_nanos_opt().unwrap_or_default());
     let code_id = insert_mock_code(&pool, lawyer_id, &unique_code).await;
 
-    let now = chrono::Utc::now().naive_utc();
+    let now = chrono::Utc::now();
     let current_month = now.month() as i32;
     let current_year  = now.year();
 

@@ -1,4 +1,4 @@
-use chrono::NaiveDateTime;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 
@@ -31,8 +31,8 @@ pub struct AffidavitScreeningSubmission {
     pub lawyer_registry_website: String,
     pub status: String,
     pub reviewer_notes: Option<String>,
-    pub created_at: NaiveDateTime,
-    pub updated_at: Option<NaiveDateTime>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: Option<DateTime<Utc>>,
     pub classification_label: Option<String>,
     pub classification_confidence: Option<f64>,
     pub compliance_fields: Option<serde_json::Value>,

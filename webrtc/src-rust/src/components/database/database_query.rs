@@ -10,7 +10,6 @@ use crate::components::structs::database::{
 };
 // use crate::components::authentication::global_auth::check_auth;
 
-use chrono::Local;
 use tracing::{info, warn, error};
 
 // pub async fn get_data(
@@ -439,7 +438,7 @@ pub async fn add_booked_slot(
 
     let client_id = f64::from(_claims.user_id) as i64;
 
-    let now = Local::now().naive_local();
+    let now = chrono::Utc::now();
 
     let result = sqlx::query!(
         "INSERT INTO lawyer_time_slots (lawyer_id, client_id, start_time, end_time, status, created_at, updated_at) 
