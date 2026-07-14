@@ -149,24 +149,33 @@ async fn main() -> std::io::Result<()> {
         challenges: Mutex::new(HashMap::new()),
     });
 
+    // Frontend origins allowed to call this API. Overridable via CORS_ALLOWED_ORIGINS (comma-separated)
+    // so a new dev's LAN IP doesn't require editing source — just set it in .env. Falls back to the
+    // historical hardcoded list (localhost + past developers' LAN IPs) when unset, so behavior is
+    // unchanged for anyone who hasn't set the var.
+    const DEFAULT_CORS_ORIGINS: &str = "http://localhost:5173,https://localhost:5173,\
+        http://localhost:4173,https://localhost:4173,\
+        http://192.168.1.160:5173,https://192.168.1.160:5173,\
+        http://192.168.1.160:4173,https://192.168.1.160:4173,\
+        http://192.168.1.144:5173,https://192.168.1.144:5173,\
+        http://192.168.1.144:4173,https://192.168.1.144:4173,\
+        https://192.168.1.80:5173,http://192.168.1.80:5173";
+
+    let cors_origins: Vec<String> = std::env::var("CORS_ALLOWED_ORIGINS")
+        .unwrap_or_else(|_| DEFAULT_CORS_ORIGINS.to_string())
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+
     // App factory closure
     let app_factory = move || {
+        let cors_origins = cors_origins.clone();
         let cors = Cors::default()
-            // Allow the frontend origin (adjust for production)
-            .allowed_origin("http://localhost:5173")
-            .allowed_origin("https://localhost:5173")
-            .allowed_origin("http://localhost:4173")
-            .allowed_origin("https://localhost:4173")
-            .allowed_origin("http://192.168.1.160:5173")
-            .allowed_origin("https://192.168.1.160:5173")
-            .allowed_origin("http://192.168.1.160:4173")
-            .allowed_origin("https://192.168.1.160:4173")
-            .allowed_origin("http://192.168.1.144:5173")
-            .allowed_origin("https://192.168.1.144:5173")
-            .allowed_origin("http://192.168.1.144:4173")
-            .allowed_origin("https://192.168.1.144:4173")
-            .allowed_origin("https://192.168.1.80:5173")
-            .allowed_origin("http://192.168.1.80:5173")
+            // Allow the frontend origin(s) — see CORS_ALLOWED_ORIGINS above.
+            .allowed_origin_fn(move |origin, _req_head| {
+                cors_origins.iter().any(|allowed| allowed.as_bytes() == origin.as_bytes())
+            })
             // Allow common methods including OPTIONS for preflight
             .allowed_methods(vec!["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
             // Allow auth headers used by bearer verification and context-scoped refresh

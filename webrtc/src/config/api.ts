@@ -55,4 +55,6 @@ export const PEER_CONFIG = {
 	secure: parsedPeerUrl.protocol === "https:" || parsedPeerUrl.protocol === "wss:",
 };
 /** Paywall / Lightning server URL (from VITE_PAYWALL_SERVER_URL). */
-export const PAYWALL_SERVER_URL = import.meta.env.VITE_PAYWALL_SERVER_URL
+export const PAYWALL_SERVER_URL = trimTrailingSlash(
+	readEnv(import.meta.env.VITE_PAYWALL_SERVER_URL, "http://localhost:8084"),
+);

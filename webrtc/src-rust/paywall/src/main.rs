@@ -10,6 +10,7 @@ use actix_cors::Cors;
 use actix_files::Files;
 use actix_web::{web, App, HttpServer};
 use dotenv::dotenv;
+use openssl::ssl::{SslAcceptor, SslFiletype, SslMethod};
 
 use config::Config;
 use database::Database;
@@ -61,9 +62,12 @@ async fn main() -> std::io::Result<()> {
         }
     });
 
-    config.print_startup_info();
+    let use_https = std::env::var("USE_HTTPS")
+        .unwrap_or_else(|_| "true".to_string()) == "true";
 
-    HttpServer::new(move || {
+    config.print_startup_info(use_https);
+
+    let app_factory = move || {
         let cors = Cors::default()
             .allow_any_origin()
             .allowed_methods(vec!["GET", "POST", "DELETE"])
@@ -76,10 +80,27 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::new(db.clone()))
             .configure(configure_routes)
             .service(Files::new("/", "./frontend").index_file("index.html"))
-    })
-    .bind(("0.0.0.0", 8084))?
-    .run()
-    .await
+    };
+
+    if use_https {
+        let mut builder = SslAcceptor::mozilla_intermediate(SslMethod::tls()).unwrap();
+        builder
+            .set_private_key_file("localhost+2-key.pem", SslFiletype::PEM)
+            .unwrap();
+        builder
+            .set_certificate_chain_file("localhost+2.pem")
+            .unwrap();
+
+        HttpServer::new(app_factory)
+            .bind_openssl(("0.0.0.0", 8084), builder)?
+            .run()
+            .await
+    } else {
+        HttpServer::new(app_factory)
+            .bind(("0.0.0.0", 8084))?
+            .run()
+            .await
+    }
 }
 
 fn configure_routes(cfg: &mut web::ServiceConfig) {

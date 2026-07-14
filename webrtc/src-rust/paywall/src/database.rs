@@ -72,6 +72,11 @@ impl Database {
                         ALTER COLUMN forwarded_at TYPE timestamptz USING forwarded_at AT TIME ZONE 'UTC';
                 END IF;
             END $$;
+            "#,
+        )
+        .execute(pool)
+        .await?;
+
         // Lightning-forward retry columns. The CREATE TABLE IF NOT EXISTS above
         // won't add columns to a pre-existing table, so add them idempotently.
         // Mirrors the on-chain btcpay_onchain_payments retry fields

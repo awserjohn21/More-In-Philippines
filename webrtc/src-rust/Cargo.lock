@@ -3940,6 +3940,7 @@ dependencies = [
  "env_logger",
  "hex",
  "lightning-invoice",
+ "openssl",
  "qrcode",
  "rand 0.8.6",
  "regex",

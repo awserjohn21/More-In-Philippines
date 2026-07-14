@@ -4,7 +4,7 @@ import dayGridPlugin from "@fullcalendar/daygrid";
 import timeGridPlugin from "@fullcalendar/timegrid";
 import interactionPlugin from "@fullcalendar/interaction";
 import listPlugin from "@fullcalendar/list";
-import type { EventInput, EventClickArg, EventContentArg, DateSelectArg } from "@fullcalendar/core";
+import type { EventInput, EventClickArg, EventContentArg, DateSelectArg, DatesSetArg } from "@fullcalendar/core";
 import type { CalendarMode, AvailabilityLevel } from "./types";
 import { isHoliday, holidaysToBackgroundEvents, type PublicHoliday } from "./holidays";
 import styles from "./AppCalendar.module.css";
@@ -19,6 +19,9 @@ export interface AppCalendarProps {
   slotDuration?: string;
   onSelectSlot?: (start: Date, end: Date) => void;
   onEventClick?: (info: EventClickArg) => void;
+  /** Fires whenever the visible date range changes (e.g. prev/next/today), so callers can
+   * fetch data — like public holidays — for newly-visited years. */
+  onVisibleRangeChange?: (start: Date, end: Date) => void;
   /** Renders the green/yellow/red day-availability dot, matching the existing indicator convention. */
   getDayAvailability?: (date: Date) => AvailabilityLevel | null;
 }
@@ -46,6 +49,7 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
   slotDuration = "00:30:00",
   onSelectSlot,
   onEventClick,
+  onVisibleRangeChange,
   getDayAvailability,
 }) => {
   const resolvedInitialView = initialView ?? (mode === "view" ? "dayGridMonth" : "timeGridWeek");
@@ -61,6 +65,10 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
 
   const handleSelect = (selectInfo: DateSelectArg) => {
     onSelectSlot?.(selectInfo.start, selectInfo.end);
+  };
+
+  const handleDatesSet = (arg: DatesSetArg) => {
+    onVisibleRangeChange?.(arg.start, arg.end);
   };
 
   const dayCellClassNames = (arg: { date: Date }): string[] => {
@@ -91,6 +99,7 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
         editable={mode === "manage"}
         selectAllow={selectAllow}
         select={handleSelect}
+        datesSet={handleDatesSet}
         eventClick={onEventClick}
         events={allEvents}
         businessHours={businessHours}
