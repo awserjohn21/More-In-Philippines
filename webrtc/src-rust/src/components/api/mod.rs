@@ -9,3 +9,5 @@ pub mod badge;
 pub mod screening;
 pub mod superadmin_screening;
 pub mod lawyer_onboarding;
+pub mod tech_admin_onboarding;
+pub mod support_tickets;

@@ -25,7 +25,16 @@ use crate::components::authentication::global_auth::{get_challenge, logout_user,
 use crate::components::authentication::client_auth::verify_login;
 use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promote_user, verify_id, sign_lawyer};
 use crate::components::authentication::super_admin_auth::verify_super_admin_login;
+use crate::components::authentication::tech_admin_auth::{register_tech_admin, verify_tech_admin_login};
 use crate::components::api::lawyer_onboarding::{list_pending, get_detail, approve_lawyer, reject_lawyer, delete_lawyer};
+use crate::components::api::tech_admin_onboarding::{
+    list_pending_tech_admins, get_tech_admin_detail, approve_tech_admin, reject_tech_admin,
+    delete_tech_admin, list_tech_admins, set_head_tech_admin,
+};
+use crate::components::api::support_tickets::{
+    create_ticket, list_tickets, claim_ticket, unclaim_ticket, resolve_ticket, reassign_ticket,
+    escalate_ticket, get_escalation_history,
+};
 use crate::components::api::superadmin_screening::{list_screenings, get_screening, approve_screening, reject_screening};
 use crate::components::api::approval_status::get_approval_status;
 use crate::components::api::badge::get_lawyer_badge;
@@ -39,6 +48,7 @@ use crate::components::api::aws::{get_upload_url, get_pro_bono_upload_url, get_a
 use crate::components::services::screening_inference::GemmaOnnxClient;
 use crate::components::services::screening_processor::start_screening_worker;
 use crate::components::services::affidavit_processor::start_affidavit_worker;
+use crate::components::services::ticket_sla_worker::start_sla_worker;
 
 /// Health check endpoint. Returns 200 with body "ok".
 /// Used by the docker-compose backend healthcheck (`curl /health`) to gate startup.
@@ -137,6 +147,10 @@ async fn main() -> std::io::Result<()> {
             }
         }
     }
+
+    // Ticket SLA flagging worker — visual-only, no external client to load, so it's
+    // unconditional unlike the ML workers above.
+    start_sla_worker(pool.clone());
 
     // Initialize WebSocket server
     let server = WebSocketManager::new(pool.clone()).start();
@@ -237,6 +251,10 @@ async fn main() -> std::io::Result<()> {
             // Super Admin Authentication
             .route("/api/login/verify_super_admin", web::post().to(verify_super_admin_login))
 
+            // Tech Admin Authentication
+            .route("/api/tech_admin/signup", web::post().to(register_tech_admin))
+            .route("/api/login/verify_tech_admin", web::post().to(verify_tech_admin_login))
+
             // Super Admin — Lawyer Onboarding
             .route("/api/superadmin/lawyers", web::get().to(list_pending))
             .route("/api/superadmin/lawyers/{npub}/approve", web::post().to(approve_lawyer))
@@ -249,6 +267,25 @@ async fn main() -> std::io::Result<()> {
             .route("/api/superadmin/screenings/{id}/approve", web::post().to(approve_screening))
             .route("/api/superadmin/screenings/{id}/reject", web::post().to(reject_screening))
             .route("/api/superadmin/screenings/{id}", web::get().to(get_screening))
+
+            // Tech Admin — Onboarding review, roster, Head handoff
+            .route("/api/techadmin/pending", web::get().to(list_pending_tech_admins))
+            .route("/api/techadmin/pending/{npub}/approve", web::post().to(approve_tech_admin))
+            .route("/api/techadmin/pending/{npub}/reject", web::post().to(reject_tech_admin))
+            .route("/api/techadmin/pending/{npub}/delete", web::delete().to(delete_tech_admin))
+            .route("/api/techadmin/pending/{npub}", web::get().to(get_tech_admin_detail))
+            .route("/api/techadmin/roster", web::get().to(list_tech_admins))
+            .route("/api/techadmin/{npub}/set-head", web::post().to(set_head_tech_admin))
+
+            // Support Tickets
+            .route("/api/tickets", web::post().to(create_ticket))
+            .route("/api/tickets", web::get().to(list_tickets))
+            .route("/api/tickets/{id}/claim", web::post().to(claim_ticket))
+            .route("/api/tickets/{id}/unclaim", web::post().to(unclaim_ticket))
+            .route("/api/tickets/{id}/resolve", web::post().to(resolve_ticket))
+            .route("/api/tickets/{id}/reassign", web::post().to(reassign_ticket))
+            .route("/api/tickets/{id}/escalate", web::post().to(escalate_ticket))
+            .route("/api/tickets/{id}/escalation-history", web::get().to(get_escalation_history))
 
             // Lawyer — Badge and approval status
             .route("/api/lawyers/badge", web::get().to(get_lawyer_badge))
