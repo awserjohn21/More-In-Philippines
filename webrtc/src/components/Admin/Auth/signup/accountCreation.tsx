@@ -202,8 +202,7 @@ const AccountCreation = () => {
         return (
             <Box sx={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", bgcolor: "grey.50", px: 2 }}>
                 <Box sx={{ width: "100%", maxWidth: 460, bgcolor: "white", borderRadius: 3, border: "1px solid", borderColor: "divider", p: { xs: 3, sm: 4 }, boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }}>
-                    <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>Step 1 of 4</Typography>
-                    <LinearProgress variant="determinate" value={25} sx={{ mb: 3, borderRadius: 1 }} />
+                    <LinearProgress variant="determinate" value={50} sx={{ mb: 3, borderRadius: 1 }} />
 
                     <Typography variant="h5" sx={{ fontWeight: 700, mb: 0.5 }}>Tell us about yourself</Typography>
                     <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
@@ -298,6 +297,7 @@ const AccountCreation = () => {
         return (
             <Box sx={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", bgcolor: "grey.50", p: 2 }}>
                 <Box sx={{ width: "100%", maxWidth: 560, bgcolor: "white", borderRadius: 3, border: "1px solid", borderColor: "divider", p: { xs: 3, sm: 4 }, boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }}>
+                    <LinearProgress variant="determinate" value={75} sx={{ mb: 3, borderRadius: 1 }} />
                     <IdVerification
                         onNext={() => setPhase("keys")}
                         onPrev={() => setPhase("details")}
@@ -311,8 +311,7 @@ const AccountCreation = () => {
     return (
         <Box sx={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", bgcolor: "grey.50", p: 2 }}>
             <Box sx={{ width: "100%", maxWidth: 500, bgcolor: "white", borderRadius: 3, border: "1px solid", borderColor: "divider", p: { xs: 3, sm: 4 }, boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }}>
-                <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>Step 1 of 4</Typography>
-                <LinearProgress variant="determinate" value={25} sx={{ mb: 3, borderRadius: 1 }} />
+                <LinearProgress variant="determinate" value={100} sx={{ mb: 3, borderRadius: 1 }} />
 
                 {keyPhase === "idle" && (
                     <Stack spacing={3} sx={{ alignItems: "center" }}>
