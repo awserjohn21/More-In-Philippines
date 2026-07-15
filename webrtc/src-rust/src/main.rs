@@ -22,10 +22,10 @@ use crate::components::services::message_crypto::{self, ChatKey};
 use crate::components::websockets::video_conference::{ws_index, get_room_occupancy, WebSocketManager, reconcile_room_presence_on_startup};
 use crate::components::websockets::chat::{ws_dm, ChatManager};
 
-use crate::components::authentication::global_auth::{get_challenge, logout_user, register_user, verify_token, verify_bearer, refresh_token, bearer_auth_middleware, require_super_admin_role};
+use crate::components::authentication::global_auth::{get_challenge, logout_user, register_user, verify_token, verify_bearer, refresh_token, bearer_auth_middleware};
 use crate::components::authentication::client_auth::verify_login;
-use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promote_user, verify_id, sign_lawyer};
-use crate::components::authentication::super_admin_auth::verify_super_admin_login;
+use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promote_user, verify_id, sign_lawyer, require_lawyer_role};
+use crate::components::authentication::super_admin_auth::{verify_super_admin_login, require_super_admin_role};
 use crate::components::api::lawyer_onboarding::{list_pending, get_detail, approve_lawyer, reject_lawyer, delete_lawyer};
 use crate::components::api::superadmin_screening::{list_screenings, get_screening, approve_screening, reject_screening};
 use crate::components::api::approval_status::get_approval_status;
@@ -302,10 +302,12 @@ async fn main() -> std::io::Result<()> {
                         .route("/data", web::get().to(get_data))
                         .route("/approvals", web::get().to(fetch_approvals))
 
-                        // Only proves the token is valid, not that the user doing the rejection
-                        // So any authenticated user can approve/reject any approval id.
-                        .route("/approvals/{id}/approve", web::post().to(approve_request))
-                        .route("/approvals/{id}/reject", web::post().to(reject_request))
+                        .service(
+                            web::scope("/approvals/{id}")
+                                .wrap(from_fn(require_lawyer_role))
+                                .route("/approve", web::post().to(approve_request))
+                                .route("/reject", web::post().to(reject_request))
+                        )
 
                         .route("/add_unavailable_slot", web::post().to(add_unavailable_slot))
                         .route("/pro_bono_store", web::post().to(store_probono_docs))

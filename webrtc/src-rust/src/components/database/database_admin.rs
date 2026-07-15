@@ -101,19 +101,23 @@ pub async fn fetch_approvals (
 }
 
 /// Approves a specific approval request.
-/// 
+///
 /// Updates the request status to 'approved' and sets the `updated_at` timestamp.
-/// Requires a valid Bearer token and an ID in the URL path.
+/// Route is gated by `require_lawyer_role`; only the lawyer who owns the
+/// approval request may approve it.
 pub async fn approve_request(
-    _req: HttpRequest,
+    req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     path: web::Path<i64>,
 ) -> impl Responder {
+    let claims = claims_from_req(&req);
     let approval_id = path.into_inner();
 
     let result = sqlx::query!(
-        "UPDATE approval SET status = 'approved', updated_at = NOW() WHERE id = $1",
-        approval_id
+        "UPDATE approval SET status = 'approved', updated_at = NOW()
+         WHERE id = $1 AND lawyer_id = $2",
+        approval_id,
+        claims.user_id
     )
     .execute(pool.get_ref())
     .await;
@@ -132,19 +136,23 @@ pub async fn approve_request(
 
 
 /// Rejects a specific approval request.
-/// 
+///
 /// Updates the request status to 'rejected' and sets the `updated_at` timestamp.
-/// Requires a valid Bearer token and an ID in the URL path.
+/// Route is gated by `require_lawyer_role`; only the lawyer who owns the
+/// approval request may reject it.
 pub async fn reject_request(
-    _req: HttpRequest,
+    req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     path: web::Path<i64>,
 ) -> impl Responder {
+    let claims = claims_from_req(&req);
     let approval_id = path.into_inner();
 
     let result = sqlx::query!(
-        "UPDATE approval SET status = 'rejected', updated_at = NOW() WHERE id = $1",
-        approval_id
+        "UPDATE approval SET status = 'rejected', updated_at = NOW()
+         WHERE id = $1 AND lawyer_id = $2",
+        approval_id,
+        claims.user_id
     )
     .execute(pool.get_ref())
     .await;

@@ -1,9 +1,10 @@
 use actix_web::{http::StatusCode, web, HttpResponse, Responder};
 use actix_web::cookie::{Cookie, SameSite, time::{OffsetDateTime, Duration}};
 use chrono::{Utc, Duration as ChronoDuration};
+use tracing::warn;
 
 use crate::components::structs::auth::{VerifyLoginRequest, ChallengeStore, UserInfo};
-use crate::components::authentication::global_auth::{verify_signature, create_jwt, extract_jti};
+use crate::components::authentication::global_auth::{verify_signature, create_jwt, extract_jti, claims_from_req};
 use crate::components::enums::auth::TokenType;
 
 fn error_response(status: StatusCode, error: &str, code: &str) -> HttpResponse {
@@ -115,4 +116,30 @@ pub async fn verify_super_admin_login(
             "npub": user.npub,
             "token": access_token
         }))
+}
+
+/// `middleware::from_fn` guard for scopes that require the `super_admin` role.
+///
+/// Reads the `Claims` already inserted by `bearer_auth_middleware` — does NOT
+/// decode the bearer token itself. Must be registered *before*
+/// `bearer_auth_middleware` in `.wrap()` order, since actix runs middleware in
+/// reverse of registration (last `.wrap()` = first to execute): `.wrap(from_fn(
+/// require_super_admin_role)).wrap(from_fn(bearer_auth_middleware))` — bearer
+/// auth executes first and populates `Claims`, then this reads them.
+pub async fn require_super_admin_role(
+    req: actix_web::dev::ServiceRequest,
+    next: actix_web::middleware::Next<impl actix_web::body::MessageBody + 'static>,
+) -> Result<actix_web::dev::ServiceResponse<actix_web::body::BoxBody>, actix_web::Error> {
+    let claims = claims_from_req(req.request());
+
+    if claims.role != "super_admin" {
+        warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] super admin access denied");
+        let resp = HttpResponse::Forbidden().json(serde_json::json!({
+            "error": "Super admin access required",
+            "code": "FORBIDDEN"
+        }));
+        return Ok(req.into_response(resp).map_into_boxed_body());
+    }
+
+    next.call(req).await.map(|res| res.map_into_boxed_body())
 }
