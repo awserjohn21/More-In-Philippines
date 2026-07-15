@@ -410,11 +410,11 @@ This generates:
 
 > **Testing from a phone / another device on your LAN:** the cert generated above is only valid for
 > `localhost`, `127.0.0.1`, and `::1` — a phone connecting to your machine's LAN IP (e.g.
-> `https://192.168.1.76:5173`) will get a TLS hostname-mismatch error even with the mkcert CA trusted,
+> `https://192.168.x.xx:xxxx`) will get a TLS hostname-mismatch error even with the mkcert CA trusted,
 > because the certificate itself has no SAN entry for that IP. To fix this:
 > 1. Regenerate the cert **including your LAN IP** as an extra argument:
 >    ```sh
->    mkcert localhost 127.0.0.1 ::1 192.168.1.76   # replace with your actual LAN IP
+>    mkcert localhost 127.0.0.1 ::1 192.168.x.xxx  # replace with your actual LAN IP
 >    ```
 >    Re-run the symlink step above afterward if you also run the backend from `src-rust/`.
 > 2. Install the mkcert root CA on the phone: find it with `mkcert -CAROOT`, then transfer the
