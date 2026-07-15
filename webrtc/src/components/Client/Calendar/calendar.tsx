@@ -289,7 +289,7 @@ export default function Calendar() {
     setError(null);
 
     try {
-      const response = await api.get(`/lawyer_unavailable_slots/${lawyerId}`);
+      const response = await api.get(`/db_api/lawyer_unavailable_slots/${lawyerId}`);
       const apiSlots = response.data as UnavailableSlotsWithNpub;
 
       const nostrSlots = await fetchLawyerNostrCalendarEvents({
@@ -319,7 +319,7 @@ export default function Calendar() {
     setBookingsError(null);
 
     try {
-      const response = await api.get(`/get_my_bookings/${lawyerId}`);
+      const response = await api.get(`/db_api/get_my_bookings/${lawyerId}`);
       const data = response.data;
 
       const upcoming = (data || []).filter((b: any) => new Date(b.start_time) >= new Date());
