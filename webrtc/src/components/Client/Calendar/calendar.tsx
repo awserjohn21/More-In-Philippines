@@ -24,8 +24,9 @@ import OnchainPaymentModal from "./OnchainPaymentModal";
 import { showAlert } from "../../Utils/AlertContext";
 import AppCalendar from "../../Calendar/AppCalendar";
 import { unavailableSlotToEvent } from "../../Calendar/types";
-import { fetchHolidays, isHoliday, type PublicHoliday } from "../../Calendar/holidays";
+import { isHoliday } from "../../Calendar/holidays";
 import { detectUserCountry } from "../../Calendar/timezone";
+import { useHolidays } from "../../Calendar/useHolidays";
 import {
   Box,
   Typography,
@@ -158,7 +159,7 @@ export default function Calendar() {
   const [unavailableSlots, setUnavailableSlots] = useState<UnavailableSlot[]>([]);
   const [lawyerNpub, setLawyerNpub] = useState<string | null>(null);
   const [myBookings, setMyBookings] = useState<any[]>([]);
-  const [holidays, setHolidays] = useState<PublicHoliday[]>([]);
+  const { holidays, onVisibleRangeChange } = useHolidays(detectUserCountry() ?? "PH");
 
   // -- loading / error
   const [loading, setLoading] = useState(false);
@@ -371,13 +372,6 @@ export default function Calendar() {
     }
   }, [lawyerId]);
 
-  // Public holidays for the viewer's detected country (best-effort, non-blocking).
-  useEffect(() => {
-    const year = new Date().getFullYear();
-    const countryCode = detectUserCountry() ?? "PH";
-    fetchHolidays(year, countryCode).then(setHolidays);
-  }, []);
-
   useEffect(() => {
     fetchUnavailableSlots();
     fetchMyBookings();
@@ -518,6 +512,7 @@ export default function Calendar() {
           initialView="dayGridMonth"
           events={monthViewEvents}
           holidays={holidays}
+          onVisibleRangeChange={onVisibleRangeChange}
           getDayAvailability={(day) =>
             isBefore(startOfDay(day), startOfDay(new Date())) ? null : getAvailabilityIndicator(day)
           }

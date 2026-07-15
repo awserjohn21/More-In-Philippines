@@ -1,6 +1,7 @@
 // src/main.rs
 mod config;
 mod database;
+mod errors;
 mod handlers;
 mod models;
 mod services;
@@ -10,22 +11,53 @@ use actix_cors::Cors;
 use actix_files::Files;
 use actix_web::{web, App, HttpServer};
 use dotenv::dotenv;
+use openssl::ssl::{SslAcceptor, SslFiletype, SslMethod};
+use tracing_subscriber::{fmt, EnvFilter};
 
 use config::Config;
 use database::Database;
 use handlers::*;
 
-use crate::services::btcpay::init_btcpay_onchain_table;
 use crate::handlers::btcpay_onchain;
+use crate::services::btcpay::init_btcpay_onchain_table;
+
+fn init_logging() {
+    let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+
+    let log_format = std::env::var("LOG_FORMAT")
+        .unwrap_or_else(|_| "pretty".to_string())
+        .to_lowercase();
+
+    match log_format.as_str() {
+        "json" => {
+            fmt()
+                .with_env_filter(env_filter)
+                .with_target(false)
+                .json()
+                .init();
+        }
+        _ => {
+            fmt()
+                .with_env_filter(env_filter)
+                .with_target(false)
+                .compact()
+                .init();
+        }
+    }
+}
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
     dotenv().ok();
+    init_logging();
 
     let config = Config::from_env().expect("Failed to load configuration");
-    let db = Database::init(&config.database_url).await.expect("Failed to initialize database");
+    let db = Database::init(&config.database_url)
+        .await
+        .expect("Failed to initialize database");
 
-    init_btcpay_onchain_table(&db.pool).await
+    init_btcpay_onchain_table(&db.pool)
+        .await
         .expect("Failed to create btcpay_onchain_payments table");
 
     // Lightning invoice cleanup loop
@@ -61,9 +93,11 @@ async fn main() -> std::io::Result<()> {
         }
     });
 
-    config.print_startup_info();
+    let use_https = std::env::var("USE_HTTPS").unwrap_or_else(|_| "true".to_string()) == "true";
 
-    HttpServer::new(move || {
+    config.print_startup_info(use_https);
+
+    let app_factory = move || {
         let cors = Cors::default()
             .allow_any_origin()
             .allowed_methods(vec!["GET", "POST", "DELETE"])
@@ -76,10 +110,27 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::new(db.clone()))
             .configure(configure_routes)
             .service(Files::new("/", "./frontend").index_file("index.html"))
-    })
-    .bind(("0.0.0.0", 8084))?
-    .run()
-    .await
+    };
+
+    if use_https {
+        let mut builder = SslAcceptor::mozilla_intermediate(SslMethod::tls()).unwrap();
+        builder
+            .set_private_key_file("localhost+2-key.pem", SslFiletype::PEM)
+            .unwrap();
+        builder
+            .set_certificate_chain_file("localhost+2.pem")
+            .unwrap();
+
+        HttpServer::new(app_factory)
+            .bind_openssl(("0.0.0.0", 8084), builder)?
+            .run()
+            .await
+    } else {
+        HttpServer::new(app_factory)
+            .bind(("0.0.0.0", 8084))?
+            .run()
+            .await
+    }
 }
 
 fn configure_routes(cfg: &mut web::ServiceConfig) {
@@ -87,14 +138,12 @@ fn configure_routes(cfg: &mut web::ServiceConfig) {
         // Lightning invoice endpoints
         .service(invoice::generate_invoice)
         .service(invoice::check_payment)
-
         // Monthly pro bono endpoints
         .service(probono::generate_monthly_probono_code)
         .service(probono::get_lawyer_monthly_probono_codes)
         .service(probono::validate_monthly_probono_code)
         .service(probono::use_monthly_probono_code)
         .service(probono::get_user_probono_usage)
-
         // On-chain payment endpoints
         .service(btcpay_onchain::generate_onchain_payment)
         .service(btcpay_onchain::check_onchain_payment)
