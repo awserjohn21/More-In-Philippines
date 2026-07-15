@@ -20,7 +20,10 @@ use crate::components::enums::auth::TokenType;
 use crate::components::structs::auth::{ChallengeStore, VerifyLoginRequest};
 use crate::components::structs::support_ticket::RegisterTechAdminRequest;
 
-use actix_web::cookie::{time::{Duration, OffsetDateTime}, Cookie, SameSite};
+use actix_web::cookie::{
+    time::{Duration, OffsetDateTime},
+    Cookie, SameSite,
+};
 use chrono::Utc;
 
 fn error_response(status: StatusCode, error: &str, code: &str) -> HttpResponse {
@@ -57,7 +60,11 @@ pub async fn register_tech_admin(
         Ok(u) => u,
         Err(e) => {
             error!(error = ?e, npub = %form.npub, "[TECH_ADMIN] signup insert failed");
-            return error_response(StatusCode::INTERNAL_SERVER_ERROR, "Failed to register", "SIGNUP_FAILED");
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to register",
+                "SIGNUP_FAILED",
+            );
         }
     };
 
@@ -79,7 +86,11 @@ pub async fn register_tech_admin(
 
     if let Err(e) = tx.commit().await {
         error!(error = ?e, user_id = user.id, "[TECH_ADMIN] signup commit failed");
-        return error_response(StatusCode::INTERNAL_SERVER_ERROR, "Failed to register", "SIGNUP_FAILED");
+        return error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to register",
+            "SIGNUP_FAILED",
+        );
     }
 
     info!(user_id = user.id, npub = %user.npub, "[TECH_ADMIN] signup complete, pending approval");
@@ -104,16 +115,30 @@ pub async fn verify_tech_admin_login(
 
     let challenge = match challenges.remove(&form.npub) {
         Some(ch) => ch,
-        None => return error_response(StatusCode::UNAUTHORIZED, "No challenge found or expired", "CHALLENGE_NOT_FOUND"),
+        None => {
+            return error_response(
+                StatusCode::UNAUTHORIZED,
+                "No challenge found or expired",
+                "CHALLENGE_NOT_FOUND",
+            )
+        }
     };
     drop(challenges);
 
     if form.event.content != challenge {
-        return error_response(StatusCode::UNAUTHORIZED, "Challenge mismatch", "CHALLENGE_MISMATCH");
+        return error_response(
+            StatusCode::UNAUTHORIZED,
+            "Challenge mismatch",
+            "CHALLENGE_MISMATCH",
+        );
     }
 
     if !verify_signature(&form.event, &form.signature) {
-        return error_response(StatusCode::UNAUTHORIZED, "Invalid signature", "INVALID_SIGNATURE");
+        return error_response(
+            StatusCode::UNAUTHORIZED,
+            "Invalid signature",
+            "INVALID_SIGNATURE",
+        );
     }
 
     let maybe_user = sqlx::query!(
@@ -126,7 +151,9 @@ pub async fn verify_tech_admin_login(
 
     let user = match maybe_user {
         Ok(Some(u)) if u.is_tech_admin => u,
-        Ok(_) => return error_response(StatusCode::FORBIDDEN, "Not a tech admin", "NOT_TECH_ADMIN"),
+        Ok(_) => {
+            return error_response(StatusCode::FORBIDDEN, "Not a tech admin", "NOT_TECH_ADMIN")
+        }
         Err(e) => {
             error!(error = ?e, "[TECH_ADMIN] DB error during login");
             return error_response(StatusCode::INTERNAL_SERVER_ERROR, "DB error", "DB_ERROR");
@@ -146,22 +173,48 @@ pub async fn verify_tech_admin_login(
     }
 
     let access_token = match create_jwt_with_head(
-        user.npub.clone(), user.id, "tech_admin".to_string(), TokenType::Access, user.is_head_tech_admin,
+        user.npub.clone(),
+        user.id,
+        "tech_admin".to_string(),
+        TokenType::Access,
+        user.is_head_tech_admin,
     ) {
         Ok(t) => t,
-        Err(_) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, "Failed to create access token", "TOKEN_CREATION_FAILED"),
+        Err(_) => {
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to create access token",
+                "TOKEN_CREATION_FAILED",
+            )
+        }
     };
 
     let refresh_token = match create_jwt_with_head(
-        user.npub.clone(), user.id, "tech_admin".to_string(), TokenType::Refresh, user.is_head_tech_admin,
+        user.npub.clone(),
+        user.id,
+        "tech_admin".to_string(),
+        TokenType::Refresh,
+        user.is_head_tech_admin,
     ) {
         Ok(t) => t,
-        Err(_) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, "Failed to create refresh token", "REFRESH_TOKEN_CREATION_FAILED"),
+        Err(_) => {
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to create refresh token",
+                "REFRESH_TOKEN_CREATION_FAILED",
+            )
+        }
     };
 
     let jti = match extract_jti(&refresh_token).await {
         Some(j) => j,
-        None => return error_response(StatusCode::INTERNAL_SERVER_ERROR, "Failed to extract JTI", "REFRESH_TOKEN_JTI_FAILED"),
+        None => {
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to extract JTI",
+                "REFRESH_TOKEN_JTI_FAILED",
+            )
+        }
     };
 
     let refresh_cookie = Cookie::build("refresh_token_tech_admin", refresh_token.clone())
@@ -192,7 +245,11 @@ pub async fn verify_tech_admin_login(
         return error_response(StatusCode::INTERNAL_SERVER_ERROR, "Failed to store refresh token", "REFRESH_TOKEN_STORE_FAILED");
     }
 
-    info!(user_id = user.id, is_head = user.is_head_tech_admin, "[TECH_ADMIN] login successful");
+    info!(
+        user_id = user.id,
+        is_head = user.is_head_tech_admin,
+        "[TECH_ADMIN] login successful"
+    );
 
     HttpResponse::Ok()
         .cookie(refresh_cookie)

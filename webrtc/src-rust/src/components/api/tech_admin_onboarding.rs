@@ -20,7 +20,9 @@ async fn resolve_image_key(key: &Option<String>) -> Option<String> {
     }
 }
 
-pub fn require_tech_admin(req: &HttpRequest) -> Result<crate::components::structs::auth::Claims, HttpResponse> {
+pub fn require_tech_admin(
+    req: &HttpRequest,
+) -> Result<crate::components::structs::auth::Claims, HttpResponse> {
     let claims = check_auth_bearer(req)?;
     if claims.role != "tech_admin" {
         return Err(HttpResponse::Forbidden().json(serde_json::json!({
@@ -33,7 +35,9 @@ pub fn require_tech_admin(req: &HttpRequest) -> Result<crate::components::struct
 
 /// Head Tech Admin OR Super Admin — Super Admin retains override power over the approval
 /// queue and Head handoff, per the product doc.
-pub fn require_head_tech_admin(req: &HttpRequest) -> Result<crate::components::structs::auth::Claims, HttpResponse> {
+pub fn require_head_tech_admin(
+    req: &HttpRequest,
+) -> Result<crate::components::structs::auth::Claims, HttpResponse> {
     let claims = check_auth_bearer(req)?;
     if claims.role == "super_admin" || (claims.role == "tech_admin" && claims.is_head) {
         return Ok(claims);
@@ -228,10 +232,12 @@ pub async fn reject_tech_admin(
         Ok(r) if r.rows_affected() == 0 => HttpResponse::NotFound().json(serde_json::json!({
             "error": "Tech admin not found", "code": "NOT_FOUND"
         })),
-        Ok(_) => HttpResponse::Ok().json(serde_json::json!({ "status": "ok", "message": "Tech admin rejected" })),
+        Ok(_) => HttpResponse::Ok()
+            .json(serde_json::json!({ "status": "ok", "message": "Tech admin rejected" })),
         Err(e) => {
             error!(error = ?e, "[TECH_ADMIN] DB error rejecting tech admin");
-            HttpResponse::InternalServerError().json(serde_json::json!({ "error": "DB error", "code": "DB_ERROR" }))
+            HttpResponse::InternalServerError()
+                .json(serde_json::json!({ "error": "DB error", "code": "DB_ERROR" }))
         }
     }
 }
@@ -260,7 +266,8 @@ pub async fn delete_tech_admin(
         Ok(_) => HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })),
         Err(e) => {
             error!(error = ?e, "[TECH_ADMIN] DB error deleting tech admin");
-            HttpResponse::InternalServerError().json(serde_json::json!({ "error": "DB error", "code": "DB_ERROR" }))
+            HttpResponse::InternalServerError()
+                .json(serde_json::json!({ "error": "DB error", "code": "DB_ERROR" }))
         }
     }
 }
@@ -296,7 +303,8 @@ pub async fn list_tech_admins(req: HttpRequest, pool: web::Data<PgPool>) -> impl
         Ok(items) => HttpResponse::Ok().json(items),
         Err(e) => {
             error!(error = ?e, "[TECH_ADMIN] DB error fetching tech admin roster");
-            HttpResponse::InternalServerError().json(serde_json::json!({ "error": "DB error", "code": "DB_ERROR" }))
+            HttpResponse::InternalServerError()
+                .json(serde_json::json!({ "error": "DB error", "code": "DB_ERROR" }))
         }
     }
 }
@@ -321,16 +329,19 @@ pub async fn set_head_tech_admin(
         Ok(t) => t,
         Err(e) => {
             error!(error = ?e, "[TECH_ADMIN] DB error starting set-head transaction");
-            return HttpResponse::InternalServerError().json(serde_json::json!({ "error": "DB error", "code": "DB_ERROR" }));
+            return HttpResponse::InternalServerError()
+                .json(serde_json::json!({ "error": "DB error", "code": "DB_ERROR" }));
         }
     };
 
-    if let Err(e) = sqlx::query!("UPDATE users SET is_head_tech_admin = false WHERE is_head_tech_admin = true")
-        .execute(&mut *tx)
-        .await
+    if let Err(e) =
+        sqlx::query!("UPDATE users SET is_head_tech_admin = false WHERE is_head_tech_admin = true")
+            .execute(&mut *tx)
+            .await
     {
         error!(error = ?e, "[TECH_ADMIN] DB error unsetting current head");
-        return HttpResponse::InternalServerError().json(serde_json::json!({ "error": "DB error", "code": "DB_ERROR" }));
+        return HttpResponse::InternalServerError()
+            .json(serde_json::json!({ "error": "DB error", "code": "DB_ERROR" }));
     }
 
     let updated = sqlx::query!(
@@ -352,14 +363,17 @@ pub async fn set_head_tech_admin(
         Ok(_) => {}
         Err(e) => {
             error!(error = ?e, "[TECH_ADMIN] DB error setting new head");
-            return HttpResponse::InternalServerError().json(serde_json::json!({ "error": "DB error", "code": "DB_ERROR" }));
+            return HttpResponse::InternalServerError()
+                .json(serde_json::json!({ "error": "DB error", "code": "DB_ERROR" }));
         }
     }
 
     if let Err(e) = tx.commit().await {
         error!(error = ?e, "[TECH_ADMIN] DB error committing set-head");
-        return HttpResponse::InternalServerError().json(serde_json::json!({ "error": "DB error", "code": "DB_ERROR" }));
+        return HttpResponse::InternalServerError()
+            .json(serde_json::json!({ "error": "DB error", "code": "DB_ERROR" }));
     }
 
-    HttpResponse::Ok().json(serde_json::json!({ "status": "ok", "message": "Head tech admin updated" }))
+    HttpResponse::Ok()
+        .json(serde_json::json!({ "status": "ok", "message": "Head tech admin updated" }))
 }

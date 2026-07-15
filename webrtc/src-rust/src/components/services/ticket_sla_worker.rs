@@ -12,9 +12,13 @@ const URGENT_AGE_SECS: i64 = 14_400; // 4h placeholder default — tune with the
 /// Starts the SLA-flagging background worker.
 pub fn start_sla_worker(pool: PgPool) {
     let poll_ms = std::env::var("SLA_WORKER_POLL_MS")
-        .ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(POLL_MS);
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(POLL_MS);
     let urgent_age_secs = std::env::var("SLA_URGENT_AGE_SECS")
-        .ok().and_then(|v| v.parse::<i64>().ok()).unwrap_or(URGENT_AGE_SECS);
+        .ok()
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(URGENT_AGE_SECS);
 
     tokio::spawn(async move {
         worker_loop(pool, poll_ms, urgent_age_secs).await;
@@ -22,7 +26,10 @@ pub fn start_sla_worker(pool: PgPool) {
 }
 
 async fn worker_loop(pool: PgPool, poll_ms: u64, urgent_age_secs: i64) {
-    info!("[ticket_sla] worker started (poll={}ms, urgent_age={}s)", poll_ms, urgent_age_secs);
+    info!(
+        "[ticket_sla] worker started (poll={}ms, urgent_age={}s)",
+        poll_ms, urgent_age_secs
+    );
     loop {
         if let Err(e) = flag_overdue_tickets(&pool, urgent_age_secs).await {
             error!("[ticket_sla] sweep failed: {e}");
@@ -47,7 +54,10 @@ async fn flag_overdue_tickets(pool: &PgPool, urgent_age_secs: i64) -> Result<(),
     .await?;
 
     if result.rows_affected() > 0 {
-        info!("[ticket_sla] flagged {} ticket(s) as needs_attention", result.rows_affected());
+        info!(
+            "[ticket_sla] flagged {} ticket(s) as needs_attention",
+            result.rows_affected()
+        );
     }
 
     Ok(())

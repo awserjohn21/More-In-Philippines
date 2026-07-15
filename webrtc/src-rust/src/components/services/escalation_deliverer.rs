@@ -40,8 +40,12 @@ struct GithubIssueRequest {
 /// Never lets a delivery failure block the escalation itself — callers should mark the
 /// ticket escalated first and treat `DeliveryResult` as informational.
 pub async fn deliver_escalation(ctx: &EscalationContext<'_>) -> DeliveryResult {
-    let token = std::env::var("MAINTAINER_GITHUB_TOKEN").ok().filter(|t| !t.is_empty());
-    let repo = std::env::var("MAINTAINER_ESCALATION_REPO").ok().filter(|r| !r.is_empty());
+    let token = std::env::var("MAINTAINER_GITHUB_TOKEN")
+        .ok()
+        .filter(|t| !t.is_empty());
+    let repo = std::env::var("MAINTAINER_ESCALATION_REPO")
+        .ok()
+        .filter(|r| !r.is_empty());
 
     match (token, repo) {
         (Some(token), Some(repo)) => deliver_via_github(ctx, &token, &repo).await,
@@ -77,19 +81,29 @@ fn build_issue_body(ctx: &EscalationContext<'_>) -> String {
     // GitHub's issue renderer doesn't reliably support data: URI images — link back to the
     // ticket detail view instead of trying to embed the screenshot.
     if ctx.has_screenshot {
-        body.push_str(&format!("\n\nScreenshot attached to the ticket — view at {}", ctx.dashboard_url));
+        body.push_str(&format!(
+            "\n\nScreenshot attached to the ticket — view at {}",
+            ctx.dashboard_url
+        ));
     }
 
     body
 }
 
-async fn deliver_via_github(ctx: &EscalationContext<'_>, token: &str, repo: &str) -> DeliveryResult {
+async fn deliver_via_github(
+    ctx: &EscalationContext<'_>,
+    token: &str,
+    repo: &str,
+) -> DeliveryResult {
     let url = format!("https://api.github.com/repos/{}/issues", repo);
 
     let payload = GithubIssueRequest {
         title: ctx.escalation_title.to_string(),
         body: build_issue_body(ctx),
-        labels: vec![format!("urgency:{}", ctx.urgency), "source:autodrafter-host".to_string()],
+        labels: vec![
+            format!("urgency:{}", ctx.urgency),
+            "source:autodrafter-host".to_string(),
+        ],
     };
 
     let client = reqwest::Client::new();
@@ -106,7 +120,10 @@ async fn deliver_via_github(ctx: &EscalationContext<'_>, token: &str, repo: &str
         Ok(resp) if resp.status().is_success() => {
             match resp.json::<serde_json::Value>().await {
                 Ok(json) => {
-                    let issue_url = json.get("html_url").and_then(|v| v.as_str()).map(|s| s.to_string());
+                    let issue_url = json
+                        .get("html_url")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string());
                     info!(ticket_id = ctx.ticket_id, issue_url = ?issue_url, "[ESCALATION] GitHub issue created");
                     DeliveryResult {
                         delivery_status: "github_issue".to_string(),
@@ -116,7 +133,10 @@ async fn deliver_via_github(ctx: &EscalationContext<'_>, token: &str, repo: &str
                 Err(e) => {
                     // Never log the Authorization header — only the parse failure itself.
                     error!(error = ?e, ticket_id = ctx.ticket_id, "[ESCALATION] GitHub issue created but response body couldn't be parsed");
-                    DeliveryResult { delivery_status: "failed".to_string(), reference_url: None }
+                    DeliveryResult {
+                        delivery_status: "failed".to_string(),
+                        reference_url: None,
+                    }
                 }
             }
         }
@@ -124,11 +144,17 @@ async fn deliver_via_github(ctx: &EscalationContext<'_>, token: &str, repo: &str
             let status = resp.status();
             let body_text = resp.text().await.unwrap_or_default();
             warn!(ticket_id = ctx.ticket_id, status = %status, body = %body_text, "[ESCALATION] GitHub API returned an error status");
-            DeliveryResult { delivery_status: "failed".to_string(), reference_url: None }
+            DeliveryResult {
+                delivery_status: "failed".to_string(),
+                reference_url: None,
+            }
         }
         Err(e) => {
             error!(error = ?e, ticket_id = ctx.ticket_id, "[ESCALATION] GitHub API request failed");
-            DeliveryResult { delivery_status: "failed".to_string(), reference_url: None }
+            DeliveryResult {
+                delivery_status: "failed".to_string(),
+                reference_url: None,
+            }
         }
     }
 }
