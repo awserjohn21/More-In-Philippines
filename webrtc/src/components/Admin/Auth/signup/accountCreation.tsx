@@ -29,15 +29,15 @@ const requirements = [
     {
         icon: <BadgeIcon sx={{ fontSize: 28, color: "#1565c0" }} />,
         bg: "#e3f2fd",
-        label: "Name, Country & Lawyer ID",
-        detail: "Your legal name, country of practice, and a photo of your lawyer ID card — used to route you to the right verification path.",
+        label: "Name, Country, Address & Lawyer ID",
+        detail: "Your legal name, country of practice, address, and a photo of your lawyer ID card — used to route you to the right verification path.",
     },
 ];
 
 /**
- * Lawyer Sign Up — the entire signup flow. Captures name, country, and a lawyer ID
- * photo, then generates the Nostr keypair to create the account. That's it — there
- * is no next wizard step.
+ * Lawyer Sign Up — the entire signup flow. Captures name, country, address, and a
+ * lawyer ID photo, then generates the Nostr keypair to create the account. That's
+ * it — there is no next wizard step.
  *
  * Affidavit generation/submission and face verification are out of scope here for
  * now; they're deferred to a later part of the program (the lawyer profile), not
@@ -97,7 +97,7 @@ const AccountCreation = () => {
         }
     };
 
-    const detailsValid = formData.fullName.trim() && formData.country.trim() && formData.idCardImage;
+    const detailsValid = formData.fullName.trim() && formData.country.trim() && formData.address.trim() && formData.idCardImage;
 
     const handleSignup = async () => {
         setKeyPhase("generating");
@@ -231,6 +231,14 @@ const AccountCreation = () => {
                                 </li>
                             )}
                             renderInput={(params) => <TextField {...params} label="Country" size="small" fullWidth />}
+                        />
+
+                        <TextField
+                            label="Address"
+                            size="small"
+                            fullWidth
+                            value={formData.address}
+                            onChange={(e) => setFormData("address", e.target.value)}
                         />
 
                         <Box
