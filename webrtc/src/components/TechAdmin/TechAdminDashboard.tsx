@@ -163,7 +163,7 @@ function TechAdminDashboard() {
       )}
 
       <Card sx={{ p: 2 }}>
-        <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
+        <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center", mb: 1 }}>
           <Tabs value={bucket} onChange={(_e, v) => setBucket(v)}>
             <Tab label="Free" value="free" />
             <Tab label="Ongoing" value="ongoing" />
@@ -185,7 +185,7 @@ function TechAdminDashboard() {
         <Stack spacing={2}>
           {tickets.map((t) => (
             <Box key={t.id} sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1, p: 2 }}>
-              <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.5 }}>
+              <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 0.5 }}>
                 <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>#{t.id} {t.title}</Typography>
                 {t.is_urgent && <Chip size="small" color="error" label="Urgent" />}
                 {t.needs_attention && <Chip size="small" color="warning" label="Overdue" />}
@@ -204,7 +204,7 @@ function TechAdminDashboard() {
                 </Typography>
               )}
 
-              <Stack direction="row" spacing={1} flexWrap="wrap">
+              <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap" }}>
                 {bucket === "free" && <Button size="small" variant="contained" onClick={() => act("claim", t.id)}>Claim</Button>}
                 {bucket === "ongoing" && (
                   <>
