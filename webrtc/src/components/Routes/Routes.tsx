@@ -17,6 +17,7 @@ import LawyersPage from '../Client/Lawyers/lawyers';
 import LawyerCalendar from '../Admin/Calendar/LawyerCalendar';
 import BookingRequestsPage from '../Admin/Calendar/BookingRequestsPage';
 import ApprovalRequests from '../Admin/Approvals/ApprovalRequestsPage';
+import BugReportPage from '../Admin/BugReporting/BugReportPage';
 import Profile from '../ProfileSettings/Profile';
 import CertificateScreeningPage from '../Screening/CertificateScreeningPage';
 import LawyerScreeningQueuePage from '../Screening/LawyerScreeningQueuePage';
@@ -108,6 +109,15 @@ function Main() {
           element={
             <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]}>
               <ApprovalRequests />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/admin/bug-report"
+          element={
+            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]}>
+              <BugReportPage />
             </ProtectedRoute>
           }
         />
