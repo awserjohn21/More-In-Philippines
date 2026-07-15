@@ -128,7 +128,11 @@ const AccountCreation = () => {
                     pubkey: pubkeyHex,
                     tags: [],
                 });
-                await publishMetadata(newNsec, formData.fullName);
+                await publishMetadata(newNsec, {
+                    displayName: formData.fullName,
+                    address: formData.address,
+                    country: formData.country,
+                });
                 await publishBadge(newNsec, badge.data);
             } catch (postSignupErr) {
                 console.error("[AccountCreation] post-signup publishing failed:", postSignupErr);
