@@ -35,7 +35,7 @@ async function uploadFakeQrPhoto() {
 
 describe('IdVerification (IBP QR-scan step)', () => {
   beforeEach(() => {
-    useIdState.setState({ formData: { id: '' } });
+    useIdState.setState({ formData: { id: '', liveCheckPhoto: '' } });
     mockedApi.post.mockReset();
     mockedShowAlert.mockReset();
   });

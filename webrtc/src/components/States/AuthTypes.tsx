@@ -31,6 +31,7 @@ export type ProfileType = {
 export type IdType = {
     formData: {
         id: string
+        liveCheckPhoto: string
     }
     setFormData: (key: string, value: string) => void
     clearFormData: () => void
@@ -54,9 +55,7 @@ export type AffidavitType = {
     formData: {
         npub: string              // populated from login before entering wizard
         submissionId: number | null
-        firstName: string
-        middleInitial: string
-        lastName: string
+        fullName: string
         country: string
         address: string
         idCardImage: string          // base64 data URL of the lawyer ID card
