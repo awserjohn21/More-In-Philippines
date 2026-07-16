@@ -77,8 +77,9 @@ impl Config {
         )
     }
 
-    pub fn print_startup_info(&self) {
-        println!("🚀 Lightning Paywall running at http://localhost:8084");
+    pub fn print_startup_info(&self, use_https: bool) {
+        let protocol = if use_https { "https" } else { "http" };
+        println!("🚀 Lightning Paywall running at {protocol}://localhost:8084");
         println!("💰 Platform fee: {:.1}%", self.platform_fee_percentage);
         println!("🏦 Platform wallet: {}", self.platform_wallet);
         println!("₿  BTCPay Server: {}", self.btcpay_url);

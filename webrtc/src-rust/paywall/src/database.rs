@@ -1,34 +1,38 @@
 // src/database.rs
 use sqlx::{postgres::PgPoolOptions, Pool, Postgres};
 
+use crate::errors::AppError;
+
 #[derive(Clone)]
 pub struct Database {
     pub pool: Pool<Postgres>,
 }
 
 impl Database {
-    pub async fn init(database_url: &str) -> Result<Self, sqlx::Error> {
+    pub async fn init(database_url: &str) -> Result<Self, AppError> {
         let pool = PgPoolOptions::new()
             .max_connections(5)
             .connect(database_url)
             .await?;
 
-        println!("✅ Connected to database");
+        tracing::info!("Connected to database");
 
         Self::create_tables(&pool).await?;
 
         Ok(Self { pool })
     }
 
-    async fn create_tables(pool: &Pool<Postgres>) -> Result<(), sqlx::Error> {
+    async fn create_tables(pool: &Pool<Postgres>) -> Result<(), AppError> {
         Self::create_invoices_table(pool).await?;
         Self::create_probono_codes_table(pool).await?;
         Self::create_probono_monthly_usage_table(pool).await?;
         Ok(())
     }
 
-    async fn create_invoices_table(pool: &Pool<Postgres>) -> Result<(), sqlx::Error> {
-        sqlx::query(
+    async fn create_invoices_table(pool: &Pool<Postgres>) -> Result<(), AppError> {
+        setup_query(
+            pool,
+            "creating invoices table",
             r#"
             CREATE TABLE IF NOT EXISTS invoices (
                 id SERIAL PRIMARY KEY,
@@ -53,13 +57,14 @@ impl Database {
             )
             "#,
         )
-        .execute(pool)
         .await?;
 
         // Idempotent migration for a pre-existing table (mirrors
         // db/migrations/004_payment_utc_timestamps.sql) so a running dev environment picks up
         // the timestamptz conversion without a manual step.
-        sqlx::query(
+        setup_query(
+            pool,
+            "migrating invoices timestamps to UTC",
             r#"
             DO $$
             BEGIN
@@ -72,36 +77,49 @@ impl Database {
                         ALTER COLUMN forwarded_at TYPE timestamptz USING forwarded_at AT TIME ZONE 'UTC';
                 END IF;
             END $$;
+            "#,
+        )
+        .await?;
+
         // Lightning-forward retry columns. The CREATE TABLE IF NOT EXISTS above
         // won't add columns to a pre-existing table, so add them idempotently.
         // Mirrors the on-chain btcpay_onchain_payments retry fields
         // (forward_attempts + last_forward_attempt) created in
         // services::btcpay::init_btcpay_onchain_table.
-        sqlx::query("ALTER TABLE invoices ADD COLUMN IF NOT EXISTS forward_attempts INTEGER DEFAULT 0")
-            .execute(pool)
-            .await?;
-        sqlx::query("ALTER TABLE invoices ADD COLUMN IF NOT EXISTS last_forward_attempt TIMESTAMP")
-            .execute(pool)
-            .await?;
+        setup_query(
+            pool,
+            "adding forward_attempts column",
+            "ALTER TABLE invoices ADD COLUMN IF NOT EXISTS forward_attempts INTEGER DEFAULT 0",
+        )
+        .await?;
+        setup_query(
+            pool,
+            "adding last_forward_attempt column",
+            "ALTER TABLE invoices ADD COLUMN IF NOT EXISTS last_forward_attempt TIMESTAMP",
+        )
+        .await?;
         // Partial index for the forwarder's hot query (analogous to idx_btcpay_forward_ready).
-        sqlx::query(
+        setup_query(
+            pool,
+            "creating idx_invoices_forward_ready index",
             r#"
             CREATE INDEX IF NOT EXISTS idx_invoices_forward_ready
             ON invoices(paid, forwarded_to_lawyer)
             WHERE forwarded_to_lawyer = FALSE
             "#,
         )
-        .execute(pool)
         .await?;
 
-        println!("🗃️  Verified: 'invoices' table is ready.");
+        tracing::info!("Verified: 'invoices' table is ready.");
         Ok(())
     }
 
-    async fn create_probono_codes_table(pool: &Pool<Postgres>) -> Result<(), sqlx::Error> {
+    async fn create_probono_codes_table(pool: &Pool<Postgres>) -> Result<(), AppError> {
         // Monthly-only: valid_month and valid_year are required (NOT NULL),
         // expires_at removed since time-limited codes are no longer supported.
-        sqlx::query(
+        setup_query(
+            pool,
+            "creating pro_bono_codes table",
             r#"
             CREATE TABLE IF NOT EXISTS pro_bono_codes (
                 id SERIAL PRIMARY KEY,
@@ -117,15 +135,16 @@ impl Database {
                 CONSTRAINT fk_lawyer FOREIGN KEY (lawyer_id) REFERENCES users(id) ON DELETE CASCADE,
                 CONSTRAINT fk_used_by_user FOREIGN KEY (used_by_user_id) REFERENCES users(id) ON DELETE SET NULL
             )
-            "#
+            "#,
         )
-        .execute(pool)
         .await?;
 
         // Idempotent migration for a pre-existing table (mirrors
         // db/migrations/005_probono_utc_timestamps.sql) so a running dev environment picks up
         // the timestamptz conversion without a manual step.
-        sqlx::query(
+        setup_query(
+            pool,
+            "migrating pro_bono_codes timestamps to UTC",
             r#"
             DO $$
             BEGIN
@@ -139,15 +158,16 @@ impl Database {
             END $$;
             "#,
         )
-        .execute(pool)
         .await?;
 
-        println!("🗃️  Verified: 'pro_bono_codes' table is ready.");
+        tracing::info!("Verified: 'pro_bono_codes' table is ready.");
         Ok(())
     }
 
-    async fn create_probono_monthly_usage_table(pool: &Pool<Postgres>) -> Result<(), sqlx::Error> {
-        sqlx::query(
+    async fn create_probono_monthly_usage_table(pool: &Pool<Postgres>) -> Result<(), AppError> {
+        setup_query(
+            pool,
+            "creating pro_bono_monthly_usage table",
             r#"
             CREATE TABLE IF NOT EXISTS pro_bono_monthly_usage (
                 id SERIAL PRIMARY KEY,
@@ -163,15 +183,16 @@ impl Database {
                 CONSTRAINT fk_code FOREIGN KEY (code_id) REFERENCES pro_bono_codes(id) ON DELETE CASCADE,
                 CONSTRAINT unique_user_month UNIQUE (user_id, booking_month, booking_year)
             )
-            "#
+            "#,
         )
-        .execute(pool)
         .await?;
 
         // Idempotent migration for a pre-existing table (mirrors
         // db/migrations/005_probono_utc_timestamps.sql) so a running dev environment picks up
         // the timestamptz conversion without a manual step.
-        sqlx::query(
+        setup_query(
+            pool,
+            "migrating pro_bono_monthly_usage timestamps to UTC",
             r#"
             DO $$
             BEGIN
@@ -184,10 +205,32 @@ impl Database {
             END $$;
             "#,
         )
-        .execute(pool)
         .await?;
 
-        println!("🗃️  Verified: Global monthly pro bono tracking ready.");
+        tracing::info!("Verified: Global monthly pro bono tracking ready.");
         Ok(())
+    }
+}
+
+/// Runs a single schema-setup statement, naming the step in both the log
+/// line and the returned error so a setup failure can be traced to the
+/// exact statement that caused it instead of an opaque `sqlx::Error`.
+async fn setup_query(pool: &Pool<Postgres>, step: &'static str, sql: &str) -> Result<(), AppError> {
+    sqlx::query(sql).execute(pool).await.map_err(|source| {
+        tracing::error!(err = %source, step, "Database setup step failed");
+        AppError::Setup { step, source }
+    })?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn init_returns_err_instead_of_panicking_on_bad_url() {
+        let result = Database::init("postgres://invalid:invalid@127.0.0.1:1/nonexistent").await;
+
+        assert!(matches!(result, Err(AppError::Db(_))));
     }
 }

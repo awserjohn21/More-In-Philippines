@@ -408,6 +408,24 @@ This generates:
 > cd ..
 > ```
 
+> **Testing from a phone / another device on your LAN:** the cert generated above is only valid for
+> `localhost`, `127.0.0.1`, and `::1` — a phone connecting to your machine's LAN IP (e.g.
+> `https://192.168.x.xx:xxxx`) will get a TLS hostname-mismatch error even with the mkcert CA trusted,
+> because the certificate itself has no SAN entry for that IP. To fix this:
+> 1. Regenerate the cert **including your LAN IP** as an extra argument:
+>    ```sh
+>    mkcert localhost 127.0.0.1 ::1 192.168.x.xxx  # replace with your actual LAN IP
+>    ```
+>    Re-run the symlink step above afterward if you also run the backend from `src-rust/`.
+> 2. Install the mkcert root CA on the phone: find it with `mkcert -CAROOT`, then transfer the
+>    `rootCA.pem` file to the phone (AirDrop, email, USB, etc.) and install it as a trusted certificate
+>    via the phone's Settings app. Without this step, the phone will still reject the certificate even
+>    though the SAN now matches, since it doesn't yet trust the CA that signed it.
+> 3. Also make sure your backend's `CORS_ALLOWED_ORIGINS` (`webrtc/.env`) includes the phone's exact
+>    origin (`http://`/`https://` + your LAN IP + port) — a missing/mismatched CORS entry causes a
+>    generic Axios "Network Error" on login/API calls that looks identical to a TLS failure, so if
+>    login still fails after steps 1–2, check this next.
+
 ---
 
 #### 4️⃣ Install Dependencies

@@ -3,228 +3,41 @@ import { useSearchParams } from "react-router-dom";
 import { jsPDF } from "jspdf";
 import {
     Box, Typography, Button, Stack, LinearProgress,
-    TextField, CircularProgress, Alert, AlertTitle, Divider, Fade, Autocomplete,
+    TextField, CircularProgress, Alert, AlertTitle, Divider, Fade,
+    Stepper, Step, StepLabel, Card, CardContent,
 } from "@mui/material";
 import UploadFileIcon from "@mui/icons-material/UploadFile";
 import DownloadIcon from "@mui/icons-material/Download";
 import PrintIcon from "@mui/icons-material/Print";
 import DescriptionIcon from "@mui/icons-material/Description";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
+import PersonIcon from "@mui/icons-material/Person";
+import VideocamIcon from "@mui/icons-material/Videocam";
 import { keyframes } from "@mui/system";
+import axios from "axios";
+import { API_URL } from "../../../../config/api";
 
 import { SignupProps } from "../../../Props/SignupProps";
-import IdVerification from "./idVerification";
 
-// ── Country list ──────────────────────────────────────────────────────────────
-// Philippines is pinned first (primary market). All 195 UN-recognised states follow
-// alphabetically. FATF-blacklisted countries (🇰🇵 North Korea, 🇮🇷 Iran, 🇲🇲 Myanmar)
-// are included — exclusion is a Super Admin responsibility at the review layer.
-// Flags are Unicode regional indicator pairs derived from ISO 3166-1 alpha-2 codes.
-type CountryOption = { label: string; flag: string };
-const COUNTRIES: CountryOption[] = [
-    { label: "Philippines", flag: "🇵🇭" },
-    { label: "Afghanistan",                      flag: "🇦🇫" },
-    { label: "Albania",                          flag: "🇦🇱" },
-    { label: "Algeria",                          flag: "🇩🇿" },
-    { label: "Andorra",                          flag: "🇦🇩" },
-    { label: "Angola",                           flag: "🇦🇴" },
-    { label: "Antigua and Barbuda",              flag: "🇦🇬" },
-    { label: "Argentina",                        flag: "🇦🇷" },
-    { label: "Armenia",                          flag: "🇦🇲" },
-    { label: "Australia",                        flag: "🇦🇺" },
-    { label: "Austria",                          flag: "🇦🇹" },
-    { label: "Azerbaijan",                       flag: "🇦🇿" },
-    { label: "Bahamas",                          flag: "🇧🇸" },
-    { label: "Bahrain",                          flag: "🇧🇭" },
-    { label: "Bangladesh",                       flag: "🇧🇩" },
-    { label: "Barbados",                         flag: "🇧🇧" },
-    { label: "Belarus",                          flag: "🇧🇾" },
-    { label: "Belgium",                          flag: "🇧🇪" },
-    { label: "Belize",                           flag: "🇧🇿" },
-    { label: "Benin",                            flag: "🇧🇯" },
-    { label: "Bhutan",                           flag: "🇧🇹" },
-    { label: "Bolivia",                          flag: "🇧🇴" },
-    { label: "Bosnia and Herzegovina",           flag: "🇧🇦" },
-    { label: "Botswana",                         flag: "🇧🇼" },
-    { label: "Brazil",                           flag: "🇧🇷" },
-    { label: "Brunei",                           flag: "🇧🇳" },
-    { label: "Bulgaria",                         flag: "🇧🇬" },
-    { label: "Burkina Faso",                     flag: "🇧🇫" },
-    { label: "Burundi",                          flag: "🇧🇮" },
-    { label: "Cabo Verde",                       flag: "🇨🇻" },
-    { label: "Cambodia",                         flag: "🇰🇭" },
-    { label: "Cameroon",                         flag: "🇨🇲" },
-    { label: "Canada",                           flag: "🇨🇦" },
-    { label: "Central African Republic",         flag: "🇨🇫" },
-    { label: "Chad",                             flag: "🇹🇩" },
-    { label: "Chile",                            flag: "🇨🇱" },
-    { label: "China",                            flag: "🇨🇳" },
-    { label: "Colombia",                         flag: "🇨🇴" },
-    { label: "Comoros",                          flag: "🇰🇲" },
-    { label: "Congo (Democratic Republic)",      flag: "🇨🇩" },
-    { label: "Congo (Republic)",                 flag: "🇨🇬" },
-    { label: "Costa Rica",                       flag: "🇨🇷" },
-    { label: "Côte d'Ivoire",                    flag: "🇨🇮" },
-    { label: "Croatia",                          flag: "🇭🇷" },
-    { label: "Cuba",                             flag: "🇨🇺" },
-    { label: "Cyprus",                           flag: "🇨🇾" },
-    { label: "Czechia",                          flag: "🇨🇿" },
-    { label: "Denmark",                          flag: "🇩🇰" },
-    { label: "Djibouti",                         flag: "🇩🇯" },
-    { label: "Dominica",                         flag: "🇩🇲" },
-    { label: "Dominican Republic",               flag: "🇩🇴" },
-    { label: "Ecuador",                          flag: "🇪🇨" },
-    { label: "Egypt",                            flag: "🇪🇬" },
-    { label: "El Salvador",                      flag: "🇸🇻" },
-    { label: "Equatorial Guinea",                flag: "🇬🇶" },
-    { label: "Eritrea",                          flag: "🇪🇷" },
-    { label: "Estonia",                          flag: "🇪🇪" },
-    { label: "Eswatini",                         flag: "🇸🇿" },
-    { label: "Ethiopia",                         flag: "🇪🇹" },
-    { label: "Fiji",                             flag: "🇫🇯" },
-    { label: "Finland",                          flag: "🇫🇮" },
-    { label: "France",                           flag: "🇫🇷" },
-    { label: "Gabon",                            flag: "🇬🇦" },
-    { label: "Gambia",                           flag: "🇬🇲" },
-    { label: "Georgia",                          flag: "🇬🇪" },
-    { label: "Germany",                          flag: "🇩🇪" },
-    { label: "Ghana",                            flag: "🇬🇭" },
-    { label: "Greece",                           flag: "🇬🇷" },
-    { label: "Grenada",                          flag: "🇬🇩" },
-    { label: "Guatemala",                        flag: "🇬🇹" },
-    { label: "Guinea",                           flag: "🇬🇳" },
-    { label: "Guinea-Bissau",                    flag: "🇬🇼" },
-    { label: "Guyana",                           flag: "🇬🇾" },
-    { label: "Haiti",                            flag: "🇭🇹" },
-    { label: "Honduras",                         flag: "🇭🇳" },
-    { label: "Hungary",                          flag: "🇭🇺" },
-    { label: "Iceland",                          flag: "🇮🇸" },
-    { label: "India",                            flag: "🇮🇳" },
-    { label: "Indonesia",                        flag: "🇮🇩" },
-    { label: "Iran",                             flag: "🇮🇷" },
-    { label: "Iraq",                             flag: "🇮🇶" },
-    { label: "Ireland",                          flag: "🇮🇪" },
-    { label: "Israel",                           flag: "🇮🇱" },
-    { label: "Italy",                            flag: "🇮🇹" },
-    { label: "Jamaica",                          flag: "🇯🇲" },
-    { label: "Japan",                            flag: "🇯🇵" },
-    { label: "Jordan",                           flag: "🇯🇴" },
-    { label: "Kazakhstan",                       flag: "🇰🇿" },
-    { label: "Kenya",                            flag: "🇰🇪" },
-    { label: "Kiribati",                         flag: "🇰🇮" },
-    { label: "Kuwait",                           flag: "🇰🇼" },
-    { label: "Kyrgyzstan",                       flag: "🇰🇬" },
-    { label: "Laos",                             flag: "🇱🇦" },
-    { label: "Latvia",                           flag: "🇱🇻" },
-    { label: "Lebanon",                          flag: "🇱🇧" },
-    { label: "Lesotho",                          flag: "🇱🇸" },
-    { label: "Liberia",                          flag: "🇱🇷" },
-    { label: "Libya",                            flag: "🇱🇾" },
-    { label: "Liechtenstein",                    flag: "🇱🇮" },
-    { label: "Lithuania",                        flag: "🇱🇹" },
-    { label: "Luxembourg",                       flag: "🇱🇺" },
-    { label: "Madagascar",                       flag: "🇲🇬" },
-    { label: "Malawi",                           flag: "🇲🇼" },
-    { label: "Malaysia",                         flag: "🇲🇾" },
-    { label: "Maldives",                         flag: "🇲🇻" },
-    { label: "Mali",                             flag: "🇲🇱" },
-    { label: "Malta",                            flag: "🇲🇹" },
-    { label: "Marshall Islands",                 flag: "🇲🇭" },
-    { label: "Mauritania",                       flag: "🇲🇷" },
-    { label: "Mauritius",                        flag: "🇲🇺" },
-    { label: "Mexico",                           flag: "🇲🇽" },
-    { label: "Micronesia",                       flag: "🇫🇲" },
-    { label: "Moldova",                          flag: "🇲🇩" },
-    { label: "Monaco",                           flag: "🇲🇨" },
-    { label: "Mongolia",                         flag: "🇲🇳" },
-    { label: "Montenegro",                       flag: "🇲🇪" },
-    { label: "Morocco",                          flag: "🇲🇦" },
-    { label: "Mozambique",                       flag: "🇲🇿" },
-    { label: "Myanmar",                          flag: "🇲🇲" },
-    { label: "Namibia",                          flag: "🇳🇦" },
-    { label: "Nauru",                            flag: "🇳🇷" },
-    { label: "Nepal",                            flag: "🇳🇵" },
-    { label: "Netherlands",                      flag: "🇳🇱" },
-    { label: "New Zealand",                      flag: "🇳🇿" },
-    { label: "Nicaragua",                        flag: "🇳🇮" },
-    { label: "Niger",                            flag: "🇳🇪" },
-    { label: "Nigeria",                          flag: "🇳🇬" },
-    { label: "North Korea",                      flag: "🇰🇵" },
-    { label: "North Macedonia",                  flag: "🇲🇰" },
-    { label: "Norway",                           flag: "🇳🇴" },
-    { label: "Oman",                             flag: "🇴🇲" },
-    { label: "Pakistan",                         flag: "🇵🇰" },
-    { label: "Palau",                            flag: "🇵🇼" },
-    { label: "Panama",                           flag: "🇵🇦" },
-    { label: "Papua New Guinea",                 flag: "🇵🇬" },
-    { label: "Paraguay",                         flag: "🇵🇾" },
-    { label: "Peru",                             flag: "🇵🇪" },
-    { label: "Poland",                           flag: "🇵🇱" },
-    { label: "Portugal",                         flag: "🇵🇹" },
-    { label: "Qatar",                            flag: "🇶🇦" },
-    { label: "Romania",                          flag: "🇷🇴" },
-    { label: "Russia",                           flag: "🇷🇺" },
-    { label: "Rwanda",                           flag: "🇷🇼" },
-    { label: "Saint Kitts and Nevis",            flag: "🇰🇳" },
-    { label: "Saint Lucia",                      flag: "🇱🇨" },
-    { label: "Saint Vincent and the Grenadines", flag: "🇻🇨" },
-    { label: "Samoa",                            flag: "🇼🇸" },
-    { label: "San Marino",                       flag: "🇸🇲" },
-    { label: "Sao Tome and Principe",            flag: "🇸🇹" },
-    { label: "Saudi Arabia",                     flag: "🇸🇦" },
-    { label: "Senegal",                          flag: "🇸🇳" },
-    { label: "Serbia",                           flag: "🇷🇸" },
-    { label: "Seychelles",                       flag: "🇸🇨" },
-    { label: "Sierra Leone",                     flag: "🇸🇱" },
-    { label: "Singapore",                        flag: "🇸🇬" },
-    { label: "Slovakia",                         flag: "🇸🇰" },
-    { label: "Slovenia",                         flag: "🇸🇮" },
-    { label: "Solomon Islands",                  flag: "🇸🇧" },
-    { label: "Somalia",                          flag: "🇸🇴" },
-    { label: "South Africa",                     flag: "🇿🇦" },
-    { label: "South Korea",                      flag: "🇰🇷" },
-    { label: "South Sudan",                      flag: "🇸🇸" },
-    { label: "Spain",                            flag: "🇪🇸" },
-    { label: "Sri Lanka",                        flag: "🇱🇰" },
-    { label: "Sudan",                            flag: "🇸🇩" },
-    { label: "Suriname",                         flag: "🇸🇷" },
-    { label: "Sweden",                           flag: "🇸🇪" },
-    { label: "Switzerland",                      flag: "🇨🇭" },
-    { label: "Syria",                            flag: "🇸🇾" },
-    { label: "Tajikistan",                       flag: "🇹🇯" },
-    { label: "Tanzania",                         flag: "🇹🇿" },
-    { label: "Thailand",                         flag: "🇹🇭" },
-    { label: "Timor-Leste",                      flag: "🇹🇱" },
-    { label: "Togo",                             flag: "🇹🇬" },
-    { label: "Tonga",                            flag: "🇹🇴" },
-    { label: "Trinidad and Tobago",              flag: "🇹🇹" },
-    { label: "Tunisia",                          flag: "🇹🇳" },
-    { label: "Türkiye",                          flag: "🇹🇷" },
-    { label: "Turkmenistan",                     flag: "🇹🇲" },
-    { label: "Tuvalu",                           flag: "🇹🇻" },
-    { label: "Uganda",                           flag: "🇺🇬" },
-    { label: "Ukraine",                          flag: "🇺🇦" },
-    { label: "United Arab Emirates",             flag: "🇦🇪" },
-    { label: "United Kingdom",                   flag: "🇬🇧" },
-    { label: "United States",                    flag: "🇺🇸" },
-    { label: "Uruguay",                          flag: "🇺🇾" },
-    { label: "Uzbekistan",                       flag: "🇺🇿" },
-    { label: "Vanuatu",                          flag: "🇻🇺" },
-    { label: "Venezuela",                        flag: "🇻🇪" },
-    { label: "Vietnam",                          flag: "🇻🇳" },
-    { label: "Yemen",                            flag: "🇾🇪" },
-    { label: "Zambia",                           flag: "🇿🇲" },
-    { label: "Zimbabwe",                         flag: "🇿🇼" },
-];
+import { COUNTRIES } from "../../../Utils/countries";
 import { useAffidavitState, useIdState } from "../../../States/AuthStates";
 import { uploadAffidavitFile, createAffidavitSubmission } from "../../../Screening/affidavitApi";
 import { extractApiError } from "../../../Utils/apiClient";
+import { compressImage, IMAGE_LIMITS } from "../../../Utils/imageUtils";
+import { useLivenessChallenge, cameraErrorMessages } from "../../../Utils/livenessChallenge";
+import { Camera } from "react-camera-pro";
 
-type Phase = "form" | "ibp_scan" | "generating" | "preview" | "upload" | "submitting";
+type Phase = "form" | "generating" | "preview" | "liveness" | "upload" | "submitting";
 
 const float = keyframes`
   0%, 100% { transform: translateY(0); }
   50%       { transform: translateY(-6px); }
+`;
+
+const pulse = keyframes`
+  0%   { box-shadow: 0 0 0 0 rgba(25,118,210,0.4); }
+  70%  { box-shadow: 0 0 0 16px rgba(25,118,210,0); }
+  100% { box-shadow: 0 0 0 0 rgba(25,118,210,0); }
 `;
 
 const genStages = [
@@ -240,10 +53,12 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
     const [searchParams] = useSearchParams();
 
     const [phase, setPhase] = useState<Phase>("form");
-    const [ibpAttempted, setIbpAttempted] = useState(false);
     const [pdfBlobUrl, setPdfBlobUrl] = useState<string>("");
     const [uploadFile, setUploadFile] = useState<File | null>(null);
     const [error, setError] = useState("");
+    const [liveCheckSaveError, setLiveCheckSaveError] = useState(false);
+
+    const liveness = useLivenessChallenge();
     const [genStageIdx, setGenStageIdx] = useState(0);
     const [genProgress, setGenProgress] = useState(0);
     const [genDone, setGenDone] = useState(false);
@@ -254,6 +69,39 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
             setFormData("npub", urlNpub);
         }
     }, []);
+
+    // Liveness photo captured — compress, keep it in client state for the Step 4
+    // face-match, persist it server-side (npub is already known by this point from
+    // account creation), then move on to the actual scan upload.
+    useEffect(() => {
+        if (!liveness.image || phase !== "liveness") return;
+
+        const saveLiveCheck = async () => {
+            try {
+                const compressed = await compressImage(liveness.image, IMAGE_LIMITS.selfie.maxWidthPx, IMAGE_LIMITS.selfie.quality);
+                setIdFormData("liveCheckPhoto", compressed);
+
+                const npub = formData.npub || searchParams.get("npub") || "";
+                if (npub) {
+                    await axios.post(`${API_URL}/api/signup`, {
+                        npub,
+                        is_lawyer: true,
+                        live_check_photo: compressed,
+                    });
+                }
+            } catch (err) {
+                console.error("[AffidavitGeneration] failed to save live-check photo:", err);
+                // Non-blocking for the server-side copy — the compressed photo is
+                // already in client state, which is all Step 4 actually needs this
+                // session. Flag it so the lawyer knows the durable copy may be missing.
+                setLiveCheckSaveError(true);
+            } finally {
+                setPhase("upload");
+            }
+        };
+
+        saveLiveCheck();
+    }, [liveness.image, phase]);
 
     useEffect(() => {
         if (phase !== "generating") return;
@@ -284,12 +132,6 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
         setFormData(key, e.target.value);
     };
 
-    const fullName = [
-        formData.firstName,
-        formData.middleInitial ? formData.middleInitial + "." : "",
-        formData.lastName,
-    ].filter(Boolean).join(" ");
-
     const handleIdCardUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         if (file) {
@@ -306,7 +148,7 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
     // ── Generate PDF ──────────────────────────────────────────────────────
 
     const generatePdf = () => {
-        if (!formData.firstName.trim() || !formData.lastName.trim() || !formData.country.trim() || !formData.address.trim()
+        if (!formData.fullName.trim() || !formData.country.trim() || !formData.address.trim()
             || !formData.idCardImage || !formData.lawyerRegistryWebsite.trim()) {
             setError("Please fill in all fields and upload your Lawyer ID card.");
             return;
@@ -330,7 +172,7 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
 
         doc.setFontSize(10);
         const prefix = "I, ";
-        const nameStr = `ATTY. ${fullName.toUpperCase()},`;
+        const nameStr = `ATTY. ${formData.fullName.toUpperCase()},`;
         const suffixRaw = `of legal age, a citizen of ${formData.country}, with address at ${formData.address}, after having been duly sworn in accordance with law, hereby depose and state:`;
 
         doc.setFont("helvetica", "normal");
@@ -405,7 +247,7 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
         y += closingLines.length * lineH + 10;
 
         doc.setFont("helvetica", "bold");
-        doc.text(`ATTY. ${fullName.toUpperCase()}`, pageW / 2, y, { align: "center" });
+        doc.text(`ATTY. ${formData.fullName.toUpperCase()}`, pageW / 2, y, { align: "center" });
         y += lineH;
         doc.setFont("helvetica", "normal");
         doc.text("Affiant", pageW / 2, y, { align: "center" });
@@ -438,7 +280,7 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
         if (pdfBlobUrl) {
             const a = document.createElement("a");
             a.href = pdfBlobUrl;
-            a.download = `Affidavit_of_Lawyer_${fullName.replace(/\s+/g, "_")}.pdf`;
+            a.download = `Affidavit_of_Lawyer_${formData.fullName.replace(/\s+/g, "_")}.pdf`;
             a.click();
         }
     };
@@ -495,7 +337,7 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
                     npub: npub || undefined,
                     affidavit_key: affidavitKey,
                     id_card_key: idCardKey,
-                    full_name: fullName,
+                    full_name: formData.fullName,
                     country: formData.country,
                     address: formData.address,
                     lawyer_registry_website: formData.lawyerRegistryWebsite,
@@ -563,9 +405,9 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
 
     const phaseSubtitle: Record<Phase, string> = {
         form:       "Enter your legal details. These will be embedded in your affidavit document.",
-        ibp_scan:   "Scan your IBP QR code to verify your identity against official records.",
         generating: "Please wait while your affidavit is being prepared.",
         preview:    "Your affidavit is generated. Print, sign, notarize, and apostille it — then upload the scan.",
+        liveness:   "A quick liveness check — this confirms you're the one uploading the scan.",
         upload:     "Upload a clear scan of your signed, notarized, and apostilled affidavit.",
         submitting: "Uploading and submitting your affidavit for AI screening...",
     };
@@ -583,9 +425,9 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
                 boxShadow: "0 2px 12px rgba(0,0,0,0.06)",
             }}>
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-                    Step 2 of 5
+                    Step 2 of 4
                 </Typography>
-                <LinearProgress variant="determinate" value={20} sx={{ mb: 3, borderRadius: 1 }} />
+                <LinearProgress variant="determinate" value={50} sx={{ mb: 3, borderRadius: 1 }} />
 
                 <Typography variant="h5" sx={{ fontWeight: 600, mb: 0.5 }}>
                     Affidavit of Lawyer
@@ -596,88 +438,19 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
 
                 {error && <Alert severity="error" sx={{ mb: 2.5 }}>{error}</Alert>}
 
-                {/* ── Phase: IBP QR scan (Philippine lawyers only; runs in addition to,
-                    not instead of, the ID-card self-upload below) ── */}
-                {phase === "ibp_scan" && (
-                    <IdVerification
-                        onNext={() => setPhase("form")}
-                        onPrev={() => setPhase("form")}
-                    />
-                )}
-
                 {/* ── Phase: Form ── */}
                 {phase === "form" && (
                     <Stack spacing={2.5}>
-                        <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 2 }}>
-                            <TextField
-                                label="First Name"
-                                value={formData.firstName}
-                                onChange={(e) => handleInput("firstName", e)}
-                                placeholder="e.g. Juan"
-                                size="small"
-                                fullWidth
-                            />
-                            <TextField
-                                label="Last Name"
-                                value={formData.lastName}
-                                onChange={(e) => handleInput("lastName", e)}
-                                placeholder="e.g. Dela Cruz"
-                                size="small"
-                                fullWidth
-                            />
+                        <Box sx={{ display: "flex", alignItems: "center", gap: 1, p: 1.5, bgcolor: "grey.50", borderRadius: 2 }}>
+                            {COUNTRIES.find(c => c.label === formData.country)?.flag && (
+                                <span style={{ fontSize: "1.3em", lineHeight: 1 }}>
+                                    {COUNTRIES.find(c => c.label === formData.country)?.flag}
+                                </span>
+                            )}
+                            <Typography variant="body2">
+                                {formData.fullName || "—"} · {formData.country || "—"}
+                            </Typography>
                         </Box>
-
-                        <TextField
-                            label="Middle Initial"
-                            value={formData.middleInitial}
-                            onChange={(e) => handleInput("middleInitial", e)}
-                            placeholder="e.g. P"
-                            size="small"
-                            helperText="Optional"
-                            slotProps={{ htmlInput: { maxLength: 2 } }}
-                            sx={{ maxWidth: 140 }}
-                        />
-
-                        <Autocomplete<CountryOption>
-                            options={COUNTRIES}
-                            value={COUNTRIES.find(c => c.label === formData.country) ?? null}
-                            onChange={(_, val) => {
-                                const country = val?.label ?? "";
-                                setFormData("country", country);
-                                if (country === "Philippines" && !ibpAttempted) {
-                                    setIbpAttempted(true);
-                                    setPhase("ibp_scan");
-                                }
-                            }}
-                            getOptionLabel={(opt) => opt.label}
-                            isOptionEqualToValue={(opt, val) => opt.label === val.label}
-                            renderOption={(props, opt) => (
-                                <li {...props} key={opt.label}>
-                                    <span style={{ marginRight: 8, fontSize: "1.2em" }}>{opt.flag}</span>
-                                    {opt.label}
-                                </li>
-                            )}
-                            renderInput={(params) => (
-                                <TextField
-                                    {...params}
-                                    label="Country"
-                                    size="small"
-                                    fullWidth
-                                    slotProps={{
-                                        ...params.slotProps,
-                                        input: {
-                                            ...(params.slotProps?.input as object | undefined),
-                                            startAdornment: formData.country
-                                                ? <span style={{ fontSize: "1.2em", marginRight: 4, lineHeight: 1, flexShrink: 0 }}>
-                                                    {COUNTRIES.find(c => c.label === formData.country)?.flag}
-                                                  </span>
-                                                : null,
-                                        },
-                                    }}
-                                />
-                            )}
-                            fullWidth
-                        />
 
                         <TextField
                             label="Address"
@@ -808,7 +581,7 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
 
                         <Divider />
 
-                        <Button fullWidth variant="contained" size="large" onClick={() => setPhase("upload")} sx={{ textTransform: "none", fontWeight: 600 }}>
+                        <Button fullWidth variant="contained" size="large" onClick={() => setPhase("liveness")} sx={{ textTransform: "none", fontWeight: 600 }}>
                             I have my signed, notarized document
                         </Button>
 
@@ -816,6 +589,67 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
                             Go back and edit
                         </Button>
                     </Stack>
+                )}
+
+                {/* ── Phase: Liveness (right before uploading the scan — see the
+                    file header for why this doesn't happen back at account creation) ── */}
+                {phase === "liveness" && liveness.phase === "ready" && (
+                    <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", py: 2 }}>
+                        {liveCheckSaveError && (
+                            <Alert severity="warning" sx={{ mb: 2, width: "100%" }}>
+                                Your last live-check photo couldn't be saved to your account, but you can still continue.
+                            </Alert>
+                        )}
+                        <Box sx={{ display: "flex", justifyContent: "center", mb: 4 }}>
+                            <Box sx={{ width: 220, height: 220, borderRadius: "50%", border: "4px solid", borderColor: "primary.main", display: "flex", alignItems: "center", justifyContent: "center", animation: `${pulse} 2s infinite` }}>
+                                <PersonIcon sx={{ fontSize: 100, color: "primary.light" }} />
+                            </Box>
+                        </Box>
+                        <Button fullWidth variant="contained" size="large" onClick={liveness.start} sx={{ py: 1.5 }}>
+                            I'm Ready — Start Verification
+                        </Button>
+                    </Box>
+                )}
+
+                {phase === "liveness" && liveness.phase === "retry" && (
+                    <Card sx={{ textAlign: "center" }}>
+                        <CardContent sx={{ p: 4 }}>
+                            <VideocamIcon sx={{ fontSize: 72, color: "success.main", mb: 2 }} />
+                            <Typography variant="h6" sx={{ fontWeight: "bold", mb: 1 }}>Let's try another take</Typography>
+                            <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>We could not capture clearly. Please retry.</Typography>
+                            <Button fullWidth variant="contained" onClick={liveness.reset}>Retry Capture</Button>
+                        </CardContent>
+                    </Card>
+                )}
+
+                {phase === "liveness" && (liveness.phase === "active" || liveness.phase === "loading") && (
+                    <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", py: 2 }}>
+                        {liveness.phase === "loading" ? (
+                            <LinearProgress sx={{ width: 200, my: 4 }} />
+                        ) : (
+                            <>
+                                <Stepper activeStep={liveness.passedChallenges.length} sx={{ mb: 3, width: "100%" }}>
+                                    {[0, 1, 2].map((i) => <Step key={i}><StepLabel /></Step>)}
+                                </Stepper>
+
+                                <Box sx={{ width: 220, height: 220, borderRadius: "50%", overflow: "hidden", border: "4px solid", borderColor: liveness.challengeFeedback === "pass" ? "success.main" : "primary.main", transition: "border-color 0.2s", mb: 2 }}>
+                                    <Camera ref={liveness.videoRef} facingMode="user" aspectRatio={1} errorMessages={cameraErrorMessages} />
+                                </Box>
+
+                                <Typography variant="h6" sx={{ textAlign: "center", fontWeight: "bold", mb: 0.5 }}>
+                                    {liveness.isVerified
+                                        ? liveness.getReadyPhase
+                                            ? "Get ready!"
+                                            : liveness.countdown !== null
+                                            ? `Taking photo in ${liveness.countdown}…`
+                                            : "Processing photo…"
+                                        : liveness.currentChallenge
+                                        ? `Challenge ${liveness.passedChallenges.length + 1} of 3 — ${liveness.friendlyChallengeText(liveness.currentChallenge)}`
+                                        : "Loading…"}
+                                </Typography>
+                            </>
+                        )}
+                    </Box>
                 )}
 
                 {/* ── Phase: Upload ── */}

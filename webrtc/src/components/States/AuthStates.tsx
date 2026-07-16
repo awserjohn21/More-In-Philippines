@@ -48,10 +48,11 @@ export const useProfileState = create<ProfileType>((set) => ({
     clearFormData: () => set({ formData: { profilePic: null } })
 }))
 
-/** Zustand store for ID form (id) and setters/clear. */
+/** Zustand store for ID form (id, liveCheckPhoto) and setters/clear. */
 export const useIdState = create<IdType>((set) => ({
     formData: {
-        id: ""
+        id: "",
+        liveCheckPhoto: ""
     },
     setFormData: (key, value) => set((state) => ({
         formData: {
@@ -59,7 +60,7 @@ export const useIdState = create<IdType>((set) => ({
             [key]: value
         }
     })),
-    clearFormData: () => set({ formData: { id: "" } })
+    clearFormData: () => set({ formData: { id: "", liveCheckPhoto: "" } })
 }))
 
 /** Zustand store for signup form (name, email, password, id, face) and setters/clear. */
@@ -85,9 +86,7 @@ export const useAffidavitState = create<AffidavitType>((set) => ({
     formData: {
         npub: "",
         submissionId: null,
-        firstName: "",
-        middleInitial: "",
-        lastName: "",
+        fullName: "",
         country: "",
         address: "",
         idCardImage: "",
@@ -101,7 +100,7 @@ export const useAffidavitState = create<AffidavitType>((set) => ({
             [key]: value
         }
     })),
-    clearFormData: () => set({ formData: { npub: "", submissionId: null, firstName: "", middleInitial: "", lastName: "", country: "", address: "", idCardImage: "", lawyerRegistryWebsite: "", generatedPdfBlob: null, uploadedAffidavit: "" } })
+    clearFormData: () => set({ formData: { npub: "", submissionId: null, fullName: "", country: "", address: "", idCardImage: "", lawyerRegistryWebsite: "", generatedPdfBlob: null, uploadedAffidavit: "" } })
 }))
 
 /** In-memory auth store: access token only (not persisted). Used for Bearer auth and refresh. */

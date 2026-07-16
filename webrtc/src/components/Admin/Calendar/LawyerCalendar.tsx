@@ -7,8 +7,8 @@ import { type CalendarEvent, fetchNostrCalendarEvents, waitForCookie, publishCal
 import { nip19 } from 'nostr-tools';
 import AppCalendar from '../../Calendar/AppCalendar';
 import { calendarEventToEvent } from '../../Calendar/types';
-import { fetchHolidays, type PublicHoliday } from '../../Calendar/holidays';
 import { detectUserCountry } from '../../Calendar/timezone';
+import { useHolidays } from '../../Calendar/useHolidays';
 
 interface BookingResponse {
   id: number;
@@ -47,7 +47,7 @@ const LawyerCalendar: React.FC = () => {
   const [showAddModal, setShowAddModal] = useState(false);
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
   const [isWholeDay, setIsWholeDay] = useState(false);
-  const [holidays, setHolidays] = useState<PublicHoliday[]>([]);
+  const { holidays, onVisibleRangeChange } = useHolidays(detectUserCountry() ?? 'PH');
 
   // Start time inputs
   const [startHour, setStartHour] = useState('09');
@@ -117,13 +117,6 @@ const LawyerCalendar: React.FC = () => {
     };
 
     fetchAllCalendarEvents();
-  }, []);
-
-  // Fetch public holidays for the lawyer's detected country (best-effort, non-blocking).
-  useEffect(() => {
-    const year = new Date().getFullYear();
-    const countryCode = detectUserCountry() ?? 'PH';
-    fetchHolidays(year, countryCode).then(setHolidays);
   }, []);
 
   const fullCalendarEvents = useMemo(() => events.map(calendarEventToEvent), [events]);
@@ -257,6 +250,7 @@ const LawyerCalendar: React.FC = () => {
               mode="manage"
               events={fullCalendarEvents}
               holidays={holidays}
+              onVisibleRangeChange={onVisibleRangeChange}
               onSelectSlot={handleSelectSlot}
             />
           </div>

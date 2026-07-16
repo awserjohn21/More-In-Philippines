@@ -31,23 +31,27 @@ pub async fn register_user(
     pool: web::Data<sqlx::PgPool>,
     form: web::Json<SignupRequest>,
 ) -> impl Responder {
+    // TEMPORARY: lawyer accounts are auto-approved during development, same as
+    // clients, instead of landing in 'pending'. The Super Admin approve/reject
+    // flow is expected to be significantly reworked (three-tier status, confidence
+    // scoring, etc.) — this auto-approve behavior goes away naturally once that
+    // work resumes and reintroduces real gating, so it's a direct code change
+    // rather than an env-gated toggle to remember to flip later.
     let user_result = sqlx::query!(
         "
-        INSERT INTO users (npub, is_lawyer, approval_status, profile_pic_url)
-        VALUES ($1, $2, CASE WHEN $2 THEN 'pending' ELSE 'approved' END, $3)
+        INSERT INTO users (npub, is_lawyer, approval_status, profile_pic_url, live_check_photo)
+        VALUES ($1, $2, 'approved', $3, $4)
         ON CONFLICT (npub)
         DO UPDATE SET
             is_lawyer = users.is_lawyer OR EXCLUDED.is_lawyer,
-            approval_status = CASE
-                WHEN NOT users.is_lawyer AND EXCLUDED.is_lawyer THEN 'pending'
-                ELSE users.approval_status
-            END,
-            profile_pic_url = COALESCE(EXCLUDED.profile_pic_url, users.profile_pic_url)
+            profile_pic_url = COALESCE(EXCLUDED.profile_pic_url, users.profile_pic_url),
+            live_check_photo = COALESCE(EXCLUDED.live_check_photo, users.live_check_photo)
         RETURNING id, npub, is_lawyer
         ",
         form.npub,
         form.is_lawyer,
-        form.profile_pic_url.as_deref()
+        form.profile_pic_url.as_deref(),
+        form.live_check_photo.as_deref()
     )
     .fetch_one(pool.get_ref())
     .await;

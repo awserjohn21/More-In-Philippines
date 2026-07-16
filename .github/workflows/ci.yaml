@@ -1,5 +1,11 @@
 name: API Integration Tests
 
+# Two jobs run in parallel on every PR into main:
+#   integration-tests : builds the Rust backend in Docker, boots a throwaway Postgres,
+#                       and runs Newman against the real API. Highest-confidence check.
+#   code-quality      : fast static analysis (fmt, clippy, unit tests) -- no Docker, no DB.
+# Both must pass before a PR can merge.
+
 on:
   push:
     branches: [ main ]
@@ -50,12 +56,12 @@ jobs:
             --abort-on-container-exit \
             --exit-code-from newman
 
-  # Static analysis. Runs in parallel with integration-tests (no Docker, no DB, no secrets).
+  # Fast static analysis. Runs in parallel with integration-tests (no Docker, no DB, no secrets).
   code-quality:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: webrtc/src-rust   # crate root; fmt/clippy/test run here
+        working-directory: webrtc/src-rust   # workspace root; fmt/clippy/test run here
 
     steps:
       - name: Checkout repository
@@ -67,29 +73,93 @@ jobs:
 
       - name: Install pinned Rust toolchain + components
         run: rustup show
-        # reads rust-toolchain.toml -> installs 1.92.0 + rustfmt + clippy
+        # reads rust-toolchain.toml -> installs the pinned toolchain + rustfmt + clippy
 
       - name: Cache cargo registry + target
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: webrtc/src-rust
 
-      # Advisory for now: the crate has never been formatted (~4300-line diff today).
-      # Remove `continue-on-error` after a dedicated `cargo fmt` normalization commit to enforce.
+      # Not a hard gate yet: the codebase has never had a formatting pass.
+      # After a dedicated `cargo fmt` normalization commit, remove `continue-on-error` to enforce.
       - name: Formatting
         continue-on-error: true
         run: cargo fmt --check
 
-      # Advisory during warning burndown (66 clippy warnings today, 0 errors).
-      # Remove `continue-on-error` once warnings reach 0 to make this a hard gate.
+      # Not a hard gate yet: clippy warnings exist across the codebase.
+      # After the warnings reach 0, remove `continue-on-error` to make this a blocking check.
       - name: Lint
         continue-on-error: true
         env:
           SQLX_OFFLINE: "true"
         run: cargo clippy -- -D warnings
 
-      # Hard gate: runs the existing unit tests (auth, badge_generator). Both pass today.
+      # Hard gate: all workspace unit tests must pass.
       - name: Unit tests
         env:
           SQLX_OFFLINE: "true"
         run: cargo test
+
+  # Builds the MLS/mdk-core WebAssembly module (AD-65 / M1) and runs its
+  # in-wasm round-trip smoke check, so the wasm build + getrandom/openmls-js
+  # feature wiring can't silently break. Independent of the Rust backend job.
+  mls-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Add wasm32 target
+        run: rustup target add wasm32-unknown-unknown
+
+      - name: Install wasm-pack
+        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+
+      - name: Cache cargo registry + target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: webrtc/mls-wasm
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: webrtc/.nvmrc
+
+      # verify:mls-relay / verify:mls-stale-welcome import mlsTransport.ts,
+      # which pulls in nostr-tools -- needs node_modules present.
+      - name: Install Node dependencies
+        working-directory: webrtc
+        run: npm install
+
+      # Hard gate: the wasm must compile and a full MLS round-trip must decrypt
+      # correctly inside the wasm ("Hi Bob!").
+      - name: Build MLS wasm
+        working-directory: webrtc
+        run: npm run build:mls
+
+      - name: Verify MLS round-trip in wasm
+        working-directory: webrtc
+        run: npm run verify:mls
+
+      # Drives the mlsTransport relay layer + wasm engines through a full 1:1
+      # flow over an in-memory fake relay (key package -> group -> welcome ->
+      # message -> decrypt).
+      - name: Verify MLS relay transport (M3)
+        working-directory: webrtc
+        run: npm run verify:mls-relay
+
+      # Guards the live-bug fix: a decrypted welcome older than the staleness
+      # threshold must be rejected before joinGroup is ever attempted, checked
+      # on the rumor's real created_at (never the NIP-59-randomized outer wrap
+      # timestamp) with real gift-wrap crypto, not mocks.
+      - name: Verify stale-welcome rejection
+        working-directory: webrtc
+        run: npm run verify:mls-stale-welcome
+
+      # Guards the M2 persistence work: an engine's exported snapshot, fed
+      # into a brand-new engine (simulating a page reload discarding the old
+      # one), must still decrypt a message sent afterwards by a peer who was
+      # never reloaded -- the real-world case, not just metadata surviving.
+      - name: Verify snapshot reload round-trip
+        working-directory: webrtc
+        run: npm run verify:mls-reload

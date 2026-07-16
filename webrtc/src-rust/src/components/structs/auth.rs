@@ -19,6 +19,10 @@ pub struct SignupRequest {
     pub submission_id: Option<i64>,
     /// Optional profile picture URL (public S3 URL from autodrafter bucket).
     pub profile_pic_url: Option<String>,
+    /// Optional live-check (liveness challenge) photo captured during account creation,
+    /// stored as a base64 data URI. Persisted so it survives until the later
+    /// face-comparison step instead of only living in client-side state.
+    pub live_check_photo: Option<String>,
 }
 
 /// Request payload for initial login challenge request.
