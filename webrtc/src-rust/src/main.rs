@@ -201,6 +201,7 @@ async fn main() -> std::io::Result<()> {
                     .route("/affidavit_upload", web::post().to(get_affidavit_upload_url))
                     .route("/get_document", web::post().to(sign_url))
 
+
                     // Chat (WebSocket-backed DMs) — REST read paths, auth enforced by middleware
                     .service(
                         // Protected routes (require a valid Bearer token, enforced by middleware)
@@ -237,12 +238,19 @@ async fn main() -> std::io::Result<()> {
                             .route("/{id}/reject", web::post().to(reject_screening))
                             .route("/{id}", web::get().to(get_screening))
                     )
-     
-                    // Lawyer — Badge and approval status (requires bearer auth + role == "lawyer")
-                    .route("/lawyers/badge", web::get().to(get_lawyer_badge))
+
+
+                    // Lawyer — Badge
+                    .service(
+                        web::resource("/lawyers/badge")
+                            .wrap(from_fn(require_lawyer_role))
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route(web::get().to(get_lawyer_badge))
+                    )
 
                     // no auth at all — the doc comment explicitly says this is intentional.
-                    .route("/lawyers/approval-status", web::get().to(get_approval_status))            
+                    .route("/lawyers/approval-status", web::get().to(get_approval_status))
+
 
                     // Global Authentication
                     .route("/login/challenge", web::get().to(get_challenge))
@@ -278,14 +286,11 @@ async fn main() -> std::io::Result<()> {
             // Database API
             .service(
                 web::scope("/db_api")
-                // -- No auth check at all --
+                // -- No auth check at all both are public endpoints --
                 .route("/lawyer_unavailable_slots/{lawyer_id}", web::get().to(get_lawyer_unavailable_slots)) // intentional: doc comment says public
                 .route("/lawyers", web::get().to(get_lawyers))
-            
-                // doc comment claims "Requires a valid Bearer token" but the handler takes
-                .route("/users", web::get().to(get_users_table))
 
-                // no HttpRequest and performs no auth check
+                // Intentionally unauthenticated: no-op acks (real occupancy tracked via WebSocket presence)
                 .route("/join_room/{room_id}", web::post().to(join_room))
                 .route("/leave_room/{room_id}", web::post().to(leave_room))
 
@@ -301,14 +306,14 @@ async fn main() -> std::io::Result<()> {
                         .route("/user_room", web::get().to(get_user_room))
                         .route("/data", web::get().to(get_data))
                         .route("/approvals", web::get().to(fetch_approvals))
-
+                        .route("/users", web::get().to(get_users_table))
                         .service(
                             web::scope("/approvals/{id}")
                                 .wrap(from_fn(require_lawyer_role))
                                 .route("/approve", web::post().to(approve_request))
                                 .route("/reject", web::post().to(reject_request))
                         )
-
+                        
                         .route("/add_unavailable_slot", web::post().to(add_unavailable_slot))
                         .route("/pro_bono_store", web::post().to(store_probono_docs))
                 )

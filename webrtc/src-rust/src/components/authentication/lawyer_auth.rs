@@ -673,7 +673,7 @@ pub async fn verify_id(req: web::Json<Base64Request>) -> impl Responder {
 }
 
 /// Digitally signs lawyer metadata for Nostr.
-/// 
+///
 /// Hashes the custom metadata, adds attestation and other tags, and sets the event kind to 10777.
 pub async fn sign_lawyer(
     mut event: web::Json<NostrEventPayload>,
