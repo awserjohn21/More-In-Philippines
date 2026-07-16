@@ -53,11 +53,12 @@ jest.mock('../../components/Admin/Auth/signup/idVerification', () => ({
 
 jest.mock('../../components/Admin/Auth/signup/affidavitGeneration', () => ({
   __esModule: true,
-  default: ({ onNext, onPrev }: SignupProps) => (
+  default: ({ onNext, onPrev, mode, onFinish }: SignupProps & { mode?: string; onFinish?: () => void }) => (
     <div>
-      <span>MOCK_AFFIDAVIT_GENERATION</span>
+      <span>MOCK_AFFIDAVIT_GENERATION mode={mode}</span>
       <button onClick={onNext}>mock-generate-next</button>
       <button onClick={onPrev}>mock-generate-prev</button>
+      <button onClick={onFinish}>mock-generate-finish</button>
     </div>
   ),
 }));
@@ -135,7 +136,8 @@ describe('AffidavitStatus', () => {
     render(<AffidavitStatus npub={NPUB} />);
 
     expect(await screen.findByText(/haven't submitted an Affidavit of Lawyer yet/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Generate \/ Upload Affidavit/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Generate Affidavit' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Submit Affidavit' })).toBeInTheDocument();
   });
 
   it('shows the status card (chip, ID photo, download link) for an existing submission, and rejection feedback only when rejected', async () => {
@@ -179,7 +181,7 @@ describe('AffidavitStatus', () => {
 
     render(<AffidavitStatus npub={NPUB} />);
 
-    await userEvent.click(await screen.findByRole('button', { name: /Generate \/ Upload Affidavit/ }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Submit Affidavit' }));
 
     expect(await screen.findByText('MOCK_ID_VERIFICATION')).toBeInTheDocument();
     await waitFor(() => {
@@ -196,7 +198,7 @@ describe('AffidavitStatus', () => {
 
     render(<AffidavitStatus npub={NPUB} />);
 
-    await userEvent.click(await screen.findByRole('button', { name: /Generate \/ Upload Affidavit/ }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Submit Affidavit' }));
 
     expect(await screen.findByText('MOCK_ID_VERIFICATION')).toBeInTheDocument();
     await waitFor(() => {
@@ -212,7 +214,7 @@ describe('AffidavitStatus', () => {
 
     render(<AffidavitStatus npub={NPUB} />);
 
-    await userEvent.click(await screen.findByRole('button', { name: /Generate \/ Upload Affidavit/ }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Submit Affidavit' }));
 
     expect(await screen.findByText('MOCK_ID_VERIFICATION')).toBeInTheDocument();
   });
@@ -240,16 +242,34 @@ describe('AffidavitStatus', () => {
 
     render(<AffidavitStatus npub={NPUB} />);
 
-    await userEvent.click(await screen.findByRole('button', { name: /Generate \/ Upload Affidavit/ }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Submit Affidavit' }));
     await userEvent.click(await screen.findByText('mock-id-next'));
 
-    expect(await screen.findByText('MOCK_AFFIDAVIT_GENERATION')).toBeInTheDocument();
+    expect(await screen.findByText('MOCK_AFFIDAVIT_GENERATION mode=submit')).toBeInTheDocument();
     await userEvent.click(screen.getByText('mock-generate-next'));
 
     expect(await screen.findByText('MOCK_AFFIDAVIT_SCREENING')).toBeInTheDocument();
     await userEvent.click(screen.getByText('mock-screening-next'));
 
     expect(await screen.findByText(`MOCK_FACE_VERIFICATION npub=${NPUB} isExisting=false`)).toBeInTheDocument();
+  });
+
+  it('the "Generate Affidavit" entry point stays in generate-only mode and finishes without screening/face', async () => {
+    mockedListSubmissions.mockResolvedValue([]);
+    mockedFetchMetadata.mockResolvedValue({});
+
+    render(<AffidavitStatus npub={NPUB} />);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Generate Affidavit' }));
+    await userEvent.click(await screen.findByText('mock-id-next'));
+
+    expect(await screen.findByText('MOCK_AFFIDAVIT_GENERATION mode=generate-only')).toBeInTheDocument();
+    await userEvent.click(screen.getByText('mock-generate-finish'));
+
+    // Closes the flow and returns to the status view — no screening or face step.
+    expect(await screen.findByText(/haven't submitted an Affidavit of Lawyer yet/)).toBeInTheDocument();
+    expect(screen.queryByText('MOCK_AFFIDAVIT_SCREENING')).not.toBeInTheDocument();
+    expect(screen.queryByText(/MOCK_FACE_VERIFICATION/)).not.toBeInTheDocument();
   });
 
   it('closes the flow and re-fetches submissions when the face step completes', async () => {
@@ -266,7 +286,7 @@ describe('AffidavitStatus', () => {
 
     render(<AffidavitStatus npub={NPUB} />);
 
-    await userEvent.click(await screen.findByRole('button', { name: /Generate \/ Upload Affidavit/ }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Submit Affidavit' }));
     await userEvent.click(await screen.findByText('mock-id-next'));
     await userEvent.click(await screen.findByText('mock-generate-next'));
     await userEvent.click(await screen.findByText('mock-screening-next'));

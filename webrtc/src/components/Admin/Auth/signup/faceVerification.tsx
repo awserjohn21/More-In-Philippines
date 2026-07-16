@@ -208,7 +208,7 @@ const Step3: React.FC<SignupFaceProps> = ({ isExisting, onPrev, onComplete }) =>
                         onClick={handleSubmit}
                         sx={{ py: 1.5 }}
                     >
-                        Continue
+                        Finished
                     </Button>
                 </Box>
             </Box>

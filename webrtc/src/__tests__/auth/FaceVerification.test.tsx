@@ -97,7 +97,7 @@ describe('FaceVerification (Step3)', () => {
 
     renderStep({ isExisting: true, npub: 'npub1sessionlawyer', onComplete });
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Finished' }));
 
     expect(onComplete).toHaveBeenCalled();
     expect(mockedAxiosPost).not.toHaveBeenCalledWith(expect.stringContaining('/api/user_promote'), expect.anything());
@@ -111,7 +111,7 @@ describe('FaceVerification (Step3)', () => {
 
     renderStep({ isExisting: true });
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Finished' }));
 
     await waitFor(() =>
       expect(mockedAxiosPost).toHaveBeenCalledWith(
@@ -129,7 +129,7 @@ describe('FaceVerification (Step3)', () => {
 
     renderStep({ isExisting: true, npub: 'npub1explicit' });
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Finished' }));
 
     await waitFor(() =>
       expect(mockedAxiosPost).toHaveBeenCalledWith(
@@ -145,7 +145,7 @@ describe('FaceVerification (Step3)', () => {
 
     renderStep({ isExisting: false });
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Finished' }));
 
     expect(await screen.findByText('Application Submitted')).toBeInTheDocument();
   });
