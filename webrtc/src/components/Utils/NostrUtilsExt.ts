@@ -4,6 +4,7 @@ import axios from "axios";
 import { showAlert } from "./AlertContext";
 
 import { useNostrState } from "../States/NostrStates";
+import { PublishMetadataOptions } from "./NostrUtilsMan";
 
 const pool = new SimplePool();
 /** Default list of Nostr relays used for backup and metadata publishing. */
@@ -35,7 +36,8 @@ function getRelays(): string[] {
 // ===============================================================================
 // ================= ** Publish Metadata Using Extension ** ======================
 // ===============================================================================
-export const publishMetadataExtension = async (displayName: string, bio: string, lnUrl: string, fileUrl?: string, bannerUrl?: string , address?: string, geohash?: string, label?: any) => {
+export const publishMetadataExtension = async (options: PublishMetadataOptions) => {
+  const { displayName, bio, lnUrl, profilePicture, banner, address, geohash, label, country, registryWebsite } = options;
   // const RELAYS = useNostrState.getState().relays;
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -58,11 +60,13 @@ export const publishMetadataExtension = async (displayName: string, bio: string,
           DisplayName: displayName, // consider if both are necessary
           about: bio,
           lud16: lnUrl,
-          picture: fileUrl ?? undefined,
-          banner: bannerUrl ?? undefined,
+          picture: profilePicture ?? undefined,
+          banner: banner ?? undefined,
           address: address ?? undefined,
           geohash: geohash ?? undefined,
-          label: label ?? undefined
+          label: label ?? undefined,
+          country: country ?? undefined,
+          registryWebsite: registryWebsite ?? undefined
       };
 
     // Prepare event object

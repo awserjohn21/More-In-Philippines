@@ -116,7 +116,16 @@ export default function AccountSettings({
       }
 
       if (signerType === "nip-07") {
-        await publishMetadataExtension(name, bio, lnUrl, uploadedUrl || undefined, uploadedBanner || undefined, address, geocode?.data.geohash, geocode?.data.label);
+        await publishMetadataExtension({
+          displayName: name,
+          bio,
+          lnUrl,
+          profilePicture: uploadedUrl || undefined,
+          banner: uploadedBanner || undefined,
+          address,
+          geohash: geocode?.data.geohash,
+          label: geocode?.data.label,
+        });
       } else {
         await publishMetadata(accountInfo.nsec, {
           displayName: name,

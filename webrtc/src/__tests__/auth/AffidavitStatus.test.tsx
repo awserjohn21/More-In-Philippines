@@ -5,6 +5,8 @@ import AffidavitStatus from '../../components/ProfileSettings/components/Affidav
 import { useAffidavitState, useIdState } from '../../components/States/AuthStates';
 import { listAffidavitSubmissions } from '../../components/Screening/affidavitApi';
 import { fetchMetadata } from '../../components/Utils/NostrUtilsGlobal';
+import { publishMetadata } from '../../components/Utils/NostrUtilsMan';
+import { publishMetadataExtension } from '../../components/Utils/NostrUtilsExt';
 import { SignupProps, SignupFaceProps } from '../../components/Props/SignupProps';
 
 jest.mock('../../components/Screening/affidavitApi', () => ({
@@ -14,6 +16,22 @@ jest.mock('../../components/Screening/affidavitApi', () => ({
 jest.mock('../../components/Utils/NostrUtilsGlobal', () => ({
   convertToHex: jest.fn((npub: string) => `hex-${npub}`),
   fetchMetadata: jest.fn(),
+}));
+
+// AffidavitStatus now imports these directly (for the registry-website save
+// action), both of which transitively pull in nostr-tools — an ESM-only
+// package Jest's transform can't parse, same reason every other test file
+// touching Nostr publishing mocks it.
+jest.mock('../../components/Utils/NostrUtilsMan', () => ({
+  publishMetadata: jest.fn(),
+}));
+
+jest.mock('../../components/Utils/NostrUtilsExt', () => ({
+  publishMetadataExtension: jest.fn(),
+}));
+
+jest.mock('../../components/Utils/AlertContext', () => ({
+  showAlert: jest.fn(),
 }));
 
 // The three step components are covered by their own dedicated test files
@@ -56,6 +74,8 @@ jest.mock('../../components/Admin/Auth/signup/faceVerification', () => ({
 
 const mockedListSubmissions = listAffidavitSubmissions as jest.Mock;
 const mockedFetchMetadata = fetchMetadata as jest.Mock;
+const mockedPublishMetadata = publishMetadata as jest.Mock;
+const mockedPublishMetadataExtension = publishMetadataExtension as jest.Mock;
 
 const NPUB = 'npub1testlawyer';
 
@@ -69,7 +89,13 @@ describe('AffidavitStatus', () => {
     });
     useIdState.setState({ formData: { id: '', liveCheckPhoto: '' } });
     mockedListSubmissions.mockReset();
-    mockedFetchMetadata.mockReset();
+    // The registry-website field fetches metadata on every mount now, not just
+    // after clicking the CTA — give it a harmless default so tests that don't
+    // care about the registry field don't need to set this up themselves.
+    mockedFetchMetadata.mockReset().mockResolvedValue(null);
+    mockedPublishMetadata.mockReset();
+    mockedPublishMetadataExtension.mockReset();
+    localStorage.clear();
   });
 
   it('shows a loading spinner while the initial fetch is in flight', async () => {
@@ -232,5 +258,94 @@ describe('AffidavitStatus', () => {
 
     expect(await screen.findByText('Pending review')).toBeInTheDocument();
     expect(mockedListSubmissions).toHaveBeenCalledTimes(2);
+  });
+
+  describe('bar registry website', () => {
+    beforeEach(() => {
+      mockedListSubmissions.mockResolvedValue([]);
+    });
+
+    it('loads and displays the existing registry website from Nostr metadata', async () => {
+      mockedFetchMetadata.mockResolvedValue({ registryWebsite: 'https://www.myibp.ph' });
+
+      render(<AffidavitStatus npub={NPUB} />);
+
+      expect(await screen.findByDisplayValue('https://www.myibp.ph')).toBeInTheDocument();
+    });
+
+    it('leaves the field blank when no registry website is set yet', async () => {
+      mockedFetchMetadata.mockResolvedValue({ display_name: 'Juan Dela Cruz' });
+
+      render(<AffidavitStatus npub={NPUB} />);
+
+      await waitFor(() => expect(mockedFetchMetadata).toHaveBeenCalled());
+      expect(screen.getByPlaceholderText('https://www.myibp.ph')).toHaveValue('');
+    });
+
+    it('saves via publishMetadata (nsec), carrying forward the rest of the current metadata', async () => {
+      localStorage.setItem('accountInfo', JSON.stringify({ pubkey: 'deadbeef', nsec: 'nsec1fake', signerType: 'nsec' }));
+      mockedFetchMetadata.mockResolvedValue({
+        display_name: 'Juan Dela Cruz', about: 'A lawyer', lud16: 'juan@wallet.example',
+        picture: 'https://pic', banner: 'https://banner', address: '123 Main St',
+        geohash: 'abc123', country: 'Philippines',
+      });
+
+      render(<AffidavitStatus npub={NPUB} />);
+
+      const input = await screen.findByPlaceholderText('https://www.myibp.ph');
+      await userEvent.clear(input);
+      await userEvent.type(input, 'https://www.myibp.ph');
+      await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+      await waitFor(() =>
+        expect(mockedPublishMetadata).toHaveBeenCalledWith('nsec1fake', {
+          displayName: 'Juan Dela Cruz',
+          bio: 'A lawyer',
+          lnUrl: 'juan@wallet.example',
+          profilePicture: 'https://pic',
+          banner: 'https://banner',
+          address: '123 Main St',
+          geohash: 'abc123',
+          label: undefined,
+          country: 'Philippines',
+          registryWebsite: 'https://www.myibp.ph',
+        })
+      );
+      expect(mockedPublishMetadataExtension).not.toHaveBeenCalled();
+    });
+
+    it('saves via publishMetadataExtension for a NIP-07 extension account', async () => {
+      localStorage.setItem('accountInfo', JSON.stringify({ pubkey: 'deadbeef', signerType: 'nip-07' }));
+      mockedFetchMetadata.mockResolvedValue({ display_name: 'Juan Dela Cruz' });
+
+      render(<AffidavitStatus npub={NPUB} />);
+
+      const input = await screen.findByPlaceholderText('https://www.myibp.ph');
+      await userEvent.type(input, 'https://www.myibp.ph');
+      await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+      await waitFor(() =>
+        expect(mockedPublishMetadataExtension).toHaveBeenCalledWith(
+          expect.objectContaining({ displayName: 'Juan Dela Cruz', registryWebsite: 'https://www.myibp.ph' })
+        )
+      );
+      expect(mockedPublishMetadata).not.toHaveBeenCalled();
+    });
+
+    it('shows an error alert if saving fails', async () => {
+      localStorage.setItem('accountInfo', JSON.stringify({ pubkey: 'deadbeef', nsec: 'nsec1fake', signerType: 'nsec' }));
+      mockedFetchMetadata.mockResolvedValue({ display_name: 'Juan Dela Cruz' });
+      mockedPublishMetadata.mockRejectedValue(new Error('relay unreachable'));
+
+      render(<AffidavitStatus npub={NPUB} />);
+
+      const input = await screen.findByPlaceholderText('https://www.myibp.ph');
+      await userEvent.type(input, 'https://www.myibp.ph');
+      await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+      await waitFor(() => expect(mockedPublishMetadata).toHaveBeenCalled());
+      // handleSaveRegistry's finally clause should always re-enable the button.
+      expect(screen.getByRole('button', { name: 'Save' })).not.toBeDisabled();
+    });
   });
 });
