@@ -155,7 +155,7 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
 
     const generatePdf = () => {
         if (!formData.fullName.trim() || !formData.country.trim() || !formData.address.trim()
-            || !formData.idCardImage || !formData.lawyerRegistryWebsite.trim()) {
+            || !formData.idCardImage) {
             setError("Please fill in all fields and upload your Lawyer ID card.");
             return;
         }
@@ -346,7 +346,7 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
                     full_name: formData.fullName,
                     country: formData.country,
                     address: formData.address,
-                    lawyer_registry_website: formData.lawyerRegistryWebsite,
+                    lawyer_registry_website: formData.lawyerRegistryWebsite || undefined,
                 });
                 setFormData("submissionId", submission.id);
             } catch (err) {
@@ -481,16 +481,6 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
                                 accept="image/*"
                             />
                         </Box>
-
-                        <TextField
-                            label="Lawyer Registry Website"
-                            value={formData.lawyerRegistryWebsite}
-                            onChange={(e) => handleInput("lawyerRegistryWebsite", e)}
-                            placeholder="https://www.myibp.ph"
-                            size="small"
-                            fullWidth
-                            type="url"
-                        />
 
                         <Box sx={{ display: "flex", justifyContent: "space-between", pt: 0.5 }}>
                             <Button variant="outlined" onClick={onPrev} sx={{ textTransform: "none" }}>

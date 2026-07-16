@@ -16,7 +16,7 @@ export interface CreateAffidavitSubmissionRequest {
   full_name: string;
   country: string;
   address: string;
-  lawyer_registry_website: string;
+  lawyer_registry_website?: string;
 }
 
 export interface AffidavitScreeningSubmission {
@@ -27,7 +27,7 @@ export interface AffidavitScreeningSubmission {
   full_name: string;
   country: string;
   address: string;
-  lawyer_registry_website: string;
+  lawyer_registry_website?: string | null;
   status: AffidavitStatus;
   reviewer_notes?: string | null;
   created_at: string;

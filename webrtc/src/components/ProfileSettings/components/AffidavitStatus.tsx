@@ -167,6 +167,9 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
       setAffidavitFormData("fullName", metadata?.display_name || metadata?.name || "");
       setAffidavitFormData("country", metadata?.country || "");
       setAffidavitFormData("address", metadata?.address || "");
+      // No longer a form field in AffidavitGeneration — attached to the
+      // submission transparently from whatever's set on the Verification tab.
+      setAffidavitFormData("lawyerRegistryWebsite", metadata?.registryWebsite || "");
     } catch (err) {
       console.error("[AffidavitStatus] failed to prefill from Nostr metadata:", err);
       // Degrade to blank fields — AffidavitGeneration's form lets the lawyer fill
