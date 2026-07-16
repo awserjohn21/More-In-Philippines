@@ -98,7 +98,7 @@ pub async fn list_affidavit_submissions(
         return HttpResponse::BadRequest().body("npub query parameter is required");
     }
 
-    let user_id: i64 = match sqlx::query_scalar::<_, i64>(
+    let user_id: i32 = match sqlx::query_scalar::<_, i32>(
         "SELECT id FROM users WHERE npub = $1"
     )
     .bind(query.npub.trim())
