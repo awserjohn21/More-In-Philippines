@@ -46,10 +46,11 @@ export interface PublishMetadataOptions {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   label?: any;
   country?: string;
+  registryWebsite?: string;
 }
 
 export const publishMetadata = async (nsec: string, options: PublishMetadataOptions) => {
-  const { displayName, bio, lnUrl, profilePicture, banner, address, geohash, label, country } = options;
+  const { displayName, bio, lnUrl, profilePicture, banner, address, geohash, label, country, registryWebsite } = options;
   console.log(typeof nsec);
 
   const metadata = {
@@ -62,7 +63,8 @@ export const publishMetadata = async (nsec: string, options: PublishMetadataOpti
     address: address ?? undefined,
     geohash: geohash ?? undefined,
     label: label ?? undefined,
-    country: country ?? undefined
+    country: country ?? undefined,
+    registryWebsite: registryWebsite ?? undefined
   }
 
   if (!nsec) throw new Error("No private key found in localStorage")

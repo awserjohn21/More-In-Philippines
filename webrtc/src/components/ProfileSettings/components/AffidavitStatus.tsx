@@ -9,6 +9,7 @@ import {
   Stack,
   Card,
   CardContent,
+  TextField,
 } from "@mui/material";
 import DescriptionIcon from "@mui/icons-material/Description";
 import DownloadIcon from "@mui/icons-material/Download";
@@ -17,6 +18,9 @@ import { listAffidavitSubmissions } from "../../Screening/affidavitApi";
 import { AffidavitScreeningSubmission, AffidavitStatus as SubmissionStatus } from "../../Screening/affidavitTypes";
 import { useAffidavitState, useIdState } from "../../States/AuthStates";
 import { convertToHex, fetchMetadata } from "../../Utils/NostrUtilsGlobal";
+import { publishMetadata } from "../../Utils/NostrUtilsMan";
+import { publishMetadataExtension } from "../../Utils/NostrUtilsExt";
+import { showAlert } from "../../Utils/AlertContext";
 import IdVerification from "../../Admin/Auth/signup/idVerification";
 import AffidavitGeneration from "../../Admin/Auth/signup/affidavitGeneration";
 import FaceVerification from "../../Admin/Auth/signup/faceVerification";
@@ -39,9 +43,10 @@ const STATUS_LABEL: Record<SubmissionStatus, string> = {
   rejected: "Rejected",
 };
 
-/** Lawyer's affidavit tab: shows the latest submission's status + documents, or a
- * call-to-action to generate/upload one when none exists. Both the CTA and the
- * "Replace" action launch the same flow below, reusing the signup wizard's ID
+/** Lawyer's Verification tab: a persistent, independently-editable bar registry
+ * website (published to Nostr metadata), plus the latest affidavit submission's
+ * status/documents or a call-to-action to generate/upload one. Both the CTA and
+ * the "Replace" action launch the same flow below, reusing the signup wizard's ID
  * capture, affidavit generation, and face-verification steps unmodified — in the
  * same order the wizard used them (IBP/ID capture, then generation+submission,
  * then face-match) — rather than rebuilding any of that logic. */
@@ -51,6 +56,10 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
   const [latest, setLatest] = useState<AffidavitScreeningSubmission | null>(null);
   const [showFlow, setShowFlow] = useState(false);
   const [flowStep, setFlowStep] = useState<FlowStep>("id");
+
+  const [registryWebsite, setRegistryWebsite] = useState("");
+  const [registryLoading, setRegistryLoading] = useState(true);
+  const [registrySaving, setRegistrySaving] = useState(false);
 
   const { setFormData: setAffidavitFormData, clearFormData: clearAffidavitData } = useAffidavitState((state) => state);
   const { clearFormData: clearIdData } = useIdState((state) => state);
@@ -81,6 +90,67 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
       cancelled = true;
     };
   }, [fetchLatest]);
+
+  useEffect(() => {
+    if (!npub) return;
+    let cancelled = false;
+    (async () => {
+      setRegistryLoading(true);
+      try {
+        const pubkey = convertToHex(npub);
+        const metadata = pubkey ? await fetchMetadata(pubkey) : null;
+        if (!cancelled) setRegistryWebsite(metadata?.registryWebsite || "");
+      } catch (err) {
+        console.error("[AffidavitStatus] failed to load registry website:", err);
+      } finally {
+        if (!cancelled) setRegistryLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [npub]);
+
+  /** Publishes the edited registry website alongside the lawyer's current Nostr
+   * metadata. A kind-0 event fully replaces prior content rather than patching
+   * it, so this re-fetches the freshest metadata right before saving and carries
+   * every existing field forward — otherwise saving here would silently wipe out
+   * whatever bio/picture/banner/etc. the lawyer has set elsewhere (e.g. via the
+   * Account tab). */
+  const handleSaveRegistry = async () => {
+    setRegistrySaving(true);
+    try {
+      const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
+      const signerType = accountInfo.signerType;
+      const pubkey = convertToHex(npub);
+      const fresh = pubkey ? await fetchMetadata(pubkey) : null;
+
+      const options = {
+        displayName: fresh?.display_name || fresh?.name || "",
+        bio: fresh?.about,
+        lnUrl: fresh?.lud16,
+        profilePicture: fresh?.picture,
+        banner: fresh?.banner,
+        address: fresh?.address,
+        geohash: fresh?.geohash,
+        label: fresh?.label,
+        country: fresh?.country,
+        registryWebsite,
+      };
+
+      if (signerType === "nip-07") {
+        await publishMetadataExtension(options);
+      } else {
+        await publishMetadata(accountInfo.nsec, options);
+      }
+      showAlert("Registry website updated!", "success");
+    } catch (err) {
+      console.error("[AffidavitStatus] failed to save registry website:", err);
+      showAlert("Failed to update registry website.", "danger");
+    } finally {
+      setRegistrySaving(false);
+    }
+  };
 
   /** Resets the shared signup-flow state, seeds it with this session's npub and
    * whatever name/country/address the lawyer's Nostr profile already has (falling
@@ -133,83 +203,111 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
     );
   }
 
-  if (loading) {
-    return (
-      <Box sx={{ display: "flex", justifyContent: "center", py: 4 }}>
-        <CircularProgress size={32} />
-      </Box>
-    );
-  }
-
-  if (error) {
-    return <Alert severity="error">{error}</Alert>;
-  }
-
-  if (!latest) {
-    return (
+  return (
+    <Stack spacing={3}>
       <Card sx={{ boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }}>
         <CardContent>
           <Typography variant="h6" sx={{ fontWeight: 700, mb: 1 }}>
-            Affidavit of Lawyer
+            Bar Registry Website
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            You haven't submitted an Affidavit of Lawyer yet. Generate one from your
-            saved details or upload a signed, notarized copy to get started.
+            A link to your listing on your jurisdiction's lawyer registry (e.g. IBP). Saved
+            to your profile — you can update it anytime, independent of your affidavit.
           </Typography>
-          <Button variant="contained" size="large" startIcon={<DescriptionIcon />} onClick={startFlow}>
-            Generate / Upload Affidavit
-          </Button>
+          <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5}>
+            <TextField
+              fullWidth
+              size="small"
+              placeholder="https://www.myibp.ph"
+              value={registryWebsite}
+              onChange={(e) => setRegistryWebsite(e.target.value)}
+              disabled={registryLoading}
+            />
+            <Button
+              variant="contained"
+              onClick={handleSaveRegistry}
+              disabled={registryLoading || registrySaving}
+              sx={{ textTransform: "none", fontWeight: 600, flexShrink: 0 }}
+            >
+              {registrySaving ? "Saving…" : "Save"}
+            </Button>
+          </Stack>
         </CardContent>
       </Card>
-    );
-  }
 
-  return (
-    <Card sx={{ boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }}>
-      <CardContent>
-        <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between", mb: 2 }}>
-          <Typography variant="h6" sx={{ fontWeight: 700 }}>
-            Affidavit of Lawyer
-          </Typography>
-          <Chip label={STATUS_LABEL[latest.status]} color={STATUS_COLOR[latest.status]} size="small" />
-        </Stack>
+      {loading && (
+        <Box sx={{ display: "flex", justifyContent: "center", py: 4 }}>
+          <CircularProgress size={32} />
+        </Box>
+      )}
 
-        {latest.status === "rejected" && latest.reviewer_notes && (
-          <Alert severity="error" sx={{ mb: 2 }}>
-            {latest.reviewer_notes}
-          </Alert>
-        )}
+      {!loading && error && <Alert severity="error">{error}</Alert>}
 
-        <Stack spacing={2}>
-          <Box>
-            <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 0.5, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5 }}>
-              ID Card on File
+      {!loading && !error && !latest && (
+        <Card sx={{ boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }}>
+          <CardContent>
+            <Typography variant="h6" sx={{ fontWeight: 700, mb: 1 }}>
+              Affidavit of Lawyer
             </Typography>
-            <Box
-              component="img"
-              src={latest.id_card_key}
-              alt="Lawyer ID card"
-              sx={{ maxWidth: 280, maxHeight: 180, borderRadius: 1, border: "1px solid", borderColor: "divider" }}
-            />
-          </Box>
-
-          <Box>
-            <Button
-              variant="outlined"
-              startIcon={<DownloadIcon />}
-              component="a"
-              href={latest.affidavit_key}
-              download={`Affidavit_of_Lawyer_${latest.full_name.replace(/\s+/g, "_")}.pdf`}
-            >
-              Download Affidavit
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+              You haven't submitted an Affidavit of Lawyer yet. Generate one from your
+              saved details or upload a signed, notarized copy to get started.
+            </Typography>
+            <Button variant="contained" size="large" startIcon={<DescriptionIcon />} onClick={startFlow}>
+              Generate / Upload Affidavit
             </Button>
-          </Box>
-        </Stack>
+          </CardContent>
+        </Card>
+      )}
 
-        <Button sx={{ mt: 3 }} variant="text" onClick={startFlow}>
-          Replace ID Photo / Submit New Affidavit
-        </Button>
-      </CardContent>
-    </Card>
+      {!loading && !error && latest && (
+        <Card sx={{ boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }}>
+          <CardContent>
+            <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between", mb: 2 }}>
+              <Typography variant="h6" sx={{ fontWeight: 700 }}>
+                Affidavit of Lawyer
+              </Typography>
+              <Chip label={STATUS_LABEL[latest.status]} color={STATUS_COLOR[latest.status]} size="small" />
+            </Stack>
+
+            {latest.status === "rejected" && latest.reviewer_notes && (
+              <Alert severity="error" sx={{ mb: 2 }}>
+                {latest.reviewer_notes}
+              </Alert>
+            )}
+
+            <Stack spacing={2}>
+              <Box>
+                <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 0.5, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5 }}>
+                  ID Card on File
+                </Typography>
+                <Box
+                  component="img"
+                  src={latest.id_card_key}
+                  alt="Lawyer ID card"
+                  sx={{ maxWidth: 280, maxHeight: 180, borderRadius: 1, border: "1px solid", borderColor: "divider" }}
+                />
+              </Box>
+
+              <Box>
+                <Button
+                  variant="outlined"
+                  startIcon={<DownloadIcon />}
+                  component="a"
+                  href={latest.affidavit_key}
+                  download={`Affidavit_of_Lawyer_${latest.full_name.replace(/\s+/g, "_")}.pdf`}
+                >
+                  Download Affidavit
+                </Button>
+              </Box>
+            </Stack>
+
+            <Button sx={{ mt: 3 }} variant="text" onClick={startFlow}>
+              Replace ID Photo / Submit New Affidavit
+            </Button>
+          </CardContent>
+        </Card>
+      )}
+    </Stack>
   );
 }
