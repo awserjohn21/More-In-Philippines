@@ -88,7 +88,6 @@ function baseLivenessMock() {
 
 async function fillFormAndReachPreview() {
   await userEvent.type(screen.getByLabelText('Address'), '123 Main St');
-  await userEvent.type(screen.getByLabelText('Lawyer Registry Website'), 'https://www.myibp.ph');
 
   const file = new File(['id-card-bytes'], 'id.jpg', { type: 'image/jpeg' });
   const input = document.getElementById('id-card-upload') as HTMLInputElement;

@@ -73,7 +73,7 @@ pub async fn create_affidavit_submission(
     .bind(payload.full_name.trim())
     .bind(payload.country.trim())
     .bind(payload.address.trim())
-    .bind(payload.lawyer_registry_website.trim())
+    .bind(payload.lawyer_registry_website.as_deref().map(str::trim))
     .bind("gemma-4-e2b-it")
     .fetch_one(pool.get_ref())
     .await;

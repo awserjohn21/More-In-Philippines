@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS public.affidavit_screening_submissions (
     full_name text NOT NULL,
     country text NOT NULL,
     address text NOT NULL,
-    lawyer_registry_website text NOT NULL,
+    lawyer_registry_website text,
     status character varying(20) NOT NULL DEFAULT 'pending',
     reviewer_notes text,
     created_at timestamp without time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -44,6 +44,12 @@ $$;
 
 ALTER TABLE public.affidavit_screening_submissions
     ALTER COLUMN lawyer_id DROP NOT NULL;
+
+-- Bar registry website is now a persistent, independently-editable profile
+-- field (published to the lawyer's Nostr metadata) rather than a required
+-- per-submission form field — a submission may not have one attached.
+ALTER TABLE public.affidavit_screening_submissions
+    ALTER COLUMN lawyer_registry_website DROP NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_affidavit_screening_lawyer_status
     ON public.affidavit_screening_submissions (lawyer_id, status, created_at DESC);
