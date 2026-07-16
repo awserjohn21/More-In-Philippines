@@ -155,7 +155,7 @@ function Profile() {
                             <Tab icon={<CalendarMonthIcon />} iconPosition="start" label="Pro Bono" sx={tabSx} />
                         )}
                         {isLawyer && (
-                            <Tab icon={<DescriptionIcon />} iconPosition="start" label="Affidavit" sx={tabSx} />
+                            <Tab icon={<DescriptionIcon />} iconPosition="start" label="Verification" sx={tabSx} />
                         )}
                     </Tabs>
 
