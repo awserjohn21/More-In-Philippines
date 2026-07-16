@@ -20,9 +20,8 @@ import { CountryOption, COUNTRIES } from "../../../Utils/countries";
 import { publishBadge, publishMetadata } from "../../../Utils/NostrUtilsMan";
 import { showAlert } from "../../../Utils/AlertContext";
 import { extractApiError } from "../../../Utils/apiClient";
-import IdVerification from "./idVerification";
 
-type Phase = "intro" | "details" | "ibp_scan" | "keys";
+type Phase = "intro" | "details" | "keys";
 type KeyPhase = "idle" | "generating" | "complete";
 
 const requirements = [
@@ -39,18 +38,17 @@ const requirements = [
  * lawyer ID photo, then generates the Nostr keypair to create the account. That's
  * it — there is no next wizard step.
  *
- * Affidavit generation/submission and face verification are out of scope here for
- * now; they're deferred to a later part of the program (the lawyer profile), not
- * part of account creation. `affidavitGeneration.tsx`, `affidavitScreening.tsx`,
+ * Affidavit generation/submission, IBP registry verification, and face verification
+ * are out of scope here; they happen later, only from the lawyer's Verification
+ * profile tab. `affidavitGeneration.tsx`, `affidavitScreening.tsx`, `idVerification.tsx`,
  * `faceVerification.tsx`, and `livenessChallenge.ts` are left in place, unreferenced
- * by this signup flow, for that future reintroduction rather than deleted.
+ * by this signup flow, for that reuse rather than deleted.
  */
 const AccountCreation = () => {
     const { formData, setFormData, clearFormData: clearAffidavitData } = useAffidavitState((state) => state);
     const { setFormData: setIdFormData, clearFormData: clearIdData } = useIdState((state) => state);
 
     const [phase, setPhase] = useState<Phase>("intro");
-    const [ibpAttempted, setIbpAttempted] = useState(false);
     const [keyPhase, setKeyPhase] = useState<KeyPhase>("idle");
     const [npub, setNpub] = useState("");
     const [nsec, setNsec] = useState("");
@@ -284,36 +282,11 @@ const AccountCreation = () => {
                         variant="contained"
                         size="large"
                         disabled={!detailsValid}
-                        onClick={() => {
-                            const isPH = COUNTRIES.find(c => c.label === formData.country)?.code === "PH";
-                            if (isPH && !ibpAttempted) {
-                                setIbpAttempted(true);
-                                setPhase("ibp_scan");
-                            } else {
-                                setPhase("keys");
-                            }
-                        }}
+                        onClick={() => setPhase("keys")}
                         sx={{ mt: 3, textTransform: "none", fontWeight: 600, borderRadius: 2 }}
                     >
                         Continue
                     </Button>
-                </Box>
-            </Box>
-        );
-    }
-
-    // ── Phase: IBP QR scan (Philippine lawyers only; runs in addition to,
-    // not instead of, the ID-card self-upload just captured above) — shown after
-    // clicking Continue on the details step. ──────────
-    if (phase === "ibp_scan") {
-        return (
-            <Box sx={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", bgcolor: "grey.50", p: 2 }}>
-                <Box sx={{ width: "100%", maxWidth: 560, bgcolor: "white", borderRadius: 3, border: "1px solid", borderColor: "divider", p: { xs: 3, sm: 4 }, boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }}>
-                    <LinearProgress variant="determinate" value={75} sx={{ mb: 3, borderRadius: 1 }} />
-                    <IdVerification
-                        onNext={() => setPhase("keys")}
-                        onPrev={() => setPhase("details")}
-                    />
                 </Box>
             </Box>
         );
