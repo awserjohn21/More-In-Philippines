@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Box,
   Typography,
@@ -15,10 +15,17 @@ import DownloadIcon from "@mui/icons-material/Download";
 
 import { listAffidavitSubmissions } from "../../Screening/affidavitApi";
 import { AffidavitScreeningSubmission, AffidavitStatus as SubmissionStatus } from "../../Screening/affidavitTypes";
+import { useAffidavitState, useIdState } from "../../States/AuthStates";
+import { convertToHex, fetchMetadata } from "../../Utils/NostrUtilsGlobal";
+import IdVerification from "../../Admin/Auth/signup/idVerification";
+import AffidavitGeneration from "../../Admin/Auth/signup/affidavitGeneration";
+import FaceVerification from "../../Admin/Auth/signup/faceVerification";
 
 interface AffidavitStatusProps {
   npub: string;
 }
+
+type FlowStep = "id" | "generate" | "face";
 
 const STATUS_COLOR: Record<SubmissionStatus, "warning" | "success" | "error"> = {
   pending: "warning",
@@ -33,39 +40,98 @@ const STATUS_LABEL: Record<SubmissionStatus, string> = {
 };
 
 /** Lawyer's affidavit tab: shows the latest submission's status + documents, or a
- * call-to-action to generate/upload one when none exists. Generate/upload/replace
- * actions are wired in a later commit — this component only fetches and displays. */
+ * call-to-action to generate/upload one when none exists. Both the CTA and the
+ * "Replace" action launch the same flow below, reusing the signup wizard's ID
+ * capture, affidavit generation, and face-verification steps unmodified — in the
+ * same order the wizard used them (IBP/ID capture, then generation+submission,
+ * then face-match) — rather than rebuilding any of that logic. */
 export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [latest, setLatest] = useState<AffidavitScreeningSubmission | null>(null);
+  const [showFlow, setShowFlow] = useState(false);
+  const [flowStep, setFlowStep] = useState<FlowStep>("id");
+
+  const { setFormData: setAffidavitFormData, clearFormData: clearAffidavitData } = useAffidavitState((state) => state);
+  const { clearFormData: clearIdData } = useIdState((state) => state);
+
+  const fetchLatest = useCallback(async () => {
+    if (!npub) return;
+    setLoading(true);
+    setError("");
+    try {
+      const submissions = await listAffidavitSubmissions(npub);
+      // Ordered by created_at DESC server-side — first entry is the latest.
+      setLatest(submissions[0] ?? null);
+    } catch (err) {
+      console.error("[AffidavitStatus] failed to fetch submissions:", err);
+      setError("Couldn't load your affidavit status. Try again later.");
+    } finally {
+      setLoading(false);
+    }
+  }, [npub]);
 
   useEffect(() => {
-    if (!npub) return;
-
     let cancelled = false;
-    const fetchLatest = async () => {
-      setLoading(true);
-      setError("");
-      try {
-        const submissions = await listAffidavitSubmissions(npub);
-        if (!cancelled) {
-          // Ordered by created_at DESC server-side — first entry is the latest.
-          setLatest(submissions[0] ?? null);
-        }
-      } catch (err) {
-        console.error("[AffidavitStatus] failed to fetch submissions:", err);
-        if (!cancelled) setError("Couldn't load your affidavit status. Try again later.");
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    };
-
-    fetchLatest();
+    (async () => {
+      if (cancelled) return;
+      await fetchLatest();
+    })();
     return () => {
       cancelled = true;
     };
-  }, [npub]);
+  }, [fetchLatest]);
+
+  /** Resets the shared signup-flow state, seeds it with this session's npub and
+   * whatever name/country/address the lawyer's Nostr profile already has (falling
+   * back to blank, editable fields for accounts that signed up before country/
+   * address were published — see Commit 2), then opens the flow. */
+  const startFlow = async () => {
+    clearAffidavitData();
+    clearIdData();
+    setAffidavitFormData("npub", npub);
+
+    try {
+      const pubkey = convertToHex(npub);
+      const metadata = pubkey ? await fetchMetadata(pubkey) : null;
+      setAffidavitFormData("fullName", metadata?.display_name || metadata?.name || "");
+      setAffidavitFormData("country", metadata?.country || "");
+      setAffidavitFormData("address", metadata?.address || "");
+    } catch (err) {
+      console.error("[AffidavitStatus] failed to prefill from Nostr metadata:", err);
+      // Degrade to blank fields — AffidavitGeneration's form lets the lawyer fill
+      // these in manually, same as it always has.
+    }
+
+    setFlowStep("id");
+    setShowFlow(true);
+  };
+
+  const finishFlow = () => {
+    setShowFlow(false);
+    fetchLatest();
+  };
+
+  if (showFlow) {
+    return (
+      <Box>
+        {flowStep === "id" && (
+          <IdVerification onNext={() => setFlowStep("generate")} onPrev={() => setShowFlow(false)} />
+        )}
+        {flowStep === "generate" && (
+          <AffidavitGeneration onNext={() => setFlowStep("face")} onPrev={() => setFlowStep("id")} />
+        )}
+        {flowStep === "face" && (
+          <FaceVerification
+            isExisting={false}
+            npub={npub}
+            onComplete={finishFlow}
+            onPrev={() => setFlowStep("generate")}
+          />
+        )}
+      </Box>
+    );
+  }
 
   if (loading) {
     return (
@@ -90,7 +156,7 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
             You haven't submitted an Affidavit of Lawyer yet. Generate one from your
             saved details or upload a signed, notarized copy to get started.
           </Typography>
-          <Button variant="contained" size="large" startIcon={<DescriptionIcon />}>
+          <Button variant="contained" size="large" startIcon={<DescriptionIcon />} onClick={startFlow}>
             Generate / Upload Affidavit
           </Button>
         </CardContent>
@@ -140,7 +206,7 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
           </Box>
         </Stack>
 
-        <Button sx={{ mt: 3 }} variant="text">
+        <Button sx={{ mt: 3 }} variant="text" onClick={startFlow}>
           Replace ID Photo / Submit New Affidavit
         </Button>
       </CardContent>
