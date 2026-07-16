@@ -34,11 +34,12 @@ jest.mock('../../components/Utils/AlertContext', () => ({
   showAlert: jest.fn(),
 }));
 
-// The three step components are covered by their own dedicated test files
+// The four step components are covered by their own dedicated test files
 // (IdVerification.test.tsx, AffidavitGenerationLiveness.test.tsx,
-// FaceVerification.test.tsx) — mocked here as simple stand-ins so these tests
-// focus purely on AffidavitStatus's own responsibility: launching the flow,
-// wiring the right props into each step, and reacting to their callbacks.
+// FaceVerification.test.tsx — AffidavitScreening has none yet) — mocked here
+// as simple stand-ins so these tests focus purely on AffidavitStatus's own
+// responsibility: launching the flow, wiring the right props into each step,
+// and reacting to their callbacks.
 jest.mock('../../components/Admin/Auth/signup/idVerification', () => ({
   __esModule: true,
   default: ({ onNext, onPrev }: SignupProps) => (
@@ -57,6 +58,17 @@ jest.mock('../../components/Admin/Auth/signup/affidavitGeneration', () => ({
       <span>MOCK_AFFIDAVIT_GENERATION</span>
       <button onClick={onNext}>mock-generate-next</button>
       <button onClick={onPrev}>mock-generate-prev</button>
+    </div>
+  ),
+}));
+
+jest.mock('../../components/Admin/Auth/signup/affidavitScreening', () => ({
+  __esModule: true,
+  default: ({ onNext, onPrev }: SignupProps) => (
+    <div>
+      <span>MOCK_AFFIDAVIT_SCREENING</span>
+      <button onClick={onNext}>mock-screening-next</button>
+      <button onClick={onPrev}>mock-screening-prev</button>
     </div>
   ),
 }));
@@ -222,7 +234,7 @@ describe('AffidavitStatus', () => {
     expect(await screen.findByText('MOCK_ID_VERIFICATION')).toBeInTheDocument();
   });
 
-  it('steps through id -> generate -> face, passing npub and isExisting=false to the face step', async () => {
+  it('steps through id -> generate -> screening -> face, passing npub and isExisting=false to the face step', async () => {
     mockedListSubmissions.mockResolvedValue([]);
     mockedFetchMetadata.mockResolvedValue({});
 
@@ -233,6 +245,9 @@ describe('AffidavitStatus', () => {
 
     expect(await screen.findByText('MOCK_AFFIDAVIT_GENERATION')).toBeInTheDocument();
     await userEvent.click(screen.getByText('mock-generate-next'));
+
+    expect(await screen.findByText('MOCK_AFFIDAVIT_SCREENING')).toBeInTheDocument();
+    await userEvent.click(screen.getByText('mock-screening-next'));
 
     expect(await screen.findByText(`MOCK_FACE_VERIFICATION npub=${NPUB} isExisting=false`)).toBeInTheDocument();
   });
@@ -254,6 +269,7 @@ describe('AffidavitStatus', () => {
     await userEvent.click(await screen.findByRole('button', { name: /Generate \/ Upload Affidavit/ }));
     await userEvent.click(await screen.findByText('mock-id-next'));
     await userEvent.click(await screen.findByText('mock-generate-next'));
+    await userEvent.click(await screen.findByText('mock-screening-next'));
     await userEvent.click(await screen.findByText('mock-face-complete'));
 
     expect(await screen.findByText('Pending review')).toBeInTheDocument();

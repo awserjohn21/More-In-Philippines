@@ -23,13 +23,14 @@ import { publishMetadataExtension } from "../../Utils/NostrUtilsExt";
 import { showAlert } from "../../Utils/AlertContext";
 import IdVerification from "../../Admin/Auth/signup/idVerification";
 import AffidavitGeneration from "../../Admin/Auth/signup/affidavitGeneration";
+import AffidavitScreening from "../../Admin/Auth/signup/affidavitScreening";
 import FaceVerification from "../../Admin/Auth/signup/faceVerification";
 
 interface AffidavitStatusProps {
   npub: string;
 }
 
-type FlowStep = "id" | "generate" | "face";
+type FlowStep = "id" | "generate" | "screening" | "face";
 
 const STATUS_COLOR: Record<SubmissionStatus, "warning" | "success" | "error"> = {
   pending: "warning",
@@ -192,14 +193,17 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
           <IdVerification onNext={() => setFlowStep("generate")} onPrev={() => setShowFlow(false)} />
         )}
         {flowStep === "generate" && (
-          <AffidavitGeneration onNext={() => setFlowStep("face")} onPrev={() => setFlowStep("id")} />
+          <AffidavitGeneration onNext={() => setFlowStep("screening")} onPrev={() => setFlowStep("id")} />
+        )}
+        {flowStep === "screening" && (
+          <AffidavitScreening onNext={() => setFlowStep("face")} onPrev={() => setFlowStep("generate")} />
         )}
         {flowStep === "face" && (
           <FaceVerification
             isExisting={false}
             npub={npub}
             onComplete={finishFlow}
-            onPrev={() => setFlowStep("generate")}
+            onPrev={() => setFlowStep("screening")}
           />
         )}
       </Box>
