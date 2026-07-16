@@ -30,7 +30,7 @@ type UiPhase = "loading" | "no_photo" | "failure" | "success" | "submitted";
  * against the reference photo (useIdState.formData.id — the registry photo if
  * AD-63's IBP flow supplied one, otherwise the self-uploaded ID card).
  */
-const Step3: React.FC<SignupFaceProps> = ({ isExisting, onPrev }) => {
+const Step3: React.FC<SignupFaceProps> = ({ isExisting, onPrev, npub: npubProp, onComplete }) => {
     const navigate = useNavigate();
     const [uiPhase, setUiPhase] = useState<UiPhase>("loading");
     const [isfaceVerified, setIsfaceVerified] = useState(false);
@@ -78,10 +78,15 @@ const Step3: React.FC<SignupFaceProps> = ({ isExisting, onPrev }) => {
     const handleSubmit = async () => {
         if (!isfaceVerified) return;
         try {
-            if (isExisting) {
+            if (onComplete) {
+                // Caller (e.g. a profile-tab flow, already authenticated) owns what
+                // "done" means here — skip the wizard-specific promotion/badge logic
+                // and the default "submitted" screen entirely.
+                onComplete();
+            } else if (isExisting) {
                 const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
                 const pubkeyHex = accountInfo.pubkey;
-                const npub = nip19.npubEncode(pubkeyHex);
+                const npub = npubProp ?? nip19.npubEncode(pubkeyHex);
 
                 const badge = await axios.post(`${API_URL}/api/badge`, {
                     content: "",
