@@ -139,7 +139,13 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
             reader.onload = () => {
                 const base64 = reader.result as string;
                 setFormData("idCardImage", base64);
-                setIdFormData("id", base64);
+                // Don't clobber a reference photo already set by the preceding IBP
+                // verification step (idVerification.tsx) — this upload is only for
+                // the ID image embedded in the PDF. Only fall back to it as the
+                // face-match reference photo if IBP didn't already supply one.
+                if (!useIdState.getState().formData.id) {
+                    setIdFormData("id", base64);
+                }
             };
             reader.readAsDataURL(file);
         }
