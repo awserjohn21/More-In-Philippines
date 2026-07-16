@@ -160,7 +160,9 @@ async fn main() -> std::io::Result<()> {
         http://192.168.1.160:4173,https://192.168.1.160:4173,\
         http://192.168.1.144:5173,https://192.168.1.144:5173,\
         http://192.168.1.144:4173,https://192.168.1.144:4173,\
-        https://192.168.1.80:5173,http://192.168.1.80:5173";
+        https://192.168.1.80:5173,http://192.168.1.80:5173,\
+        https://192.168.1.70:5173,http://192.168.1.70:5173";
+
 
     let cors_origins: Vec<String> = std::env::var("CORS_ALLOWED_ORIGINS")
         .unwrap_or_else(|_| DEFAULT_CORS_ORIGINS.to_string())
@@ -278,8 +280,12 @@ async fn main() -> std::io::Result<()> {
                     // Super Admin Authentication
                     .route("/login/verify_super_admin", web::post().to(verify_super_admin_login))
                     
-                    //No Authentication and Authorization (as of the moment)
-                    .route("/user_promote", web::post().to(promote_user))
+                    // Requires a valid Bearer token; promote_user derives the npub from the token, not the body.
+                    .service(
+                        web::resource("/user_promote")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route(web::post().to(promote_user))
+                    )
                     .route("/idp_verify", web::post().to(verify_id))
                     .route("/badge", web::post().to(sign_lawyer))
 
@@ -341,8 +347,7 @@ async fn main() -> std::io::Result<()> {
                     .route("/{id}/decision", web::post().to(update_screening_decision))
             )
             
-            // Affidavit of Lawyer Screening
-            // No auth on any of these 4 — not sure if its intentional<>
+            // Affidavit of Lawyer Screening (No auth on any of these 4)
             .route("/affidavit_screening/submissions", web::post().to(create_affidavit_submission))
             .route("/affidavit_screening/submissions", web::get().to(list_affidavit_submissions))
             .route("/affidavit_screening/submissions/{id}", web::get().to(get_affidavit_submission))

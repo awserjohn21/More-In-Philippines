@@ -109,7 +109,7 @@ function GenerateKey() {
                     pubkey: pubkeyHex,
                     tags: [],
                 });
-                await publishMetadata(newNsec, `${affidavitData.firstName} ${affidavitData.lastName}`.trim(), profilePicUrl);
+                await publishMetadata(newNsec, `${affidavitData.fullName}`.trim(), profilePicUrl);
                 await publishBadge(newNsec, badge.data);
             } catch (postSignupErr) {
                 console.error("[GenerateKey] post-signup publishing failed:", postSignupErr);

@@ -32,8 +32,7 @@ use crate::components::structs::auth::{
     NostrEventPayload,
     VerificationResponse,
     UserInfo,
-    PromotionRequest
-}; 
+};
 use crate::components::database::database_query::create_room_for_user;
 use crate::components::authentication::global_auth::{verify_signature, create_jwt, extract_jti, claims_from_req};
 use crate::components::enums::auth::TokenType;
@@ -310,15 +309,19 @@ pub async fn verify_lawyer_login(
 /// Sets `is_lawyer = true` in the DB and creates a dedicated room for them.
 /// Returns an error if the user is not found or is already a lawyer.
 pub async fn promote_user(
+    req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
-    form: web::Json<PromotionRequest>,
 ) -> impl Responder {
+    // Bearer token identity, not the request body — the caller can only ever
+    // promote themselves, never an npub someone else supplies.
+    let claims = claims_from_req(&req);
+
     // 🔍 Lookup user
-    println!("Promoting user: {}", form.npub);
+    println!("Promoting user: {}", claims.sub);
     let maybe_user = sqlx::query_as!(
         UserInfo,
         "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url FROM users WHERE npub = $1",
-        form.npub
+        claims.sub
     )
     .fetch_optional(pool.get_ref())
     .await;
