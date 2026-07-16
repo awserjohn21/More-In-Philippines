@@ -210,7 +210,7 @@ const Step3: React.FC<SignupFaceProps> = ({ isExisting, onPrev, npub: npubProp, 
                         onClick={handleSubmit}
                         sx={{ py: 1.5 }}
                     >
-                        Continue
+                        Finished
                     </Button>
                 </Box>
             </Box>

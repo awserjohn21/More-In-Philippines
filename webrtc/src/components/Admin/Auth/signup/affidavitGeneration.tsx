@@ -29,6 +29,16 @@ import { Camera } from "react-camera-pro";
 
 type Phase = "form" | "generating" | "preview" | "liveness" | "upload" | "submitting";
 
+interface AffidavitGenerationProps extends SignupProps {
+    /** "generate-only" stops after the preview screen (download/print, no
+     * liveness/upload/submission) — for a lawyer who just wants the document
+     * to take and get notarized. "submit" (default) continues on to liveness,
+     * upload, and submission, as this component always did before. */
+    mode?: "generate-only" | "submit";
+    /** Called instead of advancing to "liveness" when mode is "generate-only". */
+    onFinish?: () => void;
+}
+
 const float = keyframes`
   0%, 100% { transform: translateY(0); }
   50%       { transform: translateY(-6px); }
@@ -47,7 +57,7 @@ const genStages = [
     { label: "Finalizing PDF...",               progress: 94 },
 ];
 
-const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
+const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: AffidavitGenerationProps) => {
     const { formData, setFormData } = useAffidavitState((state) => state);
     const { setFormData: setIdFormData } = useIdState((state) => state);
     const [searchParams] = useSearchParams();
@@ -577,9 +587,15 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
 
                         <Divider />
 
-                        <Button fullWidth variant="contained" size="large" onClick={() => setPhase("liveness")} sx={{ textTransform: "none", fontWeight: 600 }}>
-                            I have my signed, notarized document
-                        </Button>
+                        {mode === "generate-only" ? (
+                            <Button fullWidth variant="contained" size="large" onClick={onFinish} sx={{ textTransform: "none", fontWeight: 600 }}>
+                                Finished
+                            </Button>
+                        ) : (
+                            <Button fullWidth variant="contained" size="large" onClick={() => setPhase("liveness")} sx={{ textTransform: "none", fontWeight: 600 }}>
+                                I have my signed, notarized document
+                            </Button>
+                        )}
 
                         <Button fullWidth variant="text" onClick={() => setPhase("form")} sx={{ textTransform: "none", color: "text.secondary" }}>
                             Go back and edit

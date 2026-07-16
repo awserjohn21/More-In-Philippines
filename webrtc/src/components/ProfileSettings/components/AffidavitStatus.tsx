@@ -31,6 +31,7 @@ interface AffidavitStatusProps {
 }
 
 type FlowStep = "id" | "generate" | "screening" | "face";
+type FlowMode = "generate" | "submit";
 
 const STATUS_COLOR: Record<SubmissionStatus, "warning" | "success" | "error"> = {
   pending: "warning",
@@ -57,6 +58,7 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
   const [latest, setLatest] = useState<AffidavitScreeningSubmission | null>(null);
   const [showFlow, setShowFlow] = useState(false);
   const [flowStep, setFlowStep] = useState<FlowStep>("id");
+  const [flowMode, setFlowMode] = useState<FlowMode>("submit");
 
   const [registryWebsite, setRegistryWebsite] = useState("");
   const [registryLoading, setRegistryLoading] = useState(true);
@@ -156,8 +158,11 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
   /** Resets the shared signup-flow state, seeds it with this session's npub and
    * whatever name/country/address the lawyer's Nostr profile already has (falling
    * back to blank, editable fields for accounts that signed up before country/
-   * address were published — see Commit 2), then opens the flow. */
-  const startFlow = async () => {
+   * address were published — see Commit 2), then opens the flow. `mode` picks
+   * between the short "generate a document, nothing else" path and the full
+   * "upload the signed scan and submit" path — see AffidavitGenerationProps. */
+  const startFlow = async (mode: FlowMode) => {
+    setFlowMode(mode);
     clearAffidavitData();
     clearIdData();
     setAffidavitFormData("npub", npub);
@@ -193,7 +198,12 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
           <IdVerification onNext={() => setFlowStep("generate")} onPrev={() => setShowFlow(false)} />
         )}
         {flowStep === "generate" && (
-          <AffidavitGeneration onNext={() => setFlowStep("screening")} onPrev={() => setFlowStep("id")} />
+          <AffidavitGeneration
+            mode={flowMode === "generate" ? "generate-only" : "submit"}
+            onFinish={finishFlow}
+            onNext={() => setFlowStep("screening")}
+            onPrev={() => setFlowStep("id")}
+          />
         )}
         {flowStep === "screening" && (
           <AffidavitScreening onNext={() => setFlowStep("face")} onPrev={() => setFlowStep("generate")} />
@@ -257,12 +267,17 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
               Affidavit of Lawyer
             </Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-              You haven't submitted an Affidavit of Lawyer yet. Generate one from your
-              saved details or upload a signed, notarized copy to get started.
+              You haven't submitted an Affidavit of Lawyer yet. Generate one to print,
+              sign, and get notarized, or submit a copy you've already had notarized.
             </Typography>
-            <Button variant="contained" size="large" startIcon={<DescriptionIcon />} onClick={startFlow}>
-              Generate / Upload Affidavit
-            </Button>
+            <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5}>
+              <Button variant="outlined" size="large" startIcon={<DescriptionIcon />} onClick={() => startFlow("generate")}>
+                Generate Affidavit
+              </Button>
+              <Button variant="contained" size="large" onClick={() => startFlow("submit")}>
+                Submit Affidavit
+              </Button>
+            </Stack>
           </CardContent>
         </Card>
       )}
@@ -309,9 +324,14 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
               </Box>
             </Stack>
 
-            <Button sx={{ mt: 3 }} variant="text" onClick={startFlow}>
-              Replace ID Photo / Submit New Affidavit
-            </Button>
+            <Stack direction="row" spacing={2} sx={{ mt: 3 }}>
+              <Button variant="text" onClick={() => startFlow("generate")}>
+                Generate Affidavit
+              </Button>
+              <Button variant="text" onClick={() => startFlow("submit")}>
+                Replace ID Photo / Submit New Affidavit
+              </Button>
+            </Stack>
           </CardContent>
         </Card>
       )}
