@@ -236,7 +236,7 @@ describe('AffidavitStatus', () => {
     expect(await screen.findByText('MOCK_ID_VERIFICATION')).toBeInTheDocument();
   });
 
-  it('steps through id -> generate -> screening -> face, passing npub and isExisting=false to the face step', async () => {
+  it('steps through id -> generate -> face -> screening, passing npub and isExisting=false to the face step', async () => {
     mockedListSubmissions.mockResolvedValue([]);
     mockedFetchMetadata.mockResolvedValue({});
 
@@ -248,10 +248,10 @@ describe('AffidavitStatus', () => {
     expect(await screen.findByText('MOCK_AFFIDAVIT_GENERATION mode=submit')).toBeInTheDocument();
     await userEvent.click(screen.getByText('mock-generate-next'));
 
-    expect(await screen.findByText('MOCK_AFFIDAVIT_SCREENING')).toBeInTheDocument();
-    await userEvent.click(screen.getByText('mock-screening-next'));
-
     expect(await screen.findByText(`MOCK_FACE_VERIFICATION npub=${NPUB} isExisting=false`)).toBeInTheDocument();
+    await userEvent.click(screen.getByText('mock-face-complete'));
+
+    expect(await screen.findByText('MOCK_AFFIDAVIT_SCREENING')).toBeInTheDocument();
   });
 
   it('the "Generate Affidavit" entry point skips ID verification entirely and finishes without screening/face', async () => {
@@ -289,7 +289,7 @@ describe('AffidavitStatus', () => {
     expect(screen.queryByText('MOCK_AFFIDAVIT_GENERATION mode=generate-only')).not.toBeInTheDocument();
   });
 
-  it('closes the flow and re-fetches submissions when the face step completes', async () => {
+  it('closes the flow and re-fetches submissions when the screening step completes', async () => {
     mockedListSubmissions
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([
@@ -306,8 +306,8 @@ describe('AffidavitStatus', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Submit Affidavit' }));
     await userEvent.click(await screen.findByText('mock-id-next'));
     await userEvent.click(await screen.findByText('mock-generate-next'));
-    await userEvent.click(await screen.findByText('mock-screening-next'));
     await userEvent.click(await screen.findByText('mock-face-complete'));
+    await userEvent.click(await screen.findByText('mock-screening-next'));
 
     expect(await screen.findByText('Pending review')).toBeInTheDocument();
     expect(mockedListSubmissions).toHaveBeenCalledTimes(2);
