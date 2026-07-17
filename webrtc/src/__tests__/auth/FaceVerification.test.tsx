@@ -5,9 +5,10 @@ import { MemoryRouter } from 'react-router-dom';
 import FaceVerification from '../../components/Admin/Auth/signup/faceVerification';
 import { useIdState, useAffidavitState } from '../../components/States/AuthStates';
 
+const mockedApiPost = jest.fn();
 jest.mock('../../components/Utils/apiClient', () => ({
   __esModule: true,
-  default: { patch: jest.fn() },
+  default: { patch: jest.fn(), post: (...args: unknown[]) => mockedApiPost(...args) },
   extractApiError: jest.fn((err: unknown) => (err instanceof Error ? err.message : 'An unexpected error occurred.')),
 }));
 
@@ -68,6 +69,7 @@ describe('FaceVerification (Step3)', () => {
     });
     mockedVerifyFaces.mockReset();
     mockedAxiosPost.mockReset().mockResolvedValue({ data: {} });
+    mockedApiPost.mockReset().mockResolvedValue({ data: {} });
     mockedPublishBadge.mockReset();
     localStorage.clear();
   });
@@ -95,16 +97,20 @@ describe('FaceVerification (Step3)', () => {
     mockedVerifyFaces.mockResolvedValue(0.1);
     const onComplete = jest.fn();
 
-    renderStep({ isExisting: true, npub: 'npub1sessionlawyer', onComplete });
+    renderStep({ isExisting: true, onComplete });
 
     await userEvent.click(await screen.findByRole('button', { name: 'Finished' }));
 
     expect(onComplete).toHaveBeenCalled();
-    expect(mockedAxiosPost).not.toHaveBeenCalledWith(expect.stringContaining('/api/user_promote'), expect.anything());
+    expect(mockedApiPost).not.toHaveBeenCalledWith('/api/user_promote');
     expect(mockedPublishBadge).not.toHaveBeenCalled();
   });
 
-  it('falls back to the localStorage-derived npub for the isExisting promotion branch when no npub prop is given (regression: /admin/verification unchanged)', async () => {
+  it('publishes a badge and calls /api/user_promote for the isExisting branch (regression: /admin/verification unchanged)', async () => {
+    // /api/user_promote takes no body — the backend derives the npub from the
+    // caller's authenticated JWT session (api client attaches the bearer token),
+    // not from any client-supplied value, so there's nothing npub-related left
+    // to assert on here beyond the call itself happening.
     useIdState.setState({ formData: { id: 'data:image/jpeg;base64,REF', liveCheckPhoto: 'data:image/jpeg;base64,LIVE' } });
     mockedVerifyFaces.mockResolvedValue(0.1);
     localStorage.setItem('accountInfo', JSON.stringify({ pubkey: 'deadbeef', seckey: 'nsec1fake' }));
@@ -113,30 +119,8 @@ describe('FaceVerification (Step3)', () => {
 
     await userEvent.click(await screen.findByRole('button', { name: 'Finished' }));
 
-    await waitFor(() =>
-      expect(mockedAxiosPost).toHaveBeenCalledWith(
-        'http://localhost:6969/api/user_promote',
-        { npub: 'npub-from-deadbeef' }
-      )
-    );
+    await waitFor(() => expect(mockedApiPost).toHaveBeenCalledWith('/api/user_promote'));
     expect(mockedPublishBadge).toHaveBeenCalledWith('nsec1fake', expect.anything());
-  });
-
-  it('uses the npub prop instead of the localStorage-derived one for the isExisting promotion branch when both are available', async () => {
-    useIdState.setState({ formData: { id: 'data:image/jpeg;base64,REF', liveCheckPhoto: 'data:image/jpeg;base64,LIVE' } });
-    mockedVerifyFaces.mockResolvedValue(0.1);
-    localStorage.setItem('accountInfo', JSON.stringify({ pubkey: 'deadbeef', seckey: 'nsec1fake' }));
-
-    renderStep({ isExisting: true, npub: 'npub1explicit' });
-
-    await userEvent.click(await screen.findByRole('button', { name: 'Finished' }));
-
-    await waitFor(() =>
-      expect(mockedAxiosPost).toHaveBeenCalledWith(
-        'http://localhost:6969/api/user_promote',
-        { npub: 'npub1explicit' }
-      )
-    );
   });
 
   it('shows the "submitted" screen when neither isExisting nor onComplete apply', async () => {

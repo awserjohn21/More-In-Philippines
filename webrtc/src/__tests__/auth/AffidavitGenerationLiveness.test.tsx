@@ -104,7 +104,7 @@ describe('AffidavitGeneration — liveness phase (moved here from account creati
   beforeEach(() => {
     useAffidavitState.setState({
       formData: {
-        npub: 'npub1testlawyer', submissionId: null, firstName: 'Juan', middleInitial: '', lastName: 'Dela Cruz',
+        npub: 'npub1testlawyer', submissionId: null, fullName: 'Juan Dela Cruz',
         country: 'Japan', address: '', idCardImage: '', lawyerRegistryWebsite: '',
         generatedPdfBlob: null, uploadedAffidavit: '',
       },

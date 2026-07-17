@@ -63,7 +63,9 @@ async function uploadFakeIdPhoto() {
   await screen.findByText('Click to replace');
 }
 
-/** Renders AccountCreation, advances past intro, and fills in the required name fields. */
+/** Renders AccountCreation, advances past intro, and fills in the full name field.
+ * Name, country, address, and the ID upload all live on this single "details"
+ * phase now — there's no separate lawyer-ID step to advance to. */
 async function renderAtDetails() {
   render(
     <MemoryRouter>
@@ -72,60 +74,54 @@ async function renderAtDetails() {
   );
   await userEvent.click(screen.getByRole('button', { name: "I'm ready — Start" }));
   await screen.findByText('Tell us about yourself');
-  await userEvent.type(screen.getByLabelText('First name'), 'Juan');
-  await userEvent.type(screen.getByLabelText('Last name'), 'Dela Cruz');
+  await userEvent.type(screen.getByLabelText('Full name'), 'Juan Dela Cruz');
 }
 
-/** Fills in details, selects a country, advances to the lawyer-ID phase, and uploads a photo. */
-async function reachLawyerIdWithPhoto(country: string) {
+/** Fills every required field on the details phase (name, country, address, ID photo). */
+async function fillAllDetails(country: string) {
   await renderAtDetails();
   await selectCountry(country);
-  await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
-  await screen.findByText('Upload your lawyer ID');
+  await userEvent.type(screen.getByLabelText('Address'), '123 Main St');
   await uploadFakeIdPhoto();
 }
 
-describe('AccountCreation — lawyer ID upload phase', () => {
+describe('AccountCreation — details phase', () => {
   beforeEach(() => {
     useAffidavitState.setState({
       formData: {
-        npub: '', submissionId: null, firstName: '', middleInitial: '', lastName: '',
-        country: '', address: '', idCardImage: '', lawyerRegistryWebsite: '',
-        generatedPdfBlob: null, uploadedAffidavit: '',
+        npub: '', submissionId: null, fullName: '', country: '', address: '',
+        idCardImage: '', lawyerRegistryWebsite: '', generatedPdfBlob: null, uploadedAffidavit: '',
       },
     });
     useIdState.setState({ formData: { id: '', liveCheckPhoto: '' } });
   });
 
-  it('requires an ID photo before Continue is enabled', async () => {
+  it('requires name, country, address, and an ID photo before Continue is enabled', async () => {
     await renderAtDetails();
-    await selectCountry('Japan');
-    await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    await screen.findByText('Upload your lawyer ID');
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
 
+    await selectCountry('Japan');
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+
+    await userEvent.type(screen.getByLabelText('Address'), '123 Main St');
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
 
     await uploadFakeIdPhoto();
-
     expect(screen.getByRole('button', { name: 'Continue' })).not.toBeDisabled();
   });
 
   it('writes the uploaded photo into both the affidavit form data and the face-match reference photo', async () => {
-    await reachLawyerIdWithPhoto('Japan');
+    await fillAllDetails('Japan');
 
     expect(useAffidavitState.getState().formData.idCardImage).toContain('data:image/jpeg;base64,');
     expect(useIdState.getState().formData.id).toContain('data:image/jpeg;base64,');
   });
 
-  it('Previous returns to the details form', async () => {
-    await renderAtDetails();
-    await selectCountry('Japan');
+  it('advances straight to key generation on Continue — no intermediate phase', async () => {
+    await fillAllDetails('Japan');
     await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    await screen.findByText('Upload your lawyer ID');
 
-    await userEvent.click(screen.getByRole('button', { name: 'Previous' }));
-
-    expect(await screen.findByText('Tell us about yourself')).toBeInTheDocument();
+    expect(await screen.findByText('Generate Your Keys')).toBeInTheDocument();
   });
 });
 
@@ -133,9 +129,8 @@ describe('AccountCreation — key generation and terminal screen', () => {
   beforeEach(() => {
     useAffidavitState.setState({
       formData: {
-        npub: '', submissionId: null, firstName: '', middleInitial: '', lastName: '',
-        country: '', address: '', idCardImage: '', lawyerRegistryWebsite: '',
-        generatedPdfBlob: null, uploadedAffidavit: '',
+        npub: '', submissionId: null, fullName: '', country: '', address: '',
+        idCardImage: '', lawyerRegistryWebsite: '', generatedPdfBlob: null, uploadedAffidavit: '',
       },
     });
     useIdState.setState({ formData: { id: '', liveCheckPhoto: '' } });
@@ -143,7 +138,7 @@ describe('AccountCreation — key generation and terminal screen', () => {
   });
 
   it('ends on a "Go to Login" terminal screen instead of advancing to a next step', async () => {
-    await reachLawyerIdWithPhoto('Japan');
+    await fillAllDetails('Japan');
     await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
     await screen.findByText('Generate Your Keys');
 
@@ -163,14 +158,14 @@ describe('AccountCreation — key generation and terminal screen', () => {
   });
 
   it('clears the affidavit and ID form state once the account is created', async () => {
-    await reachLawyerIdWithPhoto('Japan');
+    await fillAllDetails('Japan');
     await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
     await screen.findByText('Generate Your Keys');
 
     await userEvent.click(screen.getByRole('button', { name: 'Generate Keys' }));
     await screen.findByRole('link', { name: 'Go to Login' });
 
-    expect(useAffidavitState.getState().formData.firstName).toBe('');
+    expect(useAffidavitState.getState().formData.fullName).toBe('');
     expect(useIdState.getState().formData.id).toBe('');
   });
 });
