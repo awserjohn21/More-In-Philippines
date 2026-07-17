@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { Box, Typography, Button, Stack } from "@mui/material";
+import { Box, Typography, Button, Stack, Divider } from "@mui/material";
 import QrCodeScannerIcon from "@mui/icons-material/QrCodeScanner";
+import UploadFileIcon from "@mui/icons-material/UploadFile";
 import api, { extractApiError } from "../../../Utils/apiClient";
 import { SignupProps } from "../../../Props/SignupProps";
 import {useIdState} from "../../../States/AuthStates"
@@ -8,13 +9,16 @@ import { showAlert } from "../../../Utils/AlertContext";
 
 
 /**
- * IBP QR-scan step for Philippine lawyers. On a successful IBP lookup, the IBP-sourced
- * photo (not the QR photo itself) is written into formData.id, replacing whatever the
- * self-upload step already set it to. On failure or skip, formData.id is left untouched —
- * the self-upload's value (if any) remains the face-match reference photo.
+ * ID verification step. Two ways to establish the face-match reference photo:
+ * scan an IBP QR code (Philippine lawyers only — verified against official IBP
+ * records, takes priority when successful), or upload a photo of the ID card
+ * directly. On a successful IBP lookup, the IBP-sourced photo (not the QR photo
+ * itself) is written into formData.id, replacing whatever the self-upload already
+ * set it to. On failure, formData.id is left untouched — the self-upload's value
+ * (if any) remains the reference photo.
  *
- * Renders as embeddable content (no page-level wrapper) so it can be interposed inside
- * affidavitGeneration.tsx's card, or centered by a wrapper at the call site (see
+ * Renders as embeddable content (no page-level wrapper) so it can be interposed
+ * inside another card, or centered by a wrapper at the call site (see
  * verifcation.tsx) when used standalone.
  */
 const IdVerification = ({onNext, onPrev}: SignupProps) => {
@@ -76,6 +80,20 @@ const IdVerification = ({onNext, onPrev}: SignupProps) => {
         }
     }
 
+    /** Uploads the ID card photo directly as the face-match reference photo — for
+     * lawyers without an IBP QR code to scan (non-PH lawyers, or IBP unavailable). */
+    const handleSelfUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
+        const file = event.target.files?.[0];
+        if (file) {
+            const reader = new FileReader();
+            reader.onload = () => {
+                setFormData('id', reader.result as string);
+                onNext();
+            };
+            reader.readAsDataURL(file);
+        }
+    };
+
     return (
         <Box component="form" onSubmit={handleSubmit}>
             <Typography variant="h6" sx={{ fontWeight: 600, mb: 0.5 }}>
@@ -130,10 +148,36 @@ const IdVerification = ({onNext, onPrev}: SignupProps) => {
                     Verify
                 </Button>
             </Stack>
-            <Box sx={{ textAlign: "center", pt: 1 }}>
-                <Button variant="text" onClick={onNext} disabled={submitting} sx={{ textTransform: "none" }}>
-                    Skip — I'll upload my ID card instead
-                </Button>
+
+            <Divider sx={{ my: 2.5 }}>
+                <Typography variant="caption" color="text.secondary">or</Typography>
+            </Divider>
+
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+                No IBP QR code handy? Upload a photo of your lawyer ID card directly.
+            </Typography>
+            <Box
+                component="label"
+                htmlFor="id-card-self-upload"
+                sx={{
+                    display: "flex",
+                    flexDirection: "column",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: 1,
+                    border: "2px dashed",
+                    borderColor: "divider",
+                    borderRadius: 2,
+                    p: 3,
+                    cursor: "pointer",
+                    transition: "border-color 0.2s",
+                    "&:hover": { borderColor: "primary.main" },
+                }}
+            >
+                <UploadFileIcon sx={{ fontSize: 36, color: "text.disabled" }} />
+                <Typography variant="body2" color="text.secondary">Click to upload your ID card</Typography>
+                <Typography variant="caption" color="text.disabled">JPEG or PNG</Typography>
+                <input id="id-card-self-upload" type="file" accept="image/*" hidden onChange={handleSelfUpload} />
             </Box>
         </Box>
     )

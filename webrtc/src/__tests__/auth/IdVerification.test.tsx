@@ -124,13 +124,16 @@ describe('IdVerification (IBP QR-scan step)', () => {
     expect(useIdState.getState().formData.id).toBe('');
   });
 
-  it('lets the lawyer skip straight to the self-upload step without calling the API', async () => {
+  it('uploading an ID card photo directly sets it as the reference photo and advances, without calling the API', async () => {
     const onNext = jest.fn();
     render(<IdVerification onNext={onNext} onPrev={jest.fn()} />);
 
-    await userEvent.click(screen.getByRole('button', { name: "Skip — I'll upload my ID card instead" }));
+    const file = new File(['id-card-bytes'], 'id.jpg', { type: 'image/jpeg' });
+    const input = document.getElementById('id-card-self-upload') as HTMLInputElement;
+    await userEvent.upload(input, file);
 
+    await waitFor(() => expect(onNext).toHaveBeenCalled());
+    expect(useIdState.getState().formData.id).toContain('data:image/jpeg;base64,');
     expect(mockedApi.post).not.toHaveBeenCalled();
-    expect(onNext).toHaveBeenCalled();
   });
 });

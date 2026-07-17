@@ -87,7 +87,7 @@ describe('AffidavitGeneration — ID upload vs. IBP reference photo (regression 
 
     render(
       <MemoryRouter>
-        <AffidavitGeneration onNext={jest.fn()} onPrev={jest.fn()} />
+        <AffidavitGeneration mode="generate-only" onNext={jest.fn()} onPrev={jest.fn()} />
       </MemoryRouter>
     );
 
@@ -104,7 +104,7 @@ describe('AffidavitGeneration — ID upload vs. IBP reference photo (regression 
 
     render(
       <MemoryRouter>
-        <AffidavitGeneration onNext={jest.fn()} onPrev={jest.fn()} />
+        <AffidavitGeneration mode="generate-only" onNext={jest.fn()} onPrev={jest.fn()} />
       </MemoryRouter>
     );
 
