@@ -344,12 +344,12 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
             <Stack spacing={2}>
               <Box>
                 <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 0.5, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5 }}>
-                  ID Card on File
+                  Affidavit on File
                 </Typography>
                 <Box
                   component="img"
-                  src={latest.id_card_key}
-                  alt="Lawyer ID card"
+                  src={latest.affidavit_key}
+                  alt="Affidavit of Lawyer document"
                   sx={{ maxWidth: 280, maxHeight: 180, borderRadius: 1, border: "1px solid", borderColor: "divider" }}
                 />
               </Box>

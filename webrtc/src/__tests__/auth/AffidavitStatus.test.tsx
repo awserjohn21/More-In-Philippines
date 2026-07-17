@@ -140,7 +140,7 @@ describe('AffidavitStatus', () => {
     expect(screen.getByRole('button', { name: 'Submit Affidavit' })).toBeInTheDocument();
   });
 
-  it('shows the status card (chip, ID photo, download link) for an existing submission, and rejection feedback only when rejected', async () => {
+  it('shows the status card (chip, affidavit preview, download link) for an existing submission, and rejection feedback only when rejected', async () => {
     mockedListSubmissions.mockResolvedValue([
       {
         id: 1, lawyer_id: 5, affidavit_key: 'data:application/pdf;base64,AFF',
@@ -154,7 +154,7 @@ describe('AffidavitStatus', () => {
 
     expect(await screen.findByText('Rejected')).toBeInTheDocument();
     expect(screen.getByText('Blurry ID photo')).toBeInTheDocument();
-    expect(screen.getByAltText('Lawyer ID card')).toHaveAttribute('src', 'data:image/jpeg;base64,IDCARD');
+    expect(screen.getByAltText('Affidavit of Lawyer document')).toHaveAttribute('src', 'data:application/pdf;base64,AFF');
     expect(screen.getByRole('link', { name: /Download Affidavit/ })).toHaveAttribute(
       'href', 'data:application/pdf;base64,AFF'
     );
