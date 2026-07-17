@@ -1,5 +1,5 @@
 
-use actix_web::{web, HttpResponse, Responder, HttpRequest};
+use actix_web::{web, HttpResponse, Responder, HttpRequest, HttpMessage};
 
 use aws_config::default_provider::token;
 use jsonwebtoken::{encode, EncodingKey, Header, decode, DecodingKey, Validation, errors::ErrorKind};
@@ -289,20 +289,28 @@ pub fn verify_signature(event: &NostrEventPayload, sig_hex: &str) -> bool {
     }
 }
 
+/// Pulls the `Claims` inserted by `bearer_auth_middleware`. Safe to unwrap:
+/// the middleware rejects the request before any handler it wraps runs if
+/// the claims aren't present. Shared by every module whose routes are
+/// wrapped with `bearer_auth_middleware` (chat REST handlers, this module's).
+pub fn claims_from_req(req: &HttpRequest) -> Claims {
+    req.extensions().get::<Claims>().cloned().expect(
+        "Claims missing from request extensions — is this route wrapped with bearer_auth_middleware?",
+    )
+}
+
 /// Deactivates the user's room and logs them out.
-/// 
+///
 /// Extracts user identity from the JWT, sets their room to inactive in the DB,
 /// and clears the `refresh_token` cookie.
 pub async fn logout_user(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
 ) -> impl Responder {
-    // Use bearer token to identify user — namespaced sessions send the access token in the
-    // Authorization header, not the legacy refresh_token cookie that check_auth reads.
-    let claims = match check_auth_bearer(&req) {
-        Ok(claims) => claims,
-        Err(resp) => return resp,
-    };
+    // Bearer token identity is validated by `bearer_auth_middleware` before this
+    // handler runs; namespaced sessions send the access token in the Authorization
+    // header, not the legacy refresh_token cookie that check_auth reads.
+    let claims = claims_from_req(&req);
 
     // Use claims.sub (user_id) to deactivate the room
     let result = sqlx::query!(
@@ -508,6 +516,25 @@ pub fn check_auth_bearer(req: &HttpRequest) -> Result<Claims, actix_web::HttpRes
 
     Err(actix_web::HttpResponse::Unauthorized().body("Missing Authorization bearer token"))
 }
+
+/// `middleware::from_fn` guard for scopes that should require a bearer token.
+///
+/// Runs `check_auth_bearer` once per request and stores the resulting `Claims`
+/// in the request extensions for handlers to read, instead of each handler
+/// calling `check_auth_bearer` itself. Short-circuits with the 401 response on
+/// failure — `next` is never invoked and no handler code runs.
+pub async fn bearer_auth_middleware(
+    req: actix_web::dev::ServiceRequest,
+    next: actix_web::middleware::Next<impl actix_web::body::MessageBody + 'static>,
+) -> Result<actix_web::dev::ServiceResponse<actix_web::body::BoxBody>, actix_web::Error> {
+    let claims = match check_auth_bearer(req.request()) {
+        Ok(c) => c,
+        Err(resp) => return Ok(req.into_response(resp).map_into_boxed_body()),
+    };
+    req.extensions_mut().insert(claims);
+    next.call(req).await.map(|res| res.map_into_boxed_body())
+}
+
 /// Actix-web handler to verify a cookie-based JWT.
 /// 
 /// Returns a JSON response with user information if the token is valid.
@@ -528,10 +555,7 @@ pub async fn verify_token(req: HttpRequest) -> impl Responder {
 /// 
 /// Returns a JSON response with user information if the token is valid.
 pub async fn verify_bearer(req: HttpRequest) -> impl Responder {
-    let claims = match check_auth_bearer(&req) {
-        Ok(claims) => claims,
-        Err(resp) => return resp,
-    };
+    let claims = claims_from_req(&req);
 
     HttpResponse::Ok().json(serde_json::json!({
         "message": "Authorized access",

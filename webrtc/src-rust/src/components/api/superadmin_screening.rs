@@ -1,8 +1,7 @@
-use actix_web::{web, HttpRequest, HttpResponse, Responder};
+use actix_web::{web, HttpResponse, Responder};
 use sqlx::PgPool;
 
 use crate::components::api::aws::presign_document_key;
-use crate::components::authentication::global_auth::check_auth_bearer;
 use crate::components::structs::screening::ScreeningSubmission;
 
 /// List item returned by GET /api/superadmin/screenings — includes the assigned
@@ -20,20 +19,6 @@ pub struct SuperAdminScreeningItem {
     pub classification_label: Option<String>,
     pub classification_confidence: Option<f64>,
     pub processing_state: Option<String>,
-}
-
-fn require_super_admin(req: &HttpRequest) -> Result<(), HttpResponse> {
-    let claims = match check_auth_bearer(req) {
-        Ok(c) => c,
-        Err(resp) => return Err(resp),
-    };
-    if claims.role != "super_admin" {
-        return Err(HttpResponse::Forbidden().json(serde_json::json!({
-            "error": "Super admin access required",
-            "code": "FORBIDDEN"
-        })));
-    }
-    Ok(())
 }
 
 /// Resolves a certificate_key to a displayable URL.
@@ -61,14 +46,9 @@ pub struct RejectScreeningRequest {
 /// GET /api/superadmin/screenings
 /// Lists all CoI submissions. Optional ?status= filter (pending/approved/rejected).
 pub async fn list_screenings(
-    req: HttpRequest,
     pool: web::Data<PgPool>,
     query: web::Query<ScreeningStatusQuery>,
 ) -> impl Responder {
-    if let Err(resp) = require_super_admin(&req) {
-        return resp;
-    }
-
     let result = if let Some(status) = &query.status {
         sqlx::query_as::<_, SuperAdminScreeningItem>(
             "SELECT ss.id, ss.client_id, ss.lawyer_id,
@@ -133,14 +113,9 @@ pub async fn list_screenings(
 /// GET /api/superadmin/screenings/{id}
 /// Returns full detail including resolved certificate image URL.
 pub async fn get_screening(
-    req: HttpRequest,
     pool: web::Data<PgPool>,
     path: web::Path<i64>,
 ) -> impl Responder {
-    if let Err(resp) = require_super_admin(&req) {
-        return resp;
-    }
-
     let id = path.into_inner();
 
     let result = sqlx::query_as::<_, ScreeningSubmission>(
@@ -185,14 +160,9 @@ pub async fn get_screening(
 
 /// POST /api/superadmin/screenings/{id}/approve
 pub async fn approve_screening(
-    req: HttpRequest,
     pool: web::Data<PgPool>,
     path: web::Path<i64>,
 ) -> impl Responder {
-    if let Err(resp) = require_super_admin(&req) {
-        return resp;
-    }
-
     let id = path.into_inner();
 
     match sqlx::query!(
@@ -220,15 +190,10 @@ pub async fn approve_screening(
 /// POST /api/superadmin/screenings/{id}/reject
 /// reviewer_notes is required.
 pub async fn reject_screening(
-    req: HttpRequest,
     pool: web::Data<PgPool>,
     path: web::Path<i64>,
     body: web::Json<RejectScreeningRequest>,
 ) -> impl Responder {
-    if let Err(resp) = require_super_admin(&req) {
-        return resp;
-    }
-
     let id = path.into_inner();
     let notes = body.reviewer_notes.trim();
 

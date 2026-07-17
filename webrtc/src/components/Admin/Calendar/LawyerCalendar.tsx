@@ -70,7 +70,7 @@ const LawyerCalendar: React.FC = () => {
         const [apiEvents, nostrEvents] = await Promise.all([
           // API fetch
           (async () => {
-            const { data: bookings } = await api.get<BookingResponse[]>('/lawyer_unavailable_slots');
+            const { data: bookings } = await api.get<BookingResponse[]>('/db_api/lawyer_unavailable_slots');
 
             return bookings.map(booking => ({
               id: booking.id,
@@ -181,7 +181,7 @@ const LawyerCalendar: React.FC = () => {
 
     try {
       // UTC end-to-end: send proper UTC ISO strings, no naive-local stripping.
-      const { data } = await api.post<{ id: number }>('/add_unavailable_slot', {
+      const { data } = await api.post<{ id: number }>('/db_api/add_unavailable_slot', {
         start_time: startTime.toISOString(),
         end_time: endTime.toISOString(),
         reason,
