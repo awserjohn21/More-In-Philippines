@@ -1,8 +1,10 @@
 import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 
 import AffidavitGeneration from '../../components/Admin/Auth/signup/affidavitGeneration';
 import { useAffidavitState, useIdState } from '../../components/States/AuthStates';
+import { uploadAffidavitFile, createAffidavitSubmission } from '../../components/Screening/affidavitApi';
 
 // jsdom doesn't implement createObjectURL — generatePdf() calls it to preview the blob.
 if (!URL.createObjectURL) {
@@ -25,8 +27,9 @@ jest.mock('../../config/api', () => ({
   API_URL: 'http://localhost:6969',
 }), { virtual: true });
 
-// jspdf ships an ESM-only build Jest's transform can't parse; this suite generates a
-// PDF along the way to reach the liveness phase but never inspects its contents.
+// jspdf ships an ESM-only build Jest's transform can't parse; this suite never
+// generates a PDF (submit mode skips straight to upload) but the module is
+// still imported at the top of affidavitGeneration.tsx.
 jest.mock('jspdf', () => ({
   jsPDF: jest.fn().mockImplementation(() => ({
     setFontSize: jest.fn(),
@@ -51,11 +54,17 @@ jest.mock('../../components/Utils/imageUtils', () => ({
   },
 }));
 
+// Real affidavitApi hits the backend — mocked here so submitting the upload
+// phase (now the first phase reached, before liveness) resolves deterministically.
+jest.mock('../../components/Screening/affidavitApi', () => ({
+  uploadAffidavitFile: jest.fn(),
+  createAffidavitSubmission: jest.fn(),
+}));
+
 // The liveness challenge itself (model loading, camera, look-around prompts) is
 // livenessChallenge.ts's own concern — mocked here to already have a captured photo,
 // so these tests focus purely on what affidavitGeneration.tsx does with it: persist
-// it and advance to the upload phase, matching the wiring added when the liveness
-// challenge moved here from account creation.
+// it and hand off to the outer flow via onNext().
 const mockUseLivenessChallenge = jest.fn();
 jest.mock('../../components/Utils/livenessChallenge', () => ({
   useLivenessChallenge: () => mockUseLivenessChallenge(),
@@ -85,7 +94,23 @@ function baseLivenessMock() {
   };
 }
 
-describe('AffidavitGeneration — liveness phase (moved here from account creation)', () => {
+const mockedUploadAffidavitFile = uploadAffidavitFile as jest.Mock;
+const mockedCreateAffidavitSubmission = createAffidavitSubmission as jest.Mock;
+
+/** Uploads a fake affidavit scan and submits it — the scan-upload phase now
+ * comes before the liveness capture, so tests exercising liveness need to get
+ * through this first. */
+async function uploadScanAndSubmit() {
+  const file = new File(['scan-bytes'], 'scan.jpg', { type: 'image/jpeg' });
+  const input = document.getElementById('affidavit-upload') as HTMLInputElement;
+  await userEvent.upload(input, file);
+  await waitFor(() => expect(input.files?.[0]).toBe(file));
+
+  await userEvent.click(screen.getByRole('button', { name: 'Submit for Screening' }));
+  await waitFor(() => expect(screen.queryByText('Affidavit Scan')).not.toBeInTheDocument());
+}
+
+describe('AffidavitGeneration — liveness phase (now runs after the scan upload)', () => {
   beforeEach(() => {
     useAffidavitState.setState({
       formData: {
@@ -94,49 +119,85 @@ describe('AffidavitGeneration — liveness phase (moved here from account creati
         generatedPdfBlob: null, uploadedAffidavit: '',
       },
     });
-    useIdState.setState({ formData: { id: '', liveCheckPhoto: '' } });
+    // The ID step (idVerification.tsx) already ran before this flow step and set
+    // this — handleSubmit reads it to build the id_card_key upload.
+    useIdState.setState({ formData: { id: 'data:image/jpeg;base64,IDPHOTO', liveCheckPhoto: '' } });
     mockedApiPost.mockReset().mockResolvedValue({ data: {} });
+    mockedUploadAffidavitFile.mockReset().mockResolvedValue('mock-storage-key');
+    mockedCreateAffidavitSubmission.mockReset().mockResolvedValue({ id: 42 });
+    global.fetch = jest.fn().mockResolvedValue({
+      blob: () => Promise.resolve(new Blob(['id-photo'], { type: 'image/jpeg' })),
+    }) as unknown as typeof fetch;
     mockLiveness();
   });
 
-  it('shows the liveness "ready" screen immediately on render in submit mode', async () => {
+  it('shows the affidavit-upload phase first, then reaches the liveness "ready" screen after submitting', async () => {
     render(
       <MemoryRouter>
         <AffidavitGeneration onNext={jest.fn()} onPrev={jest.fn()} />
       </MemoryRouter>
     );
+
+    expect(screen.getByText('Affidavit Scan')).toBeInTheDocument();
+    expect(screen.queryByText("I'm Ready — Start Verification")).not.toBeInTheDocument();
+
+    await uploadScanAndSubmit();
 
     expect(await screen.findByText("I'm Ready — Start Verification")).toBeInTheDocument();
+    expect(mockedUploadAffidavitFile).toHaveBeenCalledWith(expect.any(File));
+    expect(mockedUploadAffidavitFile).toHaveBeenCalledWith(expect.any(File), 'idCard');
+    expect(mockedCreateAffidavitSubmission).toHaveBeenCalledWith(
+      expect.objectContaining({ npub: 'npub1testlawyer', full_name: 'Juan Dela Cruz' })
+    );
   });
 
-  it('persists the captured live-check photo and advances to the upload phase', async () => {
+  it('the upload phase\'s Back button goes to the previous outer step, since it is the first phase now', async () => {
+    const onPrev = jest.fn();
+    render(
+      <MemoryRouter>
+        <AffidavitGeneration onNext={jest.fn()} onPrev={onPrev} />
+      </MemoryRouter>
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }));
+
+    expect(onPrev).toHaveBeenCalled();
+  });
+
+  it('persists the captured live-check photo and hands off to the outer flow via onNext', async () => {
     mockLiveness({ phase: 'active', image: 'data:image/jpeg;base64,LIVEPHOTO' });
+    const onNext = jest.fn();
 
     render(
       <MemoryRouter>
-        <AffidavitGeneration onNext={jest.fn()} onPrev={jest.fn()} />
+        <AffidavitGeneration onNext={onNext} onPrev={jest.fn()} />
       </MemoryRouter>
     );
+
+    await uploadScanAndSubmit();
 
     await waitFor(() => expect(useIdState.getState().formData.liveCheckPhoto).toBe('data:image/jpeg;base64,LIVEPHOTO'));
     expect(mockedApiPost).toHaveBeenCalledWith(
       'http://localhost:6969/api/signup',
       expect.objectContaining({ npub: 'npub1testlawyer', live_check_photo: 'data:image/jpeg;base64,LIVEPHOTO' })
     );
-    expect(await screen.findByText('Affidavit Scan')).toBeInTheDocument();
+    await waitFor(() => expect(onNext).toHaveBeenCalled());
   });
 
-  it('still advances to upload, with a warning, if persisting the live-check photo fails', async () => {
+  it('still hands off via onNext, with a warning, if persisting the live-check photo fails', async () => {
     mockLiveness({ phase: 'active', image: 'data:image/jpeg;base64,LIVEPHOTO' });
     mockedApiPost.mockRejectedValue(new Error('network error'));
+    const onNext = jest.fn();
 
     render(
       <MemoryRouter>
-        <AffidavitGeneration onNext={jest.fn()} onPrev={jest.fn()} />
+        <AffidavitGeneration onNext={onNext} onPrev={jest.fn()} />
       </MemoryRouter>
     );
 
-    expect(await screen.findByText('Affidavit Scan')).toBeInTheDocument();
+    await uploadScanAndSubmit();
+
+    await waitFor(() => expect(onNext).toHaveBeenCalled());
     // liveCheckPhoto is still set in client state even though the server-side save failed —
     // Step 4's face-match only needs the client copy for this same session.
     expect(useIdState.getState().formData.liveCheckPhoto).toBe('data:image/jpeg;base64,LIVEPHOTO');

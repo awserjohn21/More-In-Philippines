@@ -22,7 +22,7 @@ type UiPhase = "loading" | "no_photo" | "failure" | "success" | "submitted";
 /**
  * Signup step 4: face comparison. The liveness challenge itself (camera capture,
  * look-around prompts) runs during affidavit upload (affidavitGeneration.tsx's
- * "liveness" phase) — right before the scan is uploaded, not back at account
+ * "liveness" phase) — right after the scan is uploaded, not back at account
  * creation, since notarization/apostille can take days and a liveness photo taken
  * that much earlier would be stale by the time it's used here. This step only
  * compares that already-captured photo (useIdState.formData.liveCheckPhoto)
