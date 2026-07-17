@@ -60,7 +60,7 @@ const FLOW_STEPS: Record<FlowMode, { key: FlowStep; label: string }[]> = {
   ],
   submit: [
     { key: "id", label: "ID Verification" },
-    { key: "generate", label: "Generate & Upload" },
+    { key: "generate", label: "Upload" },
     { key: "face", label: "Face Verification" },
     { key: "screening", label: "AI Screening" },
   ],
