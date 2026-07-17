@@ -82,7 +82,7 @@ export default function LawyersPreview() {
 
     const fetchLawyers = async () => {
       try {
-        const resp = await api.get("/lawyers");
+        const resp = await api.get("/db_api/lawyers");
         if (cancelled) return;
 
         const raw: { id: number; npub: string }[] = resp.data ?? [];

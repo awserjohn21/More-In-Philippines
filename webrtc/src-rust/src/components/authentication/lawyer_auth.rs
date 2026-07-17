@@ -32,10 +32,9 @@ use crate::components::structs::auth::{
     NostrEventPayload,
     VerificationResponse,
     UserInfo,
-    PromotionRequest
-}; 
+};
 use crate::components::database::database_query::create_room_for_user;
-use crate::components::authentication::global_auth::{verify_signature, create_jwt, extract_jti};
+use crate::components::authentication::global_auth::{verify_signature, create_jwt, extract_jti, claims_from_req};
 use crate::components::enums::auth::TokenType;
 
 fn error_response(status: StatusCode, error: &str, code: &str) -> HttpResponse {
@@ -43,6 +42,35 @@ fn error_response(status: StatusCode, error: &str, code: &str) -> HttpResponse {
         "error": error,
         "code": code,
     }))
+}
+
+/// `middleware::from_fn` guard for scopes that require the `lawyer` role.
+///
+/// Only proves the caller is a lawyer — it does NOT prove the caller owns the
+/// specific resource in the URL path (e.g. a lawyer-owned approval request).
+/// Handlers still need to bind ownership (e.g. `lawyer_id = claims.user_id`)
+/// into their queries.
+///
+/// Must be registered *before* `bearer_auth_middleware` in `.wrap()` order —
+/// actix runs middleware in reverse-registration order, so
+/// `.wrap(from_fn(require_lawyer_role)).wrap(from_fn(bearer_auth_middleware))`
+/// ensures bearer auth populates `Claims` first.
+pub async fn require_lawyer_role(
+    req: actix_web::dev::ServiceRequest,
+    next: actix_web::middleware::Next<impl actix_web::body::MessageBody + 'static>,
+) -> Result<actix_web::dev::ServiceResponse<actix_web::body::BoxBody>, actix_web::Error> {
+    let claims = claims_from_req(req.request());
+
+    if claims.role != "lawyer" {
+        warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] lawyer access denied");
+        let resp = HttpResponse::Forbidden().json(serde_json::json!({
+            "error": "Lawyer access required",
+            "code": "FORBIDDEN"
+        }));
+        return Ok(req.into_response(resp).map_into_boxed_body());
+    }
+
+    next.call(req).await.map(|res| res.map_into_boxed_body())
 }
 
 /// Verifies a lawyer login request.
@@ -281,15 +309,19 @@ pub async fn verify_lawyer_login(
 /// Sets `is_lawyer = true` in the DB and creates a dedicated room for them.
 /// Returns an error if the user is not found or is already a lawyer.
 pub async fn promote_user(
+    req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
-    form: web::Json<PromotionRequest>,
 ) -> impl Responder {
+    // Bearer token identity, not the request body — the caller can only ever
+    // promote themselves, never an npub someone else supplies.
+    let claims = claims_from_req(&req);
+
     // 🔍 Lookup user
-    println!("Promoting user: {}", form.npub);
+    println!("Promoting user: {}", claims.sub);
     let maybe_user = sqlx::query_as!(
         UserInfo,
         "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url FROM users WHERE npub = $1",
-        form.npub
+        claims.sub
     )
     .fetch_optional(pool.get_ref())
     .await;
@@ -644,7 +676,7 @@ pub async fn verify_id(req: web::Json<Base64Request>) -> impl Responder {
 }
 
 /// Digitally signs lawyer metadata for Nostr.
-/// 
+///
 /// Hashes the custom metadata, adds attestation and other tags, and sets the event kind to 10777.
 pub async fn sign_lawyer(
     mut event: web::Json<NostrEventPayload>,

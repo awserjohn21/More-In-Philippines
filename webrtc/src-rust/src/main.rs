@@ -1,5 +1,6 @@
 use std::vec;   
 use actix_web::{web, App, HttpServer};
+use actix_web::middleware::from_fn;
 use actix_cors::Cors;
 use actix::Actor;
 use dotenv::dotenv;
@@ -21,10 +22,10 @@ use crate::components::services::message_crypto::{self, ChatKey};
 use crate::components::websockets::video_conference::{ws_index, get_room_occupancy, WebSocketManager, reconcile_room_presence_on_startup};
 use crate::components::websockets::chat::{ws_dm, ChatManager};
 
-use crate::components::authentication::global_auth::{get_challenge, logout_user, register_user, verify_token, verify_bearer, refresh_token};
+use crate::components::authentication::global_auth::{get_challenge, logout_user, register_user, verify_token, verify_bearer, refresh_token, bearer_auth_middleware};
 use crate::components::authentication::client_auth::verify_login;
-use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promote_user, verify_id, sign_lawyer};
-use crate::components::authentication::super_admin_auth::verify_super_admin_login;
+use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promote_user, verify_id, sign_lawyer, require_lawyer_role};
+use crate::components::authentication::super_admin_auth::{verify_super_admin_login, require_super_admin_role};
 use crate::components::api::lawyer_onboarding::{list_pending, get_detail, approve_lawyer, reject_lawyer, delete_lawyer};
 use crate::components::api::superadmin_screening::{list_screenings, get_screening, approve_screening, reject_screening};
 use crate::components::api::approval_status::get_approval_status;
@@ -159,7 +160,9 @@ async fn main() -> std::io::Result<()> {
         http://192.168.1.160:4173,https://192.168.1.160:4173,\
         http://192.168.1.144:5173,https://192.168.1.144:5173,\
         http://192.168.1.144:4173,https://192.168.1.144:4173,\
-        https://192.168.1.80:5173,http://192.168.1.80:5173";
+        https://192.168.1.80:5173,http://192.168.1.80:5173,\
+        https://192.168.1.70:5173,http://192.168.1.70:5173";
+
 
     let cors_origins: Vec<String> = std::env::var("CORS_ALLOWED_ORIGINS")
         .unwrap_or_else(|_| DEFAULT_CORS_ORIGINS.to_string())
@@ -198,99 +201,158 @@ async fn main() -> std::io::Result<()> {
             // Health Check
             .route("/health", web::get().to(health))
             
-            .route("/api/upload", web::post().to(get_upload_url))
-            .route("/api/upload/selfie", web::post().to(get_selfie_upload_url))
-            .route("/api/pro_bono_upload", web::post().to(get_pro_bono_upload_url))
-            .route("/api/affidavit_upload", web::post().to(get_affidavit_upload_url))
-            .route("/api/get_document", web::post().to(sign_url))
-            
             // WebSockets
             .route("/ws/dm/{peer_npub}", web::get().to(ws_dm)) // Encrypted 1:1 chat
             .route("/ws/{room_id}", web::get().to(ws_index)) // VideoConference
             .route("/ws/rooms/{room_id}/occupancy", web::get().to(get_room_occupancy))
 
-            // Chat (WebSocket-backed DMs) — REST read paths
-            .route("/api/chat/conversations", web::get().to(list_conversations))
-            .route("/api/chat/send", web::post().to(send_message))
-            .route("/api/chat/conversations/with/{peer_npub}", web::get().to(conversation_with))
-            .route("/api/chat/conversations/{id}/messages", web::get().to(list_messages))
-            .route("/api/chat/conversations/{id}/read", web::post().to(mark_read))
+            // API routes
+            .service(
+                web::scope("/api")
+                    // No Authorization and Authentication middleware (as of the moment)
+                    .route("/upload", web::post().to(get_upload_url))
+                    .route("/upload/selfie", web::post().to(get_selfie_upload_url))
+                    .route("/pro_bono_upload", web::post().to(get_pro_bono_upload_url))
+                    .route("/affidavit_upload", web::post().to(get_affidavit_upload_url))
+                    .route("/get_document", web::post().to(sign_url))
 
-            // Global Authentication
-            .route("/api/login/challenge", web::get().to(get_challenge))
-            .route("/api/signup", web::post().to(register_user))
-            .route("/api/verify", web::get().to(verify_token))
-            .route("/api/verify_bearer", web::get().to(verify_bearer))
-            .route("/api/login/refresh", web::post().to(refresh_token))
-            .route("/api/logout", web::post().to(logout_user))
+
+                    // Chat (WebSocket-backed DMs) — REST read paths, auth enforced by middleware
+                    .service(
+                        // Protected routes (require a valid Bearer token, enforced by middleware)
+                        web::scope("/chat")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("/conversations", web::get().to(list_conversations))
+                            .route("/send", web::post().to(send_message))
+                            .route("/conversations/with/{peer_npub}", web::get().to(conversation_with))
+                            .route("/conversations/{id}/messages", web::get().to(list_messages))
+                            .route("/conversations/{id}/read", web::post().to(mark_read))
+                    )
+
+                    // Super Admin — Lawyer Onboarding
+                    .service(
+                        // Protected routes (require a valid Bearer token, enforced by middleware)
+                        web::scope("/superadmin/lawyers")
+                            .wrap(from_fn(require_super_admin_role))
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("", web::get().to(list_pending))
+                            .route("/{npub}/approve", web::post().to(approve_lawyer))
+                            .route("/{npub}/reject", web::post().to(reject_lawyer))
+                            .route("/{npub}/delete", web::delete().to(delete_lawyer))
+                            .route("/{npub}", web::get().to(get_detail))
+                    )
+
+                    // Super Admin — Certificate of Indigency Screening
+                    .service(
+                        // Protected routes (require a valid Bearer token, enforced by middleware)
+                        web::scope("/superadmin/screenings")
+                            .wrap(from_fn(require_super_admin_role))
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("", web::get().to(list_screenings))
+                            .route("/{id}/approve", web::post().to(approve_screening))
+                            .route("/{id}/reject", web::post().to(reject_screening))
+                            .route("/{id}", web::get().to(get_screening))
+                    )
+
+
+                    // Lawyer — Badge
+                    .service(
+                        web::resource("/lawyers/badge")
+                            .wrap(from_fn(require_lawyer_role))
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route(web::get().to(get_lawyer_badge))
+                    )
+
+                    // no auth at all — the doc comment explicitly says this is intentional.
+                    .route("/lawyers/approval-status", web::get().to(get_approval_status))
+
+
+                    // Global Authentication
+                    .route("/login/challenge", web::get().to(get_challenge))
+                    .route("/signup", web::post().to(register_user))
+                    .route("/verify", web::get().to(verify_token))
+                    .route("/login/refresh", web::post().to(refresh_token))
+                   
+                    // Client Authentication
+                    .route("/login/verify", web::post().to(verify_login))
+                    // Lawyer Authentication
+                    .route("/login/verify_lawyer", web::post().to(verify_lawyer_login))
+                    // Super Admin Authentication
+                    .route("/login/verify_super_admin", web::post().to(verify_super_admin_login))
+                    
+                    // Requires a valid Bearer token; promote_user derives the npub from the token, not the body.
+                    .service(
+                        web::resource("/user_promote")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route(web::post().to(promote_user))
+                    )
+                    .route("/idp_verify", web::post().to(verify_id))
+                    .route("/badge", web::post().to(sign_lawyer))
+
+                    // These 2 routes both require a valid bearer token.
+                    .service(web::resource("/verify_bearer").wrap(from_fn(bearer_auth_middleware)).route(web::get().to(verify_bearer)))
+                    .service(web::resource("/logout").wrap(from_fn(bearer_auth_middleware)).route(web::post().to(logout_user)))
+
+                    // AWS services
+                    .route("/geocode", web::post().to(get_geocode_address))
+                    // AI Chat
+                    .route("/ai_chat", web::post().to(handle_chat))
+                    .route("/log_location", web::post().to(log_location)) // intentional: doc comment says no auth required
+            )
+
             .route("/sign_lawyer", web::post().to(sign_lawyer))
-            
-            // Client Authentication
-            .route("/api/login/verify", web::post().to(verify_login))
-            
-            // Lawyer Authentication
-            .route("/api/login/verify_lawyer", web::post().to(verify_lawyer_login))
-            .route("/api/user_promote", web::post().to(promote_user))
-            .route("/api/idp_verify", web::post().to(verify_id))
-            .route("/api/badge", web::post().to(sign_lawyer))
 
-            // Super Admin Authentication
-            .route("/api/login/verify_super_admin", web::post().to(verify_super_admin_login))
+            // Database API
+            .service(
+                web::scope("/db_api")
+                // -- No auth check at all both are public endpoints --
+                .route("/lawyer_unavailable_slots/{lawyer_id}", web::get().to(get_lawyer_unavailable_slots)) // intentional: doc comment says public
+                .route("/lawyers", web::get().to(get_lawyers))
 
-            // Super Admin — Lawyer Onboarding
-            .route("/api/superadmin/lawyers", web::get().to(list_pending))
-            .route("/api/superadmin/lawyers/{npub}/approve", web::post().to(approve_lawyer))
-            .route("/api/superadmin/lawyers/{npub}/reject", web::post().to(reject_lawyer))
-            .route("/api/superadmin/lawyers/{npub}/delete", web::delete().to(delete_lawyer))
-            .route("/api/superadmin/lawyers/{npub}", web::get().to(get_detail))
+                // Intentionally unauthenticated: no-op acks (real occupancy tracked via WebSocket presence)
+                .route("/join_room/{room_id}", web::post().to(join_room))
+                .route("/leave_room/{room_id}", web::post().to(leave_room))
 
-            // Super Admin — Certificate of Indigency Screening
-            .route("/api/superadmin/screenings", web::get().to(list_screenings))
-            .route("/api/superadmin/screenings/{id}/approve", web::post().to(approve_screening))
-            .route("/api/superadmin/screenings/{id}/reject", web::post().to(reject_screening))
-            .route("/api/superadmin/screenings/{id}", web::get().to(get_screening))
-
-            // Lawyer — Badge and approval status
-            .route("/api/lawyers/badge", web::get().to(get_lawyer_badge))
-            .route("/api/lawyers/approval-status", web::get().to(get_approval_status))            
-
-            // Database
-            .route("/lawyer_unavailable_slots", web::get().to(get_my_unavailable_slots))
-            .route("/lawyer_unavailable_slots/{lawyer_id}", web::get().to(get_lawyer_unavailable_slots))
-            .route("/add_booked_slot", web::post().to(add_booked_slot))
-            .route("/get_my_bookings/{lawyer_id}", web::get().to(get_user_bookings_from_a_lawyer))
-            .route("/lawyers", web::get().to(get_lawyers))
-            .route("/api/log_location", web::post().to(log_location))
-            .route("/db_api/users", web::get().to(get_users_table))
-            .route("/db_api/user", web::get().to(get_user_info))
-            .route("/db_api/rooms", web::get().to(get_rooms))
-            .route("/db_api/join_room/{room_id}", web::post().to(join_room))
-            .route("/db_api/leave_room/{room_id}", web::post().to(leave_room))
-            .route("/db_api/user_room", web::get().to(get_user_room))
-            .route("/db_api/data", web::get().to(get_data))
-            .route("/db_api/approvals", web::get().to(fetch_approvals))
-            .route("/db_api/approvals/{id}/approve", web::post().to(approve_request))
-            .route("/db_api/approvals/{id}/reject", web::post().to(reject_request))
-            .route("/add_unavailable_slot", web::post().to(add_unavailable_slot))
-            .route("/db_api/pro_bono_store", web::post().to(store_probono_docs))
+                // Protected routes (require a valid Bearer token, enforced by middleware)
+                .service(
+                    web::scope("")
+                        .wrap(from_fn(bearer_auth_middleware))
+                        .route("/lawyer_unavailable_slots", web::get().to(get_my_unavailable_slots))
+                        .route("/add_booked_slot", web::post().to(add_booked_slot))
+                        .route("/get_my_bookings/{lawyer_id}", web::get().to(get_user_bookings_from_a_lawyer)) 
+                        .route("/user", web::get().to(get_user_info))
+                        .route("/rooms", web::get().to(get_rooms))
+                        .route("/user_room", web::get().to(get_user_room))
+                        .route("/data", web::get().to(get_data))
+                        .route("/approvals", web::get().to(fetch_approvals))
+                        .route("/users", web::get().to(get_users_table))
+                        .service(
+                            web::scope("/approvals/{id}")
+                                .wrap(from_fn(require_lawyer_role))
+                                .route("/approve", web::post().to(approve_request))
+                                .route("/reject", web::post().to(reject_request))
+                        )
+                        
+                        .route("/add_unavailable_slot", web::post().to(add_unavailable_slot))
+                        .route("/pro_bono_store", web::post().to(store_probono_docs))
+                )
+            )
 
             // Certificate of Indigency Screening
-            .route("/screening/submissions", web::post().to(create_screening_submission))
-            .route("/screening/submissions", web::get().to(list_screening_submissions))
-            .route("/screening/submissions/{id}/decision", web::post().to(update_screening_decision))
-
-            // Affidavit of Lawyer Screening
+            .service(
+                web::scope("/screening/submissions")
+                    .wrap(from_fn(bearer_auth_middleware))
+                    .route("", web::post().to(create_screening_submission))
+                    .route("", web::get().to(list_screening_submissions))
+                    .route("/{id}/decision", web::post().to(update_screening_decision))
+            )
+            
+            // Affidavit of Lawyer Screening (No auth on any of these 4)
             .route("/affidavit_screening/submissions", web::post().to(create_affidavit_submission))
             .route("/affidavit_screening/submissions", web::get().to(list_affidavit_submissions))
             .route("/affidavit_screening/submissions/{id}", web::get().to(get_affidavit_submission))
             .route("/affidavit_screening/submissions/{id}/selfie", web::patch().to(update_selfie_key))
-            
 
-            // AWS services
-            .route("/api/geocode", web::post().to(get_geocode_address))
-
-            // AI Chat
-            .route("/ai_chat", web::post().to(handle_chat))
     };
 
     // Start HTTP or HTTPS server depending on USE_HTTPS

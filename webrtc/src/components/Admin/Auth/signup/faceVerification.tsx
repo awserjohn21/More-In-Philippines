@@ -7,7 +7,6 @@ import api from '../../../Utils/apiClient';
 import axios from 'axios';
 import { API_URL } from '../../../../config/api';
 import { SignupFaceProps } from '../../../Props/SignupProps';
-import { nip19 } from "nostr-tools";
 import { publishBadge } from '../../../Utils/NostrUtilsMan';
 import { showAlert } from "../../../Utils/AlertContext";
 import {
@@ -86,7 +85,6 @@ const Step3: React.FC<SignupFaceProps> = ({ isExisting, onPrev, npub: npubProp, 
             } else if (isExisting) {
                 const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
                 const pubkeyHex = accountInfo.pubkey;
-                const npub = npubProp ?? nip19.npubEncode(pubkeyHex);
 
                 const badge = await axios.post(`${API_URL}/api/badge`, {
                     content: "",
@@ -96,7 +94,7 @@ const Step3: React.FC<SignupFaceProps> = ({ isExisting, onPrev, npub: npubProp, 
                     tags: [],
                 });
 
-                await axios.post(`${API_URL}/api/user_promote`, { npub });
+                await api.post("/api/user_promote");
                 await publishBadge(accountInfo.seckey, badge.data);
                 navigate("/admin/dashboard");
             } else {

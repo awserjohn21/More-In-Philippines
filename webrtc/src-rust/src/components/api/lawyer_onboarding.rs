@@ -5,7 +5,6 @@ use base64::{engine::general_purpose, Engine as _};
 use chrono::Utc;
 
 use crate::components::api::aws::presign_document_key;
-use crate::components::authentication::global_auth::check_auth_bearer;
 use crate::components::services::badge_generator::generate_badge_image;
 use crate::components::structs::auth::{PendingLawyerItem, ReviewLawyerRequest};
 
@@ -25,26 +24,10 @@ async fn resolve_image_key(key: &Option<String>) -> Option<String> {
     }
 }
 
-fn require_super_admin(req: &HttpRequest) -> Result<(), HttpResponse> {
-    let claims = match check_auth_bearer(req) {
-        Ok(c) => c,
-        Err(resp) => return Err(resp),
-    };
-    if claims.role != "super_admin" {
-        return Err(HttpResponse::Forbidden().json(serde_json::json!({
-            "error": "Super admin access required",
-            "code": "FORBIDDEN"
-        })));
-    }
-    Ok(())
-}
-
 /// GET /api/superadmin/lawyers — returns all lawyer accounts with their approval status.
-pub async fn list_pending(req: HttpRequest, pool: web::Data<PgPool>) -> impl Responder {
-    if let Err(resp) = require_super_admin(&req) {
-        return resp;
-    }
-
+///
+/// Auth is enforced by `super_admin_auth_middleware` on the enclosing scope.
+pub async fn list_pending(_req: HttpRequest, pool: web::Data<PgPool>) -> impl Responder {
     let result = sqlx::query_as::<_, PendingLawyerItem>(
         "SELECT
             u.id AS user_id,
@@ -94,14 +77,10 @@ pub async fn list_pending(req: HttpRequest, pool: web::Data<PgPool>) -> impl Res
 
 /// GET /api/superadmin/lawyers/{npub} — returns full detail for one lawyer including presigned image URLs.
 pub async fn get_detail(
-    req: HttpRequest,
+    _req: HttpRequest,
     pool: web::Data<PgPool>,
     path: web::Path<String>,
 ) -> impl Responder {
-    if let Err(resp) = require_super_admin(&req) {
-        return resp;
-    }
-
     let npub = path.into_inner();
 
     let result = sqlx::query_as::<_, PendingLawyerItem>(
@@ -236,14 +215,10 @@ async fn attempt_badge_generation(npub: &str, pool: &PgPool) {
 
 /// POST /api/superadmin/lawyers/{npub}/approve
 pub async fn approve_lawyer(
-    req: HttpRequest,
+    _req: HttpRequest,
     pool: web::Data<PgPool>,
     path: web::Path<String>,
 ) -> impl Responder {
-    if let Err(resp) = require_super_admin(&req) {
-        return resp;
-    }
-
     let npub = path.into_inner();
 
     match sqlx::query!(
@@ -284,13 +259,10 @@ pub async fn approve_lawyer(
 /// rooms.room_id references users.id without CASCADE, so we must delete the
 /// rooms row first inside a transaction before removing the user.
 pub async fn delete_lawyer(
-    req: HttpRequest,
+    _req: HttpRequest,
     pool: web::Data<PgPool>,
     path: web::Path<String>,
 ) -> impl Responder {
-    if let Err(resp) = require_super_admin(&req) {
-        return resp;
-    }
     let npub = path.into_inner();
 
     let mut tx = match pool.begin().await {
@@ -358,15 +330,11 @@ pub async fn delete_lawyer(
 
 /// POST /api/superadmin/lawyers/{npub}/reject
 pub async fn reject_lawyer(
-    req: HttpRequest,
+    _req: HttpRequest,
     pool: web::Data<PgPool>,
     path: web::Path<String>,
     body: web::Json<ReviewLawyerRequest>,
 ) -> impl Responder {
-    if let Err(resp) = require_super_admin(&req) {
-        return resp;
-    }
-
     let npub = path.into_inner();
     let feedback = body.feedback.as_deref().unwrap_or("");
 
