@@ -5,7 +5,7 @@ import {
 } from "@mui/material";
 import api, { extractApiError } from "../Utils/apiClient";
 import { showAlert } from "../Utils/AlertContext";
-import { getNamespacedAccountInfo } from "../Utils/AuthContext";
+import { getActiveAuthContext, getNamespacedAccountInfo } from "../Utils/AuthContext";
 
 type Bucket = "free" | "ongoing" | "resolved" | "escalated";
 
@@ -36,8 +36,11 @@ interface PendingTechAdmin {
  * backend (ticket board + approvals) before the real TechAdmin/* frontend lands.
  */
 function TechAdminDashboard() {
-  const accountInfo = getNamespacedAccountInfo("tech_admin");
-  const isHead = Boolean(accountInfo?.isHeadTechAdmin);
+  const activeRole = getActiveAuthContext();
+  const accountInfo = getNamespacedAccountInfo(activeRole);
+  // Super admin already has Head-Tech-Admin-equivalent power on the backend
+  // (see require_head_tech_admin), so treat it as Head here too.
+  const isHead = activeRole === "super_admin" || Boolean(accountInfo?.isHeadTechAdmin);
 
   const [bucket, setBucket] = useState<Bucket>("free");
   const [urgentOnly, setUrgentOnly] = useState(false);

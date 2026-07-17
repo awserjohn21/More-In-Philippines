@@ -46,7 +46,7 @@ npm run peerjs           # Just PeerJS signaling server (port 9000)
 # LAN testing: Vite preview + Yjs + PeerJS (for testing on other machines)
 npm run lan
 
-# Kill stuck ports if services fail to clean up
+# Kill stuck ports if services fail to clean up (frontend Yjs/Vite/PeerJS ports plus the Rust backend's 6969)
 npm run kill-ports
 
 # Check TypeScript compilation

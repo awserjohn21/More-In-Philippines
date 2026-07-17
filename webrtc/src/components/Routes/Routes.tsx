@@ -218,6 +218,14 @@ function Main() {
             </ProtectedRoute>
           }
         />
+        <Route
+          path='/superadmin/tickets'
+          element={
+            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin"]}>
+              <SuperAdminMain />
+            </ProtectedRoute>
+          }
+        />
 
         {/* Tech Admin — PROOF OF CONCEPT, throwaway until the real frontend lands */}
         <Route path='/techadmin/signup' element={<TechAdminSignup />} />

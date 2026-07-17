@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use openssl::ssl::{SslAcceptor, SslFiletype, SslMethod};
 use secp256k1::SecretKey;
 use std::str::FromStr;
-use tracing::info;
+use tracing::{error, info};
 use tracing_subscriber::{fmt, EnvFilter};
 
 mod components;
@@ -293,7 +293,10 @@ async fn main() -> std::io::Result<()> {
                     .route("/login/verify_lawyer", web::post().to(verify_lawyer_login))
                     // Super Admin Authentication
                     .route("/login/verify_super_admin", web::post().to(verify_super_admin_login))
-                    
+                    // Tech Admin Authentication
+                    .route("/tech_admin/signup", web::post().to(register_tech_admin))
+                    .route("/login/verify_tech_admin", web::post().to(verify_tech_admin_login))
+
                     // Requires a valid Bearer token; promote_user derives the npub from the token, not the body.
                     .service(
                         web::resource("/user_promote")
@@ -312,32 +315,43 @@ async fn main() -> std::io::Result<()> {
                     // AI Chat
                     .route("/ai_chat", web::post().to(handle_chat))
                     .route("/log_location", web::post().to(log_location)) // intentional: doc comment says no auth required
+
+                    // Tech Admin — Onboarding review, roster, Head handoff
+                    // Protected routes (require a valid Bearer token, enforced by middleware);
+                    // per-route role checks (tech_admin/head/super_admin) still happen inline in the handlers.
+                    // Nested inside this /api scope (not a sibling) — actix tries services in
+                    // registration order and a Scope claims any request matching its prefix, so a
+                    // sibling "/api/techadmin" scope registered after this one would never be reached.
+                    .service(
+                        web::scope("/techadmin")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("/pending", web::get().to(list_pending_tech_admins))
+                            .route("/pending/{npub}/approve", web::post().to(approve_tech_admin))
+                            .route("/pending/{npub}/reject", web::post().to(reject_tech_admin))
+                            .route("/pending/{npub}/delete", web::delete().to(delete_tech_admin))
+                            .route("/pending/{npub}", web::get().to(get_tech_admin_detail))
+                            .route("/roster", web::get().to(list_tech_admins))
+                            .route("/{npub}/set-head", web::post().to(set_head_tech_admin))
+                    )
+
+                    // Support Tickets
+                    // Protected routes (require a valid Bearer token, enforced by middleware);
+                    // per-route role checks (lawyer/tech_admin/head/super_admin) still happen inline in the handlers.
+                    .service(
+                        web::scope("/tickets")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("", web::post().to(create_ticket))
+                            .route("", web::get().to(list_tickets))
+                            .route("/{id}/claim", web::post().to(claim_ticket))
+                            .route("/{id}/unclaim", web::post().to(unclaim_ticket))
+                            .route("/{id}/resolve", web::post().to(resolve_ticket))
+                            .route("/{id}/reassign", web::post().to(reassign_ticket))
+                            .route("/{id}/escalate", web::post().to(escalate_ticket))
+                            .route("/{id}/escalation-history", web::get().to(get_escalation_history))
+                    )
             )
 
             .route("/sign_lawyer", web::post().to(sign_lawyer))
-
-            // Tech Admin Authentication
-            .route("/api/tech_admin/signup", web::post().to(register_tech_admin))
-            .route("/api/login/verify_tech_admin", web::post().to(verify_tech_admin_login))
-
-            // Tech Admin — Onboarding review, roster, Head handoff
-            .route("/api/techadmin/pending", web::get().to(list_pending_tech_admins))
-            .route("/api/techadmin/pending/{npub}/approve", web::post().to(approve_tech_admin))
-            .route("/api/techadmin/pending/{npub}/reject", web::post().to(reject_tech_admin))
-            .route("/api/techadmin/pending/{npub}/delete", web::delete().to(delete_tech_admin))
-            .route("/api/techadmin/pending/{npub}", web::get().to(get_tech_admin_detail))
-            .route("/api/techadmin/roster", web::get().to(list_tech_admins))
-            .route("/api/techadmin/{npub}/set-head", web::post().to(set_head_tech_admin))
-
-            // Support Tickets
-            .route("/api/tickets", web::post().to(create_ticket))
-            .route("/api/tickets", web::get().to(list_tickets))
-            .route("/api/tickets/{id}/claim", web::post().to(claim_ticket))
-            .route("/api/tickets/{id}/unclaim", web::post().to(unclaim_ticket))
-            .route("/api/tickets/{id}/resolve", web::post().to(resolve_ticket))
-            .route("/api/tickets/{id}/reassign", web::post().to(reassign_ticket))
-            .route("/api/tickets/{id}/escalate", web::post().to(escalate_ticket))
-            .route("/api/tickets/{id}/escalation-history", web::get().to(get_escalation_history))
 
             // Database API
             .service(
@@ -391,6 +405,15 @@ async fn main() -> std::io::Result<()> {
             .route("/affidavit_screening/submissions/{id}/selfie", web::patch().to(update_selfie_key))
 
     };
+
+    // Pre-flight port check: a stale process still holding 6969 (e.g. a previous
+    // `cargo run` that wasn't killed) makes actix's own bind() failure path panic with a
+    // misleading "no reactor running" message before the real AddrInUse error surfaces.
+    // Failing fast here with a clear, actionable message avoids that noise.
+    if std::net::TcpListener::bind(("0.0.0.0", 6969)).is_err() {
+        error!("[BOOT] port 6969 is already in use — run `npm run kill-ports` (or `fuser -k 6969/tcp`) to free it, then retry");
+        std::process::exit(1);
+    }
 
     // Start HTTP or HTTPS server depending on USE_HTTPS
     if use_https {

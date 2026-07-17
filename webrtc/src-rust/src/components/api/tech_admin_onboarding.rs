@@ -20,11 +20,13 @@ async fn resolve_image_key(key: &Option<String>) -> Option<String> {
     }
 }
 
+/// Tech Admin OR Super Admin — Super Admin accounts (which include paralegals doing lawyer
+/// screening, not just the owner) get the same ticket-board access as a regular Tech Admin.
 pub fn require_tech_admin(
     req: &HttpRequest,
 ) -> Result<crate::components::structs::auth::Claims, HttpResponse> {
     let claims = check_auth_bearer(req)?;
-    if claims.role != "tech_admin" {
+    if claims.role != "tech_admin" && claims.role != "super_admin" {
         return Err(HttpResponse::Forbidden().json(serde_json::json!({
             "error": "Tech admin access required",
             "code": "FORBIDDEN"
