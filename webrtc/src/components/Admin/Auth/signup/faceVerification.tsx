@@ -29,7 +29,7 @@ type UiPhase = "loading" | "no_photo" | "failure" | "success" | "submitted";
  * against the reference photo (useIdState.formData.id — the registry photo if
  * AD-63's IBP flow supplied one, otherwise the self-uploaded ID card).
  */
-const Step3: React.FC<SignupFaceProps> = ({ isExisting, onPrev, npub: npubProp, onComplete }) => {
+const Step3: React.FC<SignupFaceProps> = ({ isExisting, onPrev, onComplete }) => {
     const navigate = useNavigate();
     const [uiPhase, setUiPhase] = useState<UiPhase>("loading");
     const [isfaceVerified, setIsfaceVerified] = useState(false);
