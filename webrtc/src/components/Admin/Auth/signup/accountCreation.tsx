@@ -11,7 +11,6 @@ import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
 import VpnKeyIcon from "@mui/icons-material/VpnKey";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import BadgeIcon from "@mui/icons-material/Badge";
-import UploadFileIcon from "@mui/icons-material/UploadFile";
 import axios from "axios";
 import { API_URL } from "../../../../config/api";
 import { generateSecretKey, getPublicKey, nip19 } from "nostr-tools";
@@ -28,25 +27,26 @@ const requirements = [
     {
         icon: <BadgeIcon sx={{ fontSize: 28, color: "#1565c0" }} />,
         bg: "#e3f2fd",
-        label: "Name, Country, Address & Lawyer ID",
-        detail: "Your legal name, country of practice, address, and a photo of your lawyer ID card — used to route you to the right verification path.",
+        label: "Name, Country & Address",
+        detail: "Your legal name, country of practice, and address — used to route you to the right verification path.",
     },
 ];
 
 /**
- * Lawyer Sign Up — the entire signup flow. Captures name, country, address, and a
- * lawyer ID photo, then generates the Nostr keypair to create the account. That's
- * it — there is no next wizard step.
+ * Lawyer Sign Up — the entire signup flow. Captures name, country, and address,
+ * then generates the Nostr keypair to create the account. That's it — there is
+ * no next wizard step.
  *
- * Affidavit generation/submission, IBP registry verification, and face verification
- * are out of scope here; they happen later, only from the lawyer's Verification
- * profile tab. `affidavitGeneration.tsx`, `affidavitScreening.tsx`, `idVerification.tsx`,
- * `faceVerification.tsx`, and `livenessChallenge.ts` are left in place, unreferenced
- * by this signup flow, for that reuse rather than deleted.
+ * ID capture, affidavit generation/submission, IBP registry verification, and
+ * face verification are out of scope here; they happen later, only from the
+ * lawyer's Verification profile tab. `affidavitGeneration.tsx`,
+ * `affidavitScreening.tsx`, `idVerification.tsx`, `faceVerification.tsx`, and
+ * `livenessChallenge.ts` are left in place, unreferenced by this signup flow,
+ * for that reuse rather than deleted.
  */
 const AccountCreation = () => {
     const { formData, setFormData, clearFormData: clearAffidavitData } = useAffidavitState((state) => state);
-    const { setFormData: setIdFormData, clearFormData: clearIdData } = useIdState((state) => state);
+    const { clearFormData: clearIdData } = useIdState((state) => state);
 
     const [phase, setPhase] = useState<Phase>("intro");
     const [keyPhase, setKeyPhase] = useState<KeyPhase>("idle");
@@ -79,23 +79,7 @@ const AccountCreation = () => {
         showAlert("Copied to clipboard!", "success");
     };
 
-    /** Reads the selected lawyer ID card photo as a data URL — same pattern as the
-     * old affidavitGeneration.tsx upload, writing to both the affidavit form data
-     * (embedded in a future affidavit) and the reference photo used for face-match. */
-    const handleIdCardUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-        const file = e.target.files?.[0];
-        if (file) {
-            const reader = new FileReader();
-            reader.onload = () => {
-                const base64 = reader.result as string;
-                setFormData("idCardImage", base64);
-                setIdFormData("id", base64);
-            };
-            reader.readAsDataURL(file);
-        }
-    };
-
-    const detailsValid = formData.fullName.trim() && formData.country.trim() && formData.address.trim() && formData.idCardImage;
+    const detailsValid = formData.fullName.trim() && formData.country.trim() && formData.address.trim();
 
     const handleSignup = async () => {
         setKeyPhase("generating");
@@ -199,7 +183,7 @@ const AccountCreation = () => {
         );
     }
 
-    // ── Phase: Details (name, country, lawyer ID) ────────────────────────────────
+    // ── Phase: Details (name, country, address) ──────────────────────────────────
     if (phase === "details") {
         return (
             <Box sx={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", bgcolor: "grey.50", px: 2 }}>
@@ -208,7 +192,7 @@ const AccountCreation = () => {
 
                     <Typography variant="h5" sx={{ fontWeight: 700, mb: 0.5 }}>Tell us about yourself</Typography>
                     <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-                        This autofills your affidavit later, so you won't need to enter it twice. We'll also need a photo of your lawyer ID.
+                        This autofills your affidavit later, so you won't need to enter it twice.
                     </Typography>
 
                     <Stack spacing={2}>
@@ -242,39 +226,6 @@ const AccountCreation = () => {
                             value={formData.address}
                             onChange={(e) => setFormData("address", e.target.value)}
                         />
-
-                        <Box
-                            component="label"
-                            htmlFor="lawyer-id-upload"
-                            sx={{
-                                display: "flex",
-                                flexDirection: "column",
-                                alignItems: "center",
-                                justifyContent: "center",
-                                gap: 1,
-                                border: "2px dashed",
-                                borderColor: formData.idCardImage ? "success.main" : "divider",
-                                borderRadius: 2,
-                                p: formData.idCardImage ? 1.5 : 3,
-                                cursor: "pointer",
-                                transition: "border-color 0.2s",
-                                "&:hover": { borderColor: "primary.main" },
-                            }}
-                        >
-                            {formData.idCardImage ? (
-                                <>
-                                    <img src={formData.idCardImage} alt="Lawyer ID preview" style={{ maxHeight: 180, borderRadius: 8, display: "block" }} />
-                                    <Typography variant="caption" color="text.secondary">Click to replace</Typography>
-                                </>
-                            ) : (
-                                <>
-                                    <UploadFileIcon sx={{ fontSize: 36, color: "text.disabled" }} />
-                                    <Typography variant="body2" color="text.secondary">Click to upload</Typography>
-                                    <Typography variant="caption" color="text.disabled">JPEG or PNG</Typography>
-                                </>
-                            )}
-                            <input id="lawyer-id-upload" type="file" accept="image/*" hidden onChange={handleIdCardUpload} />
-                        </Box>
                     </Stack>
 
                     <Button

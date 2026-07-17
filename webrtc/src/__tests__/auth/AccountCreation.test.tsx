@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 
@@ -54,18 +54,10 @@ async function selectCountry(name: string) {
   await userEvent.click(option);
 }
 
-/** Selects a fake file into the lawyer-ID upload input, exercising the same FileReader path a real upload would. */
-async function uploadFakeIdPhoto() {
-  const file = new File(['id-card-bytes'], 'id.jpg', { type: 'image/jpeg' });
-  const input = document.getElementById('lawyer-id-upload') as HTMLInputElement;
-  await userEvent.upload(input, file);
-  await waitFor(() => expect(input.files?.[0]).toBe(file));
-  await screen.findByText('Click to replace');
-}
-
 /** Renders AccountCreation, advances past intro, and fills in the full name field.
- * Name, country, address, and the ID upload all live on this single "details"
- * phase now — there's no separate lawyer-ID step to advance to. */
+ * Name, country, and address all live on this single "details" phase — there's no
+ * ID upload here anymore (it's redundant with the affidavit itself, captured later
+ * from the Verification tab instead). */
 async function renderAtDetails() {
   render(
     <MemoryRouter>
@@ -77,12 +69,11 @@ async function renderAtDetails() {
   await userEvent.type(screen.getByLabelText('Full name'), 'Juan Dela Cruz');
 }
 
-/** Fills every required field on the details phase (name, country, address, ID photo). */
+/** Fills every required field on the details phase (name, country, address). */
 async function fillAllDetails(country: string) {
   await renderAtDetails();
   await selectCountry(country);
   await userEvent.type(screen.getByLabelText('Address'), '123 Main St');
-  await uploadFakeIdPhoto();
 }
 
 describe('AccountCreation — details phase', () => {
@@ -96,7 +87,7 @@ describe('AccountCreation — details phase', () => {
     useIdState.setState({ formData: { id: '', liveCheckPhoto: '' } });
   });
 
-  it('requires name, country, address, and an ID photo before Continue is enabled', async () => {
+  it('requires name, country, and address before Continue is enabled — no ID upload here', async () => {
     await renderAtDetails();
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
 
@@ -104,17 +95,9 @@ describe('AccountCreation — details phase', () => {
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
 
     await userEvent.type(screen.getByLabelText('Address'), '123 Main St');
-    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
-
-    await uploadFakeIdPhoto();
     expect(screen.getByRole('button', { name: 'Continue' })).not.toBeDisabled();
-  });
 
-  it('writes the uploaded photo into both the affidavit form data and the face-match reference photo', async () => {
-    await fillAllDetails('Japan');
-
-    expect(useAffidavitState.getState().formData.idCardImage).toContain('data:image/jpeg;base64,');
-    expect(useIdState.getState().formData.id).toContain('data:image/jpeg;base64,');
+    expect(document.getElementById('lawyer-id-upload')).not.toBeInTheDocument();
   });
 
   it('advances straight to key generation on Continue — no intermediate phase', async () => {
