@@ -62,7 +62,10 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
     const { setFormData: setIdFormData } = useIdState((state) => state);
     const [searchParams] = useSearchParams();
 
-    const [phase, setPhase] = useState<Phase>("form");
+    // Submit mode skips form/generating/preview entirely — a lawyer submitting
+    // already has a notarized document in hand, generated (or not) in a separate,
+    // earlier session; there's nothing here for them to fill in or regenerate.
+    const [phase, setPhase] = useState<Phase>(mode === "generate-only" ? "form" : "liveness");
     const [pdfBlobUrl, setPdfBlobUrl] = useState<string>("");
     const [uploadFile, setUploadFile] = useState<File | null>(null);
     const [error, setError] = useState("");
@@ -339,9 +342,13 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
                 throw new Error(`Affidavit scan upload failed: ${extractApiError(err)}`);
             }
 
+            // This phase is only ever reached in submit mode (generate-only mode
+            // terminates at "preview"), so the ID photo comes from idVerification.tsx's
+            // step (IBP-sourced or self-uploaded), not a form phase that never ran here.
             let idCardKey: string;
             try {
-                const idBlob = await fetch(formData.idCardImage).then(r => r.blob());
+                const idImage = useIdState.getState().formData.id;
+                const idBlob = await fetch(idImage).then(r => r.blob());
                 const idFile = new File([idBlob], "id_card.jpg", { type: "image/jpeg" });
                 idCardKey = await uploadAffidavitFile(idFile, "idCard");
             } catch (err) {
@@ -676,7 +683,10 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
                         </Box>
 
                         <Box sx={{ display: "flex", justifyContent: "space-between", pt: 0.5 }}>
-                            <Button variant="outlined" onClick={() => setPhase("preview")} sx={{ textTransform: "none" }}>
+                            {/* This phase is only ever reached in submit mode, which never
+                                visits "preview" at all — going back means redoing the
+                                liveness capture, not returning to a screen that was never shown. */}
+                            <Button variant="outlined" onClick={() => setPhase("liveness")} sx={{ textTransform: "none" }}>
                                 Back
                             </Button>
                             <Button type="submit" variant="contained" disabled={!uploadFile} sx={{ textTransform: "none", fontWeight: 600 }}>

@@ -1,5 +1,4 @@
 import { render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 
 import AffidavitGeneration from '../../components/Admin/Auth/signup/affidavitGeneration';
@@ -86,20 +85,6 @@ function baseLivenessMock() {
   };
 }
 
-async function fillFormAndReachPreview() {
-  await userEvent.type(screen.getByLabelText('Address'), '123 Main St');
-
-  const file = new File(['id-card-bytes'], 'id.jpg', { type: 'image/jpeg' });
-  const input = document.getElementById('id-card-upload') as HTMLInputElement;
-  await userEvent.upload(input, file);
-  await screen.findByText('Click to replace');
-
-  await userEvent.click(screen.getByRole('button', { name: 'Generate Affidavit PDF' }));
-  await screen.findByText('Affidavit Generated', {}, { timeout: 4000 });
-
-  await userEvent.click(screen.getByRole('button', { name: 'I have my signed, notarized document' }));
-}
-
 describe('AffidavitGeneration — liveness phase (moved here from account creation)', () => {
   beforeEach(() => {
     useAffidavitState.setState({
@@ -114,14 +99,12 @@ describe('AffidavitGeneration — liveness phase (moved here from account creati
     mockLiveness();
   });
 
-  it('shows the liveness "ready" screen right after leaving the preview phase', async () => {
+  it('shows the liveness "ready" screen immediately on render in submit mode', async () => {
     render(
       <MemoryRouter>
         <AffidavitGeneration onNext={jest.fn()} onPrev={jest.fn()} />
       </MemoryRouter>
     );
-
-    await fillFormAndReachPreview();
 
     expect(await screen.findByText("I'm Ready — Start Verification")).toBeInTheDocument();
   });
@@ -134,8 +117,6 @@ describe('AffidavitGeneration — liveness phase (moved here from account creati
         <AffidavitGeneration onNext={jest.fn()} onPrev={jest.fn()} />
       </MemoryRouter>
     );
-
-    await fillFormAndReachPreview();
 
     await waitFor(() => expect(useIdState.getState().formData.liveCheckPhoto).toBe('data:image/jpeg;base64,LIVEPHOTO'));
     expect(mockedApiPost).toHaveBeenCalledWith(
@@ -154,8 +135,6 @@ describe('AffidavitGeneration — liveness phase (moved here from account creati
         <AffidavitGeneration onNext={jest.fn()} onPrev={jest.fn()} />
       </MemoryRouter>
     );
-
-    await fillFormAndReachPreview();
 
     expect(await screen.findByText('Affidavit Scan')).toBeInTheDocument();
     // liveCheckPhoto is still set in client state even though the server-side save failed —
