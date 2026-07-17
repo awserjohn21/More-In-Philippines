@@ -90,6 +90,10 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
     if (!npub) return;
     setLoading(true);
     setError("");
+    // Reset immediately, not just on success — otherwise the previous npub's
+    // submission would stay visible on screen for the entire duration of this
+    // fetch, indistinguishable from a genuinely current result.
+    setLatest(null);
     try {
       const submissions = await listAffidavitSubmissions(npub);
       // Ordered by created_at DESC server-side — first entry is the latest.
@@ -118,6 +122,10 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
     let cancelled = false;
     (async () => {
       setRegistryLoading(true);
+      // Same reasoning as fetchLatest's setLatest(null) above — clear the
+      // previous npub's value immediately rather than leaving it visible
+      // until (if) this fetch happens to succeed.
+      setRegistryWebsite("");
       try {
         const pubkey = convertToHex(npub);
         const metadata = pubkey ? await fetchMetadata(pubkey) : null;
