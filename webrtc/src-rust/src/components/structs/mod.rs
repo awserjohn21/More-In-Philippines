@@ -6,3 +6,4 @@ pub mod auth;
 pub mod database;
 pub mod aws;
 pub mod screening;
+pub mod support_ticket;

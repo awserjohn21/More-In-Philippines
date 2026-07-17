@@ -50,6 +50,10 @@ build/
 *.key
 .secrets
 
+# Personal local-dev-only notes/scripts — not shared with the team
+docs/localDB.md
+scripts/switch-env.sh
+
 # IDE & Editor
 .vscode/
 !.vscode/extensions.json

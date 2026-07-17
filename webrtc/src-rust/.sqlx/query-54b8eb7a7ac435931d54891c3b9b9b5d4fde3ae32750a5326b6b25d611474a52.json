@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE support_tickets\n         SET needs_attention = true\n         WHERE is_urgent = true\n           AND status NOT IN ('resolved', 'escalated')\n           AND needs_attention = false\n           AND created_at < NOW() - ($1 || ' seconds')::interval",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "54b8eb7a7ac435931d54891c3b9b9b5d4fde3ae32750a5326b6b25d611474a52"
+}

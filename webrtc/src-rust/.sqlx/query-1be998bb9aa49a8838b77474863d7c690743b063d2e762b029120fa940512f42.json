@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE users SET is_head_tech_admin = true\n         WHERE npub = $1 AND is_tech_admin = true AND approval_status = 'approved'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1be998bb9aa49a8838b77474863d7c690743b063d2e762b029120fa940512f42"
+}

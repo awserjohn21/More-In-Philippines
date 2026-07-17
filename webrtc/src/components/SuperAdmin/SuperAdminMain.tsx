@@ -6,6 +6,7 @@ import {
 } from "@mui/material";
 import GavelIcon from "@mui/icons-material/Gavel";
 import AssignmentIcon from "@mui/icons-material/Assignment";
+import ConfirmationNumberIcon from "@mui/icons-material/ConfirmationNumber";
 import LogoutIcon from "@mui/icons-material/Logout";
 import MenuIcon from "@mui/icons-material/Menu";
 import CloseIcon from "@mui/icons-material/Close";
@@ -13,6 +14,7 @@ import { useTokenState } from "../States/AuthStates";
 import { clearNamespacedAccountInfo } from "../Utils/AuthContext";
 import PendingLawyersList from "./LawyerOnboarding/PendingLawyersList";
 import PendingScreeningsList from "./IndigencyScreening/PendingScreeningsList";
+import TechAdminDashboard from "../TechAdmin/TechAdminDashboard";
 
 function SuperAdminMain() {
   const { clearAccessToken, setAuthContext } = useTokenState((state) => state);
@@ -31,6 +33,7 @@ function SuperAdminMain() {
 
   const isLawyersActive = location.pathname.startsWith("/superadmin/lawyers");
   const isScreeningsActive = location.pathname.startsWith("/superadmin/screenings");
+  const isTicketsActive = location.pathname.startsWith("/superadmin/tickets");
 
   const handleNavLawyers = () => {
     navigate("/superadmin/lawyers");
@@ -39,6 +42,11 @@ function SuperAdminMain() {
 
   const handleNavScreenings = () => {
     navigate("/superadmin/screenings");
+    setDrawerOpen(false);
+  };
+
+  const handleNavTickets = () => {
+    navigate("/superadmin/tickets");
     setDrawerOpen(false);
   };
 
@@ -111,6 +119,26 @@ function SuperAdminMain() {
         }}
       >
         Indigency Screening
+      </Button>
+
+      <Button
+        startIcon={<ConfirmationNumberIcon />}
+        onClick={handleNavTickets}
+        sx={{
+          color: "white",
+          justifyContent: "flex-start",
+          mb: 1,
+          textTransform: "none",
+          borderRadius: 1,
+          py: { xs: 1.25, md: 0.5 },
+          bgcolor: isTicketsActive ? "grey.700" : "transparent",
+          borderLeft: isTicketsActive ? "3px solid" : "3px solid transparent",
+          borderLeftColor: isTicketsActive ? "primary.light" : "transparent",
+          pl: isTicketsActive ? 1.25 : 1.5,
+          "&:hover": { bgcolor: "grey.700" },
+        }}
+      >
+        Support Tickets
       </Button>
 
       {/* Spacer: expands on desktop to pin logout at bottom; collapses on mobile */}
@@ -188,6 +216,7 @@ function SuperAdminMain() {
       >
         {isLawyersActive && <PendingLawyersList />}
         {isScreeningsActive && <PendingScreeningsList />}
+        {isTicketsActive && <TechAdminDashboard />}
       </Box>
     </Box>
   );

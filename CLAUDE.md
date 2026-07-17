@@ -46,7 +46,7 @@ npm run peerjs           # Just PeerJS signaling server (port 9000)
 # LAN testing: Vite preview + Yjs + PeerJS (for testing on other machines)
 npm run lan
 
-# Kill stuck ports if services fail to clean up
+# Kill stuck ports if services fail to clean up (frontend Yjs/Vite/PeerJS ports plus the Rust backend's 6969)
 npm run kill-ports
 
 # Check TypeScript compilation
@@ -279,7 +279,7 @@ Key patterns to preserve when touching this code:
    - `VITE_API_URL`, `VITE_WS_URL_QUILL`, `VITE_WS_URL_PEER`: Point to your local servers
    - `JWT_SECRET`: Shared with Rust backend (must match for token validation)
    - AWS credentials (if using S3 uploads)
-4. **Backend-only env** (Rust `src-rust`, not `VITE_`-prefixed): `DATABASE_URL`, `JWT_SECRET`, `AUTODRAFTER_SECRET`, `USE_HTTPS`, `LOG_FORMAT`. For AI screening + chat encryption also: `CHAT_ENCRYPTION_KEY` (32-byte hex, **required** — startup asserts it), `SCREENING_MODEL_DIR`, and the worker tunables `SCREENING_*` / `AFFIDAVIT_*` (`_WORKER_POLL_MS`, `_MAX_CONCURRENCY`, `_INFERENCE_TIMEOUT_SECS`). See [AI Screening & Background Workers](#ai-screening--background-workers-rust-backend).
+4. **Backend-only env** (Rust `src-rust`, not `VITE_`-prefixed): `DATABASE_URL`, `JWT_SECRET`, `AUTODRAFTER_SECRET`, `USE_HTTPS`, `LOG_FORMAT`. For AI screening + chat encryption also: `CHAT_ENCRYPTION_KEY` (32-byte hex, **required** — startup asserts it), `SCREENING_MODEL_DIR`, and the worker tunables `SCREENING_*` / `AFFIDAVIT_*` (`_WORKER_POLL_MS`, `_MAX_CONCURRENCY`, `_INFERENCE_TIMEOUT_SECS`). See [AI Screening & Background Workers](#ai-screening--background-workers-rust-backend). For Tech Admin ticket escalation: `MAINTAINER_GITHUB_TOKEN` / `MAINTAINER_ESCALATION_REPO` (optional — falls back to logging if unset, never the main MIL - Online repo), `SLA_WORKER_POLL_MS` / `SLA_URGENT_AGE_SECS` (visual-only overdue flagging).
 
 ### Styling & CSS
 

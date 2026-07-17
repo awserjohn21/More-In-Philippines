@@ -1,10 +1,11 @@
-export type AuthContextRole = "client" | "lawyer" | "super_admin";
+export type AuthContextRole = "client" | "lawyer" | "super_admin" | "tech_admin";
 
 const ACTIVE_CONTEXT_KEY = "auth.activeContext";
 const ACCOUNT_INFO_KEYS: Record<AuthContextRole, string> = {
   client: "accountInfo.client",
   lawyer: "accountInfo.lawyer",
   super_admin: "accountInfo.super_admin",
+  tech_admin: "accountInfo.tech_admin",
 };
 
 export const getAccountInfoKey = (role: AuthContextRole) => ACCOUNT_INFO_KEYS[role];
@@ -19,7 +20,7 @@ export const setActiveAuthContext = (role: AuthContextRole | null) => {
 
 export const getActiveAuthContext = (): AuthContextRole | null => {
   const value = sessionStorage.getItem(ACTIVE_CONTEXT_KEY);
-  if (value === "client" || value === "lawyer" || value === "super_admin") {
+  if (value === "client" || value === "lawyer" || value === "super_admin" || value === "tech_admin") {
     return value;
   }
   return null;
