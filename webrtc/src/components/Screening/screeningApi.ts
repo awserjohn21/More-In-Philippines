@@ -42,6 +42,6 @@ export async function updateScreeningDecision(submissionId: number, payload: Upd
 
 /** Fetches the list of registered lawyers for use in dropdowns. */
 export async function fetchLawyers(): Promise<LawyerOption[]> {
-  const response = await api.get<LawyerOption[]>("/lawyers");
+  const response = await api.get<LawyerOption[]>("/db_api/lawyers");
   return response.data;
 }

@@ -534,7 +534,7 @@ export default function LightningPaymentModal({
       return;
     }
     // UTC end-to-end: send proper UTC ISO strings (backend columns are now `timestamptz`).
-    await api.post('/add_booked_slot', {
+    await api.post('/db_api/add_booked_slot', {
       start_time: startTime.toISOString(),
       end_time: endTime.toISOString(),
       lawyer_id: parseInt(lawyerId),

@@ -257,7 +257,7 @@ const LawyersPage: React.FC = () => {
       setIsLoading(true);
       setFetchError(null);
       try {
-        const response = await api.get('/lawyers');
+        const response = await api.get('/db_api/lawyers');
         if (response.status === 200) {
           const data: { npub: string; id: number }[] = response.data ?? [];
           setLawyers(data.map(l => ({
