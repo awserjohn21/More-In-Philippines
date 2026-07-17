@@ -11,7 +11,7 @@ import { publishBadge } from '../../../Utils/NostrUtilsMan';
 import { showAlert } from "../../../Utils/AlertContext";
 import {
     Box, Typography, Button, Avatar,
-    LinearProgress, Card, CardContent, CircularProgress,
+    Card, CardContent, CircularProgress,
 } from "@mui/material";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import CancelIcon from "@mui/icons-material/Cancel";
@@ -116,8 +116,6 @@ const Step3: React.FC<SignupFaceProps> = ({ isExisting, onPrev, onComplete }) =>
     if (uiPhase === "loading") {
         return (
             <Box sx={{ minHeight: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", px: 2, gap: 2 }}>
-                <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>Step 4 of 4</Typography>
-                <LinearProgress variant="determinate" value={100} sx={{ width: 240, mb: 2, borderRadius: 1 }} />
                 <CircularProgress size={40} />
                 <Typography variant="body1">Comparing your identity photos…</Typography>
             </Box>
