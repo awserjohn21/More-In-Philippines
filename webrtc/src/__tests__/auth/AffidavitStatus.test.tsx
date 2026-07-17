@@ -384,4 +384,42 @@ describe('AffidavitStatus', () => {
       expect(screen.getByRole('button', { name: 'Save' })).not.toBeDisabled();
     });
   });
+
+  describe('resets state immediately when npub changes', () => {
+    it('clears the previous account\'s registry website and submission before the new fetch resolves', async () => {
+      const OTHER_NPUB = 'npub1anotherlawyer';
+
+      mockedListSubmissions.mockResolvedValueOnce([
+        {
+          id: 1, affidavit_key: 'data:application/pdf;base64,OLD', id_card_key: 'data:image/jpeg;base64,OLDID',
+          full_name: 'Juan Dela Cruz', country: 'Philippines', address: '123 Main St',
+          lawyer_registry_website: 'https://myibp.ph', status: 'approved', created_at: '2026-01-01T00:00:00Z',
+        },
+      ]);
+      mockedFetchMetadata.mockResolvedValueOnce({ registryWebsite: 'https://old-registry.ph' });
+
+      const { rerender } = render(<AffidavitStatus npub={NPUB} />);
+
+      expect(await screen.findByDisplayValue('https://old-registry.ph')).toBeInTheDocument();
+      expect(await screen.findByText('Approved')).toBeInTheDocument();
+
+      // Second npub's fetches are left pending deliberately, so we can assert on
+      // the state in between "npub changed" and "new fetch resolved".
+      let resolveSubmissions: (v: unknown[]) => void = () => {};
+      let resolveMetadata: (v: unknown) => void = () => {};
+      mockedListSubmissions.mockReturnValueOnce(new Promise((resolve) => { resolveSubmissions = resolve; }));
+      mockedFetchMetadata.mockReturnValueOnce(new Promise((resolve) => { resolveMetadata = resolve; }));
+
+      rerender(<AffidavitStatus npub={OTHER_NPUB} />);
+
+      // Old values must be gone immediately, not just "eventually" once the new
+      // fetch happens to succeed.
+      expect(screen.queryByDisplayValue('https://old-registry.ph')).not.toBeInTheDocument();
+      expect(screen.queryByText('Approved')).not.toBeInTheDocument();
+
+      resolveSubmissions([]);
+      resolveMetadata({});
+      await waitFor(() => expect(screen.queryByRole('progressbar')).not.toBeInTheDocument());
+    });
+  });
 });
