@@ -65,7 +65,10 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
     // Submit mode skips form/generating/preview entirely — a lawyer submitting
     // already has a notarized document in hand, generated (or not) in a separate,
     // earlier session; there's nothing here for them to fill in or regenerate.
-    const [phase, setPhase] = useState<Phase>(mode === "generate-only" ? "form" : "liveness");
+    // It starts at "upload" (not "liveness") — the scan goes up first, then the
+    // liveness/face capture happens right after, immediately before handing off
+    // to the outer Face Verification step.
+    const [phase, setPhase] = useState<Phase>(mode === "generate-only" ? "form" : "upload");
     const [pdfBlobUrl, setPdfBlobUrl] = useState<string>("");
     const [uploadFile, setUploadFile] = useState<File | null>(null);
     const [error, setError] = useState("");
@@ -85,7 +88,9 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
 
     // Liveness photo captured — compress, keep it in client state for the Step 4
     // face-match, persist it server-side (npub is already known by this point from
-    // account creation), then move on to the actual scan upload.
+    // account creation), then hand off to the outer flow — this is the last
+    // internal phase for submit mode, reached only after the scan has already
+    // been uploaded and the submission created.
     useEffect(() => {
         if (!liveness.image || phase !== "liveness") return;
 
@@ -109,7 +114,7 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
                 // session. Flag it so the lawyer knows the durable copy may be missing.
                 setLiveCheckSaveError(true);
             } finally {
-                setPhase("upload");
+                onNext();
             }
         };
 
@@ -370,7 +375,9 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
                 throw new Error(`Screening submission failed: ${extractApiError(err)}`);
             }
 
-            onNext();
+            // Scan is uploaded and the submission exists — now capture the liveness/
+            // face-match photo before handing off to the outer flow.
+            setPhase("liveness");
         } catch (err: unknown) {
             console.error("Affidavit submission failed:", err);
             const msg = err instanceof Error ? err.message : extractApiError(err);
@@ -430,7 +437,7 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
         form:       "Enter your legal details. These will be embedded in your affidavit document.",
         generating: "Please wait while your affidavit is being prepared.",
         preview:    "Your affidavit is generated. Print, sign, notarize, and apostille it — then upload the scan.",
-        liveness:   "A quick liveness check — this confirms you're the one uploading the scan.",
+        liveness:   "A quick liveness check — this confirms you're the one who submitted the scan.",
         upload:     "Upload a clear scan of your signed, notarized, and apostilled affidavit.",
         submitting: "Uploading and submitting your affidavit for AI screening...",
     };
@@ -605,7 +612,7 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
                     </Stack>
                 )}
 
-                {/* ── Phase: Liveness (right before uploading the scan — see the
+                {/* ── Phase: Liveness (right after uploading the scan — see the
                     file header for why this doesn't happen back at account creation) ── */}
                 {phase === "liveness" && liveness.phase === "ready" && (
                     <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", py: 2 }}>
@@ -683,10 +690,10 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
                         </Box>
 
                         <Box sx={{ display: "flex", justifyContent: "space-between", pt: 0.5 }}>
-                            {/* This phase is only ever reached in submit mode, which never
-                                visits "preview" at all — going back means redoing the
-                                liveness capture, not returning to a screen that was never shown. */}
-                            <Button variant="outlined" onClick={() => setPhase("liveness")} sx={{ textTransform: "none" }}>
+                            {/* This is the first phase reached in submit mode (generate-only
+                                mode never visits it at all) — going back means leaving this
+                                flow step entirely, same as any other first-phase "Back". */}
+                            <Button variant="outlined" onClick={onPrev} sx={{ textTransform: "none" }}>
                                 Back
                             </Button>
                             <Button type="submit" variant="contained" disabled={!uploadFile} sx={{ textTransform: "none", fontWeight: 600 }}>
