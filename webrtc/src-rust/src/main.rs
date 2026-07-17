@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use openssl::ssl::{SslAcceptor, SslFiletype, SslMethod};
 use secp256k1::SecretKey;
 use std::str::FromStr;
-use tracing::info;
+use tracing::{error, info};
 use tracing_subscriber::{fmt, EnvFilter};
 
 mod components;
@@ -26,7 +26,16 @@ use crate::components::authentication::global_auth::{get_challenge, logout_user,
 use crate::components::authentication::client_auth::verify_login;
 use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promote_user, verify_id, sign_lawyer, require_lawyer_role};
 use crate::components::authentication::super_admin_auth::{verify_super_admin_login, require_super_admin_role};
+use crate::components::authentication::tech_admin_auth::{register_tech_admin, verify_tech_admin_login};
 use crate::components::api::lawyer_onboarding::{list_pending, get_detail, approve_lawyer, reject_lawyer, delete_lawyer};
+use crate::components::api::tech_admin_onboarding::{
+    list_pending_tech_admins, get_tech_admin_detail, approve_tech_admin, reject_tech_admin,
+    delete_tech_admin, list_tech_admins, set_head_tech_admin,
+};
+use crate::components::api::support_tickets::{
+    create_ticket, list_tickets, claim_ticket, unclaim_ticket, resolve_ticket, reassign_ticket,
+    escalate_ticket, get_escalation_history,
+};
 use crate::components::api::superadmin_screening::{list_screenings, get_screening, approve_screening, reject_screening};
 use crate::components::api::approval_status::get_approval_status;
 use crate::components::api::badge::get_lawyer_badge;
@@ -40,6 +49,7 @@ use crate::components::api::aws::{get_upload_url, get_pro_bono_upload_url, get_a
 use crate::components::services::screening_inference::GemmaOnnxClient;
 use crate::components::services::screening_processor::start_screening_worker;
 use crate::components::services::affidavit_processor::start_affidavit_worker;
+use crate::components::services::ticket_sla_worker::start_sla_worker;
 
 /// Health check endpoint. Returns 200 with body "ok".
 /// Used by the docker-compose backend healthcheck (`curl /health`) to gate startup.
@@ -138,6 +148,10 @@ async fn main() -> std::io::Result<()> {
             }
         }
     }
+
+    // Ticket SLA flagging worker — visual-only, no external client to load, so it's
+    // unconditional unlike the ML workers above.
+    start_sla_worker(pool.clone());
 
     // Initialize WebSocket server
     let server = WebSocketManager::new(pool.clone()).start();
@@ -279,7 +293,10 @@ async fn main() -> std::io::Result<()> {
                     .route("/login/verify_lawyer", web::post().to(verify_lawyer_login))
                     // Super Admin Authentication
                     .route("/login/verify_super_admin", web::post().to(verify_super_admin_login))
-                    
+                    // Tech Admin Authentication
+                    .route("/tech_admin/signup", web::post().to(register_tech_admin))
+                    .route("/login/verify_tech_admin", web::post().to(verify_tech_admin_login))
+
                     // Requires a valid Bearer token; promote_user derives the npub from the token, not the body.
                     .service(
                         web::resource("/user_promote")
@@ -298,6 +315,40 @@ async fn main() -> std::io::Result<()> {
                     // AI Chat
                     .route("/ai_chat", web::post().to(handle_chat))
                     .route("/log_location", web::post().to(log_location)) // intentional: doc comment says no auth required
+
+                    // Tech Admin — Onboarding review, roster, Head handoff
+                    // Protected routes (require a valid Bearer token, enforced by middleware);
+                    // per-route role checks (tech_admin/head/super_admin) still happen inline in the handlers.
+                    // Nested inside this /api scope (not a sibling) — actix tries services in
+                    // registration order and a Scope claims any request matching its prefix, so a
+                    // sibling "/api/techadmin" scope registered after this one would never be reached.
+                    .service(
+                        web::scope("/techadmin")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("/pending", web::get().to(list_pending_tech_admins))
+                            .route("/pending/{npub}/approve", web::post().to(approve_tech_admin))
+                            .route("/pending/{npub}/reject", web::post().to(reject_tech_admin))
+                            .route("/pending/{npub}/delete", web::delete().to(delete_tech_admin))
+                            .route("/pending/{npub}", web::get().to(get_tech_admin_detail))
+                            .route("/roster", web::get().to(list_tech_admins))
+                            .route("/{npub}/set-head", web::post().to(set_head_tech_admin))
+                    )
+
+                    // Support Tickets
+                    // Protected routes (require a valid Bearer token, enforced by middleware);
+                    // per-route role checks (lawyer/tech_admin/head/super_admin) still happen inline in the handlers.
+                    .service(
+                        web::scope("/tickets")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("", web::post().to(create_ticket))
+                            .route("", web::get().to(list_tickets))
+                            .route("/{id}/claim", web::post().to(claim_ticket))
+                            .route("/{id}/unclaim", web::post().to(unclaim_ticket))
+                            .route("/{id}/resolve", web::post().to(resolve_ticket))
+                            .route("/{id}/reassign", web::post().to(reassign_ticket))
+                            .route("/{id}/escalate", web::post().to(escalate_ticket))
+                            .route("/{id}/escalation-history", web::get().to(get_escalation_history))
+                    )
             )
 
             .route("/sign_lawyer", web::post().to(sign_lawyer))
@@ -319,7 +370,7 @@ async fn main() -> std::io::Result<()> {
                         .wrap(from_fn(bearer_auth_middleware))
                         .route("/lawyer_unavailable_slots", web::get().to(get_my_unavailable_slots))
                         .route("/add_booked_slot", web::post().to(add_booked_slot))
-                        .route("/get_my_bookings/{lawyer_id}", web::get().to(get_user_bookings_from_a_lawyer)) 
+                        .route("/get_my_bookings/{lawyer_id}", web::get().to(get_user_bookings_from_a_lawyer))
                         .route("/user", web::get().to(get_user_info))
                         .route("/rooms", web::get().to(get_rooms))
                         .route("/user_room", web::get().to(get_user_room))
@@ -332,7 +383,7 @@ async fn main() -> std::io::Result<()> {
                                 .route("/approve", web::post().to(approve_request))
                                 .route("/reject", web::post().to(reject_request))
                         )
-                        
+
                         .route("/add_unavailable_slot", web::post().to(add_unavailable_slot))
                         .route("/pro_bono_store", web::post().to(store_probono_docs))
                 )
@@ -354,6 +405,15 @@ async fn main() -> std::io::Result<()> {
             .route("/affidavit_screening/submissions/{id}/selfie", web::patch().to(update_selfie_key))
 
     };
+
+    // Pre-flight port check: a stale process still holding 6969 (e.g. a previous
+    // `cargo run` that wasn't killed) makes actix's own bind() failure path panic with a
+    // misleading "no reactor running" message before the real AddrInUse error surfaces.
+    // Failing fast here with a clear, actionable message avoids that noise.
+    if std::net::TcpListener::bind(("0.0.0.0", 6969)).is_err() {
+        error!("[BOOT] port 6969 is already in use — run `npm run kill-ports` (or `fuser -k 6969/tcp`) to free it, then retry");
+        std::process::exit(1);
+    }
 
     // Start HTTP or HTTPS server depending on USE_HTTPS
     if use_https {

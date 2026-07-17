@@ -106,10 +106,22 @@ pub async fn register_user(
 /// The token includes the npub, user_id, role, and token_type.
 /// Access tokens expire in 1 hour, while refresh tokens expire in 30 days.
 pub fn create_jwt(
-    npub: String, 
-    user_id: i32, 
-    role: String, 
+    npub: String,
+    user_id: i32,
+    role: String,
     token_type: TokenType
+) -> Result<String, jsonwebtoken::errors::Error> {
+    create_jwt_with_head(npub, user_id, role, token_type, false)
+}
+
+/// Same as [`create_jwt`], but also encodes whether the subject is the Head Tech Admin.
+/// Route guards read `Claims.is_head` directly instead of round-tripping to the DB.
+pub fn create_jwt_with_head(
+    npub: String,
+    user_id: i32,
+    role: String,
+    token_type: TokenType,
+    is_head: bool,
 ) -> Result<String, jsonwebtoken::errors::Error> {
     dotenv().ok();
     let jwt_secret_key = env::var("JWT_SECRET").expect("JWT_SECRET not set");
@@ -139,6 +151,7 @@ pub fn create_jwt(
             "access" => None,
             _ => Some(Uuid::new_v4().to_string())
         },
+        is_head,
         exp: expiration,
     };
 
@@ -289,6 +302,21 @@ pub fn verify_signature(event: &NostrEventPayload, sig_hex: &str) -> bool {
     }
 }
 
+/// Maps a JWT `role` to the refresh-token cookie name set at login for that role.
+///
+/// Previously `logout_user` only distinguished `lawyer` vs. everything-else-is-`client`,
+/// so a Super Admin logout cleared `refresh_token_client` (a no-op) and left
+/// `refresh_token_super_admin` behind. Fixed here with an explicit arm per role, covering
+/// the newly added Tech Admin role too.
+fn refresh_cookie_name_for_role(role: &str) -> &'static str {
+    match role {
+        "lawyer" => "refresh_token_lawyer",
+        "super_admin" => "refresh_token_super_admin",
+        "tech_admin" => "refresh_token_tech_admin",
+        _ => "refresh_token_client",
+    }
+}
+
 /// Pulls the `Claims` inserted by `bearer_auth_middleware`. Safe to unwrap:
 /// the middleware rejects the request before any handler it wraps runs if
 /// the claims aren't present. Shared by every module whose routes are
@@ -341,11 +369,7 @@ pub async fn logout_user(
 
     info!(user_id = claims.user_id, "[AUTH] user logged out");
 
-    let refresh_cookie_name = if claims.role == "lawyer" {
-        "refresh_token_lawyer"
-    } else {
-        "refresh_token_client"
-    };
+    let refresh_cookie_name = refresh_cookie_name_for_role(&claims.role);
 
     let end_cookie = Cookie::build(refresh_cookie_name, "")
         .path("/")
@@ -766,11 +790,7 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
 
     // Build refresh cookie
     // let use_https = std::env::var("USE_HTTPS").unwrap_or_else(|_| "true".into()) == "true";
-    let refresh_cookie_name = if role == "lawyer" {
-        "refresh_token_lawyer"
-    } else {
-        "refresh_token_client"
-    };
+    let refresh_cookie_name = refresh_cookie_name_for_role(&role);
 
     let refresh_cookie = Cookie::build(refresh_cookie_name, new_refresh.clone())
         .path("/")

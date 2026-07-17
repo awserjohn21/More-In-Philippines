@@ -17,6 +17,7 @@ import LawyersPage from '../Client/Lawyers/lawyers';
 import LawyerCalendar from '../Admin/Calendar/LawyerCalendar';
 import BookingRequestsPage from '../Admin/Calendar/BookingRequestsPage';
 import ApprovalRequests from '../Admin/Approvals/ApprovalRequestsPage';
+import BugReportPage from '../Admin/BugReporting/BugReportPage';
 import Profile from '../ProfileSettings/Profile';
 import CertificateScreeningPage from '../Screening/CertificateScreeningPage';
 import LawyerScreeningQueuePage from '../Screening/LawyerScreeningQueuePage';
@@ -25,6 +26,10 @@ import SuperAdminLogin from '../SuperAdmin/Auth/SuperAdminLogin';
 import SuperAdminMain from '../SuperAdmin/SuperAdminMain';
 import LawyerReviewDetail from '../SuperAdmin/LawyerOnboarding/LawyerReviewDetail';
 import ScreeningReviewDetail from '../SuperAdmin/IndigencyScreening/ScreeningReviewDetail';
+import DebugCreateTicket from '../SuperAdmin/DebugTools/DebugCreateTicket';
+import TechAdminSignup from '../TechAdmin/Auth/TechAdminSignup';
+import TechAdminLogin from '../TechAdmin/Auth/TechAdminLogin';
+import TechAdminDashboard from '../TechAdmin/TechAdminDashboard';
 // import Step1 from '../components/Auth/credsVerification';
 // import Step2 from '../components/Auth/idVerification';
 // import Step3 from '../components/Auth/faceVerification';
@@ -104,6 +109,15 @@ function Main() {
           element={
             <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]}>
               <ApprovalRequests />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/admin/bug-report"
+          element={
+            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]}>
+              <BugReportPage />
             </ProtectedRoute>
           }
         />
@@ -193,6 +207,34 @@ function Main() {
           element={
             <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin"]}>
               <ScreeningReviewDetail />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path='/superadmin/debug-create-ticket'
+          element={
+            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin"]}>
+              <DebugCreateTicket />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path='/superadmin/tickets'
+          element={
+            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin"]}>
+              <SuperAdminMain />
+            </ProtectedRoute>
+          }
+        />
+
+        {/* Tech Admin — PROOF OF CONCEPT, throwaway until the real frontend lands */}
+        <Route path='/techadmin/signup' element={<TechAdminSignup />} />
+        <Route path='/techadmin/login' element={<TechAdminLogin />} />
+        <Route
+          path='/techadmin/dashboard'
+          element={
+            <ProtectedRoute fallbackPath='/techadmin/login' allowedRoles={["tech_admin"]}>
+              <TechAdminDashboard />
             </ProtectedRoute>
           }
         />
