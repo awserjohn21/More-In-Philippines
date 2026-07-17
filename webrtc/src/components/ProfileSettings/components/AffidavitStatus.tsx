@@ -52,8 +52,10 @@ const STATUS_LABEL: Record<SubmissionStatus, string> = {
  * the hardcoded "Step X of 4" indicators each child component used to render on
  * its own (inaccurate now that the flow can be either 2 or 4 steps long). */
 const FLOW_STEPS: Record<FlowMode, { key: FlowStep; label: string }[]> = {
+  // Generate-only mode never runs face verification, so it has no use for a
+  // face-match reference photo or IBP QR scan — the ID photo it does need (for
+  // embedding in the PDF) is captured by its own upload zone, not a separate step.
   generate: [
-    { key: "id", label: "ID Verification" },
     { key: "generate", label: "Generate & Download" },
   ],
   submit: [
@@ -209,7 +211,7 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
       // these in manually, same as it always has.
     }
 
-    setFlowStep("id");
+    setFlowStep(mode === "generate" ? "generate" : "id");
     setShowFlow(true);
   };
 
@@ -224,15 +226,17 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
 
     return (
       <Box>
-        <Box sx={{ maxWidth: 560, mx: "auto", pt: 2, px: 2 }}>
-          <Stepper activeStep={activeStep}>
-            {steps.map((s) => (
-              <Step key={s.key}>
-                <StepLabel>{s.label}</StepLabel>
-              </Step>
-            ))}
-          </Stepper>
-        </Box>
+        {steps.length > 1 && (
+          <Box sx={{ maxWidth: 560, mx: "auto", pt: 2, px: 2 }}>
+            <Stepper activeStep={activeStep}>
+              {steps.map((s) => (
+                <Step key={s.key}>
+                  <StepLabel>{s.label}</StepLabel>
+                </Step>
+              ))}
+            </Stepper>
+          </Box>
+        )}
         {flowStep === "id" && (
           <IdVerification onNext={() => setFlowStep("generate")} onPrev={() => setShowFlow(false)} />
         )}
@@ -241,7 +245,7 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
             mode={flowMode === "generate" ? "generate-only" : "submit"}
             onFinish={finishFlow}
             onNext={() => setFlowStep("screening")}
-            onPrev={() => setFlowStep("id")}
+            onPrev={() => flowMode === "generate" ? setShowFlow(false) : setFlowStep("id")}
           />
         )}
         {flowStep === "screening" && (

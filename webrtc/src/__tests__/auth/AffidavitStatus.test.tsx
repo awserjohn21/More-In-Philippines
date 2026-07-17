@@ -254,22 +254,39 @@ describe('AffidavitStatus', () => {
     expect(await screen.findByText(`MOCK_FACE_VERIFICATION npub=${NPUB} isExisting=false`)).toBeInTheDocument();
   });
 
-  it('the "Generate Affidavit" entry point stays in generate-only mode and finishes without screening/face', async () => {
+  it('the "Generate Affidavit" entry point skips ID verification entirely and finishes without screening/face', async () => {
     mockedListSubmissions.mockResolvedValue([]);
     mockedFetchMetadata.mockResolvedValue({});
 
     render(<AffidavitStatus npub={NPUB} />);
 
     await userEvent.click(await screen.findByRole('button', { name: 'Generate Affidavit' }));
-    await userEvent.click(await screen.findByText('mock-id-next'));
 
+    // Generate-only mode never runs face verification, so it has no use for a
+    // face-match reference photo — goes straight to the generate step, no ID
+    // verification screen at all.
     expect(await screen.findByText('MOCK_AFFIDAVIT_GENERATION mode=generate-only')).toBeInTheDocument();
+    expect(screen.queryByText('MOCK_ID_VERIFICATION')).not.toBeInTheDocument();
     await userEvent.click(screen.getByText('mock-generate-finish'));
 
     // Closes the flow and returns to the status view — no screening or face step.
     expect(await screen.findByText(/haven't submitted an Affidavit of Lawyer yet/)).toBeInTheDocument();
     expect(screen.queryByText('MOCK_AFFIDAVIT_SCREENING')).not.toBeInTheDocument();
     expect(screen.queryByText(/MOCK_FACE_VERIFICATION/)).not.toBeInTheDocument();
+  });
+
+  it('"Previous" on the Generate-only flow closes the flow instead of navigating to a nonexistent ID step', async () => {
+    mockedListSubmissions.mockResolvedValue([]);
+    mockedFetchMetadata.mockResolvedValue({});
+
+    render(<AffidavitStatus npub={NPUB} />);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Generate Affidavit' }));
+    await screen.findByText('MOCK_AFFIDAVIT_GENERATION mode=generate-only');
+    await userEvent.click(screen.getByText('mock-generate-prev'));
+
+    expect(await screen.findByRole('button', { name: 'Generate Affidavit' })).toBeInTheDocument();
+    expect(screen.queryByText('MOCK_AFFIDAVIT_GENERATION mode=generate-only')).not.toBeInTheDocument();
   });
 
   it('closes the flow and re-fetches submissions when the face step completes', async () => {
