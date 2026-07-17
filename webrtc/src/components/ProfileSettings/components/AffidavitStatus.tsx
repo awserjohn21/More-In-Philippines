@@ -10,6 +10,9 @@ import {
   Card,
   CardContent,
   TextField,
+  Stepper,
+  Step,
+  StepLabel,
 } from "@mui/material";
 import DescriptionIcon from "@mui/icons-material/Description";
 import DownloadIcon from "@mui/icons-material/Download";
@@ -43,6 +46,22 @@ const STATUS_LABEL: Record<SubmissionStatus, string> = {
   pending: "Pending review",
   approved: "Approved",
   rejected: "Rejected",
+};
+
+/** Steps for each flow mode, in order — drives the shared stepper below, replacing
+ * the hardcoded "Step X of 4" indicators each child component used to render on
+ * its own (inaccurate now that the flow can be either 2 or 4 steps long). */
+const FLOW_STEPS: Record<FlowMode, { key: FlowStep; label: string }[]> = {
+  generate: [
+    { key: "id", label: "ID Verification" },
+    { key: "generate", label: "Generate & Download" },
+  ],
+  submit: [
+    { key: "id", label: "ID Verification" },
+    { key: "generate", label: "Generate & Upload" },
+    { key: "screening", label: "AI Screening" },
+    { key: "face", label: "Face Verification" },
+  ],
 };
 
 /** Lawyer's Verification tab: a persistent, independently-editable bar registry
@@ -192,8 +211,20 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
   };
 
   if (showFlow) {
+    const steps = FLOW_STEPS[flowMode];
+    const activeStep = steps.findIndex((s) => s.key === flowStep);
+
     return (
       <Box>
+        <Box sx={{ maxWidth: 560, mx: "auto", pt: 2, px: 2 }}>
+          <Stepper activeStep={activeStep}>
+            {steps.map((s) => (
+              <Step key={s.key}>
+                <StepLabel>{s.label}</StepLabel>
+              </Step>
+            ))}
+          </Stepper>
+        </Box>
         {flowStep === "id" && (
           <IdVerification onNext={() => setFlowStep("generate")} onPrev={() => setShowFlow(false)} />
         )}
