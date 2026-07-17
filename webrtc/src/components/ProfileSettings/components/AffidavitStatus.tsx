@@ -61,8 +61,8 @@ const FLOW_STEPS: Record<FlowMode, { key: FlowStep; label: string }[]> = {
   submit: [
     { key: "id", label: "ID Verification" },
     { key: "generate", label: "Generate & Upload" },
-    { key: "screening", label: "AI Screening" },
     { key: "face", label: "Face Verification" },
+    { key: "screening", label: "AI Screening" },
   ],
 };
 
@@ -244,20 +244,20 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
           <AffidavitGeneration
             mode={flowMode === "generate" ? "generate-only" : "submit"}
             onFinish={finishFlow}
-            onNext={() => setFlowStep("screening")}
+            onNext={() => setFlowStep("face")}
             onPrev={() => flowMode === "generate" ? setShowFlow(false) : setFlowStep("id")}
           />
-        )}
-        {flowStep === "screening" && (
-          <AffidavitScreening onNext={() => setFlowStep("face")} onPrev={() => setFlowStep("generate")} />
         )}
         {flowStep === "face" && (
           <FaceVerification
             isExisting={false}
             npub={npub}
-            onComplete={finishFlow}
-            onPrev={() => setFlowStep("screening")}
+            onComplete={() => setFlowStep("screening")}
+            onPrev={() => setFlowStep("generate")}
           />
+        )}
+        {flowStep === "screening" && (
+          <AffidavitScreening onNext={finishFlow} onPrev={() => setFlowStep("generate")} />
         )}
       </Box>
     );
