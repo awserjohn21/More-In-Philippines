@@ -1,7 +1,6 @@
 
 use actix_web::{web, HttpResponse, Responder, HttpRequest, HttpMessage};
 
-use aws_config::default_provider::token;
 use jsonwebtoken::{encode, EncodingKey, Header, decode, DecodingKey, Validation, errors::ErrorKind};
 use chrono;
 use dotenv::dotenv;
