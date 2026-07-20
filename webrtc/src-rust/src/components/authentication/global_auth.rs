@@ -1,8 +1,7 @@
-
-use actix_web::{web, HttpResponse, Responder, HttpRequest, HttpMessage, ResponseError};
+use actix_web::{web, HttpResponse, Responder, HttpRequest, HttpMessage, ResponseError, http::StatusCode};
 
 use jsonwebtoken::{encode, EncodingKey, Header, decode, DecodingKey, Validation, errors::ErrorKind};
-use chrono;
+use chrono::{Utc, Duration as ChronoDuration};
 use dotenv::dotenv;
 use uuid::Uuid;
 use std::{env, str::FromStr};
@@ -14,14 +13,17 @@ use tracing::{debug, error, info, warn};
 use crate::components::enums::auth::TokenType;
 
 use crate::components::structs::auth::{
-    ChallengeStore, 
+    VerifyLoginRequest,
+    ChallengeStore,
     ChallengeQuery,
-    Claims,  
+    Claims,
+    SignupRequest,
     NostrEventPayload,
-    SignupRequest, 
-}; 
+    UserInfo,
+};
 use crate::components::database::database_query::create_room_for_user;
 use crate::components::errors::ApiError;
+
 
 /// Inserts a new user (npub, is_lawyer) into the database.
 /// 
@@ -806,4 +808,159 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> R
         .cookie(refresh_cookie)
         .json(serde_json::json!({"token": new_access})))
 }
+
+pub fn error_response(status: StatusCode, error: &str, code: &str) -> HttpResponse {
+    HttpResponse::build(status).json(serde_json::json!({
+        "error": error,
+        "code": code,
+    }))
+}
+
+// Verify Challenge
+pub async fn verify_challenge(
+    store: &ChallengeStore,
+    form: &VerifyLoginRequest,
+) -> Result<(), HttpResponse> {
+    println!("Verifying challenge for npub: {}", form.npub);
+
+    let mut challenges = store.challenges.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    let challenge = challenges.remove(&form.npub).ok_or_else (|| {
+        error_response(
+            StatusCode::UNAUTHORIZED,
+            "No Challenge found or expired", 
+            "CHALLENGE_NOT_FOUND",
+        )
+    })?;
+
+    if form.event.content != challenge {
+        return Err(error_response (
+            StatusCode::UNAUTHORIZED,
+            "Challenge mismatch",
+            "CHALLENGE_MISMATCH",
+        ));
+    }
+
+    if !verify_signature(&form.event, &form.signature) {
+        return Err(error_response(
+            StatusCode::UNAUTHORIZED,
+            "Invalid signature",
+            "INVALID_SIGNATURE",
+        ));
+    }
+    Ok(())
+}
+
+ // Try lookup user by npub
+pub async fn get_or_create_user(
+    pool: &sqlx::PgPool,
+    npub: &str,
+) -> Result<UserInfo, HttpResponse> {
+    let maybe_user = sqlx::query_as!(
+        UserInfo,
+        "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url FROM users WHERE npub = $1",
+        npub
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| {
+        eprintln!("DB error: {:?}", e);
+        error_response(
+            StatusCode::INTERNAL_SERVER_ERROR, 
+            "DB error",
+            "DB_ERROR"
+        )
+    })?;
+
+    let user = match maybe_user {
+        Some(u) => u,
+        None => {
+            sqlx::query_as!(
+                UserInfo,
+                "INSERT INTO users (npub, is_lawyer, approval_status) VALUES ($1, false, 'approved') RETURNING id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url",
+                npub
+            )
+            .fetch_one(pool)
+            .await
+            .map_err(|e| {
+                eprintln!("Failed to insert new user: {:?}", e);
+                error_response(StatusCode::INTERNAL_SERVER_ERROR, "Failed to create user", "USER_CREATE_FAILED")
+            })?
+        }
+    };
+
+    Ok(user)
+}
+
+pub async fn issue_token (
+    pool: &sqlx::PgPool,
+    user: &UserInfo,
+    role: &str,
+) -> Result<(String, String), HttpResponse> {
+    let access_token = create_jwt(user.npub.clone(), user.id, role.to_string(), TokenType::Access)
+        .map_err(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR, "Failed to create access token", "TOKEN_CREATION_FAILED"))?;
+
+    let refresh_token = create_jwt(user.npub.clone(), user.id, role.to_string(), TokenType::Refresh)
+        .map_err(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR, "Failed to create refresh token", "REFRESH_TOKEN_CREATION_FAILED"))?;
+
+    let jti = extract_jti(&refresh_token).await.ok_or_else(|| {
+        error_response(StatusCode::INTERNAL_SERVER_ERROR, "Failed to extract JTI from refresh token", "REFRESH_TOKEN_JTI_FAILED")
+    })?;
+
+    let expiration = Utc::now() + ChronoDuration::days(30);
+    let created_at = Utc::now();
+
+    sqlx::query!(
+        "
+        INSERT INTO refresh_tokens (user_id, token_hash, created_at, expires_at) 
+        VALUES ($1, $2, $3, $4)
+        ON CONFLICT (user_id) 
+        DO UPDATE SET 
+            token_hash = EXCLUDED.token_hash, 
+            created_at = EXCLUDED.created_at, 
+            expires_at = EXCLUDED.expires_at
+        ",
+        user.id as i64,
+        jti,
+        created_at,
+        expiration
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| {
+        eprintln!("Failed to insert refresh token: {}", e);
+        error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to insert refresh token",
+            "REFRESH_TOKEN_STORE_FAILED"
+        )
+    })?;
+
+    Ok((access_token, refresh_token))
+}
+
+ pub fn build_auth_cookies(
+    access_token: String,
+    refresh_token: String,
+    refresh_cookie_name: &str,
+ ) -> (Cookie<'static>, Cookie<'static>) {
+    let access_cookie = Cookie::build ("access_token", access_token)
+        .path("/")
+        .http_only(true)
+        .same_site(SameSite::None)
+        .secure(true)
+        .expires(OffsetDateTime::now_utc() + Duration::hours(1))
+        .finish();  
+
+    let refresh_cookie = Cookie::build(refresh_cookie_name.to_owned(), refresh_token)
+        .path("/")
+        .http_only(true)
+        .same_site(SameSite::None)
+        .secure(true)
+        .expires(OffsetDateTime::now_utc() + Duration::hours(24 * 30))
+        .finish();
+
+    (access_cookie, refresh_cookie)
+
+} 
 

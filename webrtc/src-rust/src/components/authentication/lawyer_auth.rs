@@ -1,16 +1,10 @@
 use actix_web::{web, HttpRequest, HttpResponse};
 
-use jsonwebtoken::{encode, EncodingKey, Header, decode, DecodingKey, Validation};
-use chrono;
-use dotenv::dotenv;
-
-use std::{env, str::FromStr};
-use actix_web::cookie::{Cookie, SameSite, time::{OffsetDateTime, Duration}};
+use std::{str::FromStr};
 use bardecoder::{default_decoder};
 use reqwest::Client;
-use rand::{distributions::Alphanumeric, Rng};
+use rand::{Rng};
 use base64::{engine::general_purpose, Engine as _};
-use chrono::{DateTime, Utc, Duration as ChronoDuration};
 use nostr::prelude::*;
 use secp256k1::{
     All, Keypair, Message, Secp256k1,
@@ -28,23 +22,19 @@ use crate::components::structs::auth::{
     CustomMetadata,
     VerifyLoginRequest,
     ChallengeStore, 
+    ChallengeQuery,
+    Claims,
+    SignupRequest,
     InnerData, 
     OuterResponse, 
     Payload, 
     NostrEventPayload,
     VerificationResponse,
     UserInfo,
-};
+    PromotionRequest
+}; 
 use crate::components::database::database_query::create_room_for_user;
-use crate::components::authentication::global_auth::{verify_signature, create_jwt, extract_jti, claims_from_req};
-use crate::components::enums::auth::TokenType;
-
-fn error_response(status: StatusCode, error: &str, code: &str) -> HttpResponse {
-    HttpResponse::build(status).json(serde_json::json!({
-        "error": error,
-        "code": code,
-    }))
-}
+use crate::components::authentication::global_auth::{error_response, verify_challenge, get_or_create_user, issue_token, build_auth_cookies, claims_from_req};
 
 /// `middleware::from_fn` guard for scopes that require an *approved* lawyer.
 ///
@@ -115,147 +105,106 @@ pub async fn verify_lawyer_login(
     pool: web::Data<sqlx::PgPool>,
     store: web::Data<ChallengeStore>,
     form: web::Json<VerifyLoginRequest>,
-) -> Result<HttpResponse, ApiError> {
-    debug!(npub = %form.npub, "verifying (lawyer) challenge");
+) -> HttpResponse {
+        println!("Verifying (lawyer) challenge for npub: {}", form.npub);
 
-    let mut challenges = store
-        .challenges
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let challenge = match challenges.remove(&form.npub) {
-        Some(ch) => ch,
-        None => {
-            return Err(ApiError::Unauthorized("No challenge found or expired".into()));
+        //Challenge
+        if let Err(err_response) = verify_challenge(&store, &form).await {
+            return err_response;
         }
-    };
-    drop(challenges);
 
-    if form.event.content != challenge {
-        return Err(ApiError::Unauthorized("Challenge mismatch".into()));
-    }
+        // Get/Create User
+        let user = match get_or_create_user(&pool, &form.npub).await {
+            Ok(u) => u,
+            Err(err_response) => return err_response,
+        };
 
-    if !verify_signature(&form.event, &form.signature) {
-        return Err(ApiError::Unauthorized("Invalid signature".into()));
-    }
+        // Issue and Store Tokens
+        let(access_token_str, refresh_token_str) = match issue_token(&pool, &user, "lawyer").await{
+            Ok(tokens) => tokens,
+            Err(err_response) => return  err_response,
+        };
 
-    // 🔍 Lookup user
-    let maybe_user = sqlx::query_as!(
-        UserInfo,
-        "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url FROM users WHERE npub = $1",
-        form.npub
-    )
-    .fetch_optional(pool.get_ref())
-    .await;
+        let (access_cookie, refresh_cookie) = build_auth_cookies(
+            access_token_str.clone(),
+            refresh_token_str,
+            "refresh_token_lawyer"
+        );
 
-    let user = match maybe_user {
-        Ok(Some(user)) => {
-            debug!(user_id = user.id, npub = %user.npub, is_lawyer = user.is_lawyer, "user found");
-            user
+        // Verify if user is lawyer
+        if !user.is_lawyer{
+            return HttpResponse::Ok()
+                .cookie(access_cookie)
+                .cookie(refresh_cookie)
+                .json(serde_json::json!({
+                    "status": "needs_verification",
+                    "message": "Lawyer verification required",
+                    "redirect_to": "/admin/verification",
+                    "npub": user.npub,
+                    "token": access_token_str
+                }));
         }
-        Ok(None) => {
-            debug!(npub = %form.npub, "lawyer not found, inserting new user with is_lawyer=false");
-            sqlx::query_as!(
-                UserInfo,
-                "INSERT INTO users (npub, is_lawyer, approval_status) VALUES ($1, false, 'approved') RETURNING id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url",
-                form.npub
-            )
-            .fetch_one(pool.get_ref())
-            .await
-            .map_err(ApiError::Db)?
+
+        // Standby until Super Admin approves login
+        match user.approval_status.as_str(){
+            "pending" => {
+                return HttpResponse::Ok()
+                    .cookie(access_cookie)
+                    .cookie(refresh_cookie)
+                    .json(serde_json::json!({
+                        "status": "pending_approval",
+                        "message": "Your account is pending Super Admin approval",
+                        "npub": user.npub,
+                        "token": access_token_str
+                    }));
+
+            }
+            "rejected" => {
+                return HttpResponse::Ok()
+                    .cookie(access_cookie)
+                    .cookie(refresh_cookie)
+                    .json(serde_json::json!({
+                        "status": "rejected",
+                        "message": "Your application was rejected",
+                        "feedback": user.rejection_feedback,
+                        "npub": user.npub,
+                        "token": access_token_str
+                    }));
+            }
+            _ => {}
         }
-        Err(e) => return Err(ApiError::Db(e)),
-    };
 
-    let access_token = create_jwt(user.npub.clone(), user.id, "lawyer".to_string(), TokenType::Access)
-        .map_err(|e| {
-            error!(error = ?e, user_id = user.id, "failed to create access token");
-            ApiError::Internal("Failed to create access token".into())
-        })?;
+        // Activate room for verified lawyers
+        let _ = sqlx::query!("UPDATE rooms SET active = TRUE WHERE room_id = $1", user.id)
+            .execute(pool.get_ref())
+            .await;
 
-    let refresh_token = create_jwt(user.npub.clone(), user.id, "lawyer".to_string(), TokenType::Refresh)
-        .map_err(|e| {
-            error!(error = ?e, user_id = user.id, "failed to create refresh token");
-            ApiError::Internal("Failed to create refresh token".into())
-        })?;
-
-    let jti = match extract_jti(&refresh_token).await {
-        Some(jti) => jti,
-        None => {
-            error!(user_id = user.id, "failed to extract jti from refresh token");
-            return Err(ApiError::Internal("Failed to extract JTI from refresh token".into()));
-        }
-    };
-
-    // Always set cookie
-    let access_cookie = Cookie::build("access_token", access_token.clone())
-        .path("/")
-        .http_only(true)
-        .same_site(SameSite::None)
-        .secure(true) // true in prod
-        .expires(OffsetDateTime::now_utc() + Duration::hours(1))
-        .finish();
-    
-    let refresh_cookie = Cookie::build("refresh_token_lawyer", refresh_token.clone())
-        .path("/")
-        .http_only(true)
-        .same_site(SameSite::None)
-        .secure(true) // true in prod
-        .expires(OffsetDateTime::now_utc() + Duration::days(30))
-        .finish();
-    
-    let expiration = Utc::now() + ChronoDuration::days(30);
-    let created_at = Utc::now();
-
-    sqlx::query!(
-        "
-        INSERT INTO refresh_tokens (user_id, token_hash, created_at, expires_at)
-        VALUES ($1, $2, $3, $4)
-        ON CONFLICT (user_id)
-        DO UPDATE SET
-            token_hash = EXCLUDED.token_hash,
-            created_at = EXCLUDED.created_at,
-            expires_at = EXCLUDED.expires_at
-        ",
-        user.id as i64,
-        jti,
-        created_at,
-        expiration
-    )
-    .execute(pool.get_ref())
-    .await
-    .map_err(ApiError::Db)?;
-
-    debug!(user_id = user.id, "access token stored successfully");
-
-    // 🚨 Check lawyer status
-    if !user.is_lawyer {
-        // User exists but needs verification
-        return Ok(HttpResponse::Ok()
+        HttpResponse::Ok()
             .cookie(access_cookie)
             .cookie(refresh_cookie)
             .json(serde_json::json!({
-                "status": "needs_verification",
-                "message": "Lawyer verification required",
-                "redirect_to": "/admin/verification",
+                "status": "ok",
+                "message": "Lawyer login successful",
                 "npub": user.npub,
-                "token": access_token
-            })));
+                "token": access_token_str
+            }));
     }
-    // 🚨 Check approval status — blocks login until Super Admin approves
+
+    // Check approval status — blocks login until Super Admin approves
     match user.approval_status.as_str() {
         "pending" => {
-            return Ok(HttpResponse::Ok()
+            return HttpResponse::Ok()
                 .cookie(access_cookie)
                 .cookie(refresh_cookie)
                 .json(serde_json::json!({
                     "status": "pending_approval",
                     "message": "Your account is pending Super Admin approval.",
                     "npub": user.npub,
-                    "token": access_token
-                })));
+                    "token": access_token_str
+                }));
         }
         "rejected" => {
-            return Ok(HttpResponse::Ok()
+            return HttpResponse::Ok()
                 .cookie(access_cookie)
                 .cookie(refresh_cookie)
                 .json(serde_json::json!({
@@ -263,25 +212,25 @@ pub async fn verify_lawyer_login(
                     "message": "Your application was rejected.",
                     "feedback": user.rejection_feedback,
                     "npub": user.npub,
-                    "token": access_token
-                })));
+                    "token": access_token_str
+                }));
         }
         _ => {} // "approved" — fall through to dashboard
     }
-    // ✅ Verified lawyer login
+
+    // Verified lawyer login
     let _ = sqlx::query!("UPDATE rooms SET active = TRUE WHERE room_id = $1", user.id)
         .execute(pool.get_ref())
         .await;
 
-    Ok(HttpResponse::Ok()
+    HttpResponse::Ok()
         .cookie(refresh_cookie)
         .json(serde_json::json!({
             "status": "ok",
             "message": "Lawyer login successful",
             "npub": user.npub,
-            "token": access_token
-        })))
-}
+            "token": access_token_str
+        }))
 
 /// Promotes a user to lawyer status by their npub.
 /// 
