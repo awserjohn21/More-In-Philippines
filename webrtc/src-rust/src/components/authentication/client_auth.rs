@@ -1,6 +1,5 @@
 use actix_web::{http::StatusCode, web, HttpResponse, Responder};
 use actix_web::cookie::{Cookie, SameSite, time::{OffsetDateTime, Duration}};
-use aws_config::default_provider::token;
 use chrono::{DateTime, Utc, Duration as ChronoDuration};
 
 

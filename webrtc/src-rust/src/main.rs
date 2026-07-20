@@ -45,7 +45,7 @@ use crate::components::database::database_admin::{get_user_room, get_user_info, 
 use crate::components::api::screening::{create_screening_submission, list_screening_submissions, update_screening_decision};
 use crate::components::api::affidavit_screening::{create_affidavit_submission, list_affidavit_submissions, get_affidavit_submission, update_selfie_key};
 
-use crate::components::api::aws::{get_upload_url, get_pro_bono_upload_url, get_affidavit_upload_url, get_selfie_upload_url, sign_url, get_geocode_address};
+use crate::components::api::aws::{get_upload_url, get_pro_bono_upload_url, sign_url, get_geocode_address};
 use crate::components::services::screening_inference::GemmaOnnxClient;
 use crate::components::services::screening_processor::start_screening_worker;
 use crate::components::services::affidavit_processor::start_affidavit_worker;
@@ -225,9 +225,7 @@ async fn main() -> std::io::Result<()> {
                 web::scope("/api")
                     // No Authorization and Authentication middleware (as of the moment)
                     .route("/upload", web::post().to(get_upload_url))
-                    .route("/upload/selfie", web::post().to(get_selfie_upload_url))
                     .route("/pro_bono_upload", web::post().to(get_pro_bono_upload_url))
-                    .route("/affidavit_upload", web::post().to(get_affidavit_upload_url))
                     .route("/get_document", web::post().to(sign_url))
 
 

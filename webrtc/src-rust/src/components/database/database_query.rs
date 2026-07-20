@@ -1,6 +1,4 @@
 use actix_web::{web, HttpRequest, HttpResponse, Responder};
-use maxminddb::{Reader, geoip2};
-use std::net::IpAddr;
 use serde::Deserialize;
 
 use crate::components::authentication::global_auth::{check_auth_bearer, claims_from_req};
