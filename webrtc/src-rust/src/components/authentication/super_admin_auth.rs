@@ -2,7 +2,7 @@ use actix_web::{http::StatusCode, web, HttpResponse};
 use tracing::warn;
 
 use crate::components::structs::auth::{VerifyLoginRequest, ChallengeStore, UserInfo};
-use crate::components::authentication::global_auth::{error_response, verify_challenge, issue_token, build_auth_cookies, claims_from_req};
+use crate::components::authentication::global_auth::{error_response, verify_challenge, issue_token, build_refresh_cookie, claims_from_req};
 
 /// `middleware::from_fn` guard for scopes that require the `super_admin` role.
 ///
@@ -80,15 +80,10 @@ pub async fn verify_super_admin_login(
         Err(err_response) => return err_response,
     };
 
-    // COOKIES
-    let (access_cookie, refresh_cookie) = build_auth_cookies(
-        access_token_str.clone(),
-        refresh_token_str,
-        "refresh_token_super_admin"
-    );
+    // COOKIE
+    let refresh_cookie = build_refresh_cookie(refresh_token_str, "refresh_token_super_admin");
 
     HttpResponse::Ok()
-        .cookie(access_cookie)
         .cookie(refresh_cookie)
         .json(serde_json::json!({
             "status": "ok",

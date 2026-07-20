@@ -20,19 +20,15 @@ use crate::components::structs::auth::{
     CustomMetadata,
     VerifyLoginRequest,
     ChallengeStore, 
-    ChallengeQuery,
-    Claims,
-    SignupRequest,
     InnerData, 
     OuterResponse, 
     Payload, 
     NostrEventPayload,
     VerificationResponse,
-    UserInfo,
-    PromotionRequest
+    UserInfo
 }; 
 use crate::components::database::database_query::create_room_for_user;
-use crate::components::authentication::global_auth::{error_response, verify_challenge, get_or_create_user, issue_token, build_auth_cookies, claims_from_req};
+use crate::components::authentication::global_auth::{error_response, verify_challenge, get_or_create_user, issue_token, build_refresh_cookie, claims_from_req};
 
 /// `middleware::from_fn` guard for scopes that require the `lawyer` role.
 ///
@@ -91,16 +87,11 @@ pub async fn verify_lawyer_login(
             Err(err_response) => return  err_response,
         };
 
-        let (access_cookie, refresh_cookie) = build_auth_cookies(
-            access_token_str.clone(),
-            refresh_token_str,
-            "refresh_token_lawyer"
-        );
+        let refresh_cookie = build_refresh_cookie(refresh_token_str, "refresh_token_lawyer");
 
         // Verify if user is lawyer
         if !user.is_lawyer{
             return HttpResponse::Ok()
-                .cookie(access_cookie)
                 .cookie(refresh_cookie)
                 .json(serde_json::json!({
                     "status": "needs_verification",
@@ -115,7 +106,6 @@ pub async fn verify_lawyer_login(
         match user.approval_status.as_str(){
             "pending" => {
                 return HttpResponse::Ok()
-                    .cookie(access_cookie)
                     .cookie(refresh_cookie)
                     .json(serde_json::json!({
                         "status": "pending_approval",
@@ -127,7 +117,6 @@ pub async fn verify_lawyer_login(
             }
             "rejected" => {
                 return HttpResponse::Ok()
-                    .cookie(access_cookie)
                     .cookie(refresh_cookie)
                     .json(serde_json::json!({
                         "status": "rejected",
@@ -146,7 +135,6 @@ pub async fn verify_lawyer_login(
             .await;
 
         HttpResponse::Ok()
-            .cookie(access_cookie)
             .cookie(refresh_cookie)
             .json(serde_json::json!({
                 "status": "ok",
