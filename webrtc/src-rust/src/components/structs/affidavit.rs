@@ -10,7 +10,7 @@ pub struct CreateAffidavitSubmissionRequest {
     pub full_name: String,
     pub country: String,
     pub address: String,
-    pub lawyer_registry_website: String,
+    pub lawyer_registry_website: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -28,7 +28,7 @@ pub struct AffidavitScreeningSubmission {
     pub full_name: String,
     pub country: String,
     pub address: String,
-    pub lawyer_registry_website: String,
+    pub lawyer_registry_website: Option<String>,
     pub status: String,
     pub reviewer_notes: Option<String>,
     pub created_at: DateTime<Utc>,

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 
 import IdVerification from '../../components/Admin/Auth/signup/idVerification';
 import api from '../../components/Utils/apiClient';
-import { useIdState } from '../../components/States/AuthStates';
+import { useIdState, useAffidavitState } from '../../components/States/AuthStates';
 import { showAlert } from '../../components/Utils/AlertContext';
 
 // apiClient.ts transitively imports config/api.ts, which reads import.meta.env (Vite-only
@@ -36,6 +36,15 @@ async function uploadFakeQrPhoto() {
 describe('IdVerification (IBP QR-scan step)', () => {
   beforeEach(() => {
     useIdState.setState({ formData: { id: '', liveCheckPhoto: '' } });
+    // The QR-scan section only renders for Philippines lawyers — these tests
+    // exercise that section, so default to PH here; the non-PH-only tests
+    // below override this per-test.
+    useAffidavitState.setState({
+      formData: {
+        npub: '', submissionId: null, fullName: '', country: 'Philippines', address: '',
+        idCardImage: '', lawyerRegistryWebsite: '', generatedPdfBlob: null, uploadedAffidavit: '',
+      },
+    });
     mockedApi.post.mockReset();
     mockedShowAlert.mockReset();
   });
@@ -124,13 +133,57 @@ describe('IdVerification (IBP QR-scan step)', () => {
     expect(useIdState.getState().formData.id).toBe('');
   });
 
-  it('lets the lawyer skip straight to the self-upload step without calling the API', async () => {
+  it('uploading an ID card photo directly sets it as the reference photo and advances, without calling the API', async () => {
     const onNext = jest.fn();
     render(<IdVerification onNext={onNext} onPrev={jest.fn()} />);
 
-    await userEvent.click(screen.getByRole('button', { name: "Skip — I'll upload my ID card instead" }));
+    const file = new File(['id-card-bytes'], 'id.jpg', { type: 'image/jpeg' });
+    const input = document.getElementById('id-card-self-upload') as HTMLInputElement;
+    await userEvent.upload(input, file);
 
+    await waitFor(() => expect(onNext).toHaveBeenCalled());
+    expect(useIdState.getState().formData.id).toContain('data:image/jpeg;base64,');
     expect(mockedApi.post).not.toHaveBeenCalled();
-    expect(onNext).toHaveBeenCalled();
+  });
+
+  describe('non-Philippines lawyers', () => {
+    beforeEach(() => {
+      useAffidavitState.setState({
+        formData: {
+          npub: '', submissionId: null, fullName: '', country: 'Japan', address: '',
+          idCardImage: '', lawyerRegistryWebsite: '', generatedPdfBlob: null, uploadedAffidavit: '',
+        },
+      });
+    });
+
+    it('hides the IBP QR-scan section entirely — IBP has no equivalent outside the Philippines', async () => {
+      render(<IdVerification onNext={jest.fn()} onPrev={jest.fn()} />);
+
+      expect(screen.queryByText('Scan Your IBP QR Code')).not.toBeInTheDocument();
+      expect(document.getElementById('ibp_qr')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Verify' })).not.toBeInTheDocument();
+    });
+
+    it('uploading an ID card photo directly still sets it as the reference photo and advances', async () => {
+      const onNext = jest.fn();
+      render(<IdVerification onNext={onNext} onPrev={jest.fn()} />);
+
+      const file = new File(['id-card-bytes'], 'id.jpg', { type: 'image/jpeg' });
+      const input = document.getElementById('id-card-self-upload') as HTMLInputElement;
+      await userEvent.upload(input, file);
+
+      await waitFor(() => expect(onNext).toHaveBeenCalled());
+      expect(useIdState.getState().formData.id).toContain('data:image/jpeg;base64,');
+      expect(mockedApi.post).not.toHaveBeenCalled();
+    });
+
+    it('has its own working Previous button, since there is no QR form to attach one to', async () => {
+      const onPrev = jest.fn();
+      render(<IdVerification onNext={jest.fn()} onPrev={onPrev} />);
+
+      await userEvent.click(screen.getByRole('button', { name: 'Previous' }));
+
+      expect(onPrev).toHaveBeenCalled();
+    });
   });
 });

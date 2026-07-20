@@ -363,7 +363,7 @@ const AffidavitScreening = ({ onNext, onPrev }: SignupProps) => {
                         )}
 
                         <Button variant="contained" fullWidth onClick={onNext}>
-                            Continue to Face Verification
+                            Finished
                         </Button>
                     </Stack>
                 )}

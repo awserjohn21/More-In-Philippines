@@ -74,7 +74,11 @@ function CGenerateKey() {
             console.log(userinfo.data);
     
             // Publish metadata to Nostr with the correct profile pic URL
-            await publishMetadata(newNsec, registerData.name, fileUrl, defaultBannerPic);
+            await publishMetadata(newNsec, {
+                displayName: registerData.name,
+                profilePicture: fileUrl,
+                banner: defaultBannerPic,
+            });
     
             clearFormData();
             setSignupComplete(true);
