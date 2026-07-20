@@ -3,13 +3,14 @@ import { Navigate, useLocation } from "react-router-dom";
 import api from "../Utils/apiClient";
 import { getActiveAuthContext } from "../Utils/AuthContext";
 import { silentSuperAdminLogin } from "../Utils/superAdminSilentAuth";
+import { silentTechAdminLogin } from "../Utils/techAdminSilentAuth";
 import { useTokenState } from "../States/AuthStates";
 
 interface ProtectedRouteProps {
   children: React.ReactElement;
   fallbackPath?: string;
   condition?: boolean;
-  allowedRoles?: Array<"client" | "lawyer" | "super_admin">;
+  allowedRoles?: Array<"client" | "lawyer" | "super_admin" | "tech_admin">;
 }
 
 /** Renders children only if /api/verify_bearer succeeds; otherwise redirects to fallbackPath with location state. */
@@ -33,7 +34,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
           headers: requestedContext ? { "X-Auth-Context": requestedContext } : undefined,
         });
         if (cancelled) return;
-        const role = resp?.data?.role as "client" | "lawyer" | "super_admin" | undefined;
+        const role = resp?.data?.role as "client" | "lawyer" | "super_admin" | "tech_admin" | undefined;
         if (allowedRoles && role && !allowedRoles.includes(role)) {
           setIsAuth(false);
           return;
@@ -41,9 +42,12 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
         setIsAuth(true);
       } catch {
         if (cancelled) return;
-        // For super_admin: attempt silent re-auth using stored nsec before giving up.
-        if (getActiveAuthContext() === "super_admin") {
-          const result = await silentSuperAdminLogin();
+        // For super_admin/tech_admin: attempt silent re-auth using stored nsec before giving up.
+        const activeContext = getActiveAuthContext();
+        if (activeContext === "super_admin" || activeContext === "tech_admin") {
+          const result = activeContext === "super_admin"
+            ? await silentSuperAdminLogin()
+            : await silentTechAdminLogin();
           if (cancelled) return;
           if (result) {
             setAccessToken(result.token);

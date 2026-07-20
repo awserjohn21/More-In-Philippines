@@ -160,6 +160,10 @@ pub struct Claims {
     pub token_type: String,
     /// Unique identifier for the token.
     pub jti: Option<String>,
+    /// Whether the subject is the Head Tech Admin. Defaults to `false` on deserialization
+    /// so tokens issued before this field existed still decode.
+    #[serde(default)]
+    pub is_head: bool,
     /// Expiration time as a Unix timestamp.
     pub exp: usize,
 }

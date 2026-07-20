@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE support_tickets SET status = 'ongoing', assignee_tech_admin_id = $1, updated_at = NOW()\n         WHERE id = $2 AND status = 'free' AND assignee_tech_admin_id IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f22e298a9bdfcffe38aa0e4e4001f4d70017727b99100ab4c63e2ea4d289739b"
+}
