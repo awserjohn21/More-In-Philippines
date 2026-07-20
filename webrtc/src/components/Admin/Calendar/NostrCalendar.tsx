@@ -11,6 +11,8 @@ export interface CalendarEvent {
   end_time: string;
   status: 'booked' | 'unavailable';
   reason: string | null;
+  source?: 'api' | 'nostr';
+  event_type?: 'unavailable' | 'note';
 }
 
 interface NostrCalendarConfig {

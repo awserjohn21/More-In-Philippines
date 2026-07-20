@@ -9,6 +9,7 @@ import AppCalendar from '../../Calendar/AppCalendar';
 import { calendarEventToEvent } from '../../Calendar/types';
 import { detectUserCountry } from '../../Calendar/timezone';
 import { useHolidays } from '../../Calendar/useHolidays';
+import type { AppCalendarEventClickInfo, AppCalendarEventDropInfo, AppCalendarEventResizeInfo } from '../../Calendar/calendarTypes';
 
 interface BookingResponse {
   id: number;
@@ -47,6 +48,7 @@ const LawyerCalendar: React.FC = () => {
   const [showAddModal, setShowAddModal] = useState(false);
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
   const [isWholeDay, setIsWholeDay] = useState(false);
+  const [eventType, setEventType] = useState<'unavailable' | 'note'>('unavailable');
   const { holidays, onVisibleRangeChange } = useHolidays(detectUserCountry() ?? 'PH');
 
   // Start time inputs
@@ -58,6 +60,10 @@ const LawyerCalendar: React.FC = () => {
   const [endHour, setEndHour] = useState('10');
   const [endMinute, setEndMinute] = useState('00');
   const [endPeriod, setEndPeriod] = useState<'AM' | 'PM'>('AM');
+
+  // Delete confirmation modal
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deleteTargetId, setDeleteTargetId] = useState<number | null>(null);
 
   /** Fetches unavailable slots from API and Nostr, merges and sets events. */
   useEffect(() => {
@@ -88,8 +94,10 @@ const LawyerCalendar: React.FC = () => {
           })
         ]);
 
-        // Combine events from both sources
-        const combinedEvents = [...apiEvents, ...nostrEvents];
+        // Combine events from both sources, tagging each with its origin
+        const taggedApiEvents = apiEvents.map(e => ({ ...e, source: 'api' as const }));
+        const taggedNostrEvents = nostrEvents.map(e => ({ ...e, source: 'nostr' as const }));
+        const combinedEvents = [...taggedApiEvents, ...taggedNostrEvents];
         setEvents(combinedEvents);
 
         // Reconcile: publish an anonymized "Busy" block for any client booking this
@@ -119,7 +127,7 @@ const LawyerCalendar: React.FC = () => {
     fetchAllCalendarEvents();
   }, []);
 
-  const fullCalendarEvents = useMemo(() => events.map(calendarEventToEvent), [events]);
+  const appCalendarEvents = useMemo(() => events.map(calendarEventToEvent), [events]);
 
   // Convert 12-hour format to 24-hour format
   const convertTo24Hour = (hour: string, period: 'AM' | 'PM'): number => {
@@ -151,7 +159,7 @@ const LawyerCalendar: React.FC = () => {
     setShowAddModal(true);
   };
 
-  // Handle add unavailable slot
+  // Handle add unavailable slot or personal note
   const handleAddUnavailable = async () => {
     if (!selectedDate) return;
 
@@ -177,7 +185,9 @@ const LawyerCalendar: React.FC = () => {
       endTime.setHours(endHour24, parseInt(endMinute), 0, 0);
     }
 
-    const reason = isWholeDay ? 'All day unavailable' : 'Personal time off';
+    const reason = eventType === 'note'
+      ? (isWholeDay ? 'Personal note - all day' : 'Personal note')
+      : (isWholeDay ? 'All day unavailable' : 'Personal time off');
 
     try {
       // UTC end-to-end: send proper UTC ISO strings, no naive-local stripping.
@@ -186,6 +196,7 @@ const LawyerCalendar: React.FC = () => {
         end_time: endTime.toISOString(),
         reason,
         status: 'unavailable',
+        event_type: eventType,
       });
 
       const newEvent: CalendarEvent = {
@@ -195,30 +206,112 @@ const LawyerCalendar: React.FC = () => {
         end_time: endTime.toISOString(),
         status: 'unavailable',
         reason,
+        event_type: eventType,
       };
 
       setEvents([...events, newEvent]);
       setShowAddModal(false);
 
-      // Best-effort mirror to Nostr (anonymized busy block) — never blocks the UI,
-      // failures are surfaced as a non-blocking warning inside publishCalendarEvent.
-      void publishCalendarEvent({ id: data.id, startTime, endTime });
+      // Mirror to Nostr only for 'unavailable' type (not for personal notes)
+      if (eventType === 'unavailable') {
+        void publishCalendarEvent({ id: data.id, startTime, endTime });
+      }
       resetModalState();
     } catch (err) {
       showAlert(extractApiError(err), 'danger');
-      console.error('[LawyerCalendar] Failed to add unavailable slot:', err);
+      console.error('[LawyerCalendar] Failed to add event:', err);
     }
   };
 
   // Reset modal state
   const resetModalState = () => {
     setIsWholeDay(false);
+    setEventType('unavailable');
     setStartHour('09');
     setStartMinute('00');
     setStartPeriod('AM');
     setEndHour('10');
     setEndMinute('00');
     setEndPeriod('AM');
+  };
+
+  // Handle event click (for delete confirmation)
+  const handleEventClick = (info: AppCalendarEventClickInfo) => {
+    const status = info.extendedProps.status as string;
+    const source = info.extendedProps.source as string || 'api';
+
+    // Only allow delete for unavailable events from the API (not booked, not Nostr-mirrored)
+    if (status === 'unavailable' && source === 'api') {
+      const eventId = info.extendedProps.eventId as number;
+      setDeleteTargetId(eventId);
+      setShowDeleteModal(true);
+    }
+  };
+
+  // Confirm delete handler
+  const handleConfirmDelete = async () => {
+    if (deleteTargetId === null) return;
+
+    try {
+      await api.post(`/db_api/unavailable_slot/${deleteTargetId}/cancel`);
+      setEvents(events.filter(e => e.id !== deleteTargetId));
+      setShowDeleteModal(false);
+      setDeleteTargetId(null);
+      showAlert('Unavailable slot cancelled successfully', 'success');
+    } catch (err) {
+      showAlert(extractApiError(err), 'danger');
+      console.error('[LawyerCalendar] Failed to cancel slot:', err);
+    }
+  };
+
+  // Handle event drag-drop (reschedule)
+  const handleEventDrop = async (info: AppCalendarEventDropInfo) => {
+    const status = info.extendedProps.status as string;
+    const source = info.extendedProps.source as string || 'api';
+
+    // Only allow drag for unavailable events from the API
+    if (status !== 'unavailable' || source !== 'api') {
+      info.revert();
+      return;
+    }
+
+    try {
+      const eventId = info.extendedProps.eventId as number;
+      await api.patch(`/db_api/unavailable_slot/${eventId}`, {
+        start_time: info.start.toISOString(),
+        end_time: info.end.toISOString(),
+      });
+      showAlert('Slot rescheduled successfully', 'success');
+    } catch (err) {
+      showAlert(extractApiError(err), 'danger');
+      console.error('[LawyerCalendar] Failed to reschedule slot:', err);
+      info.revert();
+    }
+  };
+
+  // Handle event resize (reschedule)
+  const handleEventResize = async (info: AppCalendarEventResizeInfo) => {
+    const status = info.extendedProps.status as string;
+    const source = info.extendedProps.source as string || 'api';
+
+    // Only allow resize for unavailable events from the API
+    if (status !== 'unavailable' || source !== 'api') {
+      info.revert();
+      return;
+    }
+
+    try {
+      const eventId = info.extendedProps.eventId as number;
+      await api.patch(`/db_api/unavailable_slot/${eventId}`, {
+        start_time: info.start.toISOString(),
+        end_time: info.end.toISOString(),
+      });
+      showAlert('Slot resized successfully', 'success');
+    } catch (err) {
+      showAlert(extractApiError(err), 'danger');
+      console.error('[LawyerCalendar] Failed to resize slot:', err);
+      info.revert();
+    }
   };
 
   return (
@@ -231,10 +324,11 @@ const LawyerCalendar: React.FC = () => {
             onClick={() => {
               const now = new Date();
               setSelectedDate(now);
+              setEventType('unavailable');
               setShowAddModal(true);
             }}
           >
-            + Mark Unavailable
+            + Create Event
           </button>
         </div>
 
@@ -248,10 +342,13 @@ const LawyerCalendar: React.FC = () => {
           <div className={styles.calendarCard}>
             <AppCalendar
               mode="manage"
-              events={fullCalendarEvents}
+              events={appCalendarEvents}
               holidays={holidays}
               onVisibleRangeChange={onVisibleRangeChange}
               onSelectSlot={handleSelectSlot}
+              onEventClick={handleEventClick}
+              onEventDrop={handleEventDrop}
+              onEventResize={handleEventResize}
             />
           </div>
         )}
@@ -263,7 +360,19 @@ const LawyerCalendar: React.FC = () => {
             resetModalState();
           }}>
             <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
-              <h3 className={styles.modalTitle}>Mark Time as Unavailable</h3>
+              <h3 className={styles.modalTitle}>Create Event</h3>
+
+              <div className={styles.formGroup}>
+                <label className={styles.label}>Event Type</label>
+                <select
+                  className={styles.input}
+                  value={eventType}
+                  onChange={(e) => setEventType(e.target.value as 'unavailable' | 'note')}
+                >
+                  <option value="unavailable">Mark Unavailable</option>
+                  <option value="note">Personal Note</option>
+                </select>
+              </div>
 
               <div className={styles.formGroup}>
                 <label className={styles.label}>Date</label>
@@ -489,7 +598,37 @@ const LawyerCalendar: React.FC = () => {
                   onClick={handleAddUnavailable}
                   disabled={!selectedDate}
                 >
-                  Mark as Unavailable
+                  Create Event
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Delete Confirmation Modal */}
+        {showDeleteModal && (
+          <div className={styles.modalOverlay} onClick={() => setShowDeleteModal(false)}>
+            <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
+              <h3 className={styles.modalTitle}>Cancel Unavailable Slot</h3>
+              <p style={{ marginBottom: '20px' }}>
+                Are you sure you want to cancel this unavailable slot? This action will mark it as cancelled and it will no longer appear on your calendar.
+              </p>
+              <div className={styles.modalActions}>
+                <button
+                  className={styles.cancelButton}
+                  onClick={() => {
+                    setShowDeleteModal(false);
+                    setDeleteTargetId(null);
+                  }}
+                >
+                  Keep
+                </button>
+                <button
+                  className={styles.submitButton}
+                  onClick={handleConfirmDelete}
+                  style={{ backgroundColor: '#dc3545' }}
+                >
+                  Cancel Slot
                 </button>
               </div>
             </div>

@@ -7,6 +7,7 @@ import {
 import GavelIcon from "@mui/icons-material/Gavel";
 import AssignmentIcon from "@mui/icons-material/Assignment";
 import ConfirmationNumberIcon from "@mui/icons-material/ConfirmationNumber";
+import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
 import LogoutIcon from "@mui/icons-material/Logout";
 import MenuIcon from "@mui/icons-material/Menu";
 import CloseIcon from "@mui/icons-material/Close";
@@ -15,6 +16,7 @@ import { clearNamespacedAccountInfo } from "../Utils/AuthContext";
 import PendingLawyersList from "./LawyerOnboarding/PendingLawyersList";
 import PendingScreeningsList from "./IndigencyScreening/PendingScreeningsList";
 import TechAdminDashboard from "../TechAdmin/TechAdminDashboard";
+import LawyerScheduleOverview from "../Admin/Calendar/LawyerScheduleOverview";
 
 function SuperAdminMain() {
   const { clearAccessToken, setAuthContext } = useTokenState((state) => state);
@@ -34,6 +36,7 @@ function SuperAdminMain() {
   const isLawyersActive = location.pathname.startsWith("/superadmin/lawyers");
   const isScreeningsActive = location.pathname.startsWith("/superadmin/screenings");
   const isTicketsActive = location.pathname.startsWith("/superadmin/tickets");
+  const isScheduleActive = location.pathname.startsWith("/superadmin/schedule");
 
   const handleNavLawyers = () => {
     navigate("/superadmin/lawyers");
@@ -47,6 +50,11 @@ function SuperAdminMain() {
 
   const handleNavTickets = () => {
     navigate("/superadmin/tickets");
+    setDrawerOpen(false);
+  };
+
+  const handleNavSchedule = () => {
+    navigate("/superadmin/schedule");
     setDrawerOpen(false);
   };
 
@@ -141,6 +149,26 @@ function SuperAdminMain() {
         Support Tickets
       </Button>
 
+      <Button
+        startIcon={<CalendarMonthIcon />}
+        onClick={handleNavSchedule}
+        sx={{
+          color: "white",
+          justifyContent: "flex-start",
+          mb: 1,
+          textTransform: "none",
+          borderRadius: 1,
+          py: { xs: 1.25, md: 0.5 },
+          bgcolor: isScheduleActive ? "grey.700" : "transparent",
+          borderLeft: isScheduleActive ? "3px solid" : "3px solid transparent",
+          borderLeftColor: isScheduleActive ? "primary.light" : "transparent",
+          pl: isScheduleActive ? 1.25 : 1.5,
+          "&:hover": { bgcolor: "grey.700" },
+        }}
+      >
+        Schedule Overview
+      </Button>
+
       {/* Spacer: expands on desktop to pin logout at bottom; collapses on mobile */}
       <Box sx={{ flexGrow: { xs: 0, md: 1 }, mt: { xs: 1, md: 0 } }} />
 
@@ -217,6 +245,7 @@ function SuperAdminMain() {
         {isLawyersActive && <PendingLawyersList />}
         {isScreeningsActive && <PendingScreeningsList />}
         {isTicketsActive && <TechAdminDashboard />}
+        {isScheduleActive && <LawyerScheduleOverview />}
       </Box>
     </Box>
   );

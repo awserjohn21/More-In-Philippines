@@ -11,6 +11,10 @@ import { clearNamespacedAccountInfo } from "../Utils/AuthContext"
 import { clearChatCache } from "../Utils/chatCache"
 import { clearMlsStateCache } from "../Utils/mlsStateCache"
 import { resetSharedMlsEngine } from "../Utils/mlsEngineShared"
+import AppCalendar from "../Calendar/AppCalendar"
+import { calendarEventToEvent } from "../Calendar/types"
+import { useHolidays } from "../Calendar/useHolidays"
+import { detectUserCountry } from "../Calendar/timezone"
 
 const MAX_USERS = 5;
 
@@ -27,6 +31,8 @@ const AdminMain = () => {
     const [unreadMessages, setUnreadMessages] = useState<number>(
         parseInt(localStorage.getItem("lawyer_unread_messages") || "0", 10)
     )
+    const [weekEvents, setWeekEvents] = useState<any[]>([])
+    const { holidays, onVisibleRangeChange } = useHolidays(detectUserCountry() ?? 'PH')
 
     /** Fetches user, user room, data; polls pending approvals every 30s; redirects to /admin on auth error. */
     useEffect(() => {
@@ -102,9 +108,21 @@ const AdminMain = () => {
             }
         }
 
+        const fetchWeekEvents = async () => {
+            try {
+                const result = await api.get(`/db_api/lawyer_unavailable_slots`)
+                if (mounted) {
+                    setWeekEvents(result.data || [])
+                }
+            } catch (error) {
+                console.warn("Could not fetch calendar events", error)
+            }
+        }
+
         fetchData()
         fetchUserRoom()
         fetchUser()
+        fetchWeekEvents()
         const roomInterval = setInterval(fetchUserRoom, 5000)
 
         return () => {
@@ -174,6 +192,13 @@ const AdminMain = () => {
                         <MuiBadge badgeContent={unreadMessages > 0 ? unreadMessages : null} color="primary">
                             Messages
                         </MuiBadge>
+                    </Button>
+                    <Button
+                        color="inherit"
+                        onClick={() => navigate("/admin/calendar")}
+                        sx={{ mr: 1 }}
+                    >
+                        Calendar
                     </Button>
                     <Button color="inherit" onClick={() => navigate("/lawyer/screening")} sx={{ mr: 1 }}>
                         Certificate Screening
@@ -332,6 +357,83 @@ const AdminMain = () => {
                             >
                                 Open Screening Queue
                             </Button>
+                        </CardContent>
+                    </Card>
+
+                    {/* This Week Calendar Card */}
+                    <Card sx={{ boxShadow: "0 2px 12px rgba(0,0,0,0.06)", mt: 3 }}>
+                        <CardContent>
+                            <Typography variant="h6" sx={{ fontWeight: 700, mb: 2 }}>
+                                This Week
+                            </Typography>
+                            <Box sx={{ height: 400, overflow: 'auto' }}>
+                                <AppCalendar
+                                    mode="view"
+                                    initialView="timeGridWeek"
+                                    events={weekEvents.map(calendarEventToEvent)}
+                                    holidays={holidays}
+                                    onVisibleRangeChange={onVisibleRangeChange}
+                                />
+                            </Box>
+                        </CardContent>
+                    </Card>
+
+                    {/* Upcoming Bookings Card */}
+                    <Card sx={{ boxShadow: "0 2px 12px rgba(0,0,0,0.06)", mt: 3 }}>
+                        <CardContent>
+                            <Typography variant="h6" sx={{ fontWeight: 700, mb: 2 }}>
+                                Upcoming Bookings
+                            </Typography>
+                            {weekEvents.filter((e: any) => e.status === 'booked' && new Date(e.start_time) >= new Date()).slice(0, 5).length > 0 ? (
+                                <>
+                                    {weekEvents
+                                        .filter((e: any) => e.status === 'booked' && new Date(e.start_time) >= new Date())
+                                        .sort((a: any, b: any) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime())
+                                        .slice(0, 5)
+                                        .map((booking: any, idx: number) => (
+                                            <Typography key={idx} variant="body2" sx={{ mb: 1 }}>
+                                                {new Date(booking.start_time).toLocaleDateString()} {new Date(booking.start_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                            </Typography>
+                                        ))}
+                                    <Button
+                                        variant="text"
+                                        sx={{ mt: 2 }}
+                                        onClick={() => navigate("/admin/calendar")}
+                                    >
+                                        View Full Calendar →
+                                    </Button>
+                                </>
+                            ) : (
+                                <Typography variant="body2" color="text.secondary">
+                                    No upcoming bookings
+                                </Typography>
+                            )}
+                        </CardContent>
+                    </Card>
+
+                    {/* Upcoming Holidays Card */}
+                    <Card sx={{ boxShadow: "0 2px 12px rgba(0,0,0,0.06)", mt: 3 }}>
+                        <CardContent>
+                            <Typography variant="h6" sx={{ fontWeight: 700, mb: 2 }}>
+                                Upcoming Holidays
+                            </Typography>
+                            {holidays.filter(h => new Date(h.date) >= new Date()).slice(0, 5).length > 0 ? (
+                                <>
+                                    {holidays
+                                        .filter(h => new Date(h.date) >= new Date())
+                                        .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
+                                        .slice(0, 5)
+                                        .map((holiday: any, idx: number) => (
+                                            <Typography key={idx} variant="body2" sx={{ mb: 1 }}>
+                                                {new Date(holiday.date).toLocaleDateString()} - {holiday.name}
+                                            </Typography>
+                                        ))}
+                                </>
+                            ) : (
+                                <Typography variant="body2" color="text.secondary">
+                                    No upcoming holidays in the next period
+                                </Typography>
+                            )}
                         </CardContent>
                     </Card>
                 </Container>

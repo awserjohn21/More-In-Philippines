@@ -1,4 +1,5 @@
 import { showAlert } from "../Utils/AlertContext";
+import type { AppCalendarEvent } from "./calendarTypes";
 
 const NAGER_BASE_URL = "https://date.nager.at/api/v3";
 const CACHE_PREFIX = "autodrafter.holidays.";
@@ -103,13 +104,22 @@ function toDateOnlyString(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
-/** Maps holidays to FullCalendar background events (non-interactive, render-only). */
-export function holidaysToBackgroundEvents(holidays: PublicHoliday[]) {
+/** Returns the ISO date string for the day after `dateStr` ("YYYY-MM-DD"). */
+function nextDateString(dateStr: string): string {
+  const d = new Date(`${dateStr}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Maps holidays to app calendar background events (non-interactive, render-only). */
+export function holidaysToBackgroundEvents(holidays: PublicHoliday[]): AppCalendarEvent[] {
   return holidays.map((h) => ({
     id: `holiday-${h.countryCode}-${h.date}`,
     start: h.date,
+    // All-day single-day span: end is exclusive, so it must be the following day.
+    end: nextDateString(h.date),
     allDay: true,
-    display: "background" as const,
+    display: "background",
     backgroundColor: "#ffebee",
     title: h.localName,
     extendedProps: { isHoliday: true, holidayName: h.localName },

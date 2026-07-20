@@ -1,32 +1,33 @@
-import React, { useMemo } from "react";
-import FullCalendar from "@fullcalendar/react";
-import dayGridPlugin from "@fullcalendar/daygrid";
-import timeGridPlugin from "@fullcalendar/timegrid";
-import interactionPlugin from "@fullcalendar/interaction";
-import listPlugin from "@fullcalendar/list";
-import type { EventInput, EventClickArg, EventContentArg, DateSelectArg, DatesSetArg } from "@fullcalendar/core";
+import React, { useRef, useEffect, useMemo } from "react";
+import { createCalendar, destroyCalendar, DayGrid, TimeGrid, List, Interaction, ResourceTimeline, ResourceTimeGrid } from "@event-calendar/core";
+import type { Calendar as EventCalendar } from "@event-calendar/core";
+import "@event-calendar/core/index.css";
 import type { CalendarMode, AvailabilityLevel } from "./types";
+import type {
+  AppCalendarEvent,
+  AppCalendarEventClickInfo,
+  AppCalendarEventDropInfo,
+  AppCalendarEventResizeInfo,
+} from "./calendarTypes";
 import { isHoliday, holidaysToBackgroundEvents, type PublicHoliday } from "./holidays";
 import styles from "./AppCalendar.module.css";
 
 export interface AppCalendarProps {
   mode: CalendarMode;
-  /** Any mix of booking/unavailable/Nostr event sources, already mapped to FullCalendar EventInput. */
-  events: EventInput[];
+  events: AppCalendarEvent[];
   holidays?: PublicHoliday[];
   initialView?: string;
+  resources?: { id: string; title: string }[];
   businessHours?: { daysOfWeek: number[]; startTime: string; endTime: string }[];
   slotDuration?: string;
   onSelectSlot?: (start: Date, end: Date) => void;
-  onEventClick?: (info: EventClickArg) => void;
-  /** Fires whenever the visible date range changes (e.g. prev/next/today), so callers can
-   * fetch data — like public holidays — for newly-visited years. */
+  onEventClick?: (info: AppCalendarEventClickInfo) => void;
+  onEventDrop?: (info: AppCalendarEventDropInfo) => void;
+  onEventResize?: (info: AppCalendarEventResizeInfo) => void;
   onVisibleRangeChange?: (start: Date, end: Date) => void;
-  /** Renders the green/yellow/red day-availability dot, matching the existing indicator convention. */
   getDayAvailability?: (date: Date) => AvailabilityLevel | null;
 }
 
-// Matches the existing green/yellow/red availability-indicator palette in Calendar.module.css.
 const DOT_COLOR: Record<AvailabilityLevel, string> = {
   green: "#22c55e",
   yellow: "#eab308",
@@ -34,80 +35,175 @@ const DOT_COLOR: Record<AvailabilityLevel, string> = {
 };
 
 /**
- * Thin, role-agnostic wrapper around FullCalendar. Styling is overridden via
- * AppCalendar.module.css (FullCalendar CSS custom properties) to match the
- * existing MUI/Bootstrap palette rather than FullCalendar's default skin —
- * this is an engine swap, not a visual redesign, while the new UI is planned
- * separately.
+ * Translates app-owned events into the shape @event-calendar/core actually accepts.
+ * "hidden" isn't a real `display` value in this library (only "auto"|"background" are) —
+ * it's represented instead as a CSS class (`ec-app-hidden`, styled in AppCalendar.module.css)
+ * so cancelled slots are visually suppressed without relying on a nonexistent library feature.
  */
+function toLibraryEvents(events: AppCalendarEvent[]): EventCalendar.EventInput[] {
+  return events.map(({ display, ...rest }) => {
+    if (display === "hidden") {
+      return { ...rest, display: "background", classNames: ["ec-app-hidden"] };
+    }
+    return { ...rest, display: display as "auto" | "background" | undefined };
+  });
+}
+
+/**
+ * Thin, role-agnostic wrapper around @event-calendar/core.
+ * Uses app-owned types (AppCalendarEvent, AppCalendarEventClickInfo, etc.)
+ * so consumers are decoupled from the underlying calendar library.
+ */
+// businessHours is accepted on AppCalendarProps for API compatibility but not currently
+// wired up here — no caller in the codebase passes it, and @event-calendar/core has no
+// declarative equivalent (would need a selectConstraint + rendered background events).
 const AppCalendar: React.FC<AppCalendarProps> = ({
   mode,
   events,
   holidays = [],
   initialView,
-  businessHours,
+  resources,
   slotDuration = "00:30:00",
   onSelectSlot,
   onEventClick,
+  onEventDrop,
+  onEventResize,
   onVisibleRangeChange,
   getDayAvailability,
 }) => {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const calendarRef = useRef<EventCalendar | null>(null);
+  const destroyingRef = useRef<Promise<void> | null>(null);
+
   const resolvedInitialView = initialView ?? (mode === "view" ? "dayGridMonth" : "timeGridWeek");
 
   const holidayEvents = useMemo(() => holidaysToBackgroundEvents(holidays), [holidays]);
-  const allEvents = useMemo(() => [...events, ...holidayEvents], [events, holidayEvents]);
+  const allEvents = useMemo(() => toLibraryEvents([...events, ...holidayEvents]), [events, holidayEvents]);
 
-  const selectAllow = (selectInfo: { start: Date; end: Date }): boolean => {
+  const selectConstraint = (selectInfo: { start: Date; end: Date }): boolean => {
     if (mode !== "book" && mode !== "manage") return true;
     if (isHoliday(selectInfo.start, holidays)) return false;
     return true;
   };
 
-  const handleSelect = (selectInfo: DateSelectArg) => {
-    onSelectSlot?.(selectInfo.start, selectInfo.end);
-  };
+  // Mount calendar instance once
+  useEffect(() => {
+    let cancelled = false;
 
-  const handleDatesSet = (arg: DatesSetArg) => {
-    onVisibleRangeChange?.(arg.start, arg.end);
-  };
+    (async () => {
+      // Guard against StrictMode double-invoke race
+      if (destroyingRef.current) {
+        await destroyingRef.current;
+      }
+      if (cancelled || !containerRef.current) return;
 
-  const dayCellClassNames = (arg: { date: Date }): string[] => {
-    if (!getDayAvailability) return [];
-    const level = getDayAvailability(arg.date);
-    return level ? [styles[`day-${level}`]] : [];
-  };
+      calendarRef.current = createCalendar(containerRef.current, [DayGrid, TimeGrid, List, Interaction, ResourceTimeline, ResourceTimeGrid], {
+        view: resolvedInitialView,
+        headerToolbar: {
+          start: "prev,next today",
+          center: "title",
+          end: resources ? "dayGridMonth,timeGridWeek,listWeek,resourceTimelineDay,resourceTimelineWeek,resourceTimelineMonth,resourceTimeGridDay,resourceTimeGridWeek" : "dayGridMonth,timeGridWeek,listWeek",
+        },
+        timeZone: "UTC",
+        selectable: mode === "book" || mode === "manage",
+        editable: mode === "manage",
+        selectConstraint,
+        select: (info) => {
+          onSelectSlot?.(info.start, info.end);
+        },
+        eventClick: (info) => {
+          onEventClick?.({
+            eventId: String(info.event.id),
+            extendedProps: info.event.extendedProps ?? {},
+          });
+        },
+        eventDrop: (info) => {
+          onEventDrop?.({
+            eventId: String(info.event.id),
+            start: info.event.start,
+            end: info.event.end,
+            extendedProps: info.event.extendedProps ?? {},
+            revert: info.revert,
+          });
+        },
+        eventResize: (info) => {
+          onEventResize?.({
+            eventId: String(info.event.id),
+            start: info.event.start,
+            end: info.event.end,
+            extendedProps: info.event.extendedProps ?? {},
+            revert: info.revert,
+          });
+        },
+        datesSet: (info) => {
+          onVisibleRangeChange?.(info.start, info.end);
+        },
+        eventContent: (info) => {
+          const title = typeof info.event.title === "string" ? info.event.title : "";
+          if (info.event.extendedProps?.isHoliday) {
+            return { html: `<span class="${styles.holidayLabel}">${title}</span>` };
+          }
+          return { html: `<span>${title}</span>` };
+        },
+        // dayCellContent REPLACES the entire cell content (unlike FullCalendar's old
+        // dayCellClassNames, which only added a class) — the day-of-month number must
+        // be rendered explicitly here, or every day cell would render blank.
+        dayCellContent: (info) => {
+          const dayNumber = info.date.getDate();
+          const level = getDayAvailability?.(info.date);
+          const dot = level
+            ? `<div style="position: absolute; bottom: 2px; right: 2px; width: 8px; height: 8px; border-radius: 50%; background-color: ${DOT_COLOR[level]};"></div>`
+            : "";
+          return {
+            html: `<div style="position: relative; height: 100%; width: 100%;"><span>${dayNumber}</span>${dot}</div>`,
+          };
+        },
+      });
+    })();
 
-  const renderEventContent = (arg: EventContentArg) => {
-    if (arg.event.extendedProps?.isHoliday) {
-      return <span className={styles.holidayLabel}>{arg.event.title}</span>;
-    }
-    return <span>{arg.event.title}</span>;
-  };
+    return () => {
+      cancelled = true;
+      if (calendarRef.current) {
+        destroyingRef.current = destroyCalendar(calendarRef.current).then(() => {
+          destroyingRef.current = null;
+        });
+        calendarRef.current = null;
+      }
+    };
+    // Intentionally mount-once: subsequent prop changes are pushed via calendar.setOption
+    // in the effects below, not by re-running this whole create/destroy cycle.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Update events on change
+  useEffect(() => {
+    calendarRef.current?.setOption("events", allEvents);
+  }, [allEvents]);
+
+  // Update view on change
+  useEffect(() => {
+    calendarRef.current?.setOption("view", resolvedInitialView);
+  }, [resolvedInitialView]);
+
+  // Update editable on mode change
+  useEffect(() => {
+    calendarRef.current?.setOption("editable", mode === "manage");
+    calendarRef.current?.setOption("selectable", mode === "book" || mode === "manage");
+  }, [mode]);
+
+  // Update slotDuration on change
+  useEffect(() => {
+    calendarRef.current?.setOption("slotDuration", slotDuration);
+  }, [slotDuration]);
+
+  // Update resources on change
+  useEffect(() => {
+    calendarRef.current?.setOption("resources", resources || []);
+  }, [resources]);
 
   return (
     <div className={styles.wrapper}>
-      <FullCalendar
-        plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin, listPlugin]}
-        initialView={resolvedInitialView}
-        headerToolbar={{
-          left: "prev,next today",
-          center: "title",
-          right: "dayGridMonth,timeGridWeek,listWeek",
-        }}
-        timeZone="local"
-        selectable={mode === "book" || mode === "manage"}
-        editable={mode === "manage"}
-        selectAllow={selectAllow}
-        select={handleSelect}
-        datesSet={handleDatesSet}
-        eventClick={onEventClick}
-        events={allEvents}
-        businessHours={businessHours}
-        slotDuration={slotDuration}
-        dayCellClassNames={dayCellClassNames}
-        eventContent={renderEventContent}
-        height="auto"
-      />
+      <div ref={containerRef} style={{ height: "auto" }} />
     </div>
   );
 };
