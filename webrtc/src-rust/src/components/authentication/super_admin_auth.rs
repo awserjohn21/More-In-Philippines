@@ -1,8 +1,8 @@
-use actix_web::{http::StatusCode, web, HttpResponse};
+use actix_web::{web, HttpResponse};
 use tracing::warn;
 
 use crate::components::structs::auth::{VerifyLoginRequest, ChallengeStore, UserInfo};
-use crate::components::authentication::global_auth::{error_response, verify_challenge, issue_token, build_refresh_cookie, claims_from_req};
+use crate::components::authentication::global_auth::{verify_challenge, issue_token, build_refresh_cookie, claims_from_req, AuthError};
 
 /// `middleware::from_fn` guard for scopes that require the `super_admin` role.
 ///
@@ -16,7 +16,16 @@ pub async fn require_super_admin_role(
     req: actix_web::dev::ServiceRequest,
     next: actix_web::middleware::Next<impl actix_web::body::MessageBody + 'static>,
 ) -> Result<actix_web::dev::ServiceResponse<actix_web::body::BoxBody>, actix_web::Error> {
-    let claims = claims_from_req(req.request());
+    let claims = match claims_from_req(req.request()) {
+        Ok(c) => c,
+        Err(_) => {
+            let resp = HttpResponse::Unauthorized().json(serde_json::json!({
+                "error": "Authetication required",
+                "code": "UNAUTHORIZED"
+            }));
+            return Ok(req.into_response(resp).map_into_boxed_body());
+        }
+    };
 
     if claims.role != "super_admin" {
         warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] super admin access denied");
@@ -38,58 +47,35 @@ pub async fn verify_super_admin_login(
     pool: web::Data<sqlx::PgPool>,
     store: web::Data<ChallengeStore>,
     form: web::Json<VerifyLoginRequest>,
-) -> HttpResponse {
-    if let Err(err_response) = verify_challenge(&store, &form).await {return err_response;}
+) -> Result<HttpResponse, AuthError> {
+    verify_challenge(&store, &form).await?;
 
-    let maybe_user = sqlx::query_as!(
+    let user = sqlx::query_as!(
         UserInfo,
         "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url FROM users WHERE npub = $1",
         form.npub
     )
     .fetch_optional(pool.get_ref())
-    .await;
-
-    let user = match maybe_user {
-        Ok(Some(u)) => u,
-        Ok(None) => return error_response(
-            StatusCode::FORBIDDEN, 
-            "Not a super admin",
-            "NOT_SUPER_ADMIN"
-        ),
-        Err(e) => {
-            eprintln!("DB error: {:?}", e);
-            return error_response(
-                StatusCode::INTERNAL_SERVER_ERROR, 
-                "DB error", 
-                "DB_ERROR"
-            );
-        }
-    };
+    .await?
+    .ok_or(AuthError::NotSuperAdmin)?;
 
     if !user.is_super_admin {
-            return error_response(
-                StatusCode::FORBIDDEN,
-                "Not a super admin",
-                "NOT_SUPER_ADMIN"
-            );
+            return Err(AuthError::NotSuperAdmin);
     }
 
     // TOKENS
-    let (access_token_str, refresh_token_str) = match  issue_token(&pool, &user, "super_admin").await{
-        Ok(tokens) => tokens,
-        Err(err_response) => return err_response,
-    };
+    let (access_token_str, refresh_token_str) = issue_token(&pool, &user, "super_admin").await?;
 
     // COOKIE
     let refresh_cookie = build_refresh_cookie(refresh_token_str, "refresh_token_super_admin");
 
-    HttpResponse::Ok()
+    Ok(HttpResponse::Ok()
         .cookie(refresh_cookie)
         .json(serde_json::json!({
             "status": "ok",
             "message": "Super admin login successful",
             "npub": user.npub,
             "token": access_token_str
-        }))
+        })))
 }
 

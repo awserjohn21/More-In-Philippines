@@ -9,7 +9,10 @@ use crate::components::authentication::global_auth::claims_from_req;
 /// Returns a JSON response containing the user's ID, npub, and lawyer status.
 /// Requires a valid Bearer token.
 pub async fn get_user_info(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
-    let claims = claims_from_req(&req);
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
 
     let result = sqlx::query_as!(
         UserInfo,
@@ -30,7 +33,10 @@ pub async fn get_user_info(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
 /// Returns room details (ID, name, user count, active status) in JSON format.
 /// Requires a valid Bearer token.
 pub async fn get_user_room(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
-    let claims = claims_from_req(&req);
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
 
     let result = sqlx::query_as!(
         RoomInfo,
@@ -54,7 +60,10 @@ pub async fn get_data(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
 
     let result = sqlx::query_as!(
         DataInfo,
@@ -81,7 +90,10 @@ pub async fn fetch_approvals (
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
 
     let result = sqlx::query_as!(
         RequestApproval,
@@ -110,7 +122,10 @@ pub async fn approve_request(
     pool: web::Data<sqlx::PgPool>,
     path: web::Path<i64>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
     let approval_id = path.into_inner();
 
     let result = sqlx::query!(
@@ -145,7 +160,10 @@ pub async fn reject_request(
     pool: web::Data<sqlx::PgPool>,
     path: web::Path<i64>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
     let approval_id = path.into_inner();
 
     let result = sqlx::query!(

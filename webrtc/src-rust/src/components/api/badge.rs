@@ -11,7 +11,10 @@ pub async fn get_lawyer_badge(
     req: HttpRequest,
     pool: web::Data<PgPool>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
 
     match sqlx::query!(
         "SELECT badge_image, issued_at, badge_version FROM lawyer_badges WHERE npub = $1",

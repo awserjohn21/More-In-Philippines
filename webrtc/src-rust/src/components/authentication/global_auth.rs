@@ -1,5 +1,5 @@
 
-use actix_web::{web, HttpResponse, Responder, HttpRequest, HttpMessage, http::StatusCode};
+use actix_web::{web, HttpResponse, Responder, HttpRequest, HttpMessage, http::StatusCode, ResponseError};
 
 use jsonwebtoken::{encode, EncodingKey, Header, decode, DecodingKey, Validation, errors::ErrorKind};
 use chrono::{Utc, Duration as ChronoDuration};
@@ -10,6 +10,8 @@ use actix_web::cookie::{Cookie, SameSite, time::{Duration, OffsetDateTime}};
 use rand::{distributions::Alphanumeric, Rng};
 use nostr::prelude::*;
 use tracing::{debug, error, info, warn};
+use std::fmt;
+use serde_json::json;
 
 use crate::components::enums::auth::TokenType;
 
@@ -323,10 +325,13 @@ fn refresh_cookie_name_for_role(role: &str) -> &'static str {
 /// the middleware rejects the request before any handler it wraps runs if
 /// the claims aren't present. Shared by every module whose routes are
 /// wrapped with `bearer_auth_middleware` (chat REST handlers, this module's).
-pub fn claims_from_req(req: &HttpRequest) -> Claims {
-    req.extensions().get::<Claims>().cloned().expect(
-        "Claims missing from request extensions — is this route wrapped with bearer_auth_middleware?",
-    )
+pub fn claims_from_req(req: &HttpRequest) -> Result<Claims, actix_web::Error> {
+    req.extensions()
+        .get::<Claims>()
+        .cloned()
+        .ok_or_else( || actix_web::error::ErrorUnauthorized( 
+        "Missing or invalid authentication context"
+    ))
 }
 
 /// Deactivates the user's room and logs them out.
@@ -340,7 +345,10 @@ pub async fn logout_user(
     // Bearer token identity is validated by `bearer_auth_middleware` before this
     // handler runs; namespaced sessions send the access token in the Authorization
     // header, not the legacy refresh_token cookie that check_auth reads.
-    let claims = claims_from_req(&req);
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
 
     // Use claims.sub (user_id) to deactivate the room
     let result = sqlx::query!(
@@ -581,7 +589,10 @@ pub async fn verify_token(req: HttpRequest) -> impl Responder {
 /// 
 /// Returns a JSON response with user information if the token is valid.
 pub async fn verify_bearer(req: HttpRequest) -> impl Responder {
-    let claims = claims_from_req(&req);
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
 
     HttpResponse::Ok().json(serde_json::json!({
         "message": "Authorized access",
@@ -807,6 +818,7 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
         .json(serde_json::json!({"token": new_access}))
 }
 
+/// Builds a `{error, code}` JSON response for handlers that don't go through `AuthError`.
 pub fn error_response(status: StatusCode, error: &str, code: &str) -> HttpResponse {
     HttpResponse::build(status).json(serde_json::json!({
         "error": error,
@@ -814,38 +826,89 @@ pub fn error_response(status: StatusCode, error: &str, code: &str) -> HttpRespon
     }))
 }
 
+// Create enum for middleware
+#[derive(Debug)]
+pub enum AuthError {
+    Database(sqlx::Error),
+    TokenCreation(String),
+    ChallengeNotFound,
+    ChallengeMismatch,
+    InvalidSignature,
+    NotSuperAdmin,
+    Unauthorized(String),
+}
+
+impl fmt::Display for AuthError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            AuthError::Database(e) => write!(f, "Database error: {}", e),
+            AuthError::TokenCreation(msg) => write!(f, "Token creation error: {}", msg),
+            AuthError::ChallengeNotFound => write!(f, "No Challenge found or expired"),
+            AuthError::ChallengeMismatch => write!(f, "Challenge mismatch"),
+            AuthError::InvalidSignature => write!(f, "Invalid signature"),
+            AuthError::NotSuperAdmin => write!(f, "User is not a super admin"),
+            AuthError::Unauthorized(msg) => write!(f, "Unauthorized: {}", msg),
+        }
+    }
+}
+
+impl ResponseError for AuthError {
+    fn status_code(&self) -> StatusCode {
+         match self {
+            AuthError::Database(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            AuthError::TokenCreation(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            AuthError::ChallengeNotFound => StatusCode::UNAUTHORIZED,
+            AuthError::ChallengeMismatch => StatusCode::UNAUTHORIZED,
+            AuthError::InvalidSignature => StatusCode::UNAUTHORIZED,
+            AuthError::NotSuperAdmin => StatusCode::FORBIDDEN,
+            AuthError::Unauthorized(_) => StatusCode::UNAUTHORIZED,
+         }
+    }
+
+    fn error_response(&self) -> HttpResponse {
+        let (error_msg, code) = match self {
+            AuthError::Database(_) => ("DB error", "DB_ERROR"),
+            AuthError::TokenCreation(_) => ("Failed to create token", "TOKEN_CREATION_FAILED"),
+            AuthError::ChallengeNotFound => ("No Challenge found or expired", "CHALLENGE_NOT_FOUND"),
+            AuthError::ChallengeMismatch => ("Challenge mismatch", "CHALLENGE_MISMATCH"),
+            AuthError::InvalidSignature => ("Invalid signature", "INVALID_SIGNATURE"),
+            AuthError::NotSuperAdmin => ("Not a super admin", "NOT_SUPER_ADMIN"),
+            AuthError::Unauthorized(msg) => (msg.as_str(), "UNAUTHORIZED"),
+        };
+
+        HttpResponse::build(self.status_code()).json(json!({
+            "error": error_msg,
+            "code": code,
+        }))
+    }
+}
+
+impl From<sqlx::Error> for AuthError {
+    fn from(error: sqlx::Error) -> Self { // Note: 'from' should be lowercase
+        tracing::error!("Database error occurred: {:?}", error);
+        AuthError::Database(error)
+    }
+}
+
 // Verify Challenge
 pub async fn verify_challenge(
     store: &ChallengeStore,
     form: &VerifyLoginRequest,
-) -> Result<(), HttpResponse> {
+) -> Result<(), AuthError> {
     println!("Verifying challenge for npub: {}", form.npub);
 
     let mut challenges = store.challenges.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
 
-    let challenge = challenges.remove(&form.npub).ok_or_else (|| {
-        error_response(
-            StatusCode::UNAUTHORIZED,
-            "No Challenge found or expired", 
-            "CHALLENGE_NOT_FOUND",
-        )
-    })?;
+    let challenge = challenges.remove(&form.npub).ok_or(AuthError::ChallengeNotFound)?;
 
     if form.event.content != challenge {
-        return Err(error_response (
-            StatusCode::UNAUTHORIZED,
-            "Challenge mismatch",
-            "CHALLENGE_MISMATCH",
-        ));
+        return Err(AuthError::ChallengeMismatch);
     }
 
     if !verify_signature(&form.event, &form.signature) {
-        return Err(error_response(
-            StatusCode::UNAUTHORIZED,
-            "Invalid signature",
-            "INVALID_SIGNATURE",
-        ));
+        return Err(AuthError::InvalidSignature);
     }
+    
     Ok(())
 }
 
@@ -853,57 +916,43 @@ pub async fn verify_challenge(
 pub async fn get_or_create_user(
     pool: &sqlx::PgPool,
     npub: &str,
-) -> Result<UserInfo, HttpResponse> {
-    let maybe_user = sqlx::query_as!(
+) -> Result<UserInfo, AuthError> {
+    if let Some(user) = sqlx::query_as!(
         UserInfo,
         "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url FROM users WHERE npub = $1",
         npub
     )
     .fetch_optional(pool)
-    .await
-    .map_err(|e| {
-        eprintln!("DB error: {:?}", e);
-        error_response(
-            StatusCode::INTERNAL_SERVER_ERROR, 
-            "DB error",
-            "DB_ERROR"
-        )
-    })?;
-
-    let user = match maybe_user {
-        Some(u) => u,
-        None => {
-            sqlx::query_as!(
-                UserInfo,
-                "INSERT INTO users (npub, is_lawyer, approval_status) VALUES ($1, false, 'approved') RETURNING id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url",
-                npub
-            )
-            .fetch_one(pool)
-            .await
-            .map_err(|e| {
-                eprintln!("Failed to insert new user: {:?}", e);
-                error_response(StatusCode::INTERNAL_SERVER_ERROR, "Failed to create user", "USER_CREATE_FAILED")
-            })?
-        }
-    };
-
-    Ok(user)
+    .await? { 
+        return Ok(user);
+    }
+    
+    // Create new user if non existent
+    let new_user = sqlx::query_as!(
+        UserInfo,
+        "INSERT INTO users (npub, is_lawyer, approval_status) VALUES ($1, false, 'approved') RETURNING id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url",
+        npub
+    )
+    .fetch_one(pool)
+    .await?;
+    
+    Ok(new_user)
 }
 
-pub async fn issue_token (
+pub async fn issue_token(
     pool: &sqlx::PgPool,
     user: &UserInfo,
     role: &str,
-) -> Result<(String, String), HttpResponse> {
+) -> Result<(String, String), AuthError> {
+    
     let access_token = create_jwt(user.npub.clone(), user.id, role.to_string(), TokenType::Access)
-        .map_err(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR, "Failed to create access token", "TOKEN_CREATION_FAILED"))?;
+        .map_err(|_| AuthError::TokenCreation("Failed to create access token".into()))?;
 
     let refresh_token = create_jwt(user.npub.clone(), user.id, role.to_string(), TokenType::Refresh)
-        .map_err(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR, "Failed to create refresh token", "REFRESH_TOKEN_CREATION_FAILED"))?;
+        .map_err(|_| AuthError::TokenCreation("Failed to create refresh token".into()))?;
 
-    let jti = extract_jti(&refresh_token).await.ok_or_else(|| {
-        error_response(StatusCode::INTERNAL_SERVER_ERROR, "Failed to extract JTI from refresh token", "REFRESH_TOKEN_JTI_FAILED")
-    })?;
+    let jti = extract_jti(&refresh_token).await
+        .ok_or_else(|| AuthError::TokenCreation("Failed to extract JTI".into()))?;
 
     let expiration = Utc::now() + ChronoDuration::days(30);
     let created_at = Utc::now();
@@ -924,20 +973,12 @@ pub async fn issue_token (
         expiration
     )
     .execute(pool)
-    .await
-    .map_err(|e| {
-        eprintln!("Failed to insert refresh token: {}", e);
-        error_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to insert refresh token",
-            "REFRESH_TOKEN_STORE_FAILED"
-        )
-    })?;
+    .await?;
 
     Ok((access_token, refresh_token))
 }
 
- /// Builds the refresh-token cookie for a login response.
+ /// Builds the refresh token cookie 
 pub fn build_refresh_cookie(
     refresh_token: String,
     refresh_cookie_name: &str,

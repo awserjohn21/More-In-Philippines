@@ -324,7 +324,10 @@ pub async fn get_my_unavailable_slots(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
     let lawyer_id = claims.user_id;
 
     println!(
@@ -383,7 +386,10 @@ pub async fn add_unavailable_slot(
     pool: web::Data<sqlx::PgPool>,
     slot: web::Json<NewUnavailableSlot>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
     let lawyer_id = f64::from(claims.user_id) as i64;
 
     // Insert the unavailable slot into the database, returning its id so the frontend
@@ -418,7 +424,10 @@ pub async fn add_booked_slot(
     slot: web::Json<NewBookedSlot>,
     pool: web::Data<sqlx::PgPool>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
     let client_id = f64::from(claims.user_id) as i64;
 
     let now = chrono::Utc::now();
@@ -456,7 +465,10 @@ pub async fn get_user_bookings_from_a_lawyer(
     pool: web::Data<sqlx::PgPool>,
     lawyer_id: web::Path<i32>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
     let client_id = claims.user_id;
 
     println!(

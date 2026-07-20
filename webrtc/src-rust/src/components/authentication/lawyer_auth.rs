@@ -25,10 +25,10 @@ use crate::components::structs::auth::{
     Payload, 
     NostrEventPayload,
     VerificationResponse,
-    UserInfo
-}; 
+    UserInfo,
+};
 use crate::components::database::database_query::create_room_for_user;
-use crate::components::authentication::global_auth::{error_response, verify_challenge, get_or_create_user, issue_token, build_refresh_cookie, claims_from_req};
+use crate::components::authentication::global_auth::{error_response, verify_challenge, get_or_create_user, issue_token, build_refresh_cookie, claims_from_req, AuthError};
 
 /// `middleware::from_fn` guard for scopes that require the `lawyer` role.
 ///
@@ -41,17 +41,30 @@ use crate::components::authentication::global_auth::{error_response, verify_chal
 /// actix runs middleware in reverse-registration order, so
 /// `.wrap(from_fn(require_lawyer_role)).wrap(from_fn(bearer_auth_middleware))`
 /// ensures bearer auth populates `Claims` first.
+
 pub async fn require_lawyer_role(
     req: actix_web::dev::ServiceRequest,
     next: actix_web::middleware::Next<impl actix_web::body::MessageBody + 'static>,
 ) -> Result<actix_web::dev::ServiceResponse<actix_web::body::BoxBody>, actix_web::Error> {
-    let claims = claims_from_req(req.request());
+    
+    // Extract the claims
+    let claims = match claims_from_req(req.request()) {
+        Ok(c) => c,
+        Err(_) => {
+            let resp = HttpResponse::Unauthorized().json(serde_json::json!({
+                "error": "Authentication required",
+                "code": "UNAUTHORIZED"
+            }));
+            return Ok(req.into_response(resp).map_into_boxed_body());
+        }
+    };
 
+    //  Verify lawyer status
     if claims.role != "lawyer" {
-        warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] lawyer access denied");
+        tracing::warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] lawyer access denied");
         let resp = HttpResponse::Forbidden().json(serde_json::json!({
             "error": "Lawyer access required",
-            "code": "FORBIDDEN"
+            "code": "FORBIDDEN" // Added the missing comma here previously
         }));
         return Ok(req.into_response(resp).map_into_boxed_body());
     }
@@ -67,31 +80,23 @@ pub async fn verify_lawyer_login(
     pool: web::Data<sqlx::PgPool>,
     store: web::Data<ChallengeStore>,
     form: web::Json<VerifyLoginRequest>,
-) -> HttpResponse {
+) -> Result<HttpResponse, AuthError> {
         println!("Verifying (lawyer) challenge for npub: {}", form.npub);
 
         //Challenge
-        if let Err(err_response) = verify_challenge(&store, &form).await {
-            return err_response;
-        }
+        verify_challenge(&store, &form).await?;
 
         // Get/Create User
-        let user = match get_or_create_user(&pool, &form.npub).await {
-            Ok(u) => u,
-            Err(err_response) => return err_response,
-        };
+        let user = get_or_create_user(&pool, &form.npub).await?;
 
         // Issue and Store Tokens
-        let(access_token_str, refresh_token_str) = match issue_token(&pool, &user, "lawyer").await{
-            Ok(tokens) => tokens,
-            Err(err_response) => return  err_response,
-        };
+        let(access_token_str, refresh_token_str) = issue_token(&pool, &user, "lawyer").await?;
 
         let refresh_cookie = build_refresh_cookie(refresh_token_str, "refresh_token_lawyer");
 
         // Verify if user is lawyer
         if !user.is_lawyer{
-            return HttpResponse::Ok()
+            return Ok(HttpResponse::Ok()
                 .cookie(refresh_cookie)
                 .json(serde_json::json!({
                     "status": "needs_verification",
@@ -99,24 +104,24 @@ pub async fn verify_lawyer_login(
                     "redirect_to": "/admin/verification",
                     "npub": user.npub,
                     "token": access_token_str
-                }));
+                })));
         }
 
         // Standby until Super Admin approves login
         match user.approval_status.as_str(){
             "pending" => {
-                return HttpResponse::Ok()
+                return Ok(HttpResponse::Ok()
                     .cookie(refresh_cookie)
                     .json(serde_json::json!({
                         "status": "pending_approval",
                         "message": "Your account is pending Super Admin approval",
                         "npub": user.npub,
                         "token": access_token_str
-                    }));
+                    })));
 
             }
             "rejected" => {
-                return HttpResponse::Ok()
+                return Ok(HttpResponse::Ok()
                     .cookie(refresh_cookie)
                     .json(serde_json::json!({
                         "status": "rejected",
@@ -124,7 +129,7 @@ pub async fn verify_lawyer_login(
                         "feedback": user.rejection_feedback,
                         "npub": user.npub,
                         "token": access_token_str
-                    }));
+                    })));
             }
             _ => {}
         }
@@ -132,9 +137,9 @@ pub async fn verify_lawyer_login(
         // Activate room for verified lawyers
         let _ = sqlx::query!("UPDATE rooms SET active = TRUE WHERE room_id = $1", user.id)
             .execute(pool.get_ref())
-            .await;
+            .await?;
 
-        HttpResponse::Ok()
+        Ok(HttpResponse::Ok()
             .cookie(refresh_cookie)
             .json(serde_json::json!({
                 "status": "ok",
@@ -142,7 +147,7 @@ pub async fn verify_lawyer_login(
                 "npub": user.npub,
                 "token": access_token_str
 
-            }))
+            })))
 }
 
 /// Promotes a user to lawyer status by their npub.
@@ -155,7 +160,10 @@ pub async fn promote_user(
 ) -> impl Responder {
     // Bearer token identity, not the request body — the caller can only ever
     // promote themselves, never an npub someone else supplies.
-    let claims = claims_from_req(&req);
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
 
     // 🔍 Lookup user
     println!("Promoting user: {}", claims.sub);
