@@ -8,7 +8,7 @@ use crate::components::authentication::global_auth::{
     verify_challenge,
     get_or_create_user,
     issue_token,
-    build_auth_cookies
+    build_refresh_cookie
 };
 
 /// Verifies a client login request.
@@ -35,12 +35,8 @@ pub async fn verify_login(
         Err(err_response) => return err_response,
     };
 
-    // Cookies
-    let (access_cookie, refresh_cookie) = build_auth_cookies(
-        access_token_str.clone(),
-        refresh_token_str,
-        "refresh_token_client"
-    );
+    // Cookie
+    let refresh_cookie = build_refresh_cookie(refresh_token_str, "refresh_token_client");
 
     // Room Activation
     let _ = sqlx::query!("UPDATE rooms SET active = TRUE WHERE room_id = $1", user.id)
@@ -48,7 +44,6 @@ pub async fn verify_login(
         .await;
 
     HttpResponse::Ok()
-        .cookie(access_cookie)
         .cookie(refresh_cookie)
         .json(serde_json::json!({
             "message": "Login Successful",

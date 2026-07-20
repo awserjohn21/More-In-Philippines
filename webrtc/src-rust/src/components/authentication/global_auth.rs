@@ -939,28 +939,17 @@ pub async fn issue_token (
     Ok((access_token, refresh_token))
 }
 
- pub fn build_auth_cookies(
-    access_token: String,
+ /// Builds the refresh-token cookie for a login response.
+pub fn build_refresh_cookie(
     refresh_token: String,
     refresh_cookie_name: &str,
- ) -> (Cookie<'static>, Cookie<'static>) {
-    let access_cookie = Cookie::build ("access_token", access_token)
-        .path("/")
-        .http_only(true)
-        .same_site(SameSite::None)
-        .secure(true)
-        .expires(OffsetDateTime::now_utc() + Duration::hours(1))
-        .finish();  
-
-    let refresh_cookie = Cookie::build(refresh_cookie_name.to_owned(), refresh_token)
+ ) -> Cookie<'static> {
+    Cookie::build(refresh_cookie_name.to_owned(), refresh_token)
         .path("/")
         .http_only(true)
         .same_site(SameSite::None)
         .secure(true)
         .expires(OffsetDateTime::now_utc() + Duration::hours(24 * 30))
-        .finish();
-
-    (access_cookie, refresh_cookie)
-
-} 
+        .finish()
+}
 
