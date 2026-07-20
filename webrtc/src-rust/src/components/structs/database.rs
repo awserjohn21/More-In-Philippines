@@ -68,6 +68,8 @@ pub struct LawyerTimeSlot {
     pub status: String,
     /// Optional reason for unavailability.
     pub reason: Option<String>,
+    /// Whether the lawyer has confirmed this booking (if status='booked').
+    pub attorney_confirmed: bool,
     /// Event type for calendar_events rows: 'unavailable' or 'note'. None for lawyer_time_slots rows.
     pub event_type: Option<String>,
 }

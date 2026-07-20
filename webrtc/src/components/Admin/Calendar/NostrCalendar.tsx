@@ -21,35 +21,6 @@ interface NostrCalendarConfig {
   timeoutMs?: number;
 }
 
-export function getCookie(name: string): string | null {
-  const cookies = document.cookie ? document.cookie.split('; ') : [];
-  for (const c of cookies) {
-    const [k, ...v] = c.split('=');
-    if (k === name) return decodeURIComponent(v.join('='));
-  }
-  return null;
-}
-
-export function waitForCookie(name: string, interval = 100, timeout = 5000): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const start = Date.now();
-
-    const check = () => {
-      const value = getCookie(name);
-      if (value) {
-        clearInterval(timer);
-        resolve(value);
-      } else if (Date.now() - start > timeout) {
-        clearInterval(timer);
-        reject(new Error(`Cookie "${name}" not found within timeout`));
-      }
-    };
-
-    const timer = setInterval(check, interval);
-    check(); // run immediately too
-  });
-}
-
 
 
 /**

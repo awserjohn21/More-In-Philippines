@@ -50,9 +50,9 @@ const AdminMain = () => {
         }
         const fetchPendingBookings = async () => {
             try {
-                const resp = await api.get(`/lawyer_bookings`)
+                const resp = await api.get(`/db_api/lawyer_bookings`)
                 const list = Array.isArray(resp.data) ? resp.data : []
-                const count = list.filter((b: any) => b.payment_session_id != null && !b.attorney_confirmed).length
+                const count = list.filter((b: any) => !b.attorney_confirmed).length
                 if (mounted) setPendingBookings(count)
             } catch (err) {
                 console.warn("Could not fetch booking requests count", err)

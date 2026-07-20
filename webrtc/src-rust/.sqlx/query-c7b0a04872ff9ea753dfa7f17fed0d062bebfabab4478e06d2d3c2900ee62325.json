@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason\n         FROM public.lawyer_time_slots\n         WHERE lawyer_id = $1 AND status = 'booked'\n         ORDER BY start_time ASC",
+  "query": "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, NULL::varchar AS event_type FROM public.lawyer_time_slots WHERE lawyer_id = $1 AND status = 'booked' ORDER BY start_time ASC",
   "describe": {
     "columns": [
       {
@@ -37,6 +37,16 @@
         "ordinal": 6,
         "name": "reason",
         "type_info": "Text"
+      },
+      {
+        "ordinal": 7,
+        "name": "attorney_confirmed",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 8,
+        "name": "event_type",
+        "type_info": "Varchar"
       }
     ],
     "parameters": {
@@ -51,8 +61,10 @@
       false,
       false,
       false,
-      true
+      true,
+      false,
+      null
     ]
   },
-  "hash": "1583b4e8bc9b7ad1106c280e446eac5cf5802c40e305a321f6080fec943643c1"
+  "hash": "c7b0a04872ff9ea753dfa7f17fed0d062bebfabab4478e06d2d3c2900ee62325"
 }

@@ -285,7 +285,7 @@ pub async fn get_lawyer_unavailable_slots(
     // Fetch booked slots from lawyer_time_slots
     let booked_result = sqlx::query_as!(
         LawyerTimeSlot,
-        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, NULL::varchar AS event_type FROM public.lawyer_time_slots WHERE lawyer_id = $1 AND status = 'booked' ORDER BY start_time ASC",
+        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, NULL::varchar AS event_type FROM public.lawyer_time_slots WHERE lawyer_id = $1 AND status = 'booked' ORDER BY start_time ASC",
         lawyer_id_i64
     )
     .fetch_all(pool.get_ref())
@@ -304,6 +304,7 @@ pub async fn get_lawyer_unavailable_slots(
                     end_time: row.end_time,
                     status: "unavailable".to_string(),
                     reason: row.reason,
+                    attorney_confirmed: false,
                     event_type: Some(row.event_type),
                 })
                 .collect();
@@ -393,7 +394,7 @@ pub async fn get_my_unavailable_slots(
     // Fetch booked slots from lawyer_time_slots
     let booked_result = sqlx::query_as!(
         LawyerTimeSlot,
-        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, NULL::varchar AS event_type FROM public.lawyer_time_slots WHERE lawyer_id = $1 AND status = 'booked' ORDER BY start_time ASC",
+        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, NULL::varchar AS event_type FROM public.lawyer_time_slots WHERE lawyer_id = $1 AND status = 'booked' ORDER BY start_time ASC",
         lawyer_id_i64
     )
     .fetch_all(pool.get_ref())
@@ -412,6 +413,7 @@ pub async fn get_my_unavailable_slots(
                     end_time: row.end_time,
                     status: "unavailable".to_string(),
                     reason: row.reason,
+                    attorney_confirmed: false,
                     event_type: Some(row.event_type),
                 })
                 .collect();
@@ -560,7 +562,7 @@ pub async fn get_user_bookings_from_a_lawyer(
 
     let result = sqlx::query_as!(
         LawyerTimeSlot,
-        r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, NULL::varchar AS event_type
+        r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, NULL::varchar AS event_type
          FROM lawyer_time_slots
          WHERE lawyer_id = $1 AND client_id = $2 AND status = 'booked'
          ORDER BY start_time ASC"#,
@@ -684,7 +686,7 @@ pub async fn get_my_bookings(
 
     let result = sqlx::query_as!(
         LawyerTimeSlot,
-        r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, NULL::varchar AS event_type
+        r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, NULL::varchar AS event_type
          FROM public.lawyer_time_slots
          WHERE lawyer_id = $1 AND status = 'booked'
          ORDER BY start_time ASC"#,
@@ -696,7 +698,87 @@ pub async fn get_my_bookings(
     match result {
         Ok(slots) => HttpResponse::Ok().json(slots),
         Err(e) => {
-            error!("Failed to fetch bookings: {:?}", e);
+            error!(lawyer_id = %lawyer_id, error = %e, "get_my_bookings failed");
+            HttpResponse::InternalServerError().json(serde_json::json!({
+                "error": "Database error",
+                "code": "DB_ERROR"
+            }))
+        }
+    }
+}
+
+/// Marks a booking as confirmed by the attorney.
+pub async fn confirm_booking(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+    slot_id: web::Path<i64>,
+) -> impl Responder {
+    let claims = claims_from_req(&req);
+    let lawyer_id = f64::from(claims.user_id) as i64;
+    let id = slot_id.into_inner();
+
+    let result = sqlx::query!(
+        "UPDATE public.lawyer_time_slots SET attorney_confirmed = true, updated_at = now() WHERE id = $1 AND lawyer_id = $2 AND status = 'booked'",
+        id,
+        lawyer_id
+    )
+    .execute(pool.get_ref())
+    .await;
+
+    match result {
+        Ok(query_result) => {
+            if query_result.rows_affected() == 0 {
+                error!(lawyer_id = %lawyer_id, slot_id = %id, "confirm_booking: booking not found");
+                HttpResponse::NotFound().json(serde_json::json!({
+                    "error": "Booking not found or already declined",
+                    "code": "BOOKING_NOT_FOUND"
+                }))
+            } else {
+                HttpResponse::Ok().json(serde_json::json!({"message": "Booking confirmed"}))
+            }
+        }
+        Err(e) => {
+            error!(lawyer_id = %lawyer_id, slot_id = %id, error = %e, "confirm_booking failed");
+            HttpResponse::InternalServerError().json(serde_json::json!({
+                "error": "Database error",
+                "code": "DB_ERROR"
+            }))
+        }
+    }
+}
+
+/// Declines a booking by the attorney (marks as cancelled).
+pub async fn decline_booking(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+    slot_id: web::Path<i64>,
+) -> impl Responder {
+    let claims = claims_from_req(&req);
+    let lawyer_id = f64::from(claims.user_id) as i64;
+    let id = slot_id.into_inner();
+
+    let result = sqlx::query!(
+        "UPDATE public.lawyer_time_slots SET status = 'cancelled', updated_at = now() WHERE id = $1 AND lawyer_id = $2 AND status = 'booked'",
+        id,
+        lawyer_id
+    )
+    .execute(pool.get_ref())
+    .await;
+
+    match result {
+        Ok(query_result) => {
+            if query_result.rows_affected() == 0 {
+                error!(lawyer_id = %lawyer_id, slot_id = %id, "decline_booking: booking not found");
+                HttpResponse::NotFound().json(serde_json::json!({
+                    "error": "Booking not found or already declined",
+                    "code": "BOOKING_NOT_FOUND"
+                }))
+            } else {
+                HttpResponse::Ok().json(serde_json::json!({"message": "Booking declined"}))
+            }
+        }
+        Err(e) => {
+            error!(lawyer_id = %lawyer_id, slot_id = %id, error = %e, "decline_booking failed");
             HttpResponse::InternalServerError().json(serde_json::json!({
                 "error": "Database error",
                 "code": "DB_ERROR"
@@ -774,7 +856,7 @@ pub async fn get_all_unavailable_slots(
     // Fetch booked slots from lawyer_time_slots
     let booked_result = sqlx::query_as!(
         LawyerTimeSlot,
-        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, NULL::varchar as event_type FROM public.lawyer_time_slots WHERE status = 'booked' ORDER BY start_time ASC"
+        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, NULL::varchar as event_type FROM public.lawyer_time_slots WHERE status = 'booked' ORDER BY start_time ASC"
     )
     .fetch_all(pool.get_ref())
     .await;
@@ -793,6 +875,7 @@ pub async fn get_all_unavailable_slots(
                     end_time: row.end_time,
                     status: "unavailable".to_string(),
                     reason: row.reason,
+                    attorney_confirmed: false,
                     event_type: Some(row.event_type),
                 })
                 .collect();

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, owner_user_id, start_time, end_time, reason FROM public.calendar_events WHERE owner_user_id = $1 AND status = 'active'",
+  "query": "SELECT id, owner_user_id, start_time, end_time, reason, event_type FROM public.calendar_events WHERE owner_user_id = $1 AND status = 'active'",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,11 @@
         "ordinal": 4,
         "name": "reason",
         "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "event_type",
+        "type_info": "Varchar"
       }
     ],
     "parameters": {
@@ -39,8 +44,9 @@
       false,
       false,
       false,
-      true
+      true,
+      false
     ]
   },
-  "hash": "a32f3807b016fb0cb29435607b4a30c7f1beb86c1c563a9e6015875f95ffd36c"
+  "hash": "dbc698668403658ac4231caa68122c85643bcf45aaa93b17ef3b1a79cd5745f9"
 }

@@ -20,7 +20,8 @@ export interface AppCalendarProps {
   resources?: { id: string; title: string }[];
   businessHours?: { daysOfWeek: number[]; startTime: string; endTime: string }[];
   slotDuration?: string;
-  onSelectSlot?: (start: Date, end: Date) => void;
+  onSelectSlot?: (start: Date, end: Date, allDay?: boolean) => void;
+  onDateClick?: (date: Date, allDay?: boolean) => void;
   onEventClick?: (info: AppCalendarEventClickInfo) => void;
   onEventDrop?: (info: AppCalendarEventDropInfo) => void;
   onEventResize?: (info: AppCalendarEventResizeInfo) => void;
@@ -65,6 +66,7 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
   resources,
   slotDuration = "00:30:00",
   onSelectSlot,
+  onDateClick,
   onEventClick,
   onEventDrop,
   onEventResize,
@@ -109,7 +111,10 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
         editable: mode === "manage",
         selectConstraint,
         select: (info) => {
-          onSelectSlot?.(info.start, info.end);
+          onSelectSlot?.(info.start, info.end, info.allDay);
+        },
+        dateClick: (info) => {
+          onDateClick?.(info.date, info.allDay);
         },
         eventClick: (info) => {
           onEventClick?.({
