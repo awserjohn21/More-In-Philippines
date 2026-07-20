@@ -11,7 +11,7 @@ import { publishBadge } from '../../../Utils/NostrUtilsMan';
 import { showAlert } from "../../../Utils/AlertContext";
 import {
     Box, Typography, Button, Avatar,
-    LinearProgress, Card, CardContent, CircularProgress,
+    Card, CardContent, CircularProgress,
 } from "@mui/material";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import CancelIcon from "@mui/icons-material/Cancel";
@@ -22,14 +22,14 @@ type UiPhase = "loading" | "no_photo" | "failure" | "success" | "submitted";
 /**
  * Signup step 4: face comparison. The liveness challenge itself (camera capture,
  * look-around prompts) runs during affidavit upload (affidavitGeneration.tsx's
- * "liveness" phase) — right before the scan is uploaded, not back at account
+ * "liveness" phase) — right after the scan is uploaded, not back at account
  * creation, since notarization/apostille can take days and a liveness photo taken
  * that much earlier would be stale by the time it's used here. This step only
  * compares that already-captured photo (useIdState.formData.liveCheckPhoto)
  * against the reference photo (useIdState.formData.id — the registry photo if
  * AD-63's IBP flow supplied one, otherwise the self-uploaded ID card).
  */
-const Step3: React.FC<SignupFaceProps> = ({ isExisting, onPrev }) => {
+const Step3: React.FC<SignupFaceProps> = ({ isExisting, onPrev, onComplete }) => {
     const navigate = useNavigate();
     const [uiPhase, setUiPhase] = useState<UiPhase>("loading");
     const [isfaceVerified, setIsfaceVerified] = useState(false);
@@ -77,7 +77,12 @@ const Step3: React.FC<SignupFaceProps> = ({ isExisting, onPrev }) => {
     const handleSubmit = async () => {
         if (!isfaceVerified) return;
         try {
-            if (isExisting) {
+            if (onComplete) {
+                // Caller (e.g. a profile-tab flow, already authenticated) owns what
+                // "done" means here — skip the wizard-specific promotion/badge logic
+                // and the default "submitted" screen entirely.
+                onComplete();
+            } else if (isExisting) {
                 const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
                 const pubkeyHex = accountInfo.pubkey;
 
@@ -111,8 +116,6 @@ const Step3: React.FC<SignupFaceProps> = ({ isExisting, onPrev }) => {
     if (uiPhase === "loading") {
         return (
             <Box sx={{ minHeight: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", px: 2, gap: 2 }}>
-                <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>Step 4 of 4</Typography>
-                <LinearProgress variant="determinate" value={100} sx={{ width: 240, mb: 2, borderRadius: 1 }} />
                 <CircularProgress size={40} />
                 <Typography variant="body1">Comparing your identity photos…</Typography>
             </Box>
@@ -203,7 +206,7 @@ const Step3: React.FC<SignupFaceProps> = ({ isExisting, onPrev }) => {
                         onClick={handleSubmit}
                         sx={{ py: 1.5 }}
                     >
-                        Continue
+                        Finished
                     </Button>
                 </Box>
             </Box>

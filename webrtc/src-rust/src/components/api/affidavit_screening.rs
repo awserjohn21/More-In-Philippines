@@ -73,7 +73,7 @@ pub async fn create_affidavit_submission(
     .bind(payload.full_name.trim())
     .bind(payload.country.trim())
     .bind(payload.address.trim())
-    .bind(payload.lawyer_registry_website.trim())
+    .bind(payload.lawyer_registry_website.as_deref().map(str::trim))
     .bind("gemma-4-e2b-it")
     .fetch_one(pool.get_ref())
     .await;
@@ -98,7 +98,7 @@ pub async fn list_affidavit_submissions(
         return HttpResponse::BadRequest().body("npub query parameter is required");
     }
 
-    let user_id: i64 = match sqlx::query_scalar::<_, i64>(
+    let user_id: i32 = match sqlx::query_scalar::<_, i32>(
         "SELECT id FROM users WHERE npub = $1"
     )
     .bind(query.npub.trim())

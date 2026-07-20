@@ -1,24 +1,32 @@
 import { useState } from "react";
-import { Box, Typography, Button, Stack } from "@mui/material";
+import { Box, Typography, Button, Stack, Divider } from "@mui/material";
 import QrCodeScannerIcon from "@mui/icons-material/QrCodeScanner";
+import UploadFileIcon from "@mui/icons-material/UploadFile";
 import api, { extractApiError } from "../../../Utils/apiClient";
 import { SignupProps } from "../../../Props/SignupProps";
-import {useIdState} from "../../../States/AuthStates"
+import {useIdState, useAffidavitState} from "../../../States/AuthStates"
 import { showAlert } from "../../../Utils/AlertContext";
 
 
 /**
- * IBP QR-scan step for Philippine lawyers. On a successful IBP lookup, the IBP-sourced
- * photo (not the QR photo itself) is written into formData.id, replacing whatever the
- * self-upload step already set it to. On failure or skip, formData.id is left untouched —
- * the self-upload's value (if any) remains the face-match reference photo.
+ * ID verification step. Two ways to establish the face-match reference photo:
+ * scan an IBP QR code (Philippine lawyers only — verified against official IBP
+ * records, takes priority when successful, and only offered when the lawyer's
+ * country is the Philippines since IBP has no equivalent elsewhere), or upload
+ * a photo of the ID card directly (the only option for non-PH lawyers). On a
+ * successful IBP lookup, the IBP-sourced photo (not the QR photo itself) is
+ * written into formData.id, replacing whatever the self-upload already set it
+ * to. On failure, formData.id is left untouched — the self-upload's value (if
+ * any) remains the reference photo.
  *
- * Renders as embeddable content (no page-level wrapper) so it can be interposed inside
- * affidavitGeneration.tsx's card, or centered by a wrapper at the call site (see
+ * Renders as embeddable content (no page-level wrapper) so it can be interposed
+ * inside another card, or centered by a wrapper at the call site (see
  * verifcation.tsx) when used standalone.
  */
 const IdVerification = ({onNext, onPrev}: SignupProps) => {
     const {formData, setFormData} = useIdState((state) => state)
+    const { formData: affidavitFormData } = useAffidavitState((state) => state);
+    const isPH = affidavitFormData.country === "Philippines";
     const [qrImage, setQrImage] = useState("");
     const [submitting, setSubmitting] = useState(false);
 
@@ -76,19 +84,91 @@ const IdVerification = ({onNext, onPrev}: SignupProps) => {
         }
     }
 
-    return (
-        <Box component="form" onSubmit={handleSubmit}>
-            <Typography variant="h6" sx={{ fontWeight: 600, mb: 0.5 }}>
-                Scan Your IBP QR Code
-            </Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 2.5 }}>
-                Take a close-up photo of just the QR code on your IBP ID — not the whole card.
-                This lets us verify you against official IBP records.
-            </Typography>
+    /** Uploads the ID card photo directly as the face-match reference photo — for
+     * lawyers without an IBP QR code to scan (non-PH lawyers, or IBP unavailable). */
+    const handleSelfUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
+        const file = event.target.files?.[0];
+        if (file) {
+            const reader = new FileReader();
+            reader.onload = () => {
+                setFormData('id', reader.result as string);
+                onNext();
+            };
+            reader.readAsDataURL(file);
+        }
+    };
 
+    return (
+        <Box>
+            {isPH && (
+                <Box component="form" onSubmit={handleSubmit}>
+                    <Typography variant="h6" sx={{ fontWeight: 600, mb: 0.5 }}>
+                        Scan Your IBP QR Code
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary" sx={{ mb: 2.5 }}>
+                        Take a close-up photo of just the QR code on your IBP ID — not the whole card.
+                        This lets us verify you against official IBP records.
+                    </Typography>
+
+                    <Box
+                        component="label"
+                        htmlFor="ibp_qr"
+                        sx={{
+                            display: "flex",
+                            flexDirection: "column",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            gap: 1,
+                            border: "2px dashed",
+                            borderColor: qrImage ? "success.main" : "divider",
+                            borderRadius: 2,
+                            p: qrImage ? 1.5 : 3,
+                            cursor: "pointer",
+                            transition: "border-color 0.2s",
+                            "&:hover": { borderColor: "primary.main" },
+                        }}
+                    >
+                        {qrImage ? (
+                            <img src={qrImage} alt="QR code preview" style={{ maxHeight: 180, borderRadius: 8, display: "block" }} />
+                        ) : (
+                            <>
+                                <QrCodeScannerIcon sx={{ fontSize: 36, color: "text.disabled" }} />
+                                <Typography variant="body2" color="text.secondary">Click to upload</Typography>
+                                <Typography variant="caption" color="text.disabled">JPEG or PNG</Typography>
+                            </>
+                        )}
+                        <input id="ibp_qr" type="file" accept="image/*" hidden onChange={handleImageUpload} />
+                    </Box>
+
+                    {formData.id && (
+                        <Typography variant="body2" color="success.main" sx={{ mt: 1.5 }}>
+                            ✓ Reference photo verified via IBP
+                        </Typography>
+                    )}
+
+                    <Stack direction="row" sx={{ justifyContent: "space-between", pt: 2.5 }}>
+                        <Button variant="outlined" onClick={onPrev} disabled={submitting} sx={{ textTransform: "none" }}>
+                            Previous
+                        </Button>
+                        <Button type="submit" variant="contained" disabled={submitting} sx={{ textTransform: "none", fontWeight: 600 }}>
+                            Verify
+                        </Button>
+                    </Stack>
+
+                    <Divider sx={{ my: 2.5 }}>
+                        <Typography variant="caption" color="text.secondary">or</Typography>
+                    </Divider>
+                </Box>
+            )}
+
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+                {isPH
+                    ? "No IBP QR code handy? Upload a photo of your lawyer ID card directly."
+                    : "Upload a photo of your lawyer ID card."}
+            </Typography>
             <Box
                 component="label"
-                htmlFor="ibp_qr"
+                htmlFor="id-card-self-upload"
                 sx={{
                     display: "flex",
                     flexDirection: "column",
@@ -96,45 +176,27 @@ const IdVerification = ({onNext, onPrev}: SignupProps) => {
                     justifyContent: "center",
                     gap: 1,
                     border: "2px dashed",
-                    borderColor: qrImage ? "success.main" : "divider",
+                    borderColor: "divider",
                     borderRadius: 2,
-                    p: qrImage ? 1.5 : 3,
+                    p: 3,
                     cursor: "pointer",
                     transition: "border-color 0.2s",
                     "&:hover": { borderColor: "primary.main" },
                 }}
             >
-                {qrImage ? (
-                    <img src={qrImage} alt="QR code preview" style={{ maxHeight: 180, borderRadius: 8, display: "block" }} />
-                ) : (
-                    <>
-                        <QrCodeScannerIcon sx={{ fontSize: 36, color: "text.disabled" }} />
-                        <Typography variant="body2" color="text.secondary">Click to upload</Typography>
-                        <Typography variant="caption" color="text.disabled">JPEG or PNG</Typography>
-                    </>
-                )}
-                <input id="ibp_qr" type="file" accept="image/*" hidden onChange={handleImageUpload} />
+                <UploadFileIcon sx={{ fontSize: 36, color: "text.disabled" }} />
+                <Typography variant="body2" color="text.secondary">Click to upload your ID card</Typography>
+                <Typography variant="caption" color="text.disabled">JPEG or PNG</Typography>
+                <input id="id-card-self-upload" type="file" accept="image/*" hidden onChange={handleSelfUpload} />
             </Box>
 
-            {formData.id && (
-                <Typography variant="body2" color="success.main" sx={{ mt: 1.5 }}>
-                    ✓ Reference photo verified via IBP
-                </Typography>
+            {!isPH && (
+                <Stack direction="row" sx={{ justifyContent: "flex-start", pt: 2.5 }}>
+                    <Button variant="outlined" onClick={onPrev} sx={{ textTransform: "none" }}>
+                        Previous
+                    </Button>
+                </Stack>
             )}
-
-            <Stack direction="row" sx={{ justifyContent: "space-between", pt: 2.5 }}>
-                <Button variant="outlined" onClick={onPrev} disabled={submitting} sx={{ textTransform: "none" }}>
-                    Previous
-                </Button>
-                <Button type="submit" variant="contained" disabled={submitting} sx={{ textTransform: "none", fontWeight: 600 }}>
-                    Verify
-                </Button>
-            </Stack>
-            <Box sx={{ textAlign: "center", pt: 1 }}>
-                <Button variant="text" onClick={onNext} disabled={submitting} sx={{ textTransform: "none" }}>
-                    Skip — I'll upload my ID card instead
-                </Button>
-            </Box>
         </Box>
     )
 }

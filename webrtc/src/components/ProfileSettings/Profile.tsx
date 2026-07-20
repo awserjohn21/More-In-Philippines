@@ -12,6 +12,7 @@ import RouterIcon from "@mui/icons-material/Router";
 import StorageIcon from "@mui/icons-material/Storage";
 import BoltIcon from "@mui/icons-material/Bolt";
 import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
+import DescriptionIcon from "@mui/icons-material/Description";
 
 import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal";
 import api from "../Utils/apiClient";
@@ -22,6 +23,7 @@ import AccountKeys from "./components/Keys";
 import LightningSettings from "./components/Lightning";
 import ServerSettings from "./components/Servers";
 import ProBonoCodeManager from "./components/ProBonoCodeManager";
+import AffidavitStatus from "./components/AffidavitStatus";
 
 const defaultBannerPic = "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTK1t1LCBqSBTxyrVY0xy_7fXXi9Sn1GdaSJQ&s";
 const defaultProfilePic = "https://www.pngall.com/wp-content/uploads/5/Profile-Male-PNG.png";
@@ -38,6 +40,7 @@ function Profile() {
     const [lnUrl, setLnUrl] = useState("");
     const [bio, setBio] = useState("");
     const [lawyerId, setLawyerId] = useState<number | null>(null);
+    const [isLawyer, setIsLawyer] = useState(false);
     const [banner, setBanner] = useState<string | null>(null);
     const [bannerPreview, setBannerPreview] = useState<string | null>(null);
     const [address, setAddress] = useState<string>("");
@@ -49,6 +52,7 @@ function Profile() {
                 const db_result = await api.get(`/db_api/user`);
                 const user = db_result.data.user;
                 setLawyerId(user.id);
+                setIsLawyer(Boolean(user.is_lawyer));
 
                 const userNpub = db_result.data.user.npub;
                 setNpub(userNpub);
@@ -147,8 +151,11 @@ function Profile() {
                         <Tab icon={<RouterIcon />} iconPosition="start" label="Relays" sx={tabSx} />
                         <Tab icon={<StorageIcon />} iconPosition="start" label="Servers" sx={tabSx} />
                         <Tab icon={<BoltIcon />} iconPosition="start" label="Lightning" sx={tabSx} />
-                        {lawyerId !== null && (
+                        {isLawyer && (
                             <Tab icon={<CalendarMonthIcon />} iconPosition="start" label="Pro Bono" sx={tabSx} />
+                        )}
+                        {isLawyer && (
+                            <Tab icon={<DescriptionIcon />} iconPosition="start" label="Verification" sx={tabSx} />
                         )}
                     </Tabs>
 
@@ -177,8 +184,11 @@ function Profile() {
                         {activeTab === 2 && <RelaySettings />}
                         {activeTab === 3 && <ServerSettings />}
                         {activeTab === 4 && <LightningSettings />}
-                        {activeTab === 5 && lawyerId !== null && (
+                        {activeTab === 5 && isLawyer && lawyerId !== null && (
                             <ProBonoCodeManager lawyerId={lawyerId} />
+                        )}
+                        {activeTab === 6 && isLawyer && (
+                            <AffidavitStatus npub={npub} />
                         )}
                     </Box>
                 </Box>

@@ -29,6 +29,16 @@ import { Camera } from "react-camera-pro";
 
 type Phase = "form" | "generating" | "preview" | "liveness" | "upload" | "submitting";
 
+interface AffidavitGenerationProps extends SignupProps {
+    /** "generate-only" stops after the preview screen (download/print, no
+     * liveness/upload/submission) — for a lawyer who just wants the document
+     * to take and get notarized. "submit" (default) continues on to liveness,
+     * upload, and submission, as this component always did before. */
+    mode?: "generate-only" | "submit";
+    /** Called instead of advancing to "liveness" when mode is "generate-only". */
+    onFinish?: () => void;
+}
+
 const float = keyframes`
   0%, 100% { transform: translateY(0); }
   50%       { transform: translateY(-6px); }
@@ -47,12 +57,18 @@ const genStages = [
     { label: "Finalizing PDF...",               progress: 94 },
 ];
 
-const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
+const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: AffidavitGenerationProps) => {
     const { formData, setFormData } = useAffidavitState((state) => state);
     const { setFormData: setIdFormData } = useIdState((state) => state);
     const [searchParams] = useSearchParams();
 
-    const [phase, setPhase] = useState<Phase>("form");
+    // Submit mode skips form/generating/preview entirely — a lawyer submitting
+    // already has a notarized document in hand, generated (or not) in a separate,
+    // earlier session; there's nothing here for them to fill in or regenerate.
+    // It starts at "upload" (not "liveness") — the scan goes up first, then the
+    // liveness/face capture happens right after, immediately before handing off
+    // to the outer Face Verification step.
+    const [phase, setPhase] = useState<Phase>(mode === "generate-only" ? "form" : "upload");
     const [pdfBlobUrl, setPdfBlobUrl] = useState<string>("");
     const [uploadFile, setUploadFile] = useState<File | null>(null);
     const [error, setError] = useState("");
@@ -72,7 +88,9 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
 
     // Liveness photo captured — compress, keep it in client state for the Step 4
     // face-match, persist it server-side (npub is already known by this point from
-    // account creation), then move on to the actual scan upload.
+    // account creation), then hand off to the outer flow — this is the last
+    // internal phase for submit mode, reached only after the scan has already
+    // been uploaded and the submission created.
     useEffect(() => {
         if (!liveness.image || phase !== "liveness") return;
 
@@ -96,7 +114,7 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
                 // session. Flag it so the lawyer knows the durable copy may be missing.
                 setLiveCheckSaveError(true);
             } finally {
-                setPhase("upload");
+                onNext();
             }
         };
 
@@ -139,7 +157,13 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
             reader.onload = () => {
                 const base64 = reader.result as string;
                 setFormData("idCardImage", base64);
-                setIdFormData("id", base64);
+                // Don't clobber a reference photo already set by the preceding IBP
+                // verification step (idVerification.tsx) — this upload is only for
+                // the ID image embedded in the PDF. Only fall back to it as the
+                // face-match reference photo if IBP didn't already supply one.
+                if (!useIdState.getState().formData.id) {
+                    setIdFormData("id", base64);
+                }
             };
             reader.readAsDataURL(file);
         }
@@ -149,7 +173,7 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
 
     const generatePdf = () => {
         if (!formData.fullName.trim() || !formData.country.trim() || !formData.address.trim()
-            || !formData.idCardImage || !formData.lawyerRegistryWebsite.trim()) {
+            || !formData.idCardImage) {
             setError("Please fill in all fields and upload your Lawyer ID card.");
             return;
         }
@@ -323,9 +347,13 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
                 throw new Error(`Affidavit scan upload failed: ${extractApiError(err)}`);
             }
 
+            // This phase is only ever reached in submit mode (generate-only mode
+            // terminates at "preview"), so the ID photo comes from idVerification.tsx's
+            // step (IBP-sourced or self-uploaded), not a form phase that never ran here.
             let idCardKey: string;
             try {
-                const idBlob = await fetch(formData.idCardImage).then(r => r.blob());
+                const idImage = useIdState.getState().formData.id;
+                const idBlob = await fetch(idImage).then(r => r.blob());
                 const idFile = new File([idBlob], "id_card.jpg", { type: "image/jpeg" });
                 idCardKey = await uploadAffidavitFile(idFile, "idCard");
             } catch (err) {
@@ -340,14 +368,16 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
                     full_name: formData.fullName,
                     country: formData.country,
                     address: formData.address,
-                    lawyer_registry_website: formData.lawyerRegistryWebsite,
+                    lawyer_registry_website: formData.lawyerRegistryWebsite || undefined,
                 });
                 setFormData("submissionId", submission.id);
             } catch (err) {
                 throw new Error(`Screening submission failed: ${extractApiError(err)}`);
             }
 
-            onNext();
+            // Scan is uploaded and the submission exists — now capture the liveness/
+            // face-match photo before handing off to the outer flow.
+            setPhase("liveness");
         } catch (err: unknown) {
             console.error("Affidavit submission failed:", err);
             const msg = err instanceof Error ? err.message : extractApiError(err);
@@ -407,7 +437,7 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
         form:       "Enter your legal details. These will be embedded in your affidavit document.",
         generating: "Please wait while your affidavit is being prepared.",
         preview:    "Your affidavit is generated. Print, sign, notarize, and apostille it — then upload the scan.",
-        liveness:   "A quick liveness check — this confirms you're the one uploading the scan.",
+        liveness:   "A quick liveness check — this confirms you're the one who submitted the scan.",
         upload:     "Upload a clear scan of your signed, notarized, and apostilled affidavit.",
         submitting: "Uploading and submitting your affidavit for AI screening...",
     };
@@ -424,11 +454,6 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
                 p: { xs: 3, sm: 4 },
                 boxShadow: "0 2px 12px rgba(0,0,0,0.06)",
             }}>
-                <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-                    Step 2 of 4
-                </Typography>
-                <LinearProgress variant="determinate" value={50} sx={{ mb: 3, borderRadius: 1 }} />
-
                 <Typography variant="h5" sx={{ fontWeight: 600, mb: 0.5 }}>
                     Affidavit of Lawyer
                 </Typography>
@@ -475,16 +500,6 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
                                 accept="image/*"
                             />
                         </Box>
-
-                        <TextField
-                            label="Lawyer Registry Website"
-                            value={formData.lawyerRegistryWebsite}
-                            onChange={(e) => handleInput("lawyerRegistryWebsite", e)}
-                            placeholder="https://www.myibp.ph"
-                            size="small"
-                            fullWidth
-                            type="url"
-                        />
 
                         <Box sx={{ display: "flex", justifyContent: "space-between", pt: 0.5 }}>
                             <Button variant="outlined" onClick={onPrev} sx={{ textTransform: "none" }}>
@@ -581,9 +596,15 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
 
                         <Divider />
 
-                        <Button fullWidth variant="contained" size="large" onClick={() => setPhase("liveness")} sx={{ textTransform: "none", fontWeight: 600 }}>
-                            I have my signed, notarized document
-                        </Button>
+                        {mode === "generate-only" ? (
+                            <Button fullWidth variant="contained" size="large" onClick={onFinish} sx={{ textTransform: "none", fontWeight: 600 }}>
+                                Finished
+                            </Button>
+                        ) : (
+                            <Button fullWidth variant="contained" size="large" onClick={() => setPhase("liveness")} sx={{ textTransform: "none", fontWeight: 600 }}>
+                                I have my signed, notarized document
+                            </Button>
+                        )}
 
                         <Button fullWidth variant="text" onClick={() => setPhase("form")} sx={{ textTransform: "none", color: "text.secondary" }}>
                             Go back and edit
@@ -591,7 +612,7 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
                     </Stack>
                 )}
 
-                {/* ── Phase: Liveness (right before uploading the scan — see the
+                {/* ── Phase: Liveness (right after uploading the scan — see the
                     file header for why this doesn't happen back at account creation) ── */}
                 {phase === "liveness" && liveness.phase === "ready" && (
                     <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", py: 2 }}>
@@ -669,7 +690,10 @@ const AffidavitGeneration = ({ onNext, onPrev }: SignupProps) => {
                         </Box>
 
                         <Box sx={{ display: "flex", justifyContent: "space-between", pt: 0.5 }}>
-                            <Button variant="outlined" onClick={() => setPhase("preview")} sx={{ textTransform: "none" }}>
+                            {/* This is the first phase reached in submit mode (generate-only
+                                mode never visits it at all) — going back means leaving this
+                                flow step entirely, same as any other first-phase "Back". */}
+                            <Button variant="outlined" onClick={onPrev} sx={{ textTransform: "none" }}>
                                 Back
                             </Button>
                             <Button type="submit" variant="contained" disabled={!uploadFile} sx={{ textTransform: "none", fontWeight: 600 }}>
