@@ -16,8 +16,11 @@ pub async fn create_screening_submission(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     payload: web::Json<CreateSubmissionRequest>,
-) -> Result<HttpResponse, ApiError> {
-    let claims = claims_from_req(&req);
+) -> impl Responder {
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
 
     if claims.role != "client" {
         return Err(ApiError::Forbidden("Only clients can create screening submissions".into()));
@@ -88,8 +91,11 @@ pub async fn list_screening_submissions(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     query: web::Query<ListSubmissionsQuery>,
-) -> Result<HttpResponse, ApiError> {
-    let claims = claims_from_req(&req);
+) -> impl Responder {
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
 
     let role = query.role.trim().to_lowercase();
     if role != "client" && role != "lawyer" {
@@ -153,8 +159,11 @@ pub async fn update_screening_decision(
     pool: web::Data<sqlx::PgPool>,
     path: web::Path<i64>,
     payload: web::Json<UpdateDecisionRequest>,
-) -> Result<HttpResponse, ApiError> {
-    let claims = claims_from_req(&req);
+) -> impl Responder {
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
 
     if claims.role != "lawyer" {
         return Err(ApiError::Forbidden("Only lawyers can update screening decisions".into()));

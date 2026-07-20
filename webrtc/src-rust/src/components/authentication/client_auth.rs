@@ -8,7 +8,8 @@ use crate::components::authentication::global_auth::{
     verify_challenge,
     get_or_create_user,
     issue_token,
-    build_refresh_cookie
+    build_refresh_cookie,
+    AuthError
 };
 
 /// Verifies a client login request.
@@ -19,35 +20,28 @@ pub async fn verify_login(
     pool: web::Data<sqlx::PgPool>,
     store: web::Data<ChallengeStore>,
     form: web::Json<VerifyLoginRequest>,
-) -> HttpResponse {
+) -> Result<HttpResponse, AuthError> {
     println!("Verifying challenge for npub: {}", form.npub);
 
-    if let Err(err_response) = verify_challenge(&store, &form).await {return err_response;}
-
-    let user = match get_or_create_user(&pool, &form.npub).await {
-        Ok(u) => u,
-        Err(err_response) => return err_response,
-    };
+    verify_challenge(&store, &form).await?;
+    let user = get_or_create_user(&pool, &form.npub).await?;
 
     // Tokens
-    let (access_token_str, refresh_token_str) = match issue_token(&pool, &user, "client").await{
-        Ok(tokens) => tokens,
-        Err(err_response) => return err_response,
-    };
+    let (access_token_str, refresh_token_str) = issue_token(&pool, &user, "client").await?;
 
     // Cookie
     let refresh_cookie = build_refresh_cookie(refresh_token_str, "refresh_token_client");
 
     // Room Activation
-    let _ = sqlx::query!("UPDATE rooms SET active = TRUE WHERE room_id = $1", user.id)
+    sqlx::query!("UPDATE rooms SET active = TRUE WHERE room_id = $1", user.id)
         .execute(pool.get_ref())
-        .await;
+        .await?;
 
-    HttpResponse::Ok()
+    Ok(HttpResponse::Ok()
         .cookie(refresh_cookie)
         .json(serde_json::json!({
             "message": "Login Successful",
             "npub": user.npub,
             "token": access_token_str
-        }))
+        })))
 }

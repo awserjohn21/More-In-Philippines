@@ -10,8 +10,16 @@ use crate::components::authentication::global_auth::claims_from_req;
 ///
 /// Returns a JSON response containing the user's ID, npub, and lawyer status.
 /// Requires a valid Bearer token.
+<<<<<<< HEAD
 pub async fn get_user_info(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> Result<HttpResponse, ApiError> {
     let claims = claims_from_req(&req);
+=======
+pub async fn get_user_info(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
+>>>>>>> 3e5a6052b (Refactored authentication again while hardening require_lawyer_role and require_super_admin and fixing affected files)
 
     let result = sqlx::query_as!(
         UserInfo,
@@ -35,8 +43,16 @@ pub async fn get_user_info(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> R
 ///
 /// Returns room details (ID, name, user count, active status) in JSON format.
 /// Requires a valid Bearer token.
+<<<<<<< HEAD
 pub async fn get_user_room(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> Result<HttpResponse, ApiError> {
     let claims = claims_from_req(&req);
+=======
+pub async fn get_user_room(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
+>>>>>>> 3e5a6052b (Refactored authentication again while hardening require_lawyer_role and require_super_admin and fixing affected files)
 
     let result = sqlx::query_as!(
         RoomInfo,
@@ -63,8 +79,16 @@ pub async fn get_user_room(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> R
 pub async fn get_data(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>
+<<<<<<< HEAD
 ) -> Result<HttpResponse, ApiError> {
     let claims = claims_from_req(&req);
+=======
+) -> impl Responder {
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
+>>>>>>> 3e5a6052b (Refactored authentication again while hardening require_lawyer_role and require_super_admin and fixing affected files)
 
     let result = sqlx::query_as!(
         DataInfo,
@@ -89,8 +113,16 @@ pub async fn get_data(
 pub async fn fetch_approvals (
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>
+<<<<<<< HEAD
 ) -> Result<HttpResponse, ApiError> {
     let claims = claims_from_req(&req);
+=======
+) -> impl Responder {
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
+>>>>>>> 3e5a6052b (Refactored authentication again while hardening require_lawyer_role and require_super_admin and fixing affected files)
 
     let result = sqlx::query_as!(
         RequestApproval,
@@ -117,8 +149,16 @@ pub async fn approve_request(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     path: web::Path<i64>,
+<<<<<<< HEAD
 ) -> Result<HttpResponse, ApiError> {
     let claims = claims_from_req(&req);
+=======
+) -> impl Responder {
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
+>>>>>>> 3e5a6052b (Refactored authentication again while hardening require_lawyer_role and require_super_admin and fixing affected files)
     let approval_id = path.into_inner();
 
     let result = sqlx::query!(
@@ -151,8 +191,16 @@ pub async fn reject_request(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     path: web::Path<i64>,
+<<<<<<< HEAD
 ) -> Result<HttpResponse, ApiError> {
     let claims = claims_from_req(&req);
+=======
+) -> impl Responder {
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
+>>>>>>> 3e5a6052b (Refactored authentication again while hardening require_lawyer_role and require_super_admin and fixing affected files)
     let approval_id = path.into_inner();
 
     let result = sqlx::query!(
