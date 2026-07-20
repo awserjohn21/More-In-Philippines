@@ -331,16 +331,11 @@ pub async fn get_lawyer_unavailable_slots(
 pub async fn get_my_unavailable_slots(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
-<<<<<<< HEAD
-) -> Result<HttpResponse, ApiError> {
-    let claims = claims_from_req(&req);
-=======
 ) -> impl Responder {
     let claims = match claims_from_req(&req) {
         Ok(c) => c,
         Err(e) => return e.error_response(),
     };
->>>>>>> 3e5a6052b (Refactored authentication again while hardening require_lawyer_role and require_super_admin and fixing affected files)
     let lawyer_id = claims.user_id;
 
     info!(lawyer_id, "fetching unavailable slots for authenticated lawyer");
@@ -420,18 +415,12 @@ pub async fn add_unavailable_slot(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     slot: web::Json<NewUnavailableSlot>,
-<<<<<<< HEAD
-) -> Result<HttpResponse, ApiError> {
-    let claims = claims_from_req(&req);
-    let owner_user_id = f64::from(claims.user_id) as i64;
-=======
 ) -> impl Responder {
     let claims = match claims_from_req(&req) {
         Ok(c) => c,
         Err(e) => return e.error_response(),
     };
     let lawyer_id = f64::from(claims.user_id) as i64;
->>>>>>> 3e5a6052b (Refactored authentication again while hardening require_lawyer_role and require_super_admin and fixing affected files)
 
     // Validate and default event_type
     let event_type = slot.event_type.as_ref().map(|s| s.as_str()).unwrap_or("unavailable");
@@ -470,16 +459,11 @@ pub async fn add_booked_slot(
     req: HttpRequest,
     slot: web::Json<NewBookedSlot>,
     pool: web::Data<sqlx::PgPool>,
-<<<<<<< HEAD
-) -> Result<HttpResponse, ApiError> {
-    let claims = claims_from_req(&req);
-=======
 ) -> impl Responder {
     let claims = match claims_from_req(&req) {
         Ok(c) => c,
         Err(e) => return e.error_response(),
     };
->>>>>>> 3e5a6052b (Refactored authentication again while hardening require_lawyer_role and require_super_admin and fixing affected files)
     let client_id = f64::from(claims.user_id) as i64;
 
     // Verify the lawyer exists and is actually a lawyer
@@ -531,16 +515,11 @@ pub async fn get_user_bookings_from_a_lawyer(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     lawyer_id: web::Path<i32>,
-<<<<<<< HEAD
-) -> Result<HttpResponse, ApiError> {
-    let claims = claims_from_req(&req);
-=======
 ) -> impl Responder {
     let claims = match claims_from_req(&req) {
         Ok(c) => c,
         Err(e) => return e.error_response(),
     };
->>>>>>> 3e5a6052b (Refactored authentication again while hardening require_lawyer_role and require_super_admin and fixing affected files)
     let client_id = claims.user_id;
 
     info!(lawyer_id = *lawyer_id, client_id, "fetching booked slots for lawyer and client");
