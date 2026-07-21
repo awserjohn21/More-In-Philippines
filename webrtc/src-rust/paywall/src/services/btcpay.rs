@@ -8,7 +8,7 @@ use std::time::Duration;
 
 // ==================== BTCPay API Response Types ====================
 
-#[derive(Deserialize, Debug)]
+/*#[derive(Deserialize, Debug)]
 pub struct BtcPayLightningInvoice {
     pub id: String,
     #[serde(rename = "BOLT11")]
@@ -17,7 +17,7 @@ pub struct BtcPayLightningInvoice {
     pub payment_hash: String,
     pub status: String,
     pub amount: String,
-}
+}*/
 
 #[derive(Deserialize, Debug)]
 pub struct BtcPayLightningStatus {
@@ -96,22 +96,36 @@ impl BtcPayClient {
         amount_sats: i32,
         description: &str,
         expiry_seconds: u32,
+        redirect_url: Option <&str>
     ) -> Result<(String, String), String> {
         let url = format!(
-            "{}/api/v1/stores/{}/lightning/BTC/invoices",
+            "{}/api/v1/stores/{}/invoices",
             self.base_url, self.store_id
         );
 
-        let amount_msats = (amount_sats as i64) * 1000;
+        let amount_btc = amount_sats as f64 / 100_000_000.0; //BTCPay redirect uses internal lightning API that needs BTC instead of milisats (bare Lightning uses milisats)
+
+        let mut checkout = json!({
+            // "BTC-LN" is the modern Lightning payment-method id; older BTCPay builds
+            // use "BTC_LightningLike". Verify against the target instance.
+            "paymentMethods": ["BTC-LN"],
+            "expirationMinutes": expiry_seconds / 60,
+            "redirectAutomatically": true
+        });
+        if let Some(r) = redirect_url {
+            checkout["redirectURL"] = json!(r);
+        }
 
         let response = self.http_client
             .post(&url)
             .header("Authorization", self.auth_header())
             .header("Content-Type", "application/json")
             .json(&json!({
-                "amount": amount_msats.to_string(),
-                "description": description,
-                "expiry": expiry_seconds
+                "amount": format!("{:8}", amount_btc),
+                "currency": "BTC",
+                "metadata": {"description": description },
+                "expiry": expiry_seconds,
+                "checkout": "checkout"
             }))
             .send()
             .await
@@ -123,23 +137,22 @@ impl BtcPayClient {
             return Err(format!("BTCPay Lightning invoice error {}: {}", status, body));
         }
 
-        let invoice: BtcPayLightningInvoice = response.json().await
+        let invoice: BtcPayInvoice = response.json().await
             .map_err(|e| format!("Failed to parse Lightning invoice: {}", e))?;
 
-        // FIX: guard slice to avoid panic if hash is short
-        let preview = &invoice.payment_hash[..invoice.payment_hash.len().min(16)];
-        println!("✅ BTCPay Lightning invoice created: {}...", preview);
+        let checkout_link = invoice.checkout_link.clone().unwrap_or_default();
+        println!("✅ BTCPay Lightning invoice created: {} {}...", invoice.id, checkout_link);
 
-        Ok((invoice.bolt11, invoice.payment_hash))
+        Ok((invoice.id, checkout_link))
     }
 
     pub async fn check_lightning_invoice(
         &self,
-        payment_hash: &str,
+        invoice_id: &str,
     ) -> Result<BtcPayLightningStatus, String> {
         let url = format!(
-            "{}/api/v1/stores/{}/lightning/BTC/invoices/{}",
-            self.base_url, self.store_id, payment_hash
+            "{}/api/v1/stores/{}/invoices/{}",
+            self.base_url, self.store_id, invoice_id
         );
 
         let response = self.http_client
@@ -155,8 +168,15 @@ impl BtcPayClient {
             return Err(format!("BTCPay status check error {}: {}", status, body));
         }
 
-        response.json::<BtcPayLightningStatus>().await
-            .map_err(|e| format!("Failed to parse Lightning status: {}", e))
+        let invoice: BtcPayInvoice = response.json().await
+            .map_err(|e| format!("Failed to parse Lightning status: {}", e))?;
+
+        Ok(BtcPayLightningStatus {
+            id: invoice.id,
+            status: invoice.status,
+            bolt11: None,
+            amount_received: None,
+        })
     }
 
     pub async fn pay_lightning_invoice(
@@ -199,23 +219,34 @@ impl BtcPayClient {
 
     // ==================== On-chain Methods ====================
 
-    pub async fn create_onchain_invoice(&self) -> Result<(String, String), String> {
+    pub async fn create_onchain_invoice(
+        &self,
+        amount_sats: i32,
+        redirect_url: Option<&str>
+    ) -> Result<(String, String, String), String> {
         let url = format!(
             "{}/api/v1/stores/{}/invoices",
             self.base_url, self.store_id
         );
+        let amount_btc = amount_sats as f64 / 100_000_000.0;
+
+        let mut checkout = json!({
+            "paymentMethods": ["BTC-LN"],
+            "expirationMinutes": 1440, //24 hours
+            "redirectAutomatically": true
+        });
+        if let Some(r) = redirect_url {
+            checkout["redirectURL"] = json!(r);
+        }
 
         let response = self.http_client
             .post(&url)
             .header("Authorization", self.auth_header())
             .header("Content-Type", "application/json")
             .json(&json!({
-                "amount": 0.0001,
+                "amount": format!("{:.8}", amount_btc),
                 "currency": "BTC",
-                "checkout": {
-                    "paymentMethods": ["BTC"],
-                    "expirationMinutes": 1440
-                }
+                "checkout": checkout
             }))
             .send()
             .await
@@ -231,14 +262,15 @@ impl BtcPayClient {
             .map_err(|e| format!("Failed to parse invoice: {}", e))?;
 
         let invoice_id = invoice.id.clone();
+        let checkout_link = invoice.checkout_link.clone().unwrap_or_default();
 
         tokio::time::sleep(Duration::from_millis(500)).await;
 
         let address = self.get_onchain_address(&invoice_id).await?;
 
-        println!("✅ BTCPay on-chain invoice {} → address {}", invoice_id, address);
+        println!("✅ BTCPay on-chain invoice {} → address {} → {}", invoice_id, address, checkout_link);
 
-        Ok((invoice_id, address))
+        Ok((invoice_id, address,checkout_link))
     }
 
     pub async fn get_onchain_address(&self, invoice_id: &str) -> Result<String, String> {

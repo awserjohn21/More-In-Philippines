@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Deserialize)]
 pub struct InvoiceQuery {
     pub lawyer_id: i64,
+    pub return_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -17,14 +18,14 @@ pub struct CheckQuery {
 #[derive(Serialize)]
 pub struct InvoiceResponse {
     pub id: i32,
-    pub invoice: String,
+    //pub invoice: String,
     pub wallet: String,
-    pub qr_svg: String,
+    pub checkout_url: String,
     pub message: String,
     pub consultation_fee_sats: i32,
-    pub platform_fee_sats: i32,
-    pub platform_fee_percentage: f64,
-    pub amount_forwarded_to_lawyer_sats: i32,
+    //pub platform_fee_sats: i32,
+    //pub platform_fee_percentage: f64,
+    //pub amount_forwarded_to_lawyer_sats: i32,
     pub total_amount_sats: i32,
 }
 

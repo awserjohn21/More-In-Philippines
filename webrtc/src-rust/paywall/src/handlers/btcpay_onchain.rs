@@ -1,6 +1,6 @@
 // src/handlers/btcpay_onchain.rs  (replaces handlers/ldk_onchain.rs)
 use actix_web::{get, post, web, HttpResponse, Responder};
-use qrcode::{render::svg, QrCode};
+//use qrcode::{render::svg, QrCode};
 use serde_json::json;
 use sqlx::Row;
 
@@ -24,37 +24,42 @@ pub async fn generate_onchain_payment(
         _ => return HttpResponse::BadRequest().json(json!({"error": "Invalid lawyer_id"})),
     };
 
-    // Verify lawyer exists and has onchain_address
-    let lawyer = sqlx::query("SELECT id, onchain_address FROM users WHERE id = $1")
-        .bind(lawyer_id)
-        .fetch_optional(&db.pool)
-        .await;
-
-    match lawyer {
-        Ok(Some(row)) => {
-            let addr: Option<String> = row.try_get("onchain_address").ok();
-            if addr.map(|a| a.is_empty()).unwrap_or(true) {
-                return HttpResponse::BadRequest().json(json!({
-                    "error": "Lawyer has no on-chain address configured"
-                }));
-            }
-        }
-        Ok(None) => return HttpResponse::NotFound().json(json!({"error": "Lawyer not found"})),
+    // Verify lawyer exists, has an onchain_address, and grab the fee.
+    let row = match sqlx::query(
+        "SELECT id, onchain_address, consultation_fee_sats FROM users WHERE id = $1",
+    )
+    .bind(lawyer_id)
+    .fetch_optional(&db.pool)
+    .await
+    {
+        Ok(Some(r)) => r,
+        Ok(None) => return HttpResponse::NotFound().json(json!({"error": "Lawyer not found", "code": "NOT_FOUND"})),
         Err(e) => {
             eprintln!("DB error: {}", e);
-            return HttpResponse::InternalServerError().json(json!({"error": "Database error"}));
+            return HttpResponse::InternalServerError().json(json!({"error": "Database error", "code": "DB_ERROR"}));
         }
+    };
+
+    let addr: Option<String> = row.try_get("onchain_address").ok();
+    if addr.map(|a| a.is_empty()).unwrap_or(true) {
+        return HttpResponse::BadRequest()
+            .json(json!({"error": "Lawyer has no on-chain address configured", "code": "INVALID_INPUT"}));
     }
+    let consultation_fee_sats: i32 = row.try_get("consultation_fee_sats").unwrap_or(1000);
+    let return_url = query.get("return_url").and_then(|v| v.as_str()).map(|s| s.to_string());
 
     let btcpay = config.btcpay_client();
 
     // BTCPay creates invoice + returns address in one flow
-    let (btcpay_invoice_id, address) = match btcpay.create_onchain_invoice().await {
+    let (btcpay_invoice_id, address, checkout_link) = match btcpay
+    .create_onchain_invoice(consultation_fee_sats, return_url.as_deref()
+    ).await {
         Ok(result) => result,
         Err(e) => {
             eprintln!("❌ BTCPay invoice creation failed: {}", e);
             return HttpResponse::InternalServerError().json(json!({
-                "error": format!("Failed to create payment address: {}", e)
+                "error": format!("Failed to create payment address: {}", e),
+                "code": "UPSTREAM_ERROR"
             }));
         }
     };
@@ -72,28 +77,17 @@ pub async fn generate_onchain_payment(
         Err(e) => {
             eprintln!("❌ Failed to store payment: {}", e);
             return HttpResponse::InternalServerError().json(json!({
-                "error": "Failed to store payment"
+                "error": "Failed to store payment",
+                "code": "DB_ERROR"
             }));
         }
     };
 
-    println!("✅ Created on-chain payment #{} address: {} (BTCPay: {})", 
-        payment_id, address, btcpay_invoice_id);
-
-    let bitcoin_uri = format!("bitcoin:{}", address);
-    let qr_svg = QrCode::new(bitcoin_uri.as_bytes())
-        .map(|c| c.render::<svg::Color>().min_dimensions(240, 240).build())
-        .unwrap_or_else(|_| "<svg></svg>".to_string());
-
     HttpResponse::Ok().json(json!({
         "id": payment_id,
         "address": address,
-        "qr_svg": qr_svg,
-        "message": format!(
-            "Send Bitcoin to this address. Platform fee: {}%",
-            config.platform_fee_percentage
-        ),
-        "platform_fee_percentage": config.platform_fee_percentage,
+         "checkout_url": checkout_link,
+        "message": "Complete your payment in the secure checkout.",
         "expires_at": expires_at,
     }))
 }
@@ -128,8 +122,8 @@ pub async fn check_onchain_payment(
         Ok(status) => {
             // If we have a payment, update DB and calculate fees
             if let (Some(txid), Some(amount_sats)) = (&status.txid, status.amount_sats) {
-                let platform_fee = ((amount_sats as f64) * (config.platform_fee_percentage / 100.0)).ceil() as i64;
-                let lawyer_amount = amount_sats - platform_fee;
+                let platform_fee = 0i64;
+                let lawyer_amount = amount_sats;
 
                 // Update DB if new info
                 let is_settled = status.is_settled;

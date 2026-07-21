@@ -13,6 +13,7 @@ import CGenerateKey from '../Client/Auth/CGenerateKey';
 import CHome from '../Client/Home';
 import Feed from '../Feed/feed';
 import Calendar from '../Client/Calendar/calendar';
+import PaymentReturn from '../Client/Calendar/PaymentReturn';
 import LawyersPage from '../Client/Lawyers/lawyers';
 import LawyerCalendar from '../Admin/Calendar/LawyerCalendar';
 import BookingRequestsPage from '../Admin/Calendar/BookingRequestsPage';
@@ -67,6 +68,12 @@ function Main() {
         <Route path='/feed' element={<Feed />} />
         {/* <Route path='/admin' element={<AdminMain />} /> */}
         <Route path='/lawyers/:lawyerId/bookings' element={<Calendar />} />
+        <Route path='/payment/return' element={
+          <ProtectedRoute fallbackPath='/login' allowedRoles={["client"]}>
+            <PaymentReturn />
+          </ProtectedRoute>
+        }
+/>
         <Route path='/lawyers' element={<LawyersPage />} />
         {/* <Route path='/admin/dashboard' element={<AdminMain />} /> */}
         {/* <Route path='/admin/verification' element={<Verification />} /> */}
