@@ -231,7 +231,7 @@ impl BtcPayClient {
         let amount_btc = amount_sats as f64 / 100_000_000.0;
 
         let mut checkout = json!({
-            "paymentMethods": ["BTC-LN"],
+            "paymentMethods": ["BTC-CHAIN"],
             "expirationMinutes": 1440, //24 hours
             "redirectAutomatically": true
         });
