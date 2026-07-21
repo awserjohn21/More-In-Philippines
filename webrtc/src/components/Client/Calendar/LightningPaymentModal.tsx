@@ -440,10 +440,10 @@ export default function LightningPaymentModal({
                 </CardActionArea>
               </Card>
 
-              <Card variant="outlined" sx={{ flex: 1, borderColor: "#f7931a" }}>
+              <Card variant="outlined" sx={{ flex: 1, borderColor: "warning.main" }}>
                 <CardActionArea onClick={() => setStep("btcpay-method")} sx={{ height: "100%" }}>
                   <CardContent sx={{ textAlign: "center", p: 3 }}>
-                    <CurrencyBitcoinIcon sx={{ fontSize: 48, mb: 1, color: "#f7931a" }} />
+                    <CurrencyBitcoinIcon color="warning" sx={{ fontSize: 48, mb: 1 }} />
                     <Typography variant="h6">₿ BTCPay Server</Typography>
                     <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
                       Pay using Bitcoin through BTCPay Server
@@ -471,7 +471,7 @@ export default function LightningPaymentModal({
               <Card variant="outlined" sx={{ flex: 1, borderColor: "primary.main" }}>
                 <CardActionArea onClick={() => { setIsProBono(false); setIsOnchain(false); setStep("terms"); }} sx={{ height: "100%" }}>
                   <CardContent sx={{ textAlign: "center", p: 3 }}>
-                    <BoltIcon sx={{ fontSize: 48, mb: 1, color: "#f7931a" }} />
+                    <BoltIcon color="warning" sx={{ fontSize: 48, mb: 1 }} />
                     <Typography variant="h6">⚡ Off-Chain (Lightning)</Typography>
                     <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>Pay via the Lightning Network</Typography>
                     <List dense sx={{ textAlign: "left" }}>
@@ -482,10 +482,10 @@ export default function LightningPaymentModal({
                 </CardActionArea>
               </Card>
 
-              <Card variant="outlined" sx={{ flex: 1, borderColor: "#f7931a" }}>
+              <Card variant="outlined" sx={{ flex: 1, borderColor: "warning.main" }}>
                 <CardActionArea onClick={() => { setIsProBono(false); setIsOnchain(true); setStep("terms"); }} sx={{ height: "100%" }}>
                   <CardContent sx={{ textAlign: "center", p: 3 }}>
-                    <CurrencyBitcoinIcon sx={{ fontSize: 48, mb: 1, color: "#f7931a" }} />
+                    <CurrencyBitcoinIcon color="warning" sx={{ fontSize: 48, mb: 1 }} />
                     <Typography variant="h6">₿ On-Chain</Typography>
                     <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>Pay to a unique Bitcoin address</Typography>
                     <List dense sx={{ textAlign: "left" }}>

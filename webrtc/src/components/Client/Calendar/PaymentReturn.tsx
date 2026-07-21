@@ -1,7 +1,7 @@
 // PaymentReturn.tsx
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Box, Typography, Button, CircularProgress, Alert, Stack } from "@mui/material";
+import { Dialog, DialogContent, Typography, Button, CircularProgress, Alert, Stack } from "@mui/material";
 import { PAYWALL_SERVER_URL } from "../../../config/api";
 import api from "../../Utils/apiClient";
 import { readPendingPayment, updatePendingPayment, clearPendingPayment } from "./pendingPayment";
@@ -122,22 +122,28 @@ export default function PaymentReturn() {
   const recheck = () => window.location.reload(); // pending record is still present → effect re-runs
 
   return (
-    <Box sx={{ maxWidth: 520, mx: "auto", mt: 8, px: 3, textAlign: "center" }}>
+    <Dialog
+    open={true}
+    >
+      <DialogContent>
       {state === "checking" && (
-        <Stack spacing={2} sx={{alignItems:"center"}}>
+        <Stack spacing={2} sx={{ alignItems: "center" }}>
           <CircularProgress />
-          <Typography>{message}</Typography>
+          <Typography variant="h5" sx={{color: "text.primary"}}>{message}</Typography>
         </Stack>
       )}
       {state === "success" && (
-        <Stack spacing={3} sx={{alignItems:"center"}}>
-          <Typography variant="h5">✅ {message}</Typography>
+        <Stack spacing={3} sx={{ alignItems: "center" }}>
+          <Typography variant="h4" sx ={{color:"text.primary"}}>✅ {message}</Typography>
           <Button variant="contained" onClick={goToBookings}>{isHire ? "Back to lawyer" : "View calendar"}</Button>
         </Stack>
       )}
       {state === "pending" && (
-        <Stack spacing={3} sx={{alignItems:"center"}}>
-          <Alert severity="info">{message}</Alert>
+        <Stack spacing={3} sx={{ alignItems: "center", width: "100%" }}>
+          <Alert
+            severity="info"
+            sx={{ width: "100%", color: "info.dark", "& .MuiAlert-icon": { color: "info.dark" } }}
+          >{message}</Alert>
           <Stack direction="row" spacing={2}>
             <Button variant="contained" onClick={recheck}>Re-check</Button>
             <Button variant="outlined" onClick={goToBookings}>Back to calendar</Button>
@@ -145,11 +151,19 @@ export default function PaymentReturn() {
         </Stack>
       )}
       {(state === "expired" || state === "error") && (
-        <Stack spacing={3} sx={{alignItems:"center"}}>
-          <Alert severity={state === "expired" ? "warning" : "error"}>{message}</Alert>
+        <Stack spacing={3} sx={{ alignItems: "center", width: "100%" }}>
+          <Alert
+            severity={state === "expired" ? "warning" : "error"}
+            sx={{
+              width: "100%",
+              color: state === "expired" ? "warning.dark" : "error.dark",
+              "& .MuiAlert-icon": { color: state === "expired" ? "warning.dark" : "error.dark" },
+            }}
+          >{message}</Alert>
           <Button variant="contained" onClick={goToBookings}>Back to calendar</Button>
         </Stack>
       )}
-    </Box>
+      </DialogContent>
+    </Dialog>
   );
 }
