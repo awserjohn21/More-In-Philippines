@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO users (npub, is_tech_admin, is_paralegal, approval_status)\n         VALUES ($1, $2, $3, 'approved')\n         ON CONFLICT (npub) DO UPDATE SET\n            is_tech_admin = users.is_tech_admin OR EXCLUDED.is_tech_admin,\n            is_paralegal = users.is_paralegal OR EXCLUDED.is_paralegal,\n            approval_status = 'approved'\n         RETURNING id, npub",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 1,
+        "name": "npub",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bool",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "949fde6bf602147d5665bc600f53a7069472a92023eb9a166e1c11e63a14be29"
+}

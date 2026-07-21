@@ -6,6 +6,8 @@
 use sqlx::PgPool;
 use tracing::{error, info};
 
+use crate::components::services::audit_log::{log_event, LogEventParams};
+
 const POLL_MS: u64 = 60_000;
 const URGENT_AGE_SECS: i64 = 14_400; // 4h placeholder default — tune with the team.
 
@@ -58,6 +60,21 @@ async fn flag_overdue_tickets(pool: &PgPool, urgent_age_secs: i64) -> Result<(),
             "[ticket_sla] flagged {} ticket(s) as needs_attention",
             result.rows_affected()
         );
+        // One aggregate row per poll cycle with a count, not one row per ticket.
+        log_event(
+            pool,
+            LogEventParams {
+                category: "sla",
+                event_type: "sla.ticket_flagged",
+                severity: "warning",
+                actor_user_id: None,
+                actor_npub: None,
+                actor_role: None,
+                message: "SLA sweep flagged overdue tickets",
+                details: Some(serde_json::json!({ "count": result.rows_affected() })),
+            },
+        )
+        .await;
     }
 
     Ok(())

@@ -110,3 +110,9 @@ docs/Host-Dashboard-Paralegal-Role-Plan.md
 
 # Internal developer planning docs
 docs/plan-docs/
+
+# Ignore the local Graphify skill configuration for Claude Code
+.claude/
+
+# Ignore all generated knowledge graph outputs
+graphify-out/

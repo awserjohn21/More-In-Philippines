@@ -1,7 +1,8 @@
-use std::vec;   
+use std::vec;
 use actix_web::{web, App, HttpServer};
 use actix_web::middleware::from_fn;
 use actix_cors::Cors;
+use actix_governor::{Governor, GovernorConfigBuilder};
 use actix::Actor;
 use dotenv::dotenv;
 use sqlx::postgres::PgPoolOptions;
@@ -25,8 +26,9 @@ use crate::components::websockets::chat::{ws_dm, ChatManager};
 use crate::components::authentication::global_auth::{get_challenge, logout_user, register_user, verify_token, verify_bearer, refresh_token, bearer_auth_middleware};
 use crate::components::authentication::client_auth::verify_login;
 use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promote_user, verify_id, sign_lawyer, require_lawyer_role};
-use crate::components::authentication::super_admin_auth::{verify_super_admin_login, require_super_admin_role};
-use crate::components::authentication::tech_admin_auth::{register_tech_admin, verify_tech_admin_login};
+use crate::components::authentication::super_admin_auth::{verify_super_admin_login, require_super_admin_role, require_super_admin_or_paralegal};
+use crate::components::authentication::tech_admin_auth::verify_tech_admin_login;
+use crate::components::authentication::paralegal_auth::verify_paralegal_login;
 use crate::components::api::lawyer_onboarding::{list_pending, get_detail, approve_lawyer, reject_lawyer, delete_lawyer};
 use crate::components::api::tech_admin_onboarding::{
     list_pending_tech_admins, get_tech_admin_detail, approve_tech_admin, reject_tech_admin,
@@ -39,6 +41,13 @@ use crate::components::api::support_tickets::{
 use crate::components::api::superadmin_screening::{list_screenings, get_screening, approve_screening, reject_screening};
 use crate::components::api::approval_status::get_approval_status;
 use crate::components::api::badge::get_lawyer_badge;
+use crate::components::api::user_invites::{
+    create_invite, list_invites, revoke_invite, get_invite, redeem_invite,
+};
+use crate::components::api::tab_permissions::{
+    get_tab_permissions, update_tab_permissions, get_my_tab_permissions,
+};
+use crate::components::api::audit_logs::list_audit_logs;
 
 use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyers, log_location, get_lawyer_unavailable_slots, get_my_unavailable_slots, add_unavailable_slot, add_booked_slot, get_user_bookings_from_a_lawyer, update_unavailable_slot, cancel_unavailable_slot, get_my_bookings, confirm_booking, decline_booking, store_probono_docs, get_approved_lawyers_resources, get_all_unavailable_slots};
 use crate::components::database::database_admin::{get_user_room, get_user_info, get_data, fetch_approvals, approve_request, reject_request};
@@ -185,6 +194,22 @@ async fn main() -> std::io::Result<()> {
         .filter(|s| !s.is_empty())
         .collect();
 
+    // Per-IP rate limiting (defense-in-depth beneath the operator's Caddy-layer limits, per
+    // the security doc §2.1) scoped only to the new abuse-prone endpoints: invite
+    // lookup/redemption (token-guessing/replay) and ticket filing (now open to every
+    // authenticated role, so it needs a flood guard it didn't need while lawyer/super_admin
+    // only). Not a global limiter.
+    let invite_governor_conf = GovernorConfigBuilder::default()
+        .per_second(2)
+        .burst_size(10)
+        .finish()
+        .expect("failed to build invite rate-limit config");
+    let ticket_governor_conf = GovernorConfigBuilder::default()
+        .per_second(1)
+        .burst_size(20)
+        .finish()
+        .expect("failed to build ticket rate-limit config");
+
     // App factory closure
     let app_factory = move || {
         let cors_origins = cors_origins.clone();
@@ -243,11 +268,15 @@ async fn main() -> std::io::Result<()> {
                             .route("/conversations/{id}/read", web::post().to(mark_read))
                     )
 
-                    // Super Admin — Lawyer Onboarding
+                    // Super Admin + Paralegal — Lawyer Onboarding ("Investigation of Lawyer",
+                    // including affidavit review, which is part of this same detail view).
+                    // Paralegal access is enforced HERE, at the middleware layer -- the
+                    // Host-editable tab matrix (persona_tab_permissions) only controls
+                    // sidebar visibility and never grants data access by itself (ASVS A01).
                     .service(
                         // Protected routes (require a valid Bearer token, enforced by middleware)
                         web::scope("/superadmin/lawyers")
-                            .wrap(from_fn(require_super_admin_role))
+                            .wrap(from_fn(require_super_admin_or_paralegal))
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("", web::get().to(list_pending))
                             .route("/{npub}/approve", web::post().to(approve_lawyer))
@@ -256,16 +285,57 @@ async fn main() -> std::io::Result<()> {
                             .route("/{npub}", web::get().to(get_detail))
                     )
 
-                    // Super Admin — Certificate of Indigency Screening
+                    // Super Admin + Paralegal — Certificate of Indigency Screening
+                    // ("Eyeball of Certifications"). Same paralegal-access rationale as above.
                     .service(
                         // Protected routes (require a valid Bearer token, enforced by middleware)
                         web::scope("/superadmin/screenings")
-                            .wrap(from_fn(require_super_admin_role))
+                            .wrap(from_fn(require_super_admin_or_paralegal))
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("", web::get().to(list_screenings))
                             .route("/{id}/approve", web::post().to(approve_screening))
                             .route("/{id}/reject", web::post().to(reject_screening))
                             .route("/{id}", web::get().to(get_screening))
+                    )
+
+                    // Super Admin — Account invites (Tech Admin / Paralegal provisioning)
+                    .service(
+                        web::scope("/superadmin/invites")
+                            .wrap(from_fn(require_super_admin_role))
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("", web::post().to(create_invite))
+                            .route("", web::get().to(list_invites))
+                            .route("/{id}/revoke", web::post().to(revoke_invite))
+                    )
+
+                    // Public invite lookup/redemption -- rate-limited (token-guessing/replay
+                    // defense-in-depth; 32-byte tokens already make enumeration infeasible).
+                    .service(
+                        web::scope("/invites")
+                            .wrap(Governor::new(&invite_governor_conf))
+                            .route("/redeem", web::post().to(redeem_invite))
+                            .route("/{token}", web::get().to(get_invite))
+                    )
+
+                    // Host-editable persona -> dashboard tab visibility matrix
+                    .service(
+                        web::scope("/superadmin/tab_permissions")
+                            .wrap(from_fn(require_super_admin_role))
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("", web::get().to(get_tab_permissions))
+                            .route("", web::put().to(update_tab_permissions))
+                    )
+                    .service(
+                        web::resource("/tab_permissions/me")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route(web::get().to(get_my_tab_permissions))
+                    )
+
+                    // Structured audit log (gated tech_admin/super_admin inline in the handler)
+                    .service(
+                        web::resource("/audit_logs")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route(web::get().to(list_audit_logs))
                     )
 
 
@@ -293,9 +363,11 @@ async fn main() -> std::io::Result<()> {
                     .route("/login/verify_lawyer", web::post().to(verify_lawyer_login))
                     // Super Admin Authentication
                     .route("/login/verify_super_admin", web::post().to(verify_super_admin_login))
-                    // Tech Admin Authentication
-                    .route("/tech_admin/signup", web::post().to(register_tech_admin))
+                    // Tech Admin Authentication — self-registration removed; account
+                    // creation is invite-only via POST /api/invites/redeem.
                     .route("/login/verify_tech_admin", web::post().to(verify_tech_admin_login))
+                    // Paralegal Authentication — invite-only, same as Tech Admin.
+                    .route("/login/verify_paralegal", web::post().to(verify_paralegal_login))
 
                     // Requires a valid Bearer token; promote_user derives the npub from the token, not the body.
                     .service(
@@ -337,8 +409,12 @@ async fn main() -> std::io::Result<()> {
                     // Support Tickets
                     // Protected routes (require a valid Bearer token, enforced by middleware);
                     // per-route role checks (lawyer/tech_admin/head/super_admin) still happen inline in the handlers.
+                    // Rate-limited: universal escalation (Part 7) opens create_ticket to every
+                    // authenticated role, so this scope needs a flood guard it didn't need
+                    // while filing was lawyer/super_admin only.
                     .service(
                         web::scope("/tickets")
+                            .wrap(Governor::new(&ticket_governor_conf))
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("", web::post().to(create_ticket))
                             .route("", web::get().to(list_tickets))
@@ -372,7 +448,7 @@ async fn main() -> std::io::Result<()> {
                         .route("/lawyer_unavailable_slots", web::get().to(get_my_unavailable_slots))
                         .service(
                             web::scope("/admin")
-                                .wrap(from_fn(require_super_admin_role))
+                                .wrap(from_fn(require_super_admin_or_paralegal))
                                 .route("/all_unavailable_slots", web::get().to(get_all_unavailable_slots))
                         )
                         .route("/add_booked_slot", web::post().to(add_booked_slot))

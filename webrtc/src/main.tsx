@@ -5,6 +5,11 @@ import 'bootstrap/dist/css/bootstrap.min.css';
 import './index.css'
 import Routes from './components/Routes/Routes.tsx'
 import { AlertProvider } from './components/Utils/AlertContext.tsx'
+import ErrorBoundary from './components/ErrorHandling/ErrorBoundary.tsx'
+import EscalationWidget from './components/ErrorHandling/EscalationWidget.tsx'
+import { installGlobalErrorListeners } from './components/ErrorHandling/errorRingBuffer.ts'
+
+installGlobalErrorListeners()
 
 // Shadow scale: near-flat. Borders define surfaces; shadows only for
 // floating layers (menus, dialogs, tooltips).
@@ -154,7 +159,10 @@ createRoot(document.getElementById('root')!).render(
     <ThemeProvider theme={theme}>
       <CssBaseline />
       <AlertProvider>
-        <Routes />
+        <ErrorBoundary>
+          <Routes />
+          <EscalationWidget />
+        </ErrorBoundary>
       </AlertProvider>
     </ThemeProvider>
   </StrictMode>,
