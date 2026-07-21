@@ -1,0 +1,227 @@
+import { createTheme, Theme } from '@mui/material/styles';
+import { Shadows } from '@mui/material/styles';
+
+export type ThemeMode = 'light' | 'dark';
+
+declare module '@mui/material/styles' {
+  interface Palette {
+    practiceAreas: {
+      corporate: string;
+      litigation: string;
+      family: string;
+      realEstate: string;
+      labor: string;
+      immigration: string;
+      criminal: string;
+    };
+  }
+  interface PaletteOptions {
+    practiceAreas?: {
+      corporate: string;
+      litigation: string;
+      family: string;
+      realEstate: string;
+      labor: string;
+      immigration: string;
+      criminal: string;
+    };
+  }
+}
+
+/**
+ * Builds the light or dark variant of the app theme. Light values are the
+ * original parchment/brown/teal palette; dark values are a first pass
+ * (same brand hues, inverted surfaces) — expect a contrast/polish revisit
+ * once real design-context drops arrive for each redesigned view.
+ */
+export function buildTheme(mode: ThemeMode): Theme {
+  const isDark = mode === 'dark';
+
+  // Shadow scale: near-flat. Borders define surfaces; shadows only for
+  // floating layers (menus, dialogs, tooltips). Dark mode swaps the border
+  // overlay to a light-on-dark rgba and deepens the drop shadows so they
+  // stay visible against a dark background.
+  const none = 'none';
+  const ring = isDark
+    ? '0 0 0 1px rgba(255,255,255,0.08)'
+    : '0 0 0 1px rgba(0,0,0,0.06)';
+  const low = isDark
+    ? '0 1px 4px rgba(0,0,0,0.4), 0 0 0 1px rgba(255,255,255,0.06)'
+    : '0 1px 4px rgba(0,0,0,0.06), 0 0 0 1px rgba(0,0,0,0.04)';
+  const mid = isDark
+    ? '0 4px 16px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.06)'
+    : '0 4px 16px rgba(0,0,0,0.08), 0 0 0 1px rgba(0,0,0,0.04)';
+  const high = isDark
+    ? '0 8px 30px rgba(0,0,0,0.6), 0 0 0 1px rgba(255,255,255,0.08)'
+    : '0 8px 30px rgba(0,0,0,0.10), 0 0 0 1px rgba(0,0,0,0.04)';
+
+  const customShadows: Shadows = [
+    none, ring, ring, low, low, low, low, low,
+    mid, mid, mid, mid, mid,
+    high, high, high, high, high, high, high, high, high, high, high, high,
+  ];
+
+  const cardBorder = isDark ? '1px solid rgba(255,255,255,0.08)' : '1px solid rgba(0,0,0,0.08)';
+  const dialogShadow = isDark
+    ? '0 8px 30px rgba(0,0,0,0.6), 0 0 0 1px rgba(255,255,255,0.08)'
+    : '0 8px 30px rgba(0,0,0,0.12), 0 0 0 1px rgba(0,0,0,0.06)';
+
+  return createTheme({
+    // ── Typography ────────────────────────────────────────────────────────
+    typography: {
+      fontFamily: '"Libre Franklin", system-ui, Helvetica, Arial, sans-serif',
+      h1: { fontFamily: '"Cormorant Garamond", Georgia, serif', fontWeight: 600 },
+      h2: { fontFamily: '"Cormorant Garamond", Georgia, serif', fontWeight: 600 },
+      h3: { fontFamily: '"Cormorant Garamond", Georgia, serif', fontWeight: 600 },
+      h4: { fontFamily: '"Cormorant Garamond", Georgia, serif', fontWeight: 500 },
+      h5: { fontFamily: '"Cormorant Garamond", Georgia, serif', fontWeight: 500 },
+      h6: { fontFamily: '"Cormorant Garamond", Georgia, serif', fontWeight: 500 },
+    },
+
+    // ── Shape ─────────────────────────────────────────────────────────────
+    shape: {
+      borderRadius: 6,
+    },
+
+    // ── Palette ───────────────────────────────────────────────────────────
+    palette: {
+      mode,
+      primary: isDark
+        ? {
+            main: '#C08A6C',
+            dark: '#8C5C46',
+            light: 'rgba(192, 138, 108, 0.16)',
+            contrastText: '#1A1210',
+          }
+        : {
+            main: '#8C5C46',
+            dark: '#6E4636',
+            light: 'rgba(140, 92, 70, 0.12)',
+            contrastText: '#FFFFFF',
+          },
+      divider: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(16, 45, 55, 0.08)',
+      background: isDark
+        ? {
+            default: '#12181B', // Deep teal-black
+            paper: '#1B2328',   // Slightly lighter panel
+          }
+        : {
+            default: '#F7EDE4', // Parchment
+            paper: '#FFFFFF',   // White Paper
+          },
+      text: isDark
+        ? {
+            primary: '#F2ECE4',   // Parchment ink
+            secondary: '#A9B7BC', // Muted light teal
+            disabled: 'rgba(242, 236, 228, 0.5)',
+          }
+        : {
+            primary: '#102D37',   // Teal ink
+            secondary: '#55707A', // Light Teal
+            disabled: 'rgba(16, 45, 55, 0.5)',
+          },
+      success: isDark
+        ? { main: '#5FA085', dark: '#3E7D62', light: 'rgba(95, 160, 133, 0.16)', contrastText: '#0E1512' }
+        : { main: '#3E7D62', dark: '#2d5f4a', light: 'rgba(62, 125, 98, 0.12)', contrastText: '#FFFFFF' },
+      warning: isDark
+        ? { main: '#D6A64A', dark: '#B5872B', light: 'rgba(214, 166, 74, 0.16)', contrastText: '#1A1400' }
+        : { main: '#B5872B', dark: '#8a6620', light: 'rgba(181, 135, 43, 0.12)', contrastText: '#FFFFFF' },
+      error: isDark
+        ? { main: '#D66B4F', dark: '#B0472F', light: 'rgba(214, 107, 79, 0.16)', contrastText: '#1A0C08' }
+        : { main: '#B0472F', dark: '#853624', light: 'rgba(176, 71, 47, 0.12)', contrastText: '#FFFFFF' },
+      info: isDark
+        ? { main: '#5B9BB8', dark: '#2A6E8C', light: 'rgba(91, 155, 184, 0.16)', contrastText: '#081217' }
+        : { main: '#2A6E8C', dark: '#1f526a', light: 'rgba(42, 110, 140, 0.12)', contrastText: '#FFFFFF' },
+      practiceAreas: {
+        corporate: '#8C5C46',
+        litigation: '#17414F',
+        family: '#3E7D62',
+        realEstate: '#2A6E8C',
+        labor: '#B5872B',
+        immigration: '#A9822F',
+        criminal: '#B0472F',
+      },
+    },
+
+    // ── Shadows ───────────────────────────────────────────────────────────
+    shadows: customShadows,
+
+    // ── Component overrides ──────────────────────────────────────────────
+    components: {
+      MuiButton: {
+        defaultProps: {
+          disableElevation: true,
+        },
+        styleOverrides: {
+          root: {
+            boxShadow: 'none',
+            '&:hover': { boxShadow: 'none' },
+            '&:active': { boxShadow: 'none' },
+            '&.Mui-focusVisible': { boxShadow: 'none' },
+          },
+        },
+      },
+      MuiCard: {
+        styleOverrides: {
+          root: {
+            boxShadow: 'none',
+            border: cardBorder,
+          },
+        },
+      },
+      MuiPaper: {
+        styleOverrides: {
+          root: {
+            backgroundImage: 'none',
+          },
+        },
+      },
+      MuiChip: {
+        styleOverrides: {
+          root: {
+            borderRadius: 4,
+          },
+        },
+      },
+      MuiLinearProgress: {
+        styleOverrides: {
+          root: {
+            borderRadius: 4,
+          },
+        },
+      },
+      MuiAlert: {
+        styleOverrides: {
+          root: {
+            borderRadius: 6,
+          },
+        },
+      },
+      MuiTooltip: {
+        styleOverrides: {
+          tooltip: {
+            borderRadius: 4,
+            fontSize: '0.72rem',
+          },
+        },
+      },
+      MuiDialog: {
+        styleOverrides: {
+          paper: {
+            boxShadow: dialogShadow,
+          },
+        },
+      },
+      MuiOutlinedInput: {
+        styleOverrides: {
+          root: {
+            borderRadius: 6,
+          },
+        },
+      },
+    },
+  });
+}
+
+export const lightTheme = buildTheme('light');
+export const darkTheme = buildTheme('dark');

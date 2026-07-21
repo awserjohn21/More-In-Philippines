@@ -1,11 +1,14 @@
 import React, { useEffect, useState } from "react";
 import { Navigate, useLocation } from "react-router-dom";
+import { ThemeProvider } from "@mui/material";
 import api from "../Utils/apiClient";
 import { getActiveAuthContext } from "../Utils/AuthContext";
 import { silentSuperAdminLogin } from "../Utils/superAdminSilentAuth";
 import { silentTechAdminLogin } from "../Utils/techAdminSilentAuth";
 import { silentParalegalLogin } from "../Utils/paralegalSilentAuth";
 import { useTokenState } from "../States/AuthStates";
+import { useThemeState } from "../States/ThemeState";
+import { lightTheme, darkTheme } from "../../theme";
 
 interface ProtectedRouteProps {
   children: React.ReactElement;
@@ -31,6 +34,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   const location = useLocation();
   const [isAuth, setIsAuth] = useState<boolean | null>(null);
   const { setAccessToken, setNpub } = useTokenState((state) => state);
+  const mode = useThemeState((state) => state.mode);
 
   useEffect(() => {
     let cancelled = false;
@@ -105,7 +109,11 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
     );
   }
 
-  return children;
+  return (
+    <ThemeProvider theme={mode === "dark" ? darkTheme : lightTheme}>
+      {children}
+    </ThemeProvider>
+  );
 };
 
 export default ProtectedRoute;
