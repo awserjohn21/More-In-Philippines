@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Navigate, useLocation } from "react-router-dom";
-import { ThemeProvider } from "@mui/material";
+import { ThemeProvider, CssBaseline } from "@mui/material";
 import api from "../Utils/apiClient";
 import { getActiveAuthContext } from "../Utils/AuthContext";
 import { silentSuperAdminLogin } from "../Utils/superAdminSilentAuth";
@@ -111,6 +111,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
 
   return (
     <ThemeProvider theme={mode === "dark" ? darkTheme : lightTheme}>
+      <CssBaseline />
       {children}
     </ThemeProvider>
   );

@@ -92,7 +92,7 @@ function Profile() {
         : "";
 
     return (
-        <Box sx={{ minHeight: "100vh", bgcolor: "grey.50", py: 5 }}>
+        <Box sx={{ minHeight: "100vh", bgcolor: "background.default", py: 5 }}>
             <Box sx={{ maxWidth: 800, mx: "auto", px: { xs: 2, sm: 3 } }}>
                 <Button
                     startIcon={<ArrowBackIcon />}

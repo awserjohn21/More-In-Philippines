@@ -6,7 +6,8 @@ import {
   Button,
   Avatar,
   Stack,
-  IconButton,
+  FormControlLabel,
+  Switch,
 } from "@mui/material";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import CheckIcon from "@mui/icons-material/Check";
@@ -18,6 +19,7 @@ import { publishMetadataExtension } from "../../Utils/NostrUtilsExt";
 import { uploadMedia } from "../../Utils/mediaUpload";
 import { useNostrState } from "../../States/NostrStates";
 import { showAlert } from "../../Utils/AlertContext";
+import { useThemeState } from "../../States/ThemeState";
 
 interface Props {
   name: string;
@@ -64,13 +66,7 @@ export default function AccountSettings({
   const { serverType } = useNostrState();
   const [file, setFile] = useState<File | null>(null);
   const [bannerFile, setBannerFile] = useState<File | null>(null);
-  const [npubCopied, setNpubCopied] = useState(false);
-
-  const copyNpub = () => {
-    navigator.clipboard.writeText(npub);
-    setNpubCopied(true);
-    setTimeout(() => setNpubCopied(false), 1500);
-  };
+  const { mode, toggleMode } = useThemeState((state) => state);
 
   const profileInputRef = useRef<HTMLInputElement>(null);
   const bannerInputRef = useRef<HTMLInputElement>(null);
@@ -240,50 +236,20 @@ export default function AccountSettings({
           fullWidth
           size="small"
         />
-        {/* Public key (npub) — read-only identity, copyable */}
-        <Box>
-          <Typography
-            variant="caption"
-            sx={{
-              fontWeight: 600,
-              textTransform: "uppercase",
-              letterSpacing: 0.5,
-              color: "text.secondary",
-              display: "block",
-              mb: 1,
-            }}
-          >
-            Public Key (npub)
-          </Typography>
-          <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
-            <TextField
-              value={npub}
-              fullWidth
-              size="small"
-              slotProps={{
-                input: {
-                  readOnly: true,
-                  style: { fontFamily: "monospace", fontSize: "0.78rem" },
-                },
-              }}
-            />
-            <IconButton
-              onClick={copyNpub}
-              size="small"
-              sx={{
-                border: "1px solid",
-                borderColor: npubCopied ? "success.main" : "divider",
-                borderRadius: 1,
-                px: 1.5,
-                flexShrink: 0,
-                color: npubCopied ? "success.main" : "text.secondary",
-                transition: "color 200ms, border-color 200ms",
-              }}
-            >
-              {npubCopied ? <CheckIcon fontSize="small" /> : <ContentCopyIcon fontSize="small" />}
-            </IconButton>
-          </Box>
-        </Box>
+        <TextField
+          label="Lightning URL"
+          value={lnUrl}
+          onChange={(e) => setLnUrl(e.target.value)}
+          fullWidth
+          size="small"
+        />
+
+        {/* TEMPORARY test toggle — remove/relocate once a design drop
+            specifies where dark mode should actually be surfaced. */}
+        <FormControlLabel
+          control={<Switch checked={mode === "dark"} onChange={toggleMode} />}
+          label="Dark mode (test)"
+        />
 
         <Button
           type="submit"
