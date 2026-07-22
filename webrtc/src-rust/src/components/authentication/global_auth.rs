@@ -613,7 +613,7 @@ pub async fn extract_jti(token: &str) -> Option<String> {
 /// 
 /// Validates the `refresh_token` cookie, checks its JTI against the database,
 /// issues a new pair of access and refresh tokens (rotation), and updates the DB.
-pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
+pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> Result<HttpResponse, ApiError> {
     let auth_context = req
         .headers()
         .get("X-Auth-Context")
@@ -625,16 +625,16 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
         Some("client") => "refresh_token_client",
         _ => {
             warn!("[AUTH] refresh request missing or invalid X-Auth-Context header");
-            return HttpResponse::Unauthorized().body("Missing auth context");
+            return Err(ApiError::Unauthorized("Missing auth context".into()));
         }
     };
-    
+
     // Read cookie
     let cookie = match req.cookie(refresh_cookie_name) {
         Some(c) => c,
         None => {
             warn!(cookie = refresh_cookie_name, "[AUTH] refresh cookie missing");
-            return HttpResponse::Unauthorized().body("No refresh token cookie");
+            return Err(ApiError::Unauthorized("No refresh token cookie".into()));
         }
     };
 
@@ -653,7 +653,7 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
         Ok(td) => td,
         Err(e) => {
             warn!(error = ?e, "[AUTH] invalid refresh token");
-            return HttpResponse::Unauthorized().body("Invalid refresh token");
+            return Err(ApiError::Unauthorized("Invalid refresh token".into()));
         }
     };
 
@@ -662,7 +662,7 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
     // Ensure this is a refresh token
     if claims.token_type != "refresh" {
         warn!(user_id = claims.user_id, token_type = %claims.token_type, "[AUTH] non-refresh token used on refresh endpoint");
-        return HttpResponse::Unauthorized().body("Not a refresh token");
+        return Err(ApiError::Unauthorized("Not a refresh token".into()));
     }
 
     let user_id = claims.user_id;
@@ -672,92 +672,83 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
         Some(j) => j,
         None => {
             warn!(user_id, "[AUTH] refresh token missing jti");
-            return HttpResponse::Unauthorized().body("Missing JTI in token");
+            return Err(ApiError::Unauthorized("Missing JTI in token".into()));
         }
     };
 
     // Verify JTI in DB
-    let db_row = match sqlx::query!(
+    let db_row = sqlx::query!(
         "SELECT token_hash, expires_at FROM refresh_tokens WHERE user_id = $1",
         user_id as i64
     )
     .fetch_optional(pool.get_ref())
     .await
-    {
-        Ok(r) => r,
-        Err(e) => {
-            error!(error = ?e, user_id, "[AUTH] db error while checking refresh token");
-            return HttpResponse::InternalServerError().body("DB error");
-        }
-    };
+    .map_err(|e| {
+        error!(error = ?e, user_id, "[AUTH] db error while checking refresh token");
+        ApiError::Db(e)
+    })?;
 
     let row = match db_row {
         Some(r) => r,
         None => {
             warn!(user_id, "[AUTH] no refresh token stored in db");
-            return HttpResponse::Unauthorized().body("No refresh token stored");
+            return Err(ApiError::Unauthorized("No refresh token stored".into()));
         }
     };
 
     // compare jti
     if row.token_hash != jti {
         warn!(user_id, "[AUTH] refresh token mismatch");
-        return HttpResponse::Unauthorized().body("Refresh token mismatch");
+        return Err(ApiError::Unauthorized("Refresh token mismatch".into()));
     }
 
     // check expiration using epoch to avoid sqlx mapping issues
     let now_ts = chrono::Utc::now().timestamp();
     // Fetch expires_at as epoch seconds (bigint) to avoid numeric mapping issues
-    let expires_epoch_opt: Option<i64> = match sqlx::query_scalar!(
+    let expires_epoch_opt: Option<i64> = sqlx::query_scalar!(
         "SELECT (EXTRACT(EPOCH FROM expires_at))::bigint FROM refresh_tokens WHERE user_id = $1",
         user_id as i64
     )
     .fetch_optional(pool.get_ref())
     .await
-    {
-        Ok(opt) => opt.flatten(),
-        Err(e) => {
-            error!(error = ?e, user_id, "[AUTH] db error while reading refresh token expiry");
-            return HttpResponse::InternalServerError().body("DB error");
-        }
-    };
+    .map_err(|e| {
+        error!(error = ?e, user_id, "[AUTH] db error while reading refresh token expiry");
+        ApiError::Db(e)
+    })?
+    .flatten();
 
     if let Some(exp_secs) = expires_epoch_opt {
         if exp_secs < now_ts {
             warn!(user_id, "[AUTH] refresh token expired");
-            return HttpResponse::Unauthorized().body("Refresh token expired");
+            return Err(ApiError::Unauthorized("Refresh token expired".into()));
         }
     } else {
         warn!(user_id, "[AUTH] refresh token expiry missing");
-        return HttpResponse::Unauthorized().body("Refresh token expired");
+        return Err(ApiError::Unauthorized("Refresh token expired".into()));
     }
 
     // At this point, the refresh token is valid. Issue a new access token (and rotate refresh token).
     let npub = claims.sub.clone();
     let role = claims.role.clone();
 
-    let new_access = match create_jwt(npub.clone(), user_id, role.clone(), crate::components::enums::auth::TokenType::Access) {
-        Ok(t) => t,
-        Err(e) => {
+    let new_access = create_jwt(npub.clone(), user_id, role.clone(), crate::components::enums::auth::TokenType::Access)
+        .map_err(|e| {
             error!(error = ?e, user_id, "[AUTH] failed to create access token");
-            return HttpResponse::InternalServerError().body("Failed to create access token");
-        }
-    };
+            ApiError::Internal("Failed to create access token".into())
+        })?;
 
     // Rotate refresh token: create new refresh JWT with new JTI
-    let new_refresh = match create_jwt(npub.clone(), user_id, role.clone(), crate::components::enums::auth::TokenType::Refresh) {
-        Ok(t) => t,
-        Err(e) => {
+    let new_refresh = create_jwt(npub.clone(), user_id, role.clone(), crate::components::enums::auth::TokenType::Refresh)
+        .map_err(|e| {
             error!(error = ?e, user_id, "[AUTH] failed to create refresh token");
-            return HttpResponse::InternalServerError().body("Failed to create refresh token");
-        }
-    };
+            ApiError::Internal("Failed to create refresh token".into())
+        })?;
 
     let new_jti = match extract_jti(&new_refresh).await {
         Some(j) => j,
         None => {
             error!(user_id, "[AUTH] failed to extract jti from new refresh token");
-            return HttpResponse::InternalServerError().body("Failed to create refresh token");
+            return Err(ApiError::Internal("Failed to create refresh token".into()));
         }
     };
 
@@ -765,7 +756,7 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
     let created_at = chrono::Utc::now();
 
     // Update DB
-    match sqlx::query!(
+    sqlx::query!(
         "INSERT INTO refresh_tokens (user_id, token_hash, created_at, expires_at) VALUES ($1, $2, $3, $4) ON CONFLICT (user_id) DO UPDATE SET token_hash = EXCLUDED.token_hash, created_at = EXCLUDED.created_at, expires_at = EXCLUDED.expires_at",
         user_id as i64,
         new_jti,
@@ -774,15 +765,12 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
     )
     .execute(pool.get_ref())
     .await
-    {
-        Ok(_) => {
-            info!(user_id, "[AUTH] refresh token rotated successfully");
-        }
-        Err(e) => {
-            error!(error = ?e, user_id, "[AUTH] failed to update refresh token in db");
-            return HttpResponse::InternalServerError().body("DB error");
-        }
-    }
+    .map_err(|e| {
+        error!(error = ?e, user_id, "[AUTH] failed to update refresh token in db");
+        ApiError::Db(e)
+    })?;
+
+    info!(user_id, "[AUTH] refresh token rotated successfully");
 
     // Build refresh cookie
     // let use_https = std::env::var("USE_HTTPS").unwrap_or_else(|_| "true".into()) == "true";
@@ -796,8 +784,8 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
         .expires(OffsetDateTime::now_utc() + Duration::days(30))
         .finish();
 
-    HttpResponse::Ok()
+    Ok(HttpResponse::Ok()
         .cookie(refresh_cookie)
-        .json(serde_json::json!({"token": new_access}))
+        .json(serde_json::json!({"token": new_access})))
 }
 
