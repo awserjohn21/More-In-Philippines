@@ -52,7 +52,10 @@ fn invite_ttl_hours() -> i64 {
 }
 
 fn invite_link_base() -> String {
-    std::env::var("FRONTEND_BASE_URL").unwrap_or_else(|_| "http://localhost:5173".to_string())
+    // https, not http: vite.config.ts attaches TLS certs to the dev server unconditionally
+    // (not gated by USE_HTTPS), so a plain-http fallback produces a link the frontend can't
+    // actually serve.
+    std::env::var("FRONTEND_BASE_URL").unwrap_or_else(|_| "https://localhost:5173".to_string())
 }
 
 /// POST /api/superadmin/invites — create a new invite. Super Admin ("Host") only.
