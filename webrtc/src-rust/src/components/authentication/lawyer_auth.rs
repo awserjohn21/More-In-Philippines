@@ -1,4 +1,8 @@
+<<<<<<< HEAD
 use actix_web::{web, HttpRequest, HttpResponse};
+=======
+use actix_web::{http::StatusCode, web, HttpRequest, HttpMessage, HttpResponse, Responder};
+>>>>>>> 4e114380a (use impl from request with claims)
 
 use std::{str::FromStr};
 use bardecoder::{default_decoder};
@@ -27,10 +31,11 @@ use crate::components::structs::auth::{
     Payload, 
     NostrEventPayload,
     VerificationResponse,
+    Claims,
     UserInfo,
 };
 use crate::components::database::database_query::create_room_for_user;
-use crate::components::authentication::global_auth::{error_response, verify_challenge, get_or_create_user, issue_token, build_refresh_cookie, claims_from_req, AuthError};
+use crate::components::authentication::global_auth::{error_response, verify_challenge, get_or_create_user, issue_token, build_refresh_cookie, AuthError};
 
 /// `middleware::from_fn` guard for scopes that require an *approved* lawyer.
 ///
@@ -55,9 +60,10 @@ pub async fn require_approved_lawyer_role(
 ) -> Result<actix_web::dev::ServiceResponse<actix_web::body::BoxBody>, actix_web::Error> {
     
     // Extract the claims
-    let claims = match claims_from_req(req.request()) {
-        Ok(c) => c,
-        Err(_) => {
+    let maybe_claims = req.extensions().get::<Claims>().cloned();
+    let claims = match maybe_claims {
+        Some(c) => c,
+        None => {
             let resp = HttpResponse::Unauthorized().json(serde_json::json!({
                 "error": "Authentication required",
                 "code": "UNAUTHORIZED"
@@ -65,7 +71,7 @@ pub async fn require_approved_lawyer_role(
             return Ok(req.into_response(resp).map_into_boxed_body());
         }
     };
-
+    
     //  Verify lawyer status
     if claims.role != "lawyer" {
         tracing::warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] lawyer access denied");
@@ -233,11 +239,12 @@ pub async fn verify_lawyer_login(
 /// Sets `is_lawyer = true` in the DB and creates a dedicated room for them.
 /// Returns an error if the user is not found or is already a lawyer.
 pub async fn promote_user(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>,
 ) -> Result<HttpResponse, ApiError> {
     // Bearer token identity, not the request body — the caller can only ever
     // promote themselves, never an npub someone else supplies.
+<<<<<<< HEAD
     let claims = match claims_from_req(&req) {
         Ok(c) => c,
         Err(e) => return e.error_response(),
@@ -245,8 +252,11 @@ pub async fn promote_user(
 
     // 🔍 Lookup user
     debug!(npub = %claims.sub, "promoting user");
+=======
+    println!("Promoting user: {}", claims.sub);
+>>>>>>> 4e114380a (use impl from request with claims)
     let maybe_user = sqlx::query_as!(
-        UserInfo,
+        UserInfo, 
         "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url FROM users WHERE npub = $1",
         claims.sub
     )
@@ -255,7 +265,11 @@ pub async fn promote_user(
 
     let user = match maybe_user {
         Ok(Some(user)) => {
+<<<<<<< HEAD
             debug!(user_id = user.id, npub = %user.npub, is_lawyer = user.is_lawyer, "user found");
+=======
+            println!("User found: id = {}, npub = {}, is_lawyer = {}", user.id, user.npub, user.is_lawyer);
+>>>>>>> 4e114380a (use impl from request with claims)
             user
         }
         Ok(None) => {
@@ -264,13 +278,13 @@ pub async fn promote_user(
         Err(e) => return Err(ApiError::Db(e)),
     };
 
-    // 🚨 Check lawyer status
     if user.is_lawyer {
         return Ok(HttpResponse::Ok().json(serde_json::json!({
             "status": "error",
             "message": "User is already a lawyer"
         })));
     }
+<<<<<<< HEAD
 
     // ✅ Promote user to lawyer — set approval_status to pending (awaits Super Admin review)
     sqlx::query!("UPDATE users SET is_lawyer = TRUE, approval_status = 'pending' WHERE npub = $1", user.npub)
@@ -288,7 +302,33 @@ pub async fn promote_user(
         "status": "ok",
         "message": "User promoted to lawyer"
     })))
+=======
+    match sqlx::query!("UPDATE users SET is_lawyer = TRUE, approval_status = 'pending' WHERE npub = $1", user.npub)
+        .execute(pool.get_ref())
+        .await
+    {
+        Ok(_) => {
+            if let Err(e) = create_room_for_user(pool.get_ref(), user.id, &user.npub).await {
+                eprintln!("Error creating user room: {}", e);
+            }
+            HttpResponse::Ok().json(serde_json::json!({
+                "status": "ok",
+                "message": "User promoted to lawyer"
+            }))
+        }
+        Err(e) => {
+            eprintln!("DB error: {:?}", e);
+            HttpResponse::InternalServerError().json(serde_json::json!({
+                "status": "error",
+                "message": "DB error"
+            }))
+        }
+    }
+
+>>>>>>> 4e114380a (use impl from request with claims)
 }
+
+
 
 /// Decodes a base64 image string and extracts QR code content.
 /// 

@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 use actix_web::{http::StatusCode, web, HttpResponse};
 use actix_web::cookie::{Cookie, SameSite, time::{OffsetDateTime, Duration}};
 use chrono::{Utc, Duration as ChronoDuration};
@@ -111,6 +112,13 @@ pub async fn verify_super_admin_login(
         })))
 }
 
+=======
+use actix_web::{web, HttpResponse, HttpMessage};
+use tracing::warn;
+
+use crate::components::structs::auth::{VerifyLoginRequest, ChallengeStore, Claims, UserInfo};
+use crate::components::authentication::global_auth::{verify_challenge, issue_token, build_refresh_cookie, AuthError};
+>>>>>>> 4e114380a (use impl from request with claims)
 
 /// `middleware::from_fn` guard for scopes that require the `super_admin` role.
 ///
@@ -124,11 +132,12 @@ pub async fn require_super_admin_role(
     req: actix_web::dev::ServiceRequest,
     next: actix_web::middleware::Next<impl actix_web::body::MessageBody + 'static>,
 ) -> Result<actix_web::dev::ServiceResponse<actix_web::body::BoxBody>, actix_web::Error> {
-    let claims = match claims_from_req(req.request()) {
-        Ok(c) => c,
-        Err(_) => {
+    let maybe_claims = req.extensions().get::<Claims>().cloned();
+    let claims = match maybe_claims {
+        Some(c) => c,
+        None => {
             let resp = HttpResponse::Unauthorized().json(serde_json::json!({
-                "error": "Authetication required",
+                "error": "Authentication required",
                 "code": "UNAUTHORIZED"
             }));
             return Ok(req.into_response(resp).map_into_boxed_body());
