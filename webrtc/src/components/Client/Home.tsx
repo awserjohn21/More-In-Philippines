@@ -1,326 +1,387 @@
-import { useState, useEffect, useCallback } from 'react'
-import '../../App.css'
-import { Container, Row, Col, Navbar, Nav, Placeholder, Alert, Button } from 'react-bootstrap';
-import { Card, CardContent, CardActions, Avatar, Typography, Box, Button as MuiButton } from '@mui/material';
-import PersonOutlineIcon from '@mui/icons-material/PersonOutlined';
-import { useNavigate, Link } from 'react-router-dom';
-import { generateRooms } from '../../components/Utils/RoomUtils';
-import { fetchRelays, fetchServers, fetchMetadata, convertToHex } from '../Utils/NostrUtilsGlobal';
+import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  Box,
+  Container,
+  Typography,
+  Card,
+  CardContent,
+  Button,
+  AppBar,
+  Toolbar,
+  Avatar,
+  IconButton,
+  Drawer,
+  List,
+  ListItem,
+  ListItemButton,
+  ListItemText,
+  Divider,
+  useTheme,
+  useMediaQuery,
+} from '@mui/material';
+import MenuIcon from '@mui/icons-material/Menu';
+import NotificationsIcon from '@mui/icons-material/Notifications';
+import BalanceIcon from '@mui/icons-material/Balance';
 import api from '../Utils/apiClient';
 import { useTokenState } from '../States/AuthStates';
-import { useNostrState } from '../States/NostrStates';
 import { clearNamespacedAccountInfo } from '../Utils/AuthContext';
 import { clearChatCache } from '../Utils/chatCache';
 import { clearMlsStateCache } from '../Utils/mlsStateCache';
 import { resetSharedMlsEngine } from '../Utils/mlsEngineShared';
 
-const MAX_USERS = 5;
+// ── Types (Client View data contracts) ────────────────────────────────────
+type PracticeArea = 'all' | 'corporate' | 'litigation' | 'family' | 'realestate' | 'labor' | 'immigration' | 'criminal';
 
-/** Client home: lists rooms (from API + Nostr metadata), relays/servers in store, join session, logout. */
-function CHome() {
-  /** State for the list of available rooms enriched with host metadata. */
-  const [rooms, setRooms] = useState<any[]>([])
-  const [isRoomsLoading, setIsRoomsLoading] = useState<boolean>(true);
-  const [roomsError, setRoomsError] = useState<string | null>(null);
-  const [displayName, setDisplayName] = useState<string>("");
-  const navigate = useNavigate();
+interface Lawyer {
+  id: string;
+  name: string;
+  title: string;
+  area: Exclude<PracticeArea, 'all'>;
+  tags: string[];
+  rate: number;
+  years: number;
+  next: string;
+  city: string;
+  rating?: number;
+  reviews?: number;
+  image?: string;
+}
 
-  interface LoadRoomsOptions {
-    showLoading?: boolean;
-    clearError?: boolean;
+interface Consultation {
+  id: string;
+  lawyerId: string;
+  lawyerName: string;
+  date: string;
+  time: string;
+  duration: number;
+  status: 'ready' | 'upcoming' | 'completed';
+  matter?: string;
+}
+
+// ── Seed Data ─────────────────────────────────────────────────────────────
+
+const PRACTICE_AREAS: { label: string; value: PracticeArea }[] = [
+  { label: 'All Attorneys', value: 'all' },
+  { label: 'Corporate & M&A', value: 'corporate' },
+  { label: 'Litigation', value: 'litigation' },
+  { label: 'Family & Estate', value: 'family' },
+  { label: 'Real Estate', value: 'realestate' },
+  { label: 'Labor & Employment', value: 'labor' },
+  { label: 'Immigration', value: 'immigration' },
+  { label: 'Criminal Defense', value: 'criminal' },
+];
+
+const SEED_LAWYERS: Lawyer[] = [
+  {
+    id: 'law-1',
+    name: 'Sarah Martinez',
+    title: 'Corporate & M&A Attorney',
+    area: 'corporate',
+    tags: ['Securities', 'Mergers'],
+    rate: 14000,
+    years: 12,
+    next: 'Tomorrow, 2pm',
+    city: 'San Francisco, CA',
+    rating: 4.8,
+    reviews: 24,
+  },
+  {
+    id: 'law-2',
+    name: 'James Chen',
+    title: 'Litigation Specialist',
+    area: 'litigation',
+    tags: ['Civil', 'Appeals'],
+    rate: 18000,
+    years: 15,
+    next: 'Same week',
+    city: 'New York, NY',
+    rating: 4.9,
+    reviews: 31,
+  },
+  {
+    id: 'law-3',
+    name: 'Michelle Williams',
+    title: 'Family Law Attorney',
+    area: 'family',
+    tags: ['Divorce', 'Custody'],
+    rate: 12000,
+    years: 8,
+    next: 'Today, 4pm',
+    city: 'Los Angeles, CA',
+    rating: 4.7,
+    reviews: 19,
+  },
+  {
+    id: 'law-4',
+    name: 'Robert Johnson',
+    title: 'Real Estate Counsel',
+    area: 'realestate',
+    tags: ['Commercial', 'Leasing'],
+    rate: 15000,
+    years: 10,
+    next: 'Tomorrow, 10am',
+    city: 'Chicago, IL',
+    rating: 4.6,
+    reviews: 22,
+  },
+];
+
+const SEED_CONSULTATIONS: Consultation[] = [
+  {
+    id: 'cons-1',
+    lawyerId: 'law-1',
+    lawyerName: 'Sarah Martinez',
+    date: '2026-07-22',
+    time: '11:30 AM',
+    duration: 45,
+    status: 'ready',
+    matter: 'Contract Review',
+  },
+  {
+    id: 'cons-2',
+    lawyerId: 'law-3',
+    lawyerName: 'Michelle Williams',
+    date: '2026-07-23',
+    time: '2:00 PM',
+    duration: 30,
+    status: 'upcoming',
+    matter: 'Custody Agreement',
+  },
+];
+
+// ── Placeholder Components (unstyled, structure only) ───────────────────────
+
+/** Upcoming consultation ribbon (stub) */
+function UpcomingRibbon() {
+  if (!SEED_CONSULTATIONS.length || SEED_CONSULTATIONS[0].status !== 'ready') {
+    return null;
   }
+  const cons = SEED_CONSULTATIONS[0];
+  return (
+    <Box sx={{ mb: 4, p: 2, bgcolor: 'info.light', borderRadius: 1 }}>
+      <Typography variant="overline">Upcoming video conference</Typography>
+      <Typography variant="h6">{cons.lawyerName}</Typography>
+      <Typography variant="body2">{cons.date} · {cons.time}</Typography>
+      <Button variant="contained" color="primary">Join now</Button>
+    </Box>
+  );
+}
 
-  // if(rooms.length == 0){
-  //   generateRooms(setRooms);
-  // }
+/** Lawyer card (stub) */
+function LawyerCard({ lawyer }: { lawyer: Lawyer }) {
+  return (
+    <Card sx={{ mb: 2 }}>
+      <CardContent>
+        <Avatar sx={{ mb: 1, width: 56, height: 56 }}>
+          {lawyer.name.split(' ').map(n => n[0]).join('')}
+        </Avatar>
+        <Typography variant="h6">{lawyer.name}</Typography>
+        <Typography variant="body2" color="textSecondary">{lawyer.title}</Typography>
+        <Typography variant="caption">{lawyer.city}</Typography>
+        <Button variant="contained" fullWidth sx={{ mt: 2 }}>
+          Book Consultation
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}
 
-  /** Fetches the logged-in user's display name from DB and Nostr metadata. */
+/** Consultation card (stub) */
+function ConsultationCard({ consultation }: { consultation: Consultation }) {
+  return (
+    <Card sx={{ mb: 2 }}>
+      <CardContent>
+        <Typography variant="h6">{consultation.lawyerName}</Typography>
+        <Typography variant="body2">{consultation.status}</Typography>
+        <Typography variant="caption">{consultation.date} {consultation.time}</Typography>
+        <Box sx={{ mt: 2, display: 'flex', gap: 1 }}>
+          <Button variant="contained" size="small">Join</Button>
+          <Button variant="outlined" size="small">Reschedule</Button>
+        </Box>
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Filter bar (stub) */
+function FilterBar({ selectedArea, onAreaChange }: { selectedArea: PracticeArea; onAreaChange: (area: PracticeArea) => void }) {
+  return (
+    <Box sx={{ mb: 3, display: 'flex', gap: 1, overflowX: 'auto', pb: 1 }}>
+      {PRACTICE_AREAS.map(({ label, value }) => (
+        <Button
+          key={value}
+          variant={selectedArea === value ? 'contained' : 'outlined'}
+          onClick={() => onAreaChange(value)}
+          sx={{ whiteSpace: 'nowrap' }}
+        >
+          {label}
+        </Button>
+      ))}
+    </Box>
+  );
+}
+
+// ── Main Component ────────────────────────────────────────────────────────
+
+/**
+ * Client View Dashboard (Phase A — unstyled structure only)
+ * Shows upcoming consultations, lawyer roster (carousel stub), and "My Consultations" preview.
+ */
+function CHome() {
+  const navigate = useNavigate();
+  const theme = useTheme();
+  const isMobile = useMediaQuery(theme.breakpoints.down('md'));
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [selectedArea, setSelectedArea] = useState<PracticeArea>('all');
+  const [displayName, setDisplayName] = useState('');
+
+  // Fetch user display name
   useEffect(() => {
-    const fetchDisplayName = async () => {
+    const fetchUser = async () => {
       try {
-        const db_result = await api.get(`/db_api/user`);
-        const npub = db_result.data.user.npub;
-        const pubkey = convertToHex(npub);
-        const metadata = await fetchMetadata(pubkey as string);
-        const name = metadata?.display_name || metadata?.name || npub;
+        const res = await api.get('/db_api/user');
+        const name = res.data.user?.display_name || res.data.user?.npub?.slice(0, 8) || 'User';
         setDisplayName(name);
       } catch {
-        // silently fall back to "Profile" label
+        setDisplayName('User');
       }
     };
-    fetchDisplayName();
+    fetchUser();
   }, []);
 
-  /** Loads relays, servers into Nostr store and generates room list. */
-  const loadRooms = useCallback(async ({ showLoading = true, clearError = true }: LoadRoomsOptions = {}) => {
-    if (showLoading) {
-      setIsRoomsLoading(true);
-    }
-    if (clearError) {
-      setRoomsError(null);
-    }
+  // Filter lawyers by selected area
+  const filteredLawyers = selectedArea === 'all'
+    ? SEED_LAWYERS
+    : SEED_LAWYERS.filter(l => l.area === selectedArea);
 
-    const t0 = performance.now();
-
-    try {
-      const cachedRelays: string[] = JSON.parse(localStorage.getItem('relays') ?? '[]');
-      const cachedServers: string[] = JSON.parse(localStorage.getItem('servers') ?? '[]');
-
-      if (cachedRelays.length > 0) {
-        useNostrState.getState().setRelays(cachedRelays);
-        useNostrState.getState().setServers(cachedServers);
-        console.log('[rooms] relay cache hit — skipped Nostr fetch');
-      } else {
-        const [relays, servers] = await Promise.all([fetchRelays(), fetchServers()]);
-        useNostrState.getState().setRelays(relays);
-        useNostrState.getState().setServers(servers);
-        console.log(`[rooms] Nostr fetch done in ${(performance.now() - t0).toFixed(0)}ms`);
-      }
-
-      await generateRooms(setRooms);
-      console.log(`[rooms] total load time: ${(performance.now() - t0).toFixed(0)}ms`);
-      // Always clear the error on success — background polls can self-heal the UI.
-      setRoomsError(null);
-    } catch (error) {
-      console.error("Unexpected error generating rooms:", error);
-      if (showLoading) {
-        setRoomsError("We could not load rooms right now. Please try again.");
-      }
-    } finally {
-      if (showLoading) {
-        setIsRoomsLoading(false);
-      }
-    }
-  }, []);
-
-  useEffect(() => {
-    loadRooms();
-
-    // Keep room occupancy fresh so "Full" state reflects live call presence.
-    const interval = window.setInterval(() => {
-      void loadRooms({ showLoading: false, clearError: false });
-    }, 5000);
-
-    return () => {
-      window.clearInterval(interval);
-    };
-  }, [loadRooms]);
-
-
-  /** Calls logout API and navigates to /. */
-  const onLogout = async () => {
+  // Logout clears server session, local auth state, and the client-side encrypted
+  // chat/MLS caches — this must run even if the API call fails, so a user can never
+  // get stuck signed in locally after clicking logout.
+  const handleLogout = async () => {
     const npub = useTokenState.getState().npub;
+    const cleanup = () => {
+      useTokenState.getState().clearAccessToken();
+      clearNamespacedAccountInfo('client');
+      localStorage.removeItem('accountInfo');
+      if (npub) void clearChatCache(npub);
+      if (npub) void clearMlsStateCache(npub);
+      resetSharedMlsEngine();
+      navigate('/login');
+    };
     try {
-      await api.post(`/api/logout`, {}, { withCredentials: true });
-      useTokenState.getState().clearAccessToken();
-      clearNamespacedAccountInfo("client");
-      localStorage.removeItem("accountInfo");
-      if (npub) void clearChatCache(npub);
-      if (npub) void clearMlsStateCache(npub);
-      resetSharedMlsEngine();
-      navigate("/login");
-    } catch (error) {
-      console.error("Logout failed:", error);
-      useTokenState.getState().clearAccessToken();
-      clearNamespacedAccountInfo("client");
-      localStorage.removeItem("accountInfo");
-      if (npub) void clearChatCache(npub);
-      if (npub) void clearMlsStateCache(npub);
-      resetSharedMlsEngine();
-      navigate("/login");
+      await api.post('/api/logout', {}, { withCredentials: true });
+      cleanup();
+    } catch (e) {
+      console.error('Logout failed:', e);
+      cleanup();
     }
   };
 
   return (
-    <>
-      <Navbar bg="light" expand="lg" className='shadow-sm px-5' fixed='top'>
-        <Navbar.Brand as={Link} to="/home" style={{ fontWeight: 'bold', cursor: 'pointer' }}>Auto Drafter</Navbar.Brand>
-        <Navbar.Toggle aria-controls='basic-navbar-nav' />
-        <Navbar.Collapse id='basic-navbar-nav'>
-          <Nav className='ms-auto'>
-            <Nav.Link onClick={() => navigate('/lawyers')}>
-              Find a Lawyer
-            </Nav.Link>
-            <Nav.Link onClick={() => navigate('/screening/certificate-indigency')}>
-              Certificate Screening
-            </Nav.Link>
-            <Nav.Link onClick={() => navigate('/profile')}>
-              {displayName === "" ? (
-                <Placeholder animation="glow">
-                  <Placeholder xs={4} size="sm" style={{ borderRadius: "10px", minWidth: "60px", minHeight: "20px" }} />
-                </Placeholder>
-              ) : (
-                `Hi, ${displayName.split(" ")[0]}`
-              )}
-            </Nav.Link>
-            <Nav.Link onClick={onLogout}>Logout</Nav.Link>
-          </Nav>
-        </Navbar.Collapse>
-      </Navbar>
-
-      <Container fluid className='c-home-shell d-flex flex-column justify-content-center align-items-center min-vh-100' style={{ paddingTop: '72px' }}>
-        <Row className='c-home-rooms-grid w-100 px-3 align-items-stretch' aria-busy={isRoomsLoading}>
-          <h3 className='c-home-rooms-title text-center'>Rooms</h3>
-          {isRoomsLoading && (
+    <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
+      {/* Top Bar (stub) */}
+      <AppBar position="static" sx={{ bgcolor: '#102D37', color: '#FBF3EA' }}>
+        <Toolbar>
+          <BalanceIcon sx={{ mr: 2 }} />
+          <Typography variant="h6" sx={{ flex: 1 }}>main-dev Law</Typography>
+          {isMobile && (
+            <IconButton color="inherit" onClick={() => setDrawerOpen(true)}>
+              <MenuIcon />
+            </IconButton>
+          )}
+          {!isMobile && (
             <>
-              <p className='text-center text-muted mb-4 c-home-rooms-status' role='status' aria-live='polite'>Loading rooms...</p>
-              {[1, 2, 3].map((skeletonId) => (
-                <Col xs={12} md={6} lg={4} className='text-center mb-4' key={`room-skeleton-${skeletonId}`}>
-                  <div className='c-home-room-card c-home-room-card--skeleton p-3 border rounded shadow-sm'>
-                    <Placeholder as='h4' animation='glow'>
-                      <Placeholder xs={6} />
-                    </Placeholder>
-                    <Placeholder animation='glow'>
-                      <Placeholder xs={8} />
-                    </Placeholder>
-                    <Placeholder animation='glow'>
-                      <Placeholder xs={7} />
-                    </Placeholder>
-                    <Placeholder animation='glow' className='mb-3'>
-                      <Placeholder xs={5} />
-                    </Placeholder>
-                    <Placeholder.Button variant='secondary' xs={4} aria-hidden='true' />
-                  </div>
-                </Col>
-              ))}
+              <IconButton color="inherit"><NotificationsIcon /></IconButton>
+              <Button
+                color="inherit"
+                onClick={() => navigate('/profile')}
+                sx={{ ml: 2, mr: 2, textTransform: 'none' }}
+                startIcon={<Avatar data-testid="user-avatar" sx={{ width: 32, height: 32 }}>{displayName[0]}</Avatar>}
+              >
+                Hi, {displayName}
+              </Button>
+              <Button color="inherit" onClick={handleLogout}>Logout</Button>
             </>
           )}
+        </Toolbar>
+      </AppBar>
 
-          {!isRoomsLoading && roomsError && (
-            <Col xs={12} md={8} lg={6} className='mx-auto'>
-              <Alert variant='warning' className='text-center c-home-feedback-card'>
-                <p className='mb-2'>{roomsError}</p>
-                <p className='text-muted small mb-2'>Retrying automatically&hellip;</p>
-                <Button variant='outline-dark' size='sm' onClick={() => void loadRooms()}>Retry now</Button>
-                <div className='c-home-retry-bar' aria-hidden='true' />
-              </Alert>
-            </Col>
-          )}
+      {/* Mobile Drawer (stub) */}
+      <Drawer anchor="left" open={drawerOpen} onClose={() => setDrawerOpen(false)}>
+        <List sx={{ width: 250 }}>
+          <ListItem>
+            <ListItemText primary={`Hi, ${displayName}`} />
+          </ListItem>
+          <Divider />
+          <ListItemButton onClick={() => navigate('/consultations')}>
+            <ListItemText primary="My Consultations" />
+          </ListItemButton>
+          <ListItemButton onClick={() => navigate('/profile')}>
+            <ListItemText primary="Profile" />
+          </ListItemButton>
+          <ListItemButton onClick={handleLogout}>
+            <ListItemText primary="Logout" />
+          </ListItemButton>
+        </List>
+      </Drawer>
 
-          {!isRoomsLoading && !roomsError && rooms.length === 0 && (
-            <Col xs={12} md={8} lg={6} className='mx-auto text-center'>
-              <div className='c-home-feedback-card p-4 border rounded shadow-sm'>
-                <h5 className='mb-2'>No rooms available yet</h5>
-                <p className='text-muted mb-3'>Check back in a moment or refresh to try again.</p>
-                <Button variant='outline-dark' size='sm' onClick={() => void loadRooms()}>Refresh</Button>
-              </div>
-            </Col>
-          )}
+      {/* Main Content */}
+      <Container maxWidth="lg" sx={{ py: 4, flex: 1 }}>
+        {/* Upcoming Consultation Ribbon */}
+        <UpcomingRibbon />
 
-          {!isRoomsLoading && !roomsError && [...rooms].sort((a, b) => Number(b.isActive) - Number(a.isActive)).map((room) => {
-            const hostText = typeof room.host === 'string' ? room.host : String(room.host ?? 'Unknown Host');
-            const isNpubHost = hostText.startsWith('npub1');
-            const initials = isNpubHost
-              ? '?'
-              : hostText.split(' ').filter(Boolean).map((w: string) => w[0]).join('').toUpperCase().slice(0, 2);
-            // Distinct avatar colors for visual variety — intentional design palette, not status colors.
-            const AVATAR_PALETTE = ['#1e3a5f', '#0f766e', '#6d28d9', '#b45309', '#be123c'];
-            const avatarBg = AVATAR_PALETTE[Number(room.id) % AVATAR_PALETTE.length] ?? AVATAR_PALETTE[0];
+        {/* Section: Choose your Counsel */}
+        <Typography variant="h5" sx={{ mb: 1 }}>Choose your counsel</Typography>
+        <Typography variant="body2" sx={{ mb: 3, color: 'textSecondary' }}>
+          {filteredLawyers.length} available
+        </Typography>
 
-            return (
-              <Col xs={12} md={6} lg={4} className='mb-4 px-2' key={room.id}>
-                <Card
-                  elevation={0}
-                  sx={{
-                    borderRadius: 2,
-                    border: 1,
-                    borderColor: 'divider',
-                    borderLeft: '4px solid',
-                    borderLeftColor: room.isActive ? 'success.main' : 'divider',
-                    height: '100%',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    transition: 'transform 180ms ease, box-shadow 180ms ease',
-                    '&:hover': { transform: 'translateY(-3px)', boxShadow: '0 12px 24px rgba(15,23,42,0.10)' },
-                    '@keyframes roomCardEnter': {
-                      from: { opacity: 0, transform: 'translateY(8px)' },
-                      to: { opacity: 1, transform: 'translateY(0)' },
-                    },
-                    animation: 'roomCardEnter 260ms ease both',
-                  }}
-                >
-                  <CardContent sx={{ flex: 1, p: 2.5 }}>
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, mb: 2 }}>
-                      <Avatar sx={{ bgcolor: avatarBg, width: 44, height: 44, fontSize: '0.9rem', fontWeight: 700, flexShrink: 0 }}>
-                        {initials}
-                      </Avatar>
-                      <Box sx={{ minWidth: 0 }}>
-                        <Typography
-                          variant='subtitle1'
-                          title={hostText}
-                          noWrap={!isNpubHost}
-                          sx={{
-                            fontWeight: 700,
-                            color: 'text.primary',
-                            lineHeight: 1.25,
-                            ...(isNpubHost && { fontFamily: 'monospace', fontSize: '0.78rem', color: 'text.secondary', whiteSpace: 'normal', wordBreak: 'break-all' }),
-                          }}
-                        >
-                          {hostText}
-                        </Typography>
-                        <Typography variant='caption' color='text.secondary'>
-                          Room #{room.roomName}
-                        </Typography>
-                      </Box>
-                    </Box>
+        {/* Filter Bar */}
+        <FilterBar selectedArea={selectedArea} onAreaChange={setSelectedArea} />
 
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
-                      <Box sx={{
-                        width: 8,
-                        height: 8,
-                        borderRadius: '50%',
-                        bgcolor: room.isActive ? 'success.main' : 'text.disabled',
-                        flexShrink: 0,
-                        ...(room.isActive && {
-                          '@keyframes livePulse': {
-                            '0%': { boxShadow: '0 0 0 0 rgba(22,163,74,0.55)' },
-                            '70%': { boxShadow: '0 0 0 6px rgba(22,163,74,0)' },
-                            '100%': { boxShadow: '0 0 0 0 rgba(22,163,74,0)' },
-                          },
-                          animation: 'livePulse 1.8s ease-out infinite',
-                        }),
-                      }} />
-                      <Typography variant='body2' sx={{ fontWeight: 500, color: room.isActive ? 'success.dark' : 'text.disabled' }}>
-                        {room.isActive ? 'Active' : 'Inactive'}
-                      </Typography>
-                    </Box>
+        {/* Lawyer Roster (carousel stub — will be replaced with Glide.js) */}
+        <Box data-testid="lawyer-roster" sx={{ mb: 4, p: 2, bgcolor: 'action.hover', borderRadius: 1, textAlign: 'center' }}>
+          <Typography variant="body2" color="textSecondary">
+            [Carousel/Grid: {filteredLawyers.length} lawyers]
+          </Typography>
+          {filteredLawyers.map(lawyer => (
+            <LawyerCard key={lawyer.id} lawyer={lawyer} />
+          ))}
+        </Box>
 
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                      <PersonOutlineIcon sx={{ fontSize: 16, color: 'text.secondary' }} />
-                      <Typography variant='body2' color='text.secondary'>
-                        {room.userCount} / {MAX_USERS} in session
-                      </Typography>
-                    </Box>
-                  </CardContent>
-
-                  <CardActions sx={{ px: 2.5, pb: 2.5, pt: 0, justifyContent: 'center' }}>
-                    <MuiButton
-                      variant={room.isActive ? 'contained' : 'outlined'}
-                      disableElevation
-                      disabled={room.userCount >= MAX_USERS}
-                      onClick={() => navigate(`/session/${room.id}`)}
-                      sx={{
-                        textTransform: 'none',
-                        fontWeight: 600,
-                        borderRadius: 2,
-                        px: 5,
-                        minWidth: 130,
-                        ...(room.isActive
-                          ? { bgcolor: 'primary.main', '&:hover': { bgcolor: 'primary.dark' } }
-                          : { borderColor: 'divider', color: 'text.primary', '&:hover': { borderColor: 'text.disabled' } }),
-                      }}
-                    >
-                      {room.userCount >= MAX_USERS ? 'Full' : 'Join'}
-                    </MuiButton>
-                  </CardActions>
-                </Card>
-              </Col>
-            );
-          })}
-        </Row>
+        {/* Section: My Consultations */}
+        <Box sx={{ mb: 4 }}>
+          <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
+            <Typography variant="h6">My Consultations</Typography>
+            <Button onClick={() => navigate('/consultations')}>See all →</Button>
+          </Box>
+          <Box sx={{ display: 'flex', gap: 2, overflowX: 'auto', pb: 2 }}>
+            {SEED_CONSULTATIONS.map(cons => (
+              <Box key={cons.id} sx={{ minWidth: 300 }}>
+                <ConsultationCard consultation={cons} />
+              </Box>
+            ))}
+            <Box sx={{
+              minWidth: 300,
+              p: 2,
+              border: '2px dashed',
+              borderColor: 'divider',
+              borderRadius: 1,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              textAlign: 'center',
+            }}>
+              <Typography variant="body2" color="textSecondary">
+                See all consultations →
+              </Typography>
+            </Box>
+          </Box>
+        </Box>
       </Container>
-    </>
-  )
+    </Box>
+  );
 }
 
-export default CHome
+export default CHome;

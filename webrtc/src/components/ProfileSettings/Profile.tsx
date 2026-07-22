@@ -6,14 +6,14 @@ import {
     Avatar,
     Tabs,
     Tab,
-    Button,
+    IconButton,
 } from "@mui/material";
+import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import ManageAccountsIcon from "@mui/icons-material/ManageAccounts";
 import RouterIcon from "@mui/icons-material/Router";
 import WalletIcon from "@mui/icons-material/Wallet";
 import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
 import DescriptionIcon from "@mui/icons-material/Description";
-import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 
 import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal";
 import api from "../Utils/apiClient";
@@ -94,13 +94,13 @@ function Profile() {
     return (
         <Box sx={{ minHeight: "100vh", bgcolor: "background.default", py: 5 }}>
             <Box sx={{ maxWidth: 800, mx: "auto", px: { xs: 2, sm: 3 } }}>
-                <Button
-                    startIcon={<ArrowBackIcon />}
-                    onClick={() => navigate("/home")}
-                    sx={{ mb: 2, textTransform: "none", fontWeight: 600 }}
+                <IconButton
+                    aria-label="Back"
+                    onClick={() => navigate(-1)}
+                    sx={{ mb: 1 }}
                 >
-                    Back to Home
-                </Button>
+                    <ArrowBackIcon />
+                </IconButton>
 
                 {/* Hero card */}
                 <Box
