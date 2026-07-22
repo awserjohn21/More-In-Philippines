@@ -7,6 +7,7 @@ use tracing::error;
 
 use crate::components::api::aws::presign_document_key;
 use crate::components::authentication::global_auth::check_auth_bearer;
+use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::structs::support_ticket::{
     PendingTechAdminItem, ReviewTechAdminRequest, TechAdminRosterItem,
 };
@@ -118,6 +119,12 @@ pub async fn get_tech_admin_detail(
     }
     let npub = path.into_inner();
 
+    // Invite-created tech admins have no tech_admin_submissions row (that table backs only
+    // the legacy self-registration vetting flow) -- their profile lives in
+    // admin_persona_profiles instead. COALESCE full_name/department across both sources so
+    // the detail view is complete regardless of which path the account came through;
+    // submission-specific fields (id_card_key/selfie_key/submission_status) stay NULL for
+    // invite-created accounts, which is expected -- there was no document to review.
     let result = sqlx::query_as::<_, PendingTechAdminItem>(
         "SELECT
             u.id AS user_id,
@@ -125,9 +132,9 @@ pub async fn get_tech_admin_detail(
             u.approval_status,
             u.rejection_feedback,
             u.reviewed_at,
-            s.full_name,
-            s.department,
-            s.created_at,
+            COALESCE(s.full_name, p.full_name) AS full_name,
+            COALESCE(s.department, p.department) AS department,
+            COALESCE(s.created_at, p.created_at) AS created_at,
             s.id AS submission_id,
             s.status AS submission_status,
             s.id_card_key,
@@ -140,6 +147,13 @@ pub async fn get_tech_admin_detail(
              ORDER BY created_at DESC
              LIMIT 1
          ) s ON true
+         LEFT JOIN LATERAL (
+             SELECT full_name, department, created_at
+             FROM admin_persona_profiles
+             WHERE user_id = u.id AND role = 'tech_admin'
+             ORDER BY created_at DESC
+             LIMIT 1
+         ) p ON true
          WHERE u.npub = $1 AND u.is_tech_admin = true",
     )
     .bind(npub)
@@ -186,10 +200,12 @@ pub async fn approve_tech_admin(
     pool: web::Data<PgPool>,
     path: web::Path<String>,
 ) -> impl Responder {
-    if let Err(resp) = require_head_tech_admin(&req) {
-        return resp;
-    }
+    let claims = match require_head_tech_admin(&req) {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
     let npub = path.into_inner();
+    let npub_for_log = npub.clone();
 
     match sqlx::query!(
         "UPDATE users SET approval_status = 'approved', reviewed_at = NOW() WHERE npub = $1 AND is_tech_admin = true",
@@ -201,7 +217,23 @@ pub async fn approve_tech_admin(
         Ok(r) if r.rows_affected() == 0 => HttpResponse::NotFound().json(serde_json::json!({
             "error": "Tech admin not found", "code": "NOT_FOUND"
         })),
-        Ok(_) => HttpResponse::Ok().json(serde_json::json!({ "status": "ok", "message": "Tech admin approved" })),
+        Ok(_) => {
+            log_event(
+                pool.get_ref(),
+                LogEventParams {
+                    category: "account_admin",
+                    event_type: "account_admin.tech_admin_approved",
+                    severity: "info",
+                    actor_user_id: Some(claims.user_id),
+                    actor_npub: Some(&claims.sub),
+                    actor_role: Some(&claims.role),
+                    message: "Legacy tech admin application approved",
+                    details: Some(serde_json::json!({ "npub": npub_for_log })),
+                },
+            )
+            .await;
+            HttpResponse::Ok().json(serde_json::json!({ "status": "ok", "message": "Tech admin approved" }))
+        }
         Err(e) => {
             error!(error = ?e, "[TECH_ADMIN] DB error approving tech admin");
             HttpResponse::InternalServerError().json(serde_json::json!({ "error": "DB error", "code": "DB_ERROR" }))
@@ -216,10 +248,12 @@ pub async fn reject_tech_admin(
     path: web::Path<String>,
     body: web::Json<ReviewTechAdminRequest>,
 ) -> impl Responder {
-    if let Err(resp) = require_head_tech_admin(&req) {
-        return resp;
-    }
+    let claims = match require_head_tech_admin(&req) {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
     let npub = path.into_inner();
+    let npub_for_log = npub.clone();
     let feedback = body.feedback.as_deref().unwrap_or("");
 
     match sqlx::query!(
@@ -234,8 +268,24 @@ pub async fn reject_tech_admin(
         Ok(r) if r.rows_affected() == 0 => HttpResponse::NotFound().json(serde_json::json!({
             "error": "Tech admin not found", "code": "NOT_FOUND"
         })),
-        Ok(_) => HttpResponse::Ok()
-            .json(serde_json::json!({ "status": "ok", "message": "Tech admin rejected" })),
+        Ok(_) => {
+            log_event(
+                pool.get_ref(),
+                LogEventParams {
+                    category: "account_admin",
+                    event_type: "account_admin.tech_admin_rejected",
+                    severity: "info",
+                    actor_user_id: Some(claims.user_id),
+                    actor_npub: Some(&claims.sub),
+                    actor_role: Some(&claims.role),
+                    message: "Legacy tech admin application rejected",
+                    details: Some(serde_json::json!({ "npub": npub_for_log })),
+                },
+            )
+            .await;
+            HttpResponse::Ok()
+                .json(serde_json::json!({ "status": "ok", "message": "Tech admin rejected" }))
+        }
         Err(e) => {
             error!(error = ?e, "[TECH_ADMIN] DB error rejecting tech admin");
             HttpResponse::InternalServerError()
@@ -280,13 +330,16 @@ pub async fn list_tech_admins(req: HttpRequest, pool: web::Data<PgPool>) -> impl
         return resp;
     }
 
+    // COALESCE across the legacy self-registration table (tech_admin_submissions) and the
+    // invite-created profile table (admin_persona_profiles) -- see get_tech_admin_detail
+    // above for why both sources exist.
     let result = sqlx::query_as::<_, TechAdminRosterItem>(
         "SELECT
             u.id AS user_id,
             u.npub,
             u.is_head_tech_admin,
-            s.full_name,
-            s.department
+            COALESCE(s.full_name, p.full_name) AS full_name,
+            COALESCE(s.department, p.department) AS department
          FROM users u
          LEFT JOIN LATERAL (
              SELECT full_name, department
@@ -295,6 +348,13 @@ pub async fn list_tech_admins(req: HttpRequest, pool: web::Data<PgPool>) -> impl
              ORDER BY created_at DESC
              LIMIT 1
          ) s ON true
+         LEFT JOIN LATERAL (
+             SELECT full_name, department
+             FROM admin_persona_profiles
+             WHERE user_id = u.id AND role = 'tech_admin'
+             ORDER BY created_at DESC
+             LIMIT 1
+         ) p ON true
          WHERE u.is_tech_admin = true AND u.approval_status = 'approved'
          ORDER BY u.is_head_tech_admin DESC, u.id",
     )

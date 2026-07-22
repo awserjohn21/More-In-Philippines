@@ -14,6 +14,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **Three separate WebSocket processes**: Yjs (document sync), PeerJS (WebRTC signaling), and the Rust backend run as independent services during development, allowing targeted debugging if one layer fails.
 - **CRDT-based collaboration**: Yjs resolves concurrent edits deterministically, so multiple lawyers can edit the same document simultaneously without conflicts.
 - **Room-based sessions**: Each collaboration session is identified by a room ID; rooms track active participants, shared document state, and WebRTC connections.
+- **Multi-persona admin dashboard**: `SuperAdminMain.tsx` is a shared dashboard shell for Super Admin, Tech Admin, and Paralegal roles. Tab visibility is determined by a runtime permissions matrix (`persona_tab_permissions` table) rather than hardcoded role→tab mappings, letting Super Admin configure which tabs each persona sees without code changes.
 
 ### Repository Layout (top level)
 
@@ -92,6 +93,8 @@ act push --secret-file webrtc/.env.test
 
 ### Database
 
+Migrations live at `db/migrations/` (root level, not `webrtc/db/`, which is a stale snapshot). Follow the idempotent style of existing migrations (e.g., `007_tech_admin_tickets.sql`) using `IF NOT EXISTS` and `DO $$ ... EXCEPTION WHEN ...` patterns.
+
 After schema changes to the Rust backend:
 
 ```bash
@@ -100,6 +103,13 @@ cargo sqlx prepare
 ```
 
 This updates `.sqlx/` for compile-time query validation.
+
+**Key tables introduced for recent features:**
+- `user_invites` (010): invite links for Tech Admin/Paralegal account creation, token-based with expiry.
+- `admin_persona_profiles` (010): lightweight profile table (name, department) for invite-created Tech Admins and Paralegals, distinct from the legacy `tech_admin_submissions` (which still exists for pre-invite self-registered accounts).
+- `persona_tab_permissions` (013): runtime permissions matrix — which tabs each role sees in the shared dashboard shell.
+- `support_tickets.due_date` (011): server-computed deadline for tickets, color-coded in Tech Admin's ticket-deadline calendar.
+- `audit_logs` (012): structured event log for security/compliance (login failures, account creation, escalations, etc.).
 
 ## Directory Structure
 
@@ -160,6 +170,20 @@ paywall-server/                     # Separate Rust service (Lightning payments)
 
 **paywall-server/** — Separate Rust microservice for Lightning Network payments (lawyer booking with Bitcoin). Runs on port 8084 (`VITE_PAYWALL_SERVER_URL`). Not required for basic development; only needed when testing the payment flow.
 
+## Roles and Admin Personas
+
+The system supports five user roles, three of which are admin/staff personas accessible via the shared dashboard:
+
+| Role | Account Creation | Dashboard | Key Responsibilities |
+|------|------------------|-----------|---------------------|
+| **Client** | Self-register | Client home | Book lawyers, submit certificates of indigency |
+| **Lawyer** | Self-register or client upgrade | Lawyer home | Accept cases, edit collaborative documents, screen indigency certificates (assigned to them) |
+| **Super Admin** | DB-seeded only | Host Dashboard (all tabs) | Approve/reject lawyers, manage tech admins & paralegals, configure tab permissions, view audit logs |
+| **Tech Admin** | Super Admin invite only | Host Dashboard (tickets, calendar, logs) | Claim & resolve support tickets, escalate to maintainers, manage ticket deadlines |
+| **Paralegal** | Super Admin invite only | Host Dashboard (lawyers, certifications, schedule) | Screen/investigate lawyer applications & affidavits, review indigency certifications firm-wide |
+
+**Important design note on Paralegal**: Paralegals are granted access to the existing Super Admin queues (`/superadmin/lawyers` for "Investigation of Lawyer" + affidavits, `/superadmin/screenings` for "Eyeball of Certifications") rather than the per-lawyer-owned `/lawyer/screening` route. This is intentional — the per-lawyer queue is owned by individual lawyers for their own submissions; paralegals perform firm-wide vetting. The route widening in `ProtectedRoute allowedRoles=[...]` alone is sufficient; no backend ownership-model changes needed.
+
 ## Why Nostr?
 
 MIL - Online uses [Nostr](https://nostr.com) (Notes and Other Stuff Transmitted by Relays) for **identity** and **lawyer profile storage**. This is a deliberate architectural choice:
@@ -215,8 +239,15 @@ The Yjs server is a separate Node.js process (launched with `npm run yjs` or emb
    - Refresh token (30 day expiry) in HTTP-only cookie
    - Tokens are rotated on refresh to detect replay attacks
    - Validated in Rust backend via HMAC SHA256
+   - `Claims` struct contains `role` (free-text string) and role-specific flags like `is_head: bool` for Head Tech Admin
 
-3. **Protected routes**: `ProtectedRoute` component checks token validity and redirects to login if needed
+3. **Protected routes**: `ProtectedRoute` component checks token validity and redirects to login if needed. Supports `allowedRoles` prop to gate by role.
+
+4. **User roles and account creation**:
+   - **Client** & **Lawyer**: Self-register via UI or client-initiated upgrades. Lawyer accounts may require Super Admin approval (configurable).
+   - **Super Admin**: Database-seeded only; no self-registration.
+   - **Tech Admin** & **Paralegal**: Account creation is now **invite-only**, initiated by Super Admin via `/superadmin/accounts`. Super Admin generates an invite link, new hire opens it and generates their own keypair client-side (`POST /api/invites/redeem`), landing immediately logged in. Token expires after ~7 days (`INVITE_TOKEN_TTL_HOURS` env var) or can be manually revoked.
+   - Legacy self-registered Tech Admin accounts (pre-invite flow) still exist in the system; `approve_tech_admin`/`reject_tech_admin` endpoints keep working for that backlog.
 
 ### Backend API
 
@@ -224,6 +255,9 @@ The Yjs server is a separate Node.js process (launched with `npm run yjs` or emb
 - **Client**: Axios instance in `src/components/Utils/apiClient.ts`
 - **Endpoints**: Documented in Postman collection (`postman/collection.json`)
 - **Auth**: JWT passed in `Authorization` header; Rust backend validates and extracts `user_id`, `role`
+- **Role guards**: Two patterns exist in the codebase:
+  - **Actix middleware** (`require_super_admin_role`, `require_lawyer_role`): Wrap route scopes with `.wrap(from_fn(require_super_admin_role))` — these must be registered *before* `bearer_auth_middleware` in the route definition (see `main.rs` line 323 for the ordering caveat).
+  - **Inline function guards** (`require_tech_admin`, `require_head_tech_admin` in `api/tech_admin_onboarding.rs`): Called inside handler functions after claims are extracted. Prefer inline guards when multiple roles have permission (e.g., super_admin overrides tech_admin checks) to avoid middleware chain complexity.
 
 ### Error Handling Contract (mandatory)
 
@@ -265,9 +299,30 @@ Key patterns to preserve when touching this code:
 - **Badge generation** (`badge_generator.rs`): renders lawyer verification badges as images (backs `lawyer_badges`).
 - **Payments**: beyond the Lightning `paywall-server`, the main backend has a **BTCPay on-chain** flow (`btcpay_onchain_payments`, `invoices` tables). Timestamps here use `chrono::DateTime<Utc>` / `timestamptz`.
 
+### Escalation & Ticketing (support ticket system)
+
+The `support_tickets` table and related endpoints (`/api/tickets/*`) provide a Debian-`reportbug`-style issue escalation system:
+
+- **Universal escalation**: Any authenticated role (`client`, `lawyer`, `paralegal`, `tech_admin`, `super_admin`) can create a ticket via `POST /api/tickets` with a title, body, and severity (`critical`/`grave`/`serious`/`normal`/`minor`/`wishlist`). The `reporter_role` is automatically bound from the caller's JWT role (never client-supplied).
+- **Diagnostic context**: Auto-collected metadata (browser/OS info, current route, recent console errors, app version) is attached as `diagnostic_context` (JSONB) by the frontend `EscalationWidget`.
+- **SLA tracking**: Urgent tickets (severity in `critical`/`grave`/`serious`) are tracked by the `ticket_sla_worker` background task, which flags `needs_attention = true` if unresolved after `SLA_URGENT_AGE_SECS` (default 4 hours). This is visual-only flagging for Tech Admin; no auto-escalation.
+- **Tech Admin dashboard**: `TechAdminDashboard.tsx` displays tickets in buckets (`free`/`ongoing`/`resolved`/`escalated`) with claim/unclaim/resolve/escalate actions. Head Tech Admin can approve pending new Tech Admin accounts.
+- **Ticket deadline calendar**: `TicketDeadlineCalendar.tsx` (Tech Admin only) visualizes ticket due dates (computed server-side from severity: urgent → now+4h, else now+72h) for calendar-based SLA tracking.
+
+### Audit logging
+
+A lightweight audit log (`audit_logs` table) tracks security-relevant and operational events for compliance/debugging:
+
+- **Write pattern**: `log_event(pool, params)` in `services/audit_log.rs` is fire-and-forget (swallows its own errors) so logging can never break a request.
+- **Instrumentation**: Focused on a few high-signal events: `auth.login_failed` (bad signature/not found), `account_admin.invite_created`/`invite_redeemed`, `account_admin.tab_permissions_updated`, `ticket.escalated`, `sla.ticket_flagged` (aggregate, once per poll cycle).
+- **Query**: `GET /api/audit_logs` (gated to `tech_admin`/`super_admin`) returns paginated, filterable rows by category/severity.
+- **Frontend**: `ServerLogsPage.tsx` displays audit logs in a table, gated to the appropriate roles.
+
 ### Calendar (frontend)
 
-`src/components/Calendar/` is a reusable FullCalendar component with holiday blocking (`holidays.ts`), geolocation, and **UTC-normalized** date handling (`timezone.ts`) — booking times are stored/compared in UTC. This is actively developed; prefer it over older ad-hoc calendar code.
+`src/components/Calendar/` is a reusable FullCalendar component with holiday blocking (`holidays.ts`), geolocation, and **UTC-normalized** date handling (`timezone.ts`) — booking times are stored/compared in UTC. This is actively developed; prefer it over older ad-hoc calendar code. Used by multiple personas in the dashboard shell:
+- Super Admin and Paralegal: `LawyerScheduleOverview` mode (lawyer availability/booked slots, read-only).
+- Tech Admin: `TicketDeadlineCalendar` mode (ticket due dates, read-only).
 
 ## Development Caveats & Patterns
 
@@ -278,8 +333,15 @@ Key patterns to preserve when touching this code:
 3. **.env file** required in `webrtc/`:
    - `VITE_API_URL`, `VITE_WS_URL_QUILL`, `VITE_WS_URL_PEER`: Point to your local servers
    - `JWT_SECRET`: Shared with Rust backend (must match for token validation)
+   - `FRONTEND_BASE_URL`: Base URL for generating invite links (e.g. `http://localhost:5173` in dev)
    - AWS credentials (if using S3 uploads)
-4. **Backend-only env** (Rust `src-rust`, not `VITE_`-prefixed): `DATABASE_URL`, `JWT_SECRET`, `AUTODRAFTER_SECRET`, `USE_HTTPS`, `LOG_FORMAT`. For AI screening + chat encryption also: `CHAT_ENCRYPTION_KEY` (32-byte hex, **required** — startup asserts it), `SCREENING_MODEL_DIR`, and the worker tunables `SCREENING_*` / `AFFIDAVIT_*` (`_WORKER_POLL_MS`, `_MAX_CONCURRENCY`, `_INFERENCE_TIMEOUT_SECS`). See [AI Screening & Background Workers](#ai-screening--background-workers-rust-backend). For Tech Admin ticket escalation: `MAINTAINER_GITHUB_TOKEN` / `MAINTAINER_ESCALATION_REPO` (optional — falls back to logging if unset, never the main MIL - Online repo), `SLA_WORKER_POLL_MS` / `SLA_URGENT_AGE_SECS` (visual-only overdue flagging).
+4. **Backend-only env** (Rust `src-rust`, not `VITE_`-prefixed): `DATABASE_URL`, `JWT_SECRET`, `AUTODRAFTER_SECRET`, `USE_HTTPS`, `LOG_FORMAT`. For AI screening + chat encryption also: `CHAT_ENCRYPTION_KEY` (32-byte hex, **required** — startup asserts it), `SCREENING_MODEL_DIR`, and the worker tunables `SCREENING_*` / `AFFIDAVIT_*` (`_WORKER_POLL_MS`, `_MAX_CONCURRENCY`, `_INFERENCE_TIMEOUT_SECS`). See [AI Screening & Background Workers](#ai-screening--background-workers-rust-backend). For account invites: `INVITE_TOKEN_TTL_HOURS` (default 168, one week). For Tech Admin ticket escalation: `MAINTAINER_GITHUB_TOKEN` / `MAINTAINER_ESCALATION_REPO` (optional — falls back to logging if unset, never the main MIL - Online repo), `SLA_WORKER_POLL_MS` / `SLA_URGENT_AGE_SECS` (visual-only overdue flagging, default 4h).
+
+### Admin dashboard and tab permissions (frontend)
+
+`SuperAdminMain.tsx` is a shared shell for Super Admin, Tech Admin, and Paralegal roles. On mount, it fetches `GET /api/tab_permissions/me` to determine which tabs to render — this is a data-driven approach that lets Super Admin reconfigure tab visibility without code changes via a permissions matrix (`/superadmin/permissions` UI).
+
+Tabs themselves are code-defined (a fixed universe of `tab_key` strings: `lawyers`, `certifications`, `tickets`, `schedule`, `techadmin_calendar`, `accounts`, `logs`, `tab_permissions`), but whether each tab appears in a persona's sidebar is runtime-determined. The content switch then maps each `tab_key` to an existing component (`PendingLawyersList`, `TechAdminDashboard`, `TicketDeadlineCalendar`, etc.), so there's no one-to-one coupling between tabs and components.
 
 ### Styling & CSS
 
@@ -287,6 +349,11 @@ Key patterns to preserve when touching this code:
 - Global styles in `src/index.css`
 - Per-component CSS in `src/components/css/`
 - Icons: Font Awesome (solid), React Icons
+
+### Error handling and escalation widget
+
+- **Global error boundary**: `ErrorBoundary` component + `window.onerror`/`unhandledrejection` listeners at app root buffer recent console errors (~10 most recent, in-memory ring buffer).
+- **Escalation widget** (`EscalationWidget.tsx`): A floating "Report an Issue" button, mounted once at the root layout, available to all authenticated roles (client, lawyer, paralegal, tech_admin, super_admin). Opens a form to file a ticket with auto-collected diagnostic context (userAgent, route, appVersion, timestamp, recent errors). This supersedes the lawyer-only `BugReportPage.tsx` and super_admin-only `DebugCreateTicket.tsx` for user-facing escalation (those tools may be deprecated but aren't removed by default).
 
 ### Testing
 
@@ -311,6 +378,8 @@ Key patterns to preserve when touching this code:
 7. **WebRTC NAT traversal**: STUN/TURN configuration is in `src/config/Peer.js`. On the same LAN, STUN usually works. For production or across WANs, ensure TURN servers are configured and reachable.
 
 8. **CI has two parallel jobs**: `.github/workflows/ci.yaml` triggers on push/PR to `main`. `integration-tests` synthesizes `webrtc/.env` from GitHub secrets and runs `docker compose up --abort-on-container-exit --exit-code-from newman` (the full Docker stack). `code-quality` runs `cargo fmt --check`, `cargo clippy`, and `cargo test` with no Docker or DB. Jest and ESLint are not run in CI yet -- run them locally before pushing.
+
+9. **Migration + sqlx coordination**: When adding new migrations or changing existing `sqlx::query!`/`query_as!` macros, migrations must be applied to the database BEFORE running `cargo sqlx prepare`. The sequence is: (1) write migration files under `db/migrations/`, (2) apply them to your local dev DB, (3) write/change Rust code using `sqlx::query!`, (4) run `cargo sqlx prepare` to regenerate `.sqlx/`. If you try to prepare before applying migrations, the compile-time checks will fail because the tables/columns don't exist yet. This matters because `SQLX_OFFLINE=true` is used in Docker builds — `.sqlx/` is the source of truth for type-checking during CI builds.
 
 ## Commit Message Convention
 
@@ -341,3 +410,13 @@ Example: `feat(auth): add Nostr extension login support`
 - `README.md`: Detailed setup, security design, testing methods
 - `webrtc/docs/`: Implementation guides (e.g., camera/mic cleanup, testing strategies)
 - `.github/workflows/`: CI/CD pipelines (test, build, deploy)
+
+## graphify
+
+This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.
+
+Rules:
+- For codebase questions, first run `graphify query "<question>"` when graphify-out/graph.json exists. Use `graphify path "<A>" "<B>"` for relationships and `graphify explain "<concept>"` for focused concepts. These return a scoped subgraph, usually much smaller than GRAPH_REPORT.md or raw grep output.
+- If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
+- Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
+- After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).

@@ -1,42 +1,49 @@
 /*
- * Overrides FullCalendar's own CSS custom properties to match the existing
+ * Overrides Event Calendar's CSS custom properties to match the existing
  * MUI/Bootstrap palette already used across Calendar.module.css /
  * LawyerCalendar.module.css, so swapping the rendering engine reads as an
  * incremental upgrade rather than a redesign.
  */
 .wrapper {
-  --fc-border-color: #e5e7eb;
-  --fc-page-bg-color: #f9fafb;
-  --fc-neutral-bg-color: #f8fafc;
-  --fc-list-event-hover-bg-color: rgba(37, 99, 235, 0.08);
-  --fc-today-bg-color: rgba(37, 99, 235, 0.08);
-  --fc-button-bg-color: #2563eb;
-  --fc-button-border-color: #2563eb;
-  --fc-button-hover-bg-color: #1d4ed8;
-  --fc-button-hover-border-color: #1d4ed8;
-  --fc-button-active-bg-color: #1e40af;
-  --fc-button-active-border-color: #1e40af;
-  --fc-event-bg-color: #2563eb;
-  --fc-event-border-color: #2563eb;
-  --fc-now-indicator-color: #ef4444;
+  --ec-bg-color: #ffffff;
+  --ec-text-color: #374151;
+  --ec-border-color: #e5e7eb;
+  --ec-neutral-bg-color: #f8fafc;
+  --ec-list-event-hover-bg-color: rgba(37, 99, 235, 0.08);
+  --ec-today-bg-color: rgba(37, 99, 235, 0.08);
+  --ec-button-bg-color: #2563eb;
+  --ec-button-border-color: #2563eb;
+  --ec-button-hover-bg-color: #1d4ed8;
+  --ec-button-hover-border-color: #1d4ed8;
+  --ec-button-active-bg-color: #1e40af;
+  --ec-button-active-border-color: #1e40af;
+  --ec-event-bg-color: #2563eb;
+  --ec-event-border-color: #2563eb;
+  --ec-now-indicator-color: #ef4444;
 
   font-family: inherit;
   color: #374151;
 }
 
-.wrapper :global(.fc) {
+.wrapper :global(.ec) {
   font-family: inherit;
 }
 
-.wrapper :global(.fc-toolbar-title) {
+.wrapper :global(.ec-toolbar-title) {
   font-size: 1.1rem;
   font-weight: 600;
   color: #374151;
 }
 
-.wrapper :global(.fc-button) {
+.wrapper :global(.ec-button) {
   text-transform: capitalize;
   box-shadow: none !important;
+}
+
+/* Hides cancelled-slot events; @event-calendar/core has no display:"none" equivalent,
+   so hidden events are tagged with this class instead (see toLibraryEvents in AppCalendar.tsx). */
+.wrapper :global(.ec-app-hidden) {
+  display: none !important;
 }
 
 .holidayLabel {

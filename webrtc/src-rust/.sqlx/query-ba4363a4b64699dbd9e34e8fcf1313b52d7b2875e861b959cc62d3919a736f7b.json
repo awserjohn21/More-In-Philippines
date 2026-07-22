@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE persona_tab_permissions\n             SET enabled = $1, updated_by_user_id = $2, updated_at = NOW()\n             WHERE role = $3 AND tab_key = $4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bool",
+        "Int4",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ba4363a4b64699dbd9e34e8fcf1313b52d7b2875e861b959cc62d3919a736f7b"
+}

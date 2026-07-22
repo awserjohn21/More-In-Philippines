@@ -25,7 +25,7 @@ import { showAlert } from "../../Utils/AlertContext";
 import AppCalendar from "../../Calendar/AppCalendar";
 import { unavailableSlotToEvent } from "../../Calendar/types";
 import { isHoliday } from "../../Calendar/holidays";
-import { detectUserCountry } from "../../Calendar/timezone";
+import { detectUserCountry, toRealUtcDate } from "../../Calendar/timezone";
 import { useHolidays } from "../../Calendar/useHolidays";
 import {
   Box,
@@ -66,6 +66,7 @@ const RELAYS = [
   "wss://relay.damus.io",
   "wss://relay.nostr.band",
   "wss://nos.lol",
+  "ws://192.168.1.216:7777",
 ];
 
 interface TimeSlot {
@@ -374,8 +375,10 @@ export default function Calendar() {
 
   useEffect(() => {
     fetchUnavailableSlots();
-    fetchMyBookings();
-  }, [fetchUnavailableSlots, fetchMyBookings]);
+    if (isClientViewer) {
+      fetchMyBookings();
+    }
+  }, [fetchUnavailableSlots, fetchMyBookings, isClientViewer]);
 
 
   // ---------------------- handlers ----------------------
@@ -384,6 +387,11 @@ export default function Calendar() {
     if (isPastDate) return;
     setSelectedDate(day);
     setSelectedTimeSlot("");
+  };
+
+  const handleDateClick = (date: Date) => {
+    const realDate = toRealUtcDate(date);
+    handleDayClick(realDate);
   };
 
   const handleTimeSlotSelect = (value: string) => setSelectedTimeSlot(value);
@@ -517,6 +525,7 @@ export default function Calendar() {
             isBefore(startOfDay(day), startOfDay(new Date())) ? null : getAvailabilityIndicator(day)
           }
           onSelectSlot={(start) => handleDayClick(start)}
+          onDateClick={handleDateClick}
         />
       </div>
     );

@@ -205,6 +205,7 @@ const LawyersPage: React.FC = () => {
           "wss://nostr.oxtr.dev",
           "wss://relay.primal.net",
           "wss://purplerelay.com",
+          "ws://192.168.1.216:7777"
         ];
 
         const authors = apiData

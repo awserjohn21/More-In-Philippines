@@ -1,581 +1,331 @@
-# MIL - Offline — Lawyer Badge Architecture Plan
+# MIL - Online — Account Badge Architecture (all roles)
 
-> Status: Architectural planning. No implementation yet.
-> Confirmed interpretation: 2026-05-29.
-> Author: [redacted]
+> Status: Lawyer platform badge **implemented and shipping**. This revision
+> generalizes the design to **all account types** and aligns it to the
+> MIL - Online Security Plan (`docs/plan-docs/MIL-Online Security.md`).
+> Original lawyer-only plan confirmed 2026-05-29 ([redacted]);
+> generalized 2026-07-22.
 
 ---
 
 ## Context
 
-Auto Drafter (web app) has a complete Affidavit of Lawyer pipeline and a Super
-Admin human-in-the-loop approval gate. When Super Admin, our paralegals, approves a lawyer
-registration, only two things happen today:
-1. `approval_status = 'approved'` written to PostgreSQL `users` table.
-2. A NIP04 DM is sent to the lawyer's NPub from the React frontend (not the
-   Rust backend).
+Every MIL - Online account is a Nostr identity (npub/nsec) with a role. Today
+only **lawyers** receive a badge on approval. This document extends the badge
+concept to **all five roles** — Client, Lawyer, Super Admin, Tech Admin,
+Paralegal — while keeping the two-layer model (server-authoritative platform
+badge + decentralized Nostr badge) already built for lawyers.
 
-The attorney's confirmed vision adds two new outputs to that approval event:
-1. A `lawyer_badges` record written to PostgreSQL (the "Lawyer badge").
-2. A generated digital badge card image (.jpg) — name, NPub, approval date,
-   issuing authority — stored and retrievable by the lawyer on MIL - Offline.
+A "badge" in this project has always carried a dual meaning, and both layers
+apply to every role:
 
-The word "badge" in this project has always carried a dual meaning:
-- **Nostr badge** — a kind 10777 event signed by MIL - Online's key and
-  published to Nostr relays. Decentralized, relay-portable, cryptographically
-  verifiable by anyone. This is the original badge concept.
-- **Platform badge** — the new PostgreSQL record + generated .jpg image.
-  Server-authoritative, gated behind JWT, deliverable as a file to the lawyer.
+- **Platform badge** — a PostgreSQL record + generated `.jpg` card image.
+  Server-authoritative, gated behind JWT, deliverable as a file to the owner.
+  This is what the MIL - Online ecosystem (web app, MIL - Offline, future
+  integrations) uses to display and gate.
+- **Nostr badge** — a signed, relay-portable event. Cryptographically
+  verifiable by anyone holding the issuer's public key. Currently a custom
+  kind 10777; NIP-58 migration is a tracked future decision (see
+  [Nostr Badge Layer](#nostr-badge-layer)).
 
-Both layers are part of the full badge architecture. See the dedicated
-**Nostr Badge Layer** section below for the relationship, the timing problem
-in the current web app, and the MIL - Offline publication sequence.
-
-This document defines the architecture for all outputs and for Vision
-Drafter's mobile-side consumption of them.
+The badge is an **attestation of role and standing**, not a user attribute.
+It is issued at the moment the platform first vouches for that account in that
+role, and it is revocable.
 
 ---
 
-## Critical Correction
+## Current Implementation State (verified in repo, 2026-07-22)
 
-Earlier sessions described storage as "GCP Cloud Storage."
-**The codebase uses AWS S3 (aws-sdk-s3 v1), not GCP.**
+The lawyer platform badge is **built and wired**. This is no longer a plan for
+lawyers — it is the reference implementation the other roles generalize from.
 
-Furthermore, S3 is currently **disabled in production**. All images —
-affidavit scan, ID card, selfie, profile photo — are stored as base64 data
-URL strings directly in PostgreSQL TEXT columns. The S3 path exists in code
-(commented presigned URL generation) but is not active.
+| Piece | Location | State |
+|---|---|---|
+| Table `lawyer_badges` (incl. `nostr_event_id`) | `webrtc/db/004_lawyer_badges.sql` | ✅ shipped |
+| `generate_badge_image()` — 800×500 JPEG, navy/gold, "VERIFIED LAWYER" | `webrtc/src-rust/src/components/services/badge_generator.rs` | ✅ shipped |
+| `attempt_badge_generation()` — best-effort, non-fatal | `webrtc/src-rust/src/components/api/lawyer_onboarding.rs:163` | ✅ shipped |
+| Hook in `approve_lawyer()` | `.../lawyer_onboarding.rs:238` | ✅ shipped |
+| `GET /api/lawyers/badge` (JWT, lawyer role) | `webrtc/src-rust/src/components/api/badge.rs` | ✅ shipped |
+| Route registration | `webrtc/src-rust/src/main.rs:342` | ✅ shipped |
+| Nostr kind 10777 signing `sign_lawyer()` + `POST /api/badge` | `.../authentication/lawyer_auth.rs`, `main.rs:377` | ✅ shipped |
+| Nostr publication `publishBadge()` | `webrtc/src/components/Utils/NostrUtilsMan.ts`, `generateKey.tsx` | ✅ shipped (with a known timing issue, below) |
 
-The badge image will follow the same pattern as all other images:
-- **Base64 data URL stored in PostgreSQL** (now, consistent with current state).
-- **S3 key stored in PostgreSQL** (when S3 is re-enabled — same migration path
-  as `affidavit_key`, `id_card_key`, `selfie_key`).
-
-No new storage infrastructure is needed.
-
----
-
-## System Boundary Map
-
-```
-┌─────────────────────────────────────┐
-│  Auto Drafter Web App               │
-│  (React SPA + Actix + PostgreSQL)   │
-│                                     │
-│  Super Admin Dashboard — STAYS HERE │
-│  • Approve / reject lawyer          │
-│  • Review affidavit + selfie        │
-│                                     │
-│  [NEW] On approve:                  │
-│  1. Write lawyer_badges row (DB)    │
-│  2. Generate badge image (Actix)    │
-│  3. Store image in PostgreSQL       │
-│                                     │
-│  [NEW] Endpoint:                    │
-│  GET /api/lawyers/badge             │
-│  → returns badge image data         │
-└─────────────────┬───────────────────┘
-                  │ HTTPS (Actix API, port 6969)
-                  │ shared backend — same DB
-                  ▼
-┌─────────────────────────────────────┐
-│  MIL - Offline Mobile App          │
-│  (Tauri v2 + Rust + React/TS)       │
-│  [NOT YET BUILT]                    │
-│                                     │
-│  Lawyer registration flow (mobile)  │
-│  → affidavit + selfie upload        │
-│  → submission → pending state       │
-│                                     │
-│  [NEW] On login if approved:        │
-│  1. Detect approval_status from     │
-│     /api/login/verify_lawyer        │
-│  2. Fetch badge from                │
-│     GET /api/lawyers/badge          │
-│  3. Display badge image             │
-│  4. Offer save-to-device option     │
-└─────────────────────────────────────┘
-```
+**Storage reality:** S3 is disabled in production. The badge image is stored as
+a base64 `data:image/jpeg;base64,...` string in a PostgreSQL `TEXT` column, the
+same as `profile_pic_url`, `affidavit_key`, `id_card_key`, `selfie_key`. When
+S3 is re-enabled the migration path is identical (base64 → S3 key in the same
+column). No new storage infrastructure is introduced by this plan.
 
 ---
 
-## Architectural Decisions
+## Generalizing to All Roles
 
-### Decision 1 — Where does badge image generation happen?
+### Issuance triggers per role
 
-**Resolved: Actix backend, synchronously at approval time.**
+Each role earns its badge at the point where the platform first vouches for it.
+These are existing account-lifecycle touchpoints — the badge hook is added
+alongside the existing write, best-effort, exactly as `approve_lawyer()` does.
 
-Rationale:
-- The `image` crate (v0.24) is already in `Cargo.toml`. No new dependency for
-  basic image operations.
-- Server-side generation means the platform holds an authoritative copy of the
-  issued credential independent of whether the lawyer's device is online.
-- Synchronous in the `approve_lawyer()` handler is acceptable — image
-  compositing is fast (< 100ms for a simple card), and approval is not a
-  high-frequency operation.
-- MIL - Offline does not need its own image generation capability. It only
-  fetches and displays.
+| Role | Issuance trigger | Backend touchpoint (existing) | Badge label | Approval gate before issuance? |
+|---|---|---|---|---|
+| **Lawyer** | Super Admin / Paralegal approves | `approve_lawyer()` (`lawyer_onboarding.rs`) | `VERIFIED LAWYER` | **Yes** — human review (already correct) |
+| **Client** | Self-registration completes | `register_user()` (`authentication/global_auth.rs`) | `CLIENT` | No — issued at account creation |
+| **Tech Admin** | Invite redeemed | `redeem_invite()` (`api/user_invites.rs`) | `TECH ADMIN` | Invite token *is* the gate (Super Admin issued it) |
+| **Paralegal** | Invite redeemed | `redeem_invite()` (`api/user_invites.rs`) | `PARALEGAL` | Invite token *is* the gate |
+| **Super Admin** | DB seed / first authenticated login (lazy) | seed migration or login path | `SUPER ADMIN` | N/A — seeded, out-of-band trust |
 
-Alternative considered and rejected: mobile-side rendering from structured
-data. This would mean no server-side image record, no authoritative copy,
-and requires building image compositing into Tauri before the app exists.
+Key principle carried from the ticketing system: **the badge's role is bound
+from server-side state (JWT claims / the row being written), never from a
+client-supplied field.** A client cannot request a `SUPER ADMIN` badge. This is
+an access-control requirement (see [Security Alignment](#security-plan-alignment),
+ASVS V4 / OWASP A01).
 
----
+### Generalized schema — `account_badges`
 
-### Decision 2 — Where is the badge image stored?
-
-**Resolved: PostgreSQL TEXT column (base64 data URL), same as all other
-images today.**
-
-Rationale:
-- Consistent with `profile_pic_url`, `affidavit_key`, `id_card_key`,
-  `selfie_key` — all stored as base64 in PostgreSQL currently.
-- When S3 is re-enabled, the migration path is identical: replace base64
-  with an S3 key in the same column.
-- No new infrastructure needed.
-
-Badge image stored in the new `lawyer_badges` table (see schema below).
-NOT added as a column on `users` — the badge is a separate issued credential,
-not a user attribute.
-
----
-
-### Decision 3 — How does MIL - Offline detect approval?
-
-**Resolved: Passive detection on login. Same mechanism as the web app.**
-
-The existing `/api/login/verify_lawyer` endpoint already returns the
-approval status. The web app login (`login.tsx`) already branches on
-`"pending_approval"` vs approved state. MIL - Offline uses the same
-endpoint and the same branch logic.
-
-No new polling, no push notification, no WebSocket needed for the initial
-implementation. The Nostr DM sent by the web app frontend on approval still
-reaches the lawyer as an additional out-of-band notification if the lawyer
-runs a Nostr client.
-
-Flow on MIL - Offline mobile login:
-1. Lawyer enters nsec → signs challenge → `POST /api/login/verify_lawyer`
-2. Response: `status = "approved"` → JWT issued
-3. App calls `GET /api/lawyers/badge` (authenticated)
-4. Badge screen displayed with download option
-
----
-
-### Decision 4 — Badge record schema
-
-**New table: `lawyer_badges`**
+Rename/supersede `lawyer_badges` with a role-agnostic table. The lawyer row
+shape is preserved; a `badge_type` column carries the role, and the
+lawyer-specific `submission_id` FK becomes nullable (only lawyers have an
+affidavit submission).
 
 ```sql
-CREATE TABLE lawyer_badges (
-    id          SERIAL PRIMARY KEY,
-    npub        VARCHAR(64)  NOT NULL UNIQUE REFERENCES users(npub),
-    issued_at   TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-    badge_image TEXT         NOT NULL,  -- base64 data URL (or S3 key when enabled)
-    submission_id INTEGER    REFERENCES affidavit_screening_submissions(id),
-    badge_version SMALLINT   NOT NULL DEFAULT 1
+-- 0XX_account_badges.sql  (supersedes 004_lawyer_badges.sql)
+CREATE TABLE IF NOT EXISTS public.account_badges (
+    id             SERIAL       PRIMARY KEY,
+    npub           TEXT         NOT NULL,
+    badge_type     TEXT         NOT NULL,   -- 'lawyer' | 'client' | 'tech_admin' | 'paralegal' | 'super_admin'
+    issued_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    badge_image    TEXT         NOT NULL,   -- base64 data URL (or S3 key when enabled)
+    submission_id  BIGINT,                  -- lawyers only; NULL otherwise
+    badge_version  SMALLINT     NOT NULL DEFAULT 1,
+    nostr_event_id VARCHAR(64),             -- kind 10777 event ID (hex), nullable
+    revoked_at     TIMESTAMPTZ,             -- NULL = active (see Q1)
+    CONSTRAINT account_badges_npub_key UNIQUE (npub),
+    FOREIGN KEY (npub)
+        REFERENCES public.users(npub) ON DELETE CASCADE,
+    FOREIGN KEY (submission_id)
+        REFERENCES public.affidavit_screening_submissions(id) ON DELETE SET NULL
 );
 ```
 
 Notes:
-- `npub` as the FK (not `users.id`) keeps it consistent with how other
-  tables (e.g., `affidavit_screening_submissions`) reference lawyers.
-- `submission_id` links the badge to the specific approved submission for
-  audit trail.
-- `badge_version` allows future badge design updates without invalidating
-  existing records.
-- UNIQUE on `npub` — one active badge per lawyer. Re-approval overwrites
-  the existing row (upsert) or the old row is retained for audit if the
-  schema grows a `revoked_at` column later.
+- `UNIQUE (npub)` keeps one active badge per account; re-issue is an UPSERT that
+  bumps `badge_version` (matches the shipped lawyer behavior).
+- `ON DELETE CASCADE` on `npub` satisfies the Security Plan retirement rule
+  (§2.5): badge is destroyed with the account; the npub may persist only in
+  audit logs as a bare identifier.
+- `badge_type` is written from server-side role, never from the request body.
+- **Migration approach:** keep `lawyer_badges` readable, or migrate rows into
+  `account_badges` with `badge_type='lawyer'`. Prefer a view or a data-copy
+  migration so the shipped `GET /api/lawyers/badge` keeps working during
+  transition. Follow the idempotent `IF NOT EXISTS` / `DO $$ ... EXCEPTION`
+  style of the existing migrations.
 
----
+### Generalized generation
 
-## What Gets Built
-
-### 1. Database Migration: `004_lawyer_badges.sql`
-
-New file at `webrtc/db/004_lawyer_badges.sql`.
-
-```sql
-CREATE TABLE IF NOT EXISTS lawyer_badges (
-    id            SERIAL PRIMARY KEY,
-    npub          VARCHAR(64) NOT NULL UNIQUE,
-    issued_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    badge_image   TEXT        NOT NULL,
-    submission_id INTEGER,
-    badge_version SMALLINT    NOT NULL DEFAULT 1,
-    FOREIGN KEY (npub) REFERENCES users(npub) ON DELETE CASCADE,
-    FOREIGN KEY (submission_id)
-        REFERENCES affidavit_screening_submissions(id) ON DELETE SET NULL
-);
-```
-
----
-
-### 2. Actix Backend — Extend `approve_lawyer()`
-
-**File:** `webrtc/src-rust/src/components/api/lawyer_onboarding.rs`
-
-The `approve_lawyer()` function currently does one DB write. After the change
-it does three things in sequence (not a transaction — if image gen fails, the
-approval still stands; the badge can be regenerated):
+`generate_badge_image()` already takes `(full_name, npub, issued_at)`. Add a
+`badge_type` (or a `label` + accent color) parameter so the header text and
+accent vary by role while the layout, fonts, and border stay identical:
 
 ```
-1. UPDATE users SET approval_status='approved', reviewed_at=NOW()
-   WHERE npub = {npub}                                [existing]
-
-2. generate_badge_image(lawyer_name, npub, issued_at)
-   → returns Vec<u8> (JPEG bytes)                    [new]
-   → base64-encode → "data:image/jpeg;base64,..."
-
-3. INSERT INTO lawyer_badges
-   (npub, badge_image, submission_id, badge_version)
-   VALUES ({npub}, {base64_image}, {submission_id}, 1)
-   ON CONFLICT (npub) DO UPDATE
-   SET badge_image = EXCLUDED.badge_image,
-       issued_at   = NOW(),
-       badge_version = lawyer_badges.badge_version + 1
-                                                     [new]
+generate_badge_image(full_name, npub, issued_at, badge_type)
+  → header label per role (VERIFIED LAWYER / CLIENT / TECH ADMIN / …)
+  → optional per-role accent color (gold stays the default MIL - Online mark)
 ```
 
-The lawyer's `full_name`, `country`, and active `submission_id` are needed
-for badge generation. The approval endpoint already receives the `npub`. A
-prior SELECT on the `users` + `affidavit_screening_submissions` tables
-provides the rest. (The Super Admin detail endpoint already does this JOIN
-for `LawyerReviewDetail.tsx` — reuse that query.)
+The pure-function, testable-in-isolation shape is preserved. The existing
+`badge_generates_nonempty_jpeg` test extends to one case per role.
 
----
+### Generalized endpoint
 
-### 3. New Actix Function — `generate_badge_image()`
+Collapse the lawyer-specific route into a role-agnostic one that returns the
+**caller's own** badge, scoped by `claims.sub` (npub):
 
-**Location:** New function in `lawyer_onboarding.rs` or a new module
-`webrtc/src-rust/src/components/services/badge_generator.rs`.
-
-**Inputs:** `full_name: &str`, `npub: &str`, `issued_at: DateTime<Utc>`
-
-**Output:** `Vec<u8>` (JPEG bytes)
-
-**Badge card content:**
-- Background: solid color rectangle (e.g., dark blue — Salen Galaw brand)
-- Text rows (rendered via font crate):
-  - "VERIFIED LAWYER" (header label)
-  - Lawyer's full name
-  - NPub (abbreviated: first 12 + "..." + last 6 chars for readability)
-  - "Issued: {YYYY-MM-DD}"
-  - "MIL - Online · Salen Galaw Law"
-- Optional: a simple border or logo mark
-
-**Crates needed (additions to `Cargo.toml`):**
-- `imageproc` — drawing primitives (rectangles, lines, text)
-- `ab_glyph` — TrueType/OpenType font rendering for text-on-image
-- A bundled font file (`.ttf`) embedded with `include_bytes!()` — no
-  filesystem dependency at runtime
-
-Note: `bardecoder` (QR reading) is already in Cargo.toml. If a QR code
-encoding the NPub is desired on the badge, `qrcode` crate generates the
-bitmap and `imageproc` composites it. This is optional and can be added later.
-
----
-
-### 4. New Actix Endpoint — `GET /api/lawyers/badge`
-
-**Location:** New handler in `lawyer_onboarding.rs` or a new
-`webrtc/src-rust/src/components/api/badge.rs`.
-
-**Auth:** JWT required, role = `"lawyer"`.
-
-**Logic:**
 ```
-SELECT badge_image, issued_at, badge_version
-FROM lawyer_badges
-WHERE npub = {claims.npub}
+GET /api/account/badge         → caller's own badge (any authenticated role)
+  200 { badge_image, badge_type, issued_at, badge_version }
+  404 { error: "Badge not yet issued", code: "NOT_FOUND" }
 ```
 
-**Response (200):**
-```json
-{
-  "badge_image": "data:image/jpeg;base64,...",
-  "issued_at":   "2026-05-29T10:00:00Z",
-  "badge_version": 1
-}
-```
-
-**Response (404):** badge not yet issued (approval pending, or badge gen
-failed — handled gracefully on the mobile side with a "badge pending" state).
+- Keep `GET /api/lawyers/badge` as a thin alias during transition (already
+  shipped and referenced by any lawyer UI).
+- The query stays `WHERE npub = claims.sub` — a user can only ever read their
+  own badge. Cross-account reads (an admin viewing someone's badge) require a
+  separate, role-gated admin endpoint and must be audit-logged.
 
 ---
 
-### 5. MIL - Offline — Mobile Login + Badge Screen (spec only)
+## Security Plan Alignment
 
-MIL - Offline is not yet built. These are the behavioral requirements for
-the mobile app when it is built. They define the Actix API contract that must
-be honored.
+This section maps the badge system onto `docs/plan-docs/MIL-Online Security.md`.
+It is the primary addition of this revision.
 
-**Login flow:**
-- Same Nostr challenge flow as web app.
-- Call `POST /api/login/verify_lawyer`.
-- On `status = "approved"`: store JWT, call `GET /api/lawyers/badge`.
-- On `status = "pending_approval"`: show waiting screen.
-- On `status = "rejected"`: show rejection + feedback.
+### Access control — ASVS V4 / OWASP A01 (Broken Access Control)
 
-**Badge screen:**
-- Display the badge image returned from `GET /api/lawyers/badge`.
-- Offer a "Save to device" button — Tauri v2 `tauri::api::path` + filesystem
-  write permission saves the JPEG to the device's Documents or Pictures
-  directory.
-- If `GET /api/lawyers/badge` returns 404: show "Your badge is being prepared"
-  (handles the edge case where badge gen failed at approval time).
+- **Self-scoped reads.** `GET /api/account/badge` filters on the caller's own
+  npub from JWT claims. There is no request parameter naming *whose* badge to
+  fetch, so there is no IDOR surface. This satisfies §2.3: "every query includes
+  the requester's identity."
+- **Server-bound role.** `badge_type` is derived from the account row / JWT
+  role at issuance time, never from client input — the same rule the ticketing
+  system applies to `reporter_role`. Prevents privilege-label forgery.
+- **Admin actions gated.** Any cross-account badge view, manual (re)issue, or
+  revoke is gated behind the existing role guards (`require_super_admin_role`,
+  or inline `require_head_tech_admin` where relevant). No frontend-only gating.
 
-**No new API endpoints needed beyond those specified above.**
+### Cryptographic storage — ASVS V6 / OWASP A02
 
----
+- The badge card image **contains PII** (full name + npub). Under §2.4 the
+  highest-sensitivity fields (encrypted nsec, affidavit content, liveliness
+  artifacts, case descriptions) get pgcrypto column encryption. The badge image
+  is lower sensitivity (it is a credential the user is meant to display), so it
+  stays plaintext `TEXT` **but** this should be an explicit, recorded decision,
+  not an omission. **Open item:** confirm badge_image is out of pgcrypto scope.
+- The Nostr badge is signed with `AUTODRAFTER_SECRET` (Secp256k1). That key is
+  an issuer key and falls under §2.5 / §3.2 operator key custody — it must not
+  be logged and is not the per-user nsec.
 
-## Nostr Badge Layer — Relationship and Open Architectural Questions
+### Key management & the nsec — §2.5
 
-The word "badge" in this project has always meant two things simultaneously:
-the PostgreSQL credential record (platform-authoritative) and the Nostr badge
-event (decentralized, relay-portable). The architecture above handles the
-first. This section handles the second and defines how they relate.
+- The Security Plan states the **nsec is server-generated, Argon2-encrypted at
+  rest, and unlocked by the user's password** (server-side signing) or decrypted
+  browser-side. The **current** Nostr badge flow publishes kind 10777 from the
+  client using the lawyer's nsec (`publishBadge` in `generateKey.tsx`). Under
+  the server-side-unlock session model this publication should move
+  **server-side** (Actix signs *and* publishes during the authenticated session)
+  so the nsec is never handled outside the defined key-management path.
+  **Alignment action:** when the session model in §6 of the Security Plan is
+  finalized, revisit where kind 10777 is published.
 
----
+### The timing problem is a security defect, not just UX
 
-### What the Nostr Badge Is Today
+- Today kind 10777 is published at the **last step of signup — before** Super
+  Admin approval. This broadcasts an MIL-Online-attested `is_lawyer: true`
+  claim for an unvetted account. Against the threat model's "Rogue/Malicious
+  Lawyer" and attestation-integrity concerns, this is a **false attestation**
+  window.
+- **Alignment action (all roles):** publish the Nostr badge **only after** the
+  role's issuance gate passes — post-approval for lawyers, post-redeem for
+  invite roles, post-registration for clients. This matches the platform-badge
+  timing, which is already correct (issued in `approve_lawyer`, not at signup).
 
-**Event kind:** Custom kind **10777** — this is a proprietary, non-standard kind
-invented by MIL - Online. It is **not part of any official NIP**.
+### Logging & monitoring — ASVS V7 / OWASP A09
 
-Verified 2026-05-29 against the official Nostr NIPs repository
-(github.com/nostr-protocol/nips) and nostrbook.dev/kinds:
-kind 10777 does not appear anywhere in the official kind registry.
-The 10000–19999 range is reserved for "replaceable events" (mute lists, relay
-metadata, profile badges, etc.), but 10777 is not assigned to any NIP.
+- **Never log badge image bodies** (they are large and contain PII). The shipped
+  code logs only `npub` + error on failure — keep that pattern.
+- **Audit-log issuance and revocation.** Use the existing `log_event()`
+  (`services/audit_log.rs`, fire-and-forget) to record
+  `badge.issued` / `badge.revoked` / `badge.reissued` with `{ npub, badge_type,
+  badge_version }`. This extends the existing high-signal audit set
+  (`account_admin.invite_redeemed`, etc.) and satisfies §2.3's "audit log of
+  privileged reads/writes."
 
-**What the official Nostr badge standard actually is — NIP-58:**
+### Input validation — ASVS V5
 
-| Kind | Purpose | Type |
-|------|---------|------|
-| 30009 | Badge Definition — issuer creates the badge with name, image, description | Addressable (parameterized replaceable) |
-| 8 | Badge Award — issuer grants the badge to specific pubkeys | Immutable |
-| 10008 | Profile Badges — recipient curates which badges appear on their profile | Replaceable |
-| 30008 | Badge Set — recipient organizes accepted badges into labeled groups | Addressable |
+- `badge_type` is a closed enum. Validate against the fixed role set before any
+  insert; reject anything else up front (schema-first, per §2.3).
 
-Flow per NIP-58:
-1. Issuer (MIL - Online) publishes kind **30009** defining the "Verified Lawyer" badge.
-2. Issuer publishes kind **8** awarding the badge to the lawyer's pubkey.
-3. Lawyer's client (MIL - Offline) publishes kind **10008** to display the
-   awarded badge on their Nostr profile — visible to any NIP-58-compatible client.
+### Data portability & retirement — threat model + §2.5
 
-**MIL - Online's current kind 10777 vs. NIP-58:**
+- The platform badge is deliverable to its owner (the "save to device" flow),
+  supporting the operator-abuse mitigation "Contact data portability."
+- On account deletion the `ON DELETE CASCADE` destroys the badge row alongside
+  the account; only the npub may survive in tamper-evident audit logs.
 
-| | Kind 10777 (current) | NIP-58 (standard) |
+### Summary mapping
+
+| Badge concern | Security Plan anchor | Control |
 |---|---|---|
-| Official? | No — custom, proprietary | Yes — standardized |
-| Recognized by other Nostr clients? | No | Yes |
-| Issuer signs? | Yes, with AUTODRAFTER_SECRET | Yes, issuer publishes kind 30009 + kind 8 |
-| Recipient publishes? | Yes (kind 10777 from lawyer's nsec) | Yes (kind 10008 from lawyer's nsec) |
-| Verifiable by anyone? | Only if they know AUTODRAFTER_SECRET pubkey | Yes, natively by any NIP-58 client |
+| Read only your own badge | ASVS V4 / A01, §2.3 | `WHERE npub = claims.sub`; no IDOR param |
+| Role label integrity | ASVS V4 / A01 | `badge_type` from server state, not request |
+| Admin (re)issue / revoke | ASVS V4, §2.3 | role-guard middleware + audit log |
+| PII in badge image | ASVS V6 / A02, §2.4 | explicit "plaintext, out of pgcrypto scope" decision |
+| Nostr signing key | §2.5, §3.2 | `AUTODRAFTER_SECRET` never logged; issuer-key custody |
+| nsec handling for publish | §2.5, §6 | move publication server-side under final session model |
+| Pre-approval attestation | Threat model | publish Nostr badge only post-gate |
+| Issuance/revocation trail | ASVS V7 / A09, §2.8 | `log_event()` badge.* entries |
+| Deletion | §2.5 retirement | `ON DELETE CASCADE`, npub-only in logs |
 
-**Implication:** Kind 10777 works as a closed-system attestation within MIL - Online
-but is invisible and meaningless to the wider Nostr ecosystem. Migrating to NIP-58
-would make the Verified Lawyer badge visible and verifiable to any Nostr client —
-a significant interoperability gain. This is a future decision, not a blocker.
+---
 
-**Where kind 10777 lives in code:**
-- Backend signing: `webrtc/src-rust/src/components/authentication/lawyer_auth.rs`
-  → function `sign_lawyer()`. Actix signs the event with `AUTODRAFTER_SECRET`
-  (Secp256k1) and returns the signed struct to the frontend.
-- Frontend publication: `webrtc/src/components/Admin/Auth/signup/generateKey.tsx`
-  → calls `POST /api/badge`, receives signed event, calls `publishBadge(nsec, event)`
-  → published to Nostr relays via `SimplePool`.
-- Publication utility: `webrtc/src/components/Utils/NostrUtilsMan.ts`
-  → `publishBadge()`.
+## Nostr Badge Layer
 
-**What the current kind 10777 event contains:**
+*(Retained from the original plan — still accurate. Applies per-role: the
+attestation tags carry the account's role instead of hardcoding `is_lawyer`.)*
+
+**Event kind:** custom kind **10777** — proprietary, **not** part of any NIP.
+The official standard is **NIP-58** (kind 30009 badge definition, kind 8 award,
+kind 10008 profile badges, kind 30008 badge set). Kind 10777 works as a
+closed-system attestation within MIL - Online but is invisible to other Nostr
+clients. Migrating to NIP-58 would make each role badge natively verifiable by
+any Nostr client — a future decision, not a blocker.
+
+**Current kind 10777 payload** (generalize `is_lawyer` → the account's role):
 ```
 kind: 10777
-pubkey: {lawyer hex pubkey}
+pubkey: {account hex pubkey}
 tags:
   ["verified_by", "npub1q4eg9xkd2mck5wkk90dhwrmw0pqxd503rtqhdak4z9ejjr74sgnsksx0f9"]
-  ["attr", "is_lawyer", "true"]
+  ["attr", "role", "lawyer" | "client" | "tech_admin" | "paralegal" | "super_admin"]
   ["Domain:", "localhost.test"]
   ["attestation", "autodrafter_signature", "{hex_sig}"]
 ```
 
-**Verification of kind 10777:** Anyone who knows MIL - Online's public key can verify
-the attestation signature via `verify_attribute()` in `lawyer_auth.rs` (secp256k1
-ECDSA). But no standard Nostr client will understand this event natively.
-
----
-
-### The Timing Problem
-
-**Current state:** Kind 10777 is published at `generateKey.tsx` — the **last
-step of signup**, which is BEFORE Super Admin approval.
-
-This means the event is broadcast with MIL - Online's attestation signature
-before any human has reviewed the lawyer's credentials. A lawyer who has not
-yet been approved by Super Admin already has a kind 10777 event in the Nostr
-relay network claiming `is_lawyer: true` with an MIL - Online attestation.
-
-This is a semantic mismatch between what the event claims and what the
-platform's approval gate guarantees.
-
-**For the web app today:** this is the existing behavior. Changing it is a
-separate task and is not a blocker for the current implementation plan.
-
-**For MIL - Offline:** this must be resolved before implementing the mobile
-registration flow. The mobile app should NOT replicate the early-publication
-pattern. The Nostr badge on mobile should be published post-approval.
-
----
-
-### Two-Layer Badge Model
-
-```
-Layer 1 — Nostr (decentralized, relay-portable)
-─────────────────────────────────────────────────
-Kind 10777 event
-• Signed by AUTODRAFTER_SECRET (Secp256k1)
-• Published to Nostr relays by the lawyer's own nsec
-• Verifiable by anyone with the MIL - Online public key
-• Portable: lives in the Nostr relay network
-• Currently: published at signup (before approval) ← timing issue
-
-Layer 2 — Platform (PostgreSQL, server-authoritative)
-─────────────────────────────────────────────────────
-lawyer_badges table row
-• Written to PostgreSQL by Actix on Super Admin approval
-• Badge card image generated and stored alongside
-• Retrievable via GET /api/lawyers/badge (JWT-authenticated)
-• Not public — requires authentication to access
-• Timing: correct — issued only after approval ← new
-```
-
-These two layers are complementary, not redundant:
-- The Nostr layer proves the credential cryptographically, publicly,
-  without trusting the MIL - Online server.
-- The platform layer is what the MIL - Online ecosystem (MIL - Offline,
-  web app, future integrations) uses for gating access and delivering
-  the physical badge image.
-
----
-
-### Nostr Event ID Storage in `lawyer_badges`
-
-The `lawyer_badges` schema should include a `nostr_event_id` column to link
-the two layers. This allows:
-- The platform to know which Nostr event corresponds to this badge record.
-- Future tooling to verify the Nostr badge from within the platform.
-- The generated badge card image to embed the event ID (e.g., as a QR code).
-
-**Updated schema (add one column):**
-
-```sql
-CREATE TABLE IF NOT EXISTS lawyer_badges (
-    id              SERIAL PRIMARY KEY,
-    npub            VARCHAR(64) NOT NULL UNIQUE,
-    issued_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    badge_image     TEXT        NOT NULL,
-    submission_id   INTEGER,
-    badge_version   SMALLINT    NOT NULL DEFAULT 1,
-    nostr_event_id  VARCHAR(64),            -- kind 10777 event ID (hex), nullable
-    FOREIGN KEY (npub) REFERENCES users(npub) ON DELETE CASCADE,
-    FOREIGN KEY (submission_id)
-        REFERENCES affidavit_screening_submissions(id) ON DELETE SET NULL
-);
-```
-
-`nostr_event_id` is nullable because the Nostr event is published by the
-client (frontend/mobile) after the badge row is created. The column is
-populated in a separate call once the client confirms publication.
-
----
-
-### MIL - Offline — Nostr Badge Publication (post-approval)
-
-When MIL - Offline detects `approval_status = 'approved'` on login, it
-should also publish the kind 10777 Nostr badge event — at that point, not at
-signup. This corrects the timing problem for the mobile flow.
-
-**Sequence on MIL - Offline (first approved login):**
-1. Login → `approved` detected.
-2. Call `POST /api/badge` → Actix signs the kind 10777 event (existing
-   endpoint, no changes needed).
-3. Mobile app publishes signed event to Nostr relays using the lawyer's nsec.
-4. Mobile app sends the resulting Nostr event ID to the platform via a new
-   `PATCH /api/lawyers/badge/nostr_event_id` endpoint (or included in the
-   badge fetch response).
-5. Actix stores the event ID in `lawyer_badges.nostr_event_id`.
-
-**For the web app:** the existing flow at `generateKey.tsx` (signup-time
-publication) may be corrected in a separate task — move `POST /api/badge` from
-generateKey step to the post-approval detection on login. Not a blocker for
-the current implementation.
-
----
-
-### Badge Card Image — Nostr QR Code (optional, later)
-
-The generated badge card image can embed a QR code encoding the lawyer's NPub.
-Anyone who scans the QR can look up the kind 10777 event on any Nostr relay
-and verify the attestation independently of the MIL - Online platform.
-
-The `bardecoder` crate (QR reading) is already in `Cargo.toml`. Adding the
-`qrcode` crate enables QR generation. This is optional for the initial
-implementation — it can be added to `generate_badge_image()` in a later pass
-without changing the schema or endpoints.
+- **Signing:** `sign_lawyer()` in `authentication/lawyer_auth.rs` (Secp256k1,
+  `AUTODRAFTER_SECRET`). Generalize to a role-agnostic `sign_account_badge()`
+  (or pass role through) so non-lawyer roles can be attested.
+- **Verification:** `verify_attribute()` (secp256k1 ECDSA) against MIL - Online's
+  public key.
+- **Two-layer model:** the Nostr layer proves the credential publicly without
+  trusting the server; the platform layer gates access and delivers the image.
+  Complementary, not redundant.
+- **`nostr_event_id`** links the two layers; nullable, populated after the
+  client (or server, post-session-model) confirms publication.
+- **Optional QR:** the card image can embed a QR of the npub so a scanner can
+  look up and verify the kind 10777 event independently (`qrcode` crate;
+  `bardecoder` already present). Optional, no schema change.
 
 ---
 
 ## What Does NOT Change
 
-- Super Admin dashboard stays on Auto Drafter web app. Permanent.
-- Certificate of Indigency Screening stays on web app. Not ported yet.
-- The NIP04 DM sent on approval by `LawyerReviewDetail.tsx` continues
-  unchanged — it is an additional notification channel, not replaced.
-- The existing kind 10777 publication at `generateKey.tsx` (web signup flow)
-  continues unchanged for now — timing correction is a separate task.
-- The `verify_lawyer` login endpoint is not modified — MIL - Offline reuses
-  it as-is.
+- Super Admin dashboard and the approval/invite flows stay where they are.
+- The shipped lawyer badge keeps working throughout the generalization
+  (alias route + data migration).
+- Certificate-of-indigency and affidavit screening pipelines are untouched.
+- The Nostr relay-consistency caveat still applies (publishing relay set must
+  overlap the reading relay set, exact URLs incl. trailing slash).
 
 ---
 
-## Confirmed Design Decisions (2026-05-29)
+## Open Questions (non-blocking)
 
-**Badge visual design:** Use existing MIL-Online/MUI brand colors.
-Dark navy/blue background, white text, gold accent. Layout to be defined
-as a mockup before implementation begins. Brand palette pulled from the
-existing MUI theme in `webrtc/src/theme/`.
-
-**Badge gen failure mode:** Log the error, approval still succeeds.
-Badge gen is best-effort. `GET /api/lawyers/badge` returns 404 if badge
-is not yet generated. MIL - Offline shows "badge pending" state on 404.
-A Super Admin "regenerate badge" action can be added in a later iteration.
-
-## Remaining Open Questions (non-blocking)
-
-**Q1: UPSERT vs. revocation.**
-If a lawyer's badge needs to be re-issued (e.g., name correction, re-approval
-after a rejection), should the old badge record be overwritten (the UPSERT
-in the schema above) or retained with a `revoked_at` timestamp? The current
-plan uses UPSERT (simpler). If audit requirements demand full history, add
-`revoked_at`. Decide at implementation time.
-
-**Q2: Image dimensions.**
-Recommendation: 800×500px JPEG at 85% quality (~100–150 KB before base64
-encoding). Confirm or adjust when badge mockup is finalized.
+- **Q1 — Revocation vs. UPSERT.** `revoked_at` is added above so a badge can be
+  revoked (role change, offboarding, staff departure) without losing the audit
+  row. Confirm whether re-issue should UPSERT-in-place (bump `badge_version`) or
+  insert a new row and set `revoked_at` on the old. Security Plan §3.5
+  (offboarding) leans toward retaining history → prefer revoke + reissue for
+  privileged roles, UPSERT for clients.
+- **Q2 — pgcrypto scope for `badge_image`.** Confirm the badge image stays
+  plaintext (see A02 above). Record the decision either way.
+- **Q3 — Nostr publication location.** Server-side vs client-side, pending the
+  §6 session-model decision in the Security Plan.
+- **Q4 — Super Admin lazy issuance.** Seeded accounts have no natural "creation
+  event" in application code — issue on first authenticated login, or in the
+  seed migration itself. Confirm.
+- **Q5 — Image dimensions / per-role visual differentiation.** 800×500 JPEG @85%
+  confirmed for lawyers; confirm the per-role label + accent palette.
 
 ---
 
-## Implementation Sequence (when ready)
+## Implementation Sequence (when scope expands beyond docs)
 
-1. `004_lawyer_badges.sql` — run migration.
-2. Add `imageproc` + `ab_glyph` to `Cargo.toml`.
-3. Implement `generate_badge_image()` (pure function, testable in isolation).
-4. Extend `approve_lawyer()` with badge gen + DB insert.
-5. Add `GET /api/lawyers/badge` endpoint + route registration in `main.rs`.
-6. Manual test: approve a lawyer from Super Admin → verify `lawyer_badges`
-   row exists → call `GET /api/lawyers/badge` with lawyer's JWT → confirm
-   image data is a valid JPEG.
-7. MIL - Offline integration: implement login flow + badge screen per spec
-   above (deferred to MIL - Offline build phase).
+1. `0XX_account_badges.sql` — new table + data migration from `lawyer_badges`.
+2. `cargo sqlx prepare` after applying the migration to the dev DB.
+3. Generalize `generate_badge_image()` with a `badge_type` param + per-role test.
+4. Add best-effort `attempt_badge_generation()` calls in `register_user()`
+   (client), `redeem_invite()` (tech_admin/paralegal), and the Super Admin path.
+5. Add `GET /api/account/badge`; keep `GET /api/lawyers/badge` as an alias.
+6. Wire `log_event()` for `badge.issued` / `badge.revoked`.
+7. Move (or confirm) Nostr kind 10777 publication to post-gate per role;
+   generalize the attestation tag to `role`.
+8. Frontend: role-aware badge screen; "save to device"; 404 → "badge pending".

@@ -37,6 +37,7 @@ export const useFeedSocket = (onNewEvent: (post: Event) => void) => {
             "wss://nostr.oxtr.dev",
             "wss://purplerelay.com",
             "wss://relay.spore.ws",
+            "ws://192.168.1.216:7777",
         ];
 
         // const allUsers = useUserStore.getState().users;

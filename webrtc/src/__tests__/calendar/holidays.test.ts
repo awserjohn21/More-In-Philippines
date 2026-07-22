@@ -89,13 +89,14 @@ describe('isHoliday', () => {
 });
 
 describe('holidaysToBackgroundEvents', () => {
-  it('maps holidays to non-interactive FullCalendar background events', () => {
+  it('maps holidays to non-interactive app calendar background events', () => {
     const events = holidaysToBackgroundEvents([NEW_YEAR]);
 
     expect(events).toEqual([
       {
         id: 'holiday-PH-2026-01-01',
         start: '2026-01-01',
+        end: '2026-01-02',
         allDay: true,
         display: 'background',
         backgroundColor: '#ffebee',
@@ -103,5 +104,15 @@ describe('holidaysToBackgroundEvents', () => {
         extendedProps: { isHoliday: true, holidayName: "New Year's Day" },
       },
     ]);
+  });
+
+  it('satisfies the AppCalendarEvent contract (every event has both start and end)', () => {
+    const events = holidaysToBackgroundEvents([NEW_YEAR]);
+
+    for (const event of events) {
+      expect(event.id).toEqual(expect.any(String));
+      expect(event.start).toBeDefined();
+      expect(event.end).toBeDefined();
+    }
   });
 });

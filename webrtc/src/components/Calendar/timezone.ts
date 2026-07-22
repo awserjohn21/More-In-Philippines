@@ -58,3 +58,19 @@ export function timeZoneToCountry(timeZone: string): string | null {
 export function detectUserCountry(): string | null {
   return timeZoneToCountry(getUserTimeZone());
 }
+
+/** @event-calendar/core returns fake-local Dates where local field values equal the
+ *  intended UTC times. Calling getUTC* / toISOString() on them re-applies the browser's
+ *  real offset. This converts them to genuine UTC Dates so the rest of the code can
+ *  safely use UTC methods. */
+export function toRealUtcDate(fakeLocalDate: Date): Date {
+  return new Date(Date.UTC(
+    fakeLocalDate.getFullYear(),
+    fakeLocalDate.getMonth(),
+    fakeLocalDate.getDate(),
+    fakeLocalDate.getHours(),
+    fakeLocalDate.getMinutes(),
+    fakeLocalDate.getSeconds(),
+    fakeLocalDate.getMilliseconds()
+  ));
+}
