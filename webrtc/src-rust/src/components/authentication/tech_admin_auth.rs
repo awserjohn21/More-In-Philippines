@@ -1,9 +1,10 @@
-//! Tech Admin authentication: self-registration and Nostr challenge-response login.
+//! Tech Admin authentication: Nostr challenge-response login only. Account creation is
+//! invite-only via `POST /api/invites/redeem` (see `api::user_invites`) — self-registration
+//! has been removed; the legacy `tech_admin_submissions`-based approval queue
+//! (`tech_admin_onboarding.rs`) still exists to clear any pre-existing self-registered
+//! `pending` rows, but no new ones can be created.
 //!
-//! Unlike Super Admin (DB-seeded only, no self-registration gate), every self-registered
-//! Tech Admin — including the very first one — lands in `approval_status = 'pending'` and
-//! must be approved by the Super Admin or an existing Head Tech Admin before login succeeds.
-//! Head status itself is granted only by the migration's manual seed `UPDATE` or by the
+//! Head status is granted only by the migration's manual seed `UPDATE` or by the
 //! `set_head_tech_admin` endpoint — never automatically here.
 //!
 //! Tech Admin does not wire into the generic `POST /api/login/refresh` endpoint, mirroring
@@ -17,8 +18,8 @@ use crate::components::authentication::global_auth::{
     create_jwt_with_head, extract_jti, verify_signature,
 };
 use crate::components::enums::auth::TokenType;
+use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::structs::auth::{ChallengeStore, VerifyLoginRequest};
-use crate::components::structs::support_ticket::RegisterTechAdminRequest;
 
 use actix_web::cookie::{
     time::{Duration, OffsetDateTime},
@@ -30,75 +31,6 @@ fn error_response(status: StatusCode, error: &str, code: &str) -> HttpResponse {
     HttpResponse::build(status).json(serde_json::json!({
         "error": error,
         "code": code,
-    }))
-}
-
-/// POST /api/tech_admin/signup — self-registration. Always lands `pending`; the caller must
-/// already have generated an npub/nsec client-side (private keys never leave the browser).
-pub async fn register_tech_admin(
-    pool: web::Data<sqlx::PgPool>,
-    form: web::Json<RegisterTechAdminRequest>,
-) -> impl Responder {
-    let mut tx = match pool.begin().await {
-        Ok(t) => t,
-        Err(e) => {
-            error!(error = ?e, "[TECH_ADMIN] failed to start signup transaction");
-            return error_response(StatusCode::INTERNAL_SERVER_ERROR, "DB error", "DB_ERROR");
-        }
-    };
-
-    let user = match sqlx::query!(
-        "INSERT INTO users (npub, is_tech_admin, approval_status)
-         VALUES ($1, true, 'pending')
-         ON CONFLICT (npub) DO UPDATE SET is_tech_admin = true
-         RETURNING id, npub",
-        form.npub
-    )
-    .fetch_one(&mut *tx)
-    .await
-    {
-        Ok(u) => u,
-        Err(e) => {
-            error!(error = ?e, npub = %form.npub, "[TECH_ADMIN] signup insert failed");
-            return error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to register",
-                "SIGNUP_FAILED",
-            );
-        }
-    };
-
-    if let Err(e) = sqlx::query!(
-        "INSERT INTO tech_admin_submissions (tech_admin_id, id_card_key, selfie_key, full_name, department)
-         VALUES ($1, $2, $3, $4, $5)",
-        user.id,
-        form.id_card_key,
-        form.selfie_key.as_deref(),
-        form.full_name,
-        form.department.as_deref()
-    )
-    .execute(&mut *tx)
-    .await
-    {
-        error!(error = ?e, user_id = user.id, "[TECH_ADMIN] submission insert failed");
-        return error_response(StatusCode::INTERNAL_SERVER_ERROR, "Failed to register", "SIGNUP_FAILED");
-    }
-
-    if let Err(e) = tx.commit().await {
-        error!(error = ?e, user_id = user.id, "[TECH_ADMIN] signup commit failed");
-        return error_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to register",
-            "SIGNUP_FAILED",
-        );
-    }
-
-    info!(user_id = user.id, npub = %user.npub, "[TECH_ADMIN] signup complete, pending approval");
-
-    HttpResponse::Ok().json(serde_json::json!({
-        "status": "pending_approval",
-        "message": "Registered. Awaiting approval by the Super Admin or Head Tech Admin.",
-        "npub": user.npub,
     }))
 }
 
@@ -134,6 +66,20 @@ pub async fn verify_tech_admin_login(
     }
 
     if !verify_signature(&form.event, &form.signature) {
+        log_event(
+            pool.get_ref(),
+            LogEventParams {
+                category: "auth",
+                event_type: "auth.login_failed",
+                severity: "warning",
+                actor_user_id: None,
+                actor_npub: Some(&form.npub),
+                actor_role: Some("tech_admin"),
+                message: "Tech admin login failed: invalid signature",
+                details: None,
+            },
+        )
+        .await;
         return error_response(
             StatusCode::UNAUTHORIZED,
             "Invalid signature",
@@ -152,6 +98,20 @@ pub async fn verify_tech_admin_login(
     let user = match maybe_user {
         Ok(Some(u)) if u.is_tech_admin => u,
         Ok(_) => {
+            log_event(
+                pool.get_ref(),
+                LogEventParams {
+                    category: "auth",
+                    event_type: "auth.login_failed",
+                    severity: "warning",
+                    actor_user_id: None,
+                    actor_npub: Some(&form.npub),
+                    actor_role: Some("tech_admin"),
+                    message: "Tech admin login failed: not a tech admin account",
+                    details: None,
+                },
+            )
+            .await;
             return error_response(StatusCode::FORBIDDEN, "Not a tech admin", "NOT_TECH_ADMIN")
         }
         Err(e) => {

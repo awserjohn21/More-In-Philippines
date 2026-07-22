@@ -11,3 +11,6 @@ pub mod superadmin_screening;
 pub mod lawyer_onboarding;
 pub mod tech_admin_onboarding;
 pub mod support_tickets;
+pub mod user_invites;
+pub mod tab_permissions;
+pub mod audit_logs;

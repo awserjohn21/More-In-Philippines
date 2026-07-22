@@ -27,11 +27,17 @@ pub async fn generate_invoice(
 
     let (lawyer_wallet, consultation_fee_sats) = match lawyer_result {
         Ok(row) => {
-            let wallet: String = row.get::<String, _>("lightning_contact").trim().to_string();
+            let wallet: Option<String> = row.try_get("lightning_contact").unwrap_or(None);
             let fee: i32 = row.try_get("consultation_fee_sats").unwrap_or(1000);
-            (wallet, fee)
+            match wallet.map(|w| w.trim().to_string()).filter(|w| !w.is_empty()) {
+                Some(w) => (w, fee),
+                None => return HttpResponse::UnprocessableEntity().json(json!({
+                    "error": "This lawyer hasn't set up Lightning payments yet.",
+                    "code": "LAWYER_NO_LIGHTNING_CONTACT"
+                })),
+            }
         }
-        Err(_) => return HttpResponse::NotFound().json(json!({"error": "Lawyer not found"})),
+        Err(_) => return HttpResponse::NotFound().json(json!({"error": "Lawyer not found", "code": "LAWYER_NOT_FOUND"})),
     };
 
     // Rate limiting (unchanged)

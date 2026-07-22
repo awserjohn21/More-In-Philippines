@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import {
   Box, Typography, Button, Divider,
@@ -7,15 +7,102 @@ import {
 import GavelIcon from "@mui/icons-material/Gavel";
 import AssignmentIcon from "@mui/icons-material/Assignment";
 import ConfirmationNumberIcon from "@mui/icons-material/ConfirmationNumber";
+import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
+import EventNoteIcon from "@mui/icons-material/EventNote";
+import GroupAddIcon from "@mui/icons-material/GroupAdd";
+import ArticleIcon from "@mui/icons-material/Article";
+import TuneIcon from "@mui/icons-material/Tune";
 import LogoutIcon from "@mui/icons-material/Logout";
 import MenuIcon from "@mui/icons-material/Menu";
 import CloseIcon from "@mui/icons-material/Close";
+import api from "../Utils/apiClient";
 import { useTokenState } from "../States/AuthStates";
-import { clearNamespacedAccountInfo } from "../Utils/AuthContext";
+import { clearNamespacedAccountInfo, getActiveAuthContext, AuthContextRole } from "../Utils/AuthContext";
 import PendingLawyersList from "./LawyerOnboarding/PendingLawyersList";
 import PendingScreeningsList from "./IndigencyScreening/PendingScreeningsList";
 import TechAdminDashboard from "../TechAdmin/TechAdminDashboard";
+import LawyerScheduleOverview from "../Admin/Calendar/LawyerScheduleOverview";
+import TicketDeadlineCalendar from "../TechAdmin/TicketDeadlineCalendar";
+import CreateInvitePage from "./Accounts/CreateInvitePage";
+import ServerLogsPage from "./ServerLogs/ServerLogsPage";
+import TabPermissionsEditor from "./TabPermissions/TabPermissionsEditor";
 
+/** Fixed, code-defined universe of dashboard tabs. Enablement per role is Host-configurable
+ * (see `/api/tab_permissions/me`); this lookup only supplies icon/label/path/component,
+ * which are NOT admin-editable. */
+const TAB_CONFIG: Record<
+  string,
+  { label: string; icon: React.ReactNode; path: string; render: () => React.ReactNode }
+> = {
+  lawyers: {
+    label: "Lawyer Onboarding",
+    icon: <GavelIcon />,
+    path: "/superadmin/lawyers",
+    render: () => <PendingLawyersList />,
+  },
+  certifications: {
+    label: "Indigency Screening",
+    icon: <AssignmentIcon />,
+    path: "/superadmin/screenings",
+    render: () => <PendingScreeningsList />,
+  },
+  tickets: {
+    label: "Support Tickets",
+    icon: <ConfirmationNumberIcon />,
+    path: "/superadmin/tickets",
+    render: () => <TechAdminDashboard />,
+  },
+  schedule: {
+    label: "Schedule Overview",
+    icon: <CalendarMonthIcon />,
+    path: "/superadmin/schedule",
+    render: () => <LawyerScheduleOverview />,
+  },
+  techadmin_calendar: {
+    label: "Ticket Calendar",
+    icon: <EventNoteIcon />,
+    path: "/techadmin/calendar",
+    render: () => <TicketDeadlineCalendar />,
+  },
+  accounts: {
+    label: "Account Invites",
+    icon: <GroupAddIcon />,
+    path: "/superadmin/accounts",
+    render: () => <CreateInvitePage />,
+  },
+  logs: {
+    label: "Server Logs",
+    icon: <ArticleIcon />,
+    path: "/superadmin/logs",
+    render: () => <ServerLogsPage />,
+  },
+  tab_permissions: {
+    label: "Tab Permissions",
+    icon: <TuneIcon />,
+    path: "/superadmin/permissions",
+    render: () => <TabPermissionsEditor />,
+  },
+};
+
+const ROLE_LABELS: Record<string, string> = {
+  super_admin: "Super Admin Portal",
+  tech_admin: "Tech Admin Portal",
+  paralegal: "Paralegal Portal",
+};
+
+const ROLE_LOGOUT_PATH: Record<string, string> = {
+  super_admin: "/superadmin/login",
+  tech_admin: "/techadmin/login",
+  paralegal: "/paralegal/login",
+};
+
+/**
+ * Shared "Host Dashboard" shell for Super Admin, Tech Admin, and Paralegal. On mount,
+ * fetches `GET /api/tab_permissions/me` to determine which tabs to render — a
+ * runtime, Host-configurable decision rather than a hardcoded role->tab map. This is
+ * a UI-convenience surface only: every underlying data endpoint keeps its own
+ * independent role guard, so a tampered/forged tab list can never escalate access.
+ */
 function SuperAdminMain() {
   const { clearAccessToken, setAuthContext } = useTokenState((state) => state);
   const navigate = useNavigate();
@@ -23,37 +110,44 @@ function SuperAdminMain() {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [tabKeys, setTabKeys] = useState<string[] | null>(null);
+
+  const activeRole = (getActiveAuthContext() ?? "super_admin") as AuthContextRole;
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .get("/api/tab_permissions/me")
+      .then((resp) => {
+        if (!cancelled) setTabKeys(resp.data.tab_keys ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setTabKeys([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleLogout = () => {
     clearAccessToken();
     setAuthContext(null);
-    clearNamespacedAccountInfo("super_admin");
-    navigate("/superadmin/login");
+    clearNamespacedAccountInfo(activeRole);
+    navigate(ROLE_LOGOUT_PATH[activeRole] ?? "/superadmin/login");
   };
 
-  const isLawyersActive = location.pathname.startsWith("/superadmin/lawyers");
-  const isScreeningsActive = location.pathname.startsWith("/superadmin/screenings");
-  const isTicketsActive = location.pathname.startsWith("/superadmin/tickets");
+  const visibleTabKeys = (tabKeys ?? []).filter((key) => TAB_CONFIG[key]);
+  const activeTabKey = visibleTabKeys.find((key) =>
+    location.pathname.startsWith(TAB_CONFIG[key].path)
+  );
 
-  const handleNavLawyers = () => {
-    navigate("/superadmin/lawyers");
-    setDrawerOpen(false);
-  };
-
-  const handleNavScreenings = () => {
-    navigate("/superadmin/screenings");
-    setDrawerOpen(false);
-  };
-
-  const handleNavTickets = () => {
-    navigate("/superadmin/tickets");
+  const handleNav = (path: string) => {
+    navigate(path);
     setDrawerOpen(false);
   };
 
   const sidebarContent = (
     <Box sx={{ display: "flex", flexDirection: "column", height: "100%", p: 2 }}>
-
-      {/* Brand lockup — close button visible on mobile only */}
       <Box sx={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", mb: 1 }}>
         <Box sx={{ display: "flex", flexDirection: "column" }}>
           <GavelIcon sx={{ color: "primary.light", fontSize: 28, mb: 0.5 }} />
@@ -61,7 +155,7 @@ function SuperAdminMain() {
             MIL - Online
           </Typography>
           <Typography variant="caption" sx={{ color: "grey.400", letterSpacing: 0.5, textTransform: "uppercase" }}>
-            Super Admin Portal
+            {ROLE_LABELS[activeRole] ?? "Host Portal"}
           </Typography>
         </Box>
         <IconButton
@@ -81,67 +175,33 @@ function SuperAdminMain() {
 
       <Divider sx={{ borderColor: "grey.700", mb: 2, mt: 1 }} />
 
-      <Button
-        startIcon={<GavelIcon />}
-        onClick={handleNavLawyers}
-        sx={{
-          color: "white",
-          justifyContent: "flex-start",
-          mb: 1,
-          textTransform: "none",
-          borderRadius: 1,
-          py: { xs: 1.25, md: 0.5 },
-          bgcolor: isLawyersActive ? "grey.700" : "transparent",
-          borderLeft: isLawyersActive ? "3px solid" : "3px solid transparent",
-          borderLeftColor: isLawyersActive ? "primary.light" : "transparent",
-          pl: isLawyersActive ? 1.25 : 1.5,
-          "&:hover": { bgcolor: "grey.700" },
-        }}
-      >
-        Lawyer Onboarding
-      </Button>
+      {visibleTabKeys.map((key) => {
+        const tab = TAB_CONFIG[key];
+        const isActive = activeTabKey === key;
+        return (
+          <Button
+            key={key}
+            startIcon={tab.icon}
+            onClick={() => handleNav(tab.path)}
+            sx={{
+              color: "white",
+              justifyContent: "flex-start",
+              mb: 1,
+              textTransform: "none",
+              borderRadius: 1,
+              py: { xs: 1.25, md: 0.5 },
+              bgcolor: isActive ? "grey.700" : "transparent",
+              borderLeft: isActive ? "3px solid" : "3px solid transparent",
+              borderLeftColor: isActive ? "primary.light" : "transparent",
+              pl: isActive ? 1.25 : 1.5,
+              "&:hover": { bgcolor: "grey.700" },
+            }}
+          >
+            {tab.label}
+          </Button>
+        );
+      })}
 
-      <Button
-        startIcon={<AssignmentIcon />}
-        onClick={handleNavScreenings}
-        sx={{
-          color: "white",
-          justifyContent: "flex-start",
-          mb: 1,
-          textTransform: "none",
-          borderRadius: 1,
-          py: { xs: 1.25, md: 0.5 },
-          bgcolor: isScreeningsActive ? "grey.700" : "transparent",
-          borderLeft: isScreeningsActive ? "3px solid" : "3px solid transparent",
-          borderLeftColor: isScreeningsActive ? "primary.light" : "transparent",
-          pl: isScreeningsActive ? 1.25 : 1.5,
-          "&:hover": { bgcolor: "grey.700" },
-        }}
-      >
-        Indigency Screening
-      </Button>
-
-      <Button
-        startIcon={<ConfirmationNumberIcon />}
-        onClick={handleNavTickets}
-        sx={{
-          color: "white",
-          justifyContent: "flex-start",
-          mb: 1,
-          textTransform: "none",
-          borderRadius: 1,
-          py: { xs: 1.25, md: 0.5 },
-          bgcolor: isTicketsActive ? "grey.700" : "transparent",
-          borderLeft: isTicketsActive ? "3px solid" : "3px solid transparent",
-          borderLeftColor: isTicketsActive ? "primary.light" : "transparent",
-          pl: isTicketsActive ? 1.25 : 1.5,
-          "&:hover": { bgcolor: "grey.700" },
-        }}
-      >
-        Support Tickets
-      </Button>
-
-      {/* Spacer: expands on desktop to pin logout at bottom; collapses on mobile */}
       <Box sx={{ flexGrow: { xs: 0, md: 1 }, mt: { xs: 1, md: 0 } }} />
 
       <Divider sx={{ borderColor: "grey.700", mb: 2 }} />
@@ -165,7 +225,6 @@ function SuperAdminMain() {
 
   return (
     <Box sx={{ display: "flex", minHeight: "100vh" }}>
-      {/* Mobile AppBar */}
       {isMobile && (
         <AppBar position="fixed" sx={{ bgcolor: "grey.900", boxShadow: "none" }}>
           <Toolbar>
@@ -178,7 +237,6 @@ function SuperAdminMain() {
         </AppBar>
       )}
 
-      {/* Mobile Drawer */}
       <Drawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
@@ -190,7 +248,6 @@ function SuperAdminMain() {
         {sidebarContent}
       </Drawer>
 
-      {/* Desktop permanent sidebar */}
       <Box
         sx={{
           display: { xs: "none", md: "flex" },
@@ -204,7 +261,6 @@ function SuperAdminMain() {
         {sidebarContent}
       </Box>
 
-      {/* Main content */}
       <Box
         sx={{
           flexGrow: 1,
@@ -214,9 +270,7 @@ function SuperAdminMain() {
           minWidth: 0,
         }}
       >
-        {isLawyersActive && <PendingLawyersList />}
-        {isScreeningsActive && <PendingScreeningsList />}
-        {isTicketsActive && <TechAdminDashboard />}
+        {activeTabKey && TAB_CONFIG[activeTabKey].render()}
       </Box>
     </Box>
   );

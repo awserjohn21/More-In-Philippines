@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE public.calendar_events\n         SET start_time = $1, end_time = $2, updated_at = now()\n         WHERE id = $3 AND owner_user_id = $4 AND status = 'active'\n         RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Timestamptz",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "066c1ce2574d6038c16116ad8245bc0790c34eb0652f1c4002aaf636bd6949f7"
+}

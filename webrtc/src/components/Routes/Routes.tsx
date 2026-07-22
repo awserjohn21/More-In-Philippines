@@ -28,9 +28,10 @@ import SuperAdminMain from '../SuperAdmin/SuperAdminMain';
 import LawyerReviewDetail from '../SuperAdmin/LawyerOnboarding/LawyerReviewDetail';
 import ScreeningReviewDetail from '../SuperAdmin/IndigencyScreening/ScreeningReviewDetail';
 import DebugCreateTicket from '../SuperAdmin/DebugTools/DebugCreateTicket';
-import TechAdminSignup from '../TechAdmin/Auth/TechAdminSignup';
 import TechAdminLogin from '../TechAdmin/Auth/TechAdminLogin';
 import TechAdminDashboard from '../TechAdmin/TechAdminDashboard';
+import ParalegalLogin from '../Paralegal/Auth/ParalegalLogin';
+import AcceptInvitePage from '../Auth/AcceptInvitePage';
 // import Step1 from '../components/Auth/credsVerification';
 // import Step2 from '../components/Auth/idVerification';
 // import Step3 from '../components/Auth/faceVerification';
@@ -183,12 +184,14 @@ function Main() {
         />
         <Route path='/generatekey' element={<CGenerateKey />} />
 
-        {/* Super Admin */}
+        {/* Host Dashboard shell — shared by Super Admin, Tech Admin, and Paralegal.
+            Tab visibility per role is Host-configurable at runtime (tab_permissions);
+            route access here is the outer gate, backend guards are the real boundary. */}
         <Route path='/superadmin/login' element={<SuperAdminLogin />} />
         <Route
           path='/superadmin/lawyers'
           element={
-            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin"]}>
+            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "paralegal"]}>
               <SuperAdminMain />
             </ProtectedRoute>
           }
@@ -196,7 +199,7 @@ function Main() {
         <Route
           path='/superadmin/lawyers/:npub'
           element={
-            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin"]}>
+            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "paralegal"]}>
               <LawyerReviewDetail />
             </ProtectedRoute>
           }
@@ -204,7 +207,7 @@ function Main() {
         <Route
           path='/superadmin/screenings'
           element={
-            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin"]}>
+            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "paralegal"]}>
               <SuperAdminMain />
             </ProtectedRoute>
           }
@@ -212,7 +215,7 @@ function Main() {
         <Route
           path='/superadmin/screenings/:id'
           element={
-            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin"]}>
+            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "paralegal"]}>
               <ScreeningReviewDetail />
             </ProtectedRoute>
           }
@@ -228,14 +231,53 @@ function Main() {
         <Route
           path='/superadmin/tickets'
           element={
+            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "tech_admin"]}>
+              <SuperAdminMain />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path='/superadmin/schedule'
+          element={
+            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "paralegal"]}>
+              <SuperAdminMain />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path='/superadmin/accounts'
+          element={
             <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin"]}>
               <SuperAdminMain />
             </ProtectedRoute>
           }
         />
+        <Route
+          path='/superadmin/logs'
+          element={
+            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "tech_admin"]}>
+              <SuperAdminMain />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path='/superadmin/permissions'
+          element={
+            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin"]}>
+              <SuperAdminMain />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path='/techadmin/calendar'
+          element={
+            <ProtectedRoute fallbackPath='/techadmin/login' allowedRoles={["tech_admin", "super_admin"]}>
+              <SuperAdminMain />
+            </ProtectedRoute>
+          }
+        />
 
-        {/* Tech Admin — PROOF OF CONCEPT, throwaway until the real frontend lands */}
-        <Route path='/techadmin/signup' element={<TechAdminSignup />} />
+        {/* Tech Admin */}
         <Route path='/techadmin/login' element={<TechAdminLogin />} />
         <Route
           path='/techadmin/dashboard'
@@ -245,6 +287,12 @@ function Main() {
             </ProtectedRoute>
           }
         />
+
+        {/* Paralegal — invite-only, no self-signup */}
+        <Route path='/paralegal/login' element={<ParalegalLogin />} />
+
+        {/* Admin-provisioned account invites (Tech Admin / Paralegal) */}
+        <Route path='/accept-invite' element={<AcceptInvitePage />} />
 
       </Routes>
     </Router>

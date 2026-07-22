@@ -33,6 +33,7 @@ const NOSTR_RELAYS = [
   "wss://nostr.wine",
   "wss://feeds.nostr.band",
   "wss://relay.snort.social",
+  "ws://192.168.1.216:7777",
 ];
 
 const PLACEHOLDERS: Lawyer[] = Array.from({ length: 3 }, (_, i) => ({

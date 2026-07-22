@@ -9,8 +9,9 @@ export const DEFAULT_RELAYS = [
   "wss://relay.damus.io",
   "wss://relay.snort.social",
   "wss://relay.primal.net",
-  "wss://nos.lol/",
-  "wss://relay.nostr.band"
+  "wss://nos.lol",
+  "wss://relay.nostr.band",
+  "ws://192.168.1.216:7777",
 ];
 
 /** Fetches the list of media servers from the Nostr state or localStorage. */

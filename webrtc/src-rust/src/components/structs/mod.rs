@@ -7,3 +7,6 @@ pub mod database;
 pub mod aws;
 pub mod screening;
 pub mod support_ticket;
+pub mod user_invites;
+pub mod tab_permissions;
+pub mod audit_log;

@@ -1,0 +1,104 @@
+# Shared DB catch-up (local → shared LAN DB)
+
+**Goal:** bring the shared team dev DB (`auto_admin@192.168.1.74:5432/auto_db`) up to the schema
+that development has been running against locally, so every dev on `./scripts/switch-env.sh lan`
+gets a working schema.
+
+**Nothing new is added to the schema here.** The changes are already committed as migration files
+(`db/migrations/008`–`014` + `webrtc/db/006_attorney_confirmed.sql`); they were simply never applied
+to the shared DB. This doc is the runbook to apply that existing, idempotent set to shared.
+
+## How the delta was determined
+
+A live schema diff (`migra`) of local vs shared, cross-checked by probing the shared catalog
+directly. Shared sits at ~migration 007 and was confirmed **missing**:
+
+| Missing on shared | Provided by |
+|---|---|
+| `calendar_events` table (+ `event_type`) | `008_calendar_events.sql`, `009_calendar_event_type.sql` |
+| `user_invites`, `admin_persona_profiles`, `users.is_paralegal` | `010_user_invites_and_paralegal.sql` |
+| `support_tickets.due_date` | `011_ticket_due_date.sql` |
+| `audit_logs` table | `012_audit_logs.sql` |
+| `persona_tab_permissions` table **+ seed matrix** | `013_persona_tab_permissions.sql` |
+| `support_tickets.severity`, `.diagnostic_context`, widened `reporter_role` check | `014_universal_escalation.sql` |
+| `lawyer_time_slots.attorney_confirmed` | `webrtc/db/006_attorney_confirmed.sql` |
+
+After applying this set to a throwaway clone of shared's schema, a re-diff against local showed
+**no remaining real differences** — only the deliberate exclusions below (plus cosmetic
+drop/re-add churn of two already-identical CHECK constraints, which is a no-op).
+
+## Deliberately NOT applied (and why)
+
+The schema diff also suggested three destructive/regressive changes that we intentionally **skip** —
+do **not** run these against shared:
+
+1. **`DROP TABLE split_payment_sessions`** (and its pkey/sequence) — dead table from the pre-dynamic
+   -Lightning flow. It no longer exists locally, but on shared it still holds **19 real rows**.
+   Leaving it is harmless (no current code path touches it); dropping it would destroy history.
+2. **`ALTER TABLE lawyer_time_slots DROP COLUMN payment_session_id`** (+ its unique index) — same
+   era; **8 non-null values** on shared. Unused by current code, left in place.
+3. **`ALTER COLUMN affidavit_screening_submissions.lawyer_registry_website SET NOT NULL`** — this is
+   a **stale-local regression**. The committed source of truth (`webrtc/db/affidavit_screening.sql`,
+   commit `00fbaf5`) makes this column **nullable** on purpose ("registry website is now an
+   independent profile field, not a required per-submission field"). Shared is already correct
+   (nullable); the local DB is behind. Propagating NOT NULL would reintroduce the removed
+   requirement — so it is excluded.
+
+(Cleaning up items 1–2 is a separate, out-of-scope decision.)
+
+## Apply procedure (operator, backup-gated)
+
+Run from repo root, against the **shared** DB. `⚠️ 008 is destructive`: it moves
+`unavailable`/`cancelled` rows out of `lawyer_time_slots` into `calendar_events` and **deletes** them
+from the source (wrapped in a transaction; idempotent via a `NOT EXISTS` guard). The backup in step 1
+is mandatory, not optional.
+
+```bash
+# Shared connection — take from webrtc/.env's "# LAN" line (never commit the password).
+# Example shape (fill in the real password):
+SHARED='postgresql://auto_admin:<PW>@192.168.1.74:5432/auto_db'
+
+# 1. BACKUP shared first (schema + data). Keep this file until the team confirms shared is healthy.
+pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M).dump
+
+# 2. Apply the catch-up set, in order. Each file is idempotent (safe to re-run).
+for f in \
+  db/migrations/008_calendar_events.sql \
+  db/migrations/009_calendar_event_type.sql \
+  db/migrations/010_user_invites_and_paralegal.sql \
+  db/migrations/011_ticket_due_date.sql \
+  db/migrations/012_audit_logs.sql \
+  db/migrations/013_persona_tab_permissions.sql \
+  db/migrations/014_universal_escalation.sql \
+  webrtc/db/006_attorney_confirmed.sql ; do
+  echo ">> applying $f"
+  psql "$SHARED" -v ON_ERROR_STOP=1 -f "$f" || { echo "FAILED at $f — stop, investigate, restore if needed"; break; }
+done
+```
+
+Rollback if needed: `pg_restore --clean --if-exists -d "$SHARED" shared_auto_db_backup_*.dump`
+(or restore into a fresh DB), since there is no migration-tracking table to unwind against.
+
+## Verification
+
+```bash
+# a. Objects now present on shared
+psql "$SHARED" -c "select to_regclass('public.calendar_events'), to_regclass('public.user_invites'),
+  to_regclass('public.audit_logs'), to_regclass('public.persona_tab_permissions');"
+# b. 013 seed populated (expect 24 rows: 3 roles × 8 tab_keys)
+psql "$SHARED" -c "select count(*) from public.persona_tab_permissions;"
+# c. Backend boots clean against shared
+./webrtc/scripts/switch-env.sh lan && (cd webrtc/src-rust && cargo run)   # no missing-relation errors at startup
+# d. Smoke-test endpoints backed by the new tables (expect 200s, not 500s):
+#    GET /api/audit_logs, GET /api/tab_permissions/me, POST /api/tickets
+```
+
+## Notes
+
+- **`.sqlx/` needs no regeneration.** The offline cache was built against the local DB, which already
+  has this schema, so `SQLX_OFFLINE=true cargo check` continues to pass. (No queries changed here.)
+- **`webrtc/db/dump.sql` (CI seed) is a separate task.** Per `webrtc/db/INSTRUCTIONS.md`, refresh it by
+  re-`pg_dump`-ing shared *after* this catch-up, if/when the CI seed needs to reflect the new tables.
+- **`webrtc/db/006_attorney_confirmed.sql`** lives in the secondary `webrtc/db/` set rather than the
+  canonical `db/migrations/` series — a pre-existing inconsistency, left as-is per scope. It is still
+  the source of truth for `lawyer_time_slots.attorney_confirmed`.

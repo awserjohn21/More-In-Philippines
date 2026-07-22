@@ -21,7 +21,18 @@ interface TicketItem {
   escalation_reference_url: string | null;
   log_text: string | null;
   screenshot_key: string | null;
+  reporter_role: string;
+  severity: string;
 }
+
+const SEVERITY_COLOR: Record<string, "error" | "warning" | "info" | "default"> = {
+  critical: "error",
+  grave: "error",
+  serious: "warning",
+  normal: "info",
+  minor: "default",
+  wishlist: "default",
+};
 
 interface PendingTechAdmin {
   user_id: number;
@@ -190,9 +201,10 @@ function TechAdminDashboard() {
             <Box key={t.id} sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1, p: 2 }}>
               <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 0.5 }}>
                 <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>#{t.id} {t.title}</Typography>
-                {t.is_urgent && <Chip size="small" color="error" label="Urgent" />}
+                <Chip size="small" color={SEVERITY_COLOR[t.severity] ?? "default"} label={t.severity} />
                 {t.needs_attention && <Chip size="small" color="warning" label="Overdue" />}
                 <Chip size="small" label={t.status} />
+                <Chip size="small" variant="outlined" label={`by ${t.reporter_role}`} />
               </Stack>
               <Typography variant="body2" sx={{ mb: 1 }}>{t.body}</Typography>
               {t.log_text && (
