@@ -21,6 +21,7 @@ use crate::components::structs::auth::{
     SignupRequest, 
 }; 
 use crate::components::database::database_query::create_room_for_user;
+use crate::components::errors::ApiError;
 
 /// Inserts a new user (npub, is_lawyer) into the database.
 /// 
@@ -333,38 +334,34 @@ pub fn claims_from_req(req: &HttpRequest) -> Claims {
 pub async fn logout_user(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
-) -> impl Responder {
+) -> Result<HttpResponse, ApiError> {
     // Bearer token identity is validated by `bearer_auth_middleware` before this
     // handler runs; namespaced sessions send the access token in the Authorization
     // header, not the legacy refresh_token cookie that check_auth reads.
     let claims = claims_from_req(&req);
 
     // Use claims.sub (user_id) to deactivate the room
-    let result = sqlx::query!(
+    sqlx::query!(
         "UPDATE rooms SET active = FALSE WHERE room_id = $1",
         claims.user_id
     )
     .execute(pool.get_ref())
-    .await;
-
-    if let Err(e) = result {
+    .await
+    .map_err(|e| {
         error!(error = ?e, user_id = claims.user_id, "[AUTH] failed to mark room inactive during logout");
-        return HttpResponse::InternalServerError()
-            .body("Failed to update user status.");
-    }
+        ApiError::Internal("Failed to update user status.".into())
+    })?;
 
-    let delete_result = sqlx::query!(
+    sqlx::query!(
         "DELETE FROM refresh_tokens WHERE user_id = $1",
         claims.user_id as i64
     )
     .execute(pool.get_ref())
-    .await;
-
-    if let Err(e) = delete_result {
+    .await
+    .map_err(|e| {
         error!(error = ?e, user_id = claims.user_id, "[AUTH] failed to revoke refresh token during logout");
-        return HttpResponse::InternalServerError()
-            .body("Failed to clear login session.");
-    }
+        ApiError::Internal("Failed to clear login session.".into())
+    })?;
 
     info!(user_id = claims.user_id, "[AUTH] user logged out");
 
@@ -379,9 +376,9 @@ pub async fn logout_user(
         .expires(OffsetDateTime::now_utc() - Duration::seconds(1))
         .finish();
 
-    HttpResponse::Ok()
+    Ok(HttpResponse::Ok()
         .cookie(end_cookie)
-        .json(serde_json::json!({ "message": "Logout successful" }))
+        .json(serde_json::json!({ "message": "Logout successful" })))
 }
 
 
