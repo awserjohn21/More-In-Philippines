@@ -1,6 +1,13 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createTheme, ThemeProvider, CssBaseline } from '@mui/material'
+import { Shadows } from '@mui/material/styles'
+import '@fontsource/cormorant-garamond/400.css'
+import '@fontsource/cormorant-garamond/500.css'
+import '@fontsource/cormorant-garamond/600.css'
+import '@fontsource/libre-franklin/300.css'
+import '@fontsource/libre-franklin/400.css'
+import '@fontsource/libre-franklin/600.css'
 import 'bootstrap/dist/css/bootstrap.min.css';
 import './index.css'
 import Routes from './components/Routes/Routes.tsx'
@@ -14,16 +21,47 @@ const low    = "0 1px 4px rgba(0,0,0,0.06), 0 0 0 1px rgba(0,0,0,0.04)";
 const mid    = "0 4px 16px rgba(0,0,0,0.08), 0 0 0 1px rgba(0,0,0,0.04)";
 const high   = "0 8px 30px rgba(0,0,0,0.10), 0 0 0 1px rgba(0,0,0,0.04)";
 
+const customShadows : Shadows = [
+  none, ring, ring , low, low, low, low, low,
+  mid, mid, mid, mid, mid,
+  high, high, high, high, high, high, high, high, high, high, high, high,
+];
+
+declare module '@mui/material/styles' {
+  interface Palette {
+    practiceAreas: {
+      corporate: string;
+      litigation: string;
+      family: string;
+      realEstate: string;
+      labor: string;
+      immigration: string;
+      criminal: string;
+    };
+  }
+  interface PaletteOptions {
+    practiceAreas?: {
+      corporate: string;
+      litigation: string;
+      family: string;
+      realEstate: string;
+      labor: string;
+      immigration: string;
+      criminal: string;
+    };
+  }
+}
+
 const theme = createTheme({
   // ── Typography ──────────────────────────────────────────────────────────
   typography: {
-    fontFamily: '"Inter", system-ui, Helvetica, Arial, sans-serif',
-    h1: { fontFamily: '"Playfair Display", Georgia, serif', fontWeight: 700 },
-    h2: { fontFamily: '"Playfair Display", Georgia, serif', fontWeight: 700 },
-    h3: { fontFamily: '"Playfair Display", Georgia, serif', fontWeight: 600 },
-    h4: { fontFamily: '"Playfair Display", Georgia, serif', fontWeight: 600 },
-    h5: { fontFamily: '"Playfair Display", Georgia, serif', fontWeight: 600 },
-    h6: { fontFamily: '"Playfair Display", Georgia, serif', fontWeight: 600 },
+    fontFamily: '"Libre Franklin", system-ui, Helvetica, Arial, sans-serif',
+    h1: { fontFamily: '"Cormorant Garamond", Georgia, serif', fontWeight: 600 },
+    h2: { fontFamily: '"Cormorant Garamond", Georgia, serif', fontWeight: 600 },
+    h3: { fontFamily: '"Cormorant Garamond", Georgia, serif', fontWeight: 600 },
+    h4: { fontFamily: '"Cormorant Garamond", Georgia, serif', fontWeight: 500 },
+    h5: { fontFamily: '"Cormorant Garamond", Georgia, serif', fontWeight: 500 },
+    h6: { fontFamily: '"Cormorant Garamond", Georgia, serif', fontWeight: 500 },
   },
 
   // ── Shape ───────────────────────────────────────────────────────────────
@@ -39,12 +77,55 @@ const theme = createTheme({
   // meaning in the lawyer review workflow. Shift primary to a sharper blue.
   palette: {
     primary: {
-      main: "#0070f3",      // Vercel signature blue
-      dark: "#0060df",
-      light: "#3291ff",
-      contrastText: "#fff",
+      main: "#8C5C46",      // Vercel signature blue
+      dark: "#6E4636",
+      light: "rgba(140, 92, 70, 0.12)",
+      contrastText: "#FFFFFF",
     },
-    divider: "rgba(0,0,0,0.08)",
+    divider: "rgba(16, 45, 55, 0.08)",
+    background: {
+      default: '#F7EDE4', // Parchment Color
+      paper: '#FFFFFF',   // White Paper  
+    },
+    text: {
+      primary: "#102D37", // Teal ink
+      secondary: "#55707A", // Light Teal
+      disabled: "rgba(16, 45, 55, 0.5)", // Muted    
+    },
+    success: {
+      main: "#3E7D62", // Dark Green
+      dark: "#2d5f4a", // Darker Green
+      light: 'rgba(62, 125, 98, 0.12)', // Light Green
+      contrastText: "#FFFFFF", // White
+    },
+    warning: {
+      main: "#B5872B", // Orange
+      dark: "#8a6620", // Darker Orange
+      light: "rgba(181, 135, 43, 0.12)", // Light Orange
+      contrastText: "#FFFFFF", // White
+    },
+    error: {
+      main: "#B0472F", // Red
+      dark: "#853624", // Darker Red
+      light: "rgba(176, 71, 47, 0.12)", // Light Red
+      contrastText: "#FFFFFF", // White
+    },
+    info: {
+      main: "#2A6E8C", // Blue
+      dark: "#1f526a", // Darker Blue
+      light: "rgba(42, 110, 140, 0.12)", // Light Blue
+      contrastText: "#FFFFFF", // White
+    },
+        practiceAreas: {
+      corporate: "#8C5C46", // Brown
+      litigation: "#17414F", // Dark Teal
+      family: "#3E7D62", // Green
+      realEstate: "#2A6E8C", // Blue
+      labor: "#B5872B", // Orange
+      immigration: "#A9822F", // Tan
+      criminal: "#B0472F", // Red
+    },
+
   },
 
   // ── Shadows ─────────────────────────────────────────────────────────────

@@ -85,40 +85,6 @@ pub async fn get_upload_url(file: web::Json<File>) -> HttpResponse {
     }))
 }
 
-/// Returns a presigned PUT URL and file key for affidavit document upload to 'autodrafter-document/affidavit-uploads/' (10 min expiry).
-pub async fn get_affidavit_upload_url(file: web::Json<File>) -> HttpResponse {
-    println!("Received affidavit upload request: {:?}", file);
-    let file_type = &file.file_type;
-
-    let ext = match file_type.as_str() {
-        "application/pdf" => "pdf",
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => "docx",
-        _ => "bin",
-    };
-
-    let region_provider = RegionProviderChain::default_provider().or_else("ap-southeast-1");
-    let config = aws_config::from_env().region(region_provider).load().await;
-    let client = Client::new(&config);
-
-    let bucket = "autodrafter-document";
-    let key = format!("affidavit-uploads/{}.{}", uuid::Uuid::new_v4(), ext);
-    let expires = Duration::from_secs(600);
-
-    let presign_cfg = match PresigningConfig::expires_in(expires) {
-        Ok(c) => c,
-        Err(e) => return HttpResponse::InternalServerError().json(serde_json::json!({ "error": e.to_string() })),
-    };
-    let presigned_req = match client.put_object().bucket(bucket).key(&key).content_type(file_type).presigned(presign_cfg).await {
-        Ok(r) => r,
-        Err(e) => return HttpResponse::InternalServerError().json(serde_json::json!({ "error": e.to_string() })),
-    };
-
-    HttpResponse::Ok().json(serde_json::json!({
-        "upload_url": presigned_req.uri().to_string(),
-        "file_key": key
-    }))
-}
-
 /// Returns a presigned PUT URL and file key for pro bono document upload to the `autodrafter-document` bucket (10 min expiry).
 pub async fn get_pro_bono_upload_url(file: web::Json<File>) -> HttpResponse {
     println!("Received pro_bono upload request: {:?}", file);
@@ -142,31 +108,6 @@ pub async fn get_pro_bono_upload_url(file: web::Json<File>) -> HttpResponse {
         Err(e) => return HttpResponse::InternalServerError().json(serde_json::json!({ "error": e.to_string() })),
     };
     let presigned_req = match client.put_object().bucket(bucket).key(&key).content_type(file_type).presigned(presign_cfg).await {
-        Ok(r) => r,
-        Err(e) => return HttpResponse::InternalServerError().json(serde_json::json!({ "error": e.to_string() })),
-    };
-
-    HttpResponse::Ok().json(serde_json::json!({
-        "upload_url": presigned_req.uri().to_string(),
-        "file_key": key
-    }))
-}
-
-/// Returns a presigned PUT URL and file key for selfie upload to 'autodrafter-document/selfie-uploads/' (10 min expiry).
-pub async fn get_selfie_upload_url(_file: web::Json<File>) -> HttpResponse {
-    let region_provider = RegionProviderChain::default_provider().or_else("ap-southeast-1");
-    let config = aws_config::from_env().region(region_provider).load().await;
-    let client = Client::new(&config);
-
-    let bucket = "autodrafter-document";
-    let key = format!("selfie-uploads/{}.jpg", uuid::Uuid::new_v4());
-    let expires = Duration::from_secs(600);
-
-    let presign_cfg = match PresigningConfig::expires_in(expires) {
-        Ok(c) => c,
-        Err(e) => return HttpResponse::InternalServerError().json(serde_json::json!({ "error": e.to_string() })),
-    };
-    let presigned_req = match client.put_object().bucket(bucket).key(&key).content_type("image/jpeg").presigned(presign_cfg).await {
         Ok(r) => r,
         Err(e) => return HttpResponse::InternalServerError().json(serde_json::json!({ "error": e.to_string() })),
     };
