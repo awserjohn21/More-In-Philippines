@@ -2,7 +2,7 @@ import { SimplePool, Filter, Event, nip19, finalizeEvent } from 'nostr-tools';
 import { getNamespacedAccountInfo } from '../../Utils/AuthContext';
 import { showAlert } from '../../Utils/AlertContext';
 
-const CALENDAR_PUBLISH_RELAYS = ['wss://relay.damus.io', 'wss://relay.nostr.band'];
+const CALENDAR_PUBLISH_RELAYS = ['wss://relay.damus.io', 'wss://relay.nostr.band', 'ws://192.168.1.216:7777',];
 
 export interface CalendarEvent {
   id: number;

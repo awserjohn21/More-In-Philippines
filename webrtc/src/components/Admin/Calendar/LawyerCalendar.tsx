@@ -98,7 +98,7 @@ const LawyerCalendar: React.FC = () => {
           })(),
           // Nostr fetch (pass hex pubkey directly, no encode/decode needed)
           fetchNostrCalendarEvents({
-            relays: ['wss://relay.damus.io', 'wss://relay.nostr.band'],
+            relays: ['wss://relay.damus.io', 'wss://relay.nostr.band', 'ws://192.168.1.216:7777'],
             userPublicKey: pubkeyHex
           })
         ]);
