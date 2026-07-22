@@ -1,5 +1,5 @@
 
-use actix_web::{web, HttpResponse, Responder, HttpRequest, HttpMessage};
+use actix_web::{web, HttpResponse, Responder, HttpRequest, HttpMessage, ResponseError};
 
 use jsonwebtoken::{encode, EncodingKey, Header, decode, DecodingKey, Validation, errors::ErrorKind};
 use chrono;
@@ -460,7 +460,7 @@ pub fn decode_access_token(token: &str) -> Result<Claims, jsonwebtoken::errors::
     .map(|data| data.claims)
 }
 
-pub fn check_auth_bearer(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> {
+pub fn check_auth_bearer(req: &HttpRequest) -> Result<Claims, ApiError> {
     if let Some(auth_header) = req.headers().get("Authorization") {
         if let Ok(auth_str) = auth_header.to_str() {
             if auth_str.to_lowercase().starts_with("bearer ") {
@@ -521,7 +521,7 @@ pub fn check_auth_bearer(req: &HttpRequest) -> Result<Claims, actix_web::HttpRes
                                 warn!(error = ?e, "[AUTH] bearer token validation failed");
                             }
                         }
-                        return Err(actix_web::HttpResponse::Unauthorized().body("Invalid token"));
+                        return Err(ApiError::Unauthorized("Invalid token".into()));
                     }
                 }
             } else {
@@ -534,7 +534,7 @@ pub fn check_auth_bearer(req: &HttpRequest) -> Result<Claims, actix_web::HttpRes
         warn!("[AUTH] request missing Authorization header");
     }
 
-    Err(actix_web::HttpResponse::Unauthorized().body("Missing Authorization bearer token"))
+    Err(ApiError::Unauthorized("Missing Authorization bearer token".into()))
 }
 
 /// `middleware::from_fn` guard for scopes that should require a bearer token.
@@ -549,7 +549,7 @@ pub async fn bearer_auth_middleware(
 ) -> Result<actix_web::dev::ServiceResponse<actix_web::body::BoxBody>, actix_web::Error> {
     let claims = match check_auth_bearer(req.request()) {
         Ok(c) => c,
-        Err(resp) => return Ok(req.into_response(resp).map_into_boxed_body()),
+        Err(e) => return Ok(req.into_response(e.error_response()).map_into_boxed_body()),
     };
     req.extensions_mut().insert(claims);
     next.call(req).await.map(|res| res.map_into_boxed_body())

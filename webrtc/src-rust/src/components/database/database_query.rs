@@ -172,15 +172,10 @@ pub async fn log_location(body: web::Json<LocationLog>) -> impl Responder {
 pub async fn get_lawyer_calendar(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
-) -> impl Responder {
-    let _claims = match check_auth_bearer(&req) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
+) -> Result<HttpResponse, ApiError> {
+    let _claims = check_auth_bearer(&req)?;
 
-    // println!("lawyer claims: {:?}", _claims);
-
-    HttpResponse::Ok().body("API test endpoint")
+    Ok(HttpResponse::Ok().body("API test endpoint"))
 }
 
 // pub async fn get_all_lawyer_slots(
