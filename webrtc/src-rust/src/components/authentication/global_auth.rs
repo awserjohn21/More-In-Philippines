@@ -1,7 +1,9 @@
 use actix_web::{
-    http::StatusCode, web, HttpMessage, HttpRequest, HttpResponse, Responder, ResponseError,
+    dev::Payload, http::StatusCode, web, FromRequest, HttpMessage, HttpRequest, HttpResponse,
+    Responder, ResponseError,
 };
 
+use std::future::{ready, Ready};
 use actix_web::cookie::{
     time::{Duration, OffsetDateTime},
     Cookie, SameSite,
@@ -322,26 +324,28 @@ fn refresh_cookie_name_for_role(role: &str) -> &'static str {
 /// the middleware rejects the request before any handler it wraps runs if
 /// the claims aren't present. Shared by every module whose routes are
 /// wrapped with `bearer_auth_middleware` (chat REST handlers, this module's).
-pub fn claims_from_req(req: &HttpRequest) -> Result<Claims, actix_web::Error> {
-    req.extensions().get::<Claims>().cloned().ok_or_else(|| {
-        actix_web::error::ErrorUnauthorized("Missing or invalid authentication context")
-    })
+impl FromRequest for Claims {
+    type Error = AuthError;
+    type Future = Ready<Result<Self, Self::Error>>;
+
+    fn from_request(req: &HttpRequest, _: &mut Payload) -> Self::Future {
+        ready(
+            req.extensions()
+                .get::<Claims>()
+                .cloned()
+                .ok_or_else(|| AuthError::Unauthorized("Missing or invalid authentication context".to_string())),
+        )
+    }
 }
 
 /// Deactivates the user's room and logs them out.
 ///
 /// Extracts user identity from the JWT, sets their room to inactive in the DB,
 /// and clears the `refresh_token` cookie.
-pub async fn logout_user(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
+pub async fn logout_user(claims: Claims, pool: web::Data<sqlx::PgPool>) -> impl Responder {
     // Bearer token identity is validated by `bearer_auth_middleware` before this
     // handler runs; namespaced sessions send the access token in the Authorization
     // header, not the legacy refresh_token cookie that check_auth reads.
-    let claims = match claims_from_req(&req) {
-        Ok(c) => c,
-        Err(e) => return e.error_response(),
-    };
-
-    // Use claims.sub (user_id) to deactivate the room
     let result = sqlx::query!(
         "UPDATE rooms SET active = FALSE WHERE room_id = $1",
         claims.user_id
@@ -575,12 +579,7 @@ pub async fn verify_token(req: HttpRequest) -> impl Responder {
 /// Actix-web handler to verify a Bearer token.
 ///
 /// Returns a JSON response with user information if the token is valid.
-pub async fn verify_bearer(req: HttpRequest) -> impl Responder {
-    let claims = match claims_from_req(&req) {
-        Ok(c) => c,
-        Err(e) => return e.error_response(),
-    };
-
+pub async fn verify_bearer(claims: Claims) -> impl Responder {
     HttpResponse::Ok().json(serde_json::json!({
         "message": "Authorized access",
         "user_id": claims.sub,
@@ -892,6 +891,7 @@ impl ResponseError for AuthError {
         HttpResponse::build(self.status_code()).json(json!({
             "error": error_msg,
             "code": code,
+            "details": {},
         }))
     }
 }

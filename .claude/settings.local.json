@@ -19,7 +19,8 @@
       "Bash(wsl -e bash -lc \"ls ~/.cargo/registry/src/*/ 2>/dev/null | grep -i actix-web- \")",
       "Bash(wsl -e bash -lc \"grep -n 'pub fn error_response\\\\|impl ResponseError for Error\\\\|pub struct Error' ~/.cargo/registry/src/*/actix-web-4.13.0/src/error/mod.rs\")",
       "Bash(wsl -e bash -lc \"grep -rn 'fn error_response' ~/.cargo/registry/src/*/actix-web-4.13.0/src/ | head -20\")",
-      "Bash(wsl -e bash -lc \"cd /home/annme/projects/MIL-Online/webrtc/src-rust && cargo check --message-format=short 2>&1 | tail -150\")"
+      "Bash(wsl -e bash -lc \"cd /home/annme/projects/MIL-Online/webrtc/src-rust && cargo check --message-format=short 2>&1 | tail -150\")",
+      "Read(///wsl.localhost/Ubuntu/home/annme/projects/MIL-Online/**)"
     ],
     "additionalDirectories": [
       "\\mnt\\c\\Users\\annme\\AppData\\Local\\Temp\\claude\\--wsl-localhost-Ubuntu-home-annme-projects-MIL-Online\\14dee4b0-bb97-4cef-942d-8f74a78bef0c\\scratchpad"
