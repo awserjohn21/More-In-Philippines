@@ -91,13 +91,38 @@ impl BtcPayClient {
 
     // ==================== Lightning Methods ====================
 
+    /// Fetch the BOLT11 for a created invoice, for inline QR display.
+    /// For the Lightning payment method BTCPay returns the bolt11 in `destination`.
+    pub async fn fetch_invoice_bolt11(&self, invoice_id: &str) -> Result<String, String> {
+        let url = format!(
+            "{}/api/v1/stores/{}/invoices/{}/payment-methods",
+            self.base_url, self.store_id, invoice_id
+        );
+        let response = self.http_client
+            .get(&url)
+            .header("Authorization", self.auth_header())
+            .send()
+            .await
+            .map_err(|e| format!("Failed to get payment methods: {}", e))?;
+        if !response.status().is_success() {
+            return Err(format!("BTCPay payment methods error {}", response.status()));
+        }
+        let methods: Vec<BtcPayPaymentMethod> = response.json().await
+            .map_err(|e| format!("Failed to parse payment methods: {}", e))?;
+        methods.into_iter()
+            .find(|m| m.payment_method_id == "BTC-LN" || m.payment_method_id == "BTC_LightningLike")
+            .map(|m| m.destination)
+            .ok_or_else(|| "No Lightning payment method found".to_string())
+    }
+
+
     pub async fn create_lightning_invoice(
         &self,
         amount_sats: i32,
         description: &str,
         expiry_seconds: u32,
         redirect_url: Option <&str>
-    ) -> Result<(String, String), String> {
+    ) -> Result<(String, String, String), String> {
         let url = format!(
             "{}/api/v1/stores/{}/invoices",
             self.base_url, self.store_id
@@ -143,7 +168,10 @@ impl BtcPayClient {
         let checkout_link = invoice.checkout_link.clone().unwrap_or_default();
         println!("✅ BTCPay Lightning invoice created: {} {}...", invoice.id, checkout_link);
 
-        Ok((invoice.id, checkout_link))
+        // NEW: fetch payment methods to get the BOLT11 for inline QR display
+        let bolt11 = self.fetch_invoice_bolt11(&invoice.id).await.unwrap_or_default();
+
+        Ok((invoice.id, checkout_link, bolt11))
     }
 
     pub async fn check_lightning_invoice(
@@ -654,7 +682,9 @@ pub async fn update_btcpay_onchain_received(
             amount_received_sats = $2,
             platform_fee_sats = $3,
             lawyer_amount_sats = $4,
-            paid = $5,
+            -- Never downgrade a settled payment: a transient "not settled yet"
+            -- read from BTCPay must not flip an already-paid row back to FALSE.
+            paid = (paid OR $5),
             paid_at = CASE WHEN $5 = TRUE AND paid_at IS NULL THEN CURRENT_TIMESTAMP ELSE paid_at END
         WHERE id = $6
         "#

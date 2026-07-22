@@ -19,7 +19,7 @@ export interface PendingPayment {
   /** The paywall DB id used for polling: invoice id (lightning) / payment id (onchain). */
   invoiceId: number;
   /** BTCPay hosted checkout URL — kept so we can offer a "resume checkout" link. */
-  checkoutUrl: string;
+  checkoutUrl?: string;
   /** true for the "Hire this Lawyer" flow (no calendar slot to book). */
   isHire: boolean;
   /** Persisted so the return page can DM the lawyer without router state. */

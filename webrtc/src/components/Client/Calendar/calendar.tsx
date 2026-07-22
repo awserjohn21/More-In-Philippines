@@ -14,7 +14,8 @@ import api from "../../Utils/apiClient";
 import styles from "./Calendar.module.css";
 import type { UnavailableSlotsWithNpub, UnavailableSlot } from "./NostrCalendar";
 import { fetchLawyerNostrCalendarEvents } from "./NostrCalendar";
-import LightningPaymentModal, { readPendingInvoice } from "./LightningPaymentModal";
+import PaymentModal from "./PaymentModal";
+import { readPendingPayment } from "./pendingPayment"; //new readPayment, replaces readPendingInvoice
 import { notifyLawyer } from "./notifyLawyer";
 import { useChat } from "../../../hooks/useChat";
 import { nip19 } from "nostr-tools";
@@ -150,11 +151,11 @@ export default function Calendar() {
 
   // Resume an in-flight Lightning invoice after a reload/network blip: if a persisted
   // invoice for this lawyer exists, reopen the payment modal and let it rehydrate +
-  // resume polling (LightningPaymentModal's own resume effect does the rehydration;
+  // resume polling (PaymentModal's own resume effect does the rehydration;
   // this just needs to make the modal visible again).
   useEffect(() => {
     if (!isClientViewer || !lawyerId) return;
-    if (readPendingInvoice(lawyerId)) {
+    if (readPendingPayment(lawyerId)) {
       setShowPaymentModal(true);
     }
     // Run once on mount for this lawyer.
@@ -1553,7 +1554,7 @@ export default function Calendar() {
 
       {/* ── PAYMENT MODALS ── */}
       {lawyerId && (
-        <LightningPaymentModal
+        <PaymentModal
           isOpen={showPaymentModal}
           onClose={handleCloseModal}
           lawyerId={lawyerId}

@@ -21,6 +21,8 @@ pub struct InvoiceResponse {
     //pub invoice: String,
     pub wallet: String,
     pub checkout_url: String,
+    pub bolt11: String,
+    pub qr_svg: String,
     pub message: String,
     pub consultation_fee_sats: i32,
     //pub platform_fee_sats: i32,

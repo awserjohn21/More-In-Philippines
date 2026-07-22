@@ -90,7 +90,7 @@ pub async fn generate_invoice(
 
     // Create the hosted Lightning invoice with a redirect back to the SPA return page
     let btcpay = config.btcpay_client();
-    let (btcpay_invoice_id, checkout_link) = match btcpay.create_lightning_invoice(
+    let (btcpay_invoice_id, checkout_link, bolt11) = match btcpay.create_lightning_invoice(
         total_amount_sats,
         &format!(
             "Consultation with lawyer ID {}",
@@ -109,6 +109,14 @@ pub async fn generate_invoice(
         }))},
     };
 
+    let qr_svg = if bolt11.is_empty() {
+        String::new()
+    } else {
+        QrCode::new(bolt11.as_bytes())
+            .map(|c| c.render::<svg::Color>().min_dimensions(220, 220).build())
+            .unwrap_or_default()
+    };
+
     // Store the BTCPay invoice id (the polling key) in user_payment_hash; checkout link in user_invoice.
     sqlx::query("UPDATE invoices SET user_payment_hash = $1, user_invoice = $2 WHERE id = $3")
         .bind(&btcpay_invoice_id).bind(&checkout_link).bind(invoice_id)
@@ -117,6 +125,8 @@ pub async fn generate_invoice(
     HttpResponse::Ok().json(InvoiceResponse {
         id: invoice_id,
         checkout_url: checkout_link,
+        bolt11: bolt11,
+        qr_svg: qr_svg,
         wallet: lawyer_wallet,
         message: "Invoice generated (expires in 5 minutes)".to_string(),
         consultation_fee_sats,
