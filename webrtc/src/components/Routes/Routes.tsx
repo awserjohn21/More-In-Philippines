@@ -33,6 +33,7 @@ import TechAdminLogin from '../TechAdmin/Auth/TechAdminLogin';
 import TechAdminDashboard from '../TechAdmin/TechAdminDashboard';
 import ParalegalLogin from '../Paralegal/Auth/ParalegalLogin';
 import AcceptInvitePage from '../Auth/AcceptInvitePage';
+import Placeholder from '../Misc/Placeholder';
 // import Step1 from '../components/Auth/credsVerification';
 // import Step2 from '../components/Auth/idVerification';
 // import Step3 from '../components/Auth/faceVerification';
@@ -199,6 +200,7 @@ function Main() {
           }
         />
         <Route path='/generatekey' element={<CGenerateKey />} />
+        <Route path='/misc' element={<Placeholder />} />
 
         {/* Host Dashboard shell — shared by Super Admin, Tech Admin, and Paralegal.
             Tab visibility per role is Host-configurable at runtime (tab_permissions);

@@ -14,6 +14,14 @@ declare module '@mui/material/styles' {
       immigration: string;
       criminal: string;
     };
+    /** Landing/brand surface + accent tokens (from Landing-Page-Handoff.md). */
+    brand: {
+      desk: string;   // outermost page ground
+      band: string;   // alternating section background
+      card: string;   // warm card surface (vs background.paper white)
+      gold: string;
+      goldBright: string; // gold on dark surfaces
+    };
   }
   interface PaletteOptions {
     practiceAreas?: {
@@ -24,6 +32,13 @@ declare module '@mui/material/styles' {
       labor: string;
       immigration: string;
       criminal: string;
+    };
+    brand?: {
+      desk: string;
+      band: string;
+      card: string;
+      gold: string;
+      goldBright: string;
     };
   }
 }
@@ -76,6 +91,15 @@ export function buildTheme(mode: ThemeMode): Theme {
       h4: { fontFamily: '"Cormorant Garamond", Georgia, serif', fontWeight: 500 },
       h5: { fontFamily: '"Cormorant Garamond", Georgia, serif', fontWeight: 500 },
       h6: { fontFamily: '"Cormorant Garamond", Georgia, serif', fontWeight: 500 },
+      // Eyebrow labels: DM Mono, uppercase, wide tracking (brand accent face).
+      overline: {
+        fontFamily: '"DM Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+        fontWeight: 500,
+        fontSize: '0.7rem',
+        lineHeight: 1.6,
+        letterSpacing: '0.28em',
+        textTransform: 'uppercase',
+      },
     },
 
     // ── Shape ─────────────────────────────────────────────────────────────
@@ -141,6 +165,21 @@ export function buildTheme(mode: ThemeMode): Theme {
         immigration: '#A9822F',
         criminal: '#B0472F',
       },
+      brand: isDark
+        ? {
+            desk: '#0E1417',       // deeper than page bg
+            band: '#161D21',       // alt section on dark
+            card: '#1B2328',       // matches dark background.paper
+            gold: '#C9A24A',
+            goldBright: '#E7B84F',
+          }
+        : {
+            desk: '#E2D2BF',       // outermost ground
+            band: '#EFE2D5',       // alt section
+            card: '#FFFCF8',       // warm card surface
+            gold: '#A9752A',
+            goldBright: '#E7B84F',
+          },
     },
 
     // ── Shadows ───────────────────────────────────────────────────────────

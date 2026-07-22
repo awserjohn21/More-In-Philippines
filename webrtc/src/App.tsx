@@ -1,47 +1,104 @@
 import { useEffect, useState } from 'react';
-import './App.css'
-import { Navbar, Nav } from 'react-bootstrap';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
+import {
+  AppBar,
+  Toolbar,
+  Box,
+  Container,
+  Typography,
+  Button,
+  Stack,
+  Card,
+  CardContent,
+  IconButton,
+  Drawer,
+  List,
+  ListItem,
+  ListItemButton,
+  ListItemText,
+  Divider,
+  useTheme,
+  useMediaQuery,
+} from '@mui/material';
+import BalanceIcon from '@mui/icons-material/Balance';
+import MenuIcon from '@mui/icons-material/Menu';
+import FactCheckOutlinedIcon from '@mui/icons-material/FactCheckOutlined';
+import VolunteerActivismOutlinedIcon from '@mui/icons-material/VolunteerActivismOutlined';
+import GavelOutlinedIcon from '@mui/icons-material/GavelOutlined';
 import api from './components/Utils/apiClient';
-import { Box, Container, Typography, Button, Stack, Card, CardContent } from '@mui/material';
-import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
-import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined';
-import VerifiedUserOutlinedIcon from '@mui/icons-material/VerifiedUserOutlined';
-import LawyersPreview from './components/Client/Lawyers/LawyersPreview';
+import CounselCarousel from './components/Client/Lawyers/CounselCarousel';
 
-const FEATURES = [
+const NAV_LINKS = [
+  { label: 'Principles', anchor: '#product' },
+  { label: 'Counsel', anchor: '#counsel' },
+  { label: 'How It Works', anchor: '#how' },
+];
+
+const PILLARS = [
   {
-    icon: <DescriptionOutlinedIcon sx={{ fontSize: 36, color: '#2563eb' }} />,
-    title: 'Document Automation',
-    description: 'Generate affidavits, pleadings, letters, and filings using templates and customizable fields — with far fewer errors and in a fraction of the time.',
+    icon: FactCheckOutlinedIcon,
+    accent: 'info' as const,
+    title: 'Truth',
+    body: "Drafts assemble from your firm's own vetted templates and matter data — no invented facts, every source traceable.",
   },
   {
-    icon: <GroupsOutlinedIcon sx={{ fontSize: 36, color: '#2563eb' }} />,
-    title: 'Live Collaboration',
-    description: 'Co-edit documents and join video sessions with clients in real time, all within a single integrated workspace.',
+    icon: VolunteerActivismOutlinedIcon,
+    accent: 'gold' as const,
+    title: 'Fairness',
+    body: 'The application is free forever. Clients collaborate, review, and sign — no paywall between them and their counsel.',
   },
   {
-    icon: <VerifiedUserOutlinedIcon sx={{ fontSize: 36, color: '#2563eb' }} />,
-    title: 'AI-Assisted Compliance',
-    description: 'Automated screening checks affidavits and certificates against formal legal requirements before they reach a reviewer.',
+    icon: GavelOutlinedIcon,
+    accent: 'success' as const,
+    title: 'Justice',
+    body: 'Affidavits, pleadings, and filings generated to court-ready format — reviewed by counsel before anything leaves the office.',
   },
 ];
 
-/** Landing page: auto-redirects based on active tab context. Lawyer → /admin/dashboard, client → /home. Shows landing with Login only when no valid session exists. */
+const STEPS = [
+  {
+    n: '01',
+    title: 'Intake',
+    body: 'The client submits matter details through a guided, plain-language intake — no legalese required.',
+  },
+  {
+    n: '02',
+    title: 'Auto-draft',
+    body: "MIL - Online assembles affidavits, pleadings, and filings from your firm's templates — in minutes, not days.",
+  },
+  {
+    n: '03',
+    title: 'Review & file',
+    body: 'Counsel reviews, refines, and files — with the client collaborating in one shared, privileged workspace.',
+  },
+];
+
+// ── Type scale (I/O-inspired "Bold" preset) ───────────────────────────────
+// Oversized display hero, tight leading. Tunable: to dial back to the
+// "moderate bump" preset, shrink HERO_H1 to clamp(2.4rem,5vw,4rem)/lh 1.08,
+// SECTION_H2 to clamp(1.8rem,4vw,2.6rem), and HERO min-height to ~72vh.
+// Fluid via clamp(): mobile floor matches the mobile-context doc (H1 2.3rem,
+// subhead ~1.05rem, H2 2rem at ≤640px), desktop stays the Bold I/O scale.
+const HERO_H1_SIZE = 'clamp(2.3rem, 8vw, 6rem)';
+const HERO_SUB_SIZE = 'clamp(1.05rem, 2.2vw, 1.6rem)';
+const SECTION_H2_SIZE = 'clamp(2rem, 4vw, 3.2rem)';
+
+/** Landing page: auto-redirects logged-in users by role; otherwise shows the
+ *  public "choose your counsel" marketing storefront (main-dev Law brand). */
 function App() {
   const navigate = useNavigate();
+  const theme = useTheme();
+  const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   const [checking, setChecking] = useState(true);
+  const [drawerOpen, setDrawerOpen] = useState(false);
 
   useEffect(() => {
     const checkSession = async () => {
       try {
         const resp = await api.get('/api/verify_bearer');
         const role = resp?.data?.role;
-        if (role === 'lawyer') {
-          navigate('/admin/dashboard');
-        } else {
-          navigate('/home');
-        }
+        if (role === 'lawyer') navigate('/admin/dashboard');
+        else navigate('/home');
       } catch {
         // no valid session — stay on landing page
       } finally {
@@ -49,198 +106,304 @@ function App() {
       }
     };
     checkSession();
-  }, []);
+  }, [navigate]);
 
   if (checking) return null;
 
-  return (
-    <>
-      <Navbar bg="white" expand="lg" className="px-4 px-md-5" fixed="top" style={{ borderBottom: '1px solid #e5e7eb' }}>
-        <Navbar.Brand as={Link} to="/" style={{ fontWeight: 700, color: '#0f172a', fontSize: '1.05rem' }}>
-          Auto Drafter
-        </Navbar.Brand>
-        <Navbar.Toggle aria-controls="landing-nav" />
-        <Navbar.Collapse id="landing-nav">
-          <Nav className="ms-auto gap-1 align-items-center">
-            <Nav.Link onClick={() => navigate('/admin')} style={{ color: '#374151', fontSize: '0.95rem' }}>
-              Lawyer Login
-            </Nav.Link>
-            <Nav.Link onClick={() => navigate('/login')} style={{ color: '#374151', fontSize: '0.95rem' }}>
-              Client Portal
-            </Nav.Link>
-          </Nav>
-        </Navbar.Collapse>
-      </Navbar>
+  const goAnchor = (anchor: string) => {
+    setDrawerOpen(false);
+    document.querySelector(anchor)?.scrollIntoView({ behavior: 'smooth' });
+  };
 
-      {/* Hero */}
-      <Box
+  const onDark = theme.palette.background.default; // cream, for text on ink surfaces
+  const onDarkDim = 'rgba(247,237,228,0.66)';
+  const heroGradient =
+    `radial-gradient(140% 120% at 20% 0%, ${theme.palette.practiceAreas.litigation} 0%, ${theme.palette.text.primary} 55%, #0B2530 100%)`;
+
+  const Logomark = ({ color }: { color: string }) => (
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+      <BalanceIcon sx={{ color, fontSize: 28 }} />
+      <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 700, fontSize: '1.25rem', color, letterSpacing: '0.02em' }}>
+        AUTO DRAFTER
+      </Typography>
+    </Box>
+  );
+
+  return (
+    <Box sx={{ bgcolor: 'brand.desk', minHeight: '100vh' }}>
+      {/* ── Sticky nav ─────────────────────────────────────────────── */}
+      <AppBar
+        position="sticky"
+        elevation={0}
         sx={{
-          minHeight: '100vh',
-          display: 'flex',
-          alignItems: 'center',
-          background:
-            'radial-gradient(ellipse 900px 500px at 10% 0%, rgba(219,234,254,0.6) 0%, transparent 65%),' +
-            'radial-gradient(ellipse 700px 500px at 90% 100%, rgba(254,243,199,0.45) 0%, transparent 65%),' +
-            '#fafbfc',
+          bgcolor: 'rgba(247,237,228,0.86)',
+          backdropFilter: 'blur(8px)',
+          borderBottom: '1px solid',
+          borderColor: 'divider',
         }}
       >
-        <Container maxWidth="md">
-          <Box sx={{ textAlign: 'center', pt: { xs: 12, md: 14 }, pb: { xs: 8, md: 10 } }}>
+        <Container maxWidth="lg">
+          <Toolbar disableGutters sx={{ justifyContent: 'space-between', minHeight: { xs: 60, md: 68 } }}>
+            <Box sx={{ cursor: 'pointer' }} onClick={() => goAnchor('#counsel')}>
+              <Logomark color={theme.palette.text.primary} />
+            </Box>
+
+            {isMobile ? (
+              // Keep the Log In pill visible in the bar; hamburger opens the nav links.
+              <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                <Button
+                  variant="contained"
+                  onClick={() => navigate('/login')}
+                  sx={{ textTransform: 'uppercase', fontWeight: 600, fontSize: '0.72rem', letterSpacing: '0.06em', borderRadius: 999, px: 2, minHeight: 40 }}
+                >
+                  Log In
+                </Button>
+                <IconButton aria-label="Open menu" onClick={() => setDrawerOpen(true)} sx={{ color: 'text.primary' }}>
+                  <MenuIcon />
+                </IconButton>
+              </Stack>
+            ) : (
+              <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                {NAV_LINKS.map((l) => (
+                  <Button key={l.label} onClick={() => goAnchor(l.anchor)} sx={{ color: 'text.secondary', textTransform: 'uppercase', fontWeight: 500, fontSize: '0.78rem', letterSpacing: '0.08em' }}>
+                    {l.label}
+                  </Button>
+                ))}
+                <Button onClick={() => navigate('/admin')} sx={{ color: 'text.secondary', textTransform: 'uppercase', fontWeight: 500, fontSize: '0.78rem', letterSpacing: '0.08em' }}>
+                  For firms
+                </Button>
+                <Button
+                  variant="contained"
+                  onClick={() => navigate('/login')}
+                  sx={{ textTransform: 'uppercase', fontWeight: 600, fontSize: '0.78rem', letterSpacing: '0.08em', borderRadius: 999, px: 2.5 }}
+                >
+                  Log In
+                </Button>
+              </Stack>
+            )}
+          </Toolbar>
+        </Container>
+      </AppBar>
+
+      <Drawer anchor="right" open={drawerOpen} onClose={() => setDrawerOpen(false)}>
+        <Box sx={{ width: 260, pt: 2 }} role="presentation">
+          <Box sx={{ px: 2, pb: 1 }}>
+            <Logomark color={theme.palette.text.primary} />
+          </Box>
+          <Divider />
+          <List>
+            {NAV_LINKS.map((l) => (
+              <ListItem key={l.label} disablePadding>
+                <ListItemButton onClick={() => goAnchor(l.anchor)}>
+                  <ListItemText primary={l.label} />
+                </ListItemButton>
+              </ListItem>
+            ))}
+            <ListItem disablePadding>
+              <ListItemButton onClick={() => { setDrawerOpen(false); navigate('/admin'); }}>
+                <ListItemText primary="For firms" />
+              </ListItemButton>
+            </ListItem>
+          </List>
+          <Box sx={{ px: 2, pt: 1 }}>
+            <Button fullWidth variant="contained" onClick={() => navigate('/login')} sx={{ textTransform: 'none', fontWeight: 600, borderRadius: 999 }}>
+              Log In
+            </Button>
+          </Box>
+        </Box>
+      </Drawer>
+
+      {/* ── Hero / counsel storefront (full-height, oversized display) ── */}
+      <Box
+        id="counsel"
+        sx={{
+          background: heroGradient,
+          color: onDark,
+          minHeight: { xs: 'auto', md: '92vh' },
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'center',
+          pt: { xs: 8, md: 6 },
+          pb: { xs: 7, md: 8 },
+        }}
+      >
+        <Container maxWidth="lg">
+          <Box sx={{ textAlign: 'center', maxWidth: 860, mx: 'auto', mb: { xs: 6, md: 9 } }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 2, mb: { xs: 2, md: 3 } }}>
+              <Box sx={{ height: '1px', width: { xs: 24, md: 40 }, bgcolor: 'rgba(231,184,79,0.5)' }} />
+              <Typography
+                variant="overline"
+                sx={{ color: 'brand.goldBright', fontSize: { xs: '0.8rem', md: '0.95rem' }, letterSpacing: '0.3em' }}
+              >
+                Justice · Truth · Fairness
+              </Typography>
+              <Box sx={{ height: '1px', width: { xs: 24, md: 40 }, bgcolor: 'rgba(231,184,79,0.5)' }} />
+            </Box>
             <Typography
               component="h1"
               sx={{
-                fontWeight: 700,
-                color: '#0f172a',
-                letterSpacing: '-0.025em',
-                fontSize: { xs: '2.4rem', md: '3.2rem' },
-                lineHeight: 1.1,
-                mb: 2.5,
+                fontFamily: 'system-ui, -apple-system, Helvetica, Arial, sans-serif',
+                fontWeight: 600,
+                letterSpacing: '-0.03em',
+                fontSize: HERO_H1_SIZE,
+                lineHeight: 1.0,
+                mb: { xs: 3, md: 4 },
               }}
             >
-              Auto Drafter
+              Choose your counsel.
             </Typography>
             <Typography
-              variant="h6"
-              sx={{ fontWeight: 400, color: '#475569', lineHeight: 1.75, mb: 5, maxWidth: 580, mx: 'auto' }}
-            >
-              Document automation built for law firms — streamlining affidavits,
-              pleadings, filings, and client collaboration in one place.
-            </Typography>
-            <Box
               sx={{
-                display: 'flex',
-                flexDirection: { xs: 'column', sm: 'row' },
-                justifyContent: 'center',
-                alignItems: 'center',
-                gap: 2,
-                width: '100%',
+                fontFamily: '"Cormorant Garamond", Georgia, serif',
+                fontSize: HERO_SUB_SIZE,
+                color: onDarkDim,
+                lineHeight: 1.5,
+                maxWidth: 640,
+                mx: 'auto',
               }}
             >
-              <Button
-                variant="contained"
-                size="large"
-                onClick={() => navigate('/admin')}
-                disableElevation
-                sx={{
-                  m: 0,
-                  bgcolor: '#1e3a5f',
-                  px: 4,
-                  py: 1.5,
-                  textTransform: 'none',
-                  fontWeight: 600,
-                  fontSize: '0.97rem',
-                  borderRadius: 2,
-                  '&:hover': { bgcolor: '#162c48' },
-                }}
-              >
-                Lawyer Login
-              </Button>
-              <Button
-                variant="outlined"
-                size="large"
-                onClick={() => navigate('/login')}
-                sx={{
-                  m: 0,
-                  borderColor: '#1e3a5f',
-                  color: '#1e3a5f',
-                  px: 4,
-                  py: 1.5,
-                  textTransform: 'none',
-                  fontWeight: 600,
-                  fontSize: '0.97rem',
-                  borderRadius: 2,
-                  '&:hover': { bgcolor: 'rgba(30,58,95,0.04)', borderColor: '#1e3a5f' },
-                }}
-              >
-                Client Portal
-              </Button>
-            </Box>
+              Book a virtual consultation with main-dev Law counsel — pick a specialist below,
+              settle in Bitcoin, and get court-ready drafts in minutes.
+            </Typography>
+            <Button
+              onClick={() => navigate('/login')}
+              sx={{ mt: { xs: 3, md: 4 }, color: onDark, textTransform: 'none', fontWeight: 600, borderRadius: 999, border: '1px solid', borderColor: 'rgba(247,237,228,0.4)', px: 3, minHeight: 44 }}
+            >
+              View all →
+            </Button>
           </Box>
+
+          <CounselCarousel />
         </Container>
       </Box>
 
-      {/* Feature cards */}
-      <Box sx={{ bgcolor: '#ffffff', borderTop: '1px solid #e5e7eb', py: { xs: 7, md: 10 } }}>
+      {/* ── Pillars ────────────────────────────────────────────────── */}
+      <Box id="product" sx={{ bgcolor: 'brand.band', py: { xs: 8, md: 13 } }}>
         <Container maxWidth="lg">
+          <Box sx={{ textAlign: 'center', mb: { xs: 5, md: 8 } }}>
+            <Typography variant="overline" sx={{ color: 'primary.main', display: 'block', mb: 1.5 }}>
+              What we stand on
+            </Typography>
+            <Typography variant="h2" sx={{ fontWeight: 600, fontSize: SECTION_H2_SIZE, lineHeight: 1.1 }}>
+              Three principles, in every draft.
+            </Typography>
+          </Box>
           <Stack direction={{ xs: 'column', md: 'row' }} spacing={3}>
-            {FEATURES.map((f) => (
-              <Card
-                key={f.title}
-                elevation={0}
-                sx={{
-                  flex: 1,
-                  border: '1px solid #e5e7eb',
-                  borderRadius: 3,
-                  transition: 'box-shadow 200ms ease',
-                  '&:hover': { boxShadow: '0 8px 24px rgba(15,23,42,0.08)' },
-                }}
-              >
-                <CardContent sx={{ p: 4 }}>
-                  <Box sx={{ mb: 2 }}>{f.icon}</Box>
-                  <Typography variant="h6" sx={{ fontWeight: 700, color: '#0f172a', mb: 1 }}>
-                    {f.title}
-                  </Typography>
-                  <Typography variant="body2" sx={{ color: '#64748b', lineHeight: 1.75 }}>
-                    {f.description}
-                  </Typography>
-                </CardContent>
-              </Card>
+            {PILLARS.map(({ icon: Icon, accent, title, body }) => {
+              const accentColor =
+                accent === 'gold' ? theme.palette.brand.gold : theme.palette[accent].main;
+              return (
+                <Card key={title} elevation={0} sx={{ flex: 1, bgcolor: 'brand.card', borderRadius: 4 }}>
+                  <CardContent sx={{ p: 4 }}>
+                    <Box
+                      sx={{
+                        width: 48,
+                        height: 48,
+                        borderRadius: 2,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        bgcolor: `${accentColor}1F`,
+                        mb: 2,
+                      }}
+                    >
+                      <Icon sx={{ color: accentColor, fontSize: 26 }} />
+                    </Box>
+                    <Typography variant="h5" sx={{ fontWeight: 600, mb: 1 }}>
+                      {title}
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary" sx={{ lineHeight: 1.7 }}>
+                      {body}
+                    </Typography>
+                  </CardContent>
+                </Card>
+              );
+            })}
+          </Stack>
+        </Container>
+      </Box>
+
+      {/* ── How it works ───────────────────────────────────────────── */}
+      <Box id="how" sx={{ bgcolor: 'background.default', py: { xs: 8, md: 13 } }}>
+        <Container maxWidth="lg">
+          <Box sx={{ textAlign: 'center', mb: { xs: 5, md: 8 } }}>
+            <Typography variant="overline" sx={{ color: 'primary.main', display: 'block', mb: 1.5 }}>
+              How it works
+            </Typography>
+            <Typography variant="h2" sx={{ fontWeight: 600, fontSize: SECTION_H2_SIZE, lineHeight: 1.1 }}>
+              From intake to filing, in three steps.
+            </Typography>
+          </Box>
+          <Stack direction={{ xs: 'column', md: 'row' }} spacing={3}>
+            {STEPS.map((s) => (
+              <Box key={s.n} sx={{ flex: 1 }}>
+                <Typography
+                  sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 700, fontSize: '2.8rem', color: 'primary.main', lineHeight: 1, mb: 1 }}
+                >
+                  {s.n}
+                </Typography>
+                <Typography variant="h6" sx={{ fontWeight: 600, mb: 1 }}>
+                  {s.title}
+                </Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ lineHeight: 1.7 }}>
+                  {s.body}
+                </Typography>
+              </Box>
             ))}
           </Stack>
         </Container>
       </Box>
 
-      {/* Lawyers showcase */}
-      <Box
-        sx={{
-          bgcolor: 'grey.50',
-          borderTop: '1px solid',
-          borderColor: 'divider',
-          py: { xs: 8, md: 11 },
-        }}
-      >
+      {/* ── Footer ─────────────────────────────────────────────────── */}
+      <Box sx={{ bgcolor: 'text.primary', color: onDark, py: { xs: 6, md: 8 } }}>
         <Container maxWidth="lg">
-          <Typography
-            variant="caption"
-            sx={{
-              fontWeight: 600,
-              textTransform: 'uppercase',
-              letterSpacing: 0.8,
-              color: 'text.secondary',
-              display: 'block',
-              mb: 0.75,
-            }}
-          >
-            Verified Professionals
-          </Typography>
-          <Typography variant="h5" sx={{ fontWeight: 700, mb: 1 }}>
-            Find a Lawyer
-          </Typography>
-          <Typography
-            variant="body2"
-            color="text.secondary"
-            sx={{ mb: 5, maxWidth: 520 }}
-          >
-            Certified legal professionals available through Auto Drafter — ready
-            to assist with your affidavits, filings, and legal consultations.
-          </Typography>
-
-          <LawyersPreview />
-
-          <Box sx={{ textAlign: 'center', mt: 5 }}>
-            <Button
-              variant="outlined"
-              size="large"
-              onClick={() => navigate('/lawyers')}
-              sx={{ px: 5 }}
+          <Stack direction={{ xs: 'column', md: 'row' }} spacing={4} sx={{ justifyContent: 'space-between' }}>
+            <Box sx={{ maxWidth: 320 }}>
+              <Logomark color={onDark} />
+              <Typography variant="body2" sx={{ color: onDarkDim, mt: 2, lineHeight: 1.7 }}>
+                Document automation built for law firms. Free forever, built on NOSTR, paid over Lightning.
+              </Typography>
+            </Box>
+            <Stack direction="row" spacing={6} sx={{ flexWrap: 'wrap' }}>
+              <Box>
+                <Typography variant="overline" sx={{ color: 'brand.goldBright', display: 'block', mb: 1.5 }}>
+                  Explore
+                </Typography>
+                <Stack spacing={1} sx={{ alignItems: 'flex-start' }}>
+                  <Button onClick={() => goAnchor('#product')} sx={{ color: onDarkDim, textTransform: 'none', p: 0, minWidth: 0 }}>Principles</Button>
+                  <Button onClick={() => goAnchor('#counsel')} sx={{ color: onDarkDim, textTransform: 'none', p: 0, minWidth: 0 }}>Counsel</Button>
+                  <Button onClick={() => goAnchor('#how')} sx={{ color: onDarkDim, textTransform: 'none', p: 0, minWidth: 0 }}>How It Works</Button>
+                </Stack>
+              </Box>
+              <Box>
+                <Typography variant="overline" sx={{ color: 'brand.goldBright', display: 'block', mb: 1.5 }}>
+                  Access
+                </Typography>
+                <Stack spacing={1} sx={{ alignItems: 'flex-start' }}>
+                  <Button onClick={() => navigate('/login')} sx={{ color: onDarkDim, textTransform: 'none', p: 0, minWidth: 0 }}>Log In</Button>
+                  <Button onClick={() => navigate('/admin')} sx={{ color: onDarkDim, textTransform: 'none', p: 0, minWidth: 0 }}>For Firms</Button>
+                </Stack>
+              </Box>
+            </Stack>
+          </Stack>
+          <Divider sx={{ my: 4, borderColor: 'rgba(247,237,228,0.14)' }} />
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+            <IconButton
+              aria-label=""
+              onClick={() => navigate('/misc')}
+              size="small"
+              sx={{ color: onDarkDim, p: 0.5, '&:hover': { color: 'brand.goldBright' } }}
             >
-              View All Lawyers
-            </Button>
+              <BalanceIcon fontSize="small" />
+            </IconButton>
+            <Typography variant="caption" sx={{ color: onDarkDim }}>
+              © All rights reserved
+            </Typography>
           </Box>
         </Container>
       </Box>
-    </>
+    </Box>
   );
 }
 
-export default App
+export default App;
