@@ -3,16 +3,6 @@ use serde::{Deserialize, Serialize};
 
 // --- Tech Admin onboarding ---
 
-/// Request payload for Tech Admin self-registration.
-#[derive(Deserialize)]
-pub struct RegisterTechAdminRequest {
-    pub npub: String,
-    pub id_card_key: String,
-    pub selfie_key: Option<String>,
-    pub full_name: String,
-    pub department: Option<String>,
-}
-
 /// Request body for approve/reject Tech Admin endpoints.
 #[derive(Deserialize)]
 pub struct ReviewTechAdminRequest {
@@ -49,14 +39,26 @@ pub struct TechAdminRosterItem {
 
 // --- Support tickets ---
 
-/// Request payload for filing a new support ticket.
+/// Debian reportbug-style severities, most to least severe.
+pub const VALID_SEVERITIES: &[&str] = &["critical", "grave", "serious", "normal", "minor", "wishlist"];
+
+/// Severities that derive `is_urgent = true` server-side and set the tighter due_date window.
+pub const URGENT_SEVERITIES: &[&str] = &["critical", "grave", "serious"];
+
+/// Request payload for filing a new support ticket. Any authenticated role may file one
+/// (see `create_ticket`); `reporter_role` is bound from the caller's JWT claims, never
+/// accepted here. `is_urgent` is likewise never client-supplied -- it's derived server-side
+/// from `severity` so the SLA worker's integrity-relevant flag can't be forged by the client.
 #[derive(Deserialize)]
 pub struct CreateTicketRequest {
     pub title: String,
     pub body: String,
-    pub is_urgent: bool,
+    pub severity: Option<String>,
     pub screenshot_key: Option<String>,
     pub log_text: Option<String>,
+    /// Auto-collected browser/route/app-version/recent-errors payload from the universal
+    /// escalation widget. Free-form and untrusted -- size-capped and never logged raw.
+    pub diagnostic_context: Option<serde_json::Value>,
 }
 
 /// Request payload for resolving a ticket.
@@ -102,6 +104,9 @@ pub struct TicketItem {
     pub escalation_delivery_status: Option<String>,
     pub escalation_reference_url: Option<String>,
     pub needs_attention: bool,
+    pub severity: String,
+    pub due_date: Option<DateTime<Utc>>,
+    pub diagnostic_context: Option<serde_json::Value>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }

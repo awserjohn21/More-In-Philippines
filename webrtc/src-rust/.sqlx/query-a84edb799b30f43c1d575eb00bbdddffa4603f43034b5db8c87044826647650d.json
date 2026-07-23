@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO users (npub, is_tech_admin, approval_status)\n         VALUES ($1, true, 'pending')\n         ON CONFLICT (npub) DO UPDATE SET is_tech_admin = true\n         RETURNING id, npub",
+  "query": "SELECT id, npub FROM users WHERE is_lawyer = true AND approval_status = 'approved'",
   "describe": {
     "columns": [
       {
@@ -15,14 +15,12 @@
       }
     ],
     "parameters": {
-      "Left": [
-        "Text"
-      ]
+      "Left": []
     },
     "nullable": [
       false,
       false
     ]
   },
-  "hash": "2b544135743bcf6b5fa9e5a6ed7fcaa7e5f3aedf5830307320d9976d54e70339"
+  "hash": "a84edb799b30f43c1d575eb00bbdddffa4603f43034b5db8c87044826647650d"
 }

@@ -1,0 +1,164 @@
+import { render, waitFor, cleanup } from '@testing-library/react';
+import type { AppCalendarEvent } from '../../components/Calendar/calendarTypes';
+
+// @event-calendar/core is Svelte-based ESM with no CJS build, and its transitive
+// dependency chain (svelte -> esm-env -> ...) isn't transformable under Jest's CJS
+// runtime without much more invasive config changes. Mock the library boundary
+// instead, and assert AppCalendar.tsx's own translation logic — the options object
+// it builds, and how it turns @event-calendar/core callbacks into app callbacks.
+// This is exactly what the audit's real bugs (dayCellContent, display:"hidden",
+// selectAllow vs selectConstraint) lived in.
+interface FakeCalendarOptions {
+  dayCellContent: (arg: { date: Date; allDay: boolean; isToday: boolean; resource: unknown }) => { html?: string };
+  selectAllow?: unknown;
+  selectConstraint?: (arg: { start: Date; end: Date }) => boolean;
+  eventClick: (info: { event: { id: string | number; extendedProps: Record<string, unknown> } }) => void;
+  eventDrop: (info: {
+    event: { id: string | number; start: Date; end: Date; extendedProps: Record<string, unknown> };
+    revert: () => void;
+  }) => void;
+}
+
+const fakeCalendarInstance = { setOption: jest.fn() };
+const createCalendarMock = jest.fn((...args: unknown[]) => {
+  void args;
+  return fakeCalendarInstance;
+});
+const destroyCalendarMock = jest.fn((...args: unknown[]) => {
+  void args;
+  return Promise.resolve();
+});
+
+jest.mock('@event-calendar/core', () => ({
+  createCalendar: (...args: unknown[]) => createCalendarMock(...args),
+  destroyCalendar: (...args: unknown[]) => destroyCalendarMock(...args),
+  DayGrid: {},
+  TimeGrid: {},
+  List: {},
+  Interaction: {},
+  ResourceTimeline: {},
+  ResourceTimeGrid: {},
+}));
+
+import AppCalendar from '../../components/Calendar/AppCalendar';
+
+afterEach(() => {
+  cleanup();
+  jest.clearAllMocks();
+});
+
+function getOptions(): FakeCalendarOptions {
+  return createCalendarMock.mock.calls[0][2] as FakeCalendarOptions;
+}
+
+describe('AppCalendar', () => {
+  it('always includes the day-of-month number in dayCellContent output (regression test for the blank-cell bug)', async () => {
+    render(<AppCalendar mode="view" events={[]} initialView="dayGridMonth" />);
+    await waitFor(() => expect(createCalendarMock).toHaveBeenCalled());
+
+    const options = getOptions();
+    const someDate = new Date(2026, 6, 15); // July 15, 2026 (no availability callback provided)
+    const content = options.dayCellContent({ date: someDate, allDay: true, isToday: false, resource: undefined });
+
+    expect(content).not.toEqual({});
+    expect(content.html).toContain('15');
+  });
+
+  it('renders the availability dot alongside the day number, not instead of it', async () => {
+    render(
+      <AppCalendar
+        mode="view"
+        events={[]}
+        initialView="dayGridMonth"
+        getDayAvailability={(date) => (date.getDate() === 15 ? 'green' : null)}
+      />
+    );
+    await waitFor(() => expect(createCalendarMock).toHaveBeenCalled());
+
+    const options = getOptions();
+    const flagged = options.dayCellContent({ date: new Date(2026, 6, 15), allDay: true, isToday: false, resource: undefined });
+    const unflagged = options.dayCellContent({ date: new Date(2026, 6, 16), allDay: true, isToday: false, resource: undefined });
+
+    expect(flagged.html).toContain('15');
+    expect(flagged.html).toContain('#22c55e');
+    expect(unflagged.html).toContain('16');
+    expect(unflagged.html).not.toContain('#22c55e');
+  });
+
+  it('translates a "hidden" display event into a classNames-based hide instead of passing an invalid display value', async () => {
+    const hiddenEvent: AppCalendarEvent = {
+      id: 'slot-1',
+      start: '2026-07-20T09:00:00.000Z',
+      end: '2026-07-20T10:00:00.000Z',
+      title: 'Cancelled slot',
+      display: 'hidden',
+    };
+
+    render(<AppCalendar mode="view" events={[hiddenEvent]} initialView="timeGridWeek" />);
+
+    await waitFor(() => {
+      const setOptionCalls = fakeCalendarInstance.setOption.mock.calls;
+      expect(setOptionCalls.some(([name]: [string]) => name === 'events')).toBe(true);
+    });
+
+    interface LibraryEvent {
+      id: string | number;
+      display?: string;
+      classNames?: string[];
+    }
+
+    const eventsCall = fakeCalendarInstance.setOption.mock.calls.find(([name]: [string]) => name === 'events');
+    const [, libraryEvents] = eventsCall as [string, LibraryEvent[]];
+    const mapped = libraryEvents.find((e) => e.id === 'slot-1')!;
+
+    // "hidden" must never be forwarded as-is (the library only accepts "auto"|"background").
+    expect(mapped.display).not.toBe('hidden');
+    expect(mapped.classNames).toContain('ec-app-hidden');
+  });
+
+  it('uses selectConstraint (a real @event-calendar/core option), not the nonexistent selectAllow', async () => {
+    render(<AppCalendar mode="book" events={[]} initialView="dayGridMonth" />);
+    await waitFor(() => expect(createCalendarMock).toHaveBeenCalled());
+
+    const options = getOptions();
+    expect(options.selectAllow).toBeUndefined();
+    expect(typeof options.selectConstraint).toBe('function');
+  });
+
+  it('translates eventClick into onEventClick with a string eventId + extendedProps', async () => {
+    const onEventClick = jest.fn();
+    render(<AppCalendar mode="manage" events={[]} initialView="timeGridWeek" onEventClick={onEventClick} />);
+    await waitFor(() => expect(createCalendarMock).toHaveBeenCalled());
+
+    const options = getOptions();
+    options.eventClick({ event: { id: 42, extendedProps: { status: 'unavailable' } } });
+
+    expect(onEventClick).toHaveBeenCalledWith({
+      eventId: '42',
+      extendedProps: { status: 'unavailable' },
+    });
+  });
+
+  it('translates eventDrop into onEventDrop with a callable revert', async () => {
+    const onEventDrop = jest.fn();
+    const revert = jest.fn();
+    render(<AppCalendar mode="manage" events={[]} initialView="timeGridWeek" onEventDrop={onEventDrop} />);
+    await waitFor(() => expect(createCalendarMock).toHaveBeenCalled());
+
+    const options = getOptions();
+    const start = new Date('2026-07-20T09:00:00.000Z');
+    const end = new Date('2026-07-20T10:00:00.000Z');
+    options.eventDrop({ event: { id: 7, start, end, extendedProps: {} }, revert });
+
+    expect(onEventDrop).toHaveBeenCalledWith({ eventId: '7', start, end, extendedProps: {}, revert });
+  });
+
+  it('destroys the calendar instance exactly once on unmount', async () => {
+    const { unmount } = render(<AppCalendar mode="view" events={[]} initialView="dayGridMonth" />);
+    await waitFor(() => expect(createCalendarMock).toHaveBeenCalled());
+
+    unmount();
+
+    await waitFor(() => expect(destroyCalendarMock).toHaveBeenCalledTimes(1));
+  });
+});

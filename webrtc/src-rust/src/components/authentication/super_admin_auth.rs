@@ -134,3 +134,29 @@ pub async fn require_super_admin_role(
 
     next.call(req).await.map(|res| res.map_into_boxed_body())
 }
+
+/// `middleware::from_fn` guard for scopes that a Paralegal must also reach: org-wide lawyer
+/// vetting (`/superadmin/lawyers`, including affidavit review) and certificate-of-indigency
+/// screening (`/superadmin/screenings`), plus the read-only admin schedule-overview endpoint.
+///
+/// This is the actual authorization boundary for those scopes -- the Host-editable tab
+/// matrix (`persona_tab_permissions`) only controls sidebar *visibility* and never grants
+/// data access by itself. Same wrap ordering as `require_super_admin_role`: register this
+/// guard above `bearer_auth_middleware` so auth runs first and populates `Claims`.
+pub async fn require_super_admin_or_paralegal(
+    req: actix_web::dev::ServiceRequest,
+    next: actix_web::middleware::Next<impl actix_web::body::MessageBody + 'static>,
+) -> Result<actix_web::dev::ServiceResponse<actix_web::body::BoxBody>, actix_web::Error> {
+    let claims = claims_from_req(req.request());
+
+    if claims.role != "super_admin" && claims.role != "paralegal" {
+        warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] super admin/paralegal access denied");
+        let resp = HttpResponse::Forbidden().json(serde_json::json!({
+            "error": "Super admin or paralegal access required",
+            "code": "FORBIDDEN"
+        }));
+        return Ok(req.into_response(resp).map_into_boxed_body());
+    }
+
+    next.call(req).await.map(|res| res.map_into_boxed_body())
+}

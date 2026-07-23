@@ -1,22 +1,62 @@
 //! Support ticket handlers: filing (lawyer/super_admin), the tech-admin board
 //! (claim/unclaim/resolve/reassign), and escalation to the maintainer team.
 
-use actix_web::{web, HttpRequest, HttpResponse};
+use actix_web::{web, HttpRequest, HttpResponse, Responder};
+use chrono::Utc;
 use sqlx::PgPool;
 use tracing::error;
 
 use crate::components::api::tech_admin_onboarding::{require_head_tech_admin, require_tech_admin};
 use crate::components::authentication::global_auth::check_auth_bearer;
 use crate::components::errors::ApiError;
+use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::services::escalation_deliverer::{deliver_escalation, EscalationContext};
 use crate::components::structs::support_ticket::{
     CreateTicketRequest, EscalateTicketRequest, ReassignTicketRequest, ResolveTicketRequest,
-    TicketEscalationHistoryItem, TicketItem,
+    TicketEscalationHistoryItem, TicketItem, URGENT_SEVERITIES, VALID_SEVERITIES,
 };
 
 /// Server-side caps, re-checked regardless of what the client already enforced.
 const MAX_LOG_TEXT_BYTES: usize = 10_000;
 const MAX_SCREENSHOT_BYTES: usize = 3 * 1024 * 1024; // ~3 MB, consistent with the image/PDF-only V0 attachment scope.
+/// `diagnostic_context` is free-form JSONB from any authenticated caller -- capped to
+/// prevent a JSONB-bloat DoS via the universal escalation widget.
+const MAX_DIAGNOSTIC_CONTEXT_BYTES: usize = 16 * 1024;
+
+fn default_urgent_age_secs() -> i64 {
+    std::env::var("SLA_URGENT_AGE_SECS")
+        .ok()
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(14_400) // 4h, matching ticket_sla_worker's default so the calendar and
+                           // SLA-flag thresholds agree.
+}
+
+/// Validates `severity` against the fixed Debian-style set, defaulting to `"normal"` when
+/// omitted. Rejects anything else outright (ASVS V5) rather than silently coercing it.
+fn validate_severity(severity: &Option<String>) -> Result<String, ApiError> {
+    match severity {
+        None => Ok("normal".to_string()),
+        Some(s) if VALID_SEVERITIES.contains(&s.as_str()) => Ok(s.clone()),
+        Some(_) => Err(ApiError::BadRequest(
+            "severity must be one of: critical, grave, serious, normal, minor, wishlist".into(),
+        )),
+    }
+}
+
+fn validate_diagnostic_context(ctx: &Option<serde_json::Value>) -> Result<(), ApiError> {
+    match ctx {
+        Some(value) => {
+            let size = serde_json::to_vec(value).map(|b| b.len()).unwrap_or(0);
+            if size > MAX_DIAGNOSTIC_CONTEXT_BYTES {
+                return Err(ApiError::BadRequest(
+                    "diagnostic_context exceeds the size limit".into(),
+                ));
+            }
+            Ok(())
+        }
+        None => Ok(()),
+    }
+}
 
 fn dashboard_ticket_url(ticket_id: i64) -> String {
     let base = std::env::var("VITE_API_URL_TECH_ADMIN_DASHBOARD_BASE")
@@ -57,9 +97,13 @@ const TICKET_COLUMNS: &str = "id, title, body, reporter_user_id, reporter_role, 
     assignee_tech_admin_id, screenshot_key, log_text, resolution_notes, resolved_at,
     escalated_at, escalated_by_tech_admin_id, escalation_title, escalation_body,
     escalation_urgency, escalation_delivery_status, escalation_reference_url,
-    needs_attention, created_at, updated_at";
+    needs_attention, severity, due_date, diagnostic_context, created_at, updated_at";
 
-/// POST /api/tickets — file a new ticket. Callable by lawyer or super_admin.
+/// POST /api/tickets — file a new ticket. Any authenticated role may call this (universal
+/// escalation, Debian reportbug-style) — still behind `bearer_auth_middleware`, so anonymous
+/// callers are rejected upstream. `reporter_role` is bound from `claims.role`, never the
+/// body. `is_urgent` and `due_date` are derived server-side from `severity`, never accepted
+/// from the client.
 pub async fn create_ticket(
     req: HttpRequest,
     pool: web::Data<PgPool>,
@@ -70,13 +114,23 @@ pub async fn create_ticket(
         return Err(ApiError::Forbidden("Only lawyers or super admins can file tickets".into()));
     }
 
+    let severity = validate_severity(&body.severity)?;
     validate_screenshot(&body.screenshot_key)?;
     validate_log_text(&body.log_text)?;
+    validate_diagnostic_context(&body.diagnostic_context)?;
+
+    let is_urgent = URGENT_SEVERITIES.contains(&severity.as_str());
+    let due_date = if is_urgent {
+        Utc::now() + chrono::Duration::seconds(default_urgent_age_secs())
+    } else {
+        Utc::now() + chrono::Duration::hours(72)
+    };
 
     let query = format!(
         "INSERT INTO support_tickets
-            (title, body, reporter_user_id, reporter_role, is_urgent, screenshot_key, log_text)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
+            (title, body, reporter_user_id, reporter_role, is_urgent, screenshot_key, log_text,
+             severity, due_date, diagnostic_context)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
          RETURNING {}",
         TICKET_COLUMNS
     );
@@ -86,9 +140,12 @@ pub async fn create_ticket(
         .bind(&body.body)
         .bind(claims.user_id)
         .bind(&claims.role)
-        .bind(body.is_urgent)
+        .bind(is_urgent)
         .bind(&body.screenshot_key)
         .bind(&body.log_text)
+        .bind(&severity)
+        .bind(due_date)
+        .bind(&body.diagnostic_context)
         .fetch_one(pool.get_ref())
         .await;
 
@@ -354,18 +411,23 @@ pub async fn escalate_ticket(
         ApiError::Db(e)
     })?;
 
-    sqlx::query!(
+    // Tighter, maintainer-facing SLA window on escalation than the initial filing window.
+    let escalated_due_date = Utc::now() + chrono::Duration::hours(24);
+
+    if let Err(e) = sqlx::query!(
         "UPDATE support_tickets SET
             status = 'escalated', escalated_at = NOW(), escalated_by_tech_admin_id = $1,
             escalation_title = $2, escalation_body = $3, escalation_urgency = $4,
-            escalation_delivery_status = $5, escalation_reference_url = $6, updated_at = NOW()
-         WHERE id = $7",
+            escalation_delivery_status = $5, escalation_reference_url = $6, due_date = $7,
+            updated_at = NOW()
+         WHERE id = $8",
         claims.user_id,
         body.title,
         body.body,
         body.urgency,
         delivery.delivery_status,
         delivery.reference_url,
+        escalated_due_date,
         ticket_id
     )
     .execute(&mut *tx)
@@ -399,11 +461,29 @@ pub async fn escalate_ticket(
         ApiError::Db(e)
     })?;
 
-    Ok(HttpResponse::Ok().json(serde_json::json!({
+    log_event(
+        pool.get_ref(),
+        LogEventParams {
+            category: "ticket",
+            event_type: "ticket.escalated",
+            severity: "warning",
+            actor_user_id: Some(claims.user_id),
+            actor_npub: Some(&claims.sub),
+            actor_role: Some(&claims.role),
+            message: "Ticket escalated to maintainer team",
+            details: Some(serde_json::json!({
+                "ticket_id": ticket_id,
+                "delivery_status": delivery.delivery_status,
+            })),
+        },
+    )
+    .await;
+
+    HttpResponse::Ok().json(serde_json::json!({
         "status": "ok",
         "escalation_delivery_status": delivery.delivery_status,
         "escalation_reference_url": delivery.reference_url,
-    })))
+    }))
 }
 
 /// GET /api/tickets/{id}/escalation-history — full audit trail for one ticket.

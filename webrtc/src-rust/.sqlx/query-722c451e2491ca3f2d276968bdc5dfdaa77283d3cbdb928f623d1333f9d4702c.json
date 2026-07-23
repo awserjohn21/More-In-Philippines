@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE support_tickets SET\n            status = 'escalated', escalated_at = NOW(), escalated_by_tech_admin_id = $1,\n            escalation_title = $2, escalation_body = $3, escalation_urgency = $4,\n            escalation_delivery_status = $5, escalation_reference_url = $6, due_date = $7,\n            updated_at = NOW()\n         WHERE id = $8",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Text",
+        "Varchar",
+        "Varchar",
+        "Text",
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "722c451e2491ca3f2d276968bdc5dfdaa77283d3cbdb928f623d1333f9d4702c"
+}

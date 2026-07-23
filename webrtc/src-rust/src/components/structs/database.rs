@@ -68,6 +68,10 @@ pub struct LawyerTimeSlot {
     pub status: String,
     /// Optional reason for unavailability.
     pub reason: Option<String>,
+    /// Whether the lawyer has confirmed this booking (if status='booked').
+    pub attorney_confirmed: bool,
+    /// Event type for calendar_events rows: 'unavailable' or 'note'. None for lawyer_time_slots rows.
+    pub event_type: Option<String>,
 }
 
 /// Wrapper for a lawyer's Nostr public key.
@@ -86,7 +90,7 @@ pub struct LawyerTimeSlotWithNpub {
     pub slots: Vec<LawyerTimeSlot>,
 }
 
-/// Data for creating a new unavailability period.
+/// Data for creating a new unavailability period or personal note.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct NewUnavailableSlot {
     /// Start of the period.
@@ -96,7 +100,18 @@ pub struct NewUnavailableSlot {
     /// Reason for being unavailable.
     pub reason: Option<String>,
     /// Status description.
-    pub status: String
+    pub status: String,
+    /// Event type: 'unavailable' (blocks booking) or 'note' (personal reminder).
+    pub event_type: Option<String>
+}
+
+/// Data for rescheduling an unavailability period.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RescheduleSlotRequest {
+    /// New start time.
+    pub start_time: DateTime<Utc>,
+    /// New end time.
+    pub end_time: DateTime<Utc>,
 }
 
 /// Data for booking a new time slot with a lawyer.

@@ -2,7 +2,7 @@ import { SimplePool, Filter, Event, nip19, finalizeEvent } from 'nostr-tools';
 import { getNamespacedAccountInfo } from '../../Utils/AuthContext';
 import { showAlert } from '../../Utils/AlertContext';
 
-const CALENDAR_PUBLISH_RELAYS = ['wss://relay.damus.io', 'wss://relay.nostr.band'];
+const CALENDAR_PUBLISH_RELAYS = ['wss://relay.damus.io', 'wss://relay.nostr.band', 'ws://192.168.1.216:7777',];
 
 export interface CalendarEvent {
   id: number;
@@ -11,41 +11,14 @@ export interface CalendarEvent {
   end_time: string;
   status: 'booked' | 'unavailable';
   reason: string | null;
+  source?: 'api' | 'nostr';
+  event_type?: 'unavailable' | 'note';
 }
 
 interface NostrCalendarConfig {
   relays: string[];
   userPublicKey: string;
   timeoutMs?: number;
-}
-
-export function getCookie(name: string): string | null {
-  const cookies = document.cookie ? document.cookie.split('; ') : [];
-  for (const c of cookies) {
-    const [k, ...v] = c.split('=');
-    if (k === name) return decodeURIComponent(v.join('='));
-  }
-  return null;
-}
-
-export function waitForCookie(name: string, interval = 100, timeout = 5000): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const start = Date.now();
-
-    const check = () => {
-      const value = getCookie(name);
-      if (value) {
-        clearInterval(timer);
-        resolve(value);
-      } else if (Date.now() - start > timeout) {
-        clearInterval(timer);
-        reject(new Error(`Cookie "${name}" not found within timeout`));
-      }
-    };
-
-    const timer = setInterval(check, interval);
-    check(); // run immediately too
-  });
 }
 
 
