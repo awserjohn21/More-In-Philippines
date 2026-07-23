@@ -842,5 +842,4 @@ pub async fn get_all_unavailable_slots(
             HttpResponse::InternalServerError().body("Database error")
         }
     }
->>>>>>> origin/main
 }
