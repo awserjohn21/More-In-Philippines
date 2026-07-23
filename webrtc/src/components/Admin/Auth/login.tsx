@@ -12,7 +12,9 @@ import {
   CircularProgress,
   InputAdornment,
   IconButton,
+  Alert,
 } from "@mui/material";
+
 import Visibility from "@mui/icons-material/Visibility";
 import VisibilityOff from "@mui/icons-material/VisibilityOff";
 import { bytesToHex } from "@noble/hashes/utils";
@@ -22,7 +24,8 @@ import api from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
 import { useLoginState, useTokenState, useAffidavitState } from "../../States/AuthStates";
 import { hexToBytes } from "nostr-tools/utils";
-import { setNamespacedAccountInfo } from "../../Utils/AuthContext";
+import { extractApiError } from "../../Utils/apiClient";
+import { setNamespacedAccountInfo, clearNamespacedAccountInfo } from "../../Utils/AuthContext";
 
 /** Admin login page: extension (NIP-07) or manual nsec; verifies with backend and stores token, redirects to dashboard or verification. */
 function Login() {
@@ -32,6 +35,7 @@ function Login() {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
   const [showNsec, setShowNsec] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   /** Sends npub + signature + event to backend; stores token and redirects to dashboard or verification. */
   const verifyLogin = async (npub: string, signature: string, eventToSign: any) => {
@@ -50,10 +54,7 @@ function Login() {
     setAuthContext("lawyer");
     clearFormData();
 
-    if (verifyResp.data.status === "needs_verification") {
-      const redirectNpub = verifyResp.data.npub || npub;
-      navigate(`/admin/signup?npub=${encodeURIComponent(redirectNpub)}`);
-    } else if (verifyResp.data.status === "pending_approval") {
+    if (verifyResp.data.status === "pending_approval") {
       showAlert(
         "Your account is pending Super Admin approval. You will receive a Nostr DM at your npub when approved.",
         "warning"
@@ -100,6 +101,7 @@ function Login() {
       showAlert("No Nostr extension found. Please install and enable nos2x or Alby.", "warning");
       return;
     }
+    setErrorMsg(null);
     setLoading(true);
     try {
       const pubkeyHex = await window.nostr.getPublicKey();
@@ -110,9 +112,12 @@ function Login() {
       setNamespacedAccountInfo("lawyer", accountInfo);
       await verifyLogin(npub, signedEvent.sig, signedEvent);
     } catch (err) {
+      const message = extractApiError(err);
       console.error("Extension login failed:", err);
-      showAlert("Login via extension failed. Check console for details.", "danger");
+      clearNamespacedAccountInfo("lawyer");
+      setErrorMsg(message);
     } finally {
+
       setLoading(false);
     }
   };
@@ -120,6 +125,7 @@ function Login() {
   /** Decodes nsec from form, builds event with challenge, signs with nostr-tools, then verifyLogin. */
   const manualLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMsg(null);
     setLoading(true);
     try {
       const decodedNsec = nip19.decode(formData.nsec);
@@ -141,8 +147,9 @@ function Login() {
       const SignedEvent = { ...unsignedEvent, id: eventId, sig: signatureHex };
       await verifyLogin(npub, signatureHex, SignedEvent);
     } catch (error: any) {
-      console.error(error.response?.data || error.message);
-      showAlert("Login failed: " + (error.response?.data || error.message), "danger");
+      const message = extractApiError(error);
+      console.error(message, error);
+      setErrorMsg(message);
     } finally {
       setLoading(false);
     }
@@ -177,6 +184,15 @@ function Login() {
           </Typography>
           <Box component="form" onSubmit={manualLogin}>
             <Stack spacing={2.5}>
+              {errorMsg && (
+                <Alert severity="error" 
+                sx={{ bgcolor: "error.main", color: "error.contrastText",
+                  "& .MuiAlert-icon": { color: "error.contrastText" }
+                 }}
+                onClose={() => setErrorMsg(null)}>
+                  {errorMsg}
+                </Alert>
+              )}
               <TextField
                 label="Secret Key (nsec)"
                 fullWidth

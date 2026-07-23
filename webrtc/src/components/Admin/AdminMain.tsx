@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, useRef } from "react"
 import {
   AppBar, Toolbar, Box, Card, CardContent, Typography,
   Button, Badge as MuiBadge, Skeleton, Alert, Container,
@@ -8,6 +8,7 @@ import api from "../Utils/apiClient"
 import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal"
 import { useLoginState, useTokenState } from "../States/AuthStates"
 import { clearNamespacedAccountInfo } from "../Utils/AuthContext"
+import { showAlert } from "../Utils/AlertContext"
 import { clearChatCache } from "../Utils/chatCache"
 import { clearMlsStateCache } from "../Utils/mlsStateCache"
 import { resetSharedMlsEngine } from "../Utils/mlsEngineShared"
@@ -33,10 +34,34 @@ const AdminMain = () => {
     )
     const [weekEvents, setWeekEvents] = useState<any[]>([])
     const { holidays, onVisibleRangeChange } = useHolidays(detectUserCountry() ?? 'PH')
+    const [fetchError, setFetchError] = useState<string | null>(null)
+    const redirectedRef = useRef(false)
+
 
     /** Fetches user, user room, data; polls pending approvals every 30s; redirects to /admin on auth error. */
     useEffect(() => {
         let mounted = true
+
+                const handleCriticalFetchError = (error: any) => {
+                const status = error?.response?.status
+                // Genuine auth failure: tear down the session and go to login ONCE.
+                // Clearing the token is what breaks the /admin ⇄ /admin/dashboard loop —
+                // GuestOnlyRoute then sees a guest and renders the login page instead of
+                // bouncing back to the dashboard.
+                if (status === 401 || status === 403) {
+                    if (redirectedRef.current) return
+                    redirectedRef.current = true
+                    useTokenState.getState().clearAccessToken()
+                    clearNamespacedAccountInfo("lawyer")
+                    showAlert("Your session is no longer valid. Please log in.", "warning")
+                    navigate("/admin", { replace: true })
+                    return
+                }
+                // Other errors (500 / network): surface inline, do NOT navigate (no loop).
+                console.error("Failed to load dashboard data", error)
+                if (mounted) setFetchError("Could not load your dashboard. Please try again later.")
+            }
+
 
         const fetchPendingCount = async () => {
             try {
@@ -72,9 +97,9 @@ const AdminMain = () => {
                 db_result.data.user.name = md?.display_name || md?.name || npub
                 if (mounted) setName(db_result.data.user.name)
             } catch (error) {
-                console.error("Not Authenticated", error)
-                navigate("/admin")
+                handleCriticalFetchError(error)
             }
+
         }
 
         const fetchUserRoom = async () => {
@@ -90,8 +115,8 @@ const AdminMain = () => {
                     setRoomLoading(false)
                 }
             } catch (error) {
-                console.error("Not Authenticated", error)
-                navigate("/admin")
+                if (mounted) setRoomLoading(false)
+                handleCriticalFetchError(error)
             }
         }
 
@@ -103,8 +128,8 @@ const AdminMain = () => {
                     setDataLoading(false)
                 }
             } catch (error) {
-                console.error("Not Authenticated", error)
-                navigate("/admin")
+                if (mounted) setDataLoading(false)
+                handleCriticalFetchError(error)
             }
         }
 

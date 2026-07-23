@@ -124,7 +124,7 @@ pub async fn verify_lawyer_login(
     .fetch_optional(pool.get_ref())
     .await;
 
-    let user = match maybe_user {
+        let user = match maybe_user {
         Ok(Some(user)) => {
             println!(
                 "User found: id = {}, npub = {}, is_lawyer = {}",
@@ -132,26 +132,16 @@ pub async fn verify_lawyer_login(
             );
             user
         }
+        // Unknown npub — reject. A valid Nostr signature only proves key
+        // ownership, NOT lawyer registration. Do NOT auto-provision a user or
+        // mint a lawyer token here; new lawyers must go through `/api/signup`.
         Ok(None) => {
-            println!("Lawyer not found, inserting new user with is_lawyer=false: {}", form.npub);
-            match sqlx::query_as!(
-                UserInfo,
-                "INSERT INTO users (npub, is_lawyer, approval_status) VALUES ($1, false, 'approved') RETURNING id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url",
-                form.npub
-            )
-            .fetch_one(pool.get_ref())
-            .await
-            {
-                Ok(new_user) => new_user,
-                Err(e) => {
-                    eprintln!("Failed to insert new lawyer: {:?}", e);
-                    return error_response(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "Failed to create user",
-                        "USER_CREATE_FAILED",
-                    );
-                }
-            }
+            println!("Rejected lawyer login for unregistered npub: {}", form.npub);
+            return error_response(
+                StatusCode::FORBIDDEN,
+                "You are not a registered lawyer. Please sign up first.",
+                "NOT_REGISTERED_LAWYER",
+            );
         }
         Err(e) => {
             eprintln!("DB error: {:?}", e);
@@ -162,6 +152,17 @@ pub async fn verify_lawyer_login(
             );
         }
     };
+
+    // Reject non-lawyer accounts (e.g. an existing client npub) BEFORE issuing
+    // any lawyer token or cookie — signature validity is not lawyer registration.
+    if !user.is_lawyer {
+        println!("Rejected lawyer login for non-lawyer user: id = {}, npub = {}", user.id, user.npub);
+        return error_response(
+            StatusCode::FORBIDDEN,
+            "You are not a registered lawyer. Please sign up first.",
+            "NOT_REGISTERED_LAWYER",
+        );
+    }
 
     let access_token = match create_jwt (user.npub.clone(), user.id, "lawyer".to_string(), TokenType::Access) {
         Ok(token) => token,
@@ -248,20 +249,6 @@ pub async fn verify_lawyer_login(
         }
     }
 
-    // 🚨 Check lawyer status
-    if !user.is_lawyer {
-        // User exists but needs verification
-        return HttpResponse::Ok()
-            .cookie(access_cookie)
-            .cookie(refresh_cookie)
-            .json(serde_json::json!({
-                "status": "needs_verification",
-                "message": "Lawyer verification required",
-                "redirect_to": "/admin/verification",
-                "npub": user.npub,
-                "token": access_token
-            }));
-    }
     // 🚨 Check approval status — blocks login until Super Admin approves
     match user.approval_status.as_str() {
         "pending" => {
