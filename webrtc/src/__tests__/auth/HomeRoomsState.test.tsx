@@ -1,9 +1,22 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { render, screen, waitFor, within, act } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { ThemeProvider } from '@mui/material';
 
 import CHome from '../../components/Client/Home';
 import api from '../../components/Utils/apiClient';
+import { lightTheme } from '../../theme';
+
+// LawyerCard renders under MUI's theme; no custom palette extension is needed
+// here (unlike Stage 3 Phase B's earlier practice-area-accent attempt), but
+// keep the real theme so styling doesn't diverge from production.
+const renderHome = () =>
+  render(
+    <ThemeProvider theme={lightTheme}>
+      <MemoryRouter>
+        <CHome />
+      </MemoryRouter>
+    </ThemeProvider>
+  );
 
 const mockNavigate = jest.fn();
 
@@ -15,28 +28,76 @@ jest.mock('react-router-dom', () => {
   };
 });
 
-jest.mock('../../components/Utils/apiClient', () => ({
-  __esModule: true,
-  default: {
-    get: jest.fn(),
-    post: jest.fn(),
+// SimplePool captures onevent/oneose so tests can drive the Nostr profile feed,
+// same pattern as lawyers.near-you.test.tsx. nip19.decode maps 'npub1<id>' -> 'pk_<id>'.
+type NostrHandlers = {
+  onevent: (ev: { pubkey: string; content: string }) => void;
+  oneose: () => void;
+};
+let capturedHandlers: NostrHandlers | null = null;
+
+jest.mock('nostr-tools', () => ({
+  SimplePool: jest.fn().mockImplementation(() => ({
+    subscribeMany: jest.fn().mockImplementation((_relays: unknown, _filter: unknown, handlers: NostrHandlers) => {
+      capturedHandlers = handlers;
+      return { close: jest.fn() };
+    }),
+    close: jest.fn(),
+  })),
+  nip19: {
+    decode: jest.fn().mockImplementation((npub: string) => ({
+      type: 'npub',
+      data: npub.replace('npub1', 'pk_'),
+    })),
   },
 }));
 
+jest.mock('../../components/Utils/apiClient', () => ({
+  __esModule: true,
+  default: { get: jest.fn(), post: jest.fn() },
+}));
+
+const FIXTURE_LAWYERS = [
+  { id: 1, npub: 'npub1sarah', name: 'Sarah Martinez' },
+  { id: 2, npub: 'npub1james', name: 'James Chen' },
+  { id: 3, npub: 'npub1michelle', name: 'Michelle Williams' },
+  { id: 4, npub: 'npub1robert', name: 'Robert Johnson' },
+];
+
 const mockedApi = api as unknown as { get: jest.Mock };
+
+// Fire kind-0 profile events for every fixture lawyer, then signal oneose.
+async function fireAllLawyerProfiles() {
+  for (const l of FIXTURE_LAWYERS) {
+    act(() => {
+      capturedHandlers!.onevent({
+        pubkey: l.npub.replace('npub1', 'pk_'),
+        content: JSON.stringify({ displayName: l.name }),
+      });
+    });
+  }
+  await act(async () => {
+    capturedHandlers!.oneose();
+  });
+}
 
 describe('Client home dashboard', () => {
   beforeEach(() => {
     mockNavigate.mockReset();
-    mockedApi.get.mockResolvedValue({ data: { user: { npub: 'npub1client', display_name: 'Alice' } } });
+    capturedHandlers = null;
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/db_api/user') {
+        return Promise.resolve({ data: { user: { npub: 'npub1client', display_name: 'Alice' } } });
+      }
+      if (url === '/db_api/lawyers') {
+        return Promise.resolve({ data: FIXTURE_LAWYERS.map(l => ({ id: l.id, npub: l.npub })) });
+      }
+      return Promise.reject(new Error(`unexpected url: ${url}`));
+    });
   });
 
   it('fetches and displays the user display name', async () => {
-    render(
-      <MemoryRouter>
-        <CHome />
-      </MemoryRouter>
-    );
+    renderHome();
 
     await waitFor(() => {
       expect(mockedApi.get).toHaveBeenCalledWith('/db_api/user');
@@ -46,69 +107,68 @@ describe('Client home dashboard', () => {
   });
 
   it('falls back to a truncated npub when display name is missing', async () => {
-    mockedApi.get.mockResolvedValue({ data: { user: { npub: 'npub1clientlonglonglong' } } });
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/db_api/user') {
+        return Promise.resolve({ data: { user: { npub: 'npub1clientlonglonglong' } } });
+      }
+      return Promise.resolve({ data: [] });
+    });
 
-    render(
-      <MemoryRouter>
-        <CHome />
-      </MemoryRouter>
-    );
+    renderHome();
 
     expect(await screen.findByText('Hi, npub1cli')).toBeInTheDocument();
   });
 
   it('falls back to "User" when the display name request fails', async () => {
-    mockedApi.get.mockRejectedValue(new Error('network failure'));
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/db_api/user') return Promise.reject(new Error('network failure'));
+      return Promise.resolve({ data: [] });
+    });
 
-    render(
-      <MemoryRouter>
-        <CHome />
-      </MemoryRouter>
-    );
+    renderHome();
 
     expect(await screen.findByText('Hi, User')).toBeInTheDocument();
   });
 
-  it('shows the full lawyer roster by default', async () => {
-    render(
-      <MemoryRouter>
-        <CHome />
-      </MemoryRouter>
-    );
+  it('shows the full lawyer roster once Nostr profiles resolve', async () => {
+    renderHome();
 
     const roster = await screen.findByTestId('lawyer-roster');
-    expect(within(roster).getByText('Sarah Martinez')).toBeInTheDocument();
+    await waitFor(() => expect(capturedHandlers).not.toBeNull());
+    await fireAllLawyerProfiles();
+
+    expect(await within(roster).findByText('Sarah Martinez')).toBeInTheDocument();
     expect(within(roster).getByText('James Chen')).toBeInTheDocument();
     expect(within(roster).getByText('Michelle Williams')).toBeInTheDocument();
     expect(within(roster).getByText('Robert Johnson')).toBeInTheDocument();
     expect(screen.getByText('4 available')).toBeInTheDocument();
   });
 
-  it('filters the roster when a practice-area chip is selected', async () => {
-    render(
-      <MemoryRouter>
-        <CHome />
-      </MemoryRouter>
-    );
+  it('shows an empty state when no lawyers are returned', async () => {
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/db_api/user') return Promise.resolve({ data: { user: { npub: 'npub1client', display_name: 'Alice' } } });
+      if (url === '/db_api/lawyers') return Promise.resolve({ data: [] });
+      return Promise.reject(new Error(`unexpected url: ${url}`));
+    });
 
-    const roster = await screen.findByTestId('lawyer-roster');
-    within(roster).getByText('Sarah Martinez');
+    renderHome();
 
-    await userEvent.click(screen.getByRole('button', { name: 'Litigation' }));
+    expect(await screen.findByText('No lawyers available right now.')).toBeInTheDocument();
+  });
 
-    expect(await screen.findByText('1 available')).toBeInTheDocument();
-    expect(within(roster).getByText('James Chen')).toBeInTheDocument();
-    expect(within(roster).queryByText('Sarah Martinez')).not.toBeInTheDocument();
+  it('disables practice-area filter chips other than "All" (no backend data to filter by)', async () => {
+    renderHome();
+
+    expect(await screen.findByRole('button', { name: 'All Attorneys' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Litigation' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Corporate & M&A' })).toBeDisabled();
   });
 
   it('shows the upcoming consultation ribbon when a ready consultation exists', async () => {
-    render(
-      <MemoryRouter>
-        <CHome />
-      </MemoryRouter>
-    );
+    renderHome();
 
-    expect(await screen.findByText('Upcoming video conference')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Join now' })).toBeInTheDocument();
+    const ribbon = await screen.findByTestId('upcoming-ribbon');
+    expect(within(ribbon).getByText('Upcoming video conference')).toBeInTheDocument();
+    expect(within(ribbon).getByRole('button', { name: 'Join now' })).toBeInTheDocument();
   });
 });

@@ -1,15 +1,28 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
+import { ThemeProvider } from '@mui/material';
 
 import CHome from '../../components/Client/Home';
 import api from '../../components/Utils/apiClient';
 import { useTokenState } from '../../components/States/AuthStates';
+import { lightTheme } from '../../theme';
 
-// Track redirects and shared store updates without relying on real app state.
+// LawyerCard reads theme.palette.practiceAreas (a custom extension added by
+// theme.ts's buildTheme, not part of MUI's default theme) — render under the
+// real app theme so that extension is present, matching how App/ProtectedRoute
+// wrap the app in production.
+const renderHome = () =>
+  render(
+    <ThemeProvider theme={lightTheme}>
+      <MemoryRouter>
+        <CHome />
+      </MemoryRouter>
+    </ThemeProvider>
+  );
+
+// Track redirects without relying on real app state.
 const mockNavigate = jest.fn();
-const mockSetRelays = jest.fn();
-const mockSetServers = jest.fn();
 
 // Mock routing, API calls, and Nostr helpers so this file stays focused on logout behavior.
 jest.mock('react-router-dom', () => {
@@ -28,23 +41,20 @@ jest.mock('../../components/Utils/apiClient', () => ({
   },
 }));
 
+// Home.tsx imports DEFAULT_RELAYS from this module for lawyer-profile enrichment.
 jest.mock('../../components/Utils/NostrUtilsGlobal', () => ({
-  fetchRelays: jest.fn().mockResolvedValue([]),
-  fetchServers: jest.fn().mockResolvedValue([]),
-  fetchMetadata: jest.fn().mockResolvedValue({ display_name: 'Alice' }),
-  convertToHex: jest.fn().mockReturnValue('pubkey-hex'),
+  DEFAULT_RELAYS: [],
 }));
 
-jest.mock('../../components/Utils/RoomUtils', () => ({
-  generateRooms: jest.fn().mockResolvedValue(undefined),
-}));
-
-jest.mock('../../components/States/NostrStates', () => ({
-  useNostrState: {
-    getState: () => ({
-      setRelays: mockSetRelays,
-      setServers: mockSetServers,
-    }),
+// SimplePool/nip19 aren't exercised meaningfully here — logout behavior doesn't
+// depend on lawyer-roster enrichment, so return an immediately-closable subscription.
+jest.mock('nostr-tools', () => ({
+  SimplePool: jest.fn().mockImplementation(() => ({
+    subscribeMany: jest.fn().mockReturnValue({ close: jest.fn() }),
+    close: jest.fn(),
+  })),
+  nip19: {
+    decode: jest.fn().mockReturnValue({ type: 'npub', data: 'pubkey' }),
   },
 }));
 
@@ -53,11 +63,13 @@ const mockedApi = api as unknown as { get: jest.Mock; post: jest.Mock };
 
 describe('Client logout', () => {
   beforeEach(() => {
-    // Start each test with clean redirect and shared-store spies.
+    // Start each test with a clean redirect spy.
     mockNavigate.mockReset();
-    mockSetRelays.mockReset();
-    mockSetServers.mockReset();
-    mockedApi.get.mockResolvedValue({ data: { user: { npub: 'npub1client' } } });
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/db_api/user') return Promise.resolve({ data: { user: { npub: 'npub1client' } } });
+      if (url === '/db_api/lawyers') return Promise.resolve({ data: [] });
+      return Promise.reject(new Error(`unexpected url: ${url}`));
+    });
   });
 
   it('cleans up client auth state and routes to /login after logout succeeds', async () => {
@@ -66,11 +78,7 @@ describe('Client logout', () => {
     localStorage.setItem('accountInfo', JSON.stringify({ pubkey: 'pubkey-hex' }));
     mockedApi.post.mockResolvedValue({ data: { message: 'Logout successful' } });
 
-    render(
-      <MemoryRouter>
-        <CHome />
-      </MemoryRouter>
-    );
+    renderHome();
 
     // Click logout the same way a real user would.
     await userEvent.click(await screen.findByRole('button', { name: 'Logout' }));
@@ -92,11 +100,7 @@ describe('Client logout', () => {
     localStorage.setItem('accountInfo', JSON.stringify({ pubkey: 'pubkey-hex' }));
     mockedApi.post.mockRejectedValue(new Error('network failure'));
 
-    render(
-      <MemoryRouter>
-        <CHome />
-      </MemoryRouter>
-    );
+    renderHome();
 
     // The user can still click logout even if the backend request fails.
     await userEvent.click(await screen.findByRole('button', { name: 'Logout' }));
