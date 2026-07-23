@@ -30,20 +30,18 @@ use crate::components::errors::ApiError;
 pub async fn register_user(
     pool: web::Data<sqlx::PgPool>,
     form: web::Json<SignupRequest>,
-) -> impl Responder {
-    // TEMPORARY: lawyer accounts are auto-approved during development, same as
-    // clients, instead of landing in 'pending'. The Super Admin approve/reject
-    // flow is expected to be significantly reworked (three-tier status, confidence
-    // scoring, etc.) — this auto-approve behavior goes away naturally once that
-    // work resumes and reintroduces real gating, so it's a direct code change
-    // rather than an env-gated toggle to remember to flip later.
+) -> impl Responder {   
     let user_result = sqlx::query!(
         "
         INSERT INTO users (npub, is_lawyer, approval_status, profile_pic_url, live_check_photo)
-        VALUES ($1, $2, 'approved', $3, $4)
+        VALUES ($1, $2, CASE WHEN $2 THEN 'pending' ELSE 'approved' END, $3, $4)
         ON CONFLICT (npub)
         DO UPDATE SET
             is_lawyer = users.is_lawyer OR EXCLUDED.is_lawyer,
+            approval_status = CASE
+                WHEN NOT users.is_lawyer AND EXCLUDED.is_lawyer THEN 'pending'
+                ELSE users.approval_status
+            END,
             profile_pic_url = COALESCE(EXCLUDED.profile_pic_url, users.profile_pic_url),
             live_check_photo = COALESCE(EXCLUDED.live_check_photo, users.live_check_photo)
         RETURNING id, npub, is_lawyer
@@ -572,15 +570,35 @@ pub async fn verify_token(req: HttpRequest) -> impl Responder {
 }
 
 /// Actix-web handler to verify a Bearer token.
-/// 
+///
 /// Returns a JSON response with user information if the token is valid.
-pub async fn verify_bearer(req: HttpRequest) -> impl Responder {
+/// For `role: "lawyer"`, also includes a fresh (not JWT-cached) `lawyer_approved`
+/// flag so the frontend route guard reflects Super Admin approval immediately,
+/// without waiting for the lawyer to re-login or refresh their token.
+pub async fn verify_bearer(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
     let claims = claims_from_req(&req);
+
+    let lawyer_approved = if claims.role == "lawyer" {
+        let approval_status = sqlx::query_scalar!(
+            "SELECT approval_status FROM users WHERE id = $1",
+            claims.user_id
+        )
+        .fetch_optional(pool.get_ref())
+        .await;
+
+        match approval_status {
+            Ok(Some(status)) => status == "approved",
+            _ => false,
+        }
+    } else {
+        true
+    };
 
     HttpResponse::Ok().json(serde_json::json!({
         "message": "Authorized access",
         "user_id": claims.sub,
-        "role": claims.role
+        "role": claims.role,
+        "lawyer_approved": lawyer_approved
     }))
 }
 

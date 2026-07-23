@@ -144,7 +144,7 @@ pub async fn get_lawyers(
 ) -> Result<HttpResponse, ApiError> {
     let result = sqlx::query_as!(
         LawyerInfo,
-        "SELECT id, npub FROM users WHERE is_lawyer = true"
+        "SELECT id, npub FROM users WHERE is_lawyer = true AND approval_status = 'approved'"
     )
     .fetch_all(pool.get_ref())
     .await;

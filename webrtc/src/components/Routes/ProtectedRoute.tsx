@@ -12,6 +12,8 @@ interface ProtectedRouteProps {
   fallbackPath?: string;
   condition?: boolean;
   allowedRoles?: Array<"client" | "lawyer" | "super_admin" | "tech_admin" | "paralegal">;
+  /** When true, a "lawyer" role also requires Super Admin approval (fresh from the DB, not the JWT). */
+  requireApproved?: boolean;
 }
 
 /** Renders children only if /api/verify_bearer succeeds; otherwise redirects to fallbackPath with location state. */
@@ -19,6 +21,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   children,
   fallbackPath = "/",
   allowedRoles,
+  requireApproved,
 }) => {
   const location = useLocation();
   const [isAuth, setIsAuth] = useState<boolean | null>(null);
@@ -43,6 +46,10 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
           | "paralegal"
           | undefined;
         if (allowedRoles && role && !allowedRoles.includes(role)) {
+          setIsAuth(false);
+          return;
+        }
+        if (requireApproved && role === "lawyer" && !resp?.data?.lawyer_approved) {
           setIsAuth(false);
           return;
         }
@@ -77,7 +84,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
 
     verify();
     return () => { cancelled = true; };
-  }, [allowedRoles, setAccessToken, setNpub]);
+  }, [allowedRoles, requireApproved, setAccessToken, setNpub]);
 
   if (isAuth === null) {
     return null;
