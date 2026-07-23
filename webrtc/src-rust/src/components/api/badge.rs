@@ -1,18 +1,16 @@
-use actix_web::{web, HttpRequest, HttpResponse, Responder};
+use actix_web::{web, HttpResponse, Responder};
 use sqlx::PgPool;
 
-use crate::components::authentication::global_auth::claims_from_req;
+use crate::components::structs::auth::Claims;
 
 /// GET /api/lawyers/badge
 /// Returns the platform badge image for the authenticated lawyer.
 /// Route is gated by `require_approved_lawyer_role` + `bearer_auth_middleware`.
 /// Returns 404 if the badge has not been generated yet (approval pending or badge gen failed).
 pub async fn get_lawyer_badge(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<PgPool>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
-
     match sqlx::query!(
         "SELECT badge_image, issued_at, badge_version FROM lawyer_badges WHERE npub = $1",
         claims.sub

@@ -1,7 +1,7 @@
-use actix_web::{web, HttpRequest, HttpResponse, Responder};
+use actix_web::{web, HttpResponse, Responder};
 use sqlx::{Postgres, QueryBuilder};
 
-use crate::components::authentication::global_auth::claims_from_req;
+use crate::components::structs::auth::Claims;
 use crate::components::structs::screening::{
     CreateSubmissionRequest, ListSubmissionsQuery, ScreeningSubmission, UpdateDecisionRequest,
 };
@@ -11,12 +11,10 @@ fn is_valid_status(status: &str) -> bool {
 }
 
 pub async fn create_screening_submission(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>,
     payload: web::Json<CreateSubmissionRequest>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
-
     if claims.role != "client" {
         return HttpResponse::Forbidden().body("Only clients can create screening submissions");
     }
@@ -86,12 +84,10 @@ pub async fn create_screening_submission(
 }
 
 pub async fn list_screening_submissions(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>,
     query: web::Query<ListSubmissionsQuery>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
-
     let role = query.role.trim().to_lowercase();
     if role != "client" && role != "lawyer" {
         return HttpResponse::BadRequest().body("role must be either 'client' or 'lawyer'");
@@ -151,13 +147,11 @@ pub async fn list_screening_submissions(
 }
 
 pub async fn update_screening_decision(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>,
     path: web::Path<i64>,
     payload: web::Json<UpdateDecisionRequest>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
-
     if claims.role != "lawyer" {
         return HttpResponse::Forbidden().body("Only lawyers can update screening decisions");
     }

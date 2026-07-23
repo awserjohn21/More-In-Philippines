@@ -1,8 +1,8 @@
 use actix_web::{web, HttpRequest, HttpResponse, Responder};
 use serde::Deserialize;
 
-use crate::components::authentication::global_auth::{check_auth_bearer, claims_from_req};
-use crate::components::structs::auth::{LawyerInfo, UserInfo};
+use crate::components::authentication::global_auth::check_auth_bearer;
+use crate::components::structs::auth::{Claims, LawyerInfo, UserInfo};
 use crate::components::structs::database::{
     CalendarSlot, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithNpub, NewUnavailableSlot, RescheduleSlotRequest, RoomInfo, NewBookedSlot, ProBonoDocs
 };
@@ -348,10 +348,9 @@ pub async fn get_lawyer_unavailable_slots(
 /// 
 /// Intended for use in the lawyer's admin dashboard. Requires Bearer authentication.
 pub async fn get_my_unavailable_slots(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
     let lawyer_id = claims.user_id;
 
     println!(
@@ -435,11 +434,10 @@ pub async fn get_my_unavailable_slots(
 ///
 /// Takes a JSON body with `start_time`, `end_time`, and `reason`. Requires Bearer authentication and lawyer role.
 pub async fn add_unavailable_slot(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>,
     slot: web::Json<NewUnavailableSlot>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
     let owner_user_id = f64::from(claims.user_id) as i64;
 
     // Validate and default event_type
@@ -482,11 +480,10 @@ pub async fn add_unavailable_slot(
 ///
 /// Creates a new entry in `lawyer_time_slots` with status 'booked'. Requires Bearer authentication.
 pub async fn add_booked_slot(
-    req: HttpRequest,
+    claims: Claims,
     slot: web::Json<NewBookedSlot>,
     pool: web::Data<sqlx::PgPool>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
     let client_id = f64::from(claims.user_id) as i64;
 
     // Verify the lawyer exists and is actually a lawyer
@@ -546,11 +543,10 @@ pub async fn add_booked_slot(
 /// 
 /// Returns a list of `LawyerTimeSlot` objects with status 'booked'. Requires Bearer authentication.
 pub async fn get_user_bookings_from_a_lawyer(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>,
     lawyer_id: web::Path<i32>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
     let client_id = claims.user_id;
 
     println!(

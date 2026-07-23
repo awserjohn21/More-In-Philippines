@@ -104,26 +104,28 @@ async fn main() -> std::io::Result<()> {
         .unwrap_or_else(|_| "true".to_string()) == "true";
 
     let autodrafter_secret = std::env::var("AUTODRAFTER_SECRET")
-        .expect("AUTODRAFTER_SECRET not set. Required for /api/badge lawyer attestation signing.");
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::NotFound, "AUTODRAFTER_SECRET not set. Required for /api/badge lawyer attestation signing."))?;
+
     SecretKey::from_str(&autodrafter_secret)
-        .expect("AUTODRAFTER_SECRET is invalid. Expected a 32-byte secp256k1 private key in hex format.");
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "AUTODRAFTER_SECRET is invalid. Expected a 32-byte secp256k1 private key in hex format."))?;
 
     // Chat message encryption-at-rest key. Validate at startup so a missing/malformed
     // key fails the boot loud and fast rather than on the first message sent.
     let chat_key = ChatKey(
         message_crypto::load_key()
-            .expect("CHAT_ENCRYPTION_KEY not set or invalid. Expected a 32-byte key as 64-char hex."),
+             .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "CHAT_ENCRYPTION_KEY not set or invalid. Expected a 32-byte key as 64-char hex."))?
     );
 
     // Initialize database pool
-    let db_url = std::env::var("DATABASE_URL").expect("DATABASE_URL not set");
+    let db_url = std::env::var("DATABASE_URL").map_err(|e| std::io::Error::new(std::io::ErrorKind::NotConnected, format!("DATABASE_URL not set: {}", e)))?;
+    
     let pool = PgPoolOptions::new()
         // 15 connections: two inference workers each hold a connection briefly during
         // mark_running/write_success, plus the HTTP layer and frontend polling.
         .max_connections(15)
         .connect(&db_url)
         .await
-        .expect("DB connection failed");
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::NotConnected, format!("DB connection failed")))?;
 
     if let Err(err) = reconcile_room_presence_on_startup(&pool).await {
         tracing::error!(error = %err, "[presence] startup reconciliation failed");
@@ -513,13 +515,13 @@ async fn main() -> std::io::Result<()> {
     // Start HTTP or HTTPS server depending on USE_HTTPS
     if use_https {
         info!(protocol = "https", bind = "0.0.0.0:6969", "[BOOT] server starting");
-        let mut builder = SslAcceptor::mozilla_intermediate(SslMethod::tls()).unwrap();
+        let mut builder = SslAcceptor::mozilla_intermediate(SslMethod::tls()).map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, format!("Failed to initialize SSL builder: {}", e)))?;
         builder
             .set_private_key_file("localhost+2-key.pem", SslFiletype::PEM)
-            .unwrap();
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::NotFound, format!("Failed to load SSL private key: {}", e)))?;
         builder
             .set_certificate_chain_file("localhost+2.pem")
-            .unwrap();
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::NotFound, format!("Failed to load SSL  certificate chain: {}", e)))?;
 
         HttpServer::new(app_factory)
             .bind_openssl(("0.0.0.0", 6969), builder)?

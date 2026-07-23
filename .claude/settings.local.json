@@ -1,0 +1,29 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(wsl.exe -- bash -lc \"cd /home/annme/projects/MIL-Online/webrtc/src-rust && grep -n 'exp_hours\\\\|Duration::hours' src/components/authentication/global_auth.rs\")",
+      "Bash(git -C \"//wsl.localhost/Ubuntu/home/annme/projects/MIL-Online\" show --stat HEAD)",
+      "Bash(git -C \"//wsl.localhost/Ubuntu/home/annme/projects/MIL-Online\" show HEAD -- webrtc/src-rust/src/components/authentication/)",
+      "Read(//tmp/**)",
+      "Bash(git -C \"//wsl.localhost/Ubuntu/home/annme/projects/MIL-Online\" show HEAD -- webrtc/src-rust/src/components/authentication/ > \"/mnt/c/Users/annme/AppData/Local/Temp/claude/--wsl-localhost-Ubuntu-home-annme-projects-MIL-Online/14dee4b0-bb97-4cef-942d-8f74a78bef0c/scratchpad/auth_diff.txt\" 2>&1; echo done)",
+      "Bash(mkdir -p \"/c/Users/annme/AppData/Local/Temp/claude/--wsl-localhost-Ubuntu-home-annme-projects-MIL-Online/14dee4b0-bb97-4cef-942d-8f74a78bef0c/scratchpad\")",
+      "Bash(git show *)",
+      "Read(//c/Users/annme/AppData/Local/Temp/claude/--wsl-localhost-Ubuntu-home-annme-projects-MIL-Online/14dee4b0-bb97-4cef-942d-8f74a78bef0c/scratchpad/**)",
+      "Bash(cargo check *)",
+      "Bash(cd \"//wsl.localhost/Ubuntu/home/annme/projects/MIL-Online/webrtc/src-rust\" && pwd && cargo check --message-format=short 2>&1 | tail -150)",
+      "Read(///wsl.localhost/Ubuntu/home/annme/projects/MIL-Online/webrtc/**)",
+      "Bash(wsl -e bash -lc \"cd /home/annme/projects/MIL-Online/webrtc/src-rust && cargo check --message-format=short 2>&1 | tail -200\")",
+      "Bash(wsl -e bash -lc \"cd /home/annme/projects/MIL-Online && git diff --stat\")",
+      "Bash(wsl -e bash -lc \"cd /home/annme/projects/MIL-Online && git diff -- webrtc/src-rust/src/components/authentication/global_auth.rs\")",
+      "Bash(wsl -e bash -lc \"find / -path '*/registry/src/*/actix-web-*/src/error/mod.rs' 2>/dev/null | head -5\")",
+      "Bash(wsl -e bash -lc \"ls ~/.cargo/registry/src/*/ 2>/dev/null | grep -i actix-web- \")",
+      "Bash(wsl -e bash -lc \"grep -n 'pub fn error_response\\\\|impl ResponseError for Error\\\\|pub struct Error' ~/.cargo/registry/src/*/actix-web-4.13.0/src/error/mod.rs\")",
+      "Bash(wsl -e bash -lc \"grep -rn 'fn error_response' ~/.cargo/registry/src/*/actix-web-4.13.0/src/ | head -20\")",
+      "Bash(wsl -e bash -lc \"cd /home/annme/projects/MIL-Online/webrtc/src-rust && cargo check --message-format=short 2>&1 | tail -150\")",
+      "Read(///wsl.localhost/Ubuntu/home/annme/projects/MIL-Online/**)"
+    ],
+    "additionalDirectories": [
+      "\\mnt\\c\\Users\\annme\\AppData\\Local\\Temp\\claude\\--wsl-localhost-Ubuntu-home-annme-projects-MIL-Online\\14dee4b0-bb97-4cef-942d-8f74a78bef0c\\scratchpad"
+    ]
+  }
+}

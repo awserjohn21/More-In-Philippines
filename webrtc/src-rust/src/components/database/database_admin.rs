@@ -1,16 +1,13 @@
-use actix_web::{web, HttpResponse, Responder, HttpRequest};
+use actix_web::{web, HttpResponse, Responder};
 
-use crate::components::structs::auth::UserInfo; 
+use crate::components::structs::auth::{Claims, UserInfo};
 use crate::components::structs::database::{RoomInfo, DataInfo, RequestApproval};
-use crate::components::authentication::global_auth::claims_from_req;
 
 /// Fetches information for the currently authenticated user.
 /// 
 /// Returns a JSON response containing the user's ID, npub, and lawyer status.
 /// Requires a valid Bearer token.
-pub async fn get_user_info(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
-    let claims = claims_from_req(&req);
-
+pub async fn get_user_info(claims: Claims, pool: web::Data<sqlx::PgPool>) -> impl Responder {
     let result = sqlx::query_as!(
         UserInfo,
         "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url FROM users WHERE npub = $1",
@@ -29,9 +26,7 @@ pub async fn get_user_info(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
 /// 
 /// Returns room details (ID, name, user count, active status) in JSON format.
 /// Requires a valid Bearer token.
-pub async fn get_user_room(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
-    let claims = claims_from_req(&req);
-
+pub async fn get_user_room(claims: Claims, pool: web::Data<sqlx::PgPool>) -> impl Responder {
     let result = sqlx::query_as!(
         RoomInfo,
         "SELECT room_id, room_name, user_count, active FROM rooms WHERE room_id = $1",
@@ -51,11 +46,9 @@ pub async fn get_user_room(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
 /// Returns a list of `DataInfo` objects (tickets) in JSON format.
 /// Requires a valid Bearer token.
 pub async fn get_data(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
-
     let result = sqlx::query_as!(
         DataInfo,
         "Select id, ticket_number, name, description, docs, image, lawyer_id, created_at::date as created_at from tickets WHERE lawyer_id = $1",
@@ -78,11 +71,9 @@ pub async fn get_data(
 /// Returns a list of `RequestApproval` objects in JSON format.
 /// Requires a valid Bearer token.
 pub async fn fetch_approvals (
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
-
     let result = sqlx::query_as!(
         RequestApproval,
         "Select id, lawyer_id, document1, document2, status, created_at::date as created_at, updated_at::date as updated_at from approval WHERE lawyer_id = $1",
@@ -106,11 +97,10 @@ pub async fn fetch_approvals (
 /// Route is gated by `require_approved_lawyer_role`; only the lawyer who owns the
 /// approval request may approve it.
 pub async fn approve_request(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>,
     path: web::Path<i64>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
     let approval_id = path.into_inner();
 
     let result = sqlx::query!(
@@ -141,11 +131,10 @@ pub async fn approve_request(
 /// Route is gated by `require_approved_lawyer_role`; only the lawyer who owns the
 /// approval request may reject it.
 pub async fn reject_request(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>,
     path: web::Path<i64>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
     let approval_id = path.into_inner();
 
     let result = sqlx::query!(
