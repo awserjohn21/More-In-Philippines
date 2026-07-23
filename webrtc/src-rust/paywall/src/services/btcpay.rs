@@ -134,7 +134,7 @@ impl BtcPayClient {
             // "BTC-LN" is the modern Lightning payment-method id; older BTCPay builds
             // use "BTC_LightningLike". Verify against the target instance.
             "paymentMethods": ["BTC-LN"],
-            "expirationMinutes": expiry_seconds / 60,
+            "expirationMinutes": (expiry_seconds / 60).max(1),
             "redirectAutomatically": true
         });
         if let Some(r) = redirect_url {
@@ -146,11 +146,11 @@ impl BtcPayClient {
             .header("Authorization", self.auth_header())
             .header("Content-Type", "application/json")
             .json(&json!({
-                "amount": format!("{:8}", amount_btc),
+                "amount": format!("{:.8}", amount_btc),
                 "currency": "BTC",
                 "metadata": {"description": description },
                 "expiry": expiry_seconds,
-                "checkout": "checkout"
+                "checkout": checkout
             }))
             .send()
             .await

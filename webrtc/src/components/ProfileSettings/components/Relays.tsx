@@ -92,7 +92,7 @@ function RelaySettings() {
         </List>
       )}
 
-      <Divider sx={{ my: 3 }} />
+      <Divider sx={{ my: 1 }} />
 
       {/* Add relay section */}
       <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, mb: 1 }}>

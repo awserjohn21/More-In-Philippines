@@ -102,7 +102,7 @@ pub async fn generate_invoice(
             "Consultation with lawyer ID {}",
             lawyer_id,
         ),
-        5, //minutes
+        300, //5 minutes
         query.return_url.as_deref(),
     ).await {
         Ok(result) => result,

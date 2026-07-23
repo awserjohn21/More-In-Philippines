@@ -1,7 +1,6 @@
 use actix_web::{web, HttpResponse, Responder, HttpRequest};
 
-use crate::components::structs::auth::UserInfo; 
-use crate::components::structs::database::{RoomInfo, DataInfo, RequestApproval};
+use crate::components::structs::database::{RoomInfo, DataInfo, RequestApproval, UpdatePaymentSettingsRequest};
 use crate::components::authentication::global_auth::claims_from_req;
 
 /// Fetches information for the currently authenticated user.
@@ -11,17 +10,89 @@ use crate::components::authentication::global_auth::claims_from_req;
 pub async fn get_user_info(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
     let claims = claims_from_req(&req);
 
-    let result = sqlx::query_as!(
-        UserInfo,
-        "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url FROM users WHERE npub = $1",
+    // Select directly (not via the shared UserInfo struct) so we can include the
+    // payment columns the Lightning tab prefills without touching UserInfo's other callers.
+    let result = sqlx::query!(
+        "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats FROM users WHERE npub = $1",
         claims.sub
     )
     .fetch_one(pool.get_ref())
     .await;
 
     match result {
-        Ok(user) => HttpResponse::Ok().json(serde_json::json!({ "user": user })),
+        Ok(row) => HttpResponse::Ok().json(serde_json::json!({ "user": {
+            "id": row.id,
+            "npub": row.npub,
+            "is_lawyer": row.is_lawyer,
+            "approval_status": row.approval_status,
+            "is_super_admin": row.is_super_admin,
+            "rejection_feedback": row.rejection_feedback,
+            "profile_pic_url": row.profile_pic_url,
+            "lightning_contact": row.lightning_contact,
+            "consultation_fee_sats": row.consultation_fee_sats,
+        } })),
         Err(_) => HttpResponse::InternalServerError().body("User not found"),
+    }
+}
+
+/// Updates the authenticated lawyer's Lightning payment settings (payout wallet + fee).
+///
+/// Owner-scoped: the row is selected by `claims.user_id`, never a client-supplied id.
+/// The paywall reads these columns when generating a booking invoice. Lawyer-gated at the
+/// route level (`require_lawyer_role`). Requires a valid Bearer token.
+pub async fn update_payment_settings(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+    body: web::Json<UpdatePaymentSettingsRequest>,
+) -> impl Responder {
+    let claims = claims_from_req(&req);
+
+    // Normalise wallet: trim, and treat an empty string as "clear it" (NULL).
+    let lightning_contact = body
+        .lightning_contact
+        .as_ref()
+        .map(|w| w.trim().to_string())
+        .filter(|w| !w.is_empty());
+
+    // Fee is optional; when present it must be a sane positive amount.
+    if let Some(fee) = body.consultation_fee_sats {
+        if !(1..=100_000_000).contains(&fee) {
+            return HttpResponse::BadRequest().json(serde_json::json!({
+                "error": "Consultation fee must be between 1 and 100000000 sats.",
+                "code": "INVALID_FEE",
+                "details": {}
+            }));
+        }
+    }
+
+    let result = sqlx::query!(
+        "UPDATE users
+         SET lightning_contact = $1,
+             consultation_fee_sats = COALESCE($2, consultation_fee_sats)
+         WHERE id = $3
+         RETURNING id",
+        lightning_contact,
+        body.consultation_fee_sats,
+        claims.user_id
+    )
+    .fetch_optional(pool.get_ref())
+    .await;
+
+    match result {
+        Ok(Some(_)) => HttpResponse::Ok().json(serde_json::json!({ "message": "Payment settings updated" })),
+        Ok(None) => HttpResponse::NotFound().json(serde_json::json!({
+            "error": "User not found.",
+            "code": "USER_NOT_FOUND",
+            "details": {}
+        })),
+        Err(e) => {
+            eprintln!("Failed to update payment settings: {:?}", e);
+            HttpResponse::InternalServerError().json(serde_json::json!({
+                "error": "Failed to update payment settings.",
+                "code": "DB_ERROR",
+                "details": {}
+            }))
+        }
     }
 }
 

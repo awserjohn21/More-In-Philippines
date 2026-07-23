@@ -51,6 +51,10 @@ export default function LightningPaymentModal({
   const [checking, setChecking] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const paidRef = useRef(false);
+  // Caches the in-flight generate-invoice request so StrictMode's double-invoked
+  // effect (dev) reuses ONE request instead of firing a duplicate that trips the
+  // paywall's per-wallet cooldown (429).
+  const invoiceReqRef = useRef<Promise<LightningInvoiceResponse> | null>(null);
   const stopPoll = () => { if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; } };
 
   const checkOnce = useCallback(async (invoiceId: number) => {
@@ -64,14 +68,21 @@ export default function LightningPaymentModal({
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch(`${PAYWALL_SERVER_URL}/generate-invoice?lawyer_id=${lawyerId}`);
-        if (!res.ok) throw new Error((await res.json()).error || "Failed to create invoice");
-        const data: LightningInvoiceResponse = await res.json();
+        // Dedupe: create the request once; both StrictMode invocations await it.
+        if (!invoiceReqRef.current) {
+          invoiceReqRef.current = (async () => {
+            const res = await fetch(`${PAYWALL_SERVER_URL}/generate-invoice?lawyer_id=${lawyerId}`);
+            if (!res.ok) throw new Error((await res.json()).error || "Failed to create invoice");
+            return res.json() as Promise<LightningInvoiceResponse>;
+          })();
+        }
+        const data = await invoiceReqRef.current;
         if (cancelled) return;
         setInv(data);
         onInvoiceCreated(data.id);   // let parent persist booking context + this id
         pollRef.current = setInterval(() => checkOnce(data.id).catch(() => {}), POLL_MS);
       } catch (e) {
+        invoiceReqRef.current = null;   // genuine failure — allow a fresh retry next mount
         if (!cancelled) onError(e instanceof Error ? e.message : "Failed to create invoice");
       }
     })();

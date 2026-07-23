@@ -114,6 +114,15 @@ pub struct RescheduleSlotRequest {
     pub end_time: DateTime<Utc>,
 }
 
+/// Data for a lawyer updating their own Lightning payment settings.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct UpdatePaymentSettingsRequest {
+    /// Lightning address / LNURL used as the payout destination (mirrors Nostr lud16).
+    pub lightning_contact: Option<String>,
+    /// Consultation fee in satoshis. When omitted, the existing fee is kept.
+    pub consultation_fee_sats: Option<i32>,
+}
+
 /// Data for booking a new time slot with a lawyer.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct NewBookedSlot {
