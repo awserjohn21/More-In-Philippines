@@ -769,77 +769,66 @@ pub async fn store_probono_docs(
 /// Returns id + npub only (no sensitive data, minimal PII).
 pub async fn get_approved_lawyers_resources(
     pool: web::Data<sqlx::PgPool>,
-) -> impl Responder {
-    let result = sqlx::query_as!(
+) -> Result<HttpResponse, ApiError> {
+    let lawyers = sqlx::query_as!(
         LawyerInfo,
         "SELECT id, npub FROM users WHERE is_lawyer = true AND approval_status = 'approved'"
     )
     .fetch_all(pool.get_ref())
-    .await;
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "database query failed while fetching approved lawyers resources");
+        ApiError::Db(e)
+    })?;
 
-    match result {
-        Ok(lawyers) => {
-            HttpResponse::Ok().json(lawyers)
-        },
-        Err(e) => {
-            eprintln!("Database query failed: {:?}", e);
-            HttpResponse::InternalServerError().body("Database error")
-        }
-    }
+    Ok(HttpResponse::Ok().json(lawyers))
 }
 
 /// GET /db_api/admin/all_unavailable_slots — SuperAdmin-only endpoint returning all lawyers' unavailable slots.
 /// Used for the resource-timeline overview view.
 pub async fn get_all_unavailable_slots(
     pool: web::Data<sqlx::PgPool>,
-) -> impl Responder {
+) -> Result<HttpResponse, ApiError> {
     // Fetch unavailable slots from calendar_events (only 'unavailable' type, not 'note')
-    let calendar_result = sqlx::query!(
+    let calendar_rows = sqlx::query!(
         "SELECT id, owner_user_id, start_time, end_time, reason, event_type FROM public.calendar_events WHERE status = 'active' AND event_type = 'unavailable'"
     )
     .fetch_all(pool.get_ref())
-    .await;
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "database query failed while fetching all unavailable slots");
+        ApiError::Db(e)
+    })?;
 
     // Fetch booked slots from lawyer_time_slots
-    let booked_result = sqlx::query_as!(
+    let booked_slots = sqlx::query_as!(
         LawyerTimeSlot,
         "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, NULL::varchar as event_type FROM public.lawyer_time_slots WHERE status = 'booked' ORDER BY start_time ASC"
     )
     .fetch_all(pool.get_ref())
-    .await;
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "database query failed while fetching all booked slots");
+        ApiError::Db(e)
+    })?;
 
     // Merge and sort results
-    let result = match (calendar_result, booked_result) {
-        (Ok(calendar_rows), Ok(booked_slots)) => {
-            // Convert calendar_events rows to LawyerTimeSlot structs
-            let mut all_slots: Vec<LawyerTimeSlot> = calendar_rows
-                .into_iter()
-                .map(|row| LawyerTimeSlot {
-                    id: row.id,
-                    lawyer_id: row.owner_user_id,
-                    client_id: None,
-                    start_time: row.start_time,
-                    end_time: row.end_time,
-                    status: "unavailable".to_string(),
-                    reason: row.reason,
-                    attorney_confirmed: false,
-                    event_type: Some(row.event_type),
-                })
-                .collect();
-            all_slots.extend(booked_slots);
-            all_slots.sort_by(|a, b| a.start_time.cmp(&b.start_time));
-            Ok(all_slots)
-        }
-        (Err(e), _) | (_, Err(e)) => Err(e),
-    };
+    let mut all_slots: Vec<LawyerTimeSlot> = calendar_rows
+        .into_iter()
+        .map(|row| LawyerTimeSlot {
+            id: row.id,
+            lawyer_id: row.owner_user_id,
+            client_id: None,
+            start_time: row.start_time,
+            end_time: row.end_time,
+            status: "unavailable".to_string(),
+            reason: row.reason,
+            attorney_confirmed: false,
+            event_type: Some(row.event_type),
+        })
+        .collect();
+    all_slots.extend(booked_slots);
+    all_slots.sort_by(|a, b| a.start_time.cmp(&b.start_time));
 
-    match result {
-        Ok(slots) => {
-            HttpResponse::Ok().json(slots)
-        },
-        Err(e) => {
-            eprintln!("Database query failed: {:?}", e);
-            HttpResponse::InternalServerError().body("Database error")
-        }
-    }
+    Ok(HttpResponse::Ok().json(all_slots))
 }

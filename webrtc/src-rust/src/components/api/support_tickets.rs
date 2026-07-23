@@ -414,7 +414,7 @@ pub async fn escalate_ticket(
     // Tighter, maintainer-facing SLA window on escalation than the initial filing window.
     let escalated_due_date = Utc::now() + chrono::Duration::hours(24);
 
-    if let Err(e) = sqlx::query!(
+    sqlx::query!(
         "UPDATE support_tickets SET
             status = 'escalated', escalated_at = NOW(), escalated_by_tech_admin_id = $1,
             escalation_title = $2, escalation_body = $3, escalation_urgency = $4,
@@ -479,11 +479,11 @@ pub async fn escalate_ticket(
     )
     .await;
 
-    HttpResponse::Ok().json(serde_json::json!({
+    Ok(HttpResponse::Ok().json(serde_json::json!({
         "status": "ok",
         "escalation_delivery_status": delivery.delivery_status,
         "escalation_reference_url": delivery.reference_url,
-    }))
+    })))
 }
 
 /// GET /api/tickets/{id}/escalation-history — full audit trail for one ticket.

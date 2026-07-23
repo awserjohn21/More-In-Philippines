@@ -15,6 +15,7 @@ use crate::components::authentication::global_auth::{
     check_auth_bearer, create_jwt, extract_jti,
 };
 use crate::components::enums::auth::TokenType;
+use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::structs::user_invites::{
     CreateInviteRequest, InviteItem, InviteMetadata, RedeemInviteRequest,
@@ -63,25 +64,20 @@ pub async fn create_invite(
     req: HttpRequest,
     pool: web::Data<PgPool>,
     body: web::Json<CreateInviteRequest>,
-) -> impl Responder {
-    let claims = match check_auth_bearer(&req) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
+) -> Result<HttpResponse, ApiError> {
+    let claims = check_auth_bearer(&req)?;
 
     if !VALID_INVITED_ROLES.contains(&body.invited_role.as_str()) {
-        return error_response(
-            actix_web::http::StatusCode::BAD_REQUEST,
-            "invited_role must be one of: tech_admin, paralegal",
-            "INVALID_ROLE",
-        );
+        return Err(ApiError::BadRequest(
+            "invited_role must be one of: tech_admin, paralegal".into(),
+        ));
     }
 
     let raw_token = generate_raw_token();
     let token_hash = hash_token(&raw_token);
     let expires_at = Utc::now() + chrono::Duration::hours(invite_ttl_hours());
 
-    let inserted = sqlx::query!(
+    let invite_id = sqlx::query!(
         "INSERT INTO user_invites (token_hash, invited_role, full_name, department, created_by_user_id, expires_at)
          VALUES ($1, $2, $3, $4, $5, $6)
          RETURNING id",
@@ -93,19 +89,12 @@ pub async fn create_invite(
         expires_at
     )
     .fetch_one(pool.get_ref())
-    .await;
-
-    let invite_id = match inserted {
-        Ok(row) => row.id,
-        Err(e) => {
-            error!(error = ?e, "[INVITES] failed to create invite");
-            return error_response(
-                actix_web::http::StatusCode::INTERNAL_SERVER_ERROR,
-                "DB error",
-                "DB_ERROR",
-            );
-        }
-    };
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "[INVITES] failed to create invite");
+        ApiError::Db(e)
+    })?
+    .id;
 
     log_event(
         pool.get_ref(),
@@ -127,10 +116,10 @@ pub async fn create_invite(
 
     let invite_link = format!("{}/accept-invite?token={}", invite_link_base(), raw_token);
 
-    HttpResponse::Ok().json(serde_json::json!({
+    Ok(HttpResponse::Ok().json(serde_json::json!({
         "invite_link": invite_link,
         "expires_at": expires_at,
-    }))
+    })))
 }
 
 /// GET /api/superadmin/invites — list outstanding invites. Metadata + status only; the
