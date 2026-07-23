@@ -103,7 +103,7 @@ pub async fn fetch_approvals (
 /// Approves a specific approval request.
 ///
 /// Updates the request status to 'approved' and sets the `updated_at` timestamp.
-/// Route is gated by `require_lawyer_role`; only the lawyer who owns the
+/// Route is gated by `require_approved_lawyer_role`; only the lawyer who owns the
 /// approval request may approve it.
 pub async fn approve_request(
     req: HttpRequest,
@@ -138,7 +138,7 @@ pub async fn approve_request(
 /// Rejects a specific approval request.
 ///
 /// Updates the request status to 'rejected' and sets the `updated_at` timestamp.
-/// Route is gated by `require_lawyer_role`; only the lawyer who owns the
+/// Route is gated by `require_approved_lawyer_role`; only the lawyer who owns the
 /// approval request may reject it.
 pub async fn reject_request(
     req: HttpRequest,

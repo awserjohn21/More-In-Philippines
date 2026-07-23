@@ -18,7 +18,7 @@ use secp256k1::{
 };
 use sha2::{Digest, Sha256};
 use scraper::{Html, Selector};
-use tracing::warn;
+use tracing::{error, warn};
 use std::time::Duration as StdDuration;
 
 use crate::components::structs::auth::{
@@ -44,30 +44,62 @@ fn error_response(status: StatusCode, error: &str, code: &str) -> HttpResponse {
     }))
 }
 
-/// `middleware::from_fn` guard for scopes that require the `lawyer` role.
+/// `middleware::from_fn` guard for scopes that require an *approved* lawyer.
 ///
-/// Only proves the caller is a lawyer — it does NOT prove the caller owns the
-/// specific resource in the URL path (e.g. a lawyer-owned approval request).
-/// Handlers still need to bind ownership (e.g. `lawyer_id = claims.user_id`)
+/// Checks the caller's role is `lawyer`, then does a fresh per-request DB lookup
+/// of `approval_status` — deliberately not read from the JWT, since the token's
+/// `role` claim is minted at login and won't reflect an approval that happened
+/// after the token was issued. Checking the DB on every request means approval
+/// unlocks access immediately, with no re-login or token-refresh delay.
+///
+/// Only proves the caller is an approved lawyer — it does NOT prove the caller
+/// owns the specific resource in the URL path (e.g. a lawyer-owned approval
+/// request). Handlers still need to bind ownership (e.g. `lawyer_id = claims.user_id`)
 /// into their queries.
 ///
 /// Must be registered *before* `bearer_auth_middleware` in `.wrap()` order —
 /// actix runs middleware in reverse-registration order, so
-/// `.wrap(from_fn(require_lawyer_role)).wrap(from_fn(bearer_auth_middleware))`
+/// `.wrap(from_fn(require_approved_lawyer_role)).wrap(from_fn(bearer_auth_middleware))`
 /// ensures bearer auth populates `Claims` first.
-pub async fn require_lawyer_role(
+pub async fn require_approved_lawyer_role(
     req: actix_web::dev::ServiceRequest,
     next: actix_web::middleware::Next<impl actix_web::body::MessageBody + 'static>,
 ) -> Result<actix_web::dev::ServiceResponse<actix_web::body::BoxBody>, actix_web::Error> {
     let claims = claims_from_req(req.request());
 
     if claims.role != "lawyer" {
-        warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] lawyer access denied");
-        let resp = HttpResponse::Forbidden().json(serde_json::json!({
-            "error": "Lawyer access required",
-            "code": "FORBIDDEN"
-        }));
+        warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] approved-lawyer access denied (wrong role)");
+        let resp = error_response(StatusCode::FORBIDDEN, "Lawyer access required", "FORBIDDEN");
         return Ok(req.into_response(resp).map_into_boxed_body());
+    }
+
+    let pool = req.app_data::<web::Data<sqlx::PgPool>>().cloned();
+    let approval_status = match pool {
+        Some(pool) => sqlx::query_scalar!(
+            "SELECT approval_status FROM users WHERE id = $1",
+            claims.user_id
+        )
+        .fetch_optional(pool.get_ref())
+        .await,
+        None => {
+            error!(user_id = claims.user_id, "[AUTH] missing PgPool app_data for approved-lawyer guard");
+            let resp = error_response(StatusCode::INTERNAL_SERVER_ERROR, "Server misconfiguration", "SERVER_ERROR");
+            return Ok(req.into_response(resp).map_into_boxed_body());
+        }
+    };
+
+    match approval_status {
+        Ok(Some(status)) if status == "approved" => {}
+        Ok(_) => {
+            warn!(user_id = claims.user_id, "[AUTH] lawyer access denied (not approved)");
+            let resp = error_response(StatusCode::FORBIDDEN, "Lawyer account not yet approved", "LAWYER_NOT_APPROVED");
+            return Ok(req.into_response(resp).map_into_boxed_body());
+        }
+        Err(e) => {
+            error!(error = ?e, user_id = claims.user_id, "[AUTH] db error while checking lawyer approval status");
+            let resp = error_response(StatusCode::INTERNAL_SERVER_ERROR, "Failed to verify approval status", "SERVER_ERROR");
+            return Ok(req.into_response(resp).map_into_boxed_body());
+        }
     }
 
     next.call(req).await.map(|res| res.map_into_boxed_body())
