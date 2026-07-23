@@ -2,7 +2,7 @@ use actix_web::{web, HttpResponse, HttpMessage};
 use tracing::warn;
 
 use crate::components::structs::auth::{VerifyLoginRequest, ChallengeStore, Claims, UserInfo};
-use crate::components::authentication::global_auth::{verify_challenge, issue_token, build_refresh_cookie, AuthError};
+use crate::components::authentication::global_auth::{verify_challenge, issue_token, build_refresh_cookie, AuthError, claims_from_req};
 
 /// `middleware::from_fn` guard for scopes that require the `super_admin` role.
 ///

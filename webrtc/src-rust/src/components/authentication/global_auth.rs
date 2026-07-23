@@ -336,6 +336,12 @@ impl FromRequest for Claims {
     }
 }
 
+pub fn claims_from_req(req: &HttpRequest) -> Claims {
+    req.extensions().get::<Claims>().cloned().expect(
+        "Claims missing from request extensions — is this route wrapped with bearer_auth_middleware?",
+    )
+}
+
 /// Deactivates the user's room and logs them out.
 ///
 /// Extracts user identity from the JWT, sets their room to inactive in the DB,
@@ -576,14 +582,11 @@ pub async fn verify_token(req: HttpRequest) -> impl Responder {
 
 /// Actix-web handler to verify a Bearer token.
 ///
-///
 /// Returns a JSON response with user information if the token is valid.
 /// For `role: "lawyer"`, also includes a fresh (not JWT-cached) `lawyer_approved`
 /// flag so the frontend route guard reflects Super Admin approval immediately,
 /// without waiting for the lawyer to re-login or refresh their token.
-pub async fn verify_bearer(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
-    let claims = claims_from_req(&req);
-
+pub async fn verify_bearer(claims: Claims, pool: web::Data<sqlx::PgPool>) -> impl Responder {
     let lawyer_approved = if claims.role == "lawyer" {
         let approval_status = sqlx::query_scalar!(
             "SELECT approval_status FROM users WHERE id = $1",
@@ -599,9 +602,7 @@ pub async fn verify_bearer(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
     } else {
         true
     };
-}
 
-pub async fn verify_bearer(claims: Claims) -> impl Responder {
     HttpResponse::Ok().json(serde_json::json!({
         "message": "Authorized access",
         "user_id": claims.sub,

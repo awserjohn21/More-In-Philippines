@@ -49,12 +49,9 @@ use crate::components::authentication::global_auth::{error_response, verify_chal
 /// `.wrap(from_fn(require_approved_lawyer_role)).wrap(from_fn(bearer_auth_middleware))`
 /// ensures bearer auth populates `Claims` first.
 pub async fn require_approved_lawyer_role(
-
-pub async fn require_lawyer_role(
     req: actix_web::dev::ServiceRequest,
     next: actix_web::middleware::Next<impl actix_web::body::MessageBody + 'static>,
 ) -> Result<actix_web::dev::ServiceResponse<actix_web::body::BoxBody>, actix_web::Error> {
-    
     // Extract the claims
     let maybe_claims = req.extensions().get::<Claims>().cloned();
     let claims = match maybe_claims {
@@ -67,16 +64,11 @@ pub async fn require_lawyer_role(
             return Ok(req.into_response(resp).map_into_boxed_body());
         }
     };
-    
-    //  Verify lawyer status
+
+    // Verify lawyer role
     if claims.role != "lawyer" {
         warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] approved-lawyer access denied (wrong role)");
         let resp = error_response(StatusCode::FORBIDDEN, "Lawyer access required", "FORBIDDEN");
-        tracing::warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] lawyer access denied");
-        let resp = HttpResponse::Forbidden().json(serde_json::json!({
-            "error": "Lawyer access required",
-            "code": "FORBIDDEN" // Added the missing comma here previously
-        }));
         return Ok(req.into_response(resp).map_into_boxed_body());
     }
 
