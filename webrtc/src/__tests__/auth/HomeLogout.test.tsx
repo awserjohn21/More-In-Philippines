@@ -65,6 +65,9 @@ describe('Client logout', () => {
   beforeEach(() => {
     // Start each test with a clean redirect spy.
     mockNavigate.mockReset();
+    // Home.tsx caches the roster in sessionStorage across mounts — clear it so
+    // tests don't leak cached data between each other.
+    sessionStorage.clear();
     mockedApi.get.mockImplementation((url: string) => {
       if (url === '/db_api/user') return Promise.resolve({ data: { user: { npub: 'npub1client' } } });
       if (url === '/db_api/lawyers') return Promise.resolve({ data: [] });

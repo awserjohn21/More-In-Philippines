@@ -20,12 +20,14 @@ import {
   Skeleton,
   Alert,
   Tooltip,
+  LinearProgress,
   useTheme,
   useMediaQuery,
 } from '@mui/material';
 import MenuIcon from '@mui/icons-material/Menu';
 import NotificationsIcon from '@mui/icons-material/Notifications';
 import BalanceIcon from '@mui/icons-material/Balance';
+import MyLocationIcon from '@mui/icons-material/MyLocation';
 import { SimplePool, nip19 } from 'nostr-tools';
 import * as geohash from 'ngeohash';
 import api from '../Utils/apiClient';
@@ -94,6 +96,40 @@ function getDistanceBetweenGeohashes(h1: string, h2: string): number {
     return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   } catch {
     return Infinity;
+  }
+}
+
+
+// Session-scoped roster cache (sessionStorage, not localStorage — attorney
+// listings shouldn't be served stale across days) — same technique the old
+// Home.tsx used for its relay cache. Lets the Dashboard show the roster
+// instantly when navigating back to it instead of re-running the fetch +
+// Nostr enrichment + skeleton loading state on every remount.
+const LAWYERS_CACHE_KEY = 'clientDashboardLawyers';
+
+function loadCachedLawyers(): Lawyer[] {
+  try {
+    const raw = sessionStorage.getItem(LAWYERS_CACHE_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+function persistCachedLawyers(lawyers: Lawyer[]) {
+  try {
+    // JSON has no representation for Infinity — it silently serializes to
+    // null, which would later pass a naive `!== undefined` check and crash
+    // `.toFixed()` on read. Strip non-finite distances before caching so a
+    // lawyer with no geohash round-trips as "no distance" (undefined), not null.
+    const safe = lawyers.map(l =>
+      typeof l.distance === 'number' && !isFinite(l.distance)
+        ? { ...l, distance: undefined }
+        : l
+    );
+    sessionStorage.setItem(LAWYERS_CACHE_KEY, JSON.stringify(safe));
+  } catch {
+    // sessionStorage unavailable/full — cache is a pure optimization, safe to skip
   }
 }
 
@@ -197,7 +233,7 @@ function LawyerCard({ lawyer }: { lawyer: Lawyer }) {
             {lawyer.address}
           </Typography>
         )}
-        {lawyer.distance !== undefined && isFinite(lawyer.distance) && (
+        {typeof lawyer.distance === 'number' && isFinite(lawyer.distance) && (
           <Typography variant="caption" color="success.main" sx={{ display: 'block', fontWeight: 600 }}>
             {lawyer.distance.toFixed(1)} km away
           </Typography>
@@ -380,8 +416,10 @@ function CHome() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [selectedArea, setSelectedArea] = useState<PracticeArea>('all');
   const [displayName, setDisplayName] = useState('');
-  const [lawyers, setLawyers] = useState<Lawyer[]>([]);
-  const [isLawyersLoading, setIsLawyersLoading] = useState(true);
+  // Seed from the session cache so returning to the Dashboard (or a fast
+  // reload) shows the roster instantly instead of a fresh skeleton/fetch.
+  const [lawyers, setLawyers] = useState<Lawyer[]>(() => loadCachedLawyers());
+  const [isLawyersLoading, setIsLawyersLoading] = useState(() => loadCachedLawyers().length === 0);
   const [lawyersError, setLawyersError] = useState<string | null>(null);
 
   // Only a location area hash is requested — raw coordinates never leave
@@ -404,13 +442,18 @@ function CHome() {
 
   // Fetch real lawyer roster: /db_api/lawyers, then enrich with Nostr kind-0
   // metadata (name/image/about/address/geohash) — same pattern as lawyers.tsx
-  // and Stage 1's CounselCarousel.
+  // and Stage 1's CounselCarousel. If the session cache already had a roster,
+  // this runs as a silent background refresh — no skeleton, no error banner
+  // (the cached, possibly-slightly-stale roster stays visible on failure).
   useEffect(() => {
     let cancelled = false;
+    const hadCache = lawyers.length > 0;
 
     const fetchLawyers = async () => {
-      setIsLawyersLoading(true);
-      setLawyersError(null);
+      if (!hadCache) {
+        setIsLawyersLoading(true);
+        setLawyersError(null);
+      }
       try {
         const resp = await api.get('/db_api/lawyers');
         if (cancelled) return;
@@ -477,7 +520,9 @@ function CHome() {
         }, 8000);
       } catch {
         if (!cancelled) {
-          setLawyersError('Could not load lawyers. Please try again.');
+          if (!hadCache) {
+            setLawyersError('Could not load lawyers. Please try again.');
+          }
           setIsLawyersLoading(false);
         }
       }
@@ -487,7 +532,20 @@ function CHome() {
     return () => {
       cancelled = true;
     };
+    // hadCache intentionally captures only the mount-time snapshot; this
+    // effect must still run once per mount, not whenever lawyers changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Keep the session cache in sync with every roster update (initial fetch,
+  // each Nostr enrichment event, and the distance re-sort below) so the next
+  // mount of this page can render instantly from cache. Cached data is the
+  // lawyer's own public Nostr profile fields — no tokens, no client identity.
+  useEffect(() => {
+    if (lawyers.length > 0) {
+      persistCachedLawyers(lawyers);
+    }
+  }, [lawyers]);
 
   // Re-sort the roster by distance whenever geolocation resolves — nearest
   // first. Falls back to fetch order if location is denied/unavailable.
@@ -589,6 +647,20 @@ function CHome() {
         <Typography variant="body2" sx={{ mb: 3, color: 'textSecondary' }}>
           {isLawyersLoading ? 'Loading…' : `${filteredLawyers.length} available`}
         </Typography>
+
+        {/* Same permission-request UX as the former booking page (lawyers.tsx):
+            show why location is being requested before the roster reorders. */}
+        {locationStatus === 'requesting' && (
+          <Alert severity="info" icon={<MyLocationIcon fontSize="small" />} sx={{ mb: 2, borderRadius: 2 }}>
+            <Typography variant="body2" sx={{ mb: 0.5 }}>
+              Detecting your location to find nearby lawyers…
+            </Typography>
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
+              Only a location area hash is used — your exact coordinates are never stored or transmitted.
+            </Typography>
+            <LinearProgress sx={{ borderRadius: 1 }} />
+          </Alert>
+        )}
 
         {locationStatus === 'denied' && (
           <Alert severity="warning" sx={{ mb: 2 }}>

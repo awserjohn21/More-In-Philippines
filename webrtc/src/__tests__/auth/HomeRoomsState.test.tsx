@@ -85,6 +85,10 @@ describe('Client home dashboard', () => {
   beforeEach(() => {
     mockNavigate.mockReset();
     capturedHandlers = null;
+    // Home.tsx caches the roster in sessionStorage across mounts — clear it so
+    // tests don't leak cached data between each other (jsdom doesn't reset
+    // storage between tests within the same file).
+    sessionStorage.clear();
     mockedApi.get.mockImplementation((url: string) => {
       if (url === '/db_api/user') {
         return Promise.resolve({ data: { user: { npub: 'npub1client', display_name: 'Alice' } } });
@@ -170,5 +174,66 @@ describe('Client home dashboard', () => {
     const ribbon = await screen.findByTestId('upcoming-ribbon');
     expect(within(ribbon).getByText('Upcoming video conference')).toBeInTheDocument();
     expect(within(ribbon).getByRole('button', { name: 'Join now' })).toBeInTheDocument();
+  });
+
+  describe('roster session cache', () => {
+    it('renders instantly from the session cache, skipping the loading state', async () => {
+      sessionStorage.setItem(
+        'clientDashboardLawyers',
+        JSON.stringify([{ id: '9', name: 'Cached Attorney', image: '' }])
+      );
+      // Hold the background refresh pending so the cached render is observable
+      // instead of racing past it (jsdom resolves mocked promises near-instantly).
+      mockedApi.get.mockImplementation((url: string) => {
+        if (url === '/db_api/user') {
+          return Promise.resolve({ data: { user: { npub: 'npub1client', display_name: 'Alice' } } });
+        }
+        if (url === '/db_api/lawyers') return new Promise(() => {});
+        return Promise.reject(new Error(`unexpected url: ${url}`));
+      });
+
+      renderHome();
+
+      // The cached roster should appear immediately — no "Loading…" count text.
+      expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+      const roster = await screen.findByTestId('lawyer-roster');
+      expect(within(roster).getByText('Cached Attorney')).toBeInTheDocument();
+    });
+
+    // Regression test: JSON.stringify(Infinity) === "null". Lawyers without a
+    // geohash get distance: Infinity during the live sort; if that ever leaked
+    // into the cache unsanitized, reloading (e.g. logout -> login) would read
+    // back distance: null and crash `.toFixed()` on render.
+    it('does not crash when a cached lawyer has a null distance', async () => {
+      sessionStorage.setItem(
+        'clientDashboardLawyers',
+        JSON.stringify([{ id: '9', name: 'No Geohash Attorney', image: '', distance: null }])
+      );
+      mockedApi.get.mockImplementation((url: string) => {
+        if (url === '/db_api/user') {
+          return Promise.resolve({ data: { user: { npub: 'npub1client', display_name: 'Alice' } } });
+        }
+        if (url === '/db_api/lawyers') return new Promise(() => {});
+        return Promise.reject(new Error(`unexpected url: ${url}`));
+      });
+
+      renderHome();
+
+      const roster = await screen.findByTestId('lawyer-roster');
+      expect(within(roster).getByText('No Geohash Attorney')).toBeInTheDocument();
+      expect(within(roster).queryByText(/km away/)).not.toBeInTheDocument();
+    });
+
+    it('persists the roster to sessionStorage once fetched', async () => {
+      renderHome();
+
+      const roster = await screen.findByTestId('lawyer-roster');
+      await waitFor(() => expect(capturedHandlers).not.toBeNull());
+      await fireAllLawyerProfiles();
+      await within(roster).findByText('Sarah Martinez');
+
+      const cached = JSON.parse(sessionStorage.getItem('clientDashboardLawyers') ?? '[]');
+      expect(cached.some((l: { name: string }) => l.name === 'Sarah Martinez')).toBe(true);
+    });
   });
 });
