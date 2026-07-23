@@ -1,14 +1,9 @@
 use actix_web::{web, HttpRequest, HttpResponse, Responder};
 use serde::Deserialize;
 
-<<<<<<< HEAD
-use crate::components::authentication::global_auth::{check_auth_bearer, claims_from_req};
-use crate::components::errors::ApiError;
-use crate::components::structs::auth::{LawyerInfo, UserInfo};
-=======
 use crate::components::authentication::global_auth::check_auth_bearer;
+use crate::components::errors::ApiError;
 use crate::components::structs::auth::{Claims, LawyerInfo, UserInfo};
->>>>>>> 4e114380a (use impl from request with claims)
 use crate::components::structs::database::{
     CalendarSlot, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithNpub, NewUnavailableSlot, RescheduleSlotRequest, RoomInfo, NewBookedSlot, ProBonoDocs
 };
@@ -417,7 +412,7 @@ pub async fn add_unavailable_slot(
     pool: web::Data<sqlx::PgPool>,
     slot: web::Json<NewUnavailableSlot>,
 ) -> impl Responder {
-    let lawyer_id = f64::from(claims.user_id) as i64;
+    let owner_user_id = claims.user_id as i64; // FIXED: Renamed to match the database query below
 
     // Validate and default event_type
     let event_type = slot.event_type.as_ref().map(|s| s.as_str()).unwrap_or("unavailable");

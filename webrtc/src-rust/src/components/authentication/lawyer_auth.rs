@@ -1,8 +1,4 @@
-<<<<<<< HEAD
-use actix_web::{web, HttpRequest, HttpResponse};
-=======
 use actix_web::{http::StatusCode, web, HttpRequest, HttpMessage, HttpResponse, Responder};
->>>>>>> 4e114380a (use impl from request with claims)
 
 use std::{str::FromStr};
 use bardecoder::{default_decoder};
@@ -58,7 +54,6 @@ pub async fn require_approved_lawyer_role(
     req: actix_web::dev::ServiceRequest,
     next: actix_web::middleware::Next<impl actix_web::body::MessageBody + 'static>,
 ) -> Result<actix_web::dev::ServiceResponse<actix_web::body::BoxBody>, actix_web::Error> {
-    
     // Extract the claims
     let maybe_claims = req.extensions().get::<Claims>().cloned();
     let claims = match maybe_claims {
@@ -71,14 +66,11 @@ pub async fn require_approved_lawyer_role(
             return Ok(req.into_response(resp).map_into_boxed_body());
         }
     };
-    
-    //  Verify lawyer status
+
+    // Verify lawyer role
     if claims.role != "lawyer" {
-        tracing::warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] lawyer access denied");
-        let resp = HttpResponse::Forbidden().json(serde_json::json!({
-            "error": "Lawyer access required",
-            "code": "FORBIDDEN" // Added the missing comma here previously
-        }));
+        warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] approved-lawyer access denied (wrong role)");
+        let resp = error_response(StatusCode::FORBIDDEN, "Lawyer access required", "FORBIDDEN");
         return Ok(req.into_response(resp).map_into_boxed_body());
     }
 
@@ -191,48 +183,6 @@ pub async fn verify_lawyer_login(
             })));
     }
 
-// Check approval status — blocks login until Super Admin approves
-    match user.approval_status.as_str() {
-        "pending" => {
-            return HttpResponse::Ok()
-                .cookie(access_cookie)
-                .cookie(refresh_cookie)
-                .json(serde_json::json!({
-                    "status": "pending_approval",
-                    "message": "Your account is pending Super Admin approval.",
-                    "npub": user.npub,
-                    "token": access_token_str
-                }));
-        }
-        "rejected" => {
-            return HttpResponse::Ok()
-                .cookie(access_cookie)
-                .cookie(refresh_cookie)
-                .json(serde_json::json!({
-                    "status": "rejected",
-                    "message": "Your application was rejected.",
-                    "feedback": user.rejection_feedback,
-                    "npub": user.npub,
-                    "token": access_token_str
-                }));
-        }
-        _ => {} // "approved" — fall through to dashboard
-    }
-
-    // Verified lawyer login
-    let _ = sqlx::query!("UPDATE rooms SET active = TRUE WHERE room_id = $1", user.id)
-        .execute(pool.get_ref())
-        .await;
-
-    HttpResponse::Ok()
-        .cookie(refresh_cookie)
-        .json(serde_json::json!({
-            "status": "ok",
-            "message": "Lawyer login successful",
-            "npub": user.npub,
-            "token": access_token_str
-        }))
-
 
 /// Promotes a user to lawyer status by their npub.
 /// 
@@ -244,17 +194,8 @@ pub async fn promote_user(
 ) -> Result<HttpResponse, ApiError> {
     // Bearer token identity, not the request body — the caller can only ever
     // promote themselves, never an npub someone else supplies.
-<<<<<<< HEAD
-    let claims = match claims_from_req(&req) {
-        Ok(c) => c,
-        Err(e) => return e.error_response(),
-    };
-
-    // 🔍 Lookup user
+    // Lookup user
     debug!(npub = %claims.sub, "promoting user");
-=======
-    println!("Promoting user: {}", claims.sub);
->>>>>>> 4e114380a (use impl from request with claims)
     let maybe_user = sqlx::query_as!(
         UserInfo, 
         "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url FROM users WHERE npub = $1",
@@ -265,11 +206,7 @@ pub async fn promote_user(
 
     let user = match maybe_user {
         Ok(Some(user)) => {
-<<<<<<< HEAD
-            debug!(user_id = user.id, npub = %user.npub, is_lawyer = user.is_lawyer, "user found");
-=======
             println!("User found: id = {}, npub = {}, is_lawyer = {}", user.id, user.npub, user.is_lawyer);
->>>>>>> 4e114380a (use impl from request with claims)
             user
         }
         Ok(None) => {
@@ -284,15 +221,14 @@ pub async fn promote_user(
             "message": "User is already a lawyer"
         })));
     }
-<<<<<<< HEAD
 
-    // ✅ Promote user to lawyer — set approval_status to pending (awaits Super Admin review)
+    // Promote user to lawyer — set approval_status to pending (awaits Super Admin review)
     sqlx::query!("UPDATE users SET is_lawyer = TRUE, approval_status = 'pending' WHERE npub = $1", user.npub)
         .execute(pool.get_ref())
         .await
         .map_err(ApiError::Db)?;
 
-    // ✅ Call create_user_room here
+    // Call create_user_room here
     if let Err(e) = create_room_for_user(pool.get_ref(), user.id, &user.npub).await {
         error!(error = ?e, user_id = user.id, npub = %user.npub, "error creating user room");
         // Log the error but still return success — the promotion itself succeeded.
@@ -302,32 +238,7 @@ pub async fn promote_user(
         "status": "ok",
         "message": "User promoted to lawyer"
     })))
-=======
-    match sqlx::query!("UPDATE users SET is_lawyer = TRUE, approval_status = 'pending' WHERE npub = $1", user.npub)
-        .execute(pool.get_ref())
-        .await
-    {
-        Ok(_) => {
-            if let Err(e) = create_room_for_user(pool.get_ref(), user.id, &user.npub).await {
-                eprintln!("Error creating user room: {}", e);
-            }
-            HttpResponse::Ok().json(serde_json::json!({
-                "status": "ok",
-                "message": "User promoted to lawyer"
-            }))
-        }
-        Err(e) => {
-            eprintln!("DB error: {:?}", e);
-            HttpResponse::InternalServerError().json(serde_json::json!({
-                "status": "error",
-                "message": "DB error"
-            }))
-        }
-    }
-
->>>>>>> 4e114380a (use impl from request with claims)
 }
-
 
 
 /// Decodes a base64 image string and extracts QR code content.
