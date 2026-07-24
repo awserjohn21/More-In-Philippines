@@ -7,37 +7,19 @@ import {
   Card,
   CardContent,
   Button,
-  AppBar,
-  Toolbar,
   Avatar,
-  IconButton,
-  Drawer,
-  List,
-  ListItem,
-  ListItemButton,
-  ListItemText,
-  Divider,
   Skeleton,
   Alert,
   Tooltip,
   LinearProgress,
-  useTheme,
-  useMediaQuery,
 } from '@mui/material';
-import MenuIcon from '@mui/icons-material/Menu';
-import NotificationsIcon from '@mui/icons-material/Notifications';
-import BalanceIcon from '@mui/icons-material/Balance';
 import MyLocationIcon from '@mui/icons-material/MyLocation';
 import { SimplePool, nip19 } from 'nostr-tools';
 import * as geohash from 'ngeohash';
 import api from '../Utils/apiClient';
-import { useTokenState } from '../States/AuthStates';
 import { useGeolocation } from '../Utils/useGeolocation';
 import { DEFAULT_RELAYS } from '../Utils/NostrUtilsGlobal';
-import { clearNamespacedAccountInfo } from '../Utils/AuthContext';
-import { clearChatCache } from '../Utils/chatCache';
-import { clearMlsStateCache } from '../Utils/mlsStateCache';
-import { resetSharedMlsEngine } from '../Utils/mlsEngineShared';
+import AppTopBar from './AppTopBar';
 
 // ── Types (Client View data contracts) ────────────────────────────────────
 // Practice-area filtering is UI-only for now — the backend has no per-lawyer
@@ -60,7 +42,7 @@ interface Lawyer {
   distance?: number;
 }
 
-interface Consultation {
+export interface Consultation {
   id: string;
   lawyerId: string;
   lawyerName: string;
@@ -133,7 +115,7 @@ function persistCachedLawyers(lawyers: Lawyer[]) {
   }
 }
 
-const SEED_CONSULTATIONS: Consultation[] = [
+export const SEED_CONSULTATIONS: Consultation[] = [
   {
     id: 'cons-1',
     lawyerId: 'law-1',
@@ -153,6 +135,16 @@ const SEED_CONSULTATIONS: Consultation[] = [
     duration: 30,
     status: 'upcoming',
     matter: 'Custody Agreement',
+  },
+  {
+    id: 'cons-3',
+    lawyerId: 'law-2',
+    lawyerName: 'James Chen',
+    date: '2026-07-10',
+    time: '9:00 AM',
+    duration: 45,
+    status: 'completed',
+    matter: 'Civil Appeal Review',
   },
 ];
 
@@ -262,14 +254,14 @@ function LawyerCard({ lawyer }: { lawyer: Lawyer }) {
 }
 
 // Status → accent color + label (ready pulses terracotta, upcoming is sage, completed is muted).
-const STATUS_META: Record<Consultation['status'], { label: string; color: 'primary' | 'success' | 'default' }> = {
+export const STATUS_META: Record<Consultation['status'], { label: string; color: 'primary' | 'success' | 'default' }> = {
   ready: { label: 'Ready to join', color: 'primary' },
   upcoming: { label: 'Upcoming', color: 'success' },
   completed: { label: 'Completed', color: 'default' },
 };
 
 /** Consultation card — solid accent top-bar keyed to status, status chip, avatar medallion. */
-function ConsultationCard({ consultation }: { consultation: Consultation }) {
+export function ConsultationCard({ consultation }: { consultation: Consultation }) {
   const meta = STATUS_META[consultation.status];
   const accentSx = meta.color === 'default'
     ? { borderTopColor: 'text.disabled' }
@@ -411,11 +403,7 @@ function FilterBar({ selectedArea, onAreaChange }: { selectedArea: PracticeArea;
  */
 function CHome() {
   const navigate = useNavigate();
-  const theme = useTheme();
-  const isMobile = useMediaQuery(theme.breakpoints.down('md'));
-  const [drawerOpen, setDrawerOpen] = useState(false);
   const [selectedArea, setSelectedArea] = useState<PracticeArea>('all');
-  const [displayName, setDisplayName] = useState('');
   // Seed from the session cache so returning to the Dashboard (or a fast
   // reload) shows the roster instantly instead of a fresh skeleton/fetch.
   const [lawyers, setLawyers] = useState<Lawyer[]>(() => loadCachedLawyers());
@@ -425,20 +413,6 @@ function CHome() {
   // Only a location area hash is requested — raw coordinates never leave
   // useGeolocation's callback scope and are never stored/sent to the server.
   const { status: locationStatus, geohash: clientGeohash } = useGeolocation();
-
-  // Fetch user display name
-  useEffect(() => {
-    const fetchUser = async () => {
-      try {
-        const res = await api.get('/db_api/user');
-        const name = res.data.user?.display_name || res.data.user?.npub?.slice(0, 8) || 'User';
-        setDisplayName(name);
-      } catch {
-        setDisplayName('User');
-      }
-    };
-    fetchUser();
-  }, []);
 
   // Fetch real lawyer roster: /db_api/lawyers, then enrich with Nostr kind-0
   // metadata (name/image/about/address/geohash) — same pattern as lawyers.tsx
@@ -566,76 +540,9 @@ function CHome() {
   // functional value, so the distance sort above always governs the full list.
   const filteredLawyers = selectedArea === 'all' ? lawyers : [];
 
-  // Logout clears server session, local auth state, and the client-side encrypted
-  // chat/MLS caches — this must run even if the API call fails, so a user can never
-  // get stuck signed in locally after clicking logout.
-  const handleLogout = async () => {
-    const npub = useTokenState.getState().npub;
-    const cleanup = () => {
-      useTokenState.getState().clearAccessToken();
-      clearNamespacedAccountInfo('client');
-      localStorage.removeItem('accountInfo');
-      if (npub) void clearChatCache(npub);
-      if (npub) void clearMlsStateCache(npub);
-      resetSharedMlsEngine();
-      navigate('/login');
-    };
-    try {
-      await api.post('/api/logout', {}, { withCredentials: true });
-      cleanup();
-    } catch (e) {
-      console.error('Logout failed:', e);
-      cleanup();
-    }
-  };
-
   return (
     <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
-      {/* Top Bar (stub) */}
-      <AppBar position="static" sx={{ bgcolor: '#102D37', color: '#FBF3EA' }}>
-        <Toolbar>
-          <BalanceIcon sx={{ mr: 2 }} />
-          <Typography variant="h6" sx={{ flex: 1 }}>main-dev Law</Typography>
-          {isMobile && (
-            <IconButton color="inherit" onClick={() => setDrawerOpen(true)}>
-              <MenuIcon />
-            </IconButton>
-          )}
-          {!isMobile && (
-            <>
-              <IconButton color="inherit"><NotificationsIcon /></IconButton>
-              <Button
-                color="inherit"
-                onClick={() => navigate('/profile')}
-                sx={{ ml: 2, mr: 2, textTransform: 'none' }}
-                startIcon={<Avatar data-testid="user-avatar" sx={{ width: 32, height: 32 }}>{displayName[0]}</Avatar>}
-              >
-                Hi, {displayName}
-              </Button>
-              <Button color="inherit" onClick={handleLogout}>Logout</Button>
-            </>
-          )}
-        </Toolbar>
-      </AppBar>
-
-      {/* Mobile Drawer (stub) */}
-      <Drawer anchor="left" open={drawerOpen} onClose={() => setDrawerOpen(false)}>
-        <List sx={{ width: 250 }}>
-          <ListItem>
-            <ListItemText primary={`Hi, ${displayName}`} />
-          </ListItem>
-          <Divider />
-          <ListItemButton onClick={() => navigate('/consultations')}>
-            <ListItemText primary="My Consultations" />
-          </ListItemButton>
-          <ListItemButton onClick={() => navigate('/profile')}>
-            <ListItemText primary="Profile" />
-          </ListItemButton>
-          <ListItemButton onClick={handleLogout}>
-            <ListItemText primary="Logout" />
-          </ListItemButton>
-        </List>
-      </Drawer>
+      <AppTopBar activeTab="home" />
 
       {/* Main Content */}
       <Container maxWidth="lg" sx={{ py: 4, flex: 1 }}>
@@ -692,13 +599,15 @@ function CHome() {
         </Box>
 
         {/* Section: My Consultations */}
-        <Box sx={{ mb: 4 }}>
+        <Box data-testid="my-consultations-strip" sx={{ mb: 4 }}>
           <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
             <Typography variant="h6">My Consultations</Typography>
             <Button onClick={() => navigate('/consultations')}>See all →</Button>
           </Box>
           <Box sx={{ display: 'flex', gap: 2, overflowX: 'auto', pb: 2 }}>
-            {SEED_CONSULTATIONS.map(cons => (
+            {/* Preview upcoming sessions only — past/completed ones belong on the
+                Bookings page's "Past rooms" section, not this "what's next" strip. */}
+            {SEED_CONSULTATIONS.filter(c => c.status !== 'completed').map(cons => (
               <Box key={cons.id} sx={{ minWidth: 300 }}>
                 <ConsultationCard consultation={cons} />
               </Box>

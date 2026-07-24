@@ -176,6 +176,18 @@ describe('Client home dashboard', () => {
     expect(within(ribbon).getByRole('button', { name: 'Join now' })).toBeInTheDocument();
   });
 
+  // Regression test: the "My Consultations" strip previews what's coming up,
+  // not history — a completed seed consultation (added for the Bookings page's
+  // stat tiles) briefly leaked into this strip unfiltered before being fixed.
+  it('excludes completed consultations from the "My Consultations" preview strip', async () => {
+    renderHome();
+
+    const strip = await screen.findByTestId('my-consultations-strip');
+    expect(within(strip).getByText('Sarah Martinez')).toBeInTheDocument();
+    expect(within(strip).getByText('Michelle Williams')).toBeInTheDocument();
+    expect(within(strip).queryByText('James Chen')).not.toBeInTheDocument();
+  });
+
   describe('roster session cache', () => {
     it('renders instantly from the session cache, skipping the loading state', async () => {
       sessionStorage.setItem(

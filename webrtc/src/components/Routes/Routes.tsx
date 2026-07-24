@@ -11,6 +11,7 @@ import CLogin from '../Client/Auth/CLogin';
 import CSignup from '../Client/Auth/CSignup';
 import CGenerateKey from '../Client/Auth/CGenerateKey';
 import CHome from '../Client/Home';
+import ConsultationsPage from '../Client/Consultations';
 import Feed from '../Feed/feed';
 import Calendar from '../Client/Calendar/calendar';
 import PaymentReturn from '../Client/Calendar/PaymentReturn';
@@ -156,6 +157,14 @@ function Main() {
           element={
             <ProtectedRoute fallbackPath='/login' allowedRoles={["client"]}>
               <CHome />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path='/consultations'
+          element={
+            <ProtectedRoute fallbackPath='/login' allowedRoles={["client"]}>
+              <ConsultationsPage />
             </ProtectedRoute>
           }
         />
