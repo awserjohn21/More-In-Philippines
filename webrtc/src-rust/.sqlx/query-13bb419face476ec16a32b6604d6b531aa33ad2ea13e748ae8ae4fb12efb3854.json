@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE users\n         SET lightning_contact = $1,\n             consultation_fee_sats = COALESCE($2, consultation_fee_sats),\n             onchain_address = $3\n         WHERE id = $4\n         RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int4",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "13bb419face476ec16a32b6604d6b531aa33ad2ea13e748ae8ae4fb12efb3854"
+}

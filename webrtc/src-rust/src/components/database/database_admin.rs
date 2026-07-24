@@ -12,8 +12,8 @@ pub async fn get_user_info(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
 
     // Select directly (not via the shared UserInfo struct) so we can include the
     // payment columns the Lightning tab prefills without touching UserInfo's other callers.
-    let result = sqlx::query!(
-        "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats FROM users WHERE npub = $1",
+        let result = sqlx::query!(
+        "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats, onchain_address FROM users WHERE npub = $1",
         claims.sub
     )
     .fetch_one(pool.get_ref())
@@ -30,9 +30,11 @@ pub async fn get_user_info(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
             "profile_pic_url": row.profile_pic_url,
             "lightning_contact": row.lightning_contact,
             "consultation_fee_sats": row.consultation_fee_sats,
+            "onchain_address": row.onchain_address,
         } })),
         Err(_) => HttpResponse::InternalServerError().body("User not found"),
     }
+
 }
 
 /// Updates the authenticated lawyer's Lightning payment settings (payout wallet + fee).
@@ -54,6 +56,13 @@ pub async fn update_payment_settings(
         .map(|w| w.trim().to_string())
         .filter(|w| !w.is_empty());
 
+    // Same normalisation for the on-chain payout address.
+    let onchain_address = body
+        .onchain_address
+        .as_ref()
+        .map(|a| a.trim().to_string())
+        .filter(|a| !a.is_empty());
+
     // Fee is optional; when present it must be a sane positive amount.
     if let Some(fee) = body.consultation_fee_sats {
         if !(1..=100_000_000).contains(&fee) {
@@ -65,18 +74,33 @@ pub async fn update_payment_settings(
         }
     }
 
+    // Light sanity check — Bitcoin addresses are ~26–62 chars (mirrors the
+    // >= 26 lower bound send_onchain enforces before broadcasting).
+    if let Some(a) = &onchain_address {
+        if a.len() < 26 || a.len() > 90 {
+            return HttpResponse::BadRequest().json(serde_json::json!({
+                "error": "That doesn't look like a valid Bitcoin address.",
+                "code": "INVALID_ONCHAIN_ADDRESS",
+                "details": {}
+            }));
+        }
+    }
+
     let result = sqlx::query!(
         "UPDATE users
          SET lightning_contact = $1,
-             consultation_fee_sats = COALESCE($2, consultation_fee_sats)
-         WHERE id = $3
+             consultation_fee_sats = COALESCE($2, consultation_fee_sats),
+             onchain_address = $3
+         WHERE id = $4
          RETURNING id",
         lightning_contact,
         body.consultation_fee_sats,
+        onchain_address,
         claims.user_id
     )
     .fetch_optional(pool.get_ref())
     .await;
+
 
     match result {
         Ok(Some(_)) => HttpResponse::Ok().json(serde_json::json!({ "message": "Payment settings updated" })),

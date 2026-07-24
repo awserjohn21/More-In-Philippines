@@ -119,6 +119,8 @@ pub struct RescheduleSlotRequest {
 pub struct UpdatePaymentSettingsRequest {
     /// Lightning address / LNURL used as the payout destination (mirrors Nostr lud16).
     pub lightning_contact: Option<String>,
+    /// Bitcoin on-chain payout address; the paywall forwards received sats here.
+    pub onchain_address: Option<String>,
     /// Consultation fee in satoshis. When omitted, the existing fee is kept.
     pub consultation_fee_sats: Option<i32>,
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats FROM users WHERE npub = $1",
+  "query": "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats, onchain_address FROM users WHERE npub = $1",
   "describe": {
     "columns": [
       {
@@ -47,6 +47,11 @@
         "ordinal": 8,
         "name": "consultation_fee_sats",
         "type_info": "Int4"
+      },
+      {
+        "ordinal": 9,
+        "name": "onchain_address",
+        "type_info": "Text"
       }
     ],
     "parameters": {
@@ -63,8 +68,9 @@
       true,
       true,
       true,
+      true,
       true
     ]
   },
-  "hash": "6b5c4907314fb8cb70e0dff913c93db85c4474462d716723f235266696be2323"
+  "hash": "5de6ef77a56244eba66bb87c26caf12827128f7e582adc91b43f1ef42c103adb"
 }

@@ -10,7 +10,7 @@ import {
 } from "@mui/material";
 import ManageAccountsIcon from "@mui/icons-material/ManageAccounts";
 import RouterIcon from "@mui/icons-material/Router";
-import BoltIcon from "@mui/icons-material/Bolt";
+import WalletIcon from "@mui/icons-material/Wallet";
 import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
 import DescriptionIcon from "@mui/icons-material/Description";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
@@ -20,7 +20,7 @@ import api from "../Utils/apiClient";
 
 import AccountSettings from "./components/Account";
 import NostrSettings from "./components/NostrSettings";
-import LightningSettings from "./components/Lightning";
+import WalletSettings from "./components/Wallet";
 import ProBonoCodeManager from "./components/ProBonoCodeManager";
 import AffidavitStatus from "./components/AffidavitStatus";
 
@@ -38,6 +38,7 @@ function Profile() {
     const [picture, setPicture] = useState<string | null>(null);
     const [preview, setPreview] = useState<string | null>(null);
     const [lnUrl, setLnUrl] = useState("");
+    const [onchainAddress, setOnchainAddress] = useState<string>("");
     const [bio, setBio] = useState("");
     const [lawyerId, setLawyerId] = useState<number | null>(null);
     const [isLawyer, setIsLawyer] = useState(false);
@@ -55,6 +56,7 @@ function Profile() {
                 setLawyerId(user.id);
                 setIsLawyer(Boolean(user.is_lawyer));
                 setConsultationFee(user.consultation_fee_sats ?? null);
+                setOnchainAddress(user.onchain_address ?? "");
 
                 const userNpub = db_result.data.user.npub;
                 setNpub(userNpub);
@@ -158,7 +160,7 @@ function Profile() {
                     >
                         <Tab icon={<ManageAccountsIcon />} iconPosition="start" label="Account" sx={tabSx} />
                         <Tab icon={<RouterIcon />} iconPosition="start" label="Nostr Settings" sx={tabSx} />
-                        <Tab icon={<BoltIcon />} iconPosition="start" label="Lightning" sx={tabSx} />
+                        <Tab icon={<WalletIcon />} iconPosition="start" label="Wallet" sx={tabSx} />
                         {isLawyer && (
                             <Tab icon={<CalendarMonthIcon />} iconPosition="start" label="Pro Bono" sx={tabSx} />
                         )}
@@ -190,13 +192,16 @@ function Profile() {
                         )}
                         {activeTab === 1 && <NostrSettings />}
                         {activeTab === 2 && (
-                            <LightningSettings
+                            <WalletSettings
                                 npub={npub}
                                 lnUrl={lnUrl}
                                 setLnUrl={setLnUrl}
+                                onchainAddress={onchainAddress}
+                                setOnchainAddress={setOnchainAddress}
                                 isLawyer={isLawyer}
                                 consultationFee={consultationFee}
                                 setConsultationFee={setConsultationFee}
+
                             />
                         )}
                         {activeTab === 3 && isLawyer && lawyerId !== null && (

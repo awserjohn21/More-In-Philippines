@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { Box, Typography, TextField, Button, Stack, InputAdornment } from "@mui/material";
+import { Box, Typography, TextField, Button, Stack, InputAdornment, Divider } from "@mui/material";
 import BoltIcon from "@mui/icons-material/Bolt";
+import CurrencyBitcoinIcon from "@mui/icons-material/CurrencyBitcoin";
 import { publishMetadata } from "../../Utils/NostrUtilsMan";
 import { publishMetadataExtension } from "../../Utils/NostrUtilsExt";
 import { fetchMetadata, convertToHex } from "../../Utils/NostrUtilsGlobal";
@@ -11,16 +12,20 @@ interface Props {
   npub: string;
   lnUrl: string;
   setLnUrl: (v: string) => void;
+  onchainAddress: string;
+  setOnchainAddress: (v: string) => void;
   isLawyer: boolean;
   consultationFee: number | null;
   setConsultationFee: (v: number | null) => void;
 }
 
-/** Lightning/payments tab: lud16 address (all users) + payout wallet & consultation fee (lawyers). */
-export default function LightningSettings({
+/** Wallet/payments tab: lud16 address (all users) + on-chain payout wallet & consultation fee (lawyers). */
+export default function WalletSettings({
   npub,
   lnUrl,
   setLnUrl,
+  onchainAddress,
+  setOnchainAddress,
   isLawyer,
   consultationFee,
   setConsultationFee,
@@ -54,17 +59,19 @@ export default function LightningSettings({
 
       // Lawyers additionally persist the payout wallet + fee to the DB — this is what
       // the paywall reads when generating a booking invoice. Clients skip this.
+      // On-chain address is DB-only (no Nostr equivalent).
       if (isLawyer) {
         await api.patch("/db_api/user/payment_settings", {
           lightning_contact: address,
+          onchain_address: onchainAddress.trim() || undefined,
           consultation_fee_sats: consultationFee ?? undefined,
         });
       }
 
-      showAlert("Payment settings saved!", "success");
+      showAlert("Wallet settings saved!", "success");
     } catch (err) {
       console.error(err);
-      showAlert(extractApiError(err) || "Failed to save payment settings.", "danger");
+      showAlert(extractApiError(err) || "Failed to save wallet settings.", "danger");
     } finally {
       setSaving(false);
     }
@@ -72,6 +79,14 @@ export default function LightningSettings({
 
   return (
     <Box>
+      <Typography variant="caption"
+      sx={{
+          fontWeight: 800,
+          fontSize: 20,
+          letterSpacing: 0.5,
+          color: "text.primary",
+          display: "block",
+      }}>Wallet</Typography>
       <Box
         sx={{
           borderLeft: "3px solid",
@@ -85,7 +100,7 @@ export default function LightningSettings({
       >
         <Typography variant="body2" color="text.secondary">
           {isLawyer
-            ? "Your Lightning address is where clients' booking payments are sent. Set your consultation fee below — both are used when a client pays to book you."
+            ? "These wallets receive clients' booking payments. Lightning is used for instant payments; the on-chain Bitcoin address is used when a client pays on-chain. Set your consultation fee below."
             : "A Lightning address (lud16) lets others send you Bitcoin — e.g. tips or zaps. This is optional; leave it empty if you don't use Lightning."}
         </Typography>
       </Box>
@@ -109,6 +124,37 @@ export default function LightningSettings({
           }}
         />
 
+        {isLawyer && (
+          <TextField
+            label="Bitcoin address (on-chain)"
+            placeholder="bc1q… or 1… / 3…"
+            value={onchainAddress}
+            onChange={(e) => setOnchainAddress(e.target.value)}
+            size="small"
+            fullWidth
+            helperText="Where on-chain booking payments are forwarded. Leave empty to disable on-chain payments."
+            slotProps={{
+              input: {
+                startAdornment: (
+                  <InputAdornment position="start">
+                    <CurrencyBitcoinIcon fontSize="small" color="warning" />
+                  </InputAdornment>
+                ),
+              },
+            }}
+          />
+        )}
+
+        <Divider sx={{ my: 3 }} />
+
+        <Typography variant="caption"
+        sx={{
+            fontWeight: 800,
+            fontSize: 20,
+            letterSpacing: 0.5,
+            color: "text.primary",
+            display: "block",
+          }}>Consultation Fee</Typography>
         {isLawyer && (
           <TextField
             label="Consultation fee (sats)"
