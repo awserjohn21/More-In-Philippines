@@ -46,6 +46,21 @@ jest.mock('../../components/Utils/NostrUtilsGlobal', () => ({
   DEFAULT_RELAYS: [],
 }));
 
+// config/api.ts reads import.meta.env (Vite-only syntax) at module scope, which
+// ts-jest can't transform. Home.tsx now transitively imports it via BookingModal
+// (for PAYWALL_SERVER_URL) — mock it so the real file (and its import.meta) never loads.
+jest.mock('../../config/api', () => ({
+  PAYWALL_SERVER_URL: 'http://localhost:8084',
+}));
+
+// AppCalendar pulls in @event-calendar/core, a Svelte-based ESM package Jest can't
+// parse (same pre-existing issue AppCalendar.test.tsx works around). This test
+// doesn't exercise BookingModal's calendar, so a lightweight stub is enough.
+jest.mock('../../components/Calendar/AppCalendar', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+
 // SimplePool/nip19 aren't exercised meaningfully here — logout behavior doesn't
 // depend on lawyer-roster enrichment, so return an immediately-closable subscription.
 jest.mock('nostr-tools', () => ({

@@ -212,7 +212,7 @@ function UpcomingRibbon() {
  * No fabricated practice area/tags/years/rate: those aren't backed by any
  * data source for real attorneys, so they're not shown (see Phase B decision).
  */
-function LawyerCard({ lawyer }: { lawyer: Lawyer }) {
+function LawyerCard({ lawyer, onBook }: { lawyer: Lawyer; onBook: (lawyer: Lawyer) => void }) {
   return (
     <Card sx={{ mb: 2 }}>
       <CardContent>
@@ -245,7 +245,7 @@ function LawyerCard({ lawyer }: { lawyer: Lawyer }) {
             {lawyer.about}
           </Typography>
         )}
-        <Button variant="contained" fullWidth sx={{ mt: 2 }}>
+        <Button variant="contained" fullWidth sx={{ mt: 2 }} onClick={() => onBook(lawyer)}>
           Book Consultation
         </Button>
       </CardContent>
@@ -594,7 +594,11 @@ function CHome() {
             <Typography variant="body2" color="textSecondary">No lawyers available right now.</Typography>
           )}
           {!isLawyersLoading && !lawyersError && filteredLawyers.map(lawyer => (
-            <LawyerCard key={lawyer.id} lawyer={lawyer} />
+            <LawyerCard
+              key={lawyer.id}
+              lawyer={lawyer}
+              onBook={(l) => navigate(`/book/${l.id}`, { state: { lawyer: l } })}
+            />
           ))}
         </Box>
 

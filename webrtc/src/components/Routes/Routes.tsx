@@ -12,6 +12,7 @@ import CSignup from '../Client/Auth/CSignup';
 import CGenerateKey from '../Client/Auth/CGenerateKey';
 import CHome from '../Client/Home';
 import ConsultationsPage from '../Client/Consultations';
+import BookingPage from '../Client/BookingPage';
 import Feed from '../Feed/feed';
 import Calendar from '../Client/Calendar/calendar';
 import PaymentReturn from '../Client/Calendar/PaymentReturn';
@@ -165,6 +166,14 @@ function Main() {
           element={
             <ProtectedRoute fallbackPath='/login' allowedRoles={["client"]}>
               <ConsultationsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path='/book/:lawyerId'
+          element={
+            <ProtectedRoute fallbackPath='/login' allowedRoles={["client"]}>
+              <BookingPage />
             </ProtectedRoute>
           }
         />
