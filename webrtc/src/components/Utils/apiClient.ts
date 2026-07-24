@@ -82,6 +82,7 @@ async function attemptRefresh(context?: string): Promise<string | null> {
       {},
       {
         withCredentials: true,
+        timeout: 8000,                       // a hung refresh must not wedge the lock
         headers: {
           'X-Auth-Context': context,
         },
@@ -114,12 +115,17 @@ api.interceptors.response.use(
       if (!isRefreshing) {
         isRefreshing = true;
         const contextHeader = originalRequest?.headers?.['X-Auth-Context'] || useTokenState.getState().authContext || getActiveAuthContext();
-        const newToken = await attemptRefresh(contextHeader);
-        isRefreshing = false;
-
-        // Resolve pending requests
-        pendingRequests.forEach((cb) => cb(newToken));
-        pendingRequests = [];
+        let newToken: string | null = null;
+        try {
+          newToken = await attemptRefresh(contextHeader);
+        } finally {
+          // Always release the lock + drain the queue — otherwise one failed/slow
+          // refresh leaves isRefreshing=true and every later 401'd request queues
+          // forever (the payment-confirm hang).
+          isRefreshing = false;
+          pendingRequests.forEach((cb) => cb(newToken));
+          pendingRequests = [];
+        }
 
         if (newToken) {
           // retry original request with new token

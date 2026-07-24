@@ -556,20 +556,26 @@ export default function OnchainPaymentModal({
               <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>Scan with your Bitcoin wallet</Typography>
             </Box>
             <TextField
-              label="Bitcoin Address (Testnet)"
+              label="Bitcoin Address (Testnet) — click to copy"
               value={paymentData.address}
               fullWidth
               size="small"
+              onClick={copyAddress}
+              title="Click to copy"
+              sx={{ cursor: "pointer", "& .MuiInputBase-root, & input": { cursor: "pointer" } }}
               slotProps={{
-                htmlInput: { 
-                  maxLength: 64, 
-                  readOnly: true, 
-                  style: { fontFamily: "monospace", fontSize: "0.75rem"},
+                htmlInput: {
+                  maxLength: 64,
+                  readOnly: true,
+                  style: { fontFamily: "monospace", fontSize: "0.75rem", cursor: "pointer" },
+                },
+                // endAdornment belongs on the OutlinedInput (`input` slot), NOT on the raw
+                // <input> (`htmlInput`) — putting it there drops it and warns in the console.
+                input: {
+                  readOnly: true,
                   endAdornment: (
                     <InputAdornment position="end">
-                      <IconButton onClick={copyAddress} edge="end">
-                        {copied ? <CheckIcon color="success" /> : <ContentCopyIcon />}
-                      </IconButton>
+                      {copied ? <CheckIcon color="success" /> : <ContentCopyIcon fontSize="small" color="action" />}
                     </InputAdornment>
                   ),
                 },

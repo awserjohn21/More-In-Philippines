@@ -25,28 +25,42 @@ export default function PaymentReturnView({
       : `${PAYWALL_SERVER_URL}/check-onchain-payment?payment_id=${pending.invoiceId}`;
 
     const complete = async (data: { amount_received_sats?: number; txid?: string | null }) => {
-      if (completedRef.current) return; completedRef.current = true;
-      if (!pending.isHire && !pending.booked && pending.slotStartISO && pending.slotEndISO && !bookingRef.current) {
-        bookingRef.current = true;
-        try {
-          await api.post("/db_api/add_booked_slot", {
-            start_time: new Date(pending.slotStartISO).toISOString(),
-            end_time: new Date(pending.slotEndISO).toISOString(),
-            lawyer_id: parseInt(pending.lawyerId, 10),
-          });
-          updatePendingPayment(pending.lawyerId, { booked: true });
-        } catch (e) { console.error("add_booked_slot failed on return:", e); }
-      }
-      if (pending.lawyerNpub) {
-        try {
+      // Run the one-time side-effects (booking, DM, clear) once. completedRef persists
+      // across React StrictMode's double effect-invoke; bookingRef guards the POST.
+      if (!completedRef.current) {
+        completedRef.current = true;
+        if (!pending.isHire && !pending.booked && pending.slotStartISO && pending.slotEndISO && !bookingRef.current) {
+          bookingRef.current = true;
+          try {
+            // Bound the booking POST: payment is already settled server-side, so the
+            // confirm screen MUST reach success even if the backend is slow/unauthorized.
+            // A hang here would drop the user back on the bookable page (→ double-book).
+            const timedOut = Symbol("timeout");
+            const outcome = await Promise.race([
+              api.post("/db_api/add_booked_slot", {
+                start_time: new Date(pending.slotStartISO).toISOString(),
+                end_time: new Date(pending.slotEndISO).toISOString(),
+                lawyer_id: parseInt(pending.lawyerId, 10),
+              }).then(() => "ok" as const),
+              new Promise<typeof timedOut>((r) => setTimeout(() => r(timedOut), 8000)),
+            ]);
+            if (outcome === "ok") updatePendingPayment(pending.lawyerId, { booked: true });
+          } catch (e) { console.error("add_booked_slot failed on return:", e); }
+        }
+        if (pending.lawyerNpub) {
           const body = pending.isHire
             ? onchainHireDmBody({ amountSats: data?.amount_received_sats, txid: data?.txid })
             : bookingDmBody({ timeSlotDisplay: pending.timeSlotDisplay, selectedDateISO: pending.selectedDateISO });
-          await notifyLawyer(pending.lawyerNpub, body);
-        } catch (e) { console.error("notifyLawyer failed on return:", e); }
+          void notifyLawyer(pending.lawyerNpub, body).catch((e) => console.error("notifyLawyer failed on return:", e));
+        }
+        clearPendingPayment(pending.lawyerId);
       }
-      clearPendingPayment(pending.lawyerId);
-      if (!cancelled) { setState("success"); setMessage(pending.isHire ? "Payment confirmed — you've hired this lawyer." : "Payment confirmed and your slot is booked."); }
+      // ALWAYS surface success — never gate on the per-run `cancelled` flag. Under
+      // StrictMode the first (immediately-cancelled) run wins the completedRef race, so
+      // gating here left the live run to early-return and success was never shown
+      // (permanent spinner). setState after a real unmount is a safe no-op in React 18.
+      setState("success");
+      setMessage(pending.isHire ? "Payment confirmed — you've hired this lawyer." : "Payment confirmed and your slot is booked.");
     };
 
     const poll = async () => {

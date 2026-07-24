@@ -427,7 +427,13 @@ export default function Calendar() {
     }
   };
 
-  const handleCloseModal = () => setShowPaymentModal(false);
+  const handleCloseModal = () => {
+    setShowPaymentModal(false);
+    // Auto-reload the calendar on close so a freshly booked slot appears immediately.
+    // A data refetch (not window.location.reload) avoids wiping the in-memory access token.
+    fetchUnavailableSlots();
+    if (isClientViewer) fetchMyBookings();
+  };
 
   const uploadProBonoS3 = async (file: File) => {
     const fileType = file.type || "application/pdf";

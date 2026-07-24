@@ -298,7 +298,7 @@ pub async fn check_payment(
 
                 let btcpay = config.btcpay_client();
                 match btcpay.check_lightning_invoice(&payment_hash).await {
-                    Ok(status) if status.status == "Paid" => {
+                        Ok(status) if matches!(status.status.as_str(), "Settled" | "Processing") => {
                         // Payment confirmed by BTCPay — mark paid and forward in background
                         let update = sqlx::query(
                             "UPDATE invoices SET paid = TRUE, paid_at = CURRENT_TIMESTAMP 

@@ -1,7 +1,7 @@
 // LightningPaymentModal.tsx
 import { useState, useEffect, useRef, useCallback } from "react";
 import {
-  IconButton, Box, Typography, Card,
+  Box, Typography, Card,
   CardActionArea, CardContent, Button, Stack, Alert, TextField, Checkbox,
   FormControlLabel, CircularProgress, Divider, List, ListItem, ListItemText, InputAdornment
 } from "@mui/material";
@@ -113,17 +113,25 @@ export default function LightningPaymentModal({
           : <Alert severity="warning">QR unavailable — use the invoice string or "Open in wallet".</Alert>}
       </Box>
       <TextField
-        label="Lightning Invoice" value={inv.bolt11} fullWidth size="small"
-        slotProps={{ htmlInput: {
-          readOnly: true, style: { fontFamily: "monospace", fontSize: "0.72rem" },
-          endAdornment: (
-            <InputAdornment position="end">
-              <IconButton edge="end" onClick={() => { navigator.clipboard.writeText(inv.bolt11); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>
-                {copied ? <CheckCircleIcon color="success" /> : <ContentCopyIcon />}
-              </IconButton>
-            </InputAdornment>
-          ),
-        } }}
+        label="Lightning Invoice — click to copy" value={inv.bolt11} fullWidth size="small"
+        onClick={() => { navigator.clipboard.writeText(inv.bolt11); setCopied(true); setTimeout(() => setCopied(false), 1500); }}
+        title="Click to copy"
+        sx={{ cursor: "pointer", "& .MuiInputBase-root, & input": { cursor: "pointer" } }}
+        slotProps={{
+          htmlInput: {
+            readOnly: true, style: { fontFamily: "monospace", fontSize: "0.72rem", cursor: "pointer" },
+          },
+          // endAdornment belongs on the OutlinedInput (`input` slot), NOT the raw <input>
+          // (`htmlInput`) — putting it there drops it and warns in the console.
+          input: {
+            readOnly: true,
+            endAdornment: (
+              <InputAdornment position="end">
+                {copied ? <CheckCircleIcon color="success" /> : <ContentCopyIcon fontSize="small" color="action" />}
+              </InputAdornment>
+            ),
+          },
+        }}
       />
       <Stack spacing={1}>
         <Button variant="outlined" startIcon={<OpenInNewIcon />} component="a" href={`lightning:${inv.bolt11}`}>
