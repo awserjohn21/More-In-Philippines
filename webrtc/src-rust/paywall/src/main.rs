@@ -138,6 +138,7 @@ fn configure_routes(cfg: &mut web::ServiceConfig) {
         // Lightning invoice endpoints
         .service(invoice::generate_invoice)
         .service(invoice::check_payment)
+        .service(invoice::probe_lnurl)
         // Monthly pro bono endpoints
         .service(probono::generate_monthly_probono_code)
         .service(probono::get_lawyer_monthly_probono_codes)

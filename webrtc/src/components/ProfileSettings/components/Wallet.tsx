@@ -7,6 +7,7 @@ import { publishMetadataExtension } from "../../Utils/NostrUtilsExt";
 import { fetchMetadata, convertToHex } from "../../Utils/NostrUtilsGlobal";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
+import { PAYWALL_SERVER_URL } from "../../../config/api";
 
 interface Props {
   npub: string;
@@ -69,6 +70,32 @@ export default function WalletSettings({
       }
 
       showAlert("Wallet settings saved!", "success");
+
+      // Non-blocking LNURL/LUD-21 probe (lawyers only): warn — but never block — if the
+      // saved lud16 won't resolve or lacks LUD-21 `verify`. Without verify, client
+      // Lightning payments fall back to the slower custodial BTCPay path instead of
+      // settling directly to the lawyer.
+      if (isLawyer && address) {
+        try {
+          const params = new URLSearchParams({ address });
+          if (consultationFee) params.set("amount_sats", String(consultationFee));
+          const res = await fetch(`${PAYWALL_SERVER_URL}/probe-lnurl?${params.toString()}`);
+          const probe = await res.json();
+          if (!probe.resolves) {
+            showAlert(
+              "Saved — but your Lightning address couldn't be reached. Clients may be unable to pay by Lightning; double-check the address.",
+              "warning",
+            );
+          } else if (!probe.supports_verify) {
+            showAlert(
+              "Saved. Note: this Lightning address doesn't support instant confirmation (LUD-21), so client payments will use a slower custodial fallback.",
+              "warning",
+            );
+          }
+        } catch {
+          // Best-effort only; a probe failure must never affect the save.
+        }
+      }
     } catch (err) {
       console.error(err);
       showAlert(extractApiError(err) || "Failed to save wallet settings.", "danger");

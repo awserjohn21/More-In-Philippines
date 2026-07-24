@@ -883,6 +883,7 @@ pub async fn select_forwardable_lightning_invoices(
         FROM invoices
         WHERE paid = TRUE
           AND forwarded_to_lawyer = FALSE
+          AND verify_url IS NULL
           AND COALESCE(forward_attempts, 0) < 5
         ORDER BY created_at ASC
         LIMIT 10
@@ -904,37 +905,26 @@ pub async fn select_forwardable_lightning_invoices(
         .collect())
 }
 
-/// Forward Lightning payment to lawyer.
+/// A BOLT11 invoice minted by an external LNURL / Lightning-Address wallet, plus its
+/// optional LUD-21 `verify` URL (present only when the wallet supports LUD-21).
+pub struct LnurlInvoice {
+    pub pr: String,
+    pub verify: Option<String>,
+}
+
+/// Resolve a lawyer's lud16 / LNURL / raw-URL wallet, fetch its LNURL-pay metadata,
+/// and request a BOLT11 for `amount_sats`. Reads both `pr` (the invoice) and the
+/// LUD-21 `verify` URL from the callback response.
 ///
-/// FIX: no longer uses crate::utils::to_lnurl_endpoint (Lightning Address only).
-/// Now uses resolve_lnurl_endpoint which handles all three wallet formats:
-///   - Lightning Address:  user@domain.com
-///   - LNURL bech32:       lnurl1dp68...
-///   - Raw HTTPS URL:      https://domain/lnurlp/user
-pub async fn forward_lightning_to_lawyer(
-    btcpay: &BtcPayClient,
+/// Shared LNURL client for both flows:
+///   - direct non-custodial: the client pays the returned `pr`, confirmed via `verify`
+///   - custodial forwarder (`forward_lightning_to_lawyer`): ignores `verify`
+pub async fn lnurl_request_invoice(
     http_client: &reqwest::Client,
-    db: &Pool<Postgres>,
-    invoice_id: i32,
     lawyer_wallet: &str,
     amount_sats: i32,
-) -> Result<(), String> {
-    println!("🔄 Forwarding {} sats to lawyer wallet: {}", amount_sats, lawyer_wallet);
-
-    // Claim the invoice before doing any network work. This increments the
-    // attempt counter (so every failure path counts toward the retry cap) and
-    // skips the forward if the row was already forwarded — no double-pay.
-    if !claim_lightning_forward(db, invoice_id)
-        .await
-        .map_err(|e| format!("Failed to claim invoice {} for forwarding: {}", invoice_id, e))?
-    {
-        println!("↩️  Invoice {} already forwarded — skipping", invoice_id);
-        return Ok(());
-    }
-
+) -> Result<LnurlInvoice, String> {
     let endpoint = resolve_lnurl_endpoint(lawyer_wallet)?;
-    println!("🌐 Resolved LNURL endpoint: {}", endpoint);
-
     let msats = amount_sats as i64 * 1000;
 
     // Step 1: Fetch LNURL pay metadata
@@ -1010,10 +1000,83 @@ pub async fn forward_lightning_to_lawyer(
             &inv_body[..inv_body.len().min(120)])
     })?;
 
-    let lawyer_bolt11 = inv_json.get("pr")
+    let pr = inv_json.get("pr")
         .and_then(|v| v.as_str())
         .ok_or_else(|| format!("LNURL callback missing 'pr' field. Got: {}", inv_json))?
         .to_string();
+
+    // LUD-21: the callback response carries a `verify` URL when the wallet supports it.
+    let verify = inv_json.get("verify")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
+    Ok(LnurlInvoice { pr, verify })
+}
+
+/// Poll a LUD-21 `verify` URL to learn whether the lawyer's invoice has settled.
+/// Non-custodial confirmation: we never hold the funds, we just ask the lawyer's
+/// wallet whether it was paid. Returns Ok(true) once the response reports `settled`.
+pub async fn check_lnurl_verify(
+    http_client: &reqwest::Client,
+    verify_url: &str,
+) -> Result<bool, String> {
+    let resp = http_client
+        .get(verify_url)
+        .send()
+        .await
+        .map_err(|e| format!("Failed to reach verify URL '{}': {}", verify_url, e))?;
+
+    let status = resp.status();
+    let body = resp.text().await.unwrap_or_default();
+
+    if !status.is_success() {
+        return Err(format!(
+            "verify URL returned HTTP {}: {}",
+            status,
+            &body[..body.len().min(200)]
+        ));
+    }
+
+    let json: serde_json::Value = serde_json::from_str(&body).map_err(|_| {
+        format!("verify URL did not return JSON: '{}'", &body[..body.len().min(120)])
+    })?;
+
+    Ok(json.get("settled").and_then(|v| v.as_bool()).unwrap_or(false))
+}
+
+/// Forward Lightning payment to lawyer.
+///
+/// FIX: no longer uses crate::utils::to_lnurl_endpoint (Lightning Address only).
+/// Now uses resolve_lnurl_endpoint which handles all three wallet formats:
+///   - Lightning Address:  user@domain.com
+///   - LNURL bech32:       lnurl1dp68...
+///   - Raw HTTPS URL:      https://domain/lnurlp/user
+pub async fn forward_lightning_to_lawyer(
+    btcpay: &BtcPayClient,
+    http_client: &reqwest::Client,
+    db: &Pool<Postgres>,
+    invoice_id: i32,
+    lawyer_wallet: &str,
+    amount_sats: i32,
+) -> Result<(), String> {
+    println!("🔄 Forwarding {} sats to lawyer wallet: {}", amount_sats, lawyer_wallet);
+
+    // Claim the invoice before doing any network work. This increments the
+    // attempt counter (so every failure path counts toward the retry cap) and
+    // skips the forward if the row was already forwarded — no double-pay.
+    if !claim_lightning_forward(db, invoice_id)
+        .await
+        .map_err(|e| format!("Failed to claim invoice {} for forwarding: {}", invoice_id, e))?
+    {
+        println!("↩️  Invoice {} already forwarded — skipping", invoice_id);
+        return Ok(());
+    }
+
+    // Resolve the wallet, fetch LNURL metadata, and mint the lawyer's BOLT11.
+    // (Shared with the direct non-custodial flow; the forwarder ignores `verify`.)
+    let lawyer_bolt11 = lnurl_request_invoice(http_client, lawyer_wallet, amount_sats)
+        .await?
+        .pr;
 
     println!("📄 Got lawyer invoice: {}...", &lawyer_bolt11[..lawyer_bolt11.len().min(30)]);
 
