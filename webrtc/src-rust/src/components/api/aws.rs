@@ -1,8 +1,8 @@
 use actix_web::{web, HttpResponse};
 use aws_config::meta::region::RegionProviderChain;
-use aws_sdk_s3::{Client, presigning::PresigningConfig};
-use std::time::Duration;
+use aws_sdk_s3::{presigning::PresigningConfig, Client};
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 use tracing::{debug, error, info};
 
 use crate::components::errors::ApiError;
@@ -19,40 +19,40 @@ pub struct File {
 
 #[derive(serde::Deserialize)]
 struct NominatimAddress {
-    country:       Option<String>,
-    state:         Option<String>,
-    region:        Option<String>, // PH: Nominatim sometimes uses this instead of `state`
-    county:        Option<String>,
-    city:          Option<String>,
-    town:          Option<String>,
-    municipality:  Option<String>,
-    suburb:        Option<String>,
+    country: Option<String>,
+    state: Option<String>,
+    region: Option<String>, // PH: Nominatim sometimes uses this instead of `state`
+    county: Option<String>,
+    city: Option<String>,
+    town: Option<String>,
+    municipality: Option<String>,
+    suburb: Option<String>,
     neighbourhood: Option<String>,
-    road:          Option<String>,
+    road: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
 struct NominatimResult {
-    lat:     String,
-    lon:     String,
+    lat: String,
+    lon: String,
     address: NominatimAddress,
 }
 
 fn map_nominatim_address(addr: &NominatimAddress) -> PlaceType {
     PlaceType {
-        country:      addr.country.clone(),
-        region:       addr.state.clone().or_else(|| addr.region.clone()),
-        sub_region:   addr.county.clone(),
-        municipality: addr.city.clone()
+        country: addr.country.clone(),
+        region: addr.state.clone().or_else(|| addr.region.clone()),
+        sub_region: addr.county.clone(),
+        municipality: addr
+            .city
+            .clone()
             .or_else(|| addr.town.clone())
             .or_else(|| addr.municipality.clone()),
-        neighborhood: addr.suburb.clone()
-            .or_else(|| addr.neighbourhood.clone()),
-        street:       addr.road.clone(),
+        neighborhood: addr.suburb.clone().or_else(|| addr.neighbourhood.clone()),
+        street: addr.road.clone(),
     }
 }
 
-    
 pub async fn get_upload_url(file: web::Json<File>) -> Result<HttpResponse, ApiError> {
     let file_type = &file.file_type;
     debug!(file_type, "get_upload_url request received");
@@ -140,8 +140,8 @@ pub async fn presign_document_key(key: &str) -> Result<String, String> {
     let region_provider = RegionProviderChain::default_provider().or_else("ap-southeast-1");
     let config = aws_config::from_env().region(region_provider).load().await;
     let client = Client::new(&config);
-    let presign_cfg = PresigningConfig::expires_in(Duration::from_secs(600))
-        .map_err(|e| e.to_string())?;
+    let presign_cfg =
+        PresigningConfig::expires_in(Duration::from_secs(600)).map_err(|e| e.to_string())?;
     client
         .get_object()
         .bucket("autodrafter-document")
@@ -154,14 +154,18 @@ pub async fn presign_document_key(key: &str) -> Result<String, String> {
 
 /// Returns a presigned GET URL for a document in `autodrafter-document` by key (10 min expiry).
 pub async fn sign_url(key_file: web::Json<DocSigning>) -> Result<HttpResponse, ApiError> {
-    let url = presign_document_key(&key_file.key_file).await.map_err(|e| {
-        error!(error = %e, "failed to sign document url");
-        ApiError::Internal("Failed to generate document URL".into())
-    })?;
+    let url = presign_document_key(&key_file.key_file)
+        .await
+        .map_err(|e| {
+            error!(error = %e, "failed to sign document url");
+            ApiError::Internal("Failed to generate document URL".into())
+        })?;
 
     Ok(HttpResponse::Ok().json(serde_json::json!({ "url": url })))
 }
-pub async fn get_geocode_address(request: web::Json<GeocodeRequest>) -> Result<HttpResponse, ApiError> {
+pub async fn get_geocode_address(
+    request: web::Json<GeocodeRequest>,
+) -> Result<HttpResponse, ApiError> {
     let address = &request.address;
     info!(address, "[GEOCODE] request received");
 
@@ -169,9 +173,9 @@ pub async fn get_geocode_address(request: web::Json<GeocodeRequest>) -> Result<H
     let response = client
         .get("https://nominatim.openstreetmap.org/search")
         .query(&[
-            ("format",         "json"),
-            ("q",              address.as_str()),
-            ("limit",          "1"),
+            ("format", "json"),
+            ("q", address.as_str()),
+            ("limit", "1"),
             ("addressdetails", "1"),
         ])
         .header("User-Agent", "MIL-Online/1.0 (dev1@main-org.example)")
@@ -181,23 +185,28 @@ pub async fn get_geocode_address(request: web::Json<GeocodeRequest>) -> Result<H
     match response {
         Ok(resp) => match resp.json::<Vec<NominatimResult>>().await {
             Ok(results) if !results.is_empty() => {
-                let result    = &results[0];
-                let latitude:  f64 = result.lat.parse().unwrap_or(0.0);
+                let result = &results[0];
+                let latitude: f64 = result.lat.parse().unwrap_or(0.0);
                 let longitude: f64 = result.lon.parse().unwrap_or(0.0);
-                let coord = geohash::Coord { x: longitude, y: latitude };
+                let coord = geohash::Coord {
+                    x: longitude,
+                    y: latitude,
+                };
                 let geohash_str = geohash::encode(coord, 9).unwrap_or_default();
                 debug!(latitude, longitude, geohash = %geohash_str, "[GEOCODE] success");
                 Ok(HttpResponse::Ok().json(GeocodeResponse {
                     latitude,
                     longitude,
-                    label:   map_nominatim_address(&result.address),
+                    label: map_nominatim_address(&result.address),
                     geohash: geohash_str,
                 }))
             }
             Ok(_) => Err(ApiError::NotFound("Address not found".into())),
             Err(err) => {
                 error!(error = ?err, "[GEOCODE] parse error");
-                Err(ApiError::Upstream("Failed to parse geocoding response".into()))
+                Err(ApiError::Upstream(
+                    "Failed to parse geocoding response".into(),
+                ))
             }
         },
         Err(err) => {
@@ -206,4 +215,3 @@ pub async fn get_geocode_address(request: web::Json<GeocodeRequest>) -> Result<H
         }
     }
 }
-

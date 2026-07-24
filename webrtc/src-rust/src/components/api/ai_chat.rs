@@ -1,10 +1,10 @@
-use actix_web::{web, Responder, HttpResponse};
+use actix_web::{web, HttpResponse, Responder};
 use reqwest::Client;
 
 use crate::components::structs::aichat::{ChatRequest, ChatResponse};
 
 /// Actix-web handler for AI chat requests.
-/// 
+///
 /// It currently initializes an empty conversation history, sends the user message to the AI,
 /// and returns the model's response in a `ChatResponse` JSON.
 pub async fn handle_chat(chat_req: web::Json<ChatRequest>) -> impl Responder {
@@ -19,8 +19,8 @@ pub async fn handle_chat(chat_req: web::Json<ChatRequest>) -> impl Responder {
 }
 
 /// Communicates with the local Ollama API to generate a response.
-/// 
-/// Takes the current `input` and `history`, builds a prompt, and POSTs it to the 
+///
+/// Takes the current `input` and `history`, builds a prompt, and POSTs it to the
 /// predefined Ollama endpoint. Returns the generated text or an error message.
 pub async fn query(input: &str, history: &[String]) -> String {
     let client = Client::new();
@@ -53,9 +53,15 @@ pub async fn query(input: &str, history: &[String]) -> String {
 
     match response {
         Ok(resp) => {
-            let text = resp.text().await.unwrap_or_else(|_| "Invalid response".to_string());
+            let text = resp
+                .text()
+                .await
+                .unwrap_or_else(|_| "Invalid response".to_string());
             let json_resp: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
-            json_resp["response"].as_str().unwrap_or("Error processing request").to_string()
+            json_resp["response"]
+                .as_str()
+                .unwrap_or("Error processing request")
+                .to_string()
         }
         Err(err) => {
             eprintln!("Request Error: {:?}", err);
@@ -63,4 +69,3 @@ pub async fn query(input: &str, history: &[String]) -> String {
         }
     }
 }
-

@@ -7,10 +7,8 @@ use sqlx::Row;
 use crate::config::Config;
 use crate::database::Database;
 use crate::services::btcpay::{
+    create_btcpay_onchain_payment, get_btcpay_onchain_payment, update_btcpay_onchain_received,
     BtcPayOnchainPayment,
-    create_btcpay_onchain_payment,
-    get_btcpay_onchain_payment,
-    update_btcpay_onchain_received,
 };
 
 #[post("/generate-onchain-payment")]
@@ -67,7 +65,9 @@ pub async fn generate_onchain_payment(
         btcpay_invoice_id.clone(),
         address.clone(),
         expires_at,
-    ).await {
+    )
+    .await
+    {
         Ok(id) => id,
         Err(e) => {
             eprintln!("❌ Failed to store payment: {}", e);
@@ -77,8 +77,10 @@ pub async fn generate_onchain_payment(
         }
     };
 
-    println!("✅ Created on-chain payment #{} address: {} (BTCPay: {})", 
-        payment_id, address, btcpay_invoice_id);
+    println!(
+        "✅ Created on-chain payment #{} address: {} (BTCPay: {})",
+        payment_id, address, btcpay_invoice_id
+    );
 
     let bitcoin_uri = format!("bitcoin:{}", address);
     let qr_svg = QrCode::new(bitcoin_uri.as_bytes())
@@ -124,19 +126,29 @@ pub async fn check_onchain_payment(
     // Poll BTCPay for current status
     let btcpay = config.btcpay_client();
 
-    match btcpay.check_onchain_invoice(&payment.btcpay_invoice_id).await {
+    match btcpay
+        .check_onchain_invoice(&payment.btcpay_invoice_id)
+        .await
+    {
         Ok(status) => {
             // If we have a payment, update DB and calculate fees
             if let (Some(txid), Some(amount_sats)) = (&status.txid, status.amount_sats) {
-                let platform_fee = ((amount_sats as f64) * (config.platform_fee_percentage / 100.0)).ceil() as i64;
+                let platform_fee =
+                    ((amount_sats as f64) * (config.platform_fee_percentage / 100.0)).ceil() as i64;
                 let lawyer_amount = amount_sats - platform_fee;
 
                 // Update DB if new info
                 let is_settled = status.is_settled;
                 let _ = update_btcpay_onchain_received(
-                    &db.pool, payment.id, txid, amount_sats,
-                    platform_fee, lawyer_amount, is_settled,
-                ).await;
+                    &db.pool,
+                    payment.id,
+                    txid,
+                    amount_sats,
+                    platform_fee,
+                    lawyer_amount,
+                    is_settled,
+                )
+                .await;
 
                 let payment_status = if expired || status.invoice_status == "Expired" {
                     "expired"
@@ -218,7 +230,7 @@ pub async fn get_user_onchain_payments(
         WHERE lawyer_id = $1
         ORDER BY created_at DESC
         LIMIT 5
-        "#
+        "#,
     )
     .bind(lawyer_id)
     .fetch_all(&db.pool)
@@ -227,29 +239,38 @@ pub async fn get_user_onchain_payments(
     match payments {
         Ok(rows) => {
             let now = chrono::Utc::now();
-            let response: Vec<serde_json::Value> = rows.into_iter().map(|p| {
-                let expired = now > p.expires_at;
-                let status = if p.forwarded { "forwarded" }
-                    else if p.paid && !expired { "paid" }
-                    else if p.txid.is_some() && !expired { "confirming" }
-                    else if expired { "expired" }
-                    else { "waiting" };
+            let response: Vec<serde_json::Value> = rows
+                .into_iter()
+                .map(|p| {
+                    let expired = now > p.expires_at;
+                    let status = if p.forwarded {
+                        "forwarded"
+                    } else if p.paid && !expired {
+                        "paid"
+                    } else if p.txid.is_some() && !expired {
+                        "confirming"
+                    } else if expired {
+                        "expired"
+                    } else {
+                        "waiting"
+                    };
 
-                json!({
-                    "payment_id": p.id,
-                    "address": p.address,
-                    "amount_received_sats": p.amount_received_sats,
-                    "platform_fee_sats": p.platform_fee_sats,
-                    "lawyer_amount_sats": p.lawyer_amount_sats,
-                    "paid": p.paid,
-                    "txid": p.txid,
-                    "forward_txid": p.forward_txid,
-                    "forward_error": p.forward_error,
-                    "status": status,
-                    "expired": expired,
-                    "expires_at": p.expires_at,
+                    json!({
+                        "payment_id": p.id,
+                        "address": p.address,
+                        "amount_received_sats": p.amount_received_sats,
+                        "platform_fee_sats": p.platform_fee_sats,
+                        "lawyer_amount_sats": p.lawyer_amount_sats,
+                        "paid": p.paid,
+                        "txid": p.txid,
+                        "forward_txid": p.forward_txid,
+                        "forward_error": p.forward_error,
+                        "status": status,
+                        "expired": expired,
+                        "expires_at": p.expires_at,
+                    })
                 })
-            }).collect();
+                .collect();
 
             HttpResponse::Ok().json(response)
         }

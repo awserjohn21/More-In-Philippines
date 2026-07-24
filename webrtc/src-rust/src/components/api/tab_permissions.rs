@@ -58,7 +58,9 @@ pub async fn update_tab_permissions(
             ));
         }
         if !VALID_TAB_KEYS.contains(&update.tab_key.as_str()) {
-            return Err(ApiError::BadRequest("tab_key is not a recognized tab".into()));
+            return Err(ApiError::BadRequest(
+                "tab_key is not a recognized tab".into(),
+            ));
         }
         if update.role == "super_admin" && update.tab_key == "tab_permissions" && !update.enabled {
             return Err(ApiError::BadRequest(

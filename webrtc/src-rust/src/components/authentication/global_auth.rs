@@ -1,46 +1,54 @@
+use actix_web::{web, HttpMessage, HttpRequest, HttpResponse, Responder, ResponseError};
 
-use actix_web::{web, HttpResponse, Responder, HttpRequest, HttpMessage, ResponseError};
-
-use jsonwebtoken::{encode, EncodingKey, Header, decode, DecodingKey, Validation, errors::ErrorKind};
+use actix_web::cookie::{
+    time::{Duration, OffsetDateTime},
+    Cookie, SameSite,
+};
 use chrono;
 use dotenv::dotenv;
-use uuid::Uuid;
-use std::{env, str::FromStr};
-use actix_web::cookie::{Cookie, SameSite, time::{Duration, OffsetDateTime}};
-use rand::{distributions::Alphanumeric, Rng};
+use jsonwebtoken::{
+    decode, encode, errors::ErrorKind, DecodingKey, EncodingKey, Header, Validation,
+};
 use nostr::prelude::*;
+use rand::{distributions::Alphanumeric, Rng};
+use std::{env, str::FromStr};
 use tracing::{debug, error, info, warn};
+use uuid::Uuid;
 
 use crate::components::enums::auth::TokenType;
 
-use crate::components::structs::auth::{
-    ChallengeStore, 
-    ChallengeQuery,
-    Claims,  
-    NostrEventPayload,
-    SignupRequest, 
-}; 
 use crate::components::database::database_query::create_room_for_user;
 use crate::components::errors::ApiError;
+use crate::components::services::badge_issuance::attempt_account_badge;
+use crate::components::structs::auth::{
+    ChallengeQuery, ChallengeStore, Claims, NostrEventPayload, SignupRequest,
+};
 
 /// Inserts a new user (npub, is_lawyer) into the database.
-/// 
+///
 /// If the user is a lawyer, it also creates a dedicated room for them.
 /// Returns a JSON response with the user's ID, name, and lawyer status.
 pub async fn register_user(
     pool: web::Data<sqlx::PgPool>,
     form: web::Json<SignupRequest>,
 ) -> impl Responder {
-    // TEMPORARY: lawyer accounts are auto-approved during development, same as
-    // clients, instead of landing in 'pending'. The Super Admin approve/reject
-    // flow is expected to be significantly reworked (three-tier status, confidence
-    // scoring, etc.) — this auto-approve behavior goes away naturally once that
-    // work resumes and reintroduces real gating, so it's a direct code change
-    // rather than an env-gated toggle to remember to flip later.
+    // Lawyers land in 'pending' and must be approved by a Super Admin / Paralegal
+    // (`approve_lawyer`) before their badge is issued and full access is granted;
+    // `verify_lawyer_login` surfaces the pending state to the applicant. Clients
+    // are approved on creation. The badge (platform + Nostr) is issued only from
+    // the approval chokepoint — never at signup — so no unvetted account is ever
+    // attested as a verified lawyer. On conflict we do NOT touch approval_status,
+    // so an already-approved client upgrading to lawyer is not silently demoted
+    // (the dedicated `promote_user` path handles that transition).
+    let approval_status = if form.is_lawyer {
+        "pending"
+    } else {
+        "approved"
+    };
     let user_result = sqlx::query!(
         "
         INSERT INTO users (npub, is_lawyer, approval_status, profile_pic_url, live_check_photo)
-        VALUES ($1, $2, 'approved', $3, $4)
+        VALUES ($1, $2, $3, $4, $5)
         ON CONFLICT (npub)
         DO UPDATE SET
             is_lawyer = users.is_lawyer OR EXCLUDED.is_lawyer,
@@ -50,6 +58,7 @@ pub async fn register_user(
         ",
         form.npub,
         form.is_lawyer,
+        approval_status,
         form.profile_pic_url.as_deref(),
         form.live_check_photo.as_deref()
     )
@@ -78,6 +87,13 @@ pub async fn register_user(
                 .await;
             }
 
+            // Issue the end-user platform badge at account creation (best-effort,
+            // non-fatal). Lawyers are NOT badged here — they land 'pending' and
+            // receive the lawyer badge only once approved (`approve_lawyer`).
+            if !user.is_lawyer {
+                attempt_account_badge(pool.get_ref(), &user.npub, "end_user").await;
+            }
+
             info!(user_id = user.id, npub = %user.npub, is_lawyer = user.is_lawyer, "[AUTH] user registered");
 
             HttpResponse::Ok().json(serde_json::json!({
@@ -102,14 +118,14 @@ pub async fn register_user(
 }
 
 /// Builds and signs a JWT for a user.
-/// 
+///
 /// The token includes the npub, user_id, role, and token_type.
 /// Access tokens expire in 1 hour, while refresh tokens expire in 30 days.
 pub fn create_jwt(
     npub: String,
     user_id: i32,
     role: String,
-    token_type: TokenType
+    token_type: TokenType,
 ) -> Result<String, jsonwebtoken::errors::Error> {
     create_jwt_with_head(npub, user_id, role, token_type, false)
 }
@@ -141,7 +157,6 @@ pub fn create_jwt_with_head(
         .unwrap()
         .timestamp() as usize;
 
-
     let claims = Claims {
         sub: npub,
         user_id: user_id,
@@ -149,7 +164,7 @@ pub fn create_jwt_with_head(
         token_type: token_type_label.to_string(),
         jti: match token_type_label {
             "access" => None,
-            _ => Some(Uuid::new_v4().to_string())
+            _ => Some(Uuid::new_v4().to_string()),
         },
         is_head,
         exp: expiration,
@@ -180,12 +195,10 @@ pub fn create_jwt_with_head(
     }
 }
 
-
-
 /// Generates a random 32-char challenge, stores it by npub in ChallengeStore, returns `{ "challenge": "..." }`.
 pub async fn get_challenge(
     store: web::Data<ChallengeStore>,
-    query: web::Query<ChallengeQuery>
+    query: web::Query<ChallengeQuery>,
 ) -> impl Responder {
     let challenge: String = rand::thread_rng()
         .sample_iter(&Alphanumeric)
@@ -212,12 +225,12 @@ pub async fn get_challenge(
 }
 
 /// Verifies a Nostr event signature according to NIP-01.
-/// 
+///
 /// Performs serialization, SHA256 hashing, and Schnorr verification.
 /// Returns `true` if the signature is valid for the given event and public key.
 pub fn verify_signature(event: &NostrEventPayload, sig_hex: &str) -> bool {
-    use secp256k1::{Secp256k1, XOnlyPublicKey, Message, schnorr::Signature as SchnorrSignature};
-    use sha2::{Sha256, Digest};
+    use secp256k1::{schnorr::Signature as SchnorrSignature, Message, Secp256k1, XOnlyPublicKey};
+    use sha2::{Digest, Sha256};
 
     info!(
         pubkey = %event.pubkey,
@@ -381,10 +394,9 @@ pub async fn logout_user(
         .json(serde_json::json!({ "message": "Logout successful" })))
 }
 
-
 /// Extracts and decodes JWT from refresh_token cookie. Returns Claims or Unauthorized response.
 /// Extracts and decodes JWT from the `refresh_token` cookie.
-/// 
+///
 /// Returns the decoded `Claims` or an `Unauthorized` response if the token is missing or invalid.
 pub fn check_auth(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> {
     // Fallback to cookie-based token (legacy / cookie flows)
@@ -398,7 +410,6 @@ pub fn check_auth(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> 
 
     let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| "secret".into());
 
-
     let claims = match decode::<Claims>(
         cookie.value(),
         &DecodingKey::from_secret(secret.as_bytes()),
@@ -407,8 +418,8 @@ pub fn check_auth(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> 
         Ok(token) => token.claims,
         Err(e) => {
             warn!(error = ?e, "[AUTH] failed to decode refresh_token cookie");
-            return Err(actix_web::HttpResponse::Unauthorized().body("Invalid token"))
-        },
+            return Err(actix_web::HttpResponse::Unauthorized().body("Invalid token"));
+        }
     };
 
     debug!(user_id = claims.user_id, role = %claims.role, token_type = %claims.token_type, "[AUTH] cookie token validated");
@@ -417,7 +428,7 @@ pub fn check_auth(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> 
 }
 
 /// Validates the `Authorization: Bearer <token>` header.
-/// 
+///
 /// Decodes the JWT and returns the user `Claims`. This does not fall back to cookies.
 // pub fn check_auth_bearer(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> {
 //     if let Some(auth_header) = req.headers().get("Authorization") {
@@ -534,7 +545,9 @@ pub fn check_auth_bearer(req: &HttpRequest) -> Result<Claims, ApiError> {
         warn!("[AUTH] request missing Authorization header");
     }
 
-    Err(ApiError::Unauthorized("Missing Authorization bearer token".into()))
+    Err(ApiError::Unauthorized(
+        "Missing Authorization bearer token".into(),
+    ))
 }
 
 /// `middleware::from_fn` guard for scopes that should require a bearer token.
@@ -556,7 +569,7 @@ pub async fn bearer_auth_middleware(
 }
 
 /// Actix-web handler to verify a cookie-based JWT.
-/// 
+///
 /// Returns a JSON response with user information if the token is valid.
 pub async fn verify_token(req: HttpRequest) -> impl Responder {
     let claims = match check_auth(&req) {
@@ -572,7 +585,7 @@ pub async fn verify_token(req: HttpRequest) -> impl Responder {
 }
 
 /// Actix-web handler to verify a Bearer token.
-/// 
+///
 /// Returns a JSON response with user information if the token is valid.
 pub async fn verify_bearer(req: HttpRequest) -> impl Responder {
     let claims = claims_from_req(&req);
@@ -587,21 +600,26 @@ pub async fn verify_bearer(req: HttpRequest) -> impl Responder {
 /// Decodes JWT and returns the `jti` claim if present (used for refresh token rotation).
 pub async fn extract_jti(token: &str) -> Option<String> {
     debug!(token_len = token.len(), "[AUTH] extracting jti from token");
-    
+
     let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| "secret".into());
 
     // Attempt to decode the JWT
     let decoded = decode::<Claims>(
         token,
-        &DecodingKey::from_secret(secret.as_bytes()),  // Ensure this matches the key used to sign the token
+        &DecodingKey::from_secret(secret.as_bytes()), // Ensure this matches the key used to sign the token
         &Validation::default(),
     );
-    
+
     match decoded {
         Ok(token_data) => {
-            debug!(user_id = token_data.claims.user_id, has_jti = token_data.claims.jti.is_some(), exp = token_data.claims.exp, "[AUTH] token decoded for jti extraction");
+            debug!(
+                user_id = token_data.claims.user_id,
+                has_jti = token_data.claims.jti.is_some(),
+                exp = token_data.claims.exp,
+                "[AUTH] token decoded for jti extraction"
+            );
             token_data.claims.jti
-        },
+        }
         Err(e) => {
             error!(error = ?e, token_len = token.len(), "[AUTH] failed to decode token for jti extraction");
             None
@@ -610,10 +628,13 @@ pub async fn extract_jti(token: &str) -> Option<String> {
 }
 
 /// Handler for token refresh requests.
-/// 
+///
 /// Validates the `refresh_token` cookie, checks its JTI against the database,
 /// issues a new pair of access and refresh tokens (rotation), and updates the DB.
-pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> Result<HttpResponse, ApiError> {
+pub async fn refresh_token(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+) -> Result<HttpResponse, ApiError> {
     let auth_context = req
         .headers()
         .get("X-Auth-Context")
@@ -633,14 +654,20 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> R
     let cookie = match req.cookie(refresh_cookie_name) {
         Some(c) => c,
         None => {
-            warn!(cookie = refresh_cookie_name, "[AUTH] refresh cookie missing");
+            warn!(
+                cookie = refresh_cookie_name,
+                "[AUTH] refresh cookie missing"
+            );
             return Err(ApiError::Unauthorized("No refresh token cookie".into()));
         }
     };
 
     let token_str = cookie.value();
 
-    info!(token_len = token_str.len(), "[AUTH] refresh token request received");
+    info!(
+        token_len = token_str.len(),
+        "[AUTH] refresh token request received"
+    );
 
     // Decode the token and validate
     let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| "secret".into());
@@ -731,23 +758,36 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> R
     let npub = claims.sub.clone();
     let role = claims.role.clone();
 
-    let new_access = create_jwt(npub.clone(), user_id, role.clone(), crate::components::enums::auth::TokenType::Access)
-        .map_err(|e| {
-            error!(error = ?e, user_id, "[AUTH] failed to create access token");
-            ApiError::Internal("Failed to create access token".into())
-        })?;
+    let new_access = create_jwt(
+        npub.clone(),
+        user_id,
+        role.clone(),
+        crate::components::enums::auth::TokenType::Access,
+    )
+    .map_err(|e| {
+        error!(error = ?e, user_id, "[AUTH] failed to create access token");
+        ApiError::Internal("Failed to create access token".into())
+    })?;
 
     // Rotate refresh token: create new refresh JWT with new JTI
-    let new_refresh = create_jwt(npub.clone(), user_id, role.clone(), crate::components::enums::auth::TokenType::Refresh)
-        .map_err(|e| {
-            error!(error = ?e, user_id, "[AUTH] failed to create refresh token");
-            ApiError::Internal("Failed to create refresh token".into())
-        })?;
+    let new_refresh = create_jwt(
+        npub.clone(),
+        user_id,
+        role.clone(),
+        crate::components::enums::auth::TokenType::Refresh,
+    )
+    .map_err(|e| {
+        error!(error = ?e, user_id, "[AUTH] failed to create refresh token");
+        ApiError::Internal("Failed to create refresh token".into())
+    })?;
 
     let new_jti = match extract_jti(&new_refresh).await {
         Some(j) => j,
         None => {
-            error!(user_id, "[AUTH] failed to extract jti from new refresh token");
+            error!(
+                user_id,
+                "[AUTH] failed to extract jti from new refresh token"
+            );
             return Err(ApiError::Internal("Failed to create refresh token".into()));
         }
     };
@@ -788,4 +828,3 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> R
         .cookie(refresh_cookie)
         .json(serde_json::json!({"token": new_access})))
 }
-

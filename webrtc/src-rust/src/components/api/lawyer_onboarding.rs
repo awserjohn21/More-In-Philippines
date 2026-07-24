@@ -2,12 +2,10 @@ use actix_web::{web, HttpRequest, HttpResponse};
 use sqlx::PgPool;
 use tracing::error;
 
-use base64::{engine::general_purpose, Engine as _};
-use chrono::Utc;
-
 use crate::components::api::aws::presign_document_key;
 use crate::components::errors::ApiError;
-use crate::components::services::badge_generator::generate_badge_image;
+use crate::components::services::badge_issuance::attempt_account_badge;
+use crate::components::services::nostr_badge::publish_lawyer_badge;
 use crate::components::structs::auth::{PendingLawyerItem, ReviewLawyerRequest};
 
 /// Returns the image URL for Super Admin display.
@@ -29,7 +27,10 @@ async fn resolve_image_key(key: &Option<String>) -> Option<String> {
 /// GET /api/superadmin/lawyers — returns all lawyer accounts with their approval status.
 ///
 /// Auth is enforced by `super_admin_auth_middleware` on the enclosing scope.
-pub async fn list_pending(_req: HttpRequest, pool: web::Data<PgPool>) -> Result<HttpResponse, ApiError> {
+pub async fn list_pending(
+    _req: HttpRequest,
+    pool: web::Data<PgPool>,
+) -> Result<HttpResponse, ApiError> {
     let result = sqlx::query_as::<_, PendingLawyerItem>(
         "SELECT
             u.id AS user_id,
@@ -118,9 +119,9 @@ pub async fn get_detail(
 
     match result {
         Ok(Some(item)) => {
-            let id_card_url   = resolve_image_key(&item.id_card_key).await;
+            let id_card_url = resolve_image_key(&item.id_card_key).await;
             let affidavit_url = resolve_image_key(&item.affidavit_key).await;
-            let selfie_url    = resolve_image_key(&item.selfie_key).await;
+            let selfie_url = resolve_image_key(&item.selfie_key).await;
 
             Ok(HttpResponse::Ok().json(serde_json::json!({
                 "user_id": item.user_id,
@@ -150,61 +151,6 @@ pub async fn get_detail(
     }
 }
 
-/// Best-effort: generate and upsert a badge for the approved lawyer.
-/// Failure is logged but does not affect the approval outcome.
-async fn attempt_badge_generation(npub: &str, pool: &PgPool) {
-    let result = sqlx::query!(
-        "SELECT s.full_name, s.id AS submission_id
-         FROM users u
-         LEFT JOIN LATERAL (
-             SELECT full_name, id
-             FROM affidavit_screening_submissions
-             WHERE lawyer_id = u.id
-             ORDER BY created_at DESC
-             LIMIT 1
-         ) s ON true
-         WHERE u.npub = $1",
-        npub
-    )
-    .fetch_optional(pool)
-    .await;
-
-    let row = match result {
-        Ok(Some(r)) => r,
-        Ok(None) => {
-            tracing::warn!(npub, "badge gen skipped: no user found");
-            return;
-        }
-        Err(e) => {
-            error!(error = ?e, npub, "badge gen failed (fetch)");
-            return;
-        }
-    };
-
-    let full_name = row.full_name.as_str();
-    let image_bytes = generate_badge_image(full_name, npub, Utc::now());
-    let b64 = general_purpose::STANDARD.encode(&image_bytes);
-    let badge_data = format!("data:image/jpeg;base64,{}", b64);
-    let submission_id = row.submission_id;
-
-    if let Err(e) = sqlx::query!(
-        "INSERT INTO lawyer_badges (npub, badge_image, submission_id, badge_version)
-         VALUES ($1, $2, $3, 1)
-         ON CONFLICT (npub) DO UPDATE
-         SET badge_image   = EXCLUDED.badge_image,
-             issued_at     = NOW(),
-             badge_version = lawyer_badges.badge_version + 1",
-        npub,
-        badge_data,
-        submission_id
-    )
-    .execute(pool)
-    .await
-    {
-        error!(error = ?e, npub, "badge gen failed (upsert)");
-    }
-}
-
 /// POST /api/superadmin/lawyers/{npub}/approve
 pub async fn approve_lawyer(
     _req: HttpRequest,
@@ -228,7 +174,13 @@ pub async fn approve_lawyer(
         return Err(ApiError::NotFound("User not found".into()));
     }
 
-    attempt_badge_generation(&npub, pool.get_ref()).await;
+    // Issue the platform badge from this approval chokepoint (best-effort,
+    // non-fatal). Both Super Admin and Paralegal approvals reach here, so both
+    // issue the lawyer badge (the route's role guard is the gate).
+    attempt_account_badge(pool.get_ref(), &npub, "lawyer").await;
+    // Publish the Nostr layer server-side (Host-authored) and write back the
+    // event id. Also best-effort — a relay/publish failure never fails approval.
+    publish_lawyer_badge(pool.get_ref(), &npub).await;
     // Approval/rejection is surfaced to the lawyer via the existing
     // GET /api/lawyers/approval-status polling. The former Nostr NIP-04
     // DM notification was removed with the relay-based chat.

@@ -19,6 +19,7 @@ import BookingRequestsPage from '../Admin/Calendar/BookingRequestsPage';
 import ApprovalRequests from '../Admin/Approvals/ApprovalRequestsPage';
 import BugReportPage from '../Admin/BugReporting/BugReportPage';
 import Profile from '../ProfileSettings/Profile';
+import AccountBadgePage from '../Badge/AccountBadgePage';
 import CertificateScreeningPage from '../Screening/CertificateScreeningPage';
 import LawyerScreeningQueuePage from '../Screening/LawyerScreeningQueuePage';
 import LawyerMessages from '../Admin/Messages/LawyerMessages';
@@ -101,6 +102,19 @@ function Main() {
           element={
             <ProtectedRoute fallbackPath='/admin' allowedRoles={["client", "lawyer"]}>
               <Profile />
+            </ProtectedRoute>
+          }
+        />
+
+        {/* Account badge — self-scoped; any authenticated role sees their own badge. */}
+        <Route
+          path="/badge"
+          element={
+            <ProtectedRoute
+              fallbackPath='/admin'
+              allowedRoles={["client", "lawyer", "super_admin", "tech_admin", "paralegal"]}
+            >
+              <AccountBadgePage />
             </ProtectedRoute>
           }
         />
@@ -257,6 +271,17 @@ function Main() {
           path='/superadmin/permissions'
           element={
             <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin"]}>
+              <SuperAdminMain />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path='/superadmin/badge'
+          element={
+            <ProtectedRoute
+              fallbackPath='/superadmin/login'
+              allowedRoles={["super_admin", "tech_admin", "paralegal"]}
+            >
               <SuperAdminMain />
             </ProtectedRoute>
           }

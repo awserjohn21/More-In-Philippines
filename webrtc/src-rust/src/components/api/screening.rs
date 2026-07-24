@@ -20,7 +20,9 @@ pub async fn create_screening_submission(
     let claims = claims_from_req(&req);
 
     if claims.role != "client" {
-        return Err(ApiError::Forbidden("Only clients can create screening submissions".into()));
+        return Err(ApiError::Forbidden(
+            "Only clients can create screening submissions".into(),
+        ));
     }
 
     if payload.certificate_key.trim().is_empty() {
@@ -40,7 +42,9 @@ pub async fn create_screening_submission(
     })?;
 
     if !lawyer_exists {
-        return Err(ApiError::BadRequest("Assigned lawyer does not exist".into()));
+        return Err(ApiError::BadRequest(
+            "Assigned lawyer does not exist".into(),
+        ));
     }
 
     // Client note is accepted for API compatibility but not persisted in this phase.
@@ -93,11 +97,15 @@ pub async fn list_screening_submissions(
 
     let role = query.role.trim().to_lowercase();
     if role != "client" && role != "lawyer" {
-        return Err(ApiError::BadRequest("role must be either 'client' or 'lawyer'".into()));
+        return Err(ApiError::BadRequest(
+            "role must be either 'client' or 'lawyer'".into(),
+        ));
     }
 
     if role != claims.role {
-        return Err(ApiError::Forbidden("Requested role does not match your authenticated role".into()));
+        return Err(ApiError::Forbidden(
+            "Requested role does not match your authenticated role".into(),
+        ));
     }
 
     if let Some(status) = &query.status {
@@ -157,12 +165,16 @@ pub async fn update_screening_decision(
     let claims = claims_from_req(&req);
 
     if claims.role != "lawyer" {
-        return Err(ApiError::Forbidden("Only lawyers can update screening decisions".into()));
+        return Err(ApiError::Forbidden(
+            "Only lawyers can update screening decisions".into(),
+        ));
     }
 
     let status = payload.status.trim().to_lowercase();
     if status != "approved" && status != "rejected" {
-        return Err(ApiError::BadRequest("status must be 'approved' or 'rejected'".into()));
+        return Err(ApiError::BadRequest(
+            "status must be 'approved' or 'rejected'".into(),
+        ));
     }
 
     let submission_id = path.into_inner();

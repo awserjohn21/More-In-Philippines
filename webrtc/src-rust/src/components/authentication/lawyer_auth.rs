@@ -1,43 +1,37 @@
 use actix_web::{web, HttpRequest, HttpResponse};
 
-use jsonwebtoken::{encode, EncodingKey, Header, decode, DecodingKey, Validation};
 use chrono;
 use dotenv::dotenv;
+use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
 
-use std::{env, str::FromStr};
-use actix_web::cookie::{Cookie, SameSite, time::{OffsetDateTime, Duration}};
-use bardecoder::{default_decoder};
-use reqwest::Client;
-use rand::{distributions::Alphanumeric, Rng};
-use base64::{engine::general_purpose, Engine as _};
-use chrono::{DateTime, Utc, Duration as ChronoDuration};
-use nostr::prelude::*;
-use secp256k1::{
-    All, Keypair, Message, Secp256k1,
-    SecretKey as SecpSecretKey, XOnlyPublicKey,
+use actix_web::cookie::{
+    time::{Duration, OffsetDateTime},
+    Cookie, SameSite,
 };
-use sha2::{Digest, Sha256};
+use bardecoder::default_decoder;
+use base64::{engine::general_purpose, Engine as _};
+use chrono::{DateTime, Duration as ChronoDuration, Utc};
+use nostr::prelude::*;
+use rand::{distributions::Alphanumeric, Rng};
+use reqwest::Client;
 use scraper::{Html, Selector};
-use tracing::{debug, error, warn};
+use secp256k1::{All, Keypair, Message, Secp256k1, SecretKey as SecpSecretKey, XOnlyPublicKey};
+use sha2::{Digest, Sha256};
 use std::time::Duration as StdDuration;
+use std::{env, str::FromStr};
+use tracing::{debug, error, warn};
 
 use crate::components::errors::ApiError;
 
-use crate::components::structs::auth::{
-    Base64Request, 
-    CustomMetadata,
-    VerifyLoginRequest,
-    ChallengeStore, 
-    InnerData, 
-    OuterResponse, 
-    Payload, 
-    NostrEventPayload,
-    VerificationResponse,
-    UserInfo,
+use crate::components::authentication::global_auth::{
+    claims_from_req, create_jwt, extract_jti, verify_signature,
 };
 use crate::components::database::database_query::create_room_for_user;
-use crate::components::authentication::global_auth::{verify_signature, create_jwt, extract_jti, claims_from_req};
 use crate::components::enums::auth::TokenType;
+use crate::components::structs::auth::{
+    Base64Request, ChallengeStore, CustomMetadata, InnerData, NostrEventPayload, OuterResponse,
+    Payload, UserInfo, VerificationResponse, VerifyLoginRequest,
+};
 
 /// `middleware::from_fn` guard for scopes that require the `lawyer` role.
 ///
@@ -69,8 +63,8 @@ pub async fn require_lawyer_role(
 }
 
 /// Verifies a lawyer login request.
-/// 
-/// Similar to client login, but assigns the "lawyer" role. If the user is not 
+///
+/// Similar to client login, but assigns the "lawyer" role. If the user is not
 /// already marked as a lawyer in the DB, it returns a `needs_verification` status.
 pub async fn verify_lawyer_login(
     pool: web::Data<sqlx::PgPool>,
@@ -86,7 +80,9 @@ pub async fn verify_lawyer_login(
     let challenge = match challenges.remove(&form.npub) {
         Some(ch) => ch,
         None => {
-            return Err(ApiError::Unauthorized("No challenge found or expired".into()));
+            return Err(ApiError::Unauthorized(
+                "No challenge found or expired".into(),
+            ));
         }
     };
     drop(challenges);
@@ -127,23 +123,38 @@ pub async fn verify_lawyer_login(
         Err(e) => return Err(ApiError::Db(e)),
     };
 
-    let access_token = create_jwt(user.npub.clone(), user.id, "lawyer".to_string(), TokenType::Access)
-        .map_err(|e| {
-            error!(error = ?e, user_id = user.id, "failed to create access token");
-            ApiError::Internal("Failed to create access token".into())
-        })?;
+    let access_token = create_jwt(
+        user.npub.clone(),
+        user.id,
+        "lawyer".to_string(),
+        TokenType::Access,
+    )
+    .map_err(|e| {
+        error!(error = ?e, user_id = user.id, "failed to create access token");
+        ApiError::Internal("Failed to create access token".into())
+    })?;
 
-    let refresh_token = create_jwt(user.npub.clone(), user.id, "lawyer".to_string(), TokenType::Refresh)
-        .map_err(|e| {
-            error!(error = ?e, user_id = user.id, "failed to create refresh token");
-            ApiError::Internal("Failed to create refresh token".into())
-        })?;
+    let refresh_token = create_jwt(
+        user.npub.clone(),
+        user.id,
+        "lawyer".to_string(),
+        TokenType::Refresh,
+    )
+    .map_err(|e| {
+        error!(error = ?e, user_id = user.id, "failed to create refresh token");
+        ApiError::Internal("Failed to create refresh token".into())
+    })?;
 
     let jti = match extract_jti(&refresh_token).await {
         Some(jti) => jti,
         None => {
-            error!(user_id = user.id, "failed to extract jti from refresh token");
-            return Err(ApiError::Internal("Failed to extract JTI from refresh token".into()));
+            error!(
+                user_id = user.id,
+                "failed to extract jti from refresh token"
+            );
+            return Err(ApiError::Internal(
+                "Failed to extract JTI from refresh token".into(),
+            ));
         }
     };
 
@@ -155,7 +166,7 @@ pub async fn verify_lawyer_login(
         .secure(true) // true in prod
         .expires(OffsetDateTime::now_utc() + Duration::hours(1))
         .finish();
-    
+
     let refresh_cookie = Cookie::build("refresh_token_lawyer", refresh_token.clone())
         .path("/")
         .http_only(true)
@@ -163,7 +174,7 @@ pub async fn verify_lawyer_login(
         .secure(true) // true in prod
         .expires(OffsetDateTime::now_utc() + Duration::days(30))
         .finish();
-    
+
     let expiration = Utc::now() + ChronoDuration::days(30);
     let created_at = Utc::now();
 
@@ -245,7 +256,7 @@ pub async fn verify_lawyer_login(
 }
 
 /// Promotes a user to lawyer status by their npub.
-/// 
+///
 /// Sets `is_lawyer = true` in the DB and creates a dedicated room for them.
 /// Returns an error if the user is not found or is already a lawyer.
 pub async fn promote_user(
@@ -286,10 +297,13 @@ pub async fn promote_user(
     }
 
     // ✅ Promote user to lawyer — set approval_status to pending (awaits Super Admin review)
-    sqlx::query!("UPDATE users SET is_lawyer = TRUE, approval_status = 'pending' WHERE npub = $1", user.npub)
-        .execute(pool.get_ref())
-        .await
-        .map_err(ApiError::Db)?;
+    sqlx::query!(
+        "UPDATE users SET is_lawyer = TRUE, approval_status = 'pending' WHERE npub = $1",
+        user.npub
+    )
+    .execute(pool.get_ref())
+    .await
+    .map_err(ApiError::Db)?;
 
     // ✅ Call create_user_room here
     if let Err(e) = create_room_for_user(pool.get_ref(), user.id, &user.npub).await {
@@ -304,7 +318,7 @@ pub async fn promote_user(
 }
 
 /// Decodes a base64 image string and extracts QR code content.
-/// 
+///
 /// Validates that the QR content matches the expected IBP verification URL.
 fn decode_qr(base64_str: &str) -> Result<String, Box<dyn std::error::Error>> {
     // Strips any "data:<mime-type>;base64," prefix (png, jpeg, webp, etc.) — browsers set
@@ -376,10 +390,10 @@ fn parse_ibp_verification_html(html: &str) -> Result<IbpVerificationData, String
         .and_then(|el| el.value().attr("src"))
         .map(str::to_string);
 
-    let form_group_selector = Selector::parse(".form-group")
-        .map_err(|e| format!("invalid form-group selector: {e}"))?;
-    let label_selector = Selector::parse("label")
-        .map_err(|e| format!("invalid label selector: {e}"))?;
+    let form_group_selector =
+        Selector::parse(".form-group").map_err(|e| format!("invalid form-group selector: {e}"))?;
+    let label_selector =
+        Selector::parse("label").map_err(|e| format!("invalid label selector: {e}"))?;
 
     let mut roll_number = None;
     for group in document.select(&form_group_selector) {
@@ -392,7 +406,11 @@ fn parse_ibp_verification_html(html: &str) -> Result<IbpVerificationData, String
         }
     }
 
-    Ok(IbpVerificationData { name, roll_number, photo_url })
+    Ok(IbpVerificationData {
+        name,
+        roll_number,
+        photo_url,
+    })
 }
 
 /// Fetches an IBP-hosted photo server-side and returns it as a base64 data URL.
@@ -413,7 +431,9 @@ async fn fetch_photo_as_base64(photo_url: &str) -> Option<String> {
         match fetch_photo_as_base64_once(photo_url).await {
             Ok(data_url) => return Some(data_url),
             Err(e) => {
-                warn!("IBP photo fetch attempt {attempt}/{MAX_ATTEMPTS} failed for {photo_url}: {e}");
+                warn!(
+                    "IBP photo fetch attempt {attempt}/{MAX_ATTEMPTS} failed for {photo_url}: {e}"
+                );
                 if attempt < MAX_ATTEMPTS {
                     tokio::time::sleep(StdDuration::from_millis(300 * attempt as u64)).await;
                 }
@@ -466,7 +486,7 @@ fn generate_5_digits() -> u64 {
 }
 
 /// Requests an access token from the IBP rest-api.
-/// 
+///
 /// Used for subsequent ID verification requests.
 async fn request_api() -> Result<String, Box<dyn std::error::Error>> {
     debug!("requesting IBP API token");
@@ -485,7 +505,7 @@ async fn request_api() -> Result<String, Box<dyn std::error::Error>> {
 
     let response = client
         .post(api_url)
-        .form(&payload)  // <-- just switch from .json() to .form()
+        .form(&payload) // <-- just switch from .json() to .form()
         .send()
         .await?;
 
@@ -499,17 +519,16 @@ async fn request_api() -> Result<String, Box<dyn std::error::Error>> {
     } else {
         Err(format!("Request failed with status: {}", response.status()).into())
     }
-
 }
 
 /// Verifies a user's IBP ID via a scanned QR code image.
-/// 
+///
 /// Decodes the QR, obtains an API key from IBP, and performs the verification request.
 pub async fn verify_id(req: web::Json<Base64Request>) -> Result<HttpResponse, ApiError> {
     debug!("verifying ID");
 
-    let base_url = decode_qr(&req.data)
-        .map_err(|e| ApiError::BadRequest(format!("QR decode error: {e}")))?;
+    let base_url =
+        decode_qr(&req.data).map_err(|e| ApiError::BadRequest(format!("QR decode error: {e}")))?;
 
     let key = request_api()
         .await
@@ -525,13 +544,13 @@ pub async fn verify_id(req: web::Json<Base64Request>) -> Result<HttpResponse, Ap
 
     match response.status().as_u16() {
         200 => {
-            let body = response
-                .text()
-                .await
-                .map_err(|e| ApiError::Upstream(format!("Failed to read IBP response body: {e}")))?;
+            let body = response.text().await.map_err(|e| {
+                ApiError::Upstream(format!("Failed to read IBP response body: {e}"))
+            })?;
 
-            let data = parse_ibp_verification_html(&body)
-                .map_err(|e| ApiError::Upstream(format!("Failed to parse IBP verification page: {e}")))?;
+            let data = parse_ibp_verification_html(&body).map_err(|e| {
+                ApiError::Upstream(format!("Failed to parse IBP verification page: {e}"))
+            })?;
 
             let photo_base64 = match &data.photo_url {
                 Some(url) => fetch_photo_as_base64(url).await,
@@ -552,83 +571,21 @@ pub async fn verify_id(req: web::Json<Base64Request>) -> Result<HttpResponse, Ap
             photo_url: None,
             photo_base64: None,
         })),
-        other => Err(ApiError::Upstream(format!("Unexpected status code: {other}"))),
+        other => Err(ApiError::Upstream(format!(
+            "Unexpected status code: {other}"
+        ))),
     }
 }
 
-/// Digitally signs lawyer metadata for Nostr.
-///
-/// Hashes the custom metadata, adds attestation and other tags, and sets the event kind to 10777.
-pub async fn sign_lawyer(
-    mut event: web::Json<NostrEventPayload>,
-) -> Result<HttpResponse, ApiError> {
-    // Verify jwt token
-    // let claims = match check_auth(&req) {
-    //     Ok(claims) => claims,
-    //     Err(resp) => return resp, // Unauthorized if token is missing/invalid
-    // };
-
-    debug!(event = ?event, "received event");
-
-    // Add is_lawyer attribute to tags
-    // if let Err(e) = event.add_as_lawyer() {
-    //     return HttpResponse::BadRequest().body(format!("Error adding lawyer metadata: {}", e));
-    // }
-
-    // CustomMetadata for signing the needed properties
-    let mut metadata = event
-        .to_custom_metadata_struct_with_sig()
-        .map_err(|e| ApiError::BadRequest(format!("Error converting metadata: {e}")))?
-        .0;
-
-    let message_digest = hash_metadata(&metadata).map_err(|e| {
-        error!(error = ?e, "error serializing custom metadata");
-        ApiError::Internal("Error serializing custom metadata".into())
-    })?;
-
-    let signature = sign_hash(&message_digest).map_err(|err| {
-        error!(error = %err, "signing failed");
-        ApiError::Internal("Signing failed".into())
-    })?;
-
-    let signature_string = hex::encode(signature.serialize());
-
-    // Add the verified_by tag (npub who verified)
-    metadata.tags.push(vec![
-        "verified_by".to_string(),
-        "npub1q4eg9xkd2mck5wkk90dhwrmw0pqxd503rtqhdak4z9ejjr74sgnsksx0f9".to_string(),
-    ]);
-
-    // Add the is_lawyer tag (verified lawyer)
-    metadata.tags.push(vec![
-        "attr".to_string(), 
-        "is_lawyer".to_string(), 
-        "true".to_string()
-    ]);
-
-    // Add the domain which it was verified
-    metadata.tags.push(vec![
-        "Domain:".to_string(),
-        "localhost.test".to_string(),
-    ]);
-
-    // Add the attestation tag
-    metadata.tags.push(vec![
-        "attestation".to_string(),
-        "autodrafter_signature".to_string(),
-        signature_string,
-    ]);
-
-    // Add the attributes and attestation tags on the event struct
-    event.tags = metadata.tags;
-    event.kind = 10777;
-
-    // Respond to the client
-    Ok(HttpResponse::Ok().json(event))
-}
+// NOTE: The former `sign_lawyer` handler (a standalone client-callable endpoint
+// that returned an AUTODRAFTER_SECRET-signed kind-10777 "verified lawyer"
+// attestation) has been removed. It was an open attestation oracle, and badge
+// issuance is now driven entirely server-side from the approval chokepoint
+// (`approve_lawyer` → `services::nostr_badge::publish_lawyer_badge`), where the
+// event is Host-authored and signed with the Host operator key.
 
 /// Verifies the attestation signature on a lawyer metadata event.
-/// 
+///
 /// Checks the signature against the AUTODRAFTER_SECRET's public key.
 pub async fn verify_attribute(
     _req: HttpRequest,
@@ -662,7 +619,7 @@ pub async fn verify_attribute(
 }
 
 /// Hashes custom metadata for signing.
-/// 
+///
 /// Serializes the metadata to JSON and returns a SHA256 digest.
 fn hash_metadata(metadata: &CustomMetadata) -> Result<Message, Box<dyn std::error::Error>> {
     let metadata_string = match serde_json::to_string(metadata) {
@@ -697,7 +654,11 @@ fn create_secp() -> Result<(Secp256k1<All>, Keypair), String> {
 
         let sk = match SecpSecretKey::from_str(sk_str) {
             Ok(sk) => sk,
-            Err(e) => return Err(format!("AUTODRAFTER_SECRET is not a valid secp256k1 secret key: {e}")),
+            Err(e) => {
+                return Err(format!(
+                    "AUTODRAFTER_SECRET is not a valid secp256k1 secret key: {e}"
+                ))
+            }
         };
 
         Keypair::from_secret_key(&secp, &sk)
@@ -969,6 +930,8 @@ mod ibp_photo_fetch_tests {
         let url = format!("{}/photo.jpg", server.uri());
         let result = fetch_photo_as_base64(&url).await;
 
-        assert!(result.unwrap_or_default().starts_with("data:image/jpeg;base64,"));
+        assert!(result
+            .unwrap_or_default()
+            .starts_with("data:image/jpeg;base64,"));
     }
 }

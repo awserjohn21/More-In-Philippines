@@ -1,17 +1,15 @@
+use paywall::services::btcpay::{
+    create_btcpay_onchain_payment, get_btcpay_onchain_payment, record_btcpay_forward_error,
+    update_btcpay_onchain_received,
+};
 use sqlx::{postgres::PgPoolOptions, Pool, Postgres};
 use std::env;
-use paywall::services::btcpay::{
-    create_btcpay_onchain_payment,
-    update_btcpay_onchain_received,
-    get_btcpay_onchain_payment,
-    record_btcpay_forward_error,
-};
 
 async fn init_test_db() -> Pool<Postgres> {
     dotenv::dotenv().ok();
 
-    let database_url = env::var("DATABASE_URL")
-        .expect("DATABASE_URL must be set for end-to-end tests");
+    let database_url =
+        env::var("DATABASE_URL").expect("DATABASE_URL must be set for end-to-end tests");
 
     let pool = PgPoolOptions::new()
         .max_connections(1)
@@ -56,9 +54,7 @@ async fn init_test_db() -> Pool<Postgres> {
 fn unique_invoice_id() -> String {
     format!(
         "test-invoice-{}",
-        chrono::Utc::now()
-            .timestamp_nanos_opt()
-            .unwrap_or_default()
+        chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
     )
 }
 
@@ -115,17 +111,9 @@ async fn btcpay_onchain_update_and_error_recording() {
     .await
     .expect("create_btcpay_onchain_payment failed");
 
-    update_btcpay_onchain_received(
-        &pool,
-        payment_id,
-        "txid123",
-        10_000,
-        1_000,
-        9_000,
-        true,
-    )
-    .await
-    .expect("update_btcpay_onchain_received failed");
+    update_btcpay_onchain_received(&pool, payment_id, "txid123", 10_000, 1_000, 9_000, true)
+        .await
+        .expect("update_btcpay_onchain_received failed");
 
     record_btcpay_forward_error(&pool, payment_id, "insufficient funds")
         .await

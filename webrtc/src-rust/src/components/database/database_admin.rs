@@ -1,16 +1,19 @@
-use actix_web::{web, HttpResponse, HttpRequest};
+use actix_web::{web, HttpRequest, HttpResponse};
 use tracing::error;
 
+use crate::components::authentication::global_auth::claims_from_req;
 use crate::components::errors::ApiError;
 use crate::components::structs::auth::UserInfo;
-use crate::components::structs::database::{RoomInfo, DataInfo, RequestApproval};
-use crate::components::authentication::global_auth::claims_from_req;
+use crate::components::structs::database::{DataInfo, RequestApproval, RoomInfo};
 
 /// Fetches information for the currently authenticated user.
 ///
 /// Returns a JSON response containing the user's ID, npub, and lawyer status.
 /// Requires a valid Bearer token.
-pub async fn get_user_info(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> Result<HttpResponse, ApiError> {
+pub async fn get_user_info(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+) -> Result<HttpResponse, ApiError> {
     let claims = claims_from_req(&req);
 
     let result = sqlx::query_as!(
@@ -35,7 +38,10 @@ pub async fn get_user_info(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> R
 ///
 /// Returns room details (ID, name, user count, active status) in JSON format.
 /// Requires a valid Bearer token.
-pub async fn get_user_room(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> Result<HttpResponse, ApiError> {
+pub async fn get_user_room(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+) -> Result<HttpResponse, ApiError> {
     let claims = claims_from_req(&req);
 
     let result = sqlx::query_as!(
@@ -57,12 +63,12 @@ pub async fn get_user_room(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> R
 }
 
 /// Fetches ticket data associated with the authenticated lawyer.
-/// 
+///
 /// Returns a list of `DataInfo` objects (tickets) in JSON format.
 /// Requires a valid Bearer token.
 pub async fn get_data(
     req: HttpRequest,
-    pool: web::Data<sqlx::PgPool>
+    pool: web::Data<sqlx::PgPool>,
 ) -> Result<HttpResponse, ApiError> {
     let claims = claims_from_req(&req);
 
@@ -83,12 +89,12 @@ pub async fn get_data(
 }
 
 /// Fetches pending approval requests for the authenticated lawyer.
-/// 
+///
 /// Returns a list of `RequestApproval` objects in JSON format.
 /// Requires a valid Bearer token.
-pub async fn fetch_approvals (
+pub async fn fetch_approvals(
     req: HttpRequest,
-    pool: web::Data<sqlx::PgPool>
+    pool: web::Data<sqlx::PgPool>,
 ) -> Result<HttpResponse, ApiError> {
     let claims = claims_from_req(&req);
 
@@ -140,7 +146,6 @@ pub async fn approve_request(
 
     Ok(HttpResponse::Ok().json(serde_json::json!({ "message": "Approved" })))
 }
-
 
 /// Rejects a specific approval request.
 ///

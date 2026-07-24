@@ -15,7 +15,7 @@ interface TabPermissionRow {
 const ROLES = ["super_admin", "tech_admin", "paralegal"];
 const TAB_KEYS = [
   "lawyers", "certifications", "tickets", "schedule",
-  "techadmin_calendar", "accounts", "logs", "tab_permissions",
+  "techadmin_calendar", "accounts", "logs", "tab_permissions", "badge",
 ];
 
 /**

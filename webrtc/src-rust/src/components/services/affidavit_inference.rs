@@ -8,12 +8,8 @@ use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
 use super::screening_inference::{
-    detect_notary_seal_in_embossed,
-    enhance_for_dry_seal,
-    InferenceClient,
-    InferenceError,
-    InferenceOutcome,
-    SealDetectionResult,
+    detect_notary_seal_in_embossed, enhance_for_dry_seal, InferenceClient, InferenceError,
+    InferenceOutcome, SealDetectionResult,
 };
 use crate::components::api::aws::presign_document_key;
 
@@ -22,18 +18,18 @@ use crate::components::api::aws::presign_document_key;
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ComplianceFields {
     pub opening_declaration: bool,
-    pub clause_1_identity:   bool,
-    pub clause_2_standing:   bool,
-    pub clause_3_purpose:    bool,
-    pub clause_4_oath:       bool,
-    pub closing:             bool,
-    pub signature_block:     bool,
+    pub clause_1_identity: bool,
+    pub clause_2_standing: bool,
+    pub clause_3_purpose: bool,
+    pub clause_4_oath: bool,
+    pub closing: bool,
+    pub signature_block: bool,
     /// Notary jurat: “SUBSCRIBED AND SWORN to before me on…” + “NOTARY PUBLIC”.
-    pub notary_jurat:        bool,
+    pub notary_jurat: bool,
     /// Notarial registry entry per 2004 Rules on Notarial Practice (A.M. No. 02-8-13-SC):
     /// Doc. No. / Page No. / Book No. / Series of [year] — the ink-printed paper-trail
     /// companion to the physical dry seal affixed by the notary.
-    pub notary_registry:     bool,
+    pub notary_registry: bool,
 }
 
 impl ComplianceFields {
@@ -82,14 +78,14 @@ pub struct AffidavitComplianceOutcome {
 fn all_false_fields() -> ComplianceFields {
     ComplianceFields {
         opening_declaration: false,
-        clause_1_identity:   false,
-        clause_2_standing:   false,
-        clause_3_purpose:    false,
-        clause_4_oath:       false,
-        closing:             false,
-        signature_block:     false,
-        notary_jurat:        false,
-        notary_registry:     false,
+        clause_1_identity: false,
+        clause_2_standing: false,
+        clause_3_purpose: false,
+        clause_4_oath: false,
+        closing: false,
+        signature_block: false,
+        notary_jurat: false,
+        notary_registry: false,
     }
 }
 
@@ -105,12 +101,12 @@ fn is_illegibility_reason(reason: &str) -> bool {
         || r.contains("cannot read")
         || r.contains("unreadable")
         || r.contains("unclear")
-    || r.contains("fragmented")
-    || r.contains("blurred")
-    || r.contains("blurry")
-    || r.contains("old scanned")
-    || r.contains("insufficient detail")
-    || r.contains("lacking specific")
+        || r.contains("fragmented")
+        || r.contains("blurred")
+        || r.contains("blurry")
+        || r.contains("old scanned")
+        || r.contains("insufficient detail")
+        || r.contains("lacking specific")
         || r.contains("not legible")
         || r.contains("not readable")
 }
@@ -289,7 +285,11 @@ pub async fn run_affidavit_screening<C: InferenceClient>(
     info!(
         "[affidavit] got {} bytes for key={} full_name={}",
         img_bytes.len(),
-        if affidavit_key.starts_with("data:") { "<base64-pg>" } else { affidavit_key },
+        if affidavit_key.starts_with("data:") {
+            "<base64-pg>"
+        } else {
+            affidavit_key
+        },
         full_name
     );
 
@@ -299,9 +299,7 @@ pub async fn run_affidavit_screening<C: InferenceClient>(
         Ok(result) => {
             info!(
                 "[affidavit] seal detection: status={:?} confidence={:.2} reason={}",
-                result.status,
-                result.confidence,
-                result.reason
+                result.status, result.confidence, result.reason
             );
             Some(result)
         }
@@ -336,14 +334,14 @@ pub async fn run_affidavit_screening<C: InferenceClient>(
         };
     }
     log_field!("opening_declaration", fields.opening_declaration);
-    log_field!("clause_1_identity",   fields.clause_1_identity);
-    log_field!("clause_2_standing",   fields.clause_2_standing);
-    log_field!("clause_3_purpose",    fields.clause_3_purpose);
-    log_field!("clause_4_oath",       fields.clause_4_oath);
-    log_field!("closing",             fields.closing);
-    log_field!("signature_block",     fields.signature_block);
-    log_field!("notary_jurat",        fields.notary_jurat);
-    log_field!("notary_registry",     fields.notary_registry);
+    log_field!("clause_1_identity", fields.clause_1_identity);
+    log_field!("clause_2_standing", fields.clause_2_standing);
+    log_field!("clause_3_purpose", fields.clause_3_purpose);
+    log_field!("clause_4_oath", fields.clause_4_oath);
+    log_field!("closing", fields.closing);
+    log_field!("signature_block", fields.signature_block);
+    log_field!("notary_jurat", fields.notary_jurat);
+    log_field!("notary_registry", fields.notary_registry);
 
     // 5. Derive label from fields (don't trust model label directly — it may hallucinate).
     //    If all fields are false AND the model's reason describes an image-quality failure
@@ -367,15 +365,33 @@ pub async fn run_affidavit_screening<C: InferenceClient>(
 
     let missing: Vec<&str> = {
         let mut m = Vec::new();
-        if !fields.opening_declaration { m.push("opening_declaration"); }
-        if !fields.clause_1_identity   { m.push("clause_1_identity"); }
-        if !fields.clause_2_standing   { m.push("clause_2_standing"); }
-        if !fields.clause_3_purpose    { m.push("clause_3_purpose"); }
-        if !fields.clause_4_oath       { m.push("clause_4_oath"); }
-        if !fields.closing             { m.push("closing"); }
-        if !fields.signature_block     { m.push("signature_block"); }
-        if !fields.notary_jurat        { m.push("notary_jurat"); }
-        if !fields.notary_registry     { m.push("notary_registry"); }
+        if !fields.opening_declaration {
+            m.push("opening_declaration");
+        }
+        if !fields.clause_1_identity {
+            m.push("clause_1_identity");
+        }
+        if !fields.clause_2_standing {
+            m.push("clause_2_standing");
+        }
+        if !fields.clause_3_purpose {
+            m.push("clause_3_purpose");
+        }
+        if !fields.clause_4_oath {
+            m.push("clause_4_oath");
+        }
+        if !fields.closing {
+            m.push("closing");
+        }
+        if !fields.signature_block {
+            m.push("signature_block");
+        }
+        if !fields.notary_jurat {
+            m.push("notary_jurat");
+        }
+        if !fields.notary_registry {
+            m.push("notary_registry");
+        }
         m
     };
 
@@ -446,23 +462,25 @@ fn extract_compliance_fields(outcome: &InferenceOutcome) -> ComplianceFields {
 
     info!(
         "[affidavit] field-based path: label='{}' confidence={:.2} observed='{}'",
-        outcome.label,
-        outcome.confidence,
-        outcome.observed,
+        outcome.label, outcome.confidence, outcome.observed,
     );
 
     let get = |key: &str| -> bool {
-        outcome.extra.get(key).and_then(|v| v.as_bool()).unwrap_or(false)
+        outcome
+            .extra
+            .get(key)
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
     };
     ComplianceFields {
         opening_declaration: get("opening_declaration"),
-        clause_1_identity:   get("clause_1_identity"),
-        clause_2_standing:   get("clause_2_standing"),
-        clause_3_purpose:    get("clause_3_purpose"),
-        clause_4_oath:       get("clause_4_oath"),
-        closing:             get("closing"),
-        signature_block:     get("signature_block"),
-        notary_jurat:        get("notary_jurat"),
-        notary_registry:     get("notary_registry"),
+        clause_1_identity: get("clause_1_identity"),
+        clause_2_standing: get("clause_2_standing"),
+        clause_3_purpose: get("clause_3_purpose"),
+        clause_4_oath: get("clause_4_oath"),
+        closing: get("closing"),
+        signature_block: get("signature_block"),
+        notary_jurat: get("notary_jurat"),
+        notary_registry: get("notary_registry"),
     }
 }

@@ -112,7 +112,7 @@ pub async fn verify_tech_admin_login(
                 },
             )
             .await;
-            return error_response(StatusCode::FORBIDDEN, "Not a tech admin", "NOT_TECH_ADMIN")
+            return error_response(StatusCode::FORBIDDEN, "Not a tech admin", "NOT_TECH_ADMIN");
         }
         Err(e) => {
             error!(error = ?e, "[TECH_ADMIN] DB error during login");

@@ -82,7 +82,12 @@ impl BtcPayClient {
             .build()
             .unwrap_or_else(|_| Client::new());
 
-        Self { http_client, base_url, api_key, store_id }
+        Self {
+            http_client,
+            base_url,
+            api_key,
+            store_id,
+        }
     }
 
     fn auth_header(&self) -> String {
@@ -104,7 +109,8 @@ impl BtcPayClient {
 
         let amount_msats = (amount_sats as i64) * 1000;
 
-        let response = self.http_client
+        let response = self
+            .http_client
             .post(&url)
             .header("Authorization", self.auth_header())
             .header("Content-Type", "application/json")
@@ -120,10 +126,15 @@ impl BtcPayClient {
         if !response.status().is_success() {
             let status = response.status();
             let body = response.text().await.unwrap_or_default();
-            return Err(format!("BTCPay Lightning invoice error {}: {}", status, body));
+            return Err(format!(
+                "BTCPay Lightning invoice error {}: {}",
+                status, body
+            ));
         }
 
-        let invoice: BtcPayLightningInvoice = response.json().await
+        let invoice: BtcPayLightningInvoice = response
+            .json()
+            .await
             .map_err(|e| format!("Failed to parse Lightning invoice: {}", e))?;
 
         // FIX: guard slice to avoid panic if hash is short
@@ -142,7 +153,8 @@ impl BtcPayClient {
             self.base_url, self.store_id, payment_hash
         );
 
-        let response = self.http_client
+        let response = self
+            .http_client
             .get(&url)
             .header("Authorization", self.auth_header())
             .send()
@@ -155,7 +167,9 @@ impl BtcPayClient {
             return Err(format!("BTCPay status check error {}: {}", status, body));
         }
 
-        response.json::<BtcPayLightningStatus>().await
+        response
+            .json::<BtcPayLightningStatus>()
+            .await
             .map_err(|e| format!("Failed to parse Lightning status: {}", e))
     }
 
@@ -172,7 +186,8 @@ impl BtcPayClient {
         let preview = &bolt11[..bolt11.len().min(20)];
         println!("💸 Paying Lightning invoice via BTCPay: {}...", preview);
 
-        let response = self.http_client
+        let response = self
+            .http_client
             .post(&url)
             .header("Authorization", self.auth_header())
             .header("Content-Type", "application/json")
@@ -200,12 +215,10 @@ impl BtcPayClient {
     // ==================== On-chain Methods ====================
 
     pub async fn create_onchain_invoice(&self) -> Result<(String, String), String> {
-        let url = format!(
-            "{}/api/v1/stores/{}/invoices",
-            self.base_url, self.store_id
-        );
+        let url = format!("{}/api/v1/stores/{}/invoices", self.base_url, self.store_id);
 
-        let response = self.http_client
+        let response = self
+            .http_client
             .post(&url)
             .header("Authorization", self.auth_header())
             .header("Content-Type", "application/json")
@@ -224,10 +237,15 @@ impl BtcPayClient {
         if !response.status().is_success() {
             let status = response.status();
             let body = response.text().await.unwrap_or_default();
-            return Err(format!("BTCPay on-chain invoice error {}: {}", status, body));
+            return Err(format!(
+                "BTCPay on-chain invoice error {}: {}",
+                status, body
+            ));
         }
 
-        let invoice: BtcPayInvoice = response.json().await
+        let invoice: BtcPayInvoice = response
+            .json()
+            .await
             .map_err(|e| format!("Failed to parse invoice: {}", e))?;
 
         let invoice_id = invoice.id.clone();
@@ -236,7 +254,10 @@ impl BtcPayClient {
 
         let address = self.get_onchain_address(&invoice_id).await?;
 
-        println!("✅ BTCPay on-chain invoice {} → address {}", invoice_id, address);
+        println!(
+            "✅ BTCPay on-chain invoice {} → address {}",
+            invoice_id, address
+        );
 
         Ok((invoice_id, address))
     }
@@ -247,7 +268,8 @@ impl BtcPayClient {
             self.base_url, self.store_id, invoice_id
         );
 
-        let response = self.http_client
+        let response = self
+            .http_client
             .get(&url)
             .header("Authorization", self.auth_header())
             .send()
@@ -260,13 +282,17 @@ impl BtcPayClient {
             return Err(format!("BTCPay payment methods error {}: {}", status, body));
         }
 
-        let methods: Vec<BtcPayPaymentMethod> = response.json().await
+        let methods: Vec<BtcPayPaymentMethod> = response
+            .json()
+            .await
             .map_err(|e| format!("Failed to parse payment methods: {}", e))?;
 
         let chain_method = methods
             .into_iter()
             .find(|m| m.payment_method_id == "BTC-CHAIN" || m.payment_method_id == "BTC")
-            .ok_or_else(|| "No on-chain payment method found (tried BTC-CHAIN and BTC)".to_string())?;
+            .ok_or_else(|| {
+                "No on-chain payment method found (tried BTC-CHAIN and BTC)".to_string()
+            })?;
 
         Ok(chain_method.destination)
     }
@@ -277,7 +303,8 @@ impl BtcPayClient {
             self.base_url, self.store_id, invoice_id
         );
 
-        let inv_resp = self.http_client
+        let inv_resp = self
+            .http_client
             .get(&inv_url)
             .header("Authorization", self.auth_header())
             .send()
@@ -288,7 +315,9 @@ impl BtcPayClient {
             return Err(format!("Invoice check error: {}", inv_resp.status()));
         }
 
-        let invoice: BtcPayInvoice = inv_resp.json().await
+        let invoice: BtcPayInvoice = inv_resp
+            .json()
+            .await
             .map_err(|e| format!("Failed to parse invoice status: {}", e))?;
 
         if invoice.status == "Expired" || invoice.status == "Invalid" {
@@ -305,7 +334,8 @@ impl BtcPayClient {
             self.base_url, self.store_id, invoice_id
         );
 
-        let pm_resp = self.http_client
+        let pm_resp = self
+            .http_client
             .get(&pm_url)
             .header("Authorization", self.auth_header())
             .send()
@@ -321,7 +351,9 @@ impl BtcPayClient {
             });
         }
 
-        let methods: Vec<BtcPayPaymentMethod> = pm_resp.json().await
+        let methods: Vec<BtcPayPaymentMethod> = pm_resp
+            .json()
+            .await
             .map_err(|e| format!("Failed to parse payment methods: {}", e))?;
 
         let chain_method = methods
@@ -363,7 +395,10 @@ impl BtcPayClient {
             return Err("Invalid Bitcoin address".to_string());
         }
         if amount_sats <= 546 {
-            return Err(format!("Amount {} sats is below dust limit (546 sats)", amount_sats));
+            return Err(format!(
+                "Amount {} sats is below dust limit (546 sats)",
+                amount_sats
+            ));
         }
 
         // FIX: correct Greenfield API path — note "OnChain" is case-sensitive (capital O and C)
@@ -375,14 +410,18 @@ impl BtcPayClient {
         let amount_btc = amount_sats as f64 / 100_000_000.0;
         let amount_str = format!("{:.8}", amount_btc);
 
-        println!("📤 Sending {} sats ({} BTC) to {} via BTCPay", amount_sats, amount_str, address);
+        println!(
+            "📤 Sending {} sats ({} BTC) to {} via BTCPay",
+            amount_sats, amount_str, address
+        );
         println!("📡 POST {}", url);
 
         let mut attempts = 0u32;
         loop {
             attempts += 1;
 
-            let response = self.http_client
+            let response = self
+                .http_client
                 .post(&url)
                 .header("Authorization", self.auth_header())
                 .header("Content-Type", "application/json")
@@ -403,11 +442,14 @@ impl BtcPayClient {
 
             match response {
                 Ok(resp) if resp.status().is_success() => {
-                    let tx: BtcPayOnchainTx = resp.json().await
+                    let tx: BtcPayOnchainTx = resp
+                        .json()
+                        .await
                         .map_err(|e| format!("Failed to parse send response: {}", e))?;
 
-                    let txid = tx.transaction_hash
-                        .ok_or_else(|| "BTCPay returned success but no transactionHash".to_string())?;
+                    let txid = tx.transaction_hash.ok_or_else(|| {
+                        "BTCPay returned success but no transactionHash".to_string()
+                    })?;
 
                     println!("✅ On-chain send successful. TxID: {}", txid);
                     return Ok(txid);
@@ -415,9 +457,14 @@ impl BtcPayClient {
                 Ok(resp) => {
                     let status = resp.status();
                     let body = resp.text().await.unwrap_or_default();
-                    let msg = format!("HTTP {} — {}",
+                    let msg = format!(
+                        "HTTP {} — {}",
                         status,
-                        if body.is_empty() { "no body".to_string() } else { body }
+                        if body.is_empty() {
+                            "no body".to_string()
+                        } else {
+                            body
+                        }
                     );
                     if attempts >= 3 {
                         return Err(format!(
@@ -434,7 +481,10 @@ impl BtcPayClient {
                 }
                 Err(e) => {
                     if attempts >= 3 {
-                        return Err(format!("BTCPay network error after {} attempts: {}", attempts, e));
+                        return Err(format!(
+                            "BTCPay network error after {} attempts: {}",
+                            attempts, e
+                        ));
                     }
                     eprintln!("⚠️ Attempt {}/3 error: {}", attempts, e);
                 }
@@ -508,7 +558,8 @@ fn decode_lnurl_bech32(lnurl: &str) -> Result<String, String> {
     let lower = lnurl.to_lowercase();
 
     // bech32 format: <hrp> "1" <payload> <checksum(6)>
-    let sep = lower.rfind('1')
+    let sep = lower
+        .rfind('1')
         .ok_or("Invalid LNURL bech32: missing '1' separator")?;
 
     let data_part = &lower[sep + 1..];
@@ -524,7 +575,9 @@ fn decode_lnurl_bech32(lnurl: &str) -> Result<String, String> {
     // Each character → 5-bit value
     let mut five_bit: Vec<u8> = Vec::with_capacity(payload.len());
     for ch in payload.bytes() {
-        let pos = CHARSET.iter().position(|&c| c == ch)
+        let pos = CHARSET
+            .iter()
+            .position(|&c| c == ch)
             .ok_or_else(|| format!("Invalid bech32 character: '{}'", ch as char))?;
         five_bit.push(pos as u8);
     }
@@ -542,8 +595,8 @@ fn decode_lnurl_bech32(lnurl: &str) -> Result<String, String> {
         }
     }
 
-    let url = String::from_utf8(bytes)
-        .map_err(|e| format!("LNURL decoded to invalid UTF-8: {}", e))?;
+    let url =
+        String::from_utf8(bytes).map_err(|e| format!("LNURL decoded to invalid UTF-8: {}", e))?;
 
     if !url.starts_with("http") {
         return Err(format!(
@@ -594,7 +647,7 @@ pub async fn create_btcpay_onchain_payment(
         (lawyer_id, btcpay_invoice_id, address, paid, forwarded, created_at, expires_at)
         VALUES ($1, $2, $3, FALSE, FALSE, CURRENT_TIMESTAMP, $4)
         RETURNING id
-        "#
+        "#,
     )
     .bind(lawyer_id)
     .bind(&btcpay_invoice_id)
@@ -652,7 +705,7 @@ pub async fn get_btcpay_onchain_payment(
                created_at, paid_at, forwarded_at, expires_at
         FROM btcpay_onchain_payments
         WHERE id = $1
-        "#
+        "#,
     )
     .bind(payment_id)
     .fetch_optional(db)
@@ -671,7 +724,7 @@ pub async fn record_btcpay_forward_error(
             forward_attempts = COALESCE(forward_attempts, 0) + 1,
             last_forward_attempt = CURRENT_TIMESTAMP
         WHERE id = $2
-        "#
+        "#,
     )
     .bind(error)
     .bind(payment_id)
@@ -688,9 +741,14 @@ pub async fn forward_onchain_to_lawyer(
     lawyer_id: i32,
     amount_sats: i64,
 ) -> Result<(), String> {
-    println!("🔄 Forwarding payment #{} to lawyer #{}", payment_id, lawyer_id);
+    println!(
+        "🔄 Forwarding payment #{} to lawyer #{}",
+        payment_id, lawyer_id
+    );
 
-    let mut tx = db.begin().await
+    let mut tx = db
+        .begin()
+        .await
         .map_err(|e| format!("Failed to start transaction: {}", e))?;
 
     let row = sqlx::query("SELECT onchain_address FROM users WHERE id = $1 FOR UPDATE")
@@ -700,7 +758,8 @@ pub async fn forward_onchain_to_lawyer(
         .map_err(|e| format!("DB error: {}", e))?;
 
     let lawyer_address: String = match row {
-        Some(r) => r.try_get("onchain_address")
+        Some(r) => r
+            .try_get("onchain_address")
             .map_err(|_| format!("Lawyer #{} has no onchain_address column", lawyer_id))?,
         None => {
             let _ = tx.rollback().await;
@@ -713,15 +772,14 @@ pub async fn forward_onchain_to_lawyer(
         return Err(format!("Lawyer #{} has no onchain_address set", lawyer_id));
     }
 
-    let already_forwarded = sqlx::query(
-        "SELECT forwarded FROM btcpay_onchain_payments WHERE id = $1 FOR UPDATE"
-    )
-    .bind(payment_id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(|e| format!("DB error: {}", e))?
-    .map(|r| r.get::<bool, _>("forwarded"))
-    .unwrap_or(false);
+    let already_forwarded =
+        sqlx::query("SELECT forwarded FROM btcpay_onchain_payments WHERE id = $1 FOR UPDATE")
+            .bind(payment_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| format!("DB error: {}", e))?
+            .map(|r| r.get::<bool, _>("forwarded"))
+            .unwrap_or(false);
 
     if already_forwarded {
         let _ = tx.rollback().await;
@@ -747,7 +805,7 @@ pub async fn forward_onchain_to_lawyer(
             forward_error = NULL
         WHERE id = $2 AND forwarded = FALSE
         RETURNING id
-        "#
+        "#,
     )
     .bind(&forward_txid)
     .bind(payment_id)
@@ -756,10 +814,16 @@ pub async fn forward_onchain_to_lawyer(
     .map_err(|e| format!("Failed to mark forwarded: {}", e))?;
 
     if marked.is_none() {
-        return Err(format!("Payment #{} already forwarded by another process", payment_id));
+        return Err(format!(
+            "Payment #{} already forwarded by another process",
+            payment_id
+        ));
     }
 
-    println!("✅ Payment #{} forwarded. TxID: {}", payment_id, forward_txid);
+    println!(
+        "✅ Payment #{} forwarded. TxID: {}",
+        payment_id, forward_txid
+    );
     Ok(())
 }
 
@@ -857,15 +921,20 @@ pub async fn forward_lightning_to_lawyer(
     lawyer_wallet: &str,
     amount_sats: i32,
 ) -> Result<(), String> {
-    println!("🔄 Forwarding {} sats to lawyer wallet: {}", amount_sats, lawyer_wallet);
+    println!(
+        "🔄 Forwarding {} sats to lawyer wallet: {}",
+        amount_sats, lawyer_wallet
+    );
 
     // Claim the invoice before doing any network work. This increments the
     // attempt counter (so every failure path counts toward the retry cap) and
     // skips the forward if the row was already forwarded — no double-pay.
-    if !claim_lightning_forward(db, invoice_id)
-        .await
-        .map_err(|e| format!("Failed to claim invoice {} for forwarding: {}", invoice_id, e))?
-    {
+    if !claim_lightning_forward(db, invoice_id).await.map_err(|e| {
+        format!(
+            "Failed to claim invoice {} for forwarding: {}",
+            invoice_id, e
+        )
+    })? {
         println!("↩️  Invoice {} already forwarded — skipping", invoice_id);
         return Ok(());
     }
@@ -888,7 +957,8 @@ pub async fn forward_lightning_to_lawyer(
     if !info_status.is_success() {
         return Err(format!(
             "LNURL endpoint returned HTTP {}\nURL: {}\nBody: {}",
-            info_status, endpoint,
+            info_status,
+            endpoint,
             &info_body[..info_body.len().min(200)]
         ));
     }
@@ -909,7 +979,8 @@ pub async fn forward_lightning_to_lawyer(
         }
     })?;
 
-    let callback = info.get("callback")
+    let callback = info
+        .get("callback")
         .and_then(|v| v.as_str())
         .ok_or_else(|| format!("LNURL response missing 'callback' field. Got: {}", info))?;
 
@@ -940,20 +1011,29 @@ pub async fn forward_lightning_to_lawyer(
     let inv_body = inv_resp.text().await.unwrap_or_default();
 
     if !inv_status.is_success() {
-        return Err(format!("LNURL callback returned HTTP {}: {}", inv_status, inv_body));
+        return Err(format!(
+            "LNURL callback returned HTTP {}: {}",
+            inv_status, inv_body
+        ));
     }
 
     let inv_json: serde_json::Value = serde_json::from_str(&inv_body).map_err(|_| {
-        format!("LNURL callback did not return JSON: '{}'",
-            &inv_body[..inv_body.len().min(120)])
+        format!(
+            "LNURL callback did not return JSON: '{}'",
+            &inv_body[..inv_body.len().min(120)]
+        )
     })?;
 
-    let lawyer_bolt11 = inv_json.get("pr")
+    let lawyer_bolt11 = inv_json
+        .get("pr")
         .and_then(|v| v.as_str())
         .ok_or_else(|| format!("LNURL callback missing 'pr' field. Got: {}", inv_json))?
         .to_string();
 
-    println!("📄 Got lawyer invoice: {}...", &lawyer_bolt11[..lawyer_bolt11.len().min(30)]);
+    println!(
+        "📄 Got lawyer invoice: {}...",
+        &lawyer_bolt11[..lawyer_bolt11.len().min(30)]
+    );
 
     // Step 3: Persist lawyer invoice
     sqlx::query("UPDATE invoices SET lawyer_invoice = $1 WHERE id = $2")
@@ -992,7 +1072,8 @@ pub async fn forward_lightning_to_lawyer(
 // ==================== Table Init ====================
 
 pub async fn init_btcpay_onchain_table(db: &Pool<Postgres>) -> Result<(), sqlx::Error> {
-    sqlx::query(r#"
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS btcpay_onchain_payments (
             id SERIAL PRIMARY KEY,
             lawyer_id INTEGER NOT NULL,
@@ -1013,18 +1094,29 @@ pub async fn init_btcpay_onchain_table(db: &Pool<Postgres>) -> Result<(), sqlx::
             forwarded_at TIMESTAMPTZ,
             expires_at TIMESTAMPTZ NOT NULL
         )
-    "#).execute(db).await?;
+    "#,
+    )
+    .execute(db)
+    .await?;
 
-    sqlx::query(r#"
+    sqlx::query(
+        r#"
         CREATE INDEX IF NOT EXISTS idx_btcpay_forward_ready
         ON btcpay_onchain_payments(paid, forwarded)
         WHERE forwarded = FALSE
-    "#).execute(db).await?;
+    "#,
+    )
+    .execute(db)
+    .await?;
 
-    sqlx::query(r#"
+    sqlx::query(
+        r#"
         CREATE INDEX IF NOT EXISTS idx_btcpay_invoice_id
         ON btcpay_onchain_payments(btcpay_invoice_id)
-    "#).execute(db).await?;
+    "#,
+    )
+    .execute(db)
+    .await?;
 
     // Idempotent migration for a pre-existing table (mirrors db/migrations/004_payment_utc_timestamps.sql)
     // so a running dev environment picks up the timestamptz conversion without a manual step.

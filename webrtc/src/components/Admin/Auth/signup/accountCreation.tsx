@@ -16,7 +16,7 @@ import { API_URL } from "../../../../config/api";
 import { generateSecretKey, getPublicKey, nip19 } from "nostr-tools";
 import { useAffidavitState, useIdState } from "../../../States/AuthStates";
 import { CountryOption, COUNTRIES } from "../../../Utils/countries";
-import { publishBadge, publishMetadata } from "../../../Utils/NostrUtilsMan";
+import { publishMetadata } from "../../../Utils/NostrUtilsMan";
 import { showAlert } from "../../../Utils/AlertContext";
 import { extractApiError } from "../../../Utils/apiClient";
 
@@ -89,7 +89,6 @@ const AccountCreation = () => {
         const publicKey = getPublicKey(privateKey);
         const newNsec = nip19.nsecEncode(privateKey);
         const newNpub = nip19.npubEncode(publicKey);
-        const pubkeyHex = getPublicKey(privateKey);
 
         try {
             // No live-check photo exists yet at this point (see file header) — profile
@@ -102,24 +101,23 @@ const AccountCreation = () => {
 
             setFormData("npub", newNpub);
 
+            // The verified-lawyer badge (kind 10777) is NO LONGER published here.
+            // A badge attests that the platform has vouched for this account, so it
+            // must only be issued once a Super Admin / Paralegal approves the
+            // application — issuance now happens server-side from the approval
+            // chokepoint. Publishing it at signup would broadcast an
+            // MIL-Online-attested lawyer claim for an unvetted account.
+            // Only the public profile metadata (kind 0) is published now.
             try {
-                const badge = await axios.post(`${API_URL}/api/badge`, {
-                    content: "",
-                    kind: 10777,
-                    created_at: Math.floor(Date.now() / 1000),
-                    pubkey: pubkeyHex,
-                    tags: [],
-                });
                 await publishMetadata(newNsec, {
                     displayName: formData.fullName,
                     address: formData.address,
                     country: formData.country,
                 });
-                await publishBadge(newNsec, badge.data);
             } catch (postSignupErr) {
-                console.error("[AccountCreation] post-signup publishing failed:", postSignupErr);
+                console.error("[AccountCreation] profile publishing failed:", postSignupErr);
                 showAlert(
-                    "Account created, but badge/profile publishing failed. You can still continue — this can be retried later from your profile.",
+                    "Account created, but profile publishing failed. You can still continue — this can be retried later from your profile.",
                     "warning"
                 );
             }

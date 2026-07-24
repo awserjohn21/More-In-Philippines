@@ -40,7 +40,9 @@ pub struct TechAdminRosterItem {
 // --- Support tickets ---
 
 /// Debian reportbug-style severities, most to least severe.
-pub const VALID_SEVERITIES: &[&str] = &["critical", "grave", "serious", "normal", "minor", "wishlist"];
+pub const VALID_SEVERITIES: &[&str] = &[
+    "critical", "grave", "serious", "normal", "minor", "wishlist",
+];
 
 /// Severities that derive `is_urgent = true` server-side and set the tighter due_date window.
 pub const URGENT_SEVERITIES: &[&str] = &["critical", "grave", "serious"];

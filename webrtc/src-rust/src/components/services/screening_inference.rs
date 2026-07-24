@@ -17,12 +17,16 @@
 //! Image feature vectors are injected in-place at IMAGE_TOKEN_ID positions after
 //! embed_tokens runs, before the first decoder call.
 
-use std::{borrow::Cow, path::Path, sync::{Arc, Mutex}};
+use std::{
+    borrow::Cow,
+    path::Path,
+    sync::{Arc, Mutex},
+};
 use tracing::info;
 
 use ndarray::{s, Array, Array2, Array3, ArrayD, IxDyn};
 use ort::{
-    session::{Session, builder::GraphOptimizationLevel},
+    session::{builder::GraphOptimizationLevel, Session},
     value::{DynValue, Tensor},
 };
 use serde::{Deserialize, Serialize};
@@ -30,24 +34,25 @@ use tokenizers::Tokenizer;
 
 // ── Constants (all verified from model files and Python inspection) ───────────
 
-const IMAGE_TOKEN_ID: i64   = 258_880;
-const IMAGE_SEQ_LEN:  usize = 140;   // vision_encoder_q4.onnx actually outputs 140 rows (confirmed by runtime; processor_config.json value of 280 applies to the non-quantised HF model)
-const BOS_TOKEN:      i64   = 2;
-const EOS_TOKEN_IDS:  &[i64] = &[1, 106, 50];
+const IMAGE_TOKEN_ID: i64 = 258_880;
+const IMAGE_SEQ_LEN: usize = 140; // vision_encoder_q4.onnx actually outputs 140 rows (confirmed by runtime; processor_config.json value of 280 applies to the non-quantised HF model)
+const BOS_TOKEN: i64 = 2;
+const EOS_TOKEN_IDS: &[i64] = &[1, 106, 50];
 const MAX_GEN_TOKENS: usize = 900;
-const NUM_LAYERS:     usize = 15;
+const NUM_LAYERS: usize = 15;
 
 // KV head dimension per layer; layers 4, 9, 14 are 512; all others 256.
-const KV_HEAD_DIMS: [usize; NUM_LAYERS] =
-    [256, 256, 256, 256, 512, 256, 256, 256, 256, 512, 256, 256, 256, 256, 512];
+const KV_HEAD_DIMS: [usize; NUM_LAYERS] = [
+    256, 256, 256, 256, 512, 256, 256, 256, 256, 512, 256, 256, 256, 256, 512,
+];
 
 // Image size that produces exactly 280 tokens after 3×3 pool stride-2.
 const IMG_W: u32 = 480;
 const IMG_H: u32 = 672;
 const PATCH: u32 = 16;
-const PX:    usize = (IMG_W / PATCH) as usize; // 30
-const PY:    usize = (IMG_H / PATCH) as usize; // 42
-const NP:    usize = PX * PY;                  // 1260
+const PX: usize = (IMG_W / PATCH) as usize; // 30
+const PY: usize = (IMG_H / PATCH) as usize; // 42
+const NP: usize = PX * PY; // 1260
 
 const AFFIDAVIT_FIELD_KEYS: &[&str] = &[
     "opening_declaration",
@@ -62,8 +67,7 @@ const AFFIDAVIT_FIELD_KEYS: &[&str] = &[
 ];
 
 // Instruction placed after the 140 image tokens.
-const INSTRUCTION: &str =
-    "\nExamine this image.\n\n\
+const INSTRUCTION: &str = "\nExamine this image.\n\n\
      Q1: Is this a photograph of a person, animal, or real-world scene (not a document)?\n\
      If YES → label must be \"not_certificate_of_indigency\".\n\n\
      Q2: If it is a document, read the title printed at the very top of the page.\n\
@@ -126,12 +130,12 @@ pub(crate) const AFFIDAVIT_OCR_INSTRUCTION: &str =
 
 // Special-token id sequences (verified via Python tokenizer.json analysis):
 //   <start_of_turn>user\n
-const TURN_USER: &[i64] =
-    &[236820, 3041, 236779, 1340, 236779, 887, 236813, 2364, 107];
+const TURN_USER: &[i64] = &[236820, 3041, 236779, 1340, 236779, 887, 236813, 2364, 107];
 //   <end_of_turn>\n<start_of_turn>model\n
-const TURN_MODEL: &[i64] =
-    &[236820, 643, 236779, 1340, 236779, 887, 236813, 107,
-      236820, 3041, 236779, 1340, 236779, 887, 236813, 4368, 107];
+const TURN_MODEL: &[i64] = &[
+    236820, 643, 236779, 1340, 236779, 887, 236813, 107, 236820, 3041, 236779, 1340, 236779, 887,
+    236813, 4368, 107,
+];
 
 // ── Error type ────────────────────────────────────────────────────────────────
 
@@ -147,17 +151,19 @@ pub enum InferenceError {
 impl std::fmt::Display for InferenceError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            InferenceError::ModelLoad(s)   => write!(f, "model load: {s}"),
-            InferenceError::Preprocess(s)  => write!(f, "preprocess: {s}"),
-            InferenceError::ImageFetch(s)  => write!(f, "image fetch: {s}"),
-            InferenceError::OrtError(s)    => write!(f, "ort: {s}"),
+            InferenceError::ModelLoad(s) => write!(f, "model load: {s}"),
+            InferenceError::Preprocess(s) => write!(f, "preprocess: {s}"),
+            InferenceError::ImageFetch(s) => write!(f, "image fetch: {s}"),
+            InferenceError::OrtError(s) => write!(f, "ort: {s}"),
             InferenceError::OutputParse(s) => write!(f, "output parse: {s}"),
         }
     }
 }
 
 impl From<ort::Error> for InferenceError {
-    fn from(e: ort::Error) -> Self { InferenceError::OrtError(e.to_string()) }
+    fn from(e: ort::Error) -> Self {
+        InferenceError::OrtError(e.to_string())
+    }
 }
 
 // ── Output type ───────────────────────────────────────────────────────────────
@@ -166,10 +172,10 @@ impl From<ort::Error> for InferenceError {
 pub struct InferenceOutcome {
     /// Raw text the model read from the document image (chain-of-thought extraction).
     #[serde(default)]
-    pub observed:   String,
-    pub label:      String,
+    pub observed: String,
+    pub label: String,
     pub confidence: f64,
-    pub reason:     String,
+    pub reason: String,
     /// Extra fields from the model JSON (e.g. the 9 boolean compliance fields returned
     /// by the affidavit prompt). Empty for cert-of-indigency responses.
     #[serde(flatten, default)]
@@ -212,9 +218,9 @@ pub trait InferenceClient: Send + Sync {
 
 // Session::run() takes &mut self; wrap each in Mutex so they can be shared.
 struct InferenceSessions {
-    vision:    Mutex<Session>,
-    embed:     Mutex<Session>,
-    decoder:   Mutex<Session>,
+    vision: Mutex<Session>,
+    embed: Mutex<Session>,
+    decoder: Mutex<Session>,
     tokenizer: Tokenizer,
 }
 
@@ -226,8 +232,8 @@ unsafe impl Sync for InferenceSessions {}
 // ── Public client ─────────────────────────────────────────────────────────────
 
 pub struct GemmaOnnxClient {
-    sessions:                  Arc<InferenceSessions>,
-    instruction_ids:           Vec<i64>, // certificate-of-indigency prompt, pre-tokenized
+    sessions: Arc<InferenceSessions>,
+    instruction_ids: Vec<i64>, // certificate-of-indigency prompt, pre-tokenized
     affidavit_instruction_ids: Vec<i64>, // affidavit-of-lawyer prompt, pre-tokenized
 }
 
@@ -242,7 +248,7 @@ impl GemmaOnnxClient {
     /// model_dir/onnx/decoder_model_merged.onnx
     /// ```
     pub fn load_from_dir(model_dir: impl AsRef<Path>) -> Result<Self, InferenceError> {
-        let base     = model_dir.as_ref();
+        let base = model_dir.as_ref();
         let onnx_dir = base.join("onnx");
 
         // Bail out before touching ONNX Runtime if the model isn't shipped (e.g. CI).
@@ -250,7 +256,8 @@ impl GemmaOnnxClient {
         // startup and prevents the HTTP server from ever binding.
         if !onnx_dir.is_dir() {
             return Err(InferenceError::ModelLoad(format!(
-                "model directory not found: {}", onnx_dir.display()
+                "model directory not found: {}",
+                onnx_dir.display()
             )));
         }
 
@@ -264,27 +271,29 @@ impl GemmaOnnxClient {
                 .map_err(|e| InferenceError::ModelLoad(format!("{}: {e}", p.display())))
         };
 
-        let vision  = build("vision_encoder_q4.onnx")?;
-        let embed   = build("embed_tokens_q4.onnx")?;
+        let vision = build("vision_encoder_q4.onnx")?;
+        let embed = build("embed_tokens_q4.onnx")?;
         let decoder = build("decoder_model_merged_q4.onnx")?;
 
-        let tok_path  = base.join("tokenizer.json");
+        let tok_path = base.join("tokenizer.json");
         let tokenizer = Tokenizer::from_file(&tok_path)
             .map_err(|e| InferenceError::ModelLoad(format!("{}: {e}", tok_path.display())))?;
 
-        let enc = tokenizer.encode(INSTRUCTION, false)
+        let enc = tokenizer
+            .encode(INSTRUCTION, false)
             .map_err(|e| InferenceError::ModelLoad(e.to_string()))?;
         let instruction_ids: Vec<i64> = enc.get_ids().iter().map(|&id| id as i64).collect();
 
-        let aff_enc = tokenizer.encode(AFFIDAVIT_OCR_INSTRUCTION, false)
+        let aff_enc = tokenizer
+            .encode(AFFIDAVIT_OCR_INSTRUCTION, false)
             .map_err(|e| InferenceError::ModelLoad(e.to_string()))?;
         let affidavit_instruction_ids: Vec<i64> =
             aff_enc.get_ids().iter().map(|&id| id as i64).collect();
 
         Ok(Self {
             sessions: Arc::new(InferenceSessions {
-                vision:  Mutex::new(vision),
-                embed:   Mutex::new(embed),
+                vision: Mutex::new(vision),
+                embed: Mutex::new(embed),
                 decoder: Mutex::new(decoder),
                 tokenizer,
             }),
@@ -307,7 +316,10 @@ impl GemmaOnnxClient {
 
     fn build_affidavit_prompt_ids(&self) -> Vec<i64> {
         let mut ids = Vec::with_capacity(
-            1 + TURN_USER.len() + IMAGE_SEQ_LEN + self.affidavit_instruction_ids.len() + TURN_MODEL.len(),
+            1 + TURN_USER.len()
+                + IMAGE_SEQ_LEN
+                + self.affidavit_instruction_ids.len()
+                + TURN_MODEL.len(),
         );
         ids.push(BOS_TOKEN);
         ids.extend_from_slice(TURN_USER);
@@ -331,22 +343,20 @@ impl InferenceClient for GemmaOnnxClient {
             .map_err(|e| InferenceError::ImageFetch(e.to_string()))?
             .to_vec();
 
-        let sessions   = Arc::clone(&self.sessions);
+        let sessions = Arc::clone(&self.sessions);
         let prompt_ids = self.build_prompt_ids();
 
         // ONNX inference is CPU-bound; run on the blocking thread pool.
-        tokio::task::spawn_blocking(move || {
-            run_inference_sync(&sessions, &prompt_ids, &img_bytes)
-        })
-        .await
-        .map_err(|e| InferenceError::OrtError(e.to_string()))?
+        tokio::task::spawn_blocking(move || run_inference_sync(&sessions, &prompt_ids, &img_bytes))
+            .await
+            .map_err(|e| InferenceError::OrtError(e.to_string()))?
     }
 
     async fn classify_affidavit_bytes(
         &self,
         img_bytes: Vec<u8>,
     ) -> Result<InferenceOutcome, InferenceError> {
-        let sessions   = Arc::clone(&self.sessions);
+        let sessions = Arc::clone(&self.sessions);
         let prompt_ids = self.build_affidavit_prompt_ids();
 
         // Try the original image first; only lean on Otsu enhancement as a fallback
@@ -402,9 +412,9 @@ impl InferenceClient for GemmaOnnxClient {
 // ── Synchronous inference pipeline ───────────────────────────────────────────
 
 fn run_inference_sync(
-    sess:       &InferenceSessions,
+    sess: &InferenceSessions,
     prompt_ids: &[i64],
-    img_bytes:  &[u8],
+    img_bytes: &[u8],
 ) -> Result<InferenceOutcome, InferenceError> {
     // 1. Preprocess image → patch tensors.
     let (pixel_values, pixel_position_ids) = preprocess_image(img_bytes)?;
@@ -419,49 +429,69 @@ fn run_inference_sync(
     inject_image_features(&mut inputs_embeds, &image_features, prompt_ids)?;
 
     // 5. Prefill: one decoder pass over the whole prompt.
-    let seq_len   = prompt_ids.len();
+    let seq_len = prompt_ids.len();
     let attn_mask = Array::from_elem((1usize, seq_len), 1i64).into_dyn();
-    let pos_ids   = Array2::from_shape_vec((1, seq_len), (0..seq_len as i64).collect())
+    let pos_ids = Array2::from_shape_vec((1, seq_len), (0..seq_len as i64).collect())
         .map_err(|e| InferenceError::Preprocess(e.to_string()))?
         .into_dyn();
 
     let empty_kv = init_empty_kv_cache();
-    let (logits, mut kv_cache) =
-        run_decoder(sess, inputs_embeds, attn_mask, pos_ids, per_layer_inputs, &empty_kv, 1)?;
+    let (logits, mut kv_cache) = run_decoder(
+        sess,
+        inputs_embeds,
+        attn_mask,
+        pos_ids,
+        per_layer_inputs,
+        &empty_kv,
+        1,
+    )?;
 
     let first_tok = argmax_last_logit(&logits)?;
-    info!("[screening] prompt_len={} first_tok={} is_eos={}", seq_len, first_tok, is_eos(first_tok));
+    info!(
+        "[screening] prompt_len={} first_tok={} is_eos={}",
+        seq_len,
+        first_tok,
+        is_eos(first_tok)
+    );
     let mut generated = vec![first_tok];
-    let mut past_len  = seq_len; // tokens in KV cache so far
+    let mut past_len = seq_len; // tokens in KV cache so far
 
     // 6. Autoregressive decode loop.
     for _ in 1..MAX_GEN_TOKENS {
         let last_tok = *generated.last().unwrap();
-        if is_eos(last_tok) { break; }
+        if is_eos(last_tok) {
+            break;
+        }
 
         let (tok_embed, tok_ple) = run_embed(sess, &[last_tok])?;
-        let am  = Array::from_elem((1usize, past_len + 1), 1i64).into_dyn();
+        let am = Array::from_elem((1usize, past_len + 1), 1i64).into_dyn();
         let pid = Array2::from_shape_vec((1usize, 1usize), vec![past_len as i64])
             .map_err(|e| InferenceError::Preprocess(e.to_string()))?
             .into_dyn();
 
-        let (next_logits, new_kv) =
-            run_decoder(sess, tok_embed, am, pid, tok_ple, &kv_cache, 1)?;
+        let (next_logits, new_kv) = run_decoder(sess, tok_embed, am, pid, tok_ple, &kv_cache, 1)?;
         kv_cache = new_kv;
         past_len += 1;
         generated.push(argmax_last_logit(&next_logits)?);
     }
 
     // 7. Decode ids → text.
-    let gen_u32: Vec<u32> = generated.iter()
+    let gen_u32: Vec<u32> = generated
+        .iter()
         .filter(|&&id| !is_eos(id))
         .map(|&id| id as u32)
         .collect();
-    let text = sess.tokenizer.decode(&gen_u32, true)
+    let text = sess
+        .tokenizer
+        .decode(&gen_u32, true)
         .map_err(|e| InferenceError::OutputParse(e.to_string()))?;
 
     // Diagnostic: log raw model output so we can see what the model actually generated.
-    info!("[screening] raw model output ({} tokens): {}", gen_u32.len(), trunc(&text, 500));
+    info!(
+        "[screening] raw model output ({} tokens): {}",
+        gen_u32.len(),
+        trunc(&text, 500)
+    );
 
     parse_outcome(&text).map(guard_label)
 }
@@ -474,14 +504,14 @@ fn preprocess_image(bytes: &[u8]) -> Result<(Array3<f32>, Array3<i64>), Inferenc
         .resize_exact(IMG_W, IMG_H, image::imageops::FilterType::Lanczos3)
         .to_rgb8();
 
-    let mut pv  = Array3::<f32>::zeros((1, NP, PATCH as usize * PATCH as usize * 3));
+    let mut pv = Array3::<f32>::zeros((1, NP, PATCH as usize * PATCH as usize * 3));
     let mut pid = Array3::<i64>::zeros((1, NP, 2));
 
     for py in 0..PY {
         for px in 0..PX {
             let idx = py * PX + px;
-            let x0  = (px * PATCH as usize) as u32;
-            let y0  = (py * PATCH as usize) as u32;
+            let x0 = (px * PATCH as usize) as u32;
+            let y0 = (py * PATCH as usize) as u32;
             let mut flat = 0usize;
             // HWC order: for each pixel left-to-right top-to-bottom, write R then G then B.
             // This matches the Gemma4 ONNX vision encoder's expected patch layout.
@@ -557,9 +587,9 @@ pub(crate) fn enhance_for_dry_seal(bytes: &[u8]) -> Result<Vec<u8>, InferenceErr
     const GAMMA: f32 = 0.40;
     let mut out = image::GrayImage::new(w, h);
     for (i, &v) in embossed.iter().enumerate() {
-        let normalised    = (v - min_v) as f32 / range;       // 0.0..=1.0
-        let gamma_applied = normalised.powf(GAMMA);            // boost shadows
-        let px_val        = (gamma_applied * 255.0).clamp(0.0, 255.0) as u8;
+        let normalised = (v - min_v) as f32 / range; // 0.0..=1.0
+        let gamma_applied = normalised.powf(GAMMA); // boost shadows
+        let px_val = (gamma_applied * 255.0).clamp(0.0, 255.0) as u8;
         let px = (i as u32) % w;
         let py = (i as u32) / w;
         out.put_pixel(px, py, image::Luma([px_val]));
@@ -603,7 +633,10 @@ pub(crate) fn detect_notary_seal_in_embossed(
         return Ok(SealDetectionResult {
             status: SealDetectionStatus::NotDetected,
             confidence: 0.0,
-            reason: format!("lower-left ROI too small for seal detection: {}x{}", roi_w, roi_h),
+            reason: format!(
+                "lower-left ROI too small for seal detection: {}x{}",
+                roi_w, roi_h
+            ),
         });
     }
 
@@ -626,7 +659,8 @@ pub(crate) fn detect_notary_seal_in_embossed(
     let mut best_radius = 0u32;
 
     for cy in ((roi_y0 + max_radius)..(roi_y1.saturating_sub(max_radius))).step_by(center_step) {
-        for cx in ((roi_x0 + max_radius)..(roi_x1.saturating_sub(max_radius))).step_by(center_step) {
+        for cx in ((roi_x0 + max_radius)..(roi_x1.saturating_sub(max_radius))).step_by(center_step)
+        {
             for radius in (min_radius..=max_radius).step_by(radius_step) {
                 let mut ring_sum = 0.0f64;
                 let mut ring_sq_sum = 0.0f64;
@@ -657,7 +691,8 @@ pub(crate) fn detect_notary_seal_in_embossed(
                 let outer_mean = outer_sum / samples as f64;
                 let ring_var = (ring_sq_sum / samples as f64) - ring_mean.powi(2);
                 let ring_std = ring_var.max(0.0).sqrt();
-                let contrast = ((ring_mean - inner_mean).abs() + (ring_mean - outer_mean).abs()) / 2.0;
+                let contrast =
+                    ((ring_mean - inner_mean).abs() + (ring_mean - outer_mean).abs()) / 2.0;
                 let score = contrast + (ring_std * 0.5);
 
                 if score > best_score {
@@ -706,31 +741,43 @@ pub(crate) fn enhance_for_text_ocr(bytes: &[u8]) -> Result<Vec<u8>, InferenceErr
         .map_err(|e| InferenceError::Preprocess(format!("text enhance decode: {e}")))?
         .to_luma8();
     let (w, h) = gray.dimensions();
-    let total  = (w * h) as usize;
+    let total = (w * h) as usize;
 
     // Build luminance histogram.
     let mut hist = [0usize; 256];
-    for p in gray.pixels() { hist[p[0] as usize] += 1; }
+    for p in gray.pixels() {
+        hist[p[0] as usize] += 1;
+    }
 
     // Otsu's method: find the threshold that maximises between-class variance.
-    let sum_total: f64 = hist.iter().enumerate()
+    let sum_total: f64 = hist
+        .iter()
+        .enumerate()
         .map(|(i, &c)| i as f64 * c as f64)
         .sum();
-    let mut w0     = 0usize;
-    let mut sum0   = 0.0f64;
+    let mut w0 = 0usize;
+    let mut sum0 = 0.0f64;
     let mut best_t = 128u8;
     let mut best_v = 0.0f64;
     for t in 0usize..256 {
-        w0  += hist[t];
+        w0 += hist[t];
         let w1 = total - w0;
-        if w0 == 0 || w1 == 0 { continue; }
+        if w0 == 0 || w1 == 0 {
+            continue;
+        }
         sum0 += t as f64 * hist[t] as f64;
-        let mu0   = sum0 / w0 as f64;
-        let mu1   = (sum_total - sum0) / w1 as f64;
+        let mu0 = sum0 / w0 as f64;
+        let mu1 = (sum_total - sum0) / w1 as f64;
         let sigma = w0 as f64 * w1 as f64 * (mu0 - mu1).powi(2);
-        if sigma > best_v { best_v = sigma; best_t = t as u8; }
+        if sigma > best_v {
+            best_v = sigma;
+            best_t = t as u8;
+        }
     }
-    info!("[screening] text-ocr enhance: otsu_threshold={} size={}x{}", best_t, w, h);
+    info!(
+        "[screening] text-ocr enhance: otsu_threshold={} size={}x{}",
+        best_t, w, h
+    );
 
     // Dark pixels (text / ink) → black; light pixels (paper) → white.
     let mut out = image::RgbImage::new(w, h);
@@ -754,24 +801,30 @@ fn run_vision_encoder(
     pixel_position_ids: Array3<i64>,
 ) -> Result<ArrayD<f32>, InferenceError> {
     let pv: DynValue = Tensor::<f32>::from_array(pixel_values)
-        .map_err(|e| InferenceError::OrtError(e.to_string()))?.into_dyn();
+        .map_err(|e| InferenceError::OrtError(e.to_string()))?
+        .into_dyn();
     let pp: DynValue = Tensor::<i64>::from_array(pixel_position_ids)
-        .map_err(|e| InferenceError::OrtError(e.to_string()))?.into_dyn();
+        .map_err(|e| InferenceError::OrtError(e.to_string()))?
+        .into_dyn();
 
     let inputs: Vec<(Cow<'static, str>, DynValue)> = vec![
-        (Cow::Borrowed("pixel_values"),       pv),
+        (Cow::Borrowed("pixel_values"), pv),
         (Cow::Borrowed("pixel_position_ids"), pp),
     ];
 
-    let mut guard   = sess.vision.lock().unwrap();
-    let outputs     = guard.run(inputs)
+    let mut guard = sess.vision.lock().unwrap();
+    let outputs = guard
+        .run(inputs)
         .map_err(|e| InferenceError::OrtError(e.to_string()))?;
     let feat = outputs["image_features"]
         .try_extract_array::<f32>()
         .map_err(|e| InferenceError::OrtError(e.to_string()))?
         .to_owned()
         .into_dyn();
-    info!("[screening] vision encoder image_features shape: {:?}", feat.shape());
+    info!(
+        "[screening] vision encoder image_features shape: {:?}",
+        feat.shape()
+    );
     Ok(feat)
 }
 
@@ -779,47 +832,50 @@ fn run_vision_encoder(
 
 fn run_embed(
     sess: &InferenceSessions,
-    ids:  &[i64],
+    ids: &[i64],
 ) -> Result<(ArrayD<f32>, ArrayD<f32>), InferenceError> {
-    let seq    = ids.len();
+    let seq = ids.len();
     let id_arr = Array2::<i64>::from_shape_vec((1, seq), ids.to_vec())
         .map_err(|e| InferenceError::Preprocess(e.to_string()))?;
     let id_val: DynValue = Tensor::<i64>::from_array(id_arr)
-        .map_err(|e| InferenceError::OrtError(e.to_string()))?.into_dyn();
+        .map_err(|e| InferenceError::OrtError(e.to_string()))?
+        .into_dyn();
 
-    let inputs: Vec<(Cow<'static, str>, DynValue)> =
-        vec![(Cow::Borrowed("input_ids"), id_val)];
+    let inputs: Vec<(Cow<'static, str>, DynValue)> = vec![(Cow::Borrowed("input_ids"), id_val)];
 
     let mut guard = sess.embed.lock().unwrap();
-    let outputs   = guard.run(inputs)
+    let outputs = guard
+        .run(inputs)
         .map_err(|e| InferenceError::OrtError(e.to_string()))?;
 
     let embeds = outputs["inputs_embeds"]
         .try_extract_array::<f32>()
         .map_err(|e| InferenceError::OrtError(e.to_string()))?
-        .to_owned().into_dyn();
+        .to_owned()
+        .into_dyn();
     let ple = outputs["per_layer_inputs"]
         .try_extract_array::<f32>()
         .map_err(|e| InferenceError::OrtError(e.to_string()))?
-        .to_owned().into_dyn();
+        .to_owned()
+        .into_dyn();
     Ok((embeds, ple))
 }
 
 // ── Image feature injection ───────────────────────────────────────────────────
 
 fn inject_image_features(
-    inputs_embeds:  &mut ArrayD<f32>,
+    inputs_embeds: &mut ArrayD<f32>,
     image_features: &ArrayD<f32>,
-    prompt_ids:     &[i64],
+    prompt_ids: &[i64],
 ) -> Result<(), InferenceError> {
     let n_img = image_features.shape()[0];
     let mut feat = 0usize;
     for (i, &tok) in prompt_ids.iter().enumerate() {
         if tok == IMAGE_TOKEN_ID {
             if feat >= n_img {
-                return Err(InferenceError::Preprocess(
-                    format!("more IMAGE_TOKEN_ID slots than image_features rows ({n_img})"),
-                ));
+                return Err(InferenceError::Preprocess(format!(
+                    "more IMAGE_TOKEN_ID slots than image_features rows ({n_img})"
+                )));
             }
             let src = image_features.slice(s![feat, ..]).to_owned();
             inputs_embeds.slice_mut(s![0usize, i, ..]).assign(&src);
@@ -834,10 +890,15 @@ fn inject_image_features(
 type KvCache = Vec<(ArrayD<f32>, ArrayD<f32>)>;
 
 fn init_empty_kv_cache() -> KvCache {
-    KV_HEAD_DIMS.iter().map(|&d| (
-        Array::<f32, _>::zeros(IxDyn(&[1, 1, 0, d])),
-        Array::<f32, _>::zeros(IxDyn(&[1, 1, 0, d])),
-    )).collect()
+    KV_HEAD_DIMS
+        .iter()
+        .map(|&d| {
+            (
+                Array::<f32, _>::zeros(IxDyn(&[1, 1, 0, d])),
+                Array::<f32, _>::zeros(IxDyn(&[1, 1, 0, d])),
+            )
+        })
+        .collect()
 }
 
 // ── Decoder ───────────────────────────────────────────────────────────────────
@@ -856,47 +917,57 @@ fn mk_i64(arr: ArrayD<i64>) -> Result<DynValue, InferenceError> {
 
 /// One decoder step. Returns `(logits [1, 1, vocab], updated KV cache)`.
 fn run_decoder(
-    sess:             &InferenceSessions,
-    inputs_embeds:    ArrayD<f32>,
-    attention_mask:   ArrayD<i64>,
-    position_ids:     ArrayD<i64>,
+    sess: &InferenceSessions,
+    inputs_embeds: ArrayD<f32>,
+    attention_mask: ArrayD<i64>,
+    position_ids: ArrayD<i64>,
     per_layer_inputs: ArrayD<f32>,
-    kv_cache:         &KvCache,
+    kv_cache: &KvCache,
     num_logits_to_keep: i64,
 ) -> Result<(ArrayD<f32>, KvCache), InferenceError> {
     let nlk = Array::<i64, _>::from_elem(IxDyn(&[]), num_logits_to_keep);
 
     let mut inputs: Vec<(Cow<'static, str>, DynValue)> = Vec::with_capacity(5 + NUM_LAYERS * 2);
-    inputs.push((Cow::Borrowed("inputs_embeds"),      mk_f32(inputs_embeds)?));
-    inputs.push((Cow::Borrowed("attention_mask"),     mk_i64(attention_mask)?));
-    inputs.push((Cow::Borrowed("position_ids"),       mk_i64(position_ids)?));
-    inputs.push((Cow::Borrowed("per_layer_inputs"),   mk_f32(per_layer_inputs)?));
+    inputs.push((Cow::Borrowed("inputs_embeds"), mk_f32(inputs_embeds)?));
+    inputs.push((Cow::Borrowed("attention_mask"), mk_i64(attention_mask)?));
+    inputs.push((Cow::Borrowed("position_ids"), mk_i64(position_ids)?));
+    inputs.push((Cow::Borrowed("per_layer_inputs"), mk_f32(per_layer_inputs)?));
     inputs.push((Cow::Borrowed("num_logits_to_keep"), mk_i64(nlk)?));
 
     for (layer, (k, v)) in kv_cache.iter().enumerate() {
-        inputs.push((Cow::Owned(format!("past_key_values.{layer}.key")),   mk_f32(k.clone())?));
-        inputs.push((Cow::Owned(format!("past_key_values.{layer}.value")), mk_f32(v.clone())?));
+        inputs.push((
+            Cow::Owned(format!("past_key_values.{layer}.key")),
+            mk_f32(k.clone())?,
+        ));
+        inputs.push((
+            Cow::Owned(format!("past_key_values.{layer}.value")),
+            mk_f32(v.clone())?,
+        ));
     }
 
-    let mut guard   = sess.decoder.lock().unwrap();
-    let outputs     = guard.run(inputs)
+    let mut guard = sess.decoder.lock().unwrap();
+    let outputs = guard
+        .run(inputs)
         .map_err(|e| InferenceError::OrtError(e.to_string()))?;
 
     let logits = outputs["logits"]
         .try_extract_array::<f32>()
         .map_err(|e| InferenceError::OrtError(e.to_string()))?
-        .to_owned().into_dyn();
+        .to_owned()
+        .into_dyn();
 
     let mut new_kv: KvCache = Vec::with_capacity(NUM_LAYERS);
     for layer in 0..NUM_LAYERS {
         let k = outputs[format!("present.{layer}.key").as_str()]
             .try_extract_array::<f32>()
             .map_err(|e| InferenceError::OrtError(e.to_string()))?
-            .to_owned().into_dyn();
+            .to_owned()
+            .into_dyn();
         let v = outputs[format!("present.{layer}.value").as_str()]
             .try_extract_array::<f32>()
             .map_err(|e| InferenceError::OrtError(e.to_string()))?
-            .to_owned().into_dyn();
+            .to_owned()
+            .into_dyn();
         new_kv.push((k, v));
     }
 
@@ -908,12 +979,14 @@ fn run_decoder(
 fn argmax_last_logit(logits: &ArrayD<f32>) -> Result<i64, InferenceError> {
     let shape = logits.shape();
     if shape.len() != 3 {
-        return Err(InferenceError::OrtError(
-            format!("unexpected logit rank {}", shape.len()),
-        ));
+        return Err(InferenceError::OrtError(format!(
+            "unexpected logit rank {}",
+            shape.len()
+        )));
     }
     let last = shape[1] - 1;
-    logits.slice(s![0usize, last, ..])
+    logits
+        .slice(s![0usize, last, ..])
         .iter()
         .enumerate()
         .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
@@ -921,7 +994,9 @@ fn argmax_last_logit(logits: &ArrayD<f32>) -> Result<i64, InferenceError> {
         .ok_or_else(|| InferenceError::OrtError("empty logit row".into()))
 }
 
-fn is_eos(tok: i64) -> bool { EOS_TOKEN_IDS.contains(&tok) }
+fn is_eos(tok: i64) -> bool {
+    EOS_TOKEN_IDS.contains(&tok)
+}
 
 // ── Post-processing guard ─────────────────────────────────────────────────────
 
@@ -932,18 +1007,17 @@ fn is_eos(tok: i64) -> bool { EOS_TOKEN_IDS.contains(&tok) }
 fn guard_label(mut outcome: InferenceOutcome) -> InferenceOutcome {
     if outcome.label == "certificate_of_indigency" {
         let obs = outcome.observed.to_lowercase();
-        let has_keyword = obs.contains("indigency")
-            || obs.contains("mahirap")
-            || obs.contains("sertipiko");
+        let has_keyword =
+            obs.contains("indigency") || obs.contains("mahirap") || obs.contains("sertipiko");
         if !has_keyword {
             info!(
                 "[screening] label overridden → not_certificate_of_indigency \
                  (observed '{}' lacks target keywords)",
                 outcome.observed
             );
-            outcome.label      = "not_certificate_of_indigency".to_string();
+            outcome.label = "not_certificate_of_indigency".to_string();
             outcome.confidence = 0.95;
-            outcome.reason     = format!(
+            outcome.reason = format!(
                 "Rule override: observed '{}' does not match Certificate of Indigency keywords",
                 outcome.observed
             );
@@ -1121,7 +1195,7 @@ fn parse_outcome(text: &str) -> Result<InferenceOutcome, InferenceError> {
     // Track brace nesting to find the matching '}' rather than using rfind('}'),
     // which grabs any stray brace the model appends after the JSON object.
     let mut depth = 0usize;
-    let mut end   = None;
+    let mut end = None;
     for (i, ch) in text[start..].char_indices() {
         match ch {
             '{' => depth += 1,
@@ -1136,16 +1210,17 @@ fn parse_outcome(text: &str) -> Result<InferenceOutcome, InferenceError> {
         }
     }
     let end = end.ok_or_else(|| {
-        InferenceError::OutputParse(format!("unmatched '{{' in model output: {}", trunc(text, 200)))
+        InferenceError::OutputParse(format!(
+            "unmatched '{{' in model output: {}",
+            trunc(text, 200)
+        ))
     })?;
     let raw = &text[start..end];
     // The model occasionally emits a stray `"` immediately after the last boolean value
     // (128-token EOS artifact), e.g. `"notary_registry":true"}`.
     // JSON booleans are bare keywords and can never legitimately be followed by `"`,
     // so strip any `true"` → `true` or `false"` → `false` before parsing.
-    let cleaned: String = raw
-        .replace("true\"", "true")
-        .replace("false\"", "false");
+    let cleaned: String = raw.replace("true\"", "true").replace("false\"", "false");
     serde_json::from_str::<InferenceOutcome>(&cleaned).map_err(|e| {
         InferenceError::OutputParse(format!("JSON parse error: {e} — raw: {}", trunc(raw, 200)))
     })

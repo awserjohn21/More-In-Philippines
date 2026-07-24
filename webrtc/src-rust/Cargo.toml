@@ -53,6 +53,8 @@ base64 = "0.21"
 scraper = "0.20"
 
 nostr = "0.33.0"
+# Relay client for server-side badge publishing (Host-authored kind-10777 events).
+nostr-sdk = "0.33.0"
 secp256k1 = { version = "0.28", features = ["rand", "serde", "hashes", "std"] }
 hex = "0.4"
 bech32 = "0.11.0"

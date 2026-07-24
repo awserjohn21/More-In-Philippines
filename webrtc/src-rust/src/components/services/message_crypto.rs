@@ -58,7 +58,10 @@ pub fn load_key() -> Result<[u8; KEY_LEN], CryptoError> {
     })?;
 
     let arr: [u8; KEY_LEN] = bytes.as_slice().try_into().map_err(|_| {
-        error!(len = bytes.len(), "[chat-crypto] CHAT_ENCRYPTION_KEY must decode to exactly 32 bytes");
+        error!(
+            len = bytes.len(),
+            "[chat-crypto] CHAT_ENCRYPTION_KEY must decode to exactly 32 bytes"
+        );
         CryptoError::KeyInvalid
     })?;
 
@@ -69,7 +72,10 @@ pub fn load_key() -> Result<[u8; KEY_LEN], CryptoError> {
 ///
 /// A fresh 12-byte nonce is generated per call via the OS RNG and returned so the
 /// caller can persist it alongside the ciphertext.
-pub fn encrypt_message(key: &[u8; KEY_LEN], plaintext: &str) -> Result<(Vec<u8>, Vec<u8>), CryptoError> {
+pub fn encrypt_message(
+    key: &[u8; KEY_LEN],
+    plaintext: &str,
+) -> Result<(Vec<u8>, Vec<u8>), CryptoError> {
     let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key));
     let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
     let ciphertext = cipher.encrypt(&nonce, plaintext.as_bytes()).map_err(|_| {
@@ -87,11 +93,17 @@ pub fn decrypt_message(
     enc_version: i16,
 ) -> Result<String, CryptoError> {
     if enc_version != ENC_VERSION {
-        warn!(enc_version, "[chat-crypto] unsupported message encryption version");
+        warn!(
+            enc_version,
+            "[chat-crypto] unsupported message encryption version"
+        );
         return Err(CryptoError::UnsupportedVersion);
     }
     if nonce.len() != 12 {
-        warn!(nonce_len = nonce.len(), "[chat-crypto] stored nonce has unexpected length");
+        warn!(
+            nonce_len = nonce.len(),
+            "[chat-crypto] stored nonce has unexpected length"
+        );
         return Err(CryptoError::DecryptFailed);
     }
 

@@ -13,6 +13,7 @@ import StorageIcon from "@mui/icons-material/Storage";
 import BoltIcon from "@mui/icons-material/Bolt";
 import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
 import DescriptionIcon from "@mui/icons-material/Description";
+import MilitaryTechIcon from "@mui/icons-material/MilitaryTech";
 
 import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal";
 import api from "../Utils/apiClient";
@@ -24,6 +25,7 @@ import LightningSettings from "./components/Lightning";
 import ServerSettings from "./components/Servers";
 import ProBonoCodeManager from "./components/ProBonoCodeManager";
 import AffidavitStatus from "./components/AffidavitStatus";
+import ProfileBadge from "./components/ProfileBadge";
 
 const defaultBannerPic = "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTK1t1LCBqSBTxyrVY0xy_7fXXi9Sn1GdaSJQ&s";
 const defaultProfilePic = "https://www.pngall.com/wp-content/uploads/5/Profile-Male-PNG.png";
@@ -151,6 +153,7 @@ function Profile() {
                         <Tab icon={<RouterIcon />} iconPosition="start" label="Relays" sx={tabSx} />
                         <Tab icon={<StorageIcon />} iconPosition="start" label="Servers" sx={tabSx} />
                         <Tab icon={<BoltIcon />} iconPosition="start" label="Lightning" sx={tabSx} />
+                        <Tab icon={<MilitaryTechIcon />} iconPosition="start" label="Badge" sx={tabSx} />
                         {isLawyer && (
                             <Tab icon={<CalendarMonthIcon />} iconPosition="start" label="Pro Bono" sx={tabSx} />
                         )}
@@ -184,10 +187,11 @@ function Profile() {
                         {activeTab === 2 && <RelaySettings />}
                         {activeTab === 3 && <ServerSettings />}
                         {activeTab === 4 && <LightningSettings />}
-                        {activeTab === 5 && isLawyer && lawyerId !== null && (
+                        {activeTab === 5 && <ProfileBadge />}
+                        {activeTab === 6 && isLawyer && lawyerId !== null && (
                             <ProBonoCodeManager lawyerId={lawyerId} />
                         )}
-                        {activeTab === 6 && isLawyer && (
+                        {activeTab === 7 && isLawyer && (
                             <AffidavitStatus npub={npub} />
                         )}
                     </Box>

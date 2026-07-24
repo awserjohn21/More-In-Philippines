@@ -3,12 +3,12 @@
 // ============================================================
 // Replaces LDK-based forwarder. Uses BTCPay to forward on-chain.
 
-use tokio::time::{sleep, Duration};
-use sqlx::{Pool, Postgres, Row};
 use crate::services::btcpay::{
-    BtcPayClient, forward_onchain_to_lawyer,
-    forward_lightning_to_lawyer, select_forwardable_lightning_invoices, attempts_exhausted,
+    attempts_exhausted, forward_lightning_to_lawyer, forward_onchain_to_lawyer,
+    select_forwardable_lightning_invoices, BtcPayClient,
 };
+use sqlx::{Pool, Postgres, Row};
+use tokio::time::{sleep, Duration};
 
 pub async fn onchain_payment_forwarder(db: Pool<Postgres>) {
     let check_interval = Duration::from_secs(60); // 60s — BTCPay is slower than LDK polling
@@ -17,12 +17,11 @@ pub async fn onchain_payment_forwarder(db: Pool<Postgres>) {
     println!("⏱️  Check interval: 60 seconds");
     println!("📊 Forward trigger: paid = TRUE (BTCPay Settled)");
 
-    let btcpay_url = std::env::var("BTCPAY_URL")
-        .expect("BTCPAY_URL required for forwarder");
-    let btcpay_key = std::env::var("BTCPAY_API_KEY")
-        .expect("BTCPAY_API_KEY required for forwarder");
-    let btcpay_store = std::env::var("BTCPAY_STORE_ID")
-        .expect("BTCPAY_STORE_ID required for forwarder");
+    let btcpay_url = std::env::var("BTCPAY_URL").expect("BTCPAY_URL required for forwarder");
+    let btcpay_key =
+        std::env::var("BTCPAY_API_KEY").expect("BTCPAY_API_KEY required for forwarder");
+    let btcpay_store =
+        std::env::var("BTCPAY_STORE_ID").expect("BTCPAY_STORE_ID required for forwarder");
 
     let btcpay = BtcPayClient::new(btcpay_url, btcpay_key, btcpay_store);
     let mut iteration = 0u64;
@@ -48,7 +47,7 @@ pub async fn onchain_payment_forwarder(db: Pool<Postgres>) {
               AND COALESCE(forward_attempts, 0) < 5
             ORDER BY created_at ASC
             LIMIT 10
-            "#
+            "#,
         )
         .fetch_all(&db)
         .await;
@@ -61,14 +60,27 @@ pub async fn onchain_payment_forwarder(db: Pool<Postgres>) {
                     let payment_id: i32 = payment.get("id");
                     let lawyer_id: i32 = payment.get("lawyer_id");
                     let lawyer_amount: i64 = payment.get("lawyer_amount_sats");
-                    let attempts: i32 = payment.get::<Option<i32>, _>("forward_attempts").unwrap_or(0);
+                    let attempts: i32 = payment
+                        .get::<Option<i32>, _>("forward_attempts")
+                        .unwrap_or(0);
 
-                    match forward_onchain_to_lawyer(&btcpay, &db, payment_id, lawyer_id, lawyer_amount).await {
+                    match forward_onchain_to_lawyer(
+                        &btcpay,
+                        &db,
+                        payment_id,
+                        lawyer_id,
+                        lawyer_amount,
+                    )
+                    .await
+                    {
                         Ok(_) => println!("✅ Forwarded payment #{}", payment_id),
                         Err(e) => {
                             eprintln!("❌ Forward failed for #{}: {}", payment_id, e);
                             if attempts + 1 >= 5 {
-                                eprintln!("🚨 Payment #{} hit max retries — manual intervention required", payment_id);
+                                eprintln!(
+                                    "🚨 Payment #{} hit max retries — manual intervention required",
+                                    payment_id
+                                );
                             }
                         }
                     }
@@ -91,7 +103,7 @@ async fn cleanup_expired_payments(db: &Pool<Postgres>) {
           AND paid = FALSE
           AND forward_error IS NULL
         RETURNING id
-        "#
+        "#,
     )
     .fetch_all(db)
     .await;
@@ -117,12 +129,12 @@ pub async fn lightning_payment_forwarder(db: Pool<Postgres>) {
     println!("⏱️  Check interval: 60 seconds");
     println!("📊 Forward trigger: paid = TRUE AND forwarded_to_lawyer = FALSE");
 
-    let btcpay_url = std::env::var("BTCPAY_URL")
-        .expect("BTCPAY_URL required for lightning forwarder");
-    let btcpay_key = std::env::var("BTCPAY_API_KEY")
-        .expect("BTCPAY_API_KEY required for lightning forwarder");
-    let btcpay_store = std::env::var("BTCPAY_STORE_ID")
-        .expect("BTCPAY_STORE_ID required for lightning forwarder");
+    let btcpay_url =
+        std::env::var("BTCPAY_URL").expect("BTCPAY_URL required for lightning forwarder");
+    let btcpay_key =
+        std::env::var("BTCPAY_API_KEY").expect("BTCPAY_API_KEY required for lightning forwarder");
+    let btcpay_store =
+        std::env::var("BTCPAY_STORE_ID").expect("BTCPAY_STORE_ID required for lightning forwarder");
 
     let btcpay = BtcPayClient::new(btcpay_url, btcpay_key, btcpay_store);
     let http = reqwest::Client::new();
@@ -142,11 +154,19 @@ pub async fn lightning_payment_forwarder(db: Pool<Postgres>) {
             continue;
         }
 
-        println!("📋 {} lightning invoice(s) ready to forward", invoices.len());
+        println!(
+            "📋 {} lightning invoice(s) ready to forward",
+            invoices.len()
+        );
 
         for (invoice_id, lawyer_wallet, amount_sats, attempts) in invoices {
             match forward_lightning_to_lawyer(
-                &btcpay, &http, &db, invoice_id, &lawyer_wallet, amount_sats,
+                &btcpay,
+                &http,
+                &db,
+                invoice_id,
+                &lawyer_wallet,
+                amount_sats,
             )
             .await
             {

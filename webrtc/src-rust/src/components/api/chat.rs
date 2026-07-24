@@ -361,7 +361,8 @@ pub async fn send_message(
         }));
     }
 
-    let conversation_id = match get_or_create_conversation(pool.get_ref(), sender, recipient).await {
+    let conversation_id = match get_or_create_conversation(pool.get_ref(), sender, recipient).await
+    {
         Ok(id) => id,
         Err(e) => {
             error!(error = ?e, "[chat] get_or_create_conversation failed");

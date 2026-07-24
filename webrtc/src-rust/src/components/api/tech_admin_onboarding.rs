@@ -43,7 +43,9 @@ pub fn require_head_tech_admin(
     if claims.role == "super_admin" || (claims.role == "tech_admin" && claims.is_head) {
         return Ok(claims);
     }
-    Err(ApiError::Forbidden("Head tech admin or super admin access required".into()))
+    Err(ApiError::Forbidden(
+        "Head tech admin or super admin access required".into(),
+    ))
 }
 
 fn require_super_admin(req: &HttpRequest) -> Result<(), ApiError> {
@@ -55,7 +57,10 @@ fn require_super_admin(req: &HttpRequest) -> Result<(), ApiError> {
 }
 
 /// GET /api/techadmin/pending — pending Tech Admin applications.
-pub async fn list_pending_tech_admins(req: HttpRequest, pool: web::Data<PgPool>) -> Result<HttpResponse, ApiError> {
+pub async fn list_pending_tech_admins(
+    req: HttpRequest,
+    pool: web::Data<PgPool>,
+) -> Result<HttpResponse, ApiError> {
     require_head_tech_admin(&req)?;
 
     let result = sqlx::query_as::<_, PendingTechAdminItem>(
@@ -212,7 +217,8 @@ pub async fn approve_tech_admin(
     )
     .await;
 
-    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok", "message": "Tech admin approved" })))
+    Ok(HttpResponse::Ok()
+        .json(serde_json::json!({ "status": "ok", "message": "Tech admin approved" })))
 }
 
 /// POST /api/techadmin/{npub}/reject
@@ -259,7 +265,8 @@ pub async fn reject_tech_admin(
     )
     .await;
 
-    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok", "message": "Tech admin rejected" })))
+    Ok(HttpResponse::Ok()
+        .json(serde_json::json!({ "status": "ok", "message": "Tech admin rejected" })))
 }
 
 /// DELETE /api/techadmin/{npub}/delete
@@ -290,7 +297,10 @@ pub async fn delete_tech_admin(
 }
 
 /// GET /api/techadmin/roster — all approved Tech Admins, for the Super Admin's Head picker.
-pub async fn list_tech_admins(req: HttpRequest, pool: web::Data<PgPool>) -> Result<HttpResponse, ApiError> {
+pub async fn list_tech_admins(
+    req: HttpRequest,
+    pool: web::Data<PgPool>,
+) -> Result<HttpResponse, ApiError> {
     require_super_admin(&req)?;
 
     // COALESCE across the legacy self-registration table (tech_admin_submissions) and the
@@ -374,7 +384,9 @@ pub async fn set_head_tech_admin(
     if updated.rows_affected() == 0 {
         // Roll back — otherwise we'd commit a state with zero Heads.
         let _ = tx.rollback().await;
-        return Err(ApiError::NotFound("Target is not an approved tech admin".into()));
+        return Err(ApiError::NotFound(
+            "Target is not an approved tech admin".into(),
+        ));
     }
 
     tx.commit().await.map_err(|e| {

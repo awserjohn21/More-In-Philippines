@@ -32,16 +32,16 @@ pub async fn create_affidavit_submission(
     // In the true signup flow, no user exists yet, so lawyer_id stays NULL.
     let lawyer_id: Option<i32> = match payload.npub.as_deref().map(str::trim) {
         Some("") | None => None,
-        Some(npub) => match sqlx::query_scalar::<_, i32>(
-            "SELECT id FROM users WHERE npub = $1"
-        )
-        .bind(npub)
-        .fetch_optional(pool.get_ref())
-        .await
+        Some(npub) => match sqlx::query_scalar::<_, i32>("SELECT id FROM users WHERE npub = $1")
+            .bind(npub)
+            .fetch_optional(pool.get_ref())
+            .await
         {
             Ok(Some(id)) => Some(id),
             Ok(None) => {
-                return Err(ApiError::BadRequest("User not found for the provided npub".into()))
+                return Err(ApiError::BadRequest(
+                    "User not found for the provided npub".into(),
+                ))
             }
             Err(e) => {
                 error!(error = ?e, "db error looking up user by npub");
@@ -71,7 +71,7 @@ pub async fn create_affidavit_submission(
             classification_label, classification_confidence,
             compliance_fields, processing_state",
     )
-            .bind(lawyer_id)
+    .bind(lawyer_id)
     .bind(payload.affidavit_key.trim())
     .bind(payload.id_card_key.trim())
     .bind(payload.full_name.trim())
@@ -98,15 +98,15 @@ pub async fn list_affidavit_submissions(
     query: web::Query<ListAffidavitQuery>,
 ) -> Result<HttpResponse, ApiError> {
     if query.npub.trim().is_empty() {
-        return Err(ApiError::BadRequest("npub query parameter is required".into()));
+        return Err(ApiError::BadRequest(
+            "npub query parameter is required".into(),
+        ));
     }
 
-    let user_id: i32 = match sqlx::query_scalar::<_, i32>(
-        "SELECT id FROM users WHERE npub = $1"
-    )
-    .bind(query.npub.trim())
-    .fetch_optional(pool.get_ref())
-    .await
+    let user_id: i32 = match sqlx::query_scalar::<_, i32>("SELECT id FROM users WHERE npub = $1")
+        .bind(query.npub.trim())
+        .fetch_optional(pool.get_ref())
+        .await
     {
         Ok(Some(id)) => id,
         Ok(None) => return Err(ApiError::BadRequest("User not found".into())),
@@ -178,9 +178,7 @@ pub async fn get_affidavit_submission(
 
     match result {
         Ok(submission) => Ok(HttpResponse::Ok().json(submission)),
-        Err(sqlx::Error::RowNotFound) => {
-            Err(ApiError::NotFound("Submission not found".into()))
-        }
+        Err(sqlx::Error::RowNotFound) => Err(ApiError::NotFound("Submission not found".into())),
         Err(e) => {
             error!(error = ?e, "failed to fetch affidavit submission");
             Err(ApiError::Db(e))

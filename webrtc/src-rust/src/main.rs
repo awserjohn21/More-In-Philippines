@@ -1,63 +1,93 @@
-use std::vec;
-use actix_web::{web, App, HttpServer};
-use actix_web::middleware::from_fn;
+use actix::Actor;
 use actix_cors::Cors;
 use actix_governor::{Governor, GovernorConfigBuilder};
-use actix::Actor;
+use actix_web::middleware::from_fn;
+use actix_web::{web, App, HttpServer};
 use dotenv::dotenv;
-use sqlx::postgres::PgPoolOptions;
-use std::sync::{Arc, Mutex};
-use std::collections::HashMap;
 use openssl::ssl::{SslAcceptor, SslFiletype, SslMethod};
 use secp256k1::SecretKey;
+use sqlx::postgres::PgPoolOptions;
+use std::collections::HashMap;
 use std::str::FromStr;
+use std::sync::{Arc, Mutex};
+use std::vec;
 use tracing::{error, info};
 use tracing_subscriber::{fmt, EnvFilter};
 
 mod components;
 
 use crate::components::api::ai_chat::handle_chat;
-use crate::components::api::chat::{list_conversations, list_messages, mark_read, conversation_with, send_message};
-use crate::components::structs::auth::ChallengeStore;
+use crate::components::api::chat::{
+    conversation_with, list_conversations, list_messages, mark_read, send_message,
+};
 use crate::components::services::message_crypto::{self, ChatKey};
-use crate::components::websockets::video_conference::{ws_index, get_room_occupancy, WebSocketManager, reconcile_room_presence_on_startup};
+use crate::components::structs::auth::ChallengeStore;
 use crate::components::websockets::chat::{ws_dm, ChatManager};
+use crate::components::websockets::video_conference::{
+    get_room_occupancy, reconcile_room_presence_on_startup, ws_index, WebSocketManager,
+};
 
-use crate::components::authentication::global_auth::{get_challenge, logout_user, register_user, verify_token, verify_bearer, refresh_token, bearer_auth_middleware};
-use crate::components::authentication::client_auth::verify_login;
-use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promote_user, verify_id, sign_lawyer, require_lawyer_role};
-use crate::components::authentication::super_admin_auth::{verify_super_admin_login, require_super_admin_role, require_super_admin_or_paralegal};
-use crate::components::authentication::tech_admin_auth::verify_tech_admin_login;
-use crate::components::authentication::paralegal_auth::verify_paralegal_login;
-use crate::components::api::lawyer_onboarding::{list_pending, get_detail, approve_lawyer, reject_lawyer, delete_lawyer};
-use crate::components::api::tech_admin_onboarding::{
-    list_pending_tech_admins, get_tech_admin_detail, approve_tech_admin, reject_tech_admin,
-    delete_tech_admin, list_tech_admins, set_head_tech_admin,
+use crate::components::api::approval_status::get_approval_status;
+use crate::components::api::audit_logs::list_audit_logs;
+use crate::components::api::badge::{get_account_badge, get_lawyer_badge};
+use crate::components::api::lawyer_onboarding::{
+    approve_lawyer, delete_lawyer, get_detail, list_pending, reject_lawyer,
+};
+use crate::components::api::superadmin_screening::{
+    approve_screening, get_screening, list_screenings, reject_screening,
 };
 use crate::components::api::support_tickets::{
-    create_ticket, list_tickets, claim_ticket, unclaim_ticket, resolve_ticket, reassign_ticket,
-    escalate_ticket, get_escalation_history,
-};
-use crate::components::api::superadmin_screening::{list_screenings, get_screening, approve_screening, reject_screening};
-use crate::components::api::approval_status::get_approval_status;
-use crate::components::api::badge::get_lawyer_badge;
-use crate::components::api::user_invites::{
-    create_invite, list_invites, revoke_invite, get_invite, redeem_invite,
+    claim_ticket, create_ticket, escalate_ticket, get_escalation_history, list_tickets,
+    reassign_ticket, resolve_ticket, unclaim_ticket,
 };
 use crate::components::api::tab_permissions::{
-    get_tab_permissions, update_tab_permissions, get_my_tab_permissions,
+    get_my_tab_permissions, get_tab_permissions, update_tab_permissions,
 };
-use crate::components::api::audit_logs::list_audit_logs;
+use crate::components::api::tech_admin_onboarding::{
+    approve_tech_admin, delete_tech_admin, get_tech_admin_detail, list_pending_tech_admins,
+    list_tech_admins, reject_tech_admin, set_head_tech_admin,
+};
+use crate::components::api::user_invites::{
+    create_invite, get_invite, list_invites, redeem_invite, revoke_invite,
+};
+use crate::components::authentication::client_auth::verify_login;
+use crate::components::authentication::global_auth::{
+    bearer_auth_middleware, get_challenge, logout_user, refresh_token, register_user,
+    verify_bearer, verify_token,
+};
+use crate::components::authentication::lawyer_auth::{
+    promote_user, require_lawyer_role, verify_id, verify_lawyer_login,
+};
+use crate::components::authentication::paralegal_auth::verify_paralegal_login;
+use crate::components::authentication::super_admin_auth::{
+    require_super_admin_or_paralegal, require_super_admin_role, verify_super_admin_login,
+};
+use crate::components::authentication::tech_admin_auth::verify_tech_admin_login;
 
-use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyers, log_location, get_lawyer_unavailable_slots, get_my_unavailable_slots, add_unavailable_slot, add_booked_slot, get_user_bookings_from_a_lawyer, update_unavailable_slot, cancel_unavailable_slot, get_my_bookings, confirm_booking, decline_booking, store_probono_docs, get_approved_lawyers_resources, get_all_unavailable_slots};
-use crate::components::database::database_admin::{get_user_room, get_user_info, get_data, fetch_approvals, approve_request, reject_request};
-use crate::components::api::screening::{create_screening_submission, list_screening_submissions, update_screening_decision};
-use crate::components::api::affidavit_screening::{create_affidavit_submission, list_affidavit_submissions, get_affidavit_submission, update_selfie_key};
+use crate::components::api::affidavit_screening::{
+    create_affidavit_submission, get_affidavit_submission, list_affidavit_submissions,
+    update_selfie_key,
+};
+use crate::components::api::screening::{
+    create_screening_submission, list_screening_submissions, update_screening_decision,
+};
+use crate::components::database::database_admin::{
+    approve_request, fetch_approvals, get_data, get_user_info, get_user_room, reject_request,
+};
+use crate::components::database::database_query::{
+    add_booked_slot, add_unavailable_slot, cancel_unavailable_slot, confirm_booking,
+    decline_booking, get_all_unavailable_slots, get_approved_lawyers_resources,
+    get_lawyer_unavailable_slots, get_lawyers, get_my_bookings, get_my_unavailable_slots,
+    get_rooms, get_user_bookings_from_a_lawyer, get_users_table, join_room, leave_room,
+    log_location, store_probono_docs, update_unavailable_slot,
+};
 
-use crate::components::api::aws::{get_upload_url, get_pro_bono_upload_url, sign_url, get_geocode_address};
+use crate::components::api::aws::{
+    get_geocode_address, get_pro_bono_upload_url, get_upload_url, sign_url,
+};
+use crate::components::services::affidavit_processor::start_affidavit_worker;
 use crate::components::services::screening_inference::GemmaOnnxClient;
 use crate::components::services::screening_processor::start_screening_worker;
-use crate::components::services::affidavit_processor::start_affidavit_worker;
 use crate::components::services::ticket_sla_worker::start_sla_worker;
 
 /// Health check endpoint. Returns 200 with body "ok".
@@ -67,8 +97,7 @@ async fn health() -> actix_web::HttpResponse {
 }
 
 fn init_logging() {
-    let env_filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new("info"));
+    let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
 
     let log_format = std::env::var("LOG_FORMAT")
         .unwrap_or_else(|_| "pretty".to_string())
@@ -100,20 +129,23 @@ async fn main() -> std::io::Result<()> {
     init_logging();
 
     // Determine if HTTPS should be used
-    let use_https = std::env::var("USE_HTTPS")
-        .unwrap_or_else(|_| "true".to_string()) == "true";
+    let use_https = std::env::var("USE_HTTPS").unwrap_or_else(|_| "true".to_string()) == "true";
 
+    // AUTODRAFTER_SECRET is the maintainer key, reserved for Host-level directory
+    // announcements (two-tier signing). Per-lawyer badge vouching is signed with
+    // the per-Host operator key (HOST_OPERATOR_NSEC) at issuance time instead.
     let autodrafter_secret = std::env::var("AUTODRAFTER_SECRET")
-        .expect("AUTODRAFTER_SECRET not set. Required for /api/badge lawyer attestation signing.");
-    SecretKey::from_str(&autodrafter_secret)
-        .expect("AUTODRAFTER_SECRET is invalid. Expected a 32-byte secp256k1 private key in hex format.");
+        .expect("AUTODRAFTER_SECRET not set. Required for Host directory announcement signing.");
+    SecretKey::from_str(&autodrafter_secret).expect(
+        "AUTODRAFTER_SECRET is invalid. Expected a 32-byte secp256k1 private key in hex format.",
+    );
 
     // Chat message encryption-at-rest key. Validate at startup so a missing/malformed
     // key fails the boot loud and fast rather than on the first message sent.
-    let chat_key = ChatKey(
-        message_crypto::load_key()
-            .expect("CHAT_ENCRYPTION_KEY not set or invalid. Expected a 32-byte key as 64-char hex."),
-    );
+    let chat_key =
+        ChatKey(message_crypto::load_key().expect(
+            "CHAT_ENCRYPTION_KEY not set or invalid. Expected a 32-byte key as 64-char hex.",
+        ));
 
     // Initialize database pool
     let db_url = std::env::var("DATABASE_URL").expect("DATABASE_URL not set");
@@ -186,7 +218,6 @@ async fn main() -> std::io::Result<()> {
         https://192.168.1.80:5173,http://192.168.1.80:5173,\
         https://192.168.1.70:5173,http://192.168.1.70:5173";
 
-
     let cors_origins: Vec<String> = std::env::var("CORS_ALLOWED_ORIGINS")
         .unwrap_or_else(|_| DEFAULT_CORS_ORIGINS.to_string())
         .split(',')
@@ -216,7 +247,9 @@ async fn main() -> std::io::Result<()> {
         let cors = Cors::default()
             // Allow the frontend origin(s) — see CORS_ALLOWED_ORIGINS above.
             .allowed_origin_fn(move |origin, _req_head| {
-                cors_origins.iter().any(|allowed| allowed.as_bytes() == origin.as_bytes())
+                cors_origins
+                    .iter()
+                    .any(|allowed| allowed.as_bytes() == origin.as_bytes())
             })
             // Allow common methods including OPTIONS for preflight
             .allowed_methods(vec!["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
@@ -239,12 +272,13 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::JsonConfig::default().limit(10 * 1024 * 1024))
             // Health Check
             .route("/health", web::get().to(health))
-            
             // WebSockets
             .route("/ws/dm/{peer_npub}", web::get().to(ws_dm)) // Encrypted 1:1 chat
             .route("/ws/{room_id}", web::get().to(ws_index)) // VideoConference
-            .route("/ws/rooms/{room_id}/occupancy", web::get().to(get_room_occupancy))
-
+            .route(
+                "/ws/rooms/{room_id}/occupancy",
+                web::get().to(get_room_occupancy),
+            )
             // API routes
             .service(
                 web::scope("/api")
@@ -252,8 +286,6 @@ async fn main() -> std::io::Result<()> {
                     .route("/upload", web::post().to(get_upload_url))
                     .route("/pro_bono_upload", web::post().to(get_pro_bono_upload_url))
                     .route("/get_document", web::post().to(sign_url))
-
-
                     // Chat (WebSocket-backed DMs) — REST read paths, auth enforced by middleware
                     .service(
                         // Protected routes (require a valid Bearer token, enforced by middleware)
@@ -261,11 +293,13 @@ async fn main() -> std::io::Result<()> {
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("/conversations", web::get().to(list_conversations))
                             .route("/send", web::post().to(send_message))
-                            .route("/conversations/with/{peer_npub}", web::get().to(conversation_with))
+                            .route(
+                                "/conversations/with/{peer_npub}",
+                                web::get().to(conversation_with),
+                            )
                             .route("/conversations/{id}/messages", web::get().to(list_messages))
-                            .route("/conversations/{id}/read", web::post().to(mark_read))
+                            .route("/conversations/{id}/read", web::post().to(mark_read)),
                     )
-
                     // Super Admin + Paralegal — Lawyer Onboarding ("Investigation of Lawyer",
                     // including affidavit review, which is part of this same detail view).
                     // Paralegal access is enforced HERE, at the middleware layer -- the
@@ -280,9 +314,8 @@ async fn main() -> std::io::Result<()> {
                             .route("/{npub}/approve", web::post().to(approve_lawyer))
                             .route("/{npub}/reject", web::post().to(reject_lawyer))
                             .route("/{npub}/delete", web::delete().to(delete_lawyer))
-                            .route("/{npub}", web::get().to(get_detail))
+                            .route("/{npub}", web::get().to(get_detail)),
                     )
-
                     // Super Admin + Paralegal — Certificate of Indigency Screening
                     // ("Eyeball of Certifications"). Same paralegal-access rationale as above.
                     .service(
@@ -293,9 +326,8 @@ async fn main() -> std::io::Result<()> {
                             .route("", web::get().to(list_screenings))
                             .route("/{id}/approve", web::post().to(approve_screening))
                             .route("/{id}/reject", web::post().to(reject_screening))
-                            .route("/{id}", web::get().to(get_screening))
+                            .route("/{id}", web::get().to(get_screening)),
                     )
-
                     // Super Admin — Account invites (Tech Admin / Paralegal provisioning)
                     .service(
                         web::scope("/superadmin/invites")
@@ -303,89 +335,104 @@ async fn main() -> std::io::Result<()> {
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("", web::post().to(create_invite))
                             .route("", web::get().to(list_invites))
-                            .route("/{id}/revoke", web::post().to(revoke_invite))
+                            .route("/{id}/revoke", web::post().to(revoke_invite)),
                     )
-
                     // Public invite lookup/redemption -- rate-limited (token-guessing/replay
                     // defense-in-depth; 32-byte tokens already make enumeration infeasible).
                     .service(
                         web::scope("/invites")
                             .wrap(Governor::new(&invite_governor_conf))
                             .route("/redeem", web::post().to(redeem_invite))
-                            .route("/{token}", web::get().to(get_invite))
+                            .route("/{token}", web::get().to(get_invite)),
                     )
-
                     // Host-editable persona -> dashboard tab visibility matrix
                     .service(
                         web::scope("/superadmin/tab_permissions")
                             .wrap(from_fn(require_super_admin_role))
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("", web::get().to(get_tab_permissions))
-                            .route("", web::put().to(update_tab_permissions))
+                            .route("", web::put().to(update_tab_permissions)),
                     )
                     .service(
                         web::resource("/tab_permissions/me")
                             .wrap(from_fn(bearer_auth_middleware))
-                            .route(web::get().to(get_my_tab_permissions))
+                            .route(web::get().to(get_my_tab_permissions)),
                     )
-
                     // Structured audit log (gated tech_admin/super_admin inline in the handler)
                     .service(
                         web::resource("/audit_logs")
                             .wrap(from_fn(bearer_auth_middleware))
-                            .route(web::get().to(list_audit_logs))
+                            .route(web::get().to(list_audit_logs)),
                     )
-
-
-                    // Lawyer — Badge
+                    // Account — Badge (any authenticated role, self-scoped)
+                    .service(
+                        web::resource("/account/badge")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route(web::get().to(get_account_badge)),
+                    )
+                    // Lawyer — Badge (alias, kept during transition to account_badges)
                     .service(
                         web::resource("/lawyers/badge")
                             .wrap(from_fn(require_lawyer_role))
                             .wrap(from_fn(bearer_auth_middleware))
-                            .route(web::get().to(get_lawyer_badge))
+                            .route(web::get().to(get_lawyer_badge)),
                     )
-
                     // no auth at all — the doc comment explicitly says this is intentional.
-                    .route("/lawyers/approval-status", web::get().to(get_approval_status))
-
-
+                    .route(
+                        "/lawyers/approval-status",
+                        web::get().to(get_approval_status),
+                    )
                     // Global Authentication
                     .route("/login/challenge", web::get().to(get_challenge))
                     .route("/signup", web::post().to(register_user))
                     .route("/verify", web::get().to(verify_token))
                     .route("/login/refresh", web::post().to(refresh_token))
-                   
                     // Client Authentication
                     .route("/login/verify", web::post().to(verify_login))
                     // Lawyer Authentication
                     .route("/login/verify_lawyer", web::post().to(verify_lawyer_login))
                     // Super Admin Authentication
-                    .route("/login/verify_super_admin", web::post().to(verify_super_admin_login))
+                    .route(
+                        "/login/verify_super_admin",
+                        web::post().to(verify_super_admin_login),
+                    )
                     // Tech Admin Authentication — self-registration removed; account
                     // creation is invite-only via POST /api/invites/redeem.
-                    .route("/login/verify_tech_admin", web::post().to(verify_tech_admin_login))
+                    .route(
+                        "/login/verify_tech_admin",
+                        web::post().to(verify_tech_admin_login),
+                    )
                     // Paralegal Authentication — invite-only, same as Tech Admin.
-                    .route("/login/verify_paralegal", web::post().to(verify_paralegal_login))
-
+                    .route(
+                        "/login/verify_paralegal",
+                        web::post().to(verify_paralegal_login),
+                    )
                     // Requires a valid Bearer token; promote_user derives the npub from the token, not the body.
                     .service(
                         web::resource("/user_promote")
                             .wrap(from_fn(bearer_auth_middleware))
-                            .route(web::post().to(promote_user))
+                            .route(web::post().to(promote_user)),
                     )
                     .route("/idp_verify", web::post().to(verify_id))
-                    .route("/badge", web::post().to(sign_lawyer))
-
+                    // NOTE: the standalone `POST /api/badge` attestation-signing route
+                    // was removed. It was an open oracle; badge issuance is now driven
+                    // server-side from the approval chokepoint (Host-authored, Host-signed).
                     // These 2 routes both require a valid bearer token.
-                    .service(web::resource("/verify_bearer").wrap(from_fn(bearer_auth_middleware)).route(web::get().to(verify_bearer)))
-                    .service(web::resource("/logout").wrap(from_fn(bearer_auth_middleware)).route(web::post().to(logout_user)))
-
+                    .service(
+                        web::resource("/verify_bearer")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route(web::get().to(verify_bearer)),
+                    )
+                    .service(
+                        web::resource("/logout")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route(web::post().to(logout_user)),
+                    )
                     // AWS services
                     .route("/geocode", web::post().to(get_geocode_address))
                     // AI Chat
                     .route("/ai_chat", web::post().to(handle_chat))
                     .route("/log_location", web::post().to(log_location)) // intentional: doc comment says no auth required
-
                     // Tech Admin — Onboarding review, roster, Head handoff
                     // Protected routes (require a valid Bearer token, enforced by middleware);
                     // per-route role checks (tech_admin/head/super_admin) still happen inline in the handlers.
@@ -396,14 +443,19 @@ async fn main() -> std::io::Result<()> {
                         web::scope("/techadmin")
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("/pending", web::get().to(list_pending_tech_admins))
-                            .route("/pending/{npub}/approve", web::post().to(approve_tech_admin))
+                            .route(
+                                "/pending/{npub}/approve",
+                                web::post().to(approve_tech_admin),
+                            )
                             .route("/pending/{npub}/reject", web::post().to(reject_tech_admin))
-                            .route("/pending/{npub}/delete", web::delete().to(delete_tech_admin))
+                            .route(
+                                "/pending/{npub}/delete",
+                                web::delete().to(delete_tech_admin),
+                            )
                             .route("/pending/{npub}", web::get().to(get_tech_admin_detail))
                             .route("/roster", web::get().to(list_tech_admins))
-                            .route("/{npub}/set-head", web::post().to(set_head_tech_admin))
+                            .route("/{npub}/set-head", web::post().to(set_head_tech_admin)),
                     )
-
                     // Support Tickets
                     // Protected routes (require a valid Bearer token, enforced by middleware);
                     // per-route role checks (lawyer/tech_admin/head/super_admin) still happen inline in the handlers.
@@ -421,82 +473,107 @@ async fn main() -> std::io::Result<()> {
                             .route("/{id}/resolve", web::post().to(resolve_ticket))
                             .route("/{id}/reassign", web::post().to(reassign_ticket))
                             .route("/{id}/escalate", web::post().to(escalate_ticket))
-                            .route("/{id}/escalation-history", web::get().to(get_escalation_history))
-                    )
+                            .route(
+                                "/{id}/escalation-history",
+                                web::get().to(get_escalation_history),
+                            ),
+                    ),
             )
-
-            .route("/sign_lawyer", web::post().to(sign_lawyer))
-
+            // NOTE: the top-level `/sign_lawyer` route (a second, unauthenticated
+            // exposure of the same attestation oracle) was removed alongside
+            // `POST /api/badge`. Badge signing is server-side only now.
             // Database API
             .service(
                 web::scope("/db_api")
-                // -- No auth check at all both are public endpoints --
-                .route("/lawyer_unavailable_slots/{lawyer_id}", web::get().to(get_lawyer_unavailable_slots)) // intentional: doc comment says public
-                .route("/lawyers", web::get().to(get_lawyers))
-                .route("/lawyers/resources", web::get().to(get_approved_lawyers_resources)) // approved lawyers for resource-timeline
-
-                // Intentionally unauthenticated: no-op acks (real occupancy tracked via WebSocket presence)
-                .route("/join_room/{room_id}", web::post().to(join_room))
-                .route("/leave_room/{room_id}", web::post().to(leave_room))
-
-                // Protected routes (require a valid Bearer token, enforced by middleware)
-                .service(
-                    web::scope("")
-                        .wrap(from_fn(bearer_auth_middleware))
-                        .route("/lawyer_unavailable_slots", web::get().to(get_my_unavailable_slots))
-                        .service(
-                            web::scope("/admin")
-                                .wrap(from_fn(require_super_admin_or_paralegal))
-                                .route("/all_unavailable_slots", web::get().to(get_all_unavailable_slots))
-                        )
-                        .route("/add_booked_slot", web::post().to(add_booked_slot))
-                        .route("/my_bookings", web::get().to(get_my_bookings))
-                        .route("/lawyer_bookings", web::get().to(get_my_bookings))
-                        .route("/confirm_booking/{id}", web::post().to(confirm_booking))
-                        .route("/decline_booking/{id}", web::post().to(decline_booking))
-                        .route("/get_my_bookings/{lawyer_id}", web::get().to(get_user_bookings_from_a_lawyer))
-                        .route("/user", web::get().to(get_user_info))
-                        .route("/rooms", web::get().to(get_rooms))
-                        .route("/user_room", web::get().to(get_user_room))
-                        .route("/data", web::get().to(get_data))
-                        .route("/approvals", web::get().to(fetch_approvals))
-                        .route("/users", web::get().to(get_users_table))
-                        .service(
-                            web::scope("/approvals/{id}")
-                                .wrap(from_fn(require_lawyer_role))
-                                .route("/approve", web::post().to(approve_request))
-                                .route("/reject", web::post().to(reject_request))
-                        )
-                        .service(
-                            web::scope("/unavailable_slot/{slot_id}")
-                                .wrap(from_fn(require_lawyer_role))
-                                .route("", web::patch().to(update_unavailable_slot))
-                                .route("/cancel", web::post().to(cancel_unavailable_slot))
-                        )
-                        .service(
-                            web::scope("/add_unavailable_slot")
-                                .wrap(from_fn(require_lawyer_role))
-                                .route("", web::post().to(add_unavailable_slot))
-                        )
-                        .route("/pro_bono_store", web::post().to(store_probono_docs))
-                )
+                    // -- No auth check at all both are public endpoints --
+                    .route(
+                        "/lawyer_unavailable_slots/{lawyer_id}",
+                        web::get().to(get_lawyer_unavailable_slots),
+                    ) // intentional: doc comment says public
+                    .route("/lawyers", web::get().to(get_lawyers))
+                    .route(
+                        "/lawyers/resources",
+                        web::get().to(get_approved_lawyers_resources),
+                    ) // approved lawyers for resource-timeline
+                    // Intentionally unauthenticated: no-op acks (real occupancy tracked via WebSocket presence)
+                    .route("/join_room/{room_id}", web::post().to(join_room))
+                    .route("/leave_room/{room_id}", web::post().to(leave_room))
+                    // Protected routes (require a valid Bearer token, enforced by middleware)
+                    .service(
+                        web::scope("")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route(
+                                "/lawyer_unavailable_slots",
+                                web::get().to(get_my_unavailable_slots),
+                            )
+                            .service(
+                                web::scope("/admin")
+                                    .wrap(from_fn(require_super_admin_or_paralegal))
+                                    .route(
+                                        "/all_unavailable_slots",
+                                        web::get().to(get_all_unavailable_slots),
+                                    ),
+                            )
+                            .route("/add_booked_slot", web::post().to(add_booked_slot))
+                            .route("/my_bookings", web::get().to(get_my_bookings))
+                            .route("/lawyer_bookings", web::get().to(get_my_bookings))
+                            .route("/confirm_booking/{id}", web::post().to(confirm_booking))
+                            .route("/decline_booking/{id}", web::post().to(decline_booking))
+                            .route(
+                                "/get_my_bookings/{lawyer_id}",
+                                web::get().to(get_user_bookings_from_a_lawyer),
+                            )
+                            .route("/user", web::get().to(get_user_info))
+                            .route("/rooms", web::get().to(get_rooms))
+                            .route("/user_room", web::get().to(get_user_room))
+                            .route("/data", web::get().to(get_data))
+                            .route("/approvals", web::get().to(fetch_approvals))
+                            .route("/users", web::get().to(get_users_table))
+                            .service(
+                                web::scope("/approvals/{id}")
+                                    .wrap(from_fn(require_lawyer_role))
+                                    .route("/approve", web::post().to(approve_request))
+                                    .route("/reject", web::post().to(reject_request)),
+                            )
+                            .service(
+                                web::scope("/unavailable_slot/{slot_id}")
+                                    .wrap(from_fn(require_lawyer_role))
+                                    .route("", web::patch().to(update_unavailable_slot))
+                                    .route("/cancel", web::post().to(cancel_unavailable_slot)),
+                            )
+                            .service(
+                                web::scope("/add_unavailable_slot")
+                                    .wrap(from_fn(require_lawyer_role))
+                                    .route("", web::post().to(add_unavailable_slot)),
+                            )
+                            .route("/pro_bono_store", web::post().to(store_probono_docs)),
+                    ),
             )
-
             // Certificate of Indigency Screening
             .service(
                 web::scope("/screening/submissions")
                     .wrap(from_fn(bearer_auth_middleware))
                     .route("", web::post().to(create_screening_submission))
                     .route("", web::get().to(list_screening_submissions))
-                    .route("/{id}/decision", web::post().to(update_screening_decision))
+                    .route("/{id}/decision", web::post().to(update_screening_decision)),
             )
-            
             // Affidavit of Lawyer Screening (No auth on any of these 4)
-            .route("/affidavit_screening/submissions", web::post().to(create_affidavit_submission))
-            .route("/affidavit_screening/submissions", web::get().to(list_affidavit_submissions))
-            .route("/affidavit_screening/submissions/{id}", web::get().to(get_affidavit_submission))
-            .route("/affidavit_screening/submissions/{id}/selfie", web::patch().to(update_selfie_key))
-
+            .route(
+                "/affidavit_screening/submissions",
+                web::post().to(create_affidavit_submission),
+            )
+            .route(
+                "/affidavit_screening/submissions",
+                web::get().to(list_affidavit_submissions),
+            )
+            .route(
+                "/affidavit_screening/submissions/{id}",
+                web::get().to(get_affidavit_submission),
+            )
+            .route(
+                "/affidavit_screening/submissions/{id}/selfie",
+                web::patch().to(update_selfie_key),
+            )
     };
 
     // Pre-flight port check: a stale process still holding 6969 (e.g. a previous
@@ -510,7 +587,11 @@ async fn main() -> std::io::Result<()> {
 
     // Start HTTP or HTTPS server depending on USE_HTTPS
     if use_https {
-        info!(protocol = "https", bind = "0.0.0.0:6969", "[BOOT] server starting");
+        info!(
+            protocol = "https",
+            bind = "0.0.0.0:6969",
+            "[BOOT] server starting"
+        );
         let mut builder = SslAcceptor::mozilla_intermediate(SslMethod::tls()).unwrap();
         builder
             .set_private_key_file("localhost+2-key.pem", SslFiletype::PEM)
@@ -524,7 +605,11 @@ async fn main() -> std::io::Result<()> {
             .run()
             .await
     } else {
-        info!(protocol = "http", bind = "0.0.0.0:6969", "[BOOT] server starting");
+        info!(
+            protocol = "http",
+            bind = "0.0.0.0:6969",
+            "[BOOT] server starting"
+        );
         HttpServer::new(app_factory)
             .bind(("0.0.0.0", 6969))?
             .run()

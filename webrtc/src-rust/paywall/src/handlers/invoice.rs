@@ -29,21 +29,30 @@ pub async fn generate_invoice(
         Ok(row) => {
             let wallet: Option<String> = row.try_get("lightning_contact").unwrap_or(None);
             let fee: i32 = row.try_get("consultation_fee_sats").unwrap_or(1000);
-            match wallet.map(|w| w.trim().to_string()).filter(|w| !w.is_empty()) {
+            match wallet
+                .map(|w| w.trim().to_string())
+                .filter(|w| !w.is_empty())
+            {
                 Some(w) => (w, fee),
-                None => return HttpResponse::UnprocessableEntity().json(json!({
-                    "error": "This lawyer hasn't set up Lightning payments yet.",
-                    "code": "LAWYER_NO_LIGHTNING_CONTACT"
-                })),
+                None => {
+                    return HttpResponse::UnprocessableEntity().json(json!({
+                        "error": "This lawyer hasn't set up Lightning payments yet.",
+                        "code": "LAWYER_NO_LIGHTNING_CONTACT"
+                    }))
+                }
             }
         }
-        Err(_) => return HttpResponse::NotFound().json(json!({"error": "Lawyer not found", "code": "LAWYER_NOT_FOUND"})),
+        Err(_) => {
+            return HttpResponse::NotFound()
+                .json(json!({"error": "Lawyer not found", "code": "LAWYER_NOT_FOUND"}))
+        }
     };
 
     // Rate limiting (unchanged)
     let cooldown = Duration::from_secs(30);
     {
-        let mut cooldown_map = config.wallet_cooldown
+        let mut cooldown_map = config
+            .wallet_cooldown
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(last_time) = cooldown_map.get(&lawyer_wallet) {
@@ -64,18 +73,23 @@ pub async fn generate_invoice(
 
     // Generate Lightning invoice via BTCPay (replaces Alby Hub call)
     let btcpay = config.btcpay_client();
-    let (bolt11, payment_hash) = match btcpay.create_lightning_invoice(
-        total_amount_sats,
-        &format!(
-            "Consultation with lawyer ID {} (includes {}% platform fee)",
-            lawyer_id, config.platform_fee_percentage
-        ),
-        300, // 5 minute expiry
-    ).await {
+    let (bolt11, payment_hash) = match btcpay
+        .create_lightning_invoice(
+            total_amount_sats,
+            &format!(
+                "Consultation with lawyer ID {} (includes {}% platform fee)",
+                lawyer_id, config.platform_fee_percentage
+            ),
+            300, // 5 minute expiry
+        )
+        .await
+    {
         Ok(result) => result,
-        Err(e) => return HttpResponse::InternalServerError().json(json!({
-            "error": format!("Failed to generate invoice: {}", e)
-        })),
+        Err(e) => {
+            return HttpResponse::InternalServerError().json(json!({
+                "error": format!("Failed to generate invoice: {}", e)
+            }))
+        }
     };
 
     // Store invoice — same schema, no changes needed
@@ -112,7 +126,11 @@ pub async fn generate_invoice(
 
     let invoice_id: i32 = row.get("id");
     let created_at: chrono::DateTime<chrono::Utc> = row.get("created_at");
-    println!("📝 Generated invoice {} at {}", invoice_id, created_at.format("%H:%M:%S"));
+    println!(
+        "📝 Generated invoice {} at {}",
+        invoice_id,
+        created_at.format("%H:%M:%S")
+    );
 
     let qr_svg = QrCode::new(bolt11.as_bytes())
         .map(|c| c.render::<svg::Color>().min_dimensions(240, 240).build())
@@ -209,7 +227,7 @@ pub async fn check_payment(
                         // Payment confirmed by BTCPay — mark paid and forward in background
                         let update = sqlx::query(
                             "UPDATE invoices SET paid = TRUE, paid_at = CURRENT_TIMESTAMP 
-                             WHERE id = $1 AND paid = FALSE RETURNING id"
+                             WHERE id = $1 AND paid = FALSE RETURNING id",
                         )
                         .bind(query.invoice_id)
                         .fetch_optional(&db.pool)
@@ -226,7 +244,9 @@ pub async fn check_payment(
 
                             tokio::spawn(async move {
                                 let btcpay = btcpay_service::BtcPayClient::new(
-                                    btcpay_url, btcpay_key, btcpay_store
+                                    btcpay_url,
+                                    btcpay_key,
+                                    btcpay_store,
                                 );
                                 match btcpay_service::forward_lightning_to_lawyer(
                                     &btcpay,
@@ -235,8 +255,13 @@ pub async fn check_payment(
                                     invoice_id,
                                     &wallet,
                                     lawyer_amount,
-                                ).await {
-                                    Ok(_) => println!("✅ Lightning forwarded for invoice {}", invoice_id),
+                                )
+                                .await
+                                {
+                                    Ok(_) => println!(
+                                        "✅ Lightning forwarded for invoice {}",
+                                        invoice_id
+                                    ),
                                     Err(e) => eprintln!("❌ Lightning forward failed: {}", e),
                                 }
                             });

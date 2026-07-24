@@ -16,6 +16,7 @@ pub const VALID_TAB_KEYS: &[&str] = &[
     "accounts",
     "logs",
     "tab_permissions",
+    "badge",
 ];
 
 /// Roles the tab matrix applies to.

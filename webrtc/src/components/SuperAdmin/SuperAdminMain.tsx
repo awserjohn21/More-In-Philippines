@@ -26,6 +26,8 @@ import TicketDeadlineCalendar from "../TechAdmin/TicketDeadlineCalendar";
 import CreateInvitePage from "./Accounts/CreateInvitePage";
 import ServerLogsPage from "./ServerLogs/ServerLogsPage";
 import TabPermissionsEditor from "./TabPermissions/TabPermissionsEditor";
+import MilitaryTechIcon from "@mui/icons-material/MilitaryTech";
+import ProfileBadge from "../ProfileSettings/components/ProfileBadge";
 
 /** Fixed, code-defined universe of dashboard tabs. Enablement per role is Host-configurable
  * (see `/api/tab_permissions/me`); this lookup only supplies icon/label/path/component,
@@ -81,6 +83,12 @@ const TAB_CONFIG: Record<
     icon: <TuneIcon />,
     path: "/superadmin/permissions",
     render: () => <TabPermissionsEditor />,
+  },
+  badge: {
+    label: "My Badge",
+    icon: <MilitaryTechIcon />,
+    path: "/superadmin/badge",
+    render: () => <ProfileBadge />,
   },
 };
 

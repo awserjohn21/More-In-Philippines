@@ -1,9 +1,11 @@
 pub mod affidavit_inference;
 pub mod affidavit_processor;
+pub mod audit_log;
 pub mod badge_generator;
+pub mod badge_issuance;
+pub mod escalation_deliverer;
 pub mod message_crypto;
+pub mod nostr_badge;
 pub mod screening_inference;
 pub mod screening_processor;
-pub mod escalation_deliverer;
 pub mod ticket_sla_worker;
-pub mod audit_log;

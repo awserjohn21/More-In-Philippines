@@ -3,8 +3,8 @@
 pub mod api;
 pub mod authentication;
 pub mod database;
-pub mod errors;
-pub mod structs;
 pub mod enums;
-pub mod websockets;
+pub mod errors;
 pub mod services;
+pub mod structs;
+pub mod websockets;

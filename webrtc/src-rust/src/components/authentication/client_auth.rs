@@ -1,15 +1,13 @@
+use actix_web::cookie::{
+    time::{Duration, OffsetDateTime},
+    Cookie, SameSite,
+};
 use actix_web::{http::StatusCode, web, HttpResponse, Responder};
-use actix_web::cookie::{Cookie, SameSite, time::{OffsetDateTime, Duration}};
-use chrono::{DateTime, Utc, Duration as ChronoDuration};
+use chrono::{DateTime, Duration as ChronoDuration, Utc};
 
-
+use crate::components::authentication::global_auth::{create_jwt, extract_jti, verify_signature};
 use crate::components::enums::auth::TokenType;
-use crate::components::structs::auth::{
-    VerifyLoginRequest,
-    ChallengeStore, 
-    UserInfo
-}; 
-use crate::components::authentication::global_auth::{verify_signature, create_jwt, extract_jti};
+use crate::components::structs::auth::{ChallengeStore, UserInfo, VerifyLoginRequest};
 
 fn error_response(status: StatusCode, error: &str, code: &str) -> HttpResponse {
     HttpResponse::build(status).json(serde_json::json!({
@@ -19,7 +17,7 @@ fn error_response(status: StatusCode, error: &str, code: &str) -> HttpResponse {
 }
 
 /// Verifies a client login request.
-/// 
+///
 /// Validates the challenge and Nostr signature, upserts the user in the database,
 /// activates their room, and issues access/refresh tokens.
 pub async fn verify_login(
@@ -97,11 +95,7 @@ pub async fn verify_login(
         }
         Err(e) => {
             eprintln!("DB error: {:?}", e);
-            return error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "DB error",
-                "DB_ERROR",
-            );
+            return error_response(StatusCode::INTERNAL_SERVER_ERROR, "DB error", "DB_ERROR");
         }
     };
 
@@ -110,7 +104,12 @@ pub async fn verify_login(
         .execute(pool.get_ref())
         .await;
 
-    let access_token = match create_jwt (user.npub.clone(), user.id, "client".to_string(), TokenType::Access) {
+    let access_token = match create_jwt(
+        user.npub.clone(),
+        user.id,
+        "client".to_string(),
+        TokenType::Access,
+    ) {
         Ok(token) => token,
         Err(_) => {
             return error_response(
@@ -121,7 +120,12 @@ pub async fn verify_login(
         }
     };
 
-    let refresh_token = match create_jwt(user.npub.clone(), user.id, "client".to_string(), TokenType::Refresh) {
+    let refresh_token = match create_jwt(
+        user.npub.clone(),
+        user.id,
+        "client".to_string(),
+        TokenType::Refresh,
+    ) {
         Ok(token) => token,
         Err(_) => {
             return error_response(
@@ -183,7 +187,7 @@ pub async fn verify_login(
     {
         Ok(_) => {
             println!("Access token stored successfully for user_id: {}", user.id);
-        },
+        }
         Err(e) => {
             eprintln!("Failed to insert refresh token: {}", e);
             return error_response(
@@ -193,7 +197,6 @@ pub async fn verify_login(
             );
         }
     };
-
 
     HttpResponse::Ok()
         .cookie(refresh_cookie)

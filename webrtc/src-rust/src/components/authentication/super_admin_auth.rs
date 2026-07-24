@@ -1,12 +1,18 @@
+use actix_web::cookie::{
+    time::{Duration, OffsetDateTime},
+    Cookie, SameSite,
+};
 use actix_web::{web, HttpResponse};
-use actix_web::cookie::{Cookie, SameSite, time::{OffsetDateTime, Duration}};
-use chrono::{Utc, Duration as ChronoDuration};
+use chrono::{Duration as ChronoDuration, Utc};
 use tracing::{error, warn};
 
-use crate::components::errors::ApiError;
-use crate::components::structs::auth::{VerifyLoginRequest, ChallengeStore, UserInfo};
-use crate::components::authentication::global_auth::{verify_signature, create_jwt, extract_jti, claims_from_req};
+use crate::components::authentication::global_auth::{
+    claims_from_req, create_jwt, extract_jti, verify_signature,
+};
 use crate::components::enums::auth::TokenType;
+use crate::components::errors::ApiError;
+use crate::components::services::badge_issuance::attempt_account_badge_if_absent;
+use crate::components::structs::auth::{ChallengeStore, UserInfo, VerifyLoginRequest};
 
 /// Verifies a Super Admin login request.
 ///
@@ -24,7 +30,11 @@ pub async fn verify_super_admin_login(
 
     let challenge = match challenges.remove(&form.npub) {
         Some(ch) => ch,
-        None => return Err(ApiError::Unauthorized("No challenge found or expired".into())),
+        None => {
+            return Err(ApiError::Unauthorized(
+                "No challenge found or expired".into(),
+            ))
+        }
     };
     drop(challenges);
 
@@ -54,22 +64,40 @@ pub async fn verify_super_admin_login(
         return Err(ApiError::Forbidden("Not a super admin".into()));
     }
 
-    let access_token = create_jwt(user.npub.clone(), user.id, "super_admin".to_string(), TokenType::Access)
-        .map_err(|e| {
-            error!(error = ?e, user_id = user.id, "failed to create access token");
-            ApiError::Internal("Failed to create access token".into())
-        })?;
+    // Lazy badge issuance: seeded Super Admin accounts have no application-level
+    // creation event, so they are badged on first authenticated login. Issue-once
+    // (never re-issue on subsequent logins); best-effort and non-fatal.
+    attempt_account_badge_if_absent(pool.get_ref(), &user.npub, "super_admin").await;
 
-    let refresh_token = create_jwt(user.npub.clone(), user.id, "super_admin".to_string(), TokenType::Refresh)
-        .map_err(|e| {
-            error!(error = ?e, user_id = user.id, "failed to create refresh token");
-            ApiError::Internal("Failed to create refresh token".into())
-        })?;
+    let access_token = create_jwt(
+        user.npub.clone(),
+        user.id,
+        "super_admin".to_string(),
+        TokenType::Access,
+    )
+    .map_err(|e| {
+        error!(error = ?e, user_id = user.id, "failed to create access token");
+        ApiError::Internal("Failed to create access token".into())
+    })?;
+
+    let refresh_token = create_jwt(
+        user.npub.clone(),
+        user.id,
+        "super_admin".to_string(),
+        TokenType::Refresh,
+    )
+    .map_err(|e| {
+        error!(error = ?e, user_id = user.id, "failed to create refresh token");
+        ApiError::Internal("Failed to create refresh token".into())
+    })?;
 
     let jti = match extract_jti(&refresh_token).await {
         Some(j) => j,
         None => {
-            error!(user_id = user.id, "failed to extract jti from refresh token");
+            error!(
+                user_id = user.id,
+                "failed to extract jti from refresh token"
+            );
             return Err(ApiError::Internal("Failed to extract JTI".into()));
         }
     };

@@ -71,14 +71,20 @@ fn validate_screenshot(screenshot_key: &Option<String>) -> Result<(), ApiError> 
         return Ok(());
     };
     if !key.starts_with("data:image/") || !key.contains(";base64,") {
-        return Err(ApiError::BadRequest("screenshot_key must be a base64 image data URL".into()));
+        return Err(ApiError::BadRequest(
+            "screenshot_key must be a base64 image data URL".into(),
+        ));
     }
     let b64_part = key.split(";base64,").nth(1).unwrap_or("");
     use base64::{engine::general_purpose, Engine as _};
     match general_purpose::STANDARD.decode(b64_part) {
         Ok(bytes) if bytes.len() <= MAX_SCREENSHOT_BYTES => Ok(()),
-        Ok(_) => Err(ApiError::BadRequest("screenshot exceeds the size limit".into())),
-        Err(_) => Err(ApiError::BadRequest("screenshot_key is not valid base64".into())),
+        Ok(_) => Err(ApiError::BadRequest(
+            "screenshot exceeds the size limit".into(),
+        )),
+        Err(_) => Err(ApiError::BadRequest(
+            "screenshot_key is not valid base64".into(),
+        )),
     }
 }
 
@@ -86,9 +92,9 @@ fn validate_screenshot(screenshot_key: &Option<String>) -> Result<(), ApiError> 
 /// byte cap aren't the same number once multi-byte UTF-8 is involved.
 fn validate_log_text(log_text: &Option<String>) -> Result<(), ApiError> {
     match log_text {
-        Some(text) if text.len() > MAX_LOG_TEXT_BYTES => {
-            Err(ApiError::BadRequest("log_text exceeds the size limit".into()))
-        }
+        Some(text) if text.len() > MAX_LOG_TEXT_BYTES => Err(ApiError::BadRequest(
+            "log_text exceeds the size limit".into(),
+        )),
         _ => Ok(()),
     }
 }
@@ -111,7 +117,9 @@ pub async fn create_ticket(
 ) -> Result<HttpResponse, ApiError> {
     let claims = check_auth_bearer(&req)?;
     if claims.role != "lawyer" && claims.role != "super_admin" {
-        return Err(ApiError::Forbidden("Only lawyers or super admins can file tickets".into()));
+        return Err(ApiError::Forbidden(
+            "Only lawyers or super admins can file tickets".into(),
+        ));
     }
 
     let severity = validate_severity(&body.severity)?;
@@ -330,7 +338,9 @@ pub async fn reassign_ticket(
     let target_id = match target {
         Ok(Some(row)) => row.id,
         Ok(None) => {
-            return Err(ApiError::NotFound("Target is not an approved tech admin".into()))
+            return Err(ApiError::NotFound(
+                "Target is not an approved tech admin".into(),
+            ))
         }
         Err(e) => {
             error!(error = ?e, "[TICKETS] failed to resolve reassign target");
@@ -352,7 +362,9 @@ pub async fn reassign_ticket(
     })?;
 
     if result.rows_affected() == 0 {
-        return Err(ApiError::Conflict("Ticket not found or already resolved".into()));
+        return Err(ApiError::Conflict(
+            "Ticket not found or already resolved".into(),
+        ));
     }
 
     Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))

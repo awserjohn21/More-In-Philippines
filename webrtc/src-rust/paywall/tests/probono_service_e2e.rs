@@ -1,14 +1,13 @@
-use sqlx::{postgres::PgPoolOptions, Pool, Postgres, Row};
 use chrono::{Datelike, Utc};
-use std::env;
 use paywall::services::probono::has_user_used_probono_this_month;
-
+use sqlx::{postgres::PgPoolOptions, Pool, Postgres, Row};
+use std::env;
 
 async fn init_test_db() -> Pool<Postgres> {
     dotenv::dotenv().ok();
 
-    let database_url = env::var("DATABASE_URL")
-        .expect("DATABASE_URL must be set for end-to-end tests");
+    let database_url =
+        env::var("DATABASE_URL").expect("DATABASE_URL must be set for end-to-end tests");
 
     let pool = PgPoolOptions::new()
         .max_connections(1)
@@ -89,11 +88,7 @@ async fn insert_mock_user(pool: &Pool<Postgres>, npub: &str) -> (i32, String) {
 }
 
 /// Seed a mock pro_bono_code row and return its id.
-async fn insert_mock_code(
-    pool: &Pool<Postgres>,
-    lawyer_id: i32,
-    code: &str,
-) -> i32 {
+async fn insert_mock_code(pool: &Pool<Postgres>, lawyer_id: i32, code: &str) -> i32 {
     let row = sqlx::query(
         r#"
         INSERT INTO pro_bono_codes (code, lawyer_id, description, valid_month, valid_year)
@@ -124,7 +119,10 @@ async fn probono_usage_returns_none_when_user_has_no_usage() {
         .await
         .expect("query failed");
 
-    assert!(result.is_none(), "expected no usage for user without records");
+    assert!(
+        result.is_none(),
+        "expected no usage for user without records"
+    );
 }
 
 #[tokio::test]
@@ -132,14 +130,17 @@ async fn probono_usage_finds_current_month_record() {
     let pool = init_test_db().await;
 
     let (lawyer_id, lawyer_npub) = insert_mock_user(&pool, "npub_lawyer").await;
-    let (user_id, _)             = insert_mock_user(&pool, "npub_client").await;
+    let (user_id, _) = insert_mock_user(&pool, "npub_client").await;
 
-    let unique_code = format!("TESTCODE_{}", Utc::now().timestamp_nanos_opt().unwrap_or_default());
+    let unique_code = format!(
+        "TESTCODE_{}",
+        Utc::now().timestamp_nanos_opt().unwrap_or_default()
+    );
     let code_id = insert_mock_code(&pool, lawyer_id, &unique_code).await;
 
     let now = chrono::Utc::now();
     let current_month = now.month() as i32;
-    let current_year  = now.year();
+    let current_year = now.year();
 
     sqlx::query(
         r#"

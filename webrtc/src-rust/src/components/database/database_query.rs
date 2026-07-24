@@ -5,11 +5,12 @@ use crate::components::authentication::global_auth::{check_auth_bearer, claims_f
 use crate::components::errors::ApiError;
 use crate::components::structs::auth::{LawyerInfo, UserInfo};
 use crate::components::structs::database::{
-    CalendarSlot, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithNpub, NewUnavailableSlot, RescheduleSlotRequest, RoomInfo, NewBookedSlot, ProBonoDocs
+    CalendarSlot, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithNpub, NewBookedSlot,
+    NewUnavailableSlot, ProBonoDocs, RescheduleSlotRequest, RoomInfo,
 };
 // use crate::components::authentication::global_auth::check_auth;
 
-use tracing::{info, warn, error, debug};
+use tracing::{debug, error, info, warn};
 
 // pub async fn get_data(
 //     pool: web::Data<sqlx::PgPool>
@@ -31,7 +32,7 @@ use tracing::{info, warn, error, debug};
 // }
 
 /// Fetches the list of all users from the database.
-/// 
+///
 /// Returns a JSON array of `UserInfo` objects. Requires a valid Bearer token.
 pub async fn get_users_table(pool: web::Data<sqlx::PgPool>) -> Result<HttpResponse, ApiError> {
     let result = sqlx::query_as!(UserInfo, "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url FROM users")
@@ -47,7 +48,7 @@ pub async fn get_users_table(pool: web::Data<sqlx::PgPool>) -> Result<HttpRespon
 }
 
 /// Creates a dedicated room for a specific user.
-/// 
+///
 /// Typically called during lawyer registration. The room name defaults to the user's name.
 pub async fn create_room_for_user(
     pool: &sqlx::PgPool,
@@ -70,11 +71,14 @@ pub async fn create_room_for_user(
     .await?;
     Ok(())
 }
- 
+
 /// Fetches a list of all existing rooms.
-/// 
+///
 /// Returns a JSON array of `RoomInfo` objects. Requires a valid Bearer token.
-pub async fn get_rooms(_req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> Result<HttpResponse, ApiError> {
+pub async fn get_rooms(
+    _req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+) -> Result<HttpResponse, ApiError> {
     let result = sqlx::query_as!(
         RoomInfo,
         "SELECT room_id, room_name, user_count, active FROM rooms"
@@ -91,9 +95,12 @@ pub async fn get_rooms(_req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> Resu
 }
 
 /// Increments the user count for a specific room.
-/// 
+///
 /// Returns an error if the room is already full (limit: 5 users) or not found.
-pub async fn join_room(pool: web::Data<sqlx::PgPool>, room_id: web::Path<i32>) -> Result<HttpResponse, ApiError> {
+pub async fn join_room(
+    pool: web::Data<sqlx::PgPool>,
+    room_id: web::Path<i32>,
+) -> Result<HttpResponse, ApiError> {
     info!(room_id = *room_id, "[presence] join_room API hit");
 
     let room = sqlx::query!("SELECT room_id FROM rooms WHERE room_id = $1", *room_id)
@@ -101,9 +108,14 @@ pub async fn join_room(pool: web::Data<sqlx::PgPool>, room_id: web::Path<i32>) -
         .await;
 
     match room {
-        Ok(Some(_)) => Ok(HttpResponse::Ok().body("Join request acknowledged. Live occupancy is tracked via websocket session presence.")),
+        Ok(Some(_)) => Ok(HttpResponse::Ok().body(
+            "Join request acknowledged. Live occupancy is tracked via websocket session presence.",
+        )),
         Ok(None) => {
-            warn!(room_id = *room_id, "[presence] join_room requested for unknown room");
+            warn!(
+                room_id = *room_id,
+                "[presence] join_room requested for unknown room"
+            );
             Err(ApiError::NotFound("Room not found".into()))
         }
         Err(e) => {
@@ -114,11 +126,11 @@ pub async fn join_room(pool: web::Data<sqlx::PgPool>, room_id: web::Path<i32>) -
 }
 
 /// Decrements the user count for a specific room.
-/// 
+///
 /// Clamps the count to a minimum of 0. Typically called when a user leaves a session.
 pub async fn leave_room(
     pool: web::Data<sqlx::PgPool>,
-    room_id: web::Path<i32>
+    room_id: web::Path<i32>,
 ) -> Result<HttpResponse, ApiError> {
     info!(room_id = *room_id, "[presence] leave_room API hit");
 
@@ -127,9 +139,14 @@ pub async fn leave_room(
         .await;
 
     match room {
-        Ok(Some(_)) => Ok(HttpResponse::Ok().body("Leave request acknowledged. Live occupancy is tracked via websocket session presence.")),
+        Ok(Some(_)) => Ok(HttpResponse::Ok().body(
+            "Leave request acknowledged. Live occupancy is tracked via websocket session presence.",
+        )),
         Ok(None) => {
-            warn!(room_id = *room_id, "[presence] leave_room requested for unknown room");
+            warn!(
+                room_id = *room_id,
+                "[presence] leave_room requested for unknown room"
+            );
             Err(ApiError::NotFound("Room not found".into()))
         }
         Err(e) => {
@@ -139,9 +156,7 @@ pub async fn leave_room(
     }
 }
 
-pub async fn get_lawyers(
-    pool: web::Data<sqlx::PgPool>,
-) -> Result<HttpResponse, ApiError> {
+pub async fn get_lawyers(pool: web::Data<sqlx::PgPool>) -> Result<HttpResponse, ApiError> {
     let result = sqlx::query_as!(
         LawyerInfo,
         "SELECT id, npub FROM users WHERE is_lawyer = true"
@@ -239,7 +254,10 @@ pub async fn get_lawyer_unavailable_slots(
     pool: web::Data<sqlx::PgPool>,
     lawyer_id: web::Path<i32>,
 ) -> Result<HttpResponse, ApiError> {
-    info!(lawyer_id = *lawyer_id, "fetching unavailable slots for lawyer");
+    info!(
+        lawyer_id = *lawyer_id,
+        "fetching unavailable slots for lawyer"
+    );
 
     // Verify the lawyer exists
     let lawyer_check = sqlx::query!(
@@ -252,7 +270,9 @@ pub async fn get_lawyer_unavailable_slots(
     match lawyer_check {
         Ok(Some(_)) => {} // Lawyer exists and is a lawyer
         Ok(None) => {
-            return Err(ApiError::NotFound("Lawyer not found or user is not a lawyer".into()));
+            return Err(ApiError::NotFound(
+                "Lawyer not found or user is not a lawyer".into(),
+            ));
         }
         Err(e) => {
             error!(error = ?e, "failed to verify lawyer");
@@ -318,15 +338,12 @@ pub async fn get_lawyer_unavailable_slots(
         ApiError::Db(e)
     })?;
 
-    let slots_with_npub = LawyerTimeSlotWithNpub {
-        npub,
-        slots,
-    };
+    let slots_with_npub = LawyerTimeSlotWithNpub { npub, slots };
     Ok(HttpResponse::Ok().json(slots_with_npub))
 }
 
 /// Fetches all unavailable and booked slots for the currently authenticated lawyer.
-/// 
+///
 /// Intended for use in the lawyer's admin dashboard. Requires Bearer authentication.
 pub async fn get_my_unavailable_slots(
     req: HttpRequest,
@@ -335,7 +352,10 @@ pub async fn get_my_unavailable_slots(
     let claims = claims_from_req(&req);
     let lawyer_id = claims.user_id;
 
-    info!(lawyer_id, "fetching unavailable slots for authenticated lawyer");
+    info!(
+        lawyer_id,
+        "fetching unavailable slots for authenticated lawyer"
+    );
 
     // Verify the lawyer exists
     let lawyer_check = sqlx::query!(
@@ -417,7 +437,11 @@ pub async fn add_unavailable_slot(
     let owner_user_id = f64::from(claims.user_id) as i64;
 
     // Validate and default event_type
-    let event_type = slot.event_type.as_ref().map(|s| s.as_str()).unwrap_or("unavailable");
+    let event_type = slot
+        .event_type
+        .as_ref()
+        .map(|s| s.as_str())
+        .unwrap_or("unavailable");
     if !matches!(event_type, "unavailable" | "note") {
         return Err(ApiError::BadRequest(
             "Invalid event_type. Must be 'unavailable' or 'note'.".into(),
@@ -468,7 +492,9 @@ pub async fn add_booked_slot(
     match lawyer_check {
         Ok(Some(_)) => {} // Lawyer exists and is a lawyer
         Ok(None) => {
-            return Err(ApiError::NotFound("Lawyer not found or user is not a lawyer".into()));
+            return Err(ApiError::NotFound(
+                "Lawyer not found or user is not a lawyer".into(),
+            ));
         }
         Err(e) => {
             error!(error = ?e, "failed to verify lawyer");
@@ -500,7 +526,7 @@ pub async fn add_booked_slot(
 }
 
 /// Fetches all bookings made by the authenticated client with a specific lawyer.
-/// 
+///
 /// Returns a list of `LawyerTimeSlot` objects with status 'booked'. Requires Bearer authentication.
 pub async fn get_user_bookings_from_a_lawyer(
     req: HttpRequest,
@@ -510,7 +536,10 @@ pub async fn get_user_bookings_from_a_lawyer(
     let claims = claims_from_req(&req);
     let client_id = claims.user_id;
 
-    info!(lawyer_id = *lawyer_id, client_id, "fetching booked slots for lawyer and client");
+    info!(
+        lawyer_id = *lawyer_id,
+        client_id, "fetching booked slots for lawyer and client"
+    );
 
     let result = sqlx::query_as!(
         LawyerTimeSlot,
@@ -567,12 +596,10 @@ pub async fn update_unavailable_slot(
 
     match result {
         Ok(Some(_)) => HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })),
-        Ok(None) => {
-            HttpResponse::NotFound().json(serde_json::json!({
-                "error": "Unavailable slot not found",
-                "code": "NOT_FOUND"
-            }))
-        }
+        Ok(None) => HttpResponse::NotFound().json(serde_json::json!({
+            "error": "Unavailable slot not found",
+            "code": "NOT_FOUND"
+        })),
         Err(e) => {
             error!("Failed to update unavailable slot: {:?}", e);
             HttpResponse::InternalServerError().json(serde_json::json!({
@@ -608,12 +635,10 @@ pub async fn cancel_unavailable_slot(
 
     match result {
         Ok(Some(_)) => HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })),
-        Ok(None) => {
-            HttpResponse::NotFound().json(serde_json::json!({
-                "error": "Unavailable slot not found",
-                "code": "NOT_FOUND"
-            }))
-        }
+        Ok(None) => HttpResponse::NotFound().json(serde_json::json!({
+            "error": "Unavailable slot not found",
+            "code": "NOT_FOUND"
+        })),
         Err(e) => {
             error!("Failed to cancel unavailable slot: {:?}", e);
             HttpResponse::InternalServerError().json(serde_json::json!({
@@ -628,10 +653,7 @@ pub async fn cancel_unavailable_slot(
 ///
 /// Returns a list of `LawyerTimeSlot` objects with status 'booked', ordered by start_time.
 /// Requires Bearer authentication.
-pub async fn get_my_bookings(
-    req: HttpRequest,
-    pool: web::Data<sqlx::PgPool>,
-) -> impl Responder {
+pub async fn get_my_bookings(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
     let claims = claims_from_req(&req);
     let lawyer_id = f64::from(claims.user_id) as i64;
 
@@ -739,7 +761,7 @@ pub async fn decline_booking(
 }
 
 /// Stores pro bono documentation for lawyer approval.
-/// 
+///
 /// Inserts a new row in the `approval` table with a 'pending' status. Requires Bearer authentication.
 pub async fn store_probono_docs(
     _req: HttpRequest,

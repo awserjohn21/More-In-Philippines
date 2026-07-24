@@ -4,9 +4,7 @@ use std::sync::Mutex;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-
 // Login & Signup
-
 
 /// Request payload for user registration.
 #[derive(Deserialize)]
@@ -31,7 +29,7 @@ pub struct LoginRequest {
     // pub credentials: Option<Credentials>,
     /// Nostr secret key (nsec) - used locally for simulation or identification.
     pub nsec: String,
-} 
+}
 
 /// Request payload for verifying a login signature.
 #[derive(Deserialize)]
@@ -55,16 +53,15 @@ pub struct PromotionRequest {
 #[derive(Deserialize)]
 pub struct ChallengeQuery {
     /// Nostr public key (npub) for which to generate a challenge.
-    pub npub: String
+    pub npub: String,
 }
 
 /// Thread-safe in-memory store for login challenges.
 #[derive(Deserialize)]
 pub struct ChallengeStore {
     /// Map of npub to their currently active challenge string.
-    pub challenges: Mutex<HashMap<String, String>>
+    pub challenges: Mutex<HashMap<String, String>>,
 }
-
 
 impl ChallengeStore {
     /// Creates a new, empty `ChallengeStore`.
@@ -81,7 +78,7 @@ pub struct CustomMetadata {
     /// The public key associated with the metadata.
     pubkey: String,
     /// A list of tags representing attributes (e.g., ["attr", "is_lawyer", "true"]).
-    pub tags: Vec<Vec<String>>
+    pub tags: Vec<Vec<String>>,
 }
 
 /// Simplified Nostr event used for authentication and metadata exchange.
@@ -97,54 +94,57 @@ pub struct NostrEventPayload {
     pub content: String,
     /// The public key of the event creator.
     pub pubkey: String,
-} 
+}
 
 impl NostrEventPayload {
-
     /// Push lawyer metadata \["attr", "is_lawyer", "true"\] to event tags
     pub fn add_as_lawyer(&mut self) -> Result<String, Box<dyn std::error::Error>> {
-
         if !(self.kind >= 10000 && self.kind <= 20000) {
             return Err("Kind not set for custom metadata".into());
         }
 
-        self.tags.push(vec!["attr".to_string(), "is_lawyer".to_string(), "true".to_string()]);
+        self.tags.push(vec![
+            "attr".to_string(),
+            "is_lawyer".to_string(),
+            "true".to_string(),
+        ]);
         Ok("Added as lawyer".to_string())
     }
 
     /// Returns a tuple (CustomMetadata, Signature) from an event with attributes and attestation in tags
-    pub fn to_custom_metadata_struct_with_sig(&self) -> Result<(CustomMetadata, String), Box<dyn std::error::Error>> {
+    pub fn to_custom_metadata_struct_with_sig(
+        &self,
+    ) -> Result<(CustomMetadata, String), Box<dyn std::error::Error>> {
         let (attr, signature) = match self.extract_metadata() {
             Ok((attr, signature)) => (attr, signature),
-            Err(e) => return Err(e)
+            Err(e) => return Err(e),
         };
         return Ok((
             CustomMetadata {
                 pubkey: self.pubkey.clone(),
-                tags: attr
+                tags: attr,
             },
-            signature
-        ))
+            signature,
+        ));
     }
     /// Returns a tuple (Attribute Vector, Signature) from an event with attributes and attestation in tags
-    pub fn extract_metadata(&self) -> Result<(Vec<Vec<String>>, String), Box<dyn std::error::Error>> {
+    pub fn extract_metadata(
+        &self,
+    ) -> Result<(Vec<Vec<String>>, String), Box<dyn std::error::Error>> {
         let mut metadata: Vec<Vec<String>> = vec![];
         let mut signature: String = "".to_string();
         for tag in self.tags.iter() {
             if tag[0] == "attr" {
                 metadata.push(tag.clone());
-            }
-            else if tag[0] == "attestation" {
+            } else if tag[0] == "attestation" {
                 signature = tag[2].to_string();
-            }
-            else {
+            } else {
                 return Err(format!("Invalid attribute tag \"{}\"", tag[0].as_str()).into());
             }
         }
 
         Ok((metadata, signature))
     }
-
 }
 
 /// JWT Claims structure representing the token payload.
@@ -262,7 +262,7 @@ pub struct Payload {
 #[derive(Deserialize)]
 pub struct OuterResponse {
     /// The payload string from the response.
-    pub data: String, 
+    pub data: String,
 }
 
 /// Data nested inside API responses.
@@ -276,9 +276,8 @@ pub struct InnerData {
 #[derive(Serialize, Deserialize)]
 pub struct DocSigning {
     /// Path or identifier for the key file used for signing.
-    pub key_file: String
+    pub key_file: String,
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -288,7 +287,7 @@ mod tests {
 
     #[test]
     fn test_add_attr() {
-        let mut event: NostrEventPayload = NostrEventPayload{
+        let mut event: NostrEventPayload = NostrEventPayload {
             kind: 1,
             created_at: 123,
             tags: vec![],
@@ -296,10 +295,8 @@ mod tests {
             pubkey: "public key".to_string(),
         };
         event.add_as_lawyer();
-    
-        println!("{:?}",event);
 
-        
+        println!("{:?}", event);
 
         // let metadata_tag: MetadataTag = serde_json::from_str(json).unwrap();
 

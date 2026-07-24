@@ -11,12 +11,11 @@ use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use tracing::error;
 
-use crate::components::authentication::global_auth::{
-    check_auth_bearer, create_jwt, extract_jti,
-};
+use crate::components::authentication::global_auth::{check_auth_bearer, create_jwt, extract_jti};
 use crate::components::enums::auth::TokenType;
 use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
+use crate::components::services::badge_issuance::attempt_account_badge;
 use crate::components::structs::user_invites::{
     CreateInviteRequest, InviteItem, InviteMetadata, RedeemInviteRequest,
 };
@@ -360,6 +359,13 @@ pub async fn redeem_invite(
             "REDEEM_FAILED",
         );
     }
+
+    // Issue the platform badge for the freshly-created Tech Admin / Paralegal
+    // (best-effort, non-fatal). The invite token itself is the gate — Super Admin
+    // issued it — and `invited_role` is a server-validated closed enum, so the
+    // badge_type is never client-supplied. Runs after commit so the persona
+    // profile (name) the badge reads is visible.
+    attempt_account_badge(pool.get_ref(), &user.npub, &invite.invited_role).await;
 
     log_event(
         pool.get_ref(),
