@@ -12,6 +12,18 @@
 
 ---
 
+## ✅ Implementation status (current)
+
+**As of 2026-07, the Lightning rail runs Method 2 (native inline QR from the lawyer's lightningURL) with LUD-21 `verify` confirmation, and keeps Method 1 (our BTCPay) as a labeled custodial fallback.**
+
+- **Primary — Method 2 (§3), LIVE.** [`generate_invoice`](../src-rust/paywall/src/handlers/invoice.rs) resolves the lawyer's `lightning_contact` via `lnurl_request_invoice()` ([btcpay.rs](../src-rust/paywall/src/services/btcpay.rs)), mints a BOLT11 on the **lawyer's own wallet**, and — when the callback returns a LUD-21 `verify` URL — renders that QR **inline** in [`LightningPaymentModal.tsx`](../src/components/Client/Calendar/LightningPaymentModal.tsx). Confirmation polls the lawyer's `verify` URL via `check_lnurl_verify()`. The invoice is tagged non-custodial by the `invoices.verify_url` column.
+- **Fallback — Method 1 (§2).** If the lawyer's wallet is unreachable or lacks LUD-21 `verify`, the same handler falls back to minting on the platform BTCPay store and forwarding — the pre-existing custodial flow, now explicitly a fallback (`verify_url` NULL). A **save-time probe** (`GET /probe-lnurl`) warns the lawyer in Profile → Wallet when their address will land on this path.
+- **Not used:** Method 3 (dedicated `/pay` tab), Method 4 (manual), and Family B under a *platform* account. Method 3 stays an easy future UI variant on the same backend.
+
+> See [WALLET_PAYMENT_SETUP.md](WALLET_PAYMENT_SETUP.md) Steps 3–4 for the wired flow, and [ONCHAIN_PAYMENT_METHODS_COMPARISON.md](ONCHAIN_PAYMENT_METHODS_COMPARISON.md) for the on-chain sibling analysis.
+
+---
+
 ## 0. Vocabulary (read this first)
 
 | Term | What it means here |
@@ -29,19 +41,21 @@
 
 ## 1. The Methods at a Glance
 
-| # | Method | Who issues the invoice | Money lands first in | Custodial? | In-app UX |
-|---|--------|------------------------|----------------------|-----------|-----------|
-| **1** | Our BTCPay Server hosted checkout (external link) | **Our BTCPay** | **Our node** | ❌ **YES — avoid** | Redirect out |
-| **2** | Native QR from lightningURL (inline in modal) | **Lawyer's wallet** (LNURL) | Lawyer's wallet | ✅ No | QR inside our modal |
-| **3** | Native QR from lightningURL (new tab/page) | **Lawyer's wallet** (LNURL) | Lawyer's wallet | ✅ No | QR on a dedicated page |
-| **4** | Manual (show lightningURL + amount, user copies) | **Lawyer's wallet** (user's wallet resolves) | Lawyer's wallet | ✅ No | Copy/paste, no QR |
-| **B** | External hosted generator (Alby Hub, LNbits, Zaprite…) | **Depends on account owner** | Depends (see §6) | ↕ Conditional | Redirect / embed |
+| # | Method | Who issues the invoice | Money lands first in | Custodial? | In-app UX | Status |
+|---|--------|------------------------|----------------------|-----------|-----------|--------|
+| **1** | Our BTCPay Server hosted checkout (external link) | **Our BTCPay** | **Our node** | ❌ Custodial | Redirect out | ◑ **Fallback only** |
+| **2** | Native QR from lightningURL (inline in modal) | **Lawyer's wallet** (LNURL) | Lawyer's wallet | ✅ No | QR inside our modal | ✅ **LIVE — default** ⭐ |
+| **3** | Native QR from lightningURL (new tab/page) | **Lawyer's wallet** (LNURL) | Lawyer's wallet | ✅ No | QR on a dedicated page | ○ Future UI variant |
+| **4** | Manual (show lightningURL + amount, user copies) | **Lawyer's wallet** (user's wallet resolves) | Lawyer's wallet | ✅ No | Copy/paste, no QR | ○ Not built |
+| **B** | External hosted generator (Alby Hub, LNbits, Zaprite…) | **Depends on account owner** | Depends (see §6) | ↕ Conditional | Redirect / embed | n/a (lawyer's choice of backend) |
 
-**Bottom line:** Method 1 is the only unconditionally custodial option. Methods 2/3/4 are non-custodial and differ only in UX + confirmation reliability. Family **B** (external generators) is custodial or not depending purely on *whose account backs it* (§6).
+**Bottom line:** Method 1 is the only custodial option — and we now run it **only as a fallback**. **Method 2 is the live default** (non-custodial, inline). Methods 3/4 are non-custodial variants we haven't built. Family **B** (external generators) is custodial or not depending purely on *whose account backs it* (§6).
 
 ---
 
-## 2. Method 1 — Our BTCPay Server Hosted Checkout (External Link, Custodial)
+## 2. Method 1 — Our BTCPay Server Hosted Checkout (External Link, Custodial) — *now the labeled fallback*
+
+> **Status:** LIVE, but **fallback only** — used when the lawyer's wallet is unreachable or lacks LUD-21 `verify`. Tagged by `invoices.verify_url IS NULL`. See §3 for the primary path.
 
 We create a BTCPay invoice for the consultation fee and send the client to BTCPay's hosted checkout.
 
@@ -96,9 +110,11 @@ With this wiring, the client still gets a familiar BTCPay checkout page, but the
 
 ---
 
-## 3. Method 2 — Native QR from lightningURL, Inline (Non-Custodial) ⭐
+## 3. Method 2 — Native QR from lightningURL, Inline (Non-Custodial) ⭐ — *LIVE, this is what we run*
 
-Our backend resolves the **lawyer's lightningURL**, asks *the lawyer's wallet* for a BOLT11, and renders that QR **inside our own modal** (`fetch_lnurl_invoice()` from `SPLIT_PAYMENT_FLOW.md`).
+> **Status:** ✅ **Implemented and default.** Wired via `lnurl_request_invoice()` + `check_lnurl_verify()` in [btcpay.rs](../src-rust/paywall/src/services/btcpay.rs), driven by [`generate_invoice`](../src-rust/paywall/src/handlers/invoice.rs) and rendered inline in [`LightningPaymentModal.tsx`](../src/components/Client/Calendar/LightningPaymentModal.tsx). Non-custodial invoices are marked by `invoices.verify_url`.
+
+Our backend resolves the **lawyer's lightningURL**, asks *the lawyer's wallet* for a BOLT11, and renders that QR **inside our own modal**. (The implemented function is `lnurl_request_invoice()` in `btcpay.rs`; the older `SPLIT_PAYMENT_FLOW.md` sketch called this `fetch_lnurl_invoice()`.)
 
 ```
    CLIENT          OUR PAYWALL (algorithm)      LAWYER's LNURL         LAWYER WALLET
@@ -124,7 +140,7 @@ Our backend resolves the **lawyer's lightningURL**, asks *the lawyer's wallet* f
 - **Depends on the lawyer's wallet/endpoint being online.** Down → `502`, client can't pay.
 - **Confirmation is weaker without LUD-21** — fall back to trusting the lawyer.
 
-> **Verdict:** ⭐ Recommended default. Best balance of non-custodial guarantee + UX + confirmation.
+> **Verdict:** ⭐ Recommended default — **and now the shipped implementation.** Best balance of non-custodial guarantee + UX + confirmation.
 
 ---
 
@@ -380,14 +396,14 @@ Legend: ✅ good / ◑ conditional / ❌ bad or disqualifying.
 
 ## 12. Recommendation
 
-**Best method: Method 2 (native QR, inline)** — non-custodial, in-app (best conversion), amount-locked, verifiable, and it reuses the existing split-payment backend.
+**Best method: Method 2 (native QR, inline)** — non-custodial, in-app (best conversion), amount-locked, verifiable. ✅ **This is what we shipped** — see [Implementation status](#-implementation-status-current).
 
-1. **Default: Method 2** (native QR, inline).
-2. **Mobile / shareable: Method 3** (native QR, new tab) — same backend, add a `/pay` page with a `lightning:` deep-link.
-3. **Advanced/fallback: Method 4** (manual) — for power users or when LNURL resolution fails.
+1. **Default: Method 2** (native QR, inline) — ✅ **DONE / live.**
+2. **Mobile / shareable: Method 3** (native QR, new tab) — *not built;* same backend, add a `/pay` page with a `lightning:` deep-link.
+3. **Advanced/fallback: Method 4** (manual) — *not built;* for power users or when LNURL resolution fails.
 4. **Lawyer wallet backend:** recommend **Alby Hub (self-custodial)** for lawyers who need one; any lawyer-owned generator (LNbits, Zaprite→own wallet) is fine and invisible to us.
 5. **Future upgrade: BOLT12 offers** — adopt per-lawyer as wallet support lands; removes the fragile LNURL endpoint.
-6. **Custodial fallback only: Method 1 (our BTCPay)** — reserve strictly for lawyers with no lightningURL, and label it custodial. **LunaNode** is optional and only relevant here.
+6. **Custodial fallback only: Method 1 (our BTCPay)** — ✅ **live as the fallback** for lawyers whose wallet is unreachable or lacks LUD-21 `verify`, tagged `verify_url IS NULL`; a save-time probe warns them. **LunaNode** is optional and only relevant here.
 
 **Guiding rule to encode in product & code:** *We never issue an invoice for the lawyer's fee — we fetch it from the lawyer's own lightningURL (or BOLT12 offer) so the money is theirs from the first hop. We run no node that holds the lawyer's funds.*
 
@@ -430,4 +446,4 @@ START: How does the lawyer want to receive funds?
 
 
 
-*Cross-references: `PAYMENT_FUND_FLOW.md` (custody analysis), `SPLIT_PAYMENT_FLOW.md` (non-custodial LNURL implementation), `PAYMENT-SYSTEM.md` (endpoint contracts), `src/components/ProfileSettings/components/Lightning.tsx` (where the lawyer sets their lightningURL).*
+*Cross-references: [WALLET_PAYMENT_SETUP.md](WALLET_PAYMENT_SETUP.md) (the wired end-to-end flow), [ONCHAIN_PAYMENT_METHODS_COMPARISON.md](ONCHAIN_PAYMENT_METHODS_COMPARISON.md) (on-chain sibling), `PAYMENT_FUND_FLOW.md` (custody analysis), `SPLIT_PAYMENT_FLOW.md` (original non-custodial LNURL sketch — now obsolete for the fee split), `src/components/ProfileSettings/components/Wallet.tsx` (where the lawyer sets their lightningURL). Live code: `src-rust/paywall/src/handlers/invoice.rs` + `services/btcpay.rs`.*

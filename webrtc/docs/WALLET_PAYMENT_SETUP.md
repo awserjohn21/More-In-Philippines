@@ -86,6 +86,30 @@ That single direct invoice is precisely **Path A**, which is already shipped (se
 
 The single biggest gap between what runs today and the target (goal #4) is **who owns the BTCPay store that issues the invoice**. Today it's us; the ideal is the lawyer. That one decision drives custody, legal exposure, ops cost, and UX. This section makes the trade-off explicit so the pros/cons of each are on one page.
 
+### The target topology: two independent BTCPay tiers (both exist)
+
+The goal is **not** "the platform's BTCPay *or* the lawyer's BTCPay." In the target design **both run, independently and permanently:**
+
+| Tier | Who owns & operates it | What it's for | Whose money it receives |
+|------|------------------------|---------------|--------------------------|
+| **Platform BTCPay Server** | **Super Admin** (the org hosting MIL - Online) | The platform's own Bitcoin operations, and a **labeled custodial fallback** for lawyers who have no wallet/server of their own | The platform's (never a surcharge on consultations — that's deleted) |
+| **Lawyer BTCPay Server** | **Each lawyer**, one per lawyer | Issuing that lawyer's consultation invoices so the client pays **them directly** | That lawyer's — settles straight to their node/wallet, non-custodial |
+
+So the Super Admin's BTCPay Server does **not** disappear when lawyers get their own — it stays for platform-side needs and as the fallback. What changes is that a **consultation payment is issued by the lawyer's own server by default**, and only falls back to the platform server when a given lawyer hasn't set one up. Each lawyer's server is fully independent: its own instance/store, its own keys, its own uptime, its own `checkout_url` domain.
+
+```
+                          ┌─────────────────────────────┐
+   Super Admin  ───owns──►│  Platform BTCPay Server     │  platform ops + custodial fallback
+   (hosts MIL - Online)    └─────────────────────────────┘
+
+   Lawyer A     ───owns──►┌─────────────────────────────┐┐
+   Lawyer B     ───owns──►│  Lawyer's own BTCPay Server │ │  one per lawyer — issues THEIR
+   Lawyer C     ───owns──►│  (independent instance)     │ │  consultation invoices, funds
+                          └─────────────────────────────┘┘  settle directly to that lawyer
+```
+
+The sub-sections below compare the two tiers as the migration trade-off (today's reliance on the platform tier vs. the target reliance on the lawyer tier).
+
 ### What we host today — one global platform store (custodial)
 
 The live system uses **a single, global, platform-owned BTCPay store** for every lawyer:
@@ -227,7 +251,7 @@ Two things happen; note the booking is driven by the **client's browser**, not a
 ## Known gaps / action items
 
 1. **Delete the surcharge properly.** Fee is already `0` in code — finish the job: remove `PLATFORM_FEE_PERCENTAGE` and the "attorney's share" math. Forwarding can only be fully deleted once the custodial fallback is retired (it still serves non-LUD-21 wallets + on-chain). Purge surcharge language from the docs.
-2. **Lawyer-owned issuing (goal #4) — ✅ done for Lightning (Path A), open for on-chain.** Lightning now settles client → lawyer directly via the lawyer's own LNURL invoice + LUD-21 `verify`, keyed on `invoices.verify_url`; the platform BTCPay path is a labeled custodial fallback only. **On-chain is still fully custodial** (platform BTCPay mint + `onchain_address` forward) — the remaining goal-#4 work is Path B (per-lawyer BTCPay store, or watch-only address confirmation via a block explorer). See [Appendix A](#appendix-a--lawyer-btcpay-server-setup-instructions).
+2. **Lawyer-owned issuing (goal #4) — ✅ done for Lightning (Path A), open for on-chain.** Lightning now settles client → lawyer directly via the lawyer's own LNURL invoice + LUD-21 `verify`, keyed on `invoices.verify_url`; the platform BTCPay path is a labeled custodial fallback only. **On-chain is still fully custodial** (platform BTCPay mint + `onchain_address` forward) — the remaining goal-#4 work is Path B (per-lawyer BTCPay store, or watch-only address confirmation via a block explorer). See [Appendix A](#appendix-a--lawyer-btcpay-server-setup-instructions) and the dedicated analysis + implementation plan in [ONCHAIN_PAYMENT_METHODS_COMPARISON.md](ONCHAIN_PAYMENT_METHODS_COMPARISON.md).
 3. **Booking isn't atomic.** A reload between "paid" and "booked" can drop/duplicate a booking. Migration `003` (idempotency index) was applied to a dev DB but is **not in committed `dump.sql`** and has no code using it.
 4. **24-hour access grant not implemented (goal #5).** Payment does not yet create an explicit time-boxed access token/session.
 5. **Latent bug:** the legacy `OnchainPaymentModal` (Hire flow) still expects a `qr_svg` field that `/generate-onchain-payment` no longer returns — its inline QR renders blank (copyable address still works).
@@ -236,7 +260,7 @@ Two things happen; note the booking is driven by the **client's browser**, not a
 
 ## Appendix A — Lawyer BTCPay Server setup instructions
 
-Goal #4: each lawyer issues invoices from **their own** BTCPay store so funds settle directly to them and the platform never holds money.
+Goal #4: each lawyer issues invoices from **their own** BTCPay store so funds settle directly to them and the platform never holds money. This is the **lawyer tier** of the [two-tier topology](#the-target-topology-two-independent-btcpay-tiers-both-exist) — the Super Admin's platform BTCPay Server still exists alongside it (for platform ops and as the custodial fallback); these instructions set up the lawyer's *own*, independent server.
 
 1. **Get a BTCPay Server.** Either self-host (Docker deployment on a VPS / mini-PC) or use a managed BTCPay host. This is the lawyer's instance — the platform does not operate it.
 2. **Create a store** inside the instance for consultation payments.
