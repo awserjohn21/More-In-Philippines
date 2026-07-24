@@ -7,6 +7,7 @@ use sqlx::PgPool;
 use tracing::error;
 
 use crate::components::authentication::global_auth::check_auth_bearer;
+use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::structs::tab_permissions::{
     TabPermissionRow, UpdateTabPermissionsRequest, VALID_TAB_KEYS, VALID_TAB_ROLES,
@@ -47,50 +48,32 @@ pub async fn update_tab_permissions(
     req: HttpRequest,
     pool: web::Data<PgPool>,
     body: web::Json<UpdateTabPermissionsRequest>,
-) -> impl Responder {
-    let claims = match check_auth_bearer(&req) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
+) -> Result<HttpResponse, ApiError> {
+    let claims = check_auth_bearer(&req)?;
 
     for update in &body.updates {
         if !VALID_TAB_ROLES.contains(&update.role.as_str()) {
-            return error_response(
-                actix_web::http::StatusCode::BAD_REQUEST,
-                "role must be one of: super_admin, tech_admin, paralegal",
-                "INVALID_ROLE",
-            );
+            return Err(ApiError::BadRequest(
+                "role must be one of: super_admin, tech_admin, paralegal".into(),
+            ));
         }
         if !VALID_TAB_KEYS.contains(&update.tab_key.as_str()) {
-            return error_response(
-                actix_web::http::StatusCode::BAD_REQUEST,
-                "tab_key is not a recognized tab",
-                "INVALID_TAB_KEY",
-            );
+            return Err(ApiError::BadRequest("tab_key is not a recognized tab".into()));
         }
         if update.role == "super_admin" && update.tab_key == "tab_permissions" && !update.enabled {
-            return error_response(
-                actix_web::http::StatusCode::BAD_REQUEST,
-                "super_admin's own tab_permissions access cannot be disabled",
-                "LOCKOUT_PREVENTED",
-            );
+            return Err(ApiError::BadRequest(
+                "super_admin's own tab_permissions access cannot be disabled".into(),
+            ));
         }
     }
 
-    let mut tx = match pool.begin().await {
-        Ok(t) => t,
-        Err(e) => {
-            error!(error = ?e, "[TAB_PERMISSIONS] failed to start update transaction");
-            return error_response(
-                actix_web::http::StatusCode::INTERNAL_SERVER_ERROR,
-                "DB error",
-                "DB_ERROR",
-            );
-        }
-    };
+    let mut tx = pool.begin().await.map_err(|e| {
+        error!(error = ?e, "[TAB_PERMISSIONS] failed to start update transaction");
+        ApiError::Db(e)
+    })?;
 
     for update in &body.updates {
-        if let Err(e) = sqlx::query!(
+        sqlx::query!(
             "UPDATE persona_tab_permissions
              SET enabled = $1, updated_by_user_id = $2, updated_at = NOW()
              WHERE role = $3 AND tab_key = $4",
@@ -101,24 +84,16 @@ pub async fn update_tab_permissions(
         )
         .execute(&mut *tx)
         .await
-        {
+        .map_err(|e| {
             error!(error = ?e, "[TAB_PERMISSIONS] failed to update row");
-            return error_response(
-                actix_web::http::StatusCode::INTERNAL_SERVER_ERROR,
-                "DB error",
-                "DB_ERROR",
-            );
-        }
+            ApiError::Db(e)
+        })?;
     }
 
-    if let Err(e) = tx.commit().await {
+    tx.commit().await.map_err(|e| {
         error!(error = ?e, "[TAB_PERMISSIONS] failed to commit update");
-        return error_response(
-            actix_web::http::StatusCode::INTERNAL_SERVER_ERROR,
-            "DB error",
-            "DB_ERROR",
-        );
-    }
+        ApiError::Db(e)
+    })?;
 
     log_event(
         pool.get_ref(),
@@ -135,38 +110,32 @@ pub async fn update_tab_permissions(
     )
     .await;
 
-    HttpResponse::Ok().json(serde_json::json!({ "status": "ok" }))
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))
 }
 
 /// GET /api/tab_permissions/me — bearer-authenticated, any role. Role is derived from the
 /// validated JWT claims, never from a client-supplied parameter (A01). UI-convenience only.
-pub async fn get_my_tab_permissions(req: HttpRequest, pool: web::Data<PgPool>) -> impl Responder {
-    let claims = match check_auth_bearer(&req) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
+pub async fn get_my_tab_permissions(
+    req: HttpRequest,
+    pool: web::Data<PgPool>,
+) -> Result<HttpResponse, ApiError> {
+    let claims = check_auth_bearer(&req)?;
 
     if !VALID_TAB_ROLES.contains(&claims.role.as_str()) {
         // Roles outside the dashboard-shell universe (client, lawyer) simply see no tabs.
-        return HttpResponse::Ok().json(serde_json::json!({ "tab_keys": [] }));
+        return Ok(HttpResponse::Ok().json(serde_json::json!({ "tab_keys": [] })));
     }
 
-    let result: Result<Vec<String>, sqlx::Error> = sqlx::query_scalar(
+    let tab_keys: Vec<String> = sqlx::query_scalar(
         "SELECT tab_key FROM persona_tab_permissions WHERE role = $1 AND enabled = true ORDER BY tab_key",
     )
     .bind(&claims.role)
     .fetch_all(pool.get_ref())
-    .await;
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "[TAB_PERMISSIONS] failed to fetch my tab permissions");
+        ApiError::Db(e)
+    })?;
 
-    match result {
-        Ok(tab_keys) => HttpResponse::Ok().json(serde_json::json!({ "tab_keys": tab_keys })),
-        Err(e) => {
-            error!(error = ?e, "[TAB_PERMISSIONS] failed to fetch my tab permissions");
-            error_response(
-                actix_web::http::StatusCode::INTERNAL_SERVER_ERROR,
-                "DB error",
-                "DB_ERROR",
-            )
-        }
-    }
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "tab_keys": tab_keys })))
 }

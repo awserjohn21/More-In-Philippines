@@ -1,7 +1,9 @@
-use actix_web::{web, HttpResponse, Responder};
+use actix_web::{web, HttpResponse};
 use sqlx::PgPool;
+use tracing::error;
 
 use crate::components::api::aws::presign_document_key;
+use crate::components::errors::ApiError;
 use crate::components::structs::screening::ScreeningSubmission;
 
 /// List item returned by GET /api/superadmin/screenings — includes the assigned
@@ -48,7 +50,7 @@ pub struct RejectScreeningRequest {
 pub async fn list_screenings(
     pool: web::Data<PgPool>,
     query: web::Query<ScreeningStatusQuery>,
-) -> impl Responder {
+) -> Result<HttpResponse, ApiError> {
     let result = if let Some(status) = &query.status {
         sqlx::query_as::<_, SuperAdminScreeningItem>(
             "SELECT ss.id, ss.client_id, ss.lawyer_id,
@@ -99,15 +101,12 @@ pub async fn list_screenings(
         .await
     };
 
-    match result {
-        Ok(submissions) => HttpResponse::Ok().json(submissions),
-        Err(e) => {
-            eprintln!("DB error listing screenings: {:?}", e);
-            HttpResponse::InternalServerError().json(serde_json::json!({
-                "error": "DB error", "code": "DB_ERROR"
-            }))
-        }
-    }
+    let submissions = result.map_err(|e| {
+        error!(error = ?e, "DB error listing screenings");
+        ApiError::Db(e)
+    })?;
+
+    Ok(HttpResponse::Ok().json(submissions))
 }
 
 /// GET /api/superadmin/screenings/{id}
@@ -115,7 +114,7 @@ pub async fn list_screenings(
 pub async fn get_screening(
     pool: web::Data<PgPool>,
     path: web::Path<i64>,
-) -> impl Responder {
+) -> Result<HttpResponse, ApiError> {
     let id = path.into_inner();
 
     let result = sqlx::query_as::<_, ScreeningSubmission>(
@@ -132,7 +131,7 @@ pub async fn get_screening(
     match result {
         Ok(Some(sub)) => {
             let certificate_url = resolve_certificate_key(&sub.certificate_key).await;
-            HttpResponse::Ok().json(serde_json::json!({
+            Ok(HttpResponse::Ok().json(serde_json::json!({
                 "id": sub.id,
                 "client_id": sub.client_id,
                 "lawyer_id": sub.lawyer_id,
@@ -144,16 +143,12 @@ pub async fn get_screening(
                 "classification_label": sub.classification_label,
                 "classification_confidence": sub.classification_confidence,
                 "processing_state": sub.processing_state,
-            }))
+            })))
         }
-        Ok(None) => HttpResponse::NotFound().json(serde_json::json!({
-            "error": "Submission not found", "code": "NOT_FOUND"
-        })),
+        Ok(None) => Err(ApiError::NotFound("Submission not found".into())),
         Err(e) => {
-            eprintln!("DB error fetching screening {}: {:?}", id, e);
-            HttpResponse::InternalServerError().json(serde_json::json!({
-                "error": "DB error", "code": "DB_ERROR"
-            }))
+            error!(error = ?e, id, "DB error fetching screening");
+            Err(ApiError::Db(e))
         }
     }
 }
@@ -162,29 +157,27 @@ pub async fn get_screening(
 pub async fn approve_screening(
     pool: web::Data<PgPool>,
     path: web::Path<i64>,
-) -> impl Responder {
+) -> Result<HttpResponse, ApiError> {
     let id = path.into_inner();
 
-    match sqlx::query!(
+    let result = sqlx::query!(
         "UPDATE screening_submissions SET status = 'approved', updated_at = NOW() WHERE id = $1",
         id
     )
     .execute(pool.get_ref())
     .await
-    {
-        Ok(r) if r.rows_affected() == 0 => HttpResponse::NotFound().json(serde_json::json!({
-            "error": "Submission not found", "code": "NOT_FOUND"
-        })),
-        Ok(_) => HttpResponse::Ok().json(serde_json::json!({
-            "status": "ok", "message": "Screening approved"
-        })),
-        Err(e) => {
-            eprintln!("DB error approving screening {}: {:?}", id, e);
-            HttpResponse::InternalServerError().json(serde_json::json!({
-                "error": "DB error", "code": "DB_ERROR"
-            }))
-        }
+    .map_err(|e| {
+        error!(error = ?e, id, "DB error approving screening");
+        ApiError::Db(e)
+    })?;
+
+    if result.rows_affected() == 0 {
+        return Err(ApiError::NotFound("Submission not found".into()));
     }
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "status": "ok", "message": "Screening approved"
+    })))
 }
 
 /// POST /api/superadmin/screenings/{id}/reject
@@ -193,18 +186,15 @@ pub async fn reject_screening(
     pool: web::Data<PgPool>,
     path: web::Path<i64>,
     body: web::Json<RejectScreeningRequest>,
-) -> impl Responder {
+) -> Result<HttpResponse, ApiError> {
     let id = path.into_inner();
     let notes = body.reviewer_notes.trim();
 
     if notes.is_empty() {
-        return HttpResponse::BadRequest().json(serde_json::json!({
-            "error": "reviewer_notes is required for rejection",
-            "code": "VALIDATION_ERROR"
-        }));
+        return Err(ApiError::BadRequest("reviewer_notes is required for rejection".into()));
     }
 
-    match sqlx::query!(
+    let result = sqlx::query!(
         "UPDATE screening_submissions
          SET status = 'rejected', reviewer_notes = $2, updated_at = NOW()
          WHERE id = $1",
@@ -213,18 +203,16 @@ pub async fn reject_screening(
     )
     .execute(pool.get_ref())
     .await
-    {
-        Ok(r) if r.rows_affected() == 0 => HttpResponse::NotFound().json(serde_json::json!({
-            "error": "Submission not found", "code": "NOT_FOUND"
-        })),
-        Ok(_) => HttpResponse::Ok().json(serde_json::json!({
-            "status": "ok", "message": "Screening rejected"
-        })),
-        Err(e) => {
-            eprintln!("DB error rejecting screening {}: {:?}", id, e);
-            HttpResponse::InternalServerError().json(serde_json::json!({
-                "error": "DB error", "code": "DB_ERROR"
-            }))
-        }
+    .map_err(|e| {
+        error!(error = ?e, id, "DB error rejecting screening");
+        ApiError::Db(e)
+    })?;
+
+    if result.rows_affected() == 0 {
+        return Err(ApiError::NotFound("Submission not found".into()));
     }
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "status": "ok", "message": "Screening rejected"
+    })))
 }

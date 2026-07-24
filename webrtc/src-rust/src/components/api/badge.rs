@@ -1,7 +1,9 @@
-use actix_web::{web, HttpRequest, HttpResponse, Responder};
+use actix_web::{web, HttpRequest, HttpResponse};
 use sqlx::PgPool;
+use tracing::error;
 
 use crate::components::authentication::global_auth::claims_from_req;
+use crate::components::errors::ApiError;
 
 /// GET /api/lawyers/badge
 /// Returns the platform badge image for the authenticated lawyer.
@@ -10,7 +12,7 @@ use crate::components::authentication::global_auth::claims_from_req;
 pub async fn get_lawyer_badge(
     req: HttpRequest,
     pool: web::Data<PgPool>,
-) -> impl Responder {
+) -> Result<HttpResponse, ApiError> {
     let claims = claims_from_req(&req);
 
     match sqlx::query!(
@@ -20,21 +22,15 @@ pub async fn get_lawyer_badge(
     .fetch_optional(pool.get_ref())
     .await
     {
-        Ok(Some(row)) => HttpResponse::Ok().json(serde_json::json!({
+        Ok(Some(row)) => Ok(HttpResponse::Ok().json(serde_json::json!({
             "badge_image":   row.badge_image,
             "issued_at":     row.issued_at,
             "badge_version": row.badge_version,
-        })),
-        Ok(None) => HttpResponse::NotFound().json(serde_json::json!({
-            "error": "Badge not yet issued",
-            "code": "NOT_FOUND"
-        })),
+        }))),
+        Ok(None) => Err(ApiError::NotFound("Badge not yet issued".into())),
         Err(e) => {
-            eprintln!("DB error fetching badge for {}: {:?}", claims.sub, e);
-            HttpResponse::InternalServerError().json(serde_json::json!({
-                "error": "DB error",
-                "code": "DB_ERROR"
-            }))
+            error!(error = ?e, npub = %claims.sub, "DB error fetching badge");
+            Err(ApiError::Db(e))
         }
     }
 }
