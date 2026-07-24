@@ -27,6 +27,7 @@ function StatTile({
 /** Wide highlight card for the next ready-to-join session — distinct from the Dashboard's ribbon
  *  per the design brief: a left-accent-bordered card rather than a full-width teal bar. */
 function UpNextCard({ consultation }: { consultation: Consultation }) {
+  const navigate = useNavigate();
   return (
     <Card data-testid="upnext-card" sx={{ mb: 4, borderLeft: '4px solid', borderLeftColor: 'primary.main' }}>
       <CardContent sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
@@ -53,7 +54,13 @@ function UpNextCard({ consultation }: { consultation: Consultation }) {
             {consultation.date} · {consultation.time}
           </Typography>
         </Box>
-        <Button variant="contained" color="primary" sx={{ textTransform: 'none', fontWeight: 600, px: 3 }}>
+        <Button
+          variant="contained"
+          color="primary"
+          sx={{ textTransform: 'none', fontWeight: 600, px: 3 }}
+          disabled={!consultation.room}
+          onClick={() => consultation.room && navigate(`/session/${consultation.room}`)}
+        >
           Join now
         </Button>
       </CardContent>

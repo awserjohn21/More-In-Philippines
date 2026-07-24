@@ -78,6 +78,8 @@ export default function BookingPage() {
   const [fees, setFees] = useState<InvoiceFees | null>(null);
   const [feesLoading, setFeesLoading] = useState(false);
   const [probonoCode, setProbonoCode] = useState('');
+  const [bookingSaving, setBookingSaving] = useState(false);
+  const [bookingError, setBookingError] = useState<string | null>(null);
 
   // lawyerId (URL param) is the canonical id for API calls, matching the
   // existing Client/Calendar/calendar.tsx pattern — location.state.lawyer is
@@ -152,7 +154,29 @@ export default function BookingPage() {
     fetchFees();
   };
 
-  const finishBooking = () => setStep('success');
+  // Real persistence: the same POST /db_api/add_booked_slot contract the old
+  // Client/Calendar/calendar.tsx booking flow uses (LightningPaymentModal.tsx's
+  // bookSlot()). No room/video-conference id is created here — the backend has
+  // no link between a booking and a session room yet (confirmed by reading the
+  // add_booked_slot handler), so "Join now" wiring to a real room is a
+  // follow-up, not something to fabricate now.
+  const finishBooking = async () => {
+    if (!lawyerId || !selectedSlot) return;
+    setBookingSaving(true);
+    setBookingError(null);
+    try {
+      await api.post('/db_api/add_booked_slot', {
+        start_time: selectedSlot.startTime.toISOString(),
+        end_time: selectedSlot.endTime.toISOString(),
+        lawyer_id: parseInt(lawyerId, 10),
+      });
+      setStep('success');
+    } catch (err) {
+      setBookingError(err instanceof Error ? err.message : 'Could not save your booking. Please try again.');
+    } finally {
+      setBookingSaving(false);
+    }
+  };
 
   const Header = (
     <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 2, mb: 3 }}>
@@ -310,6 +334,8 @@ export default function BookingPage() {
               <Typography variant="body2">{bookingSummary}</Typography>
             </Box>
 
+            {bookingError && <Alert severity="error" sx={{ mb: 2 }}>{bookingError}</Alert>}
+
             {[
               { icon: <BoltIcon color="warning" />, title: 'LNURL', desc: 'Lightning — instant, low fee' },
               { icon: <CurrencyBitcoinIcon color="warning" />, title: 'BTC Pay Server', desc: 'Self-hosted checkout · on-chain or Lightning' },
@@ -317,7 +343,13 @@ export default function BookingPage() {
               <Card
                 key={rail.title}
                 variant="outlined"
-                sx={{ p: 2, mb: 1.5, display: 'flex', alignItems: 'center', gap: 2, cursor: 'pointer', '&:hover': { borderColor: 'primary.main' } }}
+                sx={{
+                  p: 2, mb: 1.5, display: 'flex', alignItems: 'center', gap: 2,
+                  cursor: bookingSaving ? 'default' : 'pointer',
+                  opacity: bookingSaving ? 0.6 : 1,
+                  pointerEvents: bookingSaving ? 'none' : 'auto',
+                  '&:hover': { borderColor: 'primary.main' },
+                }}
                 onClick={finishBooking}
               >
                 {rail.icon}
@@ -325,7 +357,7 @@ export default function BookingPage() {
                   <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>{rail.title}</Typography>
                   <Typography variant="caption" color="text.secondary">{rail.desc}</Typography>
                 </Box>
-                <ChevronRightIcon color="disabled" />
+                {bookingSaving ? <CircularProgress size={18} /> : <ChevronRightIcon color="disabled" />}
               </Card>
             ))}
             <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 2 }}>
@@ -341,6 +373,7 @@ export default function BookingPage() {
             <Box sx={{ p: 2, bgcolor: 'action.hover', borderRadius: 1, mb: 3 }}>
               <Typography variant="body2">{bookingSummary}</Typography>
             </Box>
+            {bookingError && <Alert severity="error" sx={{ mb: 2 }}>{bookingError}</Alert>}
             <TextField
               label="Pro bono code"
               fullWidth
@@ -350,7 +383,12 @@ export default function BookingPage() {
             />
             <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
               <Button onClick={() => setStep('method')} sx={{ textTransform: 'none' }}>← Back</Button>
-              <Button variant="contained" disabled={!probonoCode.trim()} onClick={finishBooking}>
+              <Button
+                variant="contained"
+                disabled={!probonoCode.trim() || bookingSaving}
+                onClick={finishBooking}
+                startIcon={bookingSaving ? <CircularProgress size={16} /> : undefined}
+              >
                 Redeem &amp; book
               </Button>
             </Box>

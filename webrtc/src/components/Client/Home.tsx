@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Box,
@@ -12,8 +12,11 @@ import {
   Alert,
   Tooltip,
   LinearProgress,
+  IconButton,
 } from '@mui/material';
 import MyLocationIcon from '@mui/icons-material/MyLocation';
+import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import { SimplePool, nip19 } from 'nostr-tools';
 import * as geohash from 'ngeohash';
 import api from '../Utils/apiClient';
@@ -51,6 +54,8 @@ export interface Consultation {
   duration: number;
   status: 'ready' | 'upcoming' | 'completed';
   matter?: string;
+  /** Real /session/:room id — same conferencing connection the old Home.tsx used. */
+  room?: string;
 }
 
 const PRACTICE_AREAS: { label: string; value: PracticeArea }[] = [
@@ -125,6 +130,7 @@ export const SEED_CONSULTATIONS: Consultation[] = [
     duration: 45,
     status: 'ready',
     matter: 'Contract Review',
+    room: '1',
   },
   {
     id: 'cons-2',
@@ -152,6 +158,7 @@ export const SEED_CONSULTATIONS: Consultation[] = [
 
 /** Upcoming consultation ribbon — fixed teal brand bar, doesn't invert in dark mode (matches the top bar). */
 function UpcomingRibbon() {
+  const navigate = useNavigate();
   if (!SEED_CONSULTATIONS.length || SEED_CONSULTATIONS[0].status !== 'ready') {
     return null;
   }
@@ -200,7 +207,13 @@ function UpcomingRibbon() {
           Virtual · {cons.date} · {cons.time}
         </Typography>
       </Box>
-      <Button variant="contained" color="primary" sx={{ textTransform: 'none', fontWeight: 600, px: 3 }}>
+      <Button
+        variant="contained"
+        color="primary"
+        sx={{ textTransform: 'none', fontWeight: 600, px: 3 }}
+        onClick={() => cons.room && navigate(`/session/${cons.room}`)}
+        disabled={!cons.room}
+      >
         Join now
       </Button>
     </Box>
@@ -214,7 +227,7 @@ function UpcomingRibbon() {
  */
 function LawyerCard({ lawyer, onBook }: { lawyer: Lawyer; onBook: (lawyer: Lawyer) => void }) {
   return (
-    <Card sx={{ mb: 2 }}>
+    <Card sx={{ width: 300, flex: '0 0 auto', scrollSnapAlign: 'start' }}>
       <CardContent>
         <Avatar src={lawyer.image || undefined} sx={{ mb: 1, width: 56, height: 56 }}>
           {lawyer.name.charAt(0).toUpperCase()}
@@ -262,6 +275,7 @@ export const STATUS_META: Record<Consultation['status'], { label: string; color:
 
 /** Consultation card — solid accent top-bar keyed to status, status chip, avatar medallion. */
 export function ConsultationCard({ consultation }: { consultation: Consultation }) {
+  const navigate = useNavigate();
   const meta = STATUS_META[consultation.status];
   const accentSx = meta.color === 'default'
     ? { borderTopColor: 'text.disabled' }
@@ -335,8 +349,13 @@ export function ConsultationCard({ consultation }: { consultation: Consultation 
           <Button
             variant="contained"
             size="small"
-            disabled={consultation.status === 'upcoming'}
+            disabled={consultation.status === 'upcoming' || (consultation.status === 'ready' && !consultation.room)}
             sx={{ textTransform: 'none', fontWeight: 600 }}
+            onClick={() => {
+              if (consultation.status === 'ready' && consultation.room) {
+                navigate(`/session/${consultation.room}`);
+              }
+            }}
           >
             {consultation.status === 'ready' && 'Join now'}
             {consultation.status === 'upcoming' && 'Not yet time'}
@@ -403,6 +422,8 @@ function FilterBar({ selectedArea, onAreaChange }: { selectedArea: PracticeArea;
  */
 function CHome() {
   const navigate = useNavigate();
+  const carouselRef = useRef<HTMLDivElement>(null);
+  const scrollCarousel = (dir: 1 | -1) => carouselRef.current?.scrollBy({ left: dir * 320, behavior: 'smooth' });
   const [selectedArea, setSelectedArea] = useState<PracticeArea>('all');
   // Seed from the session cache so returning to the Dashboard (or a fast
   // reload) shows the roster instantly instead of a fresh skeleton/fetch.
@@ -578,12 +599,12 @@ function CHome() {
         {/* Filter Bar */}
         <FilterBar selectedArea={selectedArea} onAreaChange={setSelectedArea} />
 
-        {/* Lawyer Roster (carousel stub — will be replaced with Glide.js) */}
-        <Box data-testid="lawyer-roster" sx={{ mb: 4, p: 2, bgcolor: 'action.hover', borderRadius: 1, textAlign: 'center' }}>
+        {/* Lawyer Roster — horizontal carousel with arrow navigation */}
+        <Box data-testid="lawyer-roster" sx={{ mb: 4, position: 'relative' }}>
           {isLawyersLoading && (
-            <Box sx={{ display: 'flex', gap: 2, justifyContent: 'center' }}>
+            <Box sx={{ display: 'flex', gap: 2 }}>
               {[1, 2, 3].map(i => (
-                <Skeleton key={i} variant="rounded" width={200} height={180} />
+                <Skeleton key={i} variant="rounded" width={300} height={220} />
               ))}
             </Box>
           )}
@@ -593,13 +614,47 @@ function CHome() {
           {!isLawyersLoading && !lawyersError && filteredLawyers.length === 0 && (
             <Typography variant="body2" color="textSecondary">No lawyers available right now.</Typography>
           )}
-          {!isLawyersLoading && !lawyersError && filteredLawyers.map(lawyer => (
-            <LawyerCard
-              key={lawyer.id}
-              lawyer={lawyer}
-              onBook={(l) => navigate(`/book/${l.id}`, { state: { lawyer: l } })}
-            />
-          ))}
+          {!isLawyersLoading && !lawyersError && filteredLawyers.length > 0 && (
+            <>
+              <IconButton
+                aria-label="Scroll lawyers left"
+                onClick={() => scrollCarousel(-1)}
+                sx={{
+                  position: 'absolute', left: -18, top: '40%', zIndex: 2,
+                  bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', boxShadow: 2,
+                  display: { xs: 'none', sm: 'flex' },
+                }}
+              >
+                <ChevronLeftIcon />
+              </IconButton>
+              <IconButton
+                aria-label="Scroll lawyers right"
+                onClick={() => scrollCarousel(1)}
+                sx={{
+                  position: 'absolute', right: -18, top: '40%', zIndex: 2,
+                  bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', boxShadow: 2,
+                  display: { xs: 'none', sm: 'flex' },
+                }}
+              >
+                <ChevronRightIcon />
+              </IconButton>
+              <Box
+                ref={carouselRef}
+                sx={{
+                  display: 'flex', gap: 2.5, overflowX: 'auto', scrollSnapType: 'x mandatory', pb: 1,
+                  scrollbarWidth: 'none', '&::-webkit-scrollbar': { display: 'none' },
+                }}
+              >
+                {filteredLawyers.map(lawyer => (
+                  <LawyerCard
+                    key={lawyer.id}
+                    lawyer={lawyer}
+                    onBook={(l) => navigate(`/book/${l.id}`, { state: { lawyer: l } })}
+                  />
+                ))}
+              </Box>
+            </>
+          )}
         </Box>
 
         {/* Section: My Consultations */}
