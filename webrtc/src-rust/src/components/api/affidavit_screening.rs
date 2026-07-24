@@ -1,5 +1,7 @@
-use actix_web::{web, HttpResponse, Responder};
+use actix_web::{web, HttpResponse};
+use tracing::error;
 
+use crate::components::errors::ApiError;
 use crate::components::structs::affidavit::{
     AffidavitScreeningSubmission, CreateAffidavitSubmissionRequest, ListAffidavitQuery,
 };
@@ -15,15 +17,15 @@ fn is_valid_status(status: &str) -> bool {
 pub async fn create_affidavit_submission(
     pool: web::Data<sqlx::PgPool>,
     payload: web::Json<CreateAffidavitSubmissionRequest>,
-) -> impl Responder {
+) -> Result<HttpResponse, ApiError> {
     if payload.affidavit_key.trim().is_empty() {
-        return HttpResponse::BadRequest().body("affidavit_key is required");
+        return Err(ApiError::BadRequest("affidavit_key is required".into()));
     }
     if payload.id_card_key.trim().is_empty() {
-        return HttpResponse::BadRequest().body("id_card_key is required");
+        return Err(ApiError::BadRequest("id_card_key is required".into()));
     }
     if payload.full_name.trim().is_empty() {
-        return HttpResponse::BadRequest().body("full_name is required");
+        return Err(ApiError::BadRequest("full_name is required".into()));
     }
 
     // In the login-based flow, npub can link the submission to an existing user.
@@ -38,10 +40,12 @@ pub async fn create_affidavit_submission(
         .await
         {
             Ok(Some(id)) => Some(id),
-            Ok(None) => return HttpResponse::BadRequest().body("User not found for the provided npub"),
+            Ok(None) => {
+                return Err(ApiError::BadRequest("User not found for the provided npub".into()))
+            }
             Err(e) => {
-                eprintln!("DB error looking up user by npub: {:?}", e);
-                return HttpResponse::InternalServerError().body("Database error");
+                error!(error = ?e, "db error looking up user by npub");
+                return Err(ApiError::Db(e));
             }
         },
     };
@@ -78,13 +82,12 @@ pub async fn create_affidavit_submission(
     .fetch_one(pool.get_ref())
     .await;
 
-    match result {
-        Ok(submission) => HttpResponse::Ok().json(submission),
-        Err(e) => {
-            eprintln!("Failed to create affidavit submission: {:?}", e);
-            HttpResponse::InternalServerError().body("Database error")
-        }
-    }
+    let submission = result.map_err(|e| {
+        error!(error = ?e, "failed to create affidavit submission");
+        ApiError::Db(e)
+    })?;
+
+    Ok(HttpResponse::Ok().json(submission))
 }
 
 /// GET /affidavit_screening/submissions
@@ -93,9 +96,9 @@ pub async fn create_affidavit_submission(
 pub async fn list_affidavit_submissions(
     pool: web::Data<sqlx::PgPool>,
     query: web::Query<ListAffidavitQuery>,
-) -> impl Responder {
+) -> Result<HttpResponse, ApiError> {
     if query.npub.trim().is_empty() {
-        return HttpResponse::BadRequest().body("npub query parameter is required");
+        return Err(ApiError::BadRequest("npub query parameter is required".into()));
     }
 
     let user_id: i32 = match sqlx::query_scalar::<_, i32>(
@@ -106,16 +109,16 @@ pub async fn list_affidavit_submissions(
     .await
     {
         Ok(Some(id)) => id,
-        Ok(None) => return HttpResponse::BadRequest().body("User not found"),
+        Ok(None) => return Err(ApiError::BadRequest("User not found".into())),
         Err(e) => {
-            eprintln!("DB error looking up user by npub: {:?}", e);
-            return HttpResponse::InternalServerError().body("Database error");
+            error!(error = ?e, "db error looking up user by npub");
+            return Err(ApiError::Db(e));
         }
     };
 
     if let Some(status) = &query.status {
         if !is_valid_status(status) {
-            return HttpResponse::BadRequest().body("Invalid status filter");
+            return Err(ApiError::BadRequest("Invalid status filter".into()));
         }
     }
 
@@ -143,13 +146,12 @@ pub async fn list_affidavit_submissions(
             .await
     };
 
-    match result {
-        Ok(submissions) => HttpResponse::Ok().json(submissions),
-        Err(e) => {
-            eprintln!("Failed to list affidavit submissions: {:?}", e);
-            HttpResponse::InternalServerError().body("Database error")
-        }
-    }
+    let submissions = result.map_err(|e| {
+        error!(error = ?e, "failed to list affidavit submissions");
+        ApiError::Db(e)
+    })?;
+
+    Ok(HttpResponse::Ok().json(submissions))
 }
 
 /// GET /affidavit_screening/submissions/{id}
@@ -157,7 +159,7 @@ pub async fn list_affidavit_submissions(
 pub async fn get_affidavit_submission(
     pool: web::Data<sqlx::PgPool>,
     path: web::Path<i64>,
-) -> impl Responder {
+) -> Result<HttpResponse, ApiError> {
     let submission_id = path.into_inner();
 
     let result = sqlx::query_as::<_, AffidavitScreeningSubmission>(
@@ -175,13 +177,13 @@ pub async fn get_affidavit_submission(
     .await;
 
     match result {
-        Ok(submission) => HttpResponse::Ok().json(submission),
+        Ok(submission) => Ok(HttpResponse::Ok().json(submission)),
         Err(sqlx::Error::RowNotFound) => {
-            HttpResponse::NotFound().body("Submission not found")
+            Err(ApiError::NotFound("Submission not found".into()))
         }
         Err(e) => {
-            eprintln!("Failed to fetch affidavit submission: {:?}", e);
-            HttpResponse::InternalServerError().body("Database error")
+            error!(error = ?e, "failed to fetch affidavit submission");
+            Err(ApiError::Db(e))
         }
     }
 }
@@ -194,21 +196,20 @@ pub async fn update_selfie_key(
     pool: web::Data<sqlx::PgPool>,
     path: web::Path<i64>,
     body: web::Json<SelfieKeyRequest>,
-) -> impl Responder {
+) -> Result<HttpResponse, ApiError> {
     let submission_id = path.into_inner();
 
-    match sqlx::query!(
+    sqlx::query!(
         "UPDATE affidavit_screening_submissions SET selfie_key = $1 WHERE id = $2",
         body.selfie_key,
         submission_id
     )
     .execute(pool.get_ref())
     .await
-    {
-        Ok(_) => HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })),
-        Err(e) => {
-            eprintln!("Failed to update selfie_key: {:?}", e);
-            HttpResponse::InternalServerError().json(serde_json::json!({ "error": "DB error" }))
-        }
-    }
+    .map_err(|e| {
+        error!(error = ?e, "failed to update selfie_key");
+        ApiError::Db(e)
+    })?;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))
 }

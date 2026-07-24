@@ -8,6 +8,7 @@ use tracing::error;
 
 use crate::components::api::tech_admin_onboarding::{require_head_tech_admin, require_tech_admin};
 use crate::components::authentication::global_auth::check_auth_bearer;
+use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::services::escalation_deliverer::{deliver_escalation, EscalationContext};
 use crate::components::structs::support_ticket::{
@@ -32,25 +33,24 @@ fn default_urgent_age_secs() -> i64 {
 
 /// Validates `severity` against the fixed Debian-style set, defaulting to `"normal"` when
 /// omitted. Rejects anything else outright (ASVS V5) rather than silently coercing it.
-fn validate_severity(severity: &Option<String>) -> Result<String, HttpResponse> {
+fn validate_severity(severity: &Option<String>) -> Result<String, ApiError> {
     match severity {
         None => Ok("normal".to_string()),
         Some(s) if VALID_SEVERITIES.contains(&s.as_str()) => Ok(s.clone()),
-        Some(_) => Err(HttpResponse::BadRequest().json(serde_json::json!({
-            "error": "severity must be one of: critical, grave, serious, normal, minor, wishlist",
-            "code": "INVALID_SEVERITY"
-        }))),
+        Some(_) => Err(ApiError::BadRequest(
+            "severity must be one of: critical, grave, serious, normal, minor, wishlist".into(),
+        )),
     }
 }
 
-fn validate_diagnostic_context(ctx: &Option<serde_json::Value>) -> Result<(), HttpResponse> {
+fn validate_diagnostic_context(ctx: &Option<serde_json::Value>) -> Result<(), ApiError> {
     match ctx {
         Some(value) => {
             let size = serde_json::to_vec(value).map(|b| b.len()).unwrap_or(0);
             if size > MAX_DIAGNOSTIC_CONTEXT_BYTES {
-                return Err(HttpResponse::BadRequest().json(serde_json::json!({
-                    "error": "diagnostic_context exceeds the size limit", "code": "DIAGNOSTIC_CONTEXT_TOO_LARGE"
-                })));
+                return Err(ApiError::BadRequest(
+                    "diagnostic_context exceeds the size limit".into(),
+                ));
             }
             Ok(())
         }
@@ -66,37 +66,28 @@ fn dashboard_ticket_url(ticket_id: i64) -> String {
 
 /// Rejects anything that doesn't decode as a reasonably-sized `data:image/...;base64,...`
 /// payload — client-side checks are advisory only, never trusted at face value.
-fn validate_screenshot(screenshot_key: &Option<String>) -> Result<(), HttpResponse> {
+fn validate_screenshot(screenshot_key: &Option<String>) -> Result<(), ApiError> {
     let Some(key) = screenshot_key else {
         return Ok(());
     };
     if !key.starts_with("data:image/") || !key.contains(";base64,") {
-        return Err(HttpResponse::BadRequest().json(serde_json::json!({
-            "error": "screenshot_key must be a base64 image data URL",
-            "code": "INVALID_SCREENSHOT"
-        })));
+        return Err(ApiError::BadRequest("screenshot_key must be a base64 image data URL".into()));
     }
     let b64_part = key.split(";base64,").nth(1).unwrap_or("");
     use base64::{engine::general_purpose, Engine as _};
     match general_purpose::STANDARD.decode(b64_part) {
         Ok(bytes) if bytes.len() <= MAX_SCREENSHOT_BYTES => Ok(()),
-        Ok(_) => Err(HttpResponse::BadRequest().json(serde_json::json!({
-            "error": "screenshot exceeds the size limit", "code": "SCREENSHOT_TOO_LARGE"
-        }))),
-        Err(_) => Err(HttpResponse::BadRequest().json(serde_json::json!({
-            "error": "screenshot_key is not valid base64", "code": "INVALID_SCREENSHOT"
-        }))),
+        Ok(_) => Err(ApiError::BadRequest("screenshot exceeds the size limit".into())),
+        Err(_) => Err(ApiError::BadRequest("screenshot_key is not valid base64".into())),
     }
 }
 
 /// Byte-length cap, not JS `.length` — a client-side character-count cap and a server-side
 /// byte cap aren't the same number once multi-byte UTF-8 is involved.
-fn validate_log_text(log_text: &Option<String>) -> Result<(), HttpResponse> {
+fn validate_log_text(log_text: &Option<String>) -> Result<(), ApiError> {
     match log_text {
         Some(text) if text.len() > MAX_LOG_TEXT_BYTES => {
-            Err(HttpResponse::BadRequest().json(serde_json::json!({
-                "error": "log_text exceeds the size limit", "code": "LOG_TEXT_TOO_LARGE"
-            })))
+            Err(ApiError::BadRequest("log_text exceeds the size limit".into()))
         }
         _ => Ok(()),
     }
@@ -117,25 +108,16 @@ pub async fn create_ticket(
     req: HttpRequest,
     pool: web::Data<PgPool>,
     body: web::Json<CreateTicketRequest>,
-) -> impl Responder {
-    let claims = match check_auth_bearer(&req) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
+) -> Result<HttpResponse, ApiError> {
+    let claims = check_auth_bearer(&req)?;
+    if claims.role != "lawyer" && claims.role != "super_admin" {
+        return Err(ApiError::Forbidden("Only lawyers or super admins can file tickets".into()));
+    }
 
-    let severity = match validate_severity(&body.severity) {
-        Ok(s) => s,
-        Err(resp) => return resp,
-    };
-    if let Err(resp) = validate_screenshot(&body.screenshot_key) {
-        return resp;
-    }
-    if let Err(resp) = validate_log_text(&body.log_text) {
-        return resp;
-    }
-    if let Err(resp) = validate_diagnostic_context(&body.diagnostic_context) {
-        return resp;
-    }
+    let severity = validate_severity(&body.severity)?;
+    validate_screenshot(&body.screenshot_key)?;
+    validate_log_text(&body.log_text)?;
+    validate_diagnostic_context(&body.diagnostic_context)?;
 
     let is_urgent = URGENT_SEVERITIES.contains(&severity.as_str());
     let due_date = if is_urgent {
@@ -167,14 +149,12 @@ pub async fn create_ticket(
         .fetch_one(pool.get_ref())
         .await;
 
-    match result {
-        Ok(ticket) => HttpResponse::Ok().json(ticket),
-        Err(e) => {
-            error!(error = ?e, "[TICKETS] failed to create ticket");
-            HttpResponse::InternalServerError()
-                .json(serde_json::json!({ "error": "DB error", "code": "DB_ERROR" }))
-        }
-    }
+    let ticket = result.map_err(|e| {
+        error!(error = ?e, "[TICKETS] failed to create ticket");
+        ApiError::Db(e)
+    })?;
+
+    Ok(HttpResponse::Ok().json(ticket))
 }
 
 /// GET /api/tickets?bucket=free|ongoing|resolved|escalated&urgent_only=true — tech-admin-only.
@@ -183,16 +163,12 @@ pub async fn list_tickets(
     req: HttpRequest,
     pool: web::Data<PgPool>,
     query: web::Query<std::collections::HashMap<String, String>>,
-) -> impl Responder {
-    let claims = match require_tech_admin(&req) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
+) -> Result<HttpResponse, ApiError> {
+    let claims = require_tech_admin(&req)?;
 
     let bucket = query.get("bucket").map(|s| s.as_str()).unwrap_or("free");
     if !["free", "ongoing", "resolved", "escalated"].contains(&bucket) {
-        return HttpResponse::BadRequest()
-            .json(serde_json::json!({ "error": "invalid bucket", "code": "INVALID_BUCKET" }));
+        return Err(ApiError::BadRequest("invalid bucket".into()));
     }
     let urgent_only = query
         .get("urgent_only")
@@ -231,14 +207,12 @@ pub async fn list_tickets(
             .await
     };
 
-    match result {
-        Ok(items) => HttpResponse::Ok().json(items),
-        Err(e) => {
-            error!(error = ?e, "[TICKETS] failed to list tickets");
-            HttpResponse::InternalServerError()
-                .json(serde_json::json!({ "error": "DB error", "code": "DB_ERROR" }))
-        }
-    }
+    let items = result.map_err(|e| {
+        error!(error = ?e, "[TICKETS] failed to list tickets");
+        ApiError::Db(e)
+    })?;
+
+    Ok(HttpResponse::Ok().json(items))
 }
 
 /// POST /api/tickets/{id}/claim — conditional claim; zero rows affected means someone else
@@ -247,11 +221,8 @@ pub async fn claim_ticket(
     req: HttpRequest,
     pool: web::Data<PgPool>,
     path: web::Path<i64>,
-) -> impl Responder {
-    let claims = match require_tech_admin(&req) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
+) -> Result<HttpResponse, ApiError> {
+    let claims = require_tech_admin(&req)?;
     let ticket_id = path.into_inner();
 
     let result = sqlx::query!(
@@ -261,19 +232,17 @@ pub async fn claim_ticket(
         ticket_id
     )
     .execute(pool.get_ref())
-    .await;
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "[TICKETS] failed to claim ticket");
+        ApiError::Db(e)
+    })?;
 
-    match result {
-        Ok(r) if r.rows_affected() == 0 => HttpResponse::Conflict().json(serde_json::json!({
-            "error": "Ticket already claimed", "code": "ALREADY_CLAIMED"
-        })),
-        Ok(_) => HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })),
-        Err(e) => {
-            error!(error = ?e, "[TICKETS] failed to claim ticket");
-            HttpResponse::InternalServerError()
-                .json(serde_json::json!({ "error": "DB error", "code": "DB_ERROR" }))
-        }
+    if result.rows_affected() == 0 {
+        return Err(ApiError::Conflict("Ticket already claimed".into()));
     }
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))
 }
 
 /// POST /api/tickets/{id}/unclaim — assignee-only; conditional guard prevents acting on a
@@ -282,11 +251,8 @@ pub async fn unclaim_ticket(
     req: HttpRequest,
     pool: web::Data<PgPool>,
     path: web::Path<i64>,
-) -> impl Responder {
-    let claims = match require_tech_admin(&req) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
+) -> Result<HttpResponse, ApiError> {
+    let claims = require_tech_admin(&req)?;
     let ticket_id = path.into_inner();
 
     let result = sqlx::query!(
@@ -296,19 +262,17 @@ pub async fn unclaim_ticket(
         claims.user_id
     )
     .execute(pool.get_ref())
-    .await;
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "[TICKETS] failed to unclaim ticket");
+        ApiError::Db(e)
+    })?;
 
-    match result {
-        Ok(r) if r.rows_affected() == 0 => HttpResponse::Conflict().json(serde_json::json!({
-            "error": "Ticket is not assigned to you", "code": "NOT_ASSIGNEE"
-        })),
-        Ok(_) => HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })),
-        Err(e) => {
-            error!(error = ?e, "[TICKETS] failed to unclaim ticket");
-            HttpResponse::InternalServerError()
-                .json(serde_json::json!({ "error": "DB error", "code": "DB_ERROR" }))
-        }
+    if result.rows_affected() == 0 {
+        return Err(ApiError::Conflict("Ticket is not assigned to you".into()));
     }
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))
 }
 
 /// POST /api/tickets/{id}/resolve — assignee, Head Tech Admin, or Super Admin.
@@ -317,11 +281,8 @@ pub async fn resolve_ticket(
     pool: web::Data<PgPool>,
     path: web::Path<i64>,
     body: web::Json<ResolveTicketRequest>,
-) -> impl Responder {
-    let claims = match require_tech_admin(&req) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
+) -> Result<HttpResponse, ApiError> {
+    let claims = require_tech_admin(&req)?;
     let ticket_id = path.into_inner();
     let is_override = claims.is_head || claims.role == "super_admin";
 
@@ -334,19 +295,17 @@ pub async fn resolve_ticket(
         is_override
     )
     .execute(pool.get_ref())
-    .await;
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "[TICKETS] failed to resolve ticket");
+        ApiError::Db(e)
+    })?;
 
-    match result {
-        Ok(r) if r.rows_affected() == 0 => HttpResponse::Conflict().json(serde_json::json!({
-            "error": "Ticket is not assigned to you", "code": "NOT_ASSIGNEE"
-        })),
-        Ok(_) => HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })),
-        Err(e) => {
-            error!(error = ?e, "[TICKETS] failed to resolve ticket");
-            HttpResponse::InternalServerError()
-                .json(serde_json::json!({ "error": "DB error", "code": "DB_ERROR" }))
-        }
+    if result.rows_affected() == 0 {
+        return Err(ApiError::Conflict("Ticket is not assigned to you".into()));
     }
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))
 }
 
 /// POST /api/tickets/{id}/reassign — Head Tech Admin/Super Admin only. Bypasses the
@@ -357,10 +316,8 @@ pub async fn reassign_ticket(
     pool: web::Data<PgPool>,
     path: web::Path<i64>,
     body: web::Json<ReassignTicketRequest>,
-) -> impl Responder {
-    if let Err(resp) = require_head_tech_admin(&req) {
-        return resp;
-    }
+) -> Result<HttpResponse, ApiError> {
+    require_head_tech_admin(&req)?;
     let ticket_id = path.into_inner();
 
     let target = sqlx::query!(
@@ -373,14 +330,11 @@ pub async fn reassign_ticket(
     let target_id = match target {
         Ok(Some(row)) => row.id,
         Ok(None) => {
-            return HttpResponse::NotFound().json(serde_json::json!({
-                "error": "Target is not an approved tech admin", "code": "NOT_FOUND"
-            }))
+            return Err(ApiError::NotFound("Target is not an approved tech admin".into()))
         }
         Err(e) => {
             error!(error = ?e, "[TICKETS] failed to resolve reassign target");
-            return HttpResponse::InternalServerError()
-                .json(serde_json::json!({ "error": "DB error", "code": "DB_ERROR" }));
+            return Err(ApiError::Db(e));
         }
     };
 
@@ -391,19 +345,17 @@ pub async fn reassign_ticket(
         ticket_id
     )
     .execute(pool.get_ref())
-    .await;
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "[TICKETS] failed to reassign ticket");
+        ApiError::Db(e)
+    })?;
 
-    match result {
-        Ok(r) if r.rows_affected() == 0 => HttpResponse::Conflict().json(serde_json::json!({
-            "error": "Ticket not found or already resolved", "code": "CANNOT_REASSIGN"
-        })),
-        Ok(_) => HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })),
-        Err(e) => {
-            error!(error = ?e, "[TICKETS] failed to reassign ticket");
-            HttpResponse::InternalServerError()
-                .json(serde_json::json!({ "error": "DB error", "code": "DB_ERROR" }))
-        }
+    if result.rows_affected() == 0 {
+        return Err(ApiError::Conflict("Ticket not found or already resolved".into()));
     }
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))
 }
 
 /// POST /api/tickets/{id}/escalate — assignee-only. Marks the ticket escalated first, then
@@ -415,11 +367,8 @@ pub async fn escalate_ticket(
     pool: web::Data<PgPool>,
     path: web::Path<i64>,
     body: web::Json<EscalateTicketRequest>,
-) -> impl Responder {
-    let claims = match require_tech_admin(&req) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
+) -> Result<HttpResponse, ApiError> {
+    let claims = require_tech_admin(&req)?;
     let ticket_id = path.into_inner();
 
     let ticket = sqlx::query!(
@@ -432,21 +381,15 @@ pub async fn escalate_ticket(
 
     let ticket = match ticket {
         Ok(Some(t)) => t,
-        Ok(None) => {
-            return HttpResponse::NotFound()
-                .json(serde_json::json!({ "error": "Ticket not found", "code": "NOT_FOUND" }))
-        }
+        Ok(None) => return Err(ApiError::NotFound("Ticket not found".into())),
         Err(e) => {
             error!(error = ?e, "[TICKETS] failed to fetch ticket for escalation");
-            return HttpResponse::InternalServerError()
-                .json(serde_json::json!({ "error": "DB error", "code": "DB_ERROR" }));
+            return Err(ApiError::Db(e));
         }
     };
 
     if ticket.assignee_tech_admin_id != Some(claims.user_id) {
-        return HttpResponse::Forbidden().json(serde_json::json!({
-            "error": "Ticket is not assigned to you", "code": "NOT_ASSIGNEE"
-        }));
+        return Err(ApiError::Forbidden("Ticket is not assigned to you".into()));
     }
 
     let ctx = EscalationContext {
@@ -463,19 +406,15 @@ pub async fn escalate_ticket(
 
     let delivery = deliver_escalation(&ctx).await;
 
-    let mut tx = match pool.begin().await {
-        Ok(t) => t,
-        Err(e) => {
-            error!(error = ?e, "[TICKETS] failed to start escalation transaction");
-            return HttpResponse::InternalServerError()
-                .json(serde_json::json!({ "error": "DB error", "code": "DB_ERROR" }));
-        }
-    };
+    let mut tx = pool.begin().await.map_err(|e| {
+        error!(error = ?e, "[TICKETS] failed to start escalation transaction");
+        ApiError::Db(e)
+    })?;
 
     // Tighter, maintainer-facing SLA window on escalation than the initial filing window.
     let escalated_due_date = Utc::now() + chrono::Duration::hours(24);
 
-    if let Err(e) = sqlx::query!(
+    sqlx::query!(
         "UPDATE support_tickets SET
             status = 'escalated', escalated_at = NOW(), escalated_by_tech_admin_id = $1,
             escalation_title = $2, escalation_body = $3, escalation_urgency = $4,
@@ -493,13 +432,12 @@ pub async fn escalate_ticket(
     )
     .execute(&mut *tx)
     .await
-    {
+    .map_err(|e| {
         error!(error = ?e, "[TICKETS] failed to update ticket with escalation");
-        return HttpResponse::InternalServerError()
-            .json(serde_json::json!({ "error": "DB error", "code": "DB_ERROR" }));
-    }
+        ApiError::Db(e)
+    })?;
 
-    if let Err(e) = sqlx::query!(
+    sqlx::query!(
         "INSERT INTO ticket_escalation_history
             (ticket_id, escalated_by_tech_admin_id, title, body, urgency, delivery_status, reference_url)
          VALUES ($1, $2, $3, $4, $5, $6, $7)",
@@ -513,16 +451,15 @@ pub async fn escalate_ticket(
     )
     .execute(&mut *tx)
     .await
-    {
+    .map_err(|e| {
         error!(error = ?e, "[TICKETS] failed to insert escalation history row");
-        return HttpResponse::InternalServerError().json(serde_json::json!({ "error": "DB error", "code": "DB_ERROR" }));
-    }
+        ApiError::Db(e)
+    })?;
 
-    if let Err(e) = tx.commit().await {
+    tx.commit().await.map_err(|e| {
         error!(error = ?e, "[TICKETS] failed to commit escalation");
-        return HttpResponse::InternalServerError()
-            .json(serde_json::json!({ "error": "DB error", "code": "DB_ERROR" }));
-    }
+        ApiError::Db(e)
+    })?;
 
     log_event(
         pool.get_ref(),
@@ -542,11 +479,11 @@ pub async fn escalate_ticket(
     )
     .await;
 
-    HttpResponse::Ok().json(serde_json::json!({
+    Ok(HttpResponse::Ok().json(serde_json::json!({
         "status": "ok",
         "escalation_delivery_status": delivery.delivery_status,
         "escalation_reference_url": delivery.reference_url,
-    }))
+    })))
 }
 
 /// GET /api/tickets/{id}/escalation-history — full audit trail for one ticket.
@@ -554,10 +491,8 @@ pub async fn get_escalation_history(
     req: HttpRequest,
     pool: web::Data<PgPool>,
     path: web::Path<i64>,
-) -> impl Responder {
-    if let Err(resp) = require_tech_admin(&req) {
-        return resp;
-    }
+) -> Result<HttpResponse, ApiError> {
+    require_tech_admin(&req)?;
     let ticket_id = path.into_inner();
 
     let result = sqlx::query_as::<_, TicketEscalationHistoryItem>(
@@ -568,12 +503,10 @@ pub async fn get_escalation_history(
     .fetch_all(pool.get_ref())
     .await;
 
-    match result {
-        Ok(items) => HttpResponse::Ok().json(items),
-        Err(e) => {
-            error!(error = ?e, "[TICKETS] failed to fetch escalation history");
-            HttpResponse::InternalServerError()
-                .json(serde_json::json!({ "error": "DB error", "code": "DB_ERROR" }))
-        }
-    }
+    let items = result.map_err(|e| {
+        error!(error = ?e, "[TICKETS] failed to fetch escalation history");
+        ApiError::Db(e)
+    })?;
+
+    Ok(HttpResponse::Ok().json(items))
 }

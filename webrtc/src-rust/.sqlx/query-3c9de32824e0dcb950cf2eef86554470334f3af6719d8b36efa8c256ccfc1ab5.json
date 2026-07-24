@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO refresh_tokens (user_id, token_hash, created_at, expires_at)\n        VALUES ($1, $2, $3, $4)\n        ON CONFLICT (user_id)\n        DO UPDATE SET\n            token_hash = EXCLUDED.token_hash,\n            created_at = EXCLUDED.created_at,\n            expires_at = EXCLUDED.expires_at\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3c9de32824e0dcb950cf2eef86554470334f3af6719d8b36efa8c256ccfc1ab5"
+}

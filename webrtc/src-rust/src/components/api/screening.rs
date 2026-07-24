@@ -1,7 +1,9 @@
-use actix_web::{web, HttpRequest, HttpResponse, Responder};
+use actix_web::{web, HttpRequest, HttpResponse};
 use sqlx::{Postgres, QueryBuilder};
+use tracing::error;
 
 use crate::components::authentication::global_auth::claims_from_req;
+use crate::components::errors::ApiError;
 use crate::components::structs::screening::{
     CreateSubmissionRequest, ListSubmissionsQuery, ScreeningSubmission, UpdateDecisionRequest,
 };
@@ -14,33 +16,31 @@ pub async fn create_screening_submission(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     payload: web::Json<CreateSubmissionRequest>,
-) -> impl Responder {
+) -> Result<HttpResponse, ApiError> {
     let claims = claims_from_req(&req);
 
     if claims.role != "client" {
-        return HttpResponse::Forbidden().body("Only clients can create screening submissions");
+        return Err(ApiError::Forbidden("Only clients can create screening submissions".into()));
     }
 
     if payload.certificate_key.trim().is_empty() {
-        return HttpResponse::BadRequest().body("certificate_key is required");
+        return Err(ApiError::BadRequest("certificate_key is required".into()));
     }
 
-    let lawyer_exists = match sqlx::query_scalar::<_, i64>(
+    let lawyer_exists = sqlx::query_scalar::<_, i64>(
         "SELECT COUNT(1)::bigint FROM users WHERE id = $1 AND is_lawyer = true",
     )
     .bind(payload.lawyer_id)
     .fetch_one(pool.get_ref())
     .await
-    {
-        Ok(count) => count > 0,
-        Err(e) => {
-            eprintln!("Failed to validate lawyer: {:?}", e);
-            return HttpResponse::InternalServerError().body("Database error");
-        }
-    };
+    .map(|count| count > 0)
+    .map_err(|e| {
+        error!(error = ?e, "failed to validate lawyer");
+        ApiError::Db(e)
+    })?;
 
     if !lawyer_exists {
-        return HttpResponse::BadRequest().body("Assigned lawyer does not exist");
+        return Err(ApiError::BadRequest("Assigned lawyer does not exist".into()));
     }
 
     // Client note is accepted for API compatibility but not persisted in this phase.
@@ -76,34 +76,33 @@ pub async fn create_screening_submission(
     .fetch_one(pool.get_ref())
     .await;
 
-    match result {
-        Ok(submission) => HttpResponse::Ok().json(submission),
-        Err(e) => {
-            eprintln!("Failed to create screening submission: {:?}", e);
-            HttpResponse::InternalServerError().body("Database error")
-        }
-    }
+    let submission = result.map_err(|e| {
+        error!(error = ?e, "failed to create screening submission");
+        ApiError::Db(e)
+    })?;
+
+    Ok(HttpResponse::Ok().json(submission))
 }
 
 pub async fn list_screening_submissions(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     query: web::Query<ListSubmissionsQuery>,
-) -> impl Responder {
+) -> Result<HttpResponse, ApiError> {
     let claims = claims_from_req(&req);
 
     let role = query.role.trim().to_lowercase();
     if role != "client" && role != "lawyer" {
-        return HttpResponse::BadRequest().body("role must be either 'client' or 'lawyer'");
+        return Err(ApiError::BadRequest("role must be either 'client' or 'lawyer'".into()));
     }
 
     if role != claims.role {
-        return HttpResponse::Forbidden().body("Requested role does not match your authenticated role");
+        return Err(ApiError::Forbidden("Requested role does not match your authenticated role".into()));
     }
 
     if let Some(status) = &query.status {
         if !is_valid_status(status) {
-            return HttpResponse::BadRequest().body("Invalid status filter");
+            return Err(ApiError::BadRequest("Invalid status filter".into()));
         }
     }
 
@@ -141,13 +140,12 @@ pub async fn list_screening_submissions(
         .fetch_all(pool.get_ref())
         .await;
 
-    match result {
-        Ok(submissions) => HttpResponse::Ok().json(submissions),
-        Err(e) => {
-            eprintln!("Failed to list screening submissions: {:?}", e);
-            HttpResponse::InternalServerError().body("Database error")
-        }
-    }
+    let submissions = result.map_err(|e| {
+        error!(error = ?e, "failed to list screening submissions");
+        ApiError::Db(e)
+    })?;
+
+    Ok(HttpResponse::Ok().json(submissions))
 }
 
 pub async fn update_screening_decision(
@@ -155,16 +153,16 @@ pub async fn update_screening_decision(
     pool: web::Data<sqlx::PgPool>,
     path: web::Path<i64>,
     payload: web::Json<UpdateDecisionRequest>,
-) -> impl Responder {
+) -> Result<HttpResponse, ApiError> {
     let claims = claims_from_req(&req);
 
     if claims.role != "lawyer" {
-        return HttpResponse::Forbidden().body("Only lawyers can update screening decisions");
+        return Err(ApiError::Forbidden("Only lawyers can update screening decisions".into()));
     }
 
     let status = payload.status.trim().to_lowercase();
     if status != "approved" && status != "rejected" {
-        return HttpResponse::BadRequest().body("status must be 'approved' or 'rejected'");
+        return Err(ApiError::BadRequest("status must be 'approved' or 'rejected'".into()));
     }
 
     let submission_id = path.into_inner();
@@ -199,13 +197,13 @@ pub async fn update_screening_decision(
     .await;
 
     match result {
-        Ok(submission) => HttpResponse::Ok().json(submission),
-        Err(sqlx::Error::RowNotFound) => {
-            HttpResponse::NotFound().body("Submission not found or already reviewed")
-        }
+        Ok(submission) => Ok(HttpResponse::Ok().json(submission)),
+        Err(sqlx::Error::RowNotFound) => Err(ApiError::NotFound(
+            "Submission not found or already reviewed".into(),
+        )),
         Err(e) => {
-            eprintln!("Failed to update screening decision: {:?}", e);
-            HttpResponse::InternalServerError().body("Database error")
+            error!(error = ?e, "failed to update screening decision");
+            Err(ApiError::Db(e))
         }
     }
 }

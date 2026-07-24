@@ -2,11 +2,12 @@
 //! Gated to tech_admin/super_admin via the existing `require_tech_admin` inline guard (which
 //! already allows both roles).
 
-use actix_web::{web, HttpRequest, HttpResponse, Responder};
+use actix_web::{web, HttpRequest, HttpResponse};
 use sqlx::PgPool;
 use tracing::error;
 
 use crate::components::api::tech_admin_onboarding::require_tech_admin;
+use crate::components::errors::ApiError;
 use crate::components::structs::audit_log::AuditLogItem;
 
 const DEFAULT_LIMIT: i64 = 50;
@@ -17,10 +18,8 @@ pub async fn list_audit_logs(
     req: HttpRequest,
     pool: web::Data<PgPool>,
     query: web::Query<std::collections::HashMap<String, String>>,
-) -> impl Responder {
-    if let Err(resp) = require_tech_admin(&req) {
-        return resp;
-    }
+) -> Result<HttpResponse, ApiError> {
+    require_tech_admin(&req)?;
 
     let category = query.get("category").filter(|s| !s.is_empty());
     let severity = query.get("severity").filter(|s| !s.is_empty());
@@ -50,14 +49,11 @@ pub async fn list_audit_logs(
     .bind(limit)
     .bind(offset)
     .fetch_all(pool.get_ref())
-    .await;
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "[AUDIT] failed to list audit logs");
+        ApiError::Db(e)
+    })?;
 
-    match result {
-        Ok(items) => HttpResponse::Ok().json(items),
-        Err(e) => {
-            error!(error = ?e, "[AUDIT] failed to list audit logs");
-            HttpResponse::InternalServerError()
-                .json(serde_json::json!({ "error": "DB error", "code": "DB_ERROR" }))
-        }
-    }
+    Ok(HttpResponse::Ok().json(result))
 }

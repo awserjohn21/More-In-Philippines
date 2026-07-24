@@ -1,4 +1,4 @@
-use actix_web::{http::StatusCode, web, HttpRequest, HttpResponse, Responder};
+use actix_web::{web, HttpRequest, HttpResponse};
 
 use jsonwebtoken::{encode, EncodingKey, Header, decode, DecodingKey, Validation};
 use chrono;
@@ -18,8 +18,10 @@ use secp256k1::{
 };
 use sha2::{Digest, Sha256};
 use scraper::{Html, Selector};
-use tracing::warn;
+use tracing::{debug, error, warn};
 use std::time::Duration as StdDuration;
+
+use crate::components::errors::ApiError;
 
 use crate::components::structs::auth::{
     Base64Request, 
@@ -36,13 +38,6 @@ use crate::components::structs::auth::{
 use crate::components::database::database_query::create_room_for_user;
 use crate::components::authentication::global_auth::{verify_signature, create_jwt, extract_jti, claims_from_req};
 use crate::components::enums::auth::TokenType;
-
-fn error_response(status: StatusCode, error: &str, code: &str) -> HttpResponse {
-    HttpResponse::build(status).json(serde_json::json!({
-        "error": error,
-        "code": code,
-    }))
-}
 
 /// `middleware::from_fn` guard for scopes that require the `lawyer` role.
 ///
@@ -81,8 +76,8 @@ pub async fn verify_lawyer_login(
     pool: web::Data<sqlx::PgPool>,
     store: web::Data<ChallengeStore>,
     form: web::Json<VerifyLoginRequest>,
-) -> impl Responder {
-    println!("Verifying (lawyer) challenge for npub: {}", form.npub);
+) -> Result<HttpResponse, ApiError> {
+    debug!(npub = %form.npub, "verifying (lawyer) challenge");
 
     let mut challenges = store
         .challenges
@@ -91,28 +86,17 @@ pub async fn verify_lawyer_login(
     let challenge = match challenges.remove(&form.npub) {
         Some(ch) => ch,
         None => {
-            return error_response(
-                StatusCode::UNAUTHORIZED,
-                "No challenge found or expired",
-                "CHALLENGE_NOT_FOUND",
-            )
+            return Err(ApiError::Unauthorized("No challenge found or expired".into()));
         }
     };
+    drop(challenges);
 
     if form.event.content != challenge {
-        return error_response(
-            StatusCode::UNAUTHORIZED,
-            "Challenge mismatch",
-            "CHALLENGE_MISMATCH",
-        );
+        return Err(ApiError::Unauthorized("Challenge mismatch".into()));
     }
 
     if !verify_signature(&form.event, &form.signature) {
-        return error_response(
-            StatusCode::UNAUTHORIZED,
-            "Invalid signature",
-            "INVALID_SIGNATURE",
-        );
+        return Err(ApiError::Unauthorized("Invalid signature".into()));
     }
 
     // 🔍 Lookup user
@@ -126,74 +110,40 @@ pub async fn verify_lawyer_login(
 
     let user = match maybe_user {
         Ok(Some(user)) => {
-            println!(
-                "User found: id = {}, npub = {}, is_lawyer = {}",
-                user.id, user.npub, user.is_lawyer
-            );
+            debug!(user_id = user.id, npub = %user.npub, is_lawyer = user.is_lawyer, "user found");
             user
         }
         Ok(None) => {
-            println!("Lawyer not found, inserting new user with is_lawyer=false: {}", form.npub);
-            match sqlx::query_as!(
+            debug!(npub = %form.npub, "lawyer not found, inserting new user with is_lawyer=false");
+            sqlx::query_as!(
                 UserInfo,
                 "INSERT INTO users (npub, is_lawyer, approval_status) VALUES ($1, false, 'approved') RETURNING id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url",
                 form.npub
             )
             .fetch_one(pool.get_ref())
             .await
-            {
-                Ok(new_user) => new_user,
-                Err(e) => {
-                    eprintln!("Failed to insert new lawyer: {:?}", e);
-                    return error_response(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "Failed to create user",
-                        "USER_CREATE_FAILED",
-                    );
-                }
-            }
+            .map_err(ApiError::Db)?
         }
-        Err(e) => {
-            eprintln!("DB error: {:?}", e);
-            return error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "DB error",
-                "DB_ERROR",
-            );
-        }
+        Err(e) => return Err(ApiError::Db(e)),
     };
 
-    let access_token = match create_jwt (user.npub.clone(), user.id, "lawyer".to_string(), TokenType::Access) {
-        Ok(token) => token,
-        Err(_) => {
-            return error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to create access token",
-                "TOKEN_CREATION_FAILED",
-            )
-        }
-    };
+    let access_token = create_jwt(user.npub.clone(), user.id, "lawyer".to_string(), TokenType::Access)
+        .map_err(|e| {
+            error!(error = ?e, user_id = user.id, "failed to create access token");
+            ApiError::Internal("Failed to create access token".into())
+        })?;
 
-    let refresh_token = match create_jwt(user.npub.clone(), user.id, "lawyer".to_string(), TokenType::Refresh) {
-        Ok(token) => token,
-        Err(_) => {
-            return error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to create refresh token",
-                "REFRESH_TOKEN_CREATION_FAILED",
-            )
-        }
-    };
-    
+    let refresh_token = create_jwt(user.npub.clone(), user.id, "lawyer".to_string(), TokenType::Refresh)
+        .map_err(|e| {
+            error!(error = ?e, user_id = user.id, "failed to create refresh token");
+            ApiError::Internal("Failed to create refresh token".into())
+        })?;
+
     let jti = match extract_jti(&refresh_token).await {
         Some(jti) => jti,
         None => {
-            eprintln!("Failed to extract JTI from refresh token");
-            return error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to extract JTI from refresh token",
-                "REFRESH_TOKEN_JTI_FAILED",
-            );
+            error!(user_id = user.id, "failed to extract jti from refresh token");
+            return Err(ApiError::Internal("Failed to extract JTI from refresh token".into()));
         }
     };
 
@@ -217,14 +167,14 @@ pub async fn verify_lawyer_login(
     let expiration = Utc::now() + ChronoDuration::days(30);
     let created_at = Utc::now();
 
-    match sqlx::query!(
+    sqlx::query!(
         "
-        INSERT INTO refresh_tokens (user_id, token_hash, created_at, expires_at) 
+        INSERT INTO refresh_tokens (user_id, token_hash, created_at, expires_at)
         VALUES ($1, $2, $3, $4)
-        ON CONFLICT (user_id) 
-        DO UPDATE SET 
-            token_hash = EXCLUDED.token_hash, 
-            created_at = EXCLUDED.created_at, 
+        ON CONFLICT (user_id)
+        DO UPDATE SET
+            token_hash = EXCLUDED.token_hash,
+            created_at = EXCLUDED.created_at,
             expires_at = EXCLUDED.expires_at
         ",
         user.id as i64,
@@ -234,24 +184,14 @@ pub async fn verify_lawyer_login(
     )
     .execute(pool.get_ref())
     .await
-    {
-        Ok(_) => {
-            println!("Access token stored successfully for user_id: {}", user.id);
-        },
-        Err(e) => {
-            eprintln!("Failed to insert refresh token: {}", e);
-            return error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to insert refresh token",
-                "REFRESH_TOKEN_STORE_FAILED",
-            );
-        }
-    }
+    .map_err(ApiError::Db)?;
+
+    debug!(user_id = user.id, "access token stored successfully");
 
     // 🚨 Check lawyer status
     if !user.is_lawyer {
         // User exists but needs verification
-        return HttpResponse::Ok()
+        return Ok(HttpResponse::Ok()
             .cookie(access_cookie)
             .cookie(refresh_cookie)
             .json(serde_json::json!({
@@ -260,12 +200,12 @@ pub async fn verify_lawyer_login(
                 "redirect_to": "/admin/verification",
                 "npub": user.npub,
                 "token": access_token
-            }));
+            })));
     }
     // 🚨 Check approval status — blocks login until Super Admin approves
     match user.approval_status.as_str() {
         "pending" => {
-            return HttpResponse::Ok()
+            return Ok(HttpResponse::Ok()
                 .cookie(access_cookie)
                 .cookie(refresh_cookie)
                 .json(serde_json::json!({
@@ -273,10 +213,10 @@ pub async fn verify_lawyer_login(
                     "message": "Your account is pending Super Admin approval.",
                     "npub": user.npub,
                     "token": access_token
-                }));
+                })));
         }
         "rejected" => {
-            return HttpResponse::Ok()
+            return Ok(HttpResponse::Ok()
                 .cookie(access_cookie)
                 .cookie(refresh_cookie)
                 .json(serde_json::json!({
@@ -285,7 +225,7 @@ pub async fn verify_lawyer_login(
                     "feedback": user.rejection_feedback,
                     "npub": user.npub,
                     "token": access_token
-                }));
+                })));
         }
         _ => {} // "approved" — fall through to dashboard
     }
@@ -294,14 +234,14 @@ pub async fn verify_lawyer_login(
         .execute(pool.get_ref())
         .await;
 
-    HttpResponse::Ok()
+    Ok(HttpResponse::Ok()
         .cookie(refresh_cookie)
         .json(serde_json::json!({
             "status": "ok",
             "message": "Lawyer login successful",
             "npub": user.npub,
             "token": access_token
-        }))
+        })))
 }
 
 /// Promotes a user to lawyer status by their npub.
@@ -311,13 +251,13 @@ pub async fn verify_lawyer_login(
 pub async fn promote_user(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
-) -> impl Responder {
+) -> Result<HttpResponse, ApiError> {
     // Bearer token identity, not the request body — the caller can only ever
     // promote themselves, never an npub someone else supplies.
     let claims = claims_from_req(&req);
 
     // 🔍 Lookup user
-    println!("Promoting user: {}", claims.sub);
+    debug!(npub = %claims.sub, "promoting user");
     let maybe_user = sqlx::query_as!(
         UserInfo,
         "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url FROM users WHERE npub = $1",
@@ -328,69 +268,45 @@ pub async fn promote_user(
 
     let user = match maybe_user {
         Ok(Some(user)) => {
-            println!(
-                "User found: id = {}, npub = {}, is_lawyer = {}",
-                user.id, user.npub, user.is_lawyer
-            );
+            debug!(user_id = user.id, npub = %user.npub, is_lawyer = user.is_lawyer, "user found");
             user
         }
         Ok(None) => {
-            return HttpResponse::NotFound().json(serde_json::json!({
-                "status": "error",
-                "message": "User not found"
-            }));
+            return Err(ApiError::NotFound("User not found".into()));
         }
-        Err(e) => {
-            eprintln!("DB error: {:?}", e);
-            return HttpResponse::InternalServerError().json(serde_json::json!({
-                "status": "error",
-                "message": "DB error"
-            }));
-        }
+        Err(e) => return Err(ApiError::Db(e)),
     };
 
     // 🚨 Check lawyer status
     if user.is_lawyer {
-        return HttpResponse::Ok().json(serde_json::json!({
+        return Ok(HttpResponse::Ok().json(serde_json::json!({
             "status": "error",
             "message": "User is already a lawyer"
-        }));
+        })));
     }
 
     // ✅ Promote user to lawyer — set approval_status to pending (awaits Super Admin review)
-    match sqlx::query!("UPDATE users SET is_lawyer = TRUE, approval_status = 'pending' WHERE npub = $1", user.npub)
+    sqlx::query!("UPDATE users SET is_lawyer = TRUE, approval_status = 'pending' WHERE npub = $1", user.npub)
         .execute(pool.get_ref())
         .await
-    {
-        Ok(_) => {
-            // ✅ Call create_user_room here
-            if let Err(e) = create_room_for_user(pool.get_ref(), user.id, &user.npub).await {
-                eprintln!("Error creating user room: {:?}", e);
-                // You can choose whether this should fail the whole response or not.
-                // Here we log the error but still return success.
-            }
+        .map_err(ApiError::Db)?;
 
-            HttpResponse::Ok().json(serde_json::json!({
-                "status": "ok",
-                "message": "User promoted to lawyer"
-            }))
-        }
-        Err(e) => {
-            eprintln!("DB error: {:?}", e);
-            HttpResponse::InternalServerError().json(serde_json::json!({
-                "status": "error",
-                "message": "DB error"
-            }))
-        }
+    // ✅ Call create_user_room here
+    if let Err(e) = create_room_for_user(pool.get_ref(), user.id, &user.npub).await {
+        error!(error = ?e, user_id = user.id, npub = %user.npub, "error creating user room");
+        // Log the error but still return success — the promotion itself succeeded.
     }
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "status": "ok",
+        "message": "User promoted to lawyer"
+    })))
 }
 
 /// Decodes a base64 image string and extracts QR code content.
 /// 
 /// Validates that the QR content matches the expected IBP verification URL.
 fn decode_qr(base64_str: &str) -> Result<String, Box<dyn std::error::Error>> {
-    println!("Striping base64 prefix...");
-
     // Strips any "data:<mime-type>;base64," prefix (png, jpeg, webp, etc.) — browsers set
     // the data URL's mime type from the file's extension/File.type, not its real encoding,
     // so this can't be hardcoded to one type. Falls back to the raw input unchanged when no
@@ -400,7 +316,7 @@ fn decode_qr(base64_str: &str) -> Result<String, Box<dyn std::error::Error>> {
         .map(|(_, data)| data)
         .unwrap_or(base64_str);
 
-    println!("Decoding QR code: {}", base64_data);
+    debug!("decoding QR code");
 
     let decoded_data = general_purpose::STANDARD
         .decode(base64_data)
@@ -416,10 +332,10 @@ fn decode_qr(base64_str: &str) -> Result<String, Box<dyn std::error::Error>> {
                 if text.starts_with("https://admin.myibp.ph/verify/user?id=") {
                     return Ok(text);
                 } else {
-                    eprintln!("Invalid QR code URL: {}", text);
+                    warn!(text, "invalid QR code URL");
                 }
             }
-            Err(e) => eprintln!("Failed to decode: {}", e),
+            Err(e) => warn!(error = %e, "failed to decode QR result"),
         }
     }
 
@@ -553,7 +469,7 @@ fn generate_5_digits() -> u64 {
 /// 
 /// Used for subsequent ID verification requests.
 async fn request_api() -> Result<String, Box<dyn std::error::Error>> {
-    println!("Requesting API...");
+    debug!("requesting IBP API token");
 
     let id = generate_5_digits();
 
@@ -589,89 +505,54 @@ async fn request_api() -> Result<String, Box<dyn std::error::Error>> {
 /// Verifies a user's IBP ID via a scanned QR code image.
 /// 
 /// Decodes the QR, obtains an API key from IBP, and performs the verification request.
-pub async fn verify_id(req: web::Json<Base64Request>) -> impl Responder {
-    println!("Verifying ID...");
+pub async fn verify_id(req: web::Json<Base64Request>) -> Result<HttpResponse, ApiError> {
+    debug!("verifying ID");
 
-    let base_url = match decode_qr(&req.data) {
-        Ok(url) => url,
-        Err(e) => {
-            return error_response(
-                StatusCode::BAD_REQUEST,
-                &format!("QR decode error: {e}"),
-                "INVALID_QR_IMAGE",
-            )
-        }
-    };
+    let base_url = decode_qr(&req.data)
+        .map_err(|e| ApiError::BadRequest(format!("QR decode error: {e}")))?;
 
-    let key = match request_api().await {
-        Ok(k) => k,
-        Err(e) => {
-            return error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                &format!("API key error: {e}"),
-                "IBP_API_KEY_ERROR",
-            )
-        }
-    };
+    let key = request_api()
+        .await
+        .map_err(|e| ApiError::Upstream(format!("API key error: {e}")))?;
 
     let client = Client::new();
-    let response = match client.get(base_url).query(&[("key", key)]).send().await {
-        Ok(res) => res,
-        Err(e) => {
-            return error_response(
-                StatusCode::BAD_GATEWAY,
-                &format!("Request error: {e}"),
-                "IBP_REQUEST_ERROR",
-            )
-        }
-    };
+    let response = client
+        .get(base_url)
+        .query(&[("key", key)])
+        .send()
+        .await
+        .map_err(|e| ApiError::Upstream(format!("Request error: {e}")))?;
 
     match response.status().as_u16() {
         200 => {
-            let body = match response.text().await {
-                Ok(b) => b,
-                Err(e) => {
-                    return error_response(
-                        StatusCode::BAD_GATEWAY,
-                        &format!("Failed to read IBP response body: {e}"),
-                        "IBP_RESPONSE_READ_ERROR",
-                    )
-                }
-            };
+            let body = response
+                .text()
+                .await
+                .map_err(|e| ApiError::Upstream(format!("Failed to read IBP response body: {e}")))?;
 
-            match parse_ibp_verification_html(&body) {
-                Ok(data) => {
-                    let photo_base64 = match &data.photo_url {
-                        Some(url) => fetch_photo_as_base64(url).await,
-                        None => None,
-                    };
-                    HttpResponse::Ok().json(VerificationResponse {
-                        valid: true,
-                        name: Some(data.name),
-                        roll_number: data.roll_number,
-                        photo_url: data.photo_url,
-                        photo_base64,
-                    })
-                }
-                Err(e) => error_response(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    &format!("Failed to parse IBP verification page: {e}"),
-                    "IBP_PARSE_ERROR",
-                ),
-            }
+            let data = parse_ibp_verification_html(&body)
+                .map_err(|e| ApiError::Upstream(format!("Failed to parse IBP verification page: {e}")))?;
+
+            let photo_base64 = match &data.photo_url {
+                Some(url) => fetch_photo_as_base64(url).await,
+                None => None,
+            };
+            Ok(HttpResponse::Ok().json(VerificationResponse {
+                valid: true,
+                name: Some(data.name),
+                roll_number: data.roll_number,
+                photo_url: data.photo_url,
+                photo_base64,
+            }))
         }
-        404 => HttpResponse::Ok().json(VerificationResponse {
+        404 => Ok(HttpResponse::Ok().json(VerificationResponse {
             valid: false,
             name: None,
             roll_number: None,
             photo_url: None,
             photo_base64: None,
-        }),
-        other => error_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &format!("Unexpected status code: {other}"),
-            "IBP_UNEXPECTED_STATUS",
-        ),
+        })),
+        other => Err(ApiError::Upstream(format!("Unexpected status code: {other}"))),
     }
 }
 
@@ -680,14 +561,14 @@ pub async fn verify_id(req: web::Json<Base64Request>) -> impl Responder {
 /// Hashes the custom metadata, adds attestation and other tags, and sets the event kind to 10777.
 pub async fn sign_lawyer(
     mut event: web::Json<NostrEventPayload>,
-) -> impl Responder {
+) -> Result<HttpResponse, ApiError> {
     // Verify jwt token
     // let claims = match check_auth(&req) {
     //     Ok(claims) => claims,
     //     Err(resp) => return resp, // Unauthorized if token is missing/invalid
     // };
 
-    println!("Received event: {:?}", event);
+    debug!(event = ?event, "received event");
 
     // Add is_lawyer attribute to tags
     // if let Err(e) = event.add_as_lawyer() {
@@ -695,40 +576,20 @@ pub async fn sign_lawyer(
     // }
 
     // CustomMetadata for signing the needed properties
-    let mut metadata = match event.to_custom_metadata_struct_with_sig() {
-        Ok((metadata, _)) => metadata,
-        Err(e) => {
-            return error_response(
-                StatusCode::BAD_REQUEST,
-                &format!("Error converting metadata: {e}"),
-                "INVALID_METADATA",
-            )
-        }
-    };
+    let mut metadata = event
+        .to_custom_metadata_struct_with_sig()
+        .map_err(|e| ApiError::BadRequest(format!("Error converting metadata: {e}")))?
+        .0;
 
-    let message_digest = match hash_metadata(&metadata) {
-        Ok(hash) => hash,
-        Err(e) => {
-            return error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                &format!("Error serializing custom metadata: {e}"),
-                "METADATA_SERIALIZATION_FAILED",
-            )
-        }
-    };
+    let message_digest = hash_metadata(&metadata).map_err(|e| {
+        error!(error = ?e, "error serializing custom metadata");
+        ApiError::Internal("Error serializing custom metadata".into())
+    })?;
 
-    // println!("hashed metadata: {:?}", hashed_metadata);
-
-    let signature = match sign_hash(&message_digest) {
-        Ok(signature) => signature,
-        Err(err) => {
-            return error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                &err,
-                "SIGNING_FAILED",
-            )
-        }
-    };
+    let signature = sign_hash(&message_digest).map_err(|err| {
+        error!(error = %err, "signing failed");
+        ApiError::Internal("Signing failed".into())
+    })?;
 
     let signature_string = hex::encode(signature.serialize());
 
@@ -763,73 +624,41 @@ pub async fn sign_lawyer(
     event.kind = 10777;
 
     // Respond to the client
-    HttpResponse::Ok().json(event)
+    Ok(HttpResponse::Ok().json(event))
 }
 
 /// Verifies the attestation signature on a lawyer metadata event.
 /// 
 /// Checks the signature against the AUTODRAFTER_SECRET's public key.
 pub async fn verify_attribute(
-    req: HttpRequest,
+    _req: HttpRequest,
     mut event: web::Json<NostrEventPayload>,
-) -> impl Responder {
-    let (metadata, signature_string) = match event.to_custom_metadata_struct_with_sig() {
-        Ok((metadata, signature)) => (metadata, signature),
-        Err(e) => {
-            return error_response(
-                StatusCode::BAD_REQUEST,
-                &format!("Error converting metadata: {e}"),
-                "INVALID_METADATA",
-            )
-        }
-    };
+) -> Result<HttpResponse, ApiError> {
+    let (metadata, signature_string) = event
+        .to_custom_metadata_struct_with_sig()
+        .map_err(|e| ApiError::BadRequest(format!("Error converting metadata: {e}")))?;
 
-    let metadata_digest = match hash_metadata(&metadata) {
-        Ok(hash) => hash,
-        Err(e) => {
-            return error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                &format!("Error serializing custom metadata: {e}"),
-                "METADATA_SERIALIZATION_FAILED",
-            )
-        }
-    };
+    let metadata_digest = hash_metadata(&metadata).map_err(|e| {
+        error!(error = ?e, "error serializing custom metadata");
+        ApiError::Internal("Error serializing custom metadata".into())
+    })?;
 
-    let (secp, key_pair) = match create_secp() {
-        Ok(result) => result,
-        Err(err) => {
-            return error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                &err,
-                "AUTODRAFTER_SECRET_INVALID",
-            )
-        }
-    };
+    let (secp, key_pair) = create_secp().map_err(|err| {
+        error!(error = %err, "AUTODRAFTER_SECRET invalid");
+        ApiError::Internal("Server signing key is misconfigured".into())
+    })?;
 
-    let signature = match secp256k1::schnorr::Signature::from_str(&signature_string) {
-        Ok(signature) => signature,
-        Err(e) => {
-            return error_response(
-                StatusCode::BAD_REQUEST,
-                &format!("Error extracting signature: {e}"),
-                "INVALID_SIGNATURE_FORMAT",
-            )
-        }
-    };
+    let signature = secp256k1::schnorr::Signature::from_str(&signature_string)
+        .map_err(|e| ApiError::BadRequest(format!("Error extracting signature: {e}")))?;
     let (autodrafter_pubkey, _) = XOnlyPublicKey::from_keypair(&key_pair);
 
     match secp.verify_schnorr(&signature, &metadata_digest, &autodrafter_pubkey) {
-        Ok(_) => {
-            return HttpResponse::Ok().body("OK");
-        }
+        Ok(_) => Ok(HttpResponse::Ok().body("OK")),
         Err(e) => {
-            return error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                &format!("Error extracting signature: {e}"),
-                "SIGNATURE_VERIFICATION_FAILED",
-            );
+            error!(error = %e, "signature verification failed");
+            Err(ApiError::Internal("Signature verification failed".into()))
         }
-    };
+    }
 }
 
 /// Hashes custom metadata for signing.
