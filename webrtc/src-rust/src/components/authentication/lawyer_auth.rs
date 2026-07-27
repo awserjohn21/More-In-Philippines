@@ -115,8 +115,8 @@ pub async fn verify_lawyer_login(
     store: web::Data<ChallengeStore>,
     form: web::Json<VerifyLoginRequest>,
 ) -> Result<HttpResponse, AuthError> {
-    println!("Verifying (lawyer) challenge for npub: {}", form.npub);
-
+    tracing::info!(form_npub = %form.npub, "Verifying (lawyer) challenge for npub.");
+        
     //Challenge
     verify_challenge(&store, &form).await?;
 
@@ -208,7 +208,7 @@ pub async fn promote_user(
 
     let user = match maybe_user {
         Ok(Some(user)) => {
-            println!("User found: id = {}, npub = {}, is_lawyer = {}", user.id, user.npub, user.is_lawyer);
+            tracing::info!(user_id = %user.id, user_npub = %user.npub, is_lawyer = %user.is_lawyer, "User found.");
             user
         }
         Ok(None) => {
@@ -353,7 +353,7 @@ async fn fetch_photo_as_base64(photo_url: &str) -> Option<String> {
         match fetch_photo_as_base64_once(photo_url).await {
             Ok(data_url) => return Some(data_url),
             Err(e) => {
-                warn!("IBP photo fetch attempt {attempt}/{MAX_ATTEMPTS} failed for {photo_url}: {e}");
+                warn!(%attempt, max_attempts = MAX_ATTEMPTS, %photo_url, err = %e, "IBP photo fetch attempt failed.");
                 if attempt < MAX_ATTEMPTS {
                     tokio::time::sleep(StdDuration::from_millis(300 * attempt as u64)).await;
                 }
@@ -448,12 +448,18 @@ async fn request_api() -> Result<String, Box<dyn std::error::Error>> {
 pub async fn verify_id(req: web::Json<Base64Request>) -> Result<HttpResponse, ApiError> {
     debug!("verifying ID");
 
-    let base_url = decode_qr(&req.data)
-        .map_err(|e| ApiError::BadRequest(format!("QR decode error: {e}")))?;
+    let base_url = decode_qr(&req.data).map_err(|e| {
+        error!(err = %e, "QR decode error");
+        ApiError::BadRequest("Invalid QR code format".into())
+    })?;
 
     let key = request_api()
         .await
-        .map_err(|e| ApiError::Upstream(format!("API key error: {e}")))?;
+        .map_err(|e| {
+            error!(err = %e, "API key error");
+            ApiError::Upstream("Failed to obtain verification token".into())
+        })?;
+    
 
     let client = Client::new();
     let response = client
@@ -461,17 +467,26 @@ pub async fn verify_id(req: web::Json<Base64Request>) -> Result<HttpResponse, Ap
         .query(&[("key", key)])
         .send()
         .await
-        .map_err(|e| ApiError::Upstream(format!("Request error: {e}")))?;
+        .map_err(|e| {
+            error!(err = %e, "Request error to IBP");
+            ApiError::Upstream("Failed to reach IBP verification service".into())
+        })?;
 
     match response.status().as_u16() {
         200 => {
             let body = response
                 .text()
                 .await
-                .map_err(|e| ApiError::Upstream(format!("Failed to read IBP response body: {e}")))?;
+                .map_err(|e| {
+                    error!(err = %e, "Failed to read IBP response body");
+                    ApiError::Upstream("Invalid response from verification service".into())
+                })?;
 
             let data = parse_ibp_verification_html(&body)
-                .map_err(|e| ApiError::Upstream(format!("Failed to parse IBP verification page: {e}")))?;
+                .map_err(|e| {
+                    error!(err = %e, "Failed to parse IBP verification page");
+                    ApiError::Upstream("Failed to process verification data".into())
+                })?;
 
             let photo_base64 = match &data.photo_url {
                 Some(url) => fetch_photo_as_base64(url).await,
@@ -492,9 +507,13 @@ pub async fn verify_id(req: web::Json<Base64Request>) -> Result<HttpResponse, Ap
             photo_url: None,
             photo_base64: None,
         })),
-        other => Err(ApiError::Upstream(format!("Unexpected status code: {other}"))),
+        other => {
+            error!(status = other, "Unexpected status code from IBP");
+            Err(ApiError::Upstream("Verification service returned an unexpected error".into()))
+        }
     }
 }
+
 
 /// Digitally signs lawyer metadata for Nostr.
 ///
@@ -518,7 +537,10 @@ pub async fn sign_lawyer(
     // CustomMetadata for signing the needed properties
     let mut metadata = event
         .to_custom_metadata_struct_with_sig()
-        .map_err(|e| ApiError::BadRequest(format!("Error converting metadata: {e}")))?
+        .map_err(|e| {
+            error!(err = %e, "Error converting metadata in sign_lawyer");
+            ApiError::BadRequest("Invalid event metadata structure".into())
+        })?
         .0;
 
     let message_digest = hash_metadata(&metadata).map_err(|e| {
@@ -576,7 +598,10 @@ pub async fn verify_attribute(
 ) -> Result<HttpResponse, ApiError> {
     let (metadata, signature_string) = event
         .to_custom_metadata_struct_with_sig()
-        .map_err(|e| ApiError::BadRequest(format!("Error converting metadata: {e}")))?;
+        .map_err(|e| {
+            error!(err = %e, "Error converting metadata in verify_attribute.");
+            ApiError::BadRequest("Invalid event metadata structure".into())
+        })?;
 
     let metadata_digest = hash_metadata(&metadata).map_err(|e| {
         error!(error = ?e, "error serializing custom metadata");
@@ -589,7 +614,10 @@ pub async fn verify_attribute(
     })?;
 
     let signature = secp256k1::schnorr::Signature::from_str(&signature_string)
-        .map_err(|e| ApiError::BadRequest(format!("Error extracting signature: {e}")))?;
+        .map_err(|e| {
+            error!(err = %e, "Error extracting signature");
+            ApiError::BadRequest("Invalid signature format".into())
+        })?;
     let (autodrafter_pubkey, _) = XOnlyPublicKey::from_keypair(&key_pair);
 
     match secp.verify_schnorr(&signature, &metadata_digest, &autodrafter_pubkey) {
