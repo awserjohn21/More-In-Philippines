@@ -93,36 +93,12 @@ pub async fn get_detail(
     .fetch_optional(pool.get_ref())
     .await;
 
-    match result {
-        Ok(Some(item)) => {
-            let id_card_url   = resolve_image_key(&item.id_card_key).await;
-            let affidavit_url = resolve_image_key(&item.affidavit_key).await;
-            let selfie_url    = resolve_image_key(&item.selfie_key).await;
-
-            Ok(HttpResponse::Ok().json(serde_json::json!({
-                "user_id": item.user_id,
-                "npub": item.npub,
-                "approval_status": item.approval_status,
-                "rejection_feedback": item.rejection_feedback,
-                "reviewed_at": item.reviewed_at,
-                "full_name": item.full_name,
-                "country": item.country,
-                "lawyer_registry_website": item.lawyer_registry_website,
-                "classification_label": item.classification_label,
-                "classification_confidence": item.classification_confidence,
-                "created_at": item.created_at,
-                "submission_id": item.submission_id,
-                "submission_status": item.submission_status,
-                "profile_pic_url": item.profile_pic_url,
-                "id_card_url": id_card_url,
-                "affidavit_url": affidavit_url,
-                "selfie_url": selfie_url,
-            })))
-        }
-        Ok(None) => Err(ApiError::NotFound("User not found".into())),
+    let user = match user_row {
+        Ok(Some(user)) => user,
+        Ok(None) => return Err(ApiError::NotFound("User not found".into())),
         Err(e) => {
             error!(error = ?e, "DB error fetching lawyer detail");
-            Err(ApiError::Db(e))
+            return Err(ApiError::Db(e));
         }
     };
 
@@ -138,16 +114,10 @@ pub async fn get_detail(
     .fetch_all(pool.get_ref())
     .await;
 
-    let submissions = match submissions_result {
-        Ok(rows) => rows,
-        Err(e) => {
-            eprintln!("DB error fetching submission history: {:?}", e);
-            return HttpResponse::InternalServerError().json(serde_json::json!({
-                "error": "DB error",
-                "code": "DB_ERROR"
-            }));
-        }
-    };
+    let submissions = submissions_result.map_err(|e| {
+        error!(error = ?e, "DB error fetching submission history");
+        ApiError::Db(e)
+    })?;
 
     let mut submission_history = Vec::with_capacity(submissions.len());
     let mut latest_urls: Option<(Option<String>, Option<String>, Option<String>)> = None;
@@ -174,7 +144,7 @@ pub async fn get_detail(
     let latest_submission = submissions.first();
     let (id_card_url, affidavit_url, selfie_url) = latest_urls.unwrap_or((None, None, None));
 
-    HttpResponse::Ok().json(serde_json::json!({
+    Ok(HttpResponse::Ok().json(serde_json::json!({
         "user_id": user.id,
         "npub": user.npub,
         "approval_status": user.approval_status,
@@ -193,7 +163,7 @@ pub async fn get_detail(
         "affidavit_url": affidavit_url,
         "selfie_url": selfie_url,
         "submissions": submission_history,
-    }))
+    })))
 }
 
 /// Best-effort: generate and upsert a badge for the approved lawyer.
@@ -367,9 +337,6 @@ pub async fn reject_lawyer(
     let npub = path.into_inner();
     let feedback = body.feedback.as_deref().unwrap_or("");
 
-<<<<<<< HEAD
-    let result = sqlx::query!(
-=======
     if let Some(submission_id) = body.submission_id {
         if let Err(e) = sqlx::query!(
             "UPDATE affidavit_screening_submissions SET status = 'rejected', reviewer_notes = $2, updated_at = NOW() WHERE id = $1",
@@ -379,16 +346,12 @@ pub async fn reject_lawyer(
         .execute(pool.get_ref())
         .await
         {
-            eprintln!("DB error rejecting submission {}: {:?}", submission_id, e);
-            return HttpResponse::InternalServerError().json(serde_json::json!({
-                "error": "DB error",
-                "code": "DB_ERROR"
-            }));
+            error!(error = ?e, submission_id, "DB error rejecting submission");
+            return Err(ApiError::Db(e));
         }
     }
 
-    match sqlx::query!(
->>>>>>> 2c7998bfd (Add resubmission for rejected lawyers)
+    let result = sqlx::query!(
         "UPDATE users SET approval_status = 'rejected', rejection_feedback = $2, reviewed_at = NOW() WHERE npub = $1",
         npub,
         feedback

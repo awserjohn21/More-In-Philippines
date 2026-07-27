@@ -1,14 +1,9 @@
-<<<<<<< HEAD
-use actix_web::{web, HttpResponse, HttpRequest};
+
+use actix_web::{web, HttpResponse, HttpRequest, Responder};
 use tracing::error;
 
 use crate::components::errors::ApiError;
-use crate::components::structs::auth::UserInfo;
-=======
-use actix_web::{web, HttpResponse, Responder};
-
 use crate::components::structs::auth::{Claims, UserInfo};
->>>>>>> 4e114380a (use impl from request with claims)
 use crate::components::structs::database::{RoomInfo, DataInfo, RequestApproval};
 
 /// Fetches information for the currently authenticated user.
@@ -64,7 +59,7 @@ pub async fn get_user_room(claims: Claims, pool: web::Data<sqlx::PgPool>) -> imp
 pub async fn get_data(
     claims: Claims,
     pool: web::Data<sqlx::PgPool>
-) -> impl Responder {
+) -> Result<HttpResponse, ApiError> {
     let result = sqlx::query_as!(
         DataInfo,
         "Select id, ticket_number, name, description, docs, image, lawyer_id, created_at::date as created_at from tickets WHERE lawyer_id = $1",
@@ -88,7 +83,7 @@ pub async fn get_data(
 pub async fn fetch_approvals (
     claims: Claims,
     pool: web::Data<sqlx::PgPool>
-) -> impl Responder {
+) -> Result<HttpResponse, ApiError> {
     let result = sqlx::query_as!(
         RequestApproval,
         "Select id, lawyer_id, document1, document2, status, created_at::date as created_at, updated_at::date as updated_at from approval WHERE lawyer_id = $1",

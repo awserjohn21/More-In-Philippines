@@ -1,7 +1,7 @@
 use actix_web::{web, HttpRequest, HttpResponse, Responder};
 use serde::Deserialize;
 
-use crate::components::authentication::global_auth::check_auth_bearer;
+use crate::components::authentication::global_auth::{check_auth_bearer, claims_from_req};
 use crate::components::errors::ApiError;
 use crate::components::structs::auth::{Claims, LawyerInfo, UserInfo};
 use crate::components::structs::database::{
@@ -503,7 +503,7 @@ pub async fn get_user_bookings_from_a_lawyer(
     claims: Claims,
     pool: web::Data<sqlx::PgPool>,
     lawyer_id: web::Path<i32>,
-) -> impl Responder {
+) -> Result<HttpResponse, ApiError> {
     let client_id = claims.user_id;
 
     info!(lawyer_id = *lawyer_id, client_id, "fetching booked slots for lawyer and client");

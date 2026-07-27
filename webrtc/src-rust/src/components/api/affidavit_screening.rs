@@ -67,15 +67,15 @@ pub async fn create_affidavit_submission(
 
         match attempt_count {
             Ok(count) if count >= MAX_AFFIDAVIT_ATTEMPTS => {
-                return HttpResponse::Conflict().json(serde_json::json!({
+                return Ok(HttpResponse::Conflict().json(serde_json::json!({
                     "error": "You've reached the maximum number of affidavit submission attempts. Please contact support for manual review.",
                     "code": "RESUBMIT_LIMIT_REACHED"
-                }));
+                })));
             }
             Ok(_) => {}
             Err(e) => {
-                eprintln!("DB error counting affidavit submissions: {:?}", e);
-                return HttpResponse::InternalServerError().body("Database error");
+                error!(error = ?e, "DB error counting affidavit submissions");
+                return Err(ApiError::Db(e));
             }
         }
 
@@ -87,8 +87,8 @@ pub async fn create_affidavit_submission(
         .execute(pool.get_ref())
         .await
         {
-            eprintln!("DB error requeuing lawyer for review: {:?}", e);
-            return HttpResponse::InternalServerError().body("Database error");
+            error!(error = ?e, "DB error requeuing lawyer for review");
+            return Err(ApiError::Db(e));
         }
     }
 

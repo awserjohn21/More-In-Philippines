@@ -180,7 +180,7 @@ pub async fn verify_lawyer_login(
                 "message": "Lawyer login successful",
                 "npub": user.npub,
                 "token": access_token_str
-            })));
+            })))
     }
 
 

@@ -1,9 +1,7 @@
 use actix_web::{
-    dev::Payload, http::StatusCode, web, FromRequest, HttpMessage, HttpRequest, HttpResponse,
-    Responder, ResponseError,
+    http::StatusCode, web, HttpMessage, HttpRequest, HttpResponse, Responder, ResponseError,
 };
 
-use std::future::{ready, Ready};
 use actix_web::cookie::{
     time::{Duration, OffsetDateTime},
     Cookie, SameSite,
@@ -24,15 +22,12 @@ use uuid::Uuid;
 use crate::components::enums::auth::TokenType;
 
 use crate::components::database::database_query::create_room_for_user;
-<<<<<<< HEAD
 use crate::components::errors::ApiError;
 
-=======
 use crate::components::structs::auth::{
     ChallengeQuery, ChallengeStore, Claims, NostrEventPayload, SignupRequest, UserInfo,
     VerifyLoginRequest,
 };
->>>>>>> fac87fad5 (Fixed errors)
 
 /// Inserts a new user (npub, is_lawyer) into the database.
 ///
@@ -327,86 +322,43 @@ fn refresh_cookie_name_for_role(role: &str) -> &'static str {
 /// the middleware rejects the request before any handler it wraps runs if
 /// the claims aren't present. Shared by every module whose routes are
 /// wrapped with `bearer_auth_middleware` (chat REST handlers, this module's).
-impl FromRequest for Claims {
-    type Error = AuthError;
-    type Future = Ready<Result<Self, Self::Error>>;
-
-    fn from_request(req: &HttpRequest, _: &mut Payload) -> Self::Future {
-        ready(
-            req.extensions()
-                .get::<Claims>()
-                .cloned()
-                .ok_or_else(|| AuthError::Unauthorized("Missing or invalid authentication context".to_string())),
-        )
-    }
-}
-
-pub fn claims_from_req(req: &HttpRequest) -> Claims {
-    req.extensions().get::<Claims>().cloned().expect(
-        "Claims missing from request extensions — is this route wrapped with bearer_auth_middleware?",
-    )
+pub fn claims_from_req(req: &HttpRequest) -> Result<Claims, actix_web::Error> {
+    req.extensions().get::<Claims>().cloned().ok_or_else(|| {
+        actix_web::error::ErrorUnauthorized("Missing or invalid authentication context")
+    })
 }
 
 /// Deactivates the user's room and logs them out.
 ///
 /// Extracts user identity from the JWT, sets their room to inactive in the DB,
 /// and clears the `refresh_token` cookie.
-<<<<<<< HEAD
-<<<<<<< HEAD
-pub async fn logout_user(
-    req: HttpRequest,
-    pool: web::Data<sqlx::PgPool>,
-) -> Result<HttpResponse, ApiError> {
-=======
 pub async fn logout_user(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
->>>>>>> fac87fad5 (Fixed errors)
-    // Bearer token identity is validated by `bearer_auth_middleware` before this
-    // handler runs; namespaced sessions send the access token in the Authorization
-    // header, not the legacy refresh_token cookie that check_auth reads.
     let claims = match claims_from_req(&req) {
         Ok(c) => c,
         Err(e) => return e.error_response(),
     };
 
-    // Use claims.sub (user_id) to deactivate the room
-    sqlx::query!(
-=======
-pub async fn logout_user(claims: Claims, pool: web::Data<sqlx::PgPool>) -> impl Responder {
-    // Bearer token identity is validated by `bearer_auth_middleware` before this
-    // handler runs; namespaced sessions send the access token in the Authorization
-    // header, not the legacy refresh_token cookie that check_auth reads.
-    let result = sqlx::query!(
->>>>>>> 4e114380a (use impl from request with claims)
+    if let Err(e) = sqlx::query!(
         "UPDATE rooms SET active = FALSE WHERE room_id = $1",
         claims.user_id
     )
     .execute(pool.get_ref())
     .await
-    .map_err(|e| {
+    {
         error!(error = ?e, user_id = claims.user_id, "[AUTH] failed to mark room inactive during logout");
-<<<<<<< HEAD
-        ApiError::Internal("Failed to update user status.".into())
-    })?;
-=======
         return HttpResponse::InternalServerError().body("Failed to update user status.");
     }
->>>>>>> fac87fad5 (Fixed errors)
 
-    sqlx::query!(
+    if let Err(e) = sqlx::query!(
         "DELETE FROM refresh_tokens WHERE user_id = $1",
         claims.user_id as i64
     )
     .execute(pool.get_ref())
     .await
-    .map_err(|e| {
+    {
         error!(error = ?e, user_id = claims.user_id, "[AUTH] failed to revoke refresh token during logout");
-<<<<<<< HEAD
-        ApiError::Internal("Failed to clear login session.".into())
-    })?;
-=======
         return HttpResponse::InternalServerError().body("Failed to clear login session.");
     }
->>>>>>> fac87fad5 (Fixed errors)
 
     info!(user_id = claims.user_id, "[AUTH] user logged out");
 
@@ -421,9 +373,9 @@ pub async fn logout_user(claims: Claims, pool: web::Data<sqlx::PgPool>) -> impl 
         .expires(OffsetDateTime::now_utc() - Duration::seconds(1))
         .finish();
 
-    Ok(HttpResponse::Ok()
+    HttpResponse::Ok()
         .cookie(end_cookie)
-        .json(serde_json::json!({ "message": "Logout successful" })))
+        .json(serde_json::json!({ "message": "Logout successful" }))
 }
 
 /// Extracts and decodes JWT from refresh_token cookie. Returns Claims or Unauthorized response.
@@ -617,20 +569,12 @@ pub async fn verify_token(req: HttpRequest) -> impl Responder {
 /// Actix-web handler to verify a Bearer token.
 ///
 /// Returns a JSON response with user information if the token is valid.
-<<<<<<< HEAD
-<<<<<<< HEAD
-pub async fn verify_bearer(req: HttpRequest) -> impl Responder {
+pub async fn verify_bearer(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
     let claims = match claims_from_req(&req) {
         Ok(c) => c,
         Err(e) => return e.error_response(),
     };
 
-=======
-/// For `role: "lawyer"`, also includes a fresh (not JWT-cached) `lawyer_approved`
-/// flag so the frontend route guard reflects Super Admin approval immediately,
-/// without waiting for the lawyer to re-login or refresh their token.
-pub async fn verify_bearer(claims: Claims, pool: web::Data<sqlx::PgPool>) -> impl Responder {
->>>>>>> 080f80482 (gating lawyer access)
     let lawyer_approved = if claims.role == "lawyer" {
         let approval_status = sqlx::query_scalar!(
             "SELECT approval_status FROM users WHERE id = $1",
@@ -647,12 +591,6 @@ pub async fn verify_bearer(claims: Claims, pool: web::Data<sqlx::PgPool>) -> imp
         true
     };
 
-<<<<<<< HEAD
-=======
-pub async fn verify_bearer(claims: Claims) -> impl Responder {
->>>>>>> 4e114380a (use impl from request with claims)
-=======
->>>>>>> 080f80482 (gating lawyer access)
     HttpResponse::Ok().json(serde_json::json!({
         "message": "Authorized access",
         "user_id": claims.sub,
@@ -715,16 +653,11 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> R
     let cookie = match req.cookie(refresh_cookie_name) {
         Some(c) => c,
         None => {
-<<<<<<< HEAD
-            warn!(cookie = refresh_cookie_name, "[AUTH] refresh cookie missing");
-            return Err(ApiError::Unauthorized("No refresh token cookie".into()));
-=======
             warn!(
                 cookie = refresh_cookie_name,
                 "[AUTH] refresh cookie missing"
             );
-            return HttpResponse::Unauthorized().body("No refresh token cookie");
->>>>>>> fac87fad5 (Fixed errors)
+            return Err(ApiError::Unauthorized("No refresh token cookie".into()));
         }
     };
 
@@ -824,54 +757,35 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> R
     let npub = claims.sub.clone();
     let role = claims.role.clone();
 
-<<<<<<< HEAD
-    let new_access = create_jwt(npub.clone(), user_id, role.clone(), crate::components::enums::auth::TokenType::Access)
-        .map_err(|e| {
-=======
-    let new_access = match create_jwt(
+    let new_access = create_jwt(
         npub.clone(),
         user_id,
         role.clone(),
         crate::components::enums::auth::TokenType::Access,
-    ) {
-        Ok(t) => t,
-        Err(e) => {
->>>>>>> fac87fad5 (Fixed errors)
-            error!(error = ?e, user_id, "[AUTH] failed to create access token");
-            ApiError::Internal("Failed to create access token".into())
-        })?;
+    ).map_err(|e| {
+        error!(error = ?e, user_id, "[AUTH] failed to create access token");
+        ApiError::Internal("Failed to create access token".into())
+    })?;
 
     // Rotate refresh token: create new refresh JWT with new JTI
-<<<<<<< HEAD
-    let new_refresh = create_jwt(npub.clone(), user_id, role.clone(), crate::components::enums::auth::TokenType::Refresh)
-        .map_err(|e| {
-=======
-    let new_refresh = match create_jwt(
+    let new_refresh = create_jwt(
         npub.clone(),
         user_id,
         role.clone(),
         crate::components::enums::auth::TokenType::Refresh,
-    ) {
-        Ok(t) => t,
-        Err(e) => {
->>>>>>> fac87fad5 (Fixed errors)
-            error!(error = ?e, user_id, "[AUTH] failed to create refresh token");
-            ApiError::Internal("Failed to create refresh token".into())
-        })?;
+    ).map_err(|e| {
+        error!(error = ?e, user_id, "[AUTH] failed to create refresh token");
+        ApiError::Internal("Failed to create refresh token".into())
+    })?;
 
     let new_jti = match extract_jti(&new_refresh).await {
         Some(j) => j,
         None => {
-<<<<<<< HEAD
-            error!(user_id, "[AUTH] failed to extract jti from new refresh token");
-            return Err(ApiError::Internal("Failed to create refresh token".into()));
-=======
             error!(
                 user_id,
                 "[AUTH] failed to extract jti from new refresh token"
             );
-            return HttpResponse::InternalServerError().body("Failed to create refresh token");
->>>>>>> fac87fad5 (Fixed errors)
+            return Err(ApiError::Internal("Failed to create refresh token".into()));
         }
     };
 
@@ -895,8 +809,6 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> R
 
     info!(user_id, "[AUTH] refresh token rotated successfully");
 
-    // Build refresh cookie
-    // let use_https = std::env::var("USE_HTTPS").unwrap_or_else(|_| "true".into()) == "true";
     let refresh_cookie_name = refresh_cookie_name_for_role(&role);
 
     let refresh_cookie = Cookie::build(refresh_cookie_name, new_refresh.clone())
@@ -975,7 +887,6 @@ impl ResponseError for AuthError {
         HttpResponse::build(self.status_code()).json(json!({
             "error": error_msg,
             "code": code,
-            "details": {},
         }))
     }
 }
