@@ -1,7 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createTheme, ThemeProvider, CssBaseline } from '@mui/material'
-import { Shadows } from '@mui/material/styles'
+import { Shadows, alpha, Theme } from '@mui/material/styles'
 import '@fontsource/cormorant-garamond/400.css'
 import '@fontsource/cormorant-garamond/500.css'
 import '@fontsource/cormorant-garamond/600.css'
@@ -196,11 +196,26 @@ const theme = createTheme({
       },
     },
 
-    // Alert: tighter radius
+    // Alert: tighter radius. Text/background colors are also overridden here —
+    // MUI's default "standard" variant derives both from `palette[severity].light`,
+    // but this theme's `.light` values are pre-mixed low-alpha rgba (meant for
+    // translucent tints elsewhere, e.g. video call button highlights over a dark
+    // background), so MUI's derived text color inherits that same ~12% alpha and
+    // renders as near-invisible. Deriving from the opaque `.main`/`.dark` values
+    // instead keeps this Alert-only, without touching `.light` for its other uses.
     MuiAlert: {
       styleOverrides: {
-        root: {
-          borderRadius: 6,
+        root: ({ ownerState, theme }: { ownerState: { variant?: string; color?: string; severity?: string }; theme: Theme }) => {
+          const severity = (ownerState.color || ownerState.severity) as keyof Theme['palette'] | undefined;
+          const paletteColor = severity && theme.palette[severity];
+          if (ownerState.variant === 'standard' && paletteColor && typeof paletteColor === 'object' && 'main' in paletteColor) {
+            return {
+              borderRadius: 6,
+              color: (paletteColor as { dark: string }).dark,
+              backgroundColor: alpha((paletteColor as { main: string }).main, 0.08),
+            };
+          }
+          return { borderRadius: 6 };
         },
       },
     },

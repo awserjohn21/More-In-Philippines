@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, npub, approval_status, rejection_feedback, reviewed_at, profile_pic_url\n         FROM users WHERE npub = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 1,
+        "name": "npub",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "approval_status",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 3,
+        "name": "rejection_feedback",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "reviewed_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 5,
+        "name": "profile_pic_url",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "245c5708c5c0b26b8ae8d77caf87f037e0449f596cad55323b4c409dca65709c"
+}

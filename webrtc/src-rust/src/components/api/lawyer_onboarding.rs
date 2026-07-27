@@ -6,7 +6,9 @@ use chrono::Utc;
 
 use crate::components::api::aws::presign_document_key;
 use crate::components::services::badge_generator::generate_badge_image;
-use crate::components::structs::auth::{PendingLawyerItem, ReviewLawyerRequest};
+use crate::components::structs::auth::{
+    AffidavitSubmissionHistoryItem, PendingLawyerItem, ReviewLawyerRequest,
+};
 
 /// Returns the image URL for Super Admin display.
 ///
@@ -75,7 +77,9 @@ pub async fn list_pending(_req: HttpRequest, pool: web::Data<PgPool>) -> impl Re
     }
 }
 
-/// GET /api/superadmin/lawyers/{npub} — returns full detail for one lawyer including presigned image URLs.
+/// GET /api/superadmin/lawyers/{npub} — returns full detail for one lawyer, including
+/// presigned image URLs and their complete submission history (most recent first),
+/// so a resubmission after rejection doesn't erase the prior attempt's context.
 pub async fn get_detail(
     _req: HttpRequest,
     pool: web::Data<PgPool>,
@@ -83,79 +87,99 @@ pub async fn get_detail(
 ) -> impl Responder {
     let npub = path.into_inner();
 
-    let result = sqlx::query_as::<_, PendingLawyerItem>(
-        "SELECT
-            u.id AS user_id,
-            u.npub,
-            u.approval_status,
-            u.rejection_feedback,
-            u.reviewed_at,
-            u.profile_pic_url,
-            s.full_name,
-            s.country,
-            s.lawyer_registry_website,
-            s.classification_label,
-            s.classification_confidence,
-            s.created_at,
-            s.id AS submission_id,
-            s.status AS submission_status,
-            s.selfie_key,
-            s.affidavit_key,
-            s.id_card_key
-         FROM users u
-         LEFT JOIN LATERAL (
-             SELECT id, full_name, country, lawyer_registry_website,
-                    classification_label, classification_confidence,
-                    created_at, status, selfie_key, affidavit_key, id_card_key
-             FROM affidavit_screening_submissions
-             WHERE lawyer_id = u.id
-             ORDER BY created_at DESC
-             LIMIT 1
-         ) s ON true
-         WHERE u.npub = $1",
+    let user_row = sqlx::query!(
+        "SELECT id, npub, approval_status, rejection_feedback, reviewed_at, profile_pic_url
+         FROM users WHERE npub = $1",
+        npub
     )
-    .bind(npub)
     .fetch_optional(pool.get_ref())
     .await;
 
-    match result {
-        Ok(Some(item)) => {
-            let id_card_url   = resolve_image_key(&item.id_card_key).await;
-            let affidavit_url = resolve_image_key(&item.affidavit_key).await;
-            let selfie_url    = resolve_image_key(&item.selfie_key).await;
-
-            HttpResponse::Ok().json(serde_json::json!({
-                "user_id": item.user_id,
-                "npub": item.npub,
-                "approval_status": item.approval_status,
-                "rejection_feedback": item.rejection_feedback,
-                "reviewed_at": item.reviewed_at,
-                "full_name": item.full_name,
-                "country": item.country,
-                "lawyer_registry_website": item.lawyer_registry_website,
-                "classification_label": item.classification_label,
-                "classification_confidence": item.classification_confidence,
-                "created_at": item.created_at,
-                "submission_id": item.submission_id,
-                "submission_status": item.submission_status,
-                "profile_pic_url": item.profile_pic_url,
-                "id_card_url": id_card_url,
-                "affidavit_url": affidavit_url,
-                "selfie_url": selfie_url,
+    let user = match user_row {
+        Ok(Some(u)) => u,
+        Ok(None) => {
+            return HttpResponse::NotFound().json(serde_json::json!({
+                "error": "User not found",
+                "code": "NOT_FOUND"
             }))
         }
-        Ok(None) => HttpResponse::NotFound().json(serde_json::json!({
-            "error": "User not found",
-            "code": "NOT_FOUND"
-        })),
         Err(e) => {
             eprintln!("DB error fetching lawyer detail: {:?}", e);
-            HttpResponse::InternalServerError().json(serde_json::json!({
+            return HttpResponse::InternalServerError().json(serde_json::json!({
                 "error": "DB error",
                 "code": "DB_ERROR"
-            }))
+            }));
         }
+    };
+
+    let submissions_result = sqlx::query_as::<_, AffidavitSubmissionHistoryItem>(
+        "SELECT id, status, reviewer_notes, full_name, country, lawyer_registry_website,
+                classification_label, classification_confidence,
+                created_at, affidavit_key, id_card_key, selfie_key
+         FROM affidavit_screening_submissions
+         WHERE lawyer_id = $1
+         ORDER BY created_at DESC",
+    )
+    .bind(user.id)
+    .fetch_all(pool.get_ref())
+    .await;
+
+    let submissions = match submissions_result {
+        Ok(rows) => rows,
+        Err(e) => {
+            eprintln!("DB error fetching submission history: {:?}", e);
+            return HttpResponse::InternalServerError().json(serde_json::json!({
+                "error": "DB error",
+                "code": "DB_ERROR"
+            }));
+        }
+    };
+
+    let mut submission_history = Vec::with_capacity(submissions.len());
+    let mut latest_urls: Option<(Option<String>, Option<String>, Option<String>)> = None;
+    for s in &submissions {
+        let id_card_url = resolve_image_key(&s.id_card_key).await;
+        let affidavit_url = resolve_image_key(&s.affidavit_key).await;
+        let selfie_url = resolve_image_key(&s.selfie_key).await;
+        if latest_urls.is_none() {
+            latest_urls = Some((id_card_url.clone(), affidavit_url.clone(), selfie_url.clone()));
+        }
+        submission_history.push(serde_json::json!({
+            "id": s.id,
+            "status": s.status,
+            "reviewer_notes": s.reviewer_notes,
+            "classification_label": s.classification_label,
+            "classification_confidence": s.classification_confidence,
+            "created_at": s.created_at,
+            "id_card_url": id_card_url,
+            "affidavit_url": affidavit_url,
+            "selfie_url": selfie_url,
+        }));
     }
+
+    let latest_submission = submissions.first();
+    let (id_card_url, affidavit_url, selfie_url) = latest_urls.unwrap_or((None, None, None));
+
+    HttpResponse::Ok().json(serde_json::json!({
+        "user_id": user.id,
+        "npub": user.npub,
+        "approval_status": user.approval_status,
+        "rejection_feedback": user.rejection_feedback,
+        "reviewed_at": user.reviewed_at,
+        "full_name": latest_submission.map(|s| s.full_name.clone()),
+        "country": latest_submission.map(|s| s.country.clone()),
+        "lawyer_registry_website": latest_submission.and_then(|s| s.lawyer_registry_website.clone()),
+        "classification_label": latest_submission.and_then(|s| s.classification_label.clone()),
+        "classification_confidence": latest_submission.and_then(|s| s.classification_confidence),
+        "created_at": latest_submission.map(|s| s.created_at),
+        "submission_id": latest_submission.map(|s| s.id),
+        "submission_status": latest_submission.map(|s| s.status.clone()),
+        "profile_pic_url": user.profile_pic_url,
+        "id_card_url": id_card_url,
+        "affidavit_url": affidavit_url,
+        "selfie_url": selfie_url,
+        "submissions": submission_history,
+    }))
 }
 
 /// Best-effort: generate and upsert a badge for the approved lawyer.
@@ -218,8 +242,25 @@ pub async fn approve_lawyer(
     _req: HttpRequest,
     pool: web::Data<PgPool>,
     path: web::Path<String>,
+    body: web::Json<ReviewLawyerRequest>,
 ) -> impl Responder {
     let npub = path.into_inner();
+
+    if let Some(submission_id) = body.submission_id {
+        if let Err(e) = sqlx::query!(
+            "UPDATE affidavit_screening_submissions SET status = 'approved', updated_at = NOW() WHERE id = $1",
+            submission_id
+        )
+        .execute(pool.get_ref())
+        .await
+        {
+            eprintln!("DB error approving submission {}: {:?}", submission_id, e);
+            return HttpResponse::InternalServerError().json(serde_json::json!({
+                "error": "DB error",
+                "code": "DB_ERROR"
+            }));
+        }
+    }
 
     match sqlx::query!(
         "UPDATE users SET approval_status = 'approved', reviewed_at = NOW() WHERE npub = $1",
@@ -337,6 +378,23 @@ pub async fn reject_lawyer(
 ) -> impl Responder {
     let npub = path.into_inner();
     let feedback = body.feedback.as_deref().unwrap_or("");
+
+    if let Some(submission_id) = body.submission_id {
+        if let Err(e) = sqlx::query!(
+            "UPDATE affidavit_screening_submissions SET status = 'rejected', reviewer_notes = $2, updated_at = NOW() WHERE id = $1",
+            submission_id,
+            feedback
+        )
+        .execute(pool.get_ref())
+        .await
+        {
+            eprintln!("DB error rejecting submission {}: {:?}", submission_id, e);
+            return HttpResponse::InternalServerError().json(serde_json::json!({
+                "error": "DB error",
+                "code": "DB_ERROR"
+            }));
+        }
+    }
 
     match sqlx::query!(
         "UPDATE users SET approval_status = 'rejected', rejection_feedback = $2, reviewed_at = NOW() WHERE npub = $1",

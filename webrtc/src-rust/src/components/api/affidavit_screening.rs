@@ -9,6 +9,10 @@ fn is_valid_status(status: &str) -> bool {
     matches!(status, "pending" | "approved" | "rejected")
 }
 
+/// Total submission attempts (initial + resubmissions) allowed per lawyer before
+/// self-service resubmission locks out and they must go through support instead.
+const MAX_AFFIDAVIT_ATTEMPTS: i64 = 3;
+
 /// POST /affidavit_screening/submissions
 /// Lawyer submits a signed/notarized affidavit scan for AI screening.
 /// No auth required — this is part of the signup flow. The lawyer is identified by npub.
@@ -45,6 +49,44 @@ pub async fn create_affidavit_submission(
             }
         },
     };
+
+    // Enforce the resubmission cap and, for a lawyer resubmitting after rejection,
+    // requeue them for review — otherwise the new submission would sit under a
+    // stale `rejected` approval_status forever.
+    if let Some(id) = lawyer_id {
+        let attempt_count = sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM affidavit_screening_submissions WHERE lawyer_id = $1"
+        )
+        .bind(id)
+        .fetch_one(pool.get_ref())
+        .await;
+
+        match attempt_count {
+            Ok(count) if count >= MAX_AFFIDAVIT_ATTEMPTS => {
+                return HttpResponse::Conflict().json(serde_json::json!({
+                    "error": "You've reached the maximum number of affidavit submission attempts. Please contact support for manual review.",
+                    "code": "RESUBMIT_LIMIT_REACHED"
+                }));
+            }
+            Ok(_) => {}
+            Err(e) => {
+                eprintln!("DB error counting affidavit submissions: {:?}", e);
+                return HttpResponse::InternalServerError().body("Database error");
+            }
+        }
+
+        if let Err(e) = sqlx::query!(
+            "UPDATE users SET approval_status = 'pending', reviewed_at = NULL
+             WHERE id = $1 AND approval_status = 'rejected'",
+            id
+        )
+        .execute(pool.get_ref())
+        .await
+        {
+            eprintln!("DB error requeuing lawyer for review: {:?}", e);
+            return HttpResponse::InternalServerError().body("Database error");
+        }
+    }
 
     let result = sqlx::query_as::<_, AffidavitScreeningSubmission>(
         "INSERT INTO affidavit_screening_submissions (

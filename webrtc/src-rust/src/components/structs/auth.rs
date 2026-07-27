@@ -180,10 +180,17 @@ pub struct UserInfo {
     pub profile_pic_url: Option<String>,
 }
 
-/// Request body for approve/reject endpoints.
+/// Request body for approve/reject endpoints. Both fields are optional in the
+/// JSON body itself (`#[serde(default)]`) since approve doesn't send feedback
+/// and legacy callers may not send submission_id.
 #[derive(Deserialize)]
 pub struct ReviewLawyerRequest {
+    #[serde(default)]
     pub feedback: Option<String>,
+    /// The specific submission attempt being decided. `None` for legacy lawyers
+    /// whose current submission predates per-submission decision tracking.
+    #[serde(default)]
+    pub submission_id: Option<i64>,
 }
 
 /// One row in the Super Admin lawyer applications list.
@@ -212,6 +219,23 @@ pub struct PendingLawyerItem {
 #[derive(Deserialize)]
 pub struct SelfieKeyRequest {
     pub selfie_key: String,
+}
+
+/// One attempt in a lawyer's affidavit submission history, most recent first.
+#[derive(Debug, Serialize, Deserialize, sqlx::FromRow)]
+pub struct AffidavitSubmissionHistoryItem {
+    pub id: i64,
+    pub status: String,
+    pub reviewer_notes: Option<String>,
+    pub full_name: String,
+    pub country: String,
+    pub lawyer_registry_website: Option<String>,
+    pub classification_label: Option<String>,
+    pub classification_confidence: Option<f64>,
+    pub created_at: DateTime<Utc>,
+    pub affidavit_key: Option<String>,
+    pub id_card_key: Option<String>,
+    pub selfie_key: Option<String>,
 }
 
 /// Detailed information about a signed-up lawyer.

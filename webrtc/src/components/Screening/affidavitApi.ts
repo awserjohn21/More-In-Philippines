@@ -48,3 +48,17 @@ export async function getAffidavitSubmission(id: number): Promise<AffidavitScree
   const response = await api.get<AffidavitScreeningSubmission>(`/affidavit_screening/submissions/${id}`);
   return response.data;
 }
+
+export interface LawyerApprovalStatus {
+  approval_status: string;
+  rejection_feedback: string | null;
+}
+
+/** Fetches the lawyer's human review decision (source of truth — distinct from
+ * an individual submission's own AI-screening `status` field). No auth required. */
+export async function getLawyerApprovalStatus(npub: string): Promise<LawyerApprovalStatus> {
+  const response = await api.get<LawyerApprovalStatus>("/api/lawyers/approval-status", {
+    params: { npub },
+  });
+  return response.data;
+}
