@@ -561,6 +561,12 @@ function CHome() {
   // functional value, so the distance sort above always governs the full list.
   const filteredLawyers = selectedArea === 'all' ? lawyers : [];
 
+  // Keep the carousel anchored at the first lawyer — re-sorting (geolocation)
+  // or filtering shouldn't leave it scrolled to the middle of the previous set.
+  useEffect(() => {
+    if (carouselRef.current) carouselRef.current.scrollLeft = 0;
+  }, [selectedArea, lawyers]);
+
   return (
     <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
       <AppTopBar activeTab="home" />
@@ -571,7 +577,17 @@ function CHome() {
         <UpcomingRibbon />
 
         {/* Section: Choose your Counsel */}
-        <Typography variant="h5" sx={{ mb: 1 }}>Choose your counsel</Typography>
+        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', mb: 1 }}>
+          <Typography variant="h5">Choose your counsel</Typography>
+          <Button
+            variant="outlined"
+            size="small"
+            onClick={() => navigate('/lawyers')}
+            sx={{ textTransform: 'none', borderRadius: 999 }}
+          >
+            View all
+          </Button>
+        </Box>
         <Typography variant="body2" sx={{ mb: 3, color: 'textSecondary' }}>
           {isLawyersLoading ? 'Loading…' : `${filteredLawyers.length} available`}
         </Typography>
