@@ -100,6 +100,30 @@ function SessionPage() {
   const { handleEndCall } = useEndCall();
   const clearYjsContent = useQuillState((state) => state.clearYjsContent);
 
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const isInCall =
+    !showModal &&
+    !isCheckingCapacity &&
+    clientAuthStatus !== "unauthenticated" &&
+    (role === "admin" || (clientLobbyState !== "waiting" && clientLobbyState !== "denied" && clientLobbyState !== "full"));
+
+  useEffect(() => {
+    if (!isInCall) {
+      setElapsedSeconds(0);
+      return;
+    }
+    const intervalId = setInterval(() => setElapsedSeconds((s) => s + 1), 1000);
+    return () => clearInterval(intervalId);
+  }, [isInCall]);
+
+  const formatElapsed = (totalSeconds: number) => {
+    const h = Math.floor(totalSeconds / 3600);
+    const m = Math.floor((totalSeconds % 3600) / 60);
+    const s = totalSeconds % 60;
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+  };
+
   /** Joins a room once and marks refs used by leave flows. */
   const joinSessionOnce = async (roomId: string) => {
     if (hasJoinedRoom.current) return;
@@ -461,6 +485,9 @@ function SessionPage() {
                   Session
                 </Typography>
                 <Chip label={`Room ${room}`} size="small" />
+                {isInCall && (
+                  <Chip label={formatElapsed(elapsedSeconds)} size="small" color="primary" variant="outlined" />
+                )}
                 <Typography variant="caption" color="text.secondary">
                   You: {username}
                 </Typography>
