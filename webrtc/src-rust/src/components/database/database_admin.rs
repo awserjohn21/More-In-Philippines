@@ -1,13 +1,16 @@
-use actix_web::{web, HttpResponse, Responder, HttpRequest};
+use actix_web::{web, HttpResponse, HttpRequest};
+use tracing::error;
 
-use crate::components::structs::database::{RoomInfo, DataInfo, RequestApproval, UpdatePaymentSettingsRequest};
+use crate::components::errors::ApiError;
+use crate::components::structs::auth::UserInfo;
+use crate::components::structs::database::{RoomInfo, DataInfo, RequestApproval};
 use crate::components::authentication::global_auth::claims_from_req;
 
 /// Fetches information for the currently authenticated user.
-/// 
+///
 /// Returns a JSON response containing the user's ID, npub, and lawyer status.
 /// Requires a valid Bearer token.
-pub async fn get_user_info(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
+pub async fn get_user_info(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> Result<HttpResponse, ApiError> {
     let claims = claims_from_req(&req);
 
     // Select directly (not via the shared UserInfo struct) so we can include the
@@ -20,19 +23,12 @@ pub async fn get_user_info(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
     .await;
 
     match result {
-        Ok(row) => HttpResponse::Ok().json(serde_json::json!({ "user": {
-            "id": row.id,
-            "npub": row.npub,
-            "is_lawyer": row.is_lawyer,
-            "approval_status": row.approval_status,
-            "is_super_admin": row.is_super_admin,
-            "rejection_feedback": row.rejection_feedback,
-            "profile_pic_url": row.profile_pic_url,
-            "lightning_contact": row.lightning_contact,
-            "consultation_fee_sats": row.consultation_fee_sats,
-            "onchain_address": row.onchain_address,
-        } })),
-        Err(_) => HttpResponse::InternalServerError().body("User not found"),
+        Ok(user) => Ok(HttpResponse::Ok().json(serde_json::json!({ "user": user }))),
+        Err(sqlx::Error::RowNotFound) => Err(ApiError::NotFound("User not found".into())),
+        Err(e) => {
+            error!(error = ?e, "failed to fetch user info");
+            Err(ApiError::Db(e))
+        }
     }
 
 }
@@ -121,10 +117,10 @@ pub async fn update_payment_settings(
 }
 
 /// Fetches the room associated with the authenticated user.
-/// 
+///
 /// Returns room details (ID, name, user count, active status) in JSON format.
 /// Requires a valid Bearer token.
-pub async fn get_user_room(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
+pub async fn get_user_room(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> Result<HttpResponse, ApiError> {
     let claims = claims_from_req(&req);
 
     let result = sqlx::query_as!(
@@ -136,8 +132,12 @@ pub async fn get_user_room(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
     .await;
 
     match result {
-        Ok(room) => HttpResponse::Ok().json(room),
-        Err(_) => HttpResponse::InternalServerError().body("Room not found"),
+        Ok(room) => Ok(HttpResponse::Ok().json(room)),
+        Err(sqlx::Error::RowNotFound) => Err(ApiError::NotFound("Room not found".into())),
+        Err(e) => {
+            error!(error = ?e, "failed to fetch user room");
+            Err(ApiError::Db(e))
+        }
     }
 }
 
@@ -148,7 +148,7 @@ pub async fn get_user_room(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
 pub async fn get_data(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>
-) -> impl Responder {
+) -> Result<HttpResponse, ApiError> {
     let claims = claims_from_req(&req);
 
     let result = sqlx::query_as!(
@@ -159,13 +159,12 @@ pub async fn get_data(
     fetch_all(pool.get_ref())
     .await;
 
-    match result {
-        Ok(tickets) => HttpResponse::Ok().json(tickets),
-        Err(e) => {
-            eprintln!("Database query failed: {:?}", e);
-            HttpResponse::InternalServerError().body("Database error")
-        }
-    }
+    let tickets = result.map_err(|e| {
+        error!(error = ?e, "database query failed while fetching tickets");
+        ApiError::Db(e)
+    })?;
+
+    Ok(HttpResponse::Ok().json(tickets))
 }
 
 /// Fetches pending approval requests for the authenticated lawyer.
@@ -175,7 +174,7 @@ pub async fn get_data(
 pub async fn fetch_approvals (
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>
-) -> impl Responder {
+) -> Result<HttpResponse, ApiError> {
     let claims = claims_from_req(&req);
 
     let result = sqlx::query_as!(
@@ -186,13 +185,12 @@ pub async fn fetch_approvals (
     fetch_all(pool.get_ref())
     .await;
 
-    match result {
-        Ok(approvals) => HttpResponse::Ok().json(approvals),
-        Err(e) => {
-            eprintln!("Database query failed: {:?}", e);
-            HttpResponse::InternalServerError().body("Database error")
-        }
-    }
+    let approvals = result.map_err(|e| {
+        error!(error = ?e, "database query failed while fetching approvals");
+        ApiError::Db(e)
+    })?;
+
+    Ok(HttpResponse::Ok().json(approvals))
 }
 
 /// Approves a specific approval request.
@@ -204,7 +202,7 @@ pub async fn approve_request(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     path: web::Path<i64>,
-) -> impl Responder {
+) -> Result<HttpResponse, ApiError> {
     let claims = claims_from_req(&req);
     let approval_id = path.into_inner();
 
@@ -215,18 +213,17 @@ pub async fn approve_request(
         claims.user_id
     )
     .execute(pool.get_ref())
-    .await;
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to approve request");
+        ApiError::Db(e)
+    })?;
 
-    match result {
-        Ok(res) if res.rows_affected() == 0 => {
-            HttpResponse::NotFound().body("Approval request not found")
-        }
-        Ok(_) => HttpResponse::Ok().json(serde_json::json!({ "message": "Approved" })),
-        Err(e) => {
-            eprintln!("Failed to approve request: {:?}", e);
-            HttpResponse::InternalServerError().body("Database error")
-        }
+    if result.rows_affected() == 0 {
+        return Err(ApiError::NotFound("Approval request not found".into()));
     }
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "message": "Approved" })))
 }
 
 
@@ -239,7 +236,7 @@ pub async fn reject_request(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     path: web::Path<i64>,
-) -> impl Responder {
+) -> Result<HttpResponse, ApiError> {
     let claims = claims_from_req(&req);
     let approval_id = path.into_inner();
 
@@ -250,16 +247,15 @@ pub async fn reject_request(
         claims.user_id
     )
     .execute(pool.get_ref())
-    .await;
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to reject request");
+        ApiError::Db(e)
+    })?;
 
-    match result {
-        Ok(res) if res.rows_affected() == 0 => {
-            HttpResponse::NotFound().body("Approval request not found")
-        }
-        Ok(_) => HttpResponse::Ok().json(serde_json::json!({ "message": "Rejected" })),
-        Err(e) => {
-            eprintln!("Failed to reject request: {:?}", e);
-            HttpResponse::InternalServerError().body("Database error")
-        }
+    if result.rows_affected() == 0 {
+        return Err(ApiError::NotFound("Approval request not found".into()));
     }
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "message": "Rejected" })))
 }

@@ -1,10 +1,12 @@
-use actix_web::{web, HttpRequest, HttpResponse, Responder};
+use actix_web::{web, HttpRequest, HttpResponse};
 use sqlx::PgPool;
+use tracing::error;
 
 use base64::{engine::general_purpose, Engine as _};
 use chrono::Utc;
 
 use crate::components::api::aws::presign_document_key;
+use crate::components::errors::ApiError;
 use crate::components::services::badge_generator::generate_badge_image;
 use crate::components::structs::auth::{PendingLawyerItem, ReviewLawyerRequest};
 
@@ -27,7 +29,7 @@ async fn resolve_image_key(key: &Option<String>) -> Option<String> {
 /// GET /api/superadmin/lawyers — returns all lawyer accounts with their approval status.
 ///
 /// Auth is enforced by `super_admin_auth_middleware` on the enclosing scope.
-pub async fn list_pending(_req: HttpRequest, pool: web::Data<PgPool>) -> impl Responder {
+pub async fn list_pending(_req: HttpRequest, pool: web::Data<PgPool>) -> Result<HttpResponse, ApiError> {
     let result = sqlx::query_as::<_, PendingLawyerItem>(
         "SELECT
             u.id AS user_id,
@@ -63,16 +65,12 @@ pub async fn list_pending(_req: HttpRequest, pool: web::Data<PgPool>) -> impl Re
     .fetch_all(pool.get_ref())
     .await;
 
-    match result {
-        Ok(items) => HttpResponse::Ok().json(items),
-        Err(e) => {
-            eprintln!("DB error fetching pending lawyers: {:?}", e);
-            HttpResponse::InternalServerError().json(serde_json::json!({
-                "error": "Failed to fetch pending lawyers",
-                "code": "DB_ERROR"
-            }))
-        }
-    }
+    let items = result.map_err(|e| {
+        error!(error = ?e, "DB error fetching pending lawyers");
+        ApiError::Db(e)
+    })?;
+
+    Ok(HttpResponse::Ok().json(items))
 }
 
 /// GET /api/superadmin/lawyers/{npub} — returns full detail for one lawyer including presigned image URLs.
@@ -80,7 +78,7 @@ pub async fn get_detail(
     _req: HttpRequest,
     pool: web::Data<PgPool>,
     path: web::Path<String>,
-) -> impl Responder {
+) -> Result<HttpResponse, ApiError> {
     let npub = path.into_inner();
 
     let result = sqlx::query_as::<_, PendingLawyerItem>(
@@ -124,7 +122,7 @@ pub async fn get_detail(
             let affidavit_url = resolve_image_key(&item.affidavit_key).await;
             let selfie_url    = resolve_image_key(&item.selfie_key).await;
 
-            HttpResponse::Ok().json(serde_json::json!({
+            Ok(HttpResponse::Ok().json(serde_json::json!({
                 "user_id": item.user_id,
                 "npub": item.npub,
                 "approval_status": item.approval_status,
@@ -142,18 +140,12 @@ pub async fn get_detail(
                 "id_card_url": id_card_url,
                 "affidavit_url": affidavit_url,
                 "selfie_url": selfie_url,
-            }))
+            })))
         }
-        Ok(None) => HttpResponse::NotFound().json(serde_json::json!({
-            "error": "User not found",
-            "code": "NOT_FOUND"
-        })),
+        Ok(None) => Err(ApiError::NotFound("User not found".into())),
         Err(e) => {
-            eprintln!("DB error fetching lawyer detail: {:?}", e);
-            HttpResponse::InternalServerError().json(serde_json::json!({
-                "error": "DB error",
-                "code": "DB_ERROR"
-            }))
+            error!(error = ?e, "DB error fetching lawyer detail");
+            Err(ApiError::Db(e))
         }
     }
 }
@@ -180,11 +172,11 @@ async fn attempt_badge_generation(npub: &str, pool: &PgPool) {
     let row = match result {
         Ok(Some(r)) => r,
         Ok(None) => {
-            eprintln!("Badge gen skipped: no user found for npub {}", npub);
+            tracing::warn!(npub, "badge gen skipped: no user found");
             return;
         }
         Err(e) => {
-            eprintln!("Badge gen failed (fetch): {:?}", e);
+            error!(error = ?e, npub, "badge gen failed (fetch)");
             return;
         }
     };
@@ -209,7 +201,7 @@ async fn attempt_badge_generation(npub: &str, pool: &PgPool) {
     .execute(pool)
     .await
     {
-        eprintln!("Badge gen failed (upsert) for {}: {:?}", npub, e);
+        error!(error = ?e, npub, "badge gen failed (upsert)");
     }
 }
 
@@ -218,40 +210,32 @@ pub async fn approve_lawyer(
     _req: HttpRequest,
     pool: web::Data<PgPool>,
     path: web::Path<String>,
-) -> impl Responder {
+) -> Result<HttpResponse, ApiError> {
     let npub = path.into_inner();
 
-    match sqlx::query!(
+    let result = sqlx::query!(
         "UPDATE users SET approval_status = 'approved', reviewed_at = NOW() WHERE npub = $1",
         npub
     )
     .execute(pool.get_ref())
     .await
-    {
-        Ok(r) if r.rows_affected() == 0 => {
-            HttpResponse::NotFound().json(serde_json::json!({
-                "error": "User not found",
-                "code": "NOT_FOUND"
-            }))
-        }
-        Ok(_) => {
-            attempt_badge_generation(&npub, pool.get_ref()).await;
-            // Approval/rejection is surfaced to the lawyer via the existing
-            // GET /api/lawyers/approval-status polling. The former Nostr NIP-04
-            // DM notification was removed with the relay-based chat.
-            HttpResponse::Ok().json(serde_json::json!({
-                "status": "ok",
-                "message": "Lawyer approved"
-            }))
-        }
-        Err(e) => {
-            eprintln!("DB error approving lawyer: {:?}", e);
-            HttpResponse::InternalServerError().json(serde_json::json!({
-                "error": "DB error",
-                "code": "DB_ERROR"
-            }))
-        }
+    .map_err(|e| {
+        error!(error = ?e, "DB error approving lawyer");
+        ApiError::Db(e)
+    })?;
+
+    if result.rows_affected() == 0 {
+        return Err(ApiError::NotFound("User not found".into()));
     }
+
+    attempt_badge_generation(&npub, pool.get_ref()).await;
+    // Approval/rejection is surfaced to the lawyer via the existing
+    // GET /api/lawyers/approval-status polling. The former Nostr NIP-04
+    // DM notification was removed with the relay-based chat.
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "status": "ok",
+        "message": "Lawyer approved"
+    })))
 }
 
 /// DELETE /api/superadmin/lawyers/{npub}/delete
@@ -262,18 +246,13 @@ pub async fn delete_lawyer(
     _req: HttpRequest,
     pool: web::Data<PgPool>,
     path: web::Path<String>,
-) -> impl Responder {
+) -> Result<HttpResponse, ApiError> {
     let npub = path.into_inner();
 
-    let mut tx = match pool.begin().await {
-        Ok(t) => t,
-        Err(e) => {
-            eprintln!("DB error starting transaction: {:?}", e);
-            return HttpResponse::InternalServerError().json(serde_json::json!({
-                "error": "DB error", "code": "DB_ERROR"
-            }));
-        }
-    };
+    let mut tx = pool.begin().await.map_err(|e| {
+        error!(error = ?e, "DB error starting transaction");
+        ApiError::Db(e)
+    })?;
 
     // Resolve user id first
     let row = sqlx::query!(
@@ -285,47 +264,37 @@ pub async fn delete_lawyer(
 
     let user_id = match row {
         Ok(Some(r)) => r.id,
-        Ok(None) => return HttpResponse::NotFound().json(serde_json::json!({
-            "error": "User not found", "code": "NOT_FOUND"
-        })),
+        Ok(None) => return Err(ApiError::NotFound("User not found".into())),
         Err(e) => {
-            eprintln!("DB error looking up lawyer: {:?}", e);
-            return HttpResponse::InternalServerError().json(serde_json::json!({
-                "error": "DB error", "code": "DB_ERROR"
-            }));
+            error!(error = ?e, "DB error looking up lawyer");
+            return Err(ApiError::Db(e));
         }
     };
 
     // Remove the rooms row (no CASCADE on rooms_users_fk)
-    if let Err(e) = sqlx::query!("DELETE FROM rooms WHERE room_id = $1", user_id)
+    sqlx::query!("DELETE FROM rooms WHERE room_id = $1", user_id)
         .execute(&mut *tx)
         .await
-    {
-        eprintln!("DB error deleting room for lawyer {}: {:?}", user_id, e);
-        return HttpResponse::InternalServerError().json(serde_json::json!({
-            "error": "DB error", "code": "DB_ERROR"
-        }));
-    }
+        .map_err(|e| {
+            error!(error = ?e, user_id, "DB error deleting room for lawyer");
+            ApiError::Db(e)
+        })?;
 
     // Delete the user (all other FK constraints on users.id have CASCADE or SET NULL)
-    if let Err(e) = sqlx::query!("DELETE FROM users WHERE id = $1", user_id)
+    sqlx::query!("DELETE FROM users WHERE id = $1", user_id)
         .execute(&mut *tx)
         .await
-    {
-        eprintln!("DB error deleting lawyer {}: {:?}", user_id, e);
-        return HttpResponse::InternalServerError().json(serde_json::json!({
-            "error": "DB error", "code": "DB_ERROR"
-        }));
-    }
+        .map_err(|e| {
+            error!(error = ?e, user_id, "DB error deleting lawyer");
+            ApiError::Db(e)
+        })?;
 
-    if let Err(e) = tx.commit().await {
-        eprintln!("DB error committing delete: {:?}", e);
-        return HttpResponse::InternalServerError().json(serde_json::json!({
-            "error": "DB error", "code": "DB_ERROR"
-        }));
-    }
+    tx.commit().await.map_err(|e| {
+        error!(error = ?e, "DB error committing delete");
+        ApiError::Db(e)
+    })?;
 
-    HttpResponse::Ok().json(serde_json::json!({ "status": "ok" }))
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))
 }
 
 /// POST /api/superadmin/lawyers/{npub}/reject
@@ -334,39 +303,31 @@ pub async fn reject_lawyer(
     pool: web::Data<PgPool>,
     path: web::Path<String>,
     body: web::Json<ReviewLawyerRequest>,
-) -> impl Responder {
+) -> Result<HttpResponse, ApiError> {
     let npub = path.into_inner();
     let feedback = body.feedback.as_deref().unwrap_or("");
 
-    match sqlx::query!(
+    let result = sqlx::query!(
         "UPDATE users SET approval_status = 'rejected', rejection_feedback = $2, reviewed_at = NOW() WHERE npub = $1",
         npub,
         feedback
     )
     .execute(pool.get_ref())
     .await
-    {
-        Ok(r) if r.rows_affected() == 0 => {
-            HttpResponse::NotFound().json(serde_json::json!({
-                "error": "User not found",
-                "code": "NOT_FOUND"
-            }))
-        }
-        Ok(_) => {
-            // Rejection (with feedback) is surfaced via GET /api/lawyers/approval-status
-            // polling. The former Nostr NIP-04 DM notification was removed with the
-            // relay-based chat.
-            HttpResponse::Ok().json(serde_json::json!({
-                "status": "ok",
-                "message": "Lawyer rejected"
-            }))
-        }
-        Err(e) => {
-            eprintln!("DB error rejecting lawyer: {:?}", e);
-            HttpResponse::InternalServerError().json(serde_json::json!({
-                "error": "DB error",
-                "code": "DB_ERROR"
-            }))
-        }
+    .map_err(|e| {
+        error!(error = ?e, "DB error rejecting lawyer");
+        ApiError::Db(e)
+    })?;
+
+    if result.rows_affected() == 0 {
+        return Err(ApiError::NotFound("User not found".into()));
     }
+
+    // Rejection (with feedback) is surfaced via GET /api/lawyers/approval-status
+    // polling. The former Nostr NIP-04 DM notification was removed with the
+    // relay-based chat.
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "status": "ok",
+        "message": "Lawyer rejected"
+    })))
 }

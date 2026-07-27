@@ -9,6 +9,8 @@ use serde_json::json;
 use sqlx::PgPool;
 use tracing::{error, info, warn};
 
+use crate::components::errors::ApiError;
+
 
 // Top-level imports and actor declarations stay the same
 
@@ -985,15 +987,14 @@ impl Handler<GetRoomOccupancy> for WebSocketManager {
 pub async fn get_room_occupancy(
     path: web::Path<(String,)>,
     manager: web::Data<actix::Addr<WebSocketManager>>,
-) -> HttpResponse {
+) -> Result<HttpResponse, ApiError> {
     let (room_id,) = path.into_inner();
-    match manager.send(GetRoomOccupancy { room_id }).await {
-        Ok(count) => HttpResponse::Ok().json(serde_json::json!({ "count": count })),
-        Err(e) => {
-            error!(error = %e, "[presence] get_room_occupancy actor send failed");
-            HttpResponse::InternalServerError().finish()
-        }
-    }
+    let count = manager.send(GetRoomOccupancy { room_id }).await.map_err(|e| {
+        error!(error = %e, "[presence] get_room_occupancy actor send failed");
+        ApiError::Internal("Could not read room occupancy".into())
+    })?;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "count": count })))
 }
 
 /// Actix-web handler for upgrading HTTP requests to WebSockets.
@@ -1005,11 +1006,11 @@ pub async fn ws_index(
     path: web::Path<(String,)>,
     manager: web::Data<Addr<WebSocketManager>>,
     pool: web::Data<PgPool>,
-) -> HttpResponse {
+) -> Result<HttpResponse, ApiError> {
     let (room_id,) = path.into_inner();
     let Some(room_id_i32) = parse_room_id(&room_id) else {
         warn!(room_id, "[ws] websocket rejected due to invalid room id format");
-        return HttpResponse::BadRequest().body("Invalid room ID");
+        return Err(ApiError::BadRequest("Invalid room ID".into()));
     };
 
     let room_exists = sqlx::query!("SELECT room_id FROM rooms WHERE room_id = $1", room_id_i32)
@@ -1020,11 +1021,11 @@ pub async fn ws_index(
         Ok(Some(_)) => {}
         Ok(None) => {
             warn!(room_id = room_id_i32, "[ws] websocket rejected for missing room");
-            return HttpResponse::NotFound().body("Room not found");
+            return Err(ApiError::NotFound("Room not found".into()));
         }
         Err(err) => {
             error!(room_id = room_id_i32, error = %err, "[ws] websocket rejected due to room lookup failure");
-            return HttpResponse::InternalServerError().body("Could not verify room");
+            return Err(ApiError::Db(err));
         }
     }
 
@@ -1040,10 +1041,10 @@ pub async fn ws_index(
         &req,
         stream,
     ) {
-        Ok(resp) => resp,
+        Ok(resp) => Ok(resp),
         Err(err) => {
-            eprintln!("WebSocket start error: {:?}", err);
-            HttpResponse::InternalServerError().finish()
+            error!(error = ?err, "[ws] websocket start failed");
+            Err(ApiError::Internal("Could not establish WebSocket connection".into()))
         }
     }
 }

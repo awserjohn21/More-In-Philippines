@@ -1,18 +1,12 @@
-use actix_web::{http::StatusCode, web, HttpResponse, Responder};
+use actix_web::{web, HttpResponse};
 use actix_web::cookie::{Cookie, SameSite, time::{OffsetDateTime, Duration}};
 use chrono::{Utc, Duration as ChronoDuration};
-use tracing::warn;
+use tracing::{error, warn};
 
+use crate::components::errors::ApiError;
 use crate::components::structs::auth::{VerifyLoginRequest, ChallengeStore, UserInfo};
 use crate::components::authentication::global_auth::{verify_signature, create_jwt, extract_jti, claims_from_req};
 use crate::components::enums::auth::TokenType;
-
-fn error_response(status: StatusCode, error: &str, code: &str) -> HttpResponse {
-    HttpResponse::build(status).json(serde_json::json!({
-        "error": error,
-        "code": code,
-    }))
-}
 
 /// Verifies a Super Admin login request.
 ///
@@ -22,7 +16,7 @@ pub async fn verify_super_admin_login(
     pool: web::Data<sqlx::PgPool>,
     store: web::Data<ChallengeStore>,
     form: web::Json<VerifyLoginRequest>,
-) -> impl Responder {
+) -> Result<HttpResponse, ApiError> {
     let mut challenges = store
         .challenges
         .lock()
@@ -30,15 +24,16 @@ pub async fn verify_super_admin_login(
 
     let challenge = match challenges.remove(&form.npub) {
         Some(ch) => ch,
-        None => return error_response(StatusCode::UNAUTHORIZED, "No challenge found or expired", "CHALLENGE_NOT_FOUND"),
+        None => return Err(ApiError::Unauthorized("No challenge found or expired".into())),
     };
+    drop(challenges);
 
     if form.event.content != challenge {
-        return error_response(StatusCode::UNAUTHORIZED, "Challenge mismatch", "CHALLENGE_MISMATCH");
+        return Err(ApiError::Unauthorized("Challenge mismatch".into()));
     }
 
     if !verify_signature(&form.event, &form.signature) {
-        return error_response(StatusCode::UNAUTHORIZED, "Invalid signature", "INVALID_SIGNATURE");
+        return Err(ApiError::Unauthorized("Invalid signature".into()));
     }
 
     let maybe_user = sqlx::query_as!(
@@ -51,30 +46,32 @@ pub async fn verify_super_admin_login(
 
     let user = match maybe_user {
         Ok(Some(u)) => u,
-        Ok(None) => return error_response(StatusCode::FORBIDDEN, "Not a super admin", "NOT_SUPER_ADMIN"),
-        Err(e) => {
-            eprintln!("DB error: {:?}", e);
-            return error_response(StatusCode::INTERNAL_SERVER_ERROR, "DB error", "DB_ERROR");
-        }
+        Ok(None) => return Err(ApiError::Forbidden("Not a super admin".into())),
+        Err(e) => return Err(ApiError::Db(e)),
     };
 
     if !user.is_super_admin {
-        return error_response(StatusCode::FORBIDDEN, "Not a super admin", "NOT_SUPER_ADMIN");
+        return Err(ApiError::Forbidden("Not a super admin".into()));
     }
 
-    let access_token = match create_jwt(user.npub.clone(), user.id, "super_admin".to_string(), TokenType::Access) {
-        Ok(t) => t,
-        Err(_) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, "Failed to create access token", "TOKEN_CREATION_FAILED"),
-    };
+    let access_token = create_jwt(user.npub.clone(), user.id, "super_admin".to_string(), TokenType::Access)
+        .map_err(|e| {
+            error!(error = ?e, user_id = user.id, "failed to create access token");
+            ApiError::Internal("Failed to create access token".into())
+        })?;
 
-    let refresh_token = match create_jwt(user.npub.clone(), user.id, "super_admin".to_string(), TokenType::Refresh) {
-        Ok(t) => t,
-        Err(_) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, "Failed to create refresh token", "REFRESH_TOKEN_CREATION_FAILED"),
-    };
+    let refresh_token = create_jwt(user.npub.clone(), user.id, "super_admin".to_string(), TokenType::Refresh)
+        .map_err(|e| {
+            error!(error = ?e, user_id = user.id, "failed to create refresh token");
+            ApiError::Internal("Failed to create refresh token".into())
+        })?;
 
     let jti = match extract_jti(&refresh_token).await {
         Some(j) => j,
-        None => return error_response(StatusCode::INTERNAL_SERVER_ERROR, "Failed to extract JTI", "REFRESH_TOKEN_JTI_FAILED"),
+        None => {
+            error!(user_id = user.id, "failed to extract jti from refresh token");
+            return Err(ApiError::Internal("Failed to extract JTI".into()));
+        }
     };
 
     let refresh_cookie = Cookie::build("refresh_token_super_admin", refresh_token.clone())
@@ -88,7 +85,7 @@ pub async fn verify_super_admin_login(
     let expiration = Utc::now() + ChronoDuration::days(30);
     let created_at = Utc::now();
 
-    match sqlx::query!(
+    sqlx::query!(
         "INSERT INTO refresh_tokens (user_id, token_hash, created_at, expires_at)
          VALUES ($1, $2, $3, $4)
          ON CONFLICT (user_id)
@@ -100,22 +97,16 @@ pub async fn verify_super_admin_login(
     )
     .execute(pool.get_ref())
     .await
-    {
-        Ok(_) => {}
-        Err(e) => {
-            eprintln!("Failed to store refresh token: {:?}", e);
-            return error_response(StatusCode::INTERNAL_SERVER_ERROR, "Failed to store refresh token", "REFRESH_TOKEN_STORE_FAILED");
-        }
-    }
+    .map_err(ApiError::Db)?;
 
-    HttpResponse::Ok()
+    Ok(HttpResponse::Ok()
         .cookie(refresh_cookie)
         .json(serde_json::json!({
             "status": "ok",
             "message": "Super admin login successful",
             "npub": user.npub,
             "token": access_token
-        }))
+        })))
 }
 
 /// `middleware::from_fn` guard for scopes that require the `super_admin` role.
