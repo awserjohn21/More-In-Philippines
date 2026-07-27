@@ -11,6 +11,9 @@ use crate::components::services::badge_generator::generate_badge_image;
 use crate::components::structs::auth::{
     AffidavitSubmissionHistoryItem, PendingLawyerItem, ReviewLawyerRequest,
 };
+use crate::components::structs::auth::{
+    AffidavitSubmissionHistoryItem, PendingLawyerItem, ReviewLawyerRequest,
+};
 
 /// Returns the image URL for Super Admin display.
 ///
@@ -78,6 +81,9 @@ pub async fn list_pending(_req: HttpRequest, pool: web::Data<PgPool>) -> Result<
 /// GET /api/superadmin/lawyers/{npub} — returns full detail for one lawyer, including
 /// presigned image URLs and their complete submission history (most recent first),
 /// so a resubmission after rejection doesn't erase the prior attempt's context.
+/// GET /api/superadmin/lawyers/{npub} — returns full detail for one lawyer, including
+/// presigned image URLs and their complete submission history (most recent first),
+/// so a resubmission after rejection doesn't erase the prior attempt's context.
 pub async fn get_detail(
     _req: HttpRequest,
     pool: web::Data<PgPool>,
@@ -85,6 +91,11 @@ pub async fn get_detail(
 ) -> Result<HttpResponse, ApiError> {
     let npub = path.into_inner();
 
+    let user_row = sqlx::query!(
+        "SELECT id, npub, approval_status, rejection_feedback, reviewed_at, profile_pic_url
+         FROM users WHERE npub = $1",
+        npub
+    )
     let user_row = sqlx::query!(
         "SELECT id, npub, approval_status, rejection_feedback, reviewed_at, profile_pic_url
          FROM users WHERE npub = $1",

@@ -1,10 +1,9 @@
-use actix_web::{web, HttpRequest, HttpResponse, Responder};
+use actix_web::{web, HttpResponse, Responder};
 use sqlx::PgPool;
 use tracing::error;
 
-use crate::components::authentication::global_auth::claims_from_req;
-use crate::components::errors::ApiError;
 use crate::components::structs::auth::Claims;
+use crate::components::errors::ApiError;
 
 /// GET /api/lawyers/badge
 /// Returns the platform badge image for the authenticated lawyer.

@@ -1,4 +1,4 @@
-use actix_web::{web, HttpRequest, HttpResponse, Responder};
+use actix_web::{web, HttpResponse, Responder};
 use sqlx::{Postgres, QueryBuilder};
 use tracing::error;
 
@@ -14,6 +14,7 @@ fn is_valid_status(status: &str) -> bool {
 }
 
 pub async fn create_screening_submission(
+    claims: Claims,
     claims: Claims,
     pool: web::Data<sqlx::PgPool>,
     payload: web::Json<CreateSubmissionRequest>,
@@ -85,6 +86,7 @@ pub async fn create_screening_submission(
 
 pub async fn list_screening_submissions(
     claims: Claims,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>,
     query: web::Query<ListSubmissionsQuery>,
 ) -> impl Responder {
@@ -146,6 +148,7 @@ pub async fn list_screening_submissions(
 }
 
 pub async fn update_screening_decision(
+    claims: Claims,
     claims: Claims,
     pool: web::Data<sqlx::PgPool>,
     path: web::Path<i64>,

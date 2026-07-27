@@ -145,6 +145,7 @@ pub async fn get_lawyers(
     let result = sqlx::query_as!(
         LawyerInfo,
         "SELECT id, npub FROM users WHERE is_lawyer = true AND approval_status = 'approved'"
+        "SELECT id, npub FROM users WHERE is_lawyer = true AND approval_status = 'approved'"
     )
     .fetch_all(pool.get_ref())
     .await;
@@ -330,6 +331,7 @@ pub async fn get_lawyer_unavailable_slots(
 /// Intended for use in the lawyer's admin dashboard. Requires Bearer authentication.
 pub async fn get_my_unavailable_slots(
     claims: Claims,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>,
 ) -> impl Responder {
     let lawyer_id = claims.user_id;
@@ -409,6 +411,7 @@ pub async fn get_my_unavailable_slots(
 /// Takes a JSON body with `start_time`, `end_time`, and `reason`. Requires Bearer authentication and lawyer role.
 pub async fn add_unavailable_slot(
     claims: Claims,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>,
     slot: web::Json<NewUnavailableSlot>,
 ) -> impl Responder {
@@ -448,6 +451,7 @@ pub async fn add_unavailable_slot(
 ///
 /// Creates a new entry in `lawyer_time_slots` with status 'booked'. Requires Bearer authentication.
 pub async fn add_booked_slot(
+    claims: Claims,
     claims: Claims,
     slot: web::Json<NewBookedSlot>,
     pool: web::Data<sqlx::PgPool>,
@@ -500,6 +504,7 @@ pub async fn add_booked_slot(
 /// 
 /// Returns a list of `LawyerTimeSlot` objects with status 'booked'. Requires Bearer authentication.
 pub async fn get_user_bookings_from_a_lawyer(
+    claims: Claims,
     claims: Claims,
     pool: web::Data<sqlx::PgPool>,
     lawyer_id: web::Path<i32>,

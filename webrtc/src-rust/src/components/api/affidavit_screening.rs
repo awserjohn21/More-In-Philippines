@@ -10,7 +10,6 @@ use crate::components::structs::auth::SelfieKeyRequest;
 fn is_valid_status(status: &str) -> bool {
     matches!(status, "pending" | "approved" | "rejected")
 }
-
 /// Total submission attempts (initial + resubmissions) allowed per lawyer before
 /// self-service resubmission locks out and they must go through support instead.
 const MAX_AFFIDAVIT_ATTEMPTS: i64 = 3;

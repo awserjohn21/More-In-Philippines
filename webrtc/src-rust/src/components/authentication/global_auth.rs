@@ -18,6 +18,7 @@ use std::fmt;
 use std::{env, str::FromStr};
 use tracing::{debug, error, info, warn};
 use uuid::Uuid;
+use uuid::Uuid;
 
 use crate::components::enums::auth::TokenType;
 
@@ -28,8 +29,12 @@ use crate::components::structs::auth::{
     ChallengeQuery, ChallengeStore, Claims, NostrEventPayload, SignupRequest, UserInfo,
     VerifyLoginRequest,
 };
+    ChallengeQuery, ChallengeStore, Claims, NostrEventPayload, SignupRequest, UserInfo,
+    VerifyLoginRequest,
+};
 
 /// Inserts a new user (npub, is_lawyer) into the database.
+///
 ///
 /// If the user is a lawyer, it also creates a dedicated room for them.
 /// Returns a JSON response with the user's ID, name, and lawyer status.
@@ -37,13 +42,19 @@ pub async fn register_user(
     pool: web::Data<sqlx::PgPool>,
     form: web::Json<SignupRequest>,
 ) -> impl Responder {   
+) -> impl Responder {   
     let user_result = sqlx::query!(
         "
         INSERT INTO users (npub, is_lawyer, approval_status, profile_pic_url, live_check_photo)
         VALUES ($1, $2, CASE WHEN $2 THEN 'pending' ELSE 'approved' END, $3, $4)
+        VALUES ($1, $2, CASE WHEN $2 THEN 'pending' ELSE 'approved' END, $3, $4)
         ON CONFLICT (npub)
         DO UPDATE SET
             is_lawyer = users.is_lawyer OR EXCLUDED.is_lawyer,
+            approval_status = CASE
+                WHEN NOT users.is_lawyer AND EXCLUDED.is_lawyer THEN 'pending'
+                ELSE users.approval_status
+            END,
             approval_status = CASE
                 WHEN NOT users.is_lawyer AND EXCLUDED.is_lawyer THEN 'pending'
                 ELSE users.approval_status
@@ -107,12 +118,14 @@ pub async fn register_user(
 
 /// Builds and signs a JWT for a user.
 ///
+///
 /// The token includes the npub, user_id, role, and token_type.
 /// Access tokens expire in 1 hour, while refresh tokens expire in 30 days.
 pub fn create_jwt(
     npub: String,
     user_id: i32,
     role: String,
+    token_type: TokenType,
     token_type: TokenType,
 ) -> Result<String, jsonwebtoken::errors::Error> {
     create_jwt_with_head(npub, user_id, role, token_type, false)
@@ -153,6 +166,7 @@ pub fn create_jwt_with_head(
         jti: match token_type_label {
             "access" => None,
             _ => Some(Uuid::new_v4().to_string()),
+            _ => Some(Uuid::new_v4().to_string()),
         },
         is_head,
         exp: expiration,
@@ -187,6 +201,7 @@ pub fn create_jwt_with_head(
 pub async fn get_challenge(
     store: web::Data<ChallengeStore>,
     query: web::Query<ChallengeQuery>,
+    query: web::Query<ChallengeQuery>,
 ) -> impl Responder {
     let challenge: String = rand::thread_rng()
         .sample_iter(&Alphanumeric)
@@ -214,9 +229,12 @@ pub async fn get_challenge(
 
 /// Verifies a Nostr event signature according to NIP-01.
 ///
+///
 /// Performs serialization, SHA256 hashing, and Schnorr verification.
 /// Returns `true` if the signature is valid for the given event and public key.
 pub fn verify_signature(event: &NostrEventPayload, sig_hex: &str) -> bool {
+    use secp256k1::{schnorr::Signature as SchnorrSignature, Message, Secp256k1, XOnlyPublicKey};
+    use sha2::{Digest, Sha256};
     use secp256k1::{schnorr::Signature as SchnorrSignature, Message, Secp256k1, XOnlyPublicKey};
     use sha2::{Digest, Sha256};
 
@@ -347,6 +365,7 @@ pub async fn logout_user(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> imp
     {
         error!(error = ?e, user_id = claims.user_id, "[AUTH] failed to mark room inactive during logout");
         return HttpResponse::InternalServerError().body("Failed to update user status.");
+        return HttpResponse::InternalServerError().body("Failed to update user status.");
     }
 
     if let Err(e) = sqlx::query!(
@@ -357,6 +376,7 @@ pub async fn logout_user(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> imp
     .await
     {
         error!(error = ?e, user_id = claims.user_id, "[AUTH] failed to revoke refresh token during logout");
+        return HttpResponse::InternalServerError().body("Failed to clear login session.");
         return HttpResponse::InternalServerError().body("Failed to clear login session.");
     }
 
@@ -381,6 +401,7 @@ pub async fn logout_user(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> imp
 /// Extracts and decodes JWT from refresh_token cookie. Returns Claims or Unauthorized response.
 /// Extracts and decodes JWT from the `refresh_token` cookie.
 ///
+///
 /// Returns the decoded `Claims` or an `Unauthorized` response if the token is missing or invalid.
 pub fn check_auth(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> {
     // Fallback to cookie-based token (legacy / cookie flows)
@@ -404,6 +425,8 @@ pub fn check_auth(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> 
             warn!(error = ?e, "[AUTH] failed to decode refresh_token cookie");
             return Err(actix_web::HttpResponse::Unauthorized().body("Invalid token"));
         }
+            return Err(actix_web::HttpResponse::Unauthorized().body("Invalid token"));
+        }
     };
 
     debug!(user_id = claims.user_id, role = %claims.role, token_type = %claims.token_type, "[AUTH] cookie token validated");
@@ -412,6 +435,7 @@ pub fn check_auth(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> 
 }
 
 /// Validates the `Authorization: Bearer <token>` header.
+///
 ///
 /// Decodes the JWT and returns the user `Claims`. This does not fall back to cookies.
 // pub fn check_auth_bearer(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> {
@@ -552,6 +576,7 @@ pub async fn bearer_auth_middleware(
 
 /// Actix-web handler to verify a cookie-based JWT.
 ///
+///
 /// Returns a JSON response with user information if the token is valid.
 pub async fn verify_token(req: HttpRequest) -> impl Responder {
     let claims = match check_auth(&req) {
@@ -567,6 +592,7 @@ pub async fn verify_token(req: HttpRequest) -> impl Responder {
 }
 
 /// Actix-web handler to verify a Bearer token.
+///
 ///
 /// Returns a JSON response with user information if the token is valid.
 pub async fn verify_bearer(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
@@ -596,6 +622,8 @@ pub async fn verify_bearer(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
         "user_id": claims.sub,
         "role": claims.role,
         "lawyer_approved": lawyer_approved
+        "role": claims.role,
+        "lawyer_approved": lawyer_approved
     }))
 }
 
@@ -603,14 +631,17 @@ pub async fn verify_bearer(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
 pub async fn extract_jti(token: &str) -> Option<String> {
     debug!(token_len = token.len(), "[AUTH] extracting jti from token");
 
+
     let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| "secret".into());
 
     // Attempt to decode the JWT
     let decoded = decode::<Claims>(
         token,
         &DecodingKey::from_secret(secret.as_bytes()), // Ensure this matches the key used to sign the token
+        &DecodingKey::from_secret(secret.as_bytes()), // Ensure this matches the key used to sign the token
         &Validation::default(),
     );
+
 
     match decoded {
         Ok(token_data) => {
@@ -620,7 +651,14 @@ pub async fn extract_jti(token: &str) -> Option<String> {
                 exp = token_data.claims.exp,
                 "[AUTH] token decoded for jti extraction"
             );
+            debug!(
+                user_id = token_data.claims.user_id,
+                has_jti = token_data.claims.jti.is_some(),
+                exp = token_data.claims.exp,
+                "[AUTH] token decoded for jti extraction"
+            );
             token_data.claims.jti
+        }
         }
         Err(e) => {
             error!(error = ?e, token_len = token.len(), "[AUTH] failed to decode token for jti extraction");
@@ -630,6 +668,7 @@ pub async fn extract_jti(token: &str) -> Option<String> {
 }
 
 /// Handler for token refresh requests.
+///
 ///
 /// Validates the `refresh_token` cookie, checks its JTI against the database,
 /// issues a new pair of access and refresh tokens (rotation), and updates the DB.
@@ -649,6 +688,7 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> R
         }
     };
 
+
     // Read cookie
     let cookie = match req.cookie(refresh_cookie_name) {
         Some(c) => c,
@@ -663,6 +703,10 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> R
 
     let token_str = cookie.value();
 
+    info!(
+        token_len = token_str.len(),
+        "[AUTH] refresh token request received"
+    );
     info!(
         token_len = token_str.len(),
         "[AUTH] refresh token request received"
