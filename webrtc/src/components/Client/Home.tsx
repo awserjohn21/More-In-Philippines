@@ -23,6 +23,7 @@ import api from '../Utils/apiClient';
 import { useGeolocation } from '../Utils/useGeolocation';
 import { DEFAULT_RELAYS } from '../Utils/NostrUtilsGlobal';
 import AppTopBar from './AppTopBar';
+import JoinSessionPreview, { readAlwaysShowPreference } from '../Video/JoinSessionPreview';
 
 // ── Types (Client View data contracts) ────────────────────────────────────
 // Practice-area filtering is UI-only for now — the backend has no per-lawyer
@@ -159,6 +160,7 @@ export const SEED_CONSULTATIONS: Consultation[] = [
 /** Upcoming consultation ribbon — fixed teal brand bar, doesn't invert in dark mode (matches the top bar). */
 function UpcomingRibbon() {
   const navigate = useNavigate();
+  const [previewOpen, setPreviewOpen] = useState(false);
   if (!SEED_CONSULTATIONS.length || SEED_CONSULTATIONS[0].status !== 'ready') {
     return null;
   }
@@ -211,11 +213,25 @@ function UpcomingRibbon() {
         variant="contained"
         color="primary"
         sx={{ textTransform: 'none', fontWeight: 600, px: 3 }}
-        onClick={() => cons.room && navigate(`/session/${cons.room}`)}
+        onClick={() => {
+          if (!cons.room) return;
+          if (readAlwaysShowPreference()) setPreviewOpen(true);
+          else navigate(`/session/${cons.room}`);
+        }}
         disabled={!cons.room}
       >
         Join now
       </Button>
+      {cons.room && (
+        <JoinSessionPreview
+          open={previewOpen}
+          room={cons.room}
+          lawyerName={cons.lawyerName}
+          date={cons.date}
+          time={cons.time}
+          onClose={() => setPreviewOpen(false)}
+        />
+      )}
     </Box>
   );
 }
@@ -291,6 +307,7 @@ export const STATUS_META: Record<Consultation['status'], { label: string; color:
 /** Consultation card — solid accent top-bar keyed to status, status chip, avatar medallion. */
 export function ConsultationCard({ consultation }: { consultation: Consultation }) {
   const navigate = useNavigate();
+  const [previewOpen, setPreviewOpen] = useState(false);
   const meta = STATUS_META[consultation.status];
   const accentSx = meta.color === 'default'
     ? { borderTopColor: 'text.disabled' }
@@ -368,7 +385,8 @@ export function ConsultationCard({ consultation }: { consultation: Consultation 
             sx={{ textTransform: 'none', fontWeight: 600 }}
             onClick={() => {
               if (consultation.status === 'ready' && consultation.room) {
-                navigate(`/session/${consultation.room}`);
+                if (readAlwaysShowPreference()) setPreviewOpen(true);
+                else navigate(`/session/${consultation.room}`);
               }
             }}
           >
@@ -381,6 +399,16 @@ export function ConsultationCard({ consultation }: { consultation: Consultation 
           </Button>
         </Box>
       </CardContent>
+      {consultation.room && (
+        <JoinSessionPreview
+          open={previewOpen}
+          room={consultation.room}
+          lawyerName={consultation.lawyerName}
+          date={consultation.date}
+          time={consultation.time}
+          onClose={() => setPreviewOpen(false)}
+        />
+      )}
     </Card>
   );
 }

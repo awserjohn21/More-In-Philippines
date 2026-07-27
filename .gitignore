@@ -117,5 +117,9 @@ UI-UX-REWORK-PROGRESS-2026-07-21.md
 
 # Ignore all generated knowledge graph outputs
 graphify-out/
+
 claude.md
 .claude/settings.local.json
+
+# FUSE atomic-rename artifacts (NFS/FUSE-mounted dev directories)
+.fuse_hidden*

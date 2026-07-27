@@ -54,7 +54,10 @@ const CARD_W = 340;
  * mockup (photo-left header, gradient top-bar, uppercase CTA) but shows only
  * backed data: photo, name, city. Fabricated mockup fields (availability pill,
  * practice tags, distance, category chips) are intentionally omitted until the
- * backend supplies them. "Book consultation" routes to `/login`.
+ * backend supplies them. "Book consultation" routes to `/book/:lawyerId`
+ * (`ProtectedRoute` gates unauthenticated visitors to `/login`; an already
+ * logged-in client goes straight through instead of bouncing off `/login`'s
+ * own guest-only redirect).
  *
  * Reusable: the upcoming authenticated client homepage reuses this scroller.
  */
@@ -326,7 +329,12 @@ export default function CounselCarousel() {
                     <Button
                       variant="contained"
                       fullWidth
-                      onClick={() => navigate("/login")}
+                      disabled={c.isPlaceholder}
+                      onClick={() =>
+                        navigate(`/book/${c.id}`, {
+                          state: { lawyer: { id: c.id, name: c.name, npub: c.npub, address: c.location, image: c.image } },
+                        })
+                      }
                       sx={{ textTransform: "uppercase", fontWeight: 600, letterSpacing: "0.04em", borderRadius: 999 }}
                     >
                       Book consultation

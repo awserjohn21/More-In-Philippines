@@ -274,7 +274,7 @@ function App() {
               settle in Bitcoin, and get court-ready drafts in minutes.
             </Typography>
             <Button
-              onClick={() => navigate('/login')}
+              onClick={() => navigate('/lawyers')}
               sx={{ mt: { xs: 3, md: 4 }, color: onDark, textTransform: 'none', fontWeight: 600, borderRadius: 999, border: '1px solid', borderColor: 'rgba(247,237,228,0.4)', px: 3, minHeight: 44 }}
             >
               View all →

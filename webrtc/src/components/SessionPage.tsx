@@ -30,34 +30,7 @@ import { showAlert } from "./Utils/AlertContext";
 import { fetchMetadata, convertToHex } from "./Utils/NostrUtilsGlobal";
 import api from "./Utils/apiClient";
 import { getNamespacedAccountInfo } from "./Utils/AuthContext";
-
-const getRoomUserNameKey = (roomId: string) => `session.userName.${roomId}`;
-
-const readStoredUserName = (roomId?: string) => {
-  if (!roomId) return "";
-  try {
-    return sessionStorage.getItem(getRoomUserNameKey(roomId)) ?? "";
-  } catch {
-    return "";
-  }
-};
-
-const writeStoredUserName = (roomId: string, name: string) => {
-  try {
-    sessionStorage.setItem(getRoomUserNameKey(roomId), name);
-  } catch {
-    // No-op when sessionStorage is unavailable.
-  }
-};
-
-const clearStoredUserName = (roomId?: string) => {
-  if (!roomId) return;
-  try {
-    sessionStorage.removeItem(getRoomUserNameKey(roomId));
-  } catch {
-    // No-op when sessionStorage is unavailable.
-  }
-};
+import { readStoredUserName, writeStoredUserName, clearStoredUserName } from "./Utils/SessionUserName";
 
 /**
  * Main session page: name entry dialog, collaborative Quill editor, video conference, and chat.

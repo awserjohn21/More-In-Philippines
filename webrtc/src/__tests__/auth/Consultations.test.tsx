@@ -54,6 +54,14 @@ jest.mock('../../components/Calendar/AppCalendar', () => ({
   default: () => null,
 }));
 
+// JoinSessionPreview transitively imports DeviceSettingsDialog, which pulls in
+// @sapphi-red/web-noise-suppressor (references AudioWorkletNode, unavailable in
+// jsdom). This page's tests don't exercise the join-preview dialog.
+jest.mock('../../components/Video/JoinSessionPreview', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+
 const mockedApi = api as unknown as { get: jest.Mock };
 
 const renderPage = () =>

@@ -1,8 +1,9 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Box, Container, Typography, Button, Card, CardContent } from '@mui/material';
 import AppTopBar from './AppTopBar';
 import { SEED_CONSULTATIONS, ConsultationCard, type Consultation } from './Home';
+import JoinSessionPreview, { readAlwaysShowPreference } from '../Video/JoinSessionPreview';
 
 /** Stat tile — accent top-bar, number, label. Matches the design brief's 4-tile Bookings header row. */
 function StatTile({
@@ -28,6 +29,7 @@ function StatTile({
  *  per the design brief: a left-accent-bordered card rather than a full-width teal bar. */
 function UpNextCard({ consultation }: { consultation: Consultation }) {
   const navigate = useNavigate();
+  const [previewOpen, setPreviewOpen] = useState(false);
   return (
     <Card data-testid="upnext-card" sx={{ mb: 4, borderLeft: '4px solid', borderLeftColor: 'primary.main' }}>
       <CardContent sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
@@ -59,11 +61,25 @@ function UpNextCard({ consultation }: { consultation: Consultation }) {
           color="primary"
           sx={{ textTransform: 'none', fontWeight: 600, px: 3 }}
           disabled={!consultation.room}
-          onClick={() => consultation.room && navigate(`/session/${consultation.room}`)}
+          onClick={() => {
+            if (!consultation.room) return;
+            if (readAlwaysShowPreference()) setPreviewOpen(true);
+            else navigate(`/session/${consultation.room}`);
+          }}
         >
           Join now
         </Button>
       </CardContent>
+      {consultation.room && (
+        <JoinSessionPreview
+          open={previewOpen}
+          room={consultation.room}
+          lawyerName={consultation.lawyerName}
+          date={consultation.date}
+          time={consultation.time}
+          onClose={() => setPreviewOpen(false)}
+        />
+      )}
     </Card>
   );
 }

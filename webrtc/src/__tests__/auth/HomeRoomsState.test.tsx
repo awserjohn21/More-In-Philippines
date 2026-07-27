@@ -43,6 +43,14 @@ jest.mock('../../components/Calendar/AppCalendar', () => ({
   default: () => null,
 }));
 
+// JoinSessionPreview transitively imports DeviceSettingsDialog, which pulls in
+// @sapphi-red/web-noise-suppressor (references AudioWorkletNode, unavailable in
+// jsdom). These tests don't exercise the join-preview dialog.
+jest.mock('../../components/Video/JoinSessionPreview', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+
 // SimplePool captures onevent/oneose so tests can drive the Nostr profile feed,
 // same pattern as lawyers.near-you.test.tsx. nip19.decode maps 'npub1<id>' -> 'pk_<id>'.
 type NostrHandlers = {

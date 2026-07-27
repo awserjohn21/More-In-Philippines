@@ -61,6 +61,14 @@ jest.mock('../../components/Calendar/AppCalendar', () => ({
   default: () => null,
 }));
 
+// JoinSessionPreview transitively imports DeviceSettingsDialog, which pulls in
+// @sapphi-red/web-noise-suppressor (references AudioWorkletNode, unavailable in
+// jsdom). Logout behavior doesn't exercise the join-preview dialog.
+jest.mock('../../components/Video/JoinSessionPreview', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+
 // SimplePool/nip19 aren't exercised meaningfully here — logout behavior doesn't
 // depend on lawyer-roster enrichment, so return an immediately-closable subscription.
 jest.mock('nostr-tools', () => ({
