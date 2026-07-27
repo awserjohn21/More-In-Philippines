@@ -1,10 +1,9 @@
-use actix_web::{web, HttpResponse, Responder};
+use actix_web::{web, HttpRequest, HttpResponse, Responder};
 use sqlx::{Postgres, QueryBuilder};
 use tracing::error;
 
 use crate::components::authentication::global_auth::claims_from_req;
 use crate::components::errors::ApiError;
-use crate::components::structs::auth::Claims;
 use crate::components::structs::screening::{
     CreateSubmissionRequest, ListSubmissionsQuery, ScreeningSubmission, UpdateDecisionRequest,
 };
@@ -14,11 +13,15 @@ fn is_valid_status(status: &str) -> bool {
 }
 
 pub async fn create_screening_submission(
-    claims: Claims,
-    claims: Claims,
+    req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     payload: web::Json<CreateSubmissionRequest>,
 ) -> impl Responder {
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return Err(ApiError::Unauthorized(e.to_string())),
+    };
+
     if claims.role != "client" {
         return Err(ApiError::Forbidden("Only clients can create screening submissions".into()));
     }
@@ -85,11 +88,15 @@ pub async fn create_screening_submission(
 }
 
 pub async fn list_screening_submissions(
-    claims: Claims,
-    claims: Claims,
+    req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     query: web::Query<ListSubmissionsQuery>,
 ) -> impl Responder {
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return Err(ApiError::Unauthorized(e.to_string())),
+    };
+
     let role = query.role.trim().to_lowercase();
     if role != "client" && role != "lawyer" {
         return Err(ApiError::BadRequest("role must be either 'client' or 'lawyer'".into()));
@@ -148,12 +155,16 @@ pub async fn list_screening_submissions(
 }
 
 pub async fn update_screening_decision(
-    claims: Claims,
-    claims: Claims,
+    req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     path: web::Path<i64>,
     payload: web::Json<UpdateDecisionRequest>,
 ) -> impl Responder {
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return Err(ApiError::Unauthorized(e.to_string())),
+    };
+
     if claims.role != "lawyer" {
         return Err(ApiError::Forbidden("Only lawyers can update screening decisions".into()));
     }

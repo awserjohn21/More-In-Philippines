@@ -1,11 +1,8 @@
 use actix_web::{http::StatusCode, web, HttpRequest, HttpMessage, HttpResponse, Responder};
-use actix_web::{http::StatusCode, web, HttpRequest, HttpMessage, HttpResponse, Responder};
 
-use std::{str::FromStr};
 use std::{str::FromStr};
 use bardecoder::{default_decoder};
 use reqwest::Client;
-use rand::{Rng};
 use rand::{Rng};
 use base64::{engine::general_purpose, Engine as _};
 use nostr::prelude::*;
@@ -21,30 +18,20 @@ use std::time::Duration as StdDuration;
 use crate::components::errors::ApiError;
 
 use crate::components::structs::auth::{
-    Base64Request, 
+    Base64Request,
     CustomMetadata,
     VerifyLoginRequest,
-    ChallengeStore, 
-    InnerData, 
-    OuterResponse, 
-    Payload, 
+    ChallengeStore,
+    InnerData,
+    OuterResponse,
+    Payload,
     NostrEventPayload,
     VerificationResponse,
-    Claims,
     Claims,
     UserInfo,
 };
 use crate::components::database::database_query::create_room_for_user;
-use crate::components::authentication::global_auth::{error_response, verify_challenge, get_or_create_user, issue_token, build_refresh_cookie, AuthError};
-
-/// `middleware::from_fn` guard for scopes that require an *approved* lawyer.
-///
-/// Checks the caller's role is `lawyer`, then does a fresh per-request DB lookup
-/// of `approval_status` — deliberately not read from the JWT, since the token's
-/// `role` claim is minted at login and won't reflect an approval that happened
-/// after the token was issued. Checking the DB on every request means approval
-/// unlocks access immediately, with no re-login or token-refresh delay.
-use crate::components::authentication::global_auth::{error_response, verify_challenge, get_or_create_user, issue_token, build_refresh_cookie, AuthError};
+use crate::components::authentication::global_auth::{error_response, verify_challenge, get_or_create_user, issue_token, build_refresh_cookie, claims_from_req, AuthError};
 
 /// `middleware::from_fn` guard for scopes that require an *approved* lawyer.
 ///
@@ -54,9 +41,6 @@ use crate::components::authentication::global_auth::{error_response, verify_chal
 /// after the token was issued. Checking the DB on every request means approval
 /// unlocks access immediately, with no re-login or token-refresh delay.
 ///
-/// Only proves the caller is an approved lawyer — it does NOT prove the caller
-/// owns the specific resource in the URL path (e.g. a lawyer-owned approval
-/// request). Handlers still need to bind ownership (e.g. `lawyer_id = claims.user_id`)
 /// Only proves the caller is an approved lawyer — it does NOT prove the caller
 /// owns the specific resource in the URL path (e.g. a lawyer-owned approval
 /// request). Handlers still need to bind ownership (e.g. `lawyer_id = claims.user_id`)
@@ -65,9 +49,7 @@ use crate::components::authentication::global_auth::{error_response, verify_chal
 /// Must be registered *before* `bearer_auth_middleware` in `.wrap()` order —
 /// actix runs middleware in reverse-registration order, so
 /// `.wrap(from_fn(require_approved_lawyer_role)).wrap(from_fn(bearer_auth_middleware))`
-/// `.wrap(from_fn(require_approved_lawyer_role)).wrap(from_fn(bearer_auth_middleware))`
 /// ensures bearer auth populates `Claims` first.
-pub async fn require_approved_lawyer_role(
 pub async fn require_approved_lawyer_role(
     req: actix_web::dev::ServiceRequest,
     next: actix_web::middleware::Next<impl actix_web::body::MessageBody + 'static>,
@@ -86,55 +68,10 @@ pub async fn require_approved_lawyer_role(
     };
 
     // Verify lawyer role
-    // Extract the claims
-    let maybe_claims = req.extensions().get::<Claims>().cloned();
-    let claims = match maybe_claims {
-        Some(c) => c,
-        None => {
-            let resp = HttpResponse::Unauthorized().json(serde_json::json!({
-                "error": "Authentication required",
-                "code": "UNAUTHORIZED"
-            }));
-            return Ok(req.into_response(resp).map_into_boxed_body());
-        }
-    };
-
-    // Verify lawyer role
     if claims.role != "lawyer" {
         warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] approved-lawyer access denied (wrong role)");
         let resp = error_response(StatusCode::FORBIDDEN, "Lawyer access required", "FORBIDDEN");
-        warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] approved-lawyer access denied (wrong role)");
-        let resp = error_response(StatusCode::FORBIDDEN, "Lawyer access required", "FORBIDDEN");
         return Ok(req.into_response(resp).map_into_boxed_body());
-    }
-
-    let pool = req.app_data::<web::Data<sqlx::PgPool>>().cloned();
-    let approval_status = match pool {
-        Some(pool) => sqlx::query_scalar!(
-            "SELECT approval_status FROM users WHERE id = $1",
-            claims.user_id
-        )
-        .fetch_optional(pool.get_ref())
-        .await,
-        None => {
-            error!(user_id = claims.user_id, "[AUTH] missing PgPool app_data for approved-lawyer guard");
-            let resp = error_response(StatusCode::INTERNAL_SERVER_ERROR, "Server misconfiguration", "SERVER_ERROR");
-            return Ok(req.into_response(resp).map_into_boxed_body());
-        }
-    };
-
-    match approval_status {
-        Ok(Some(status)) if status == "approved" => {}
-        Ok(_) => {
-            warn!(user_id = claims.user_id, "[AUTH] lawyer access denied (not approved)");
-            let resp = error_response(StatusCode::FORBIDDEN, "Lawyer account not yet approved", "LAWYER_NOT_APPROVED");
-            return Ok(req.into_response(resp).map_into_boxed_body());
-        }
-        Err(e) => {
-            error!(error = ?e, user_id = claims.user_id, "[AUTH] db error while checking lawyer approval status");
-            let resp = error_response(StatusCode::INTERNAL_SERVER_ERROR, "Failed to verify approval status", "SERVER_ERROR");
-            return Ok(req.into_response(resp).map_into_boxed_body());
-        }
     }
 
     let pool = req.app_data::<web::Data<sqlx::PgPool>>().cloned();
@@ -170,156 +107,99 @@ pub async fn require_approved_lawyer_role(
 }
 
 /// Verifies a lawyer login request.
-/// 
-/// Similar to client login, but assigns the "lawyer" role. If the user is not 
+///
+/// Similar to client login, but assigns the "lawyer" role. If the user is not
 /// already marked as a lawyer in the DB, it returns a `needs_verification` status.
 pub async fn verify_lawyer_login(
     pool: web::Data<sqlx::PgPool>,
     store: web::Data<ChallengeStore>,
     form: web::Json<VerifyLoginRequest>,
 ) -> Result<HttpResponse, AuthError> {
-        println!("Verifying (lawyer) challenge for npub: {}", form.npub);
-) -> Result<HttpResponse, AuthError> {
-        println!("Verifying (lawyer) challenge for npub: {}", form.npub);
+    println!("Verifying (lawyer) challenge for npub: {}", form.npub);
 
-        //Challenge
-        verify_challenge(&store, &form).await?;
+    //Challenge
+    verify_challenge(&store, &form).await?;
 
-        // Get/Create User
-        let user = get_or_create_user(&pool, &form.npub).await?;
+    // Get/Create User
+    let user = get_or_create_user(&pool, &form.npub).await?;
 
-        // Issue and Store Tokens
-        let(access_token_str, refresh_token_str) = issue_token(&pool, &user, "lawyer").await?;
+    // Issue and Store Tokens
+    let(access_token_str, refresh_token_str) = issue_token(&pool, &user, "lawyer").await?;
 
-        let refresh_cookie = build_refresh_cookie(refresh_token_str, "refresh_token_lawyer");
+    let refresh_cookie = build_refresh_cookie(refresh_token_str, "refresh_token_lawyer");
 
-        // Verify if user is lawyer
-        if !user.is_lawyer{
-            return Ok(HttpResponse::Ok()
-                .cookie(refresh_cookie)
-                .json(serde_json::json!({
-                    "status": "needs_verification",
-                    "message": "Lawyer verification required",
-                    "redirect_to": "/admin/verification",
-                    "npub": user.npub,
-                    "token": access_token_str
-                })));
-        }
-
-        // Standby until Super Admin approves login
-        match user.approval_status.as_str(){
-            "pending" => {
-                return Ok(HttpResponse::Ok()
-                    .cookie(refresh_cookie)
-                    .json(serde_json::json!({
-                        "status": "pending_approval",
-                        "message": "Your account is pending Super Admin approval",
-                        "npub": user.npub,
-                        "token": access_token_str
-                    })));
-
-            }
-            "rejected" => {
-                return Ok(HttpResponse::Ok()
-                    .cookie(refresh_cookie)
-                    .json(serde_json::json!({
-                        "status": "rejected",
-                        "message": "Your application was rejected",
-                        "feedback": user.rejection_feedback,
-                        "npub": user.npub,
-                        "token": access_token_str
-                    })));
-            }
-            _ => {}
-        }
-
-        // Activate room for verified lawyers
-        let _ = sqlx::query!("UPDATE rooms SET active = TRUE WHERE room_id = $1", user.id)
-            .execute(pool.get_ref())
-            .await?;
-        //Challenge
-        verify_challenge(&store, &form).await?;
-
-        // Get/Create User
-        let user = get_or_create_user(&pool, &form.npub).await?;
-
-        // Issue and Store Tokens
-        let(access_token_str, refresh_token_str) = issue_token(&pool, &user, "lawyer").await?;
-
-        let refresh_cookie = build_refresh_cookie(refresh_token_str, "refresh_token_lawyer");
-
-        // Verify if user is lawyer
-        if !user.is_lawyer{
-            return Ok(HttpResponse::Ok()
-                .cookie(refresh_cookie)
-                .json(serde_json::json!({
-                    "status": "needs_verification",
-                    "message": "Lawyer verification required",
-                    "redirect_to": "/admin/verification",
-                    "npub": user.npub,
-                    "token": access_token_str
-                })));
-        }
-
-        // Standby until Super Admin approves login
-        match user.approval_status.as_str(){
-            "pending" => {
-                return Ok(HttpResponse::Ok()
-                    .cookie(refresh_cookie)
-                    .json(serde_json::json!({
-                        "status": "pending_approval",
-                        "message": "Your account is pending Super Admin approval",
-                        "npub": user.npub,
-                        "token": access_token_str
-                    })));
-
-            }
-            "rejected" => {
-                return Ok(HttpResponse::Ok()
-                    .cookie(refresh_cookie)
-                    .json(serde_json::json!({
-                        "status": "rejected",
-                        "message": "Your application was rejected",
-                        "feedback": user.rejection_feedback,
-                        "npub": user.npub,
-                        "token": access_token_str
-                    })));
-            }
-            _ => {}
-        }
-
-        // Activate room for verified lawyers
-        let _ = sqlx::query!("UPDATE rooms SET active = TRUE WHERE room_id = $1", user.id)
-            .execute(pool.get_ref())
-            .await?;
-
-        Ok(HttpResponse::Ok()
+    // Verify if user is lawyer
+    if !user.is_lawyer{
+        return Ok(HttpResponse::Ok()
             .cookie(refresh_cookie)
             .json(serde_json::json!({
-                "status": "ok",
-                "message": "Lawyer login successful",
+                "status": "needs_verification",
+                "message": "Lawyer verification required",
+                "redirect_to": "/admin/verification",
                 "npub": user.npub,
                 "token": access_token_str
-            })))
+            })));
     }
+
+    // Standby until Super Admin approves login
+    match user.approval_status.as_str(){
+        "pending" => {
+            return Ok(HttpResponse::Ok()
+                .cookie(refresh_cookie)
+                .json(serde_json::json!({
+                    "status": "pending_approval",
+                    "message": "Your account is pending Super Admin approval",
+                    "npub": user.npub,
+                    "token": access_token_str
+                })));
+
+        }
+        "rejected" => {
+            return Ok(HttpResponse::Ok()
+                .cookie(refresh_cookie)
+                .json(serde_json::json!({
+                    "status": "rejected",
+                    "message": "Your application was rejected",
+                    "feedback": user.rejection_feedback,
+                    "npub": user.npub,
+                    "token": access_token_str
+                })));
+        }
+        _ => {}
+    }
+
+    // Activate room for verified lawyers
+    let _ = sqlx::query!("UPDATE rooms SET active = TRUE WHERE room_id = $1", user.id)
+        .execute(pool.get_ref())
+        .await?;
+
+    Ok(HttpResponse::Ok()
+        .cookie(refresh_cookie)
+        .json(serde_json::json!({
+            "status": "ok",
+            "message": "Lawyer login successful",
+            "npub": user.npub,
+            "token": access_token_str
+        })))
+}
 
 
 /// Promotes a user to lawyer status by their npub.
-/// 
+///
 /// Sets `is_lawyer = true` in the DB and creates a dedicated room for them.
 /// Returns an error if the user is not found or is already a lawyer.
 pub async fn promote_user(
-    claims: Claims,
-    claims: Claims,
+    req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
 ) -> Result<HttpResponse, ApiError> {
     // Bearer token identity, not the request body — the caller can only ever
     // promote themselves, never an npub someone else supplies.
+    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
+
     // Lookup user
     debug!(npub = %claims.sub, "promoting user");
     let maybe_user = sqlx::query_as!(
-        UserInfo, 
-        UserInfo, 
+        UserInfo,
         "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url FROM users WHERE npub = $1",
         claims.sub
     )
@@ -328,7 +208,6 @@ pub async fn promote_user(
 
     let user = match maybe_user {
         Ok(Some(user)) => {
-            println!("User found: id = {}, npub = {}, is_lawyer = {}", user.id, user.npub, user.is_lawyer);
             println!("User found: id = {}, npub = {}, is_lawyer = {}", user.id, user.npub, user.is_lawyer);
             user
         }
@@ -365,7 +244,7 @@ pub async fn promote_user(
 
 
 /// Decodes a base64 image string and extracts QR code content.
-/// 
+///
 /// Validates that the QR content matches the expected IBP verification URL.
 fn decode_qr(base64_str: &str) -> Result<String, Box<dyn std::error::Error>> {
     // Strips any "data:<mime-type>;base64," prefix (png, jpeg, webp, etc.) — browsers set
@@ -527,7 +406,7 @@ fn generate_5_digits() -> u64 {
 }
 
 /// Requests an access token from the IBP rest-api.
-/// 
+///
 /// Used for subsequent ID verification requests.
 async fn request_api() -> Result<String, Box<dyn std::error::Error>> {
     debug!("requesting IBP API token");
@@ -564,7 +443,7 @@ async fn request_api() -> Result<String, Box<dyn std::error::Error>> {
 }
 
 /// Verifies a user's IBP ID via a scanned QR code image.
-/// 
+///
 /// Decodes the QR, obtains an API key from IBP, and performs the verification request.
 pub async fn verify_id(req: web::Json<Base64Request>) -> Result<HttpResponse, ApiError> {
     debug!("verifying ID");
@@ -662,8 +541,8 @@ pub async fn sign_lawyer(
 
     // Add the is_lawyer tag (verified lawyer)
     metadata.tags.push(vec![
-        "attr".to_string(), 
-        "is_lawyer".to_string(), 
+        "attr".to_string(),
+        "is_lawyer".to_string(),
         "true".to_string()
     ]);
 
@@ -689,7 +568,7 @@ pub async fn sign_lawyer(
 }
 
 /// Verifies the attestation signature on a lawyer metadata event.
-/// 
+///
 /// Checks the signature against the AUTODRAFTER_SECRET's public key.
 pub async fn verify_attribute(
     _req: HttpRequest,
@@ -723,7 +602,7 @@ pub async fn verify_attribute(
 }
 
 /// Hashes custom metadata for signing.
-/// 
+///
 /// Serializes the metadata to JSON and returns a SHA256 digest.
 fn hash_metadata(metadata: &CustomMetadata) -> Result<Message, Box<dyn std::error::Error>> {
     let metadata_string = match serde_json::to_string(metadata) {

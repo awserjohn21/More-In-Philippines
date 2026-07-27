@@ -30,17 +30,6 @@ pub async fn require_super_admin_role(
             return Ok(req.into_response(resp).map_into_boxed_body());
         }
     };
-    let maybe_claims = req.extensions().get::<Claims>().cloned();
-    let claims = match maybe_claims {
-        Some(c) => c,
-        None => {
-            let resp = HttpResponse::Unauthorized().json(serde_json::json!({
-                "error": "Authentication required",
-                "code": "UNAUTHORIZED"
-            }));
-            return Ok(req.into_response(resp).map_into_boxed_body());
-        }
-    };
 
     if claims.role != "super_admin" {
         warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] super admin access denied");
@@ -66,7 +55,10 @@ pub async fn require_super_admin_or_paralegal(
     req: actix_web::dev::ServiceRequest,
     next: actix_web::middleware::Next<impl actix_web::body::MessageBody + 'static>,
 ) -> Result<actix_web::dev::ServiceResponse<actix_web::body::BoxBody>, actix_web::Error> {
-    let claims = claims_from_req(req.request());
+    let claims = match claims_from_req(req.request()) {
+        Ok(c) => c,
+        Err(e) => return Ok(req.into_response(e.error_response()).map_into_boxed_body()),
+    };
 
     if claims.role != "super_admin" && claims.role != "paralegal" {
         warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] super admin/paralegal access denied");
@@ -119,45 +111,3 @@ pub async fn verify_super_admin_login(
             "token": access_token_str
         })))
 }
-
-
-/// Verifies a Super Admin login request.
-///
-/// Same Nostr challenge flow as lawyer login, but checks `is_super_admin = true`.
-/// Super Admin accounts are seeded directly in the DB — no self-registration.
-pub async fn verify_super_admin_login(
-    pool: web::Data<sqlx::PgPool>,
-    store: web::Data<ChallengeStore>,
-    form: web::Json<VerifyLoginRequest>,
-) -> Result<HttpResponse, AuthError> {
-    verify_challenge(&store, &form).await?;
-
-    let user = sqlx::query_as!(
-        UserInfo,
-        "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url FROM users WHERE npub = $1",
-        form.npub
-    )
-    .fetch_optional(pool.get_ref())
-    .await?
-    .ok_or(AuthError::NotSuperAdmin)?;
-
-    if !user.is_super_admin {
-            return Err(AuthError::NotSuperAdmin);
-    }
-
-    // TOKENS
-    let (access_token_str, refresh_token_str) = issue_token(&pool, &user, "super_admin").await?;
-
-    // COOKIE
-    let refresh_cookie = build_refresh_cookie(refresh_token_str, "refresh_token_super_admin");
-
-    Ok(HttpResponse::Ok()
-        .cookie(refresh_cookie)
-        .json(serde_json::json!({
-            "status": "ok",
-            "message": "Super admin login successful",
-            "npub": user.npub,
-            "token": access_token_str
-        })))
-}
-

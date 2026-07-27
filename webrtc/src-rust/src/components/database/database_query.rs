@@ -3,7 +3,7 @@ use serde::Deserialize;
 
 use crate::components::authentication::global_auth::{check_auth_bearer, claims_from_req};
 use crate::components::errors::ApiError;
-use crate::components::structs::auth::{Claims, LawyerInfo, UserInfo};
+use crate::components::structs::auth::{LawyerInfo, UserInfo};
 use crate::components::structs::database::{
     CalendarSlot, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithNpub, NewUnavailableSlot, RescheduleSlotRequest, RoomInfo, NewBookedSlot, ProBonoDocs
 };
@@ -144,7 +144,6 @@ pub async fn get_lawyers(
 ) -> Result<HttpResponse, ApiError> {
     let result = sqlx::query_as!(
         LawyerInfo,
-        "SELECT id, npub FROM users WHERE is_lawyer = true AND approval_status = 'approved'"
         "SELECT id, npub FROM users WHERE is_lawyer = true AND approval_status = 'approved'"
     )
     .fetch_all(pool.get_ref())
@@ -330,10 +329,14 @@ pub async fn get_lawyer_unavailable_slots(
 /// 
 /// Intended for use in the lawyer's admin dashboard. Requires Bearer authentication.
 pub async fn get_my_unavailable_slots(
-    claims: Claims,
-    claims: Claims,
+    req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
 ) -> impl Responder {
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return Err(ApiError::Unauthorized(e.to_string())),
+    };
+
     let lawyer_id = claims.user_id;
 
     info!(lawyer_id, "fetching unavailable slots for authenticated lawyer");
@@ -410,11 +413,15 @@ pub async fn get_my_unavailable_slots(
 ///
 /// Takes a JSON body with `start_time`, `end_time`, and `reason`. Requires Bearer authentication and lawyer role.
 pub async fn add_unavailable_slot(
-    claims: Claims,
-    claims: Claims,
+    req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     slot: web::Json<NewUnavailableSlot>,
 ) -> impl Responder {
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return Err(ApiError::Unauthorized(e.to_string())),
+    };
+
     let owner_user_id = claims.user_id as i64; // FIXED: Renamed to match the database query below
 
     // Validate and default event_type
@@ -451,11 +458,15 @@ pub async fn add_unavailable_slot(
 ///
 /// Creates a new entry in `lawyer_time_slots` with status 'booked'. Requires Bearer authentication.
 pub async fn add_booked_slot(
-    claims: Claims,
-    claims: Claims,
+    req: HttpRequest,
     slot: web::Json<NewBookedSlot>,
     pool: web::Data<sqlx::PgPool>,
 ) -> impl Responder {
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return Err(ApiError::Unauthorized(e.to_string())),
+    };
+
     let client_id = f64::from(claims.user_id) as i64;
 
     // Verify the lawyer exists and is actually a lawyer
@@ -504,11 +515,11 @@ pub async fn add_booked_slot(
 /// 
 /// Returns a list of `LawyerTimeSlot` objects with status 'booked'. Requires Bearer authentication.
 pub async fn get_user_bookings_from_a_lawyer(
-    claims: Claims,
-    claims: Claims,
+    req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     lawyer_id: web::Path<i32>,
 ) -> Result<HttpResponse, ApiError> {
+    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
     let client_id = claims.user_id;
 
     info!(lawyer_id = *lawyer_id, client_id, "fetching booked slots for lawyer and client");
@@ -542,7 +553,10 @@ pub async fn update_unavailable_slot(
     slot_id: web::Path<i64>,
     body: web::Json<RescheduleSlotRequest>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
     let owner_user_id = f64::from(claims.user_id) as i64;
 
     // Validate time range before hitting the database
@@ -593,7 +607,10 @@ pub async fn cancel_unavailable_slot(
     pool: web::Data<sqlx::PgPool>,
     slot_id: web::Path<i64>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
     let owner_user_id = f64::from(claims.user_id) as i64;
 
     let result = sqlx::query!(
@@ -633,7 +650,10 @@ pub async fn get_my_bookings(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
     let lawyer_id = f64::from(claims.user_id) as i64;
 
     let result = sqlx::query_as!(
@@ -665,7 +685,10 @@ pub async fn confirm_booking(
     pool: web::Data<sqlx::PgPool>,
     slot_id: web::Path<i64>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
     let lawyer_id = f64::from(claims.user_id) as i64;
     let id = slot_id.into_inner();
 
@@ -705,7 +728,10 @@ pub async fn decline_booking(
     pool: web::Data<sqlx::PgPool>,
     slot_id: web::Path<i64>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
     let lawyer_id = f64::from(claims.user_id) as i64;
     let id = slot_id.into_inner();
 
