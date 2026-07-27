@@ -1,9 +1,9 @@
-use actix_web::{web, HttpResponse, HttpRequest};
+use actix_web::{web, HttpResponse, HttpRequest, Responder};
 use tracing::error;
 
 use crate::components::errors::ApiError;
 use crate::components::structs::auth::UserInfo;
-use crate::components::structs::database::{RoomInfo, DataInfo, RequestApproval};
+use crate::components::structs::database::{RoomInfo, DataInfo, RequestApproval, UpdatePaymentSettingsRequest};
 use crate::components::authentication::global_auth::claims_from_req;
 
 /// Fetches information for the currently authenticated user.
@@ -15,7 +15,7 @@ pub async fn get_user_info(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> R
 
     // Select directly (not via the shared UserInfo struct) so we can include the
     // payment columns the Lightning tab prefills without touching UserInfo's other callers.
-        let result = sqlx::query!(
+        let result = sqlx::query_as!(UserInfo,
         "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats, onchain_address FROM users WHERE npub = $1",
         claims.sub
     )

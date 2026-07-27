@@ -102,7 +102,7 @@ pub async fn verify_lawyer_login(
     // 🔍 Lookup user
     let maybe_user = sqlx::query_as!(
         UserInfo,
-        "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url FROM users WHERE npub = $1",
+        "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats, onchain_address FROM users WHERE npub = $1",
         form.npub
     )
     .fetch_optional(pool.get_ref())
@@ -118,12 +118,11 @@ pub async fn verify_lawyer_login(
         // mint a lawyer token here; new lawyers must go through `/api/signup`.
         Ok(None) => {
             debug!("Rejected lawyer login for unregistered npub: {}", form.npub);
-            return error_response(
-                StatusCode::FORBIDDEN,
-                "You are not a registered lawyer. Please sign up first.",
-                "NOT_REGISTERED_LAWYER",
-            );
-            
+            return Ok(HttpResponse::Forbidden().json(serde_json::json!({
+                "error": "You are not a registered lawyer. Please sign up first.",
+                "code": "NOT_REGISTERED_LAWYER",
+                "details": {}
+            })));
         }
         Err(e) => return Err(ApiError::Db(e)),
     };
@@ -132,18 +131,12 @@ pub async fn verify_lawyer_login(
     // any lawyer token or cookie — signature validity is not lawyer registration.
     if !user.is_lawyer {
         println!("Rejected lawyer login for non-lawyer user: id = {}, npub = {}", user.id, user.npub);
-        return error_response(
-            StatusCode::FORBIDDEN,
-            "You are not a registered lawyer. Please sign up first.",
-            "NOT_REGISTERED_LAWYER",
-        );
+        return Ok(HttpResponse::Forbidden().json(serde_json::json!({
+            "error": "You are not a registered lawyer. Please sign up first.",
+            "code": "NOT_REGISTERED_LAWYER",
+            "details": {}
+        })));
     }
-
-    let access_token = create_jwt(user.npub.clone(), user.id, "lawyer".to_string(), TokenType::Access)
-        .map_err(|e| {
-            error!(error = ?e, user_id = user.id, "failed to create access token");
-            ApiError::Internal("Failed to create access token".into())
-        })?;
 
     let access_token = create_jwt(user.npub.clone(), user.id, "lawyer".to_string(), TokenType::Access)
         .map_err(|e| {
@@ -278,7 +271,7 @@ pub async fn promote_user(
     debug!(npub = %claims.sub, "promoting user");
     let maybe_user = sqlx::query_as!(
         UserInfo,
-        "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url FROM users WHERE npub = $1",
+        "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats, onchain_address FROM users WHERE npub = $1",
         claims.sub
     )
     .fetch_optional(pool.get_ref())

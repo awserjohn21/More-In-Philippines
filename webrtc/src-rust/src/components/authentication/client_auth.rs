@@ -63,7 +63,7 @@ pub async fn verify_login(
     // Try lookup user by npub
     let maybe_user = sqlx::query_as!(
         UserInfo,
-        "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url FROM users WHERE npub = $1",
+        "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats, onchain_address FROM users WHERE npub = $1",
         form.npub
     )
     .fetch_optional(pool.get_ref())
@@ -75,25 +75,12 @@ pub async fn verify_login(
             user
         }
         Ok(None) => {
-            println!("User not found, inserting new user: {}", form.npub);
-            match sqlx::query_as!(
-                UserInfo,
-                "INSERT INTO users (npub, is_lawyer, approval_status) VALUES ($1, false, 'approved') RETURNING id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url",
-                form.npub
-            )
-            .fetch_one(pool.get_ref())
-            .await
-            {
-                Ok(new_user) => new_user,
-                Err(e) => {
-                    eprintln!("Failed to insert new user: {:?}", e);
-                    return error_response(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "Failed to create user",
-                        "USER_CREATE_FAILED",
-                    );
-                }
-            }
+            println!("No account for npub: {}", form.npub);
+            return error_response(
+                StatusCode::NOT_FOUND,
+                "No account found for this key. Please sign up first.",
+                "ACCOUNT_NOT_FOUND",
+            );
         }
         Err(e) => {
             eprintln!("DB error: {:?}", e);
