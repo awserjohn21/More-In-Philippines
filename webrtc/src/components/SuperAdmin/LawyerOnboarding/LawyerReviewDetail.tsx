@@ -19,6 +19,18 @@ import ZoomOutIcon from "@mui/icons-material/ZoomOut";
 import api from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
 
+interface SubmissionHistoryItem {
+  id: number;
+  status: string;
+  reviewer_notes: string | null;
+  classification_label: string | null;
+  classification_confidence: number | null;
+  created_at: string;
+  id_card_url: string | null;
+  affidavit_url: string | null;
+  selfie_url: string | null;
+}
+
 interface LawyerDetail {
   user_id: number;
   npub: string;
@@ -37,6 +49,7 @@ interface LawyerDetail {
   id_card_url: string | null;
   affidavit_url: string | null;
   selfie_url: string | null;
+  submissions: SubmissionHistoryItem[];
 }
 
 const toExternalUrl = (url: string) =>
@@ -203,7 +216,9 @@ function LawyerReviewDetail() {
     if (!npub || !lawyer) return;
     setActing(true);
     try {
-      await api.post(`/api/superadmin/lawyers/${encodeURIComponent(npub)}/approve`);
+      await api.post(`/api/superadmin/lawyers/${encodeURIComponent(npub)}/approve`, {
+        submission_id: lawyer.submission_id,
+      });
       showAlert(`${lawyer.full_name ?? npub} approved successfully.`, "success");
       navigate("/superadmin/lawyers");
     } catch (e: unknown) {
@@ -222,7 +237,10 @@ function LawyerReviewDetail() {
     }
     setActing(true);
     try {
-      await api.post(`/api/superadmin/lawyers/${encodeURIComponent(npub)}/reject`, { feedback: rejectFeedback.trim() });
+      await api.post(`/api/superadmin/lawyers/${encodeURIComponent(npub)}/reject`, {
+        feedback: rejectFeedback.trim(),
+        submission_id: lawyer.submission_id,
+      });
       showAlert(`${lawyer.full_name ?? npub} rejected.`, "warning");
       navigate("/superadmin/lawyers");
     } catch (e: unknown) {
@@ -387,6 +405,46 @@ function LawyerReviewDetail() {
           )}
         </CardContent>
       </Card>
+
+      {/* Submission history — most recent first, so a resubmission after
+          rejection doesn't erase the prior attempt's review context. */}
+      {lawyer.submissions.length > 1 && (
+        <Card variant="outlined" sx={{ mb: 4 }}>
+          <CardContent>
+            <Typography variant="subtitle2" sx={{ mb: 1.5 }}>
+              Submission History ({lawyer.submissions.length} attempts)
+            </Typography>
+            <Stack spacing={1.5} divider={<Divider />}>
+              {lawyer.submissions.map((s, i) => {
+                // Only the most recent attempt can genuinely be "awaiting review" — an
+                // older attempt still sitting at the default 'pending' was abandoned
+                // (AI-classifier failure during the wizard, or a newer resubmission)
+                // without ever reaching a human decision. Showing "Pending" there reads
+                // as if it still needs action, which it doesn't.
+                const isSuperseded = i > 0 && s.status === "pending";
+                return (
+                  <Box key={s.id}>
+                    <Stack direction="row" spacing={1.5} sx={{ alignItems: "center", mb: s.reviewer_notes ? 0.5 : 0 }}>
+                      <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                        Attempt {lawyer.submissions.length - i}
+                      </Typography>
+                      {isSuperseded ? <Chip label="Superseded" size="small" /> : statusChip(s.status)}
+                      <Typography variant="caption" color="text.secondary">
+                        {new Date(s.created_at).toLocaleString()}
+                      </Typography>
+                    </Stack>
+                    {s.reviewer_notes && (
+                      <Typography variant="body2" color="text.secondary">
+                        {s.reviewer_notes}
+                      </Typography>
+                    )}
+                  </Box>
+                );
+              })}
+            </Stack>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Section 3 — Decision panel */}
       {isPending && !showRejectForm && (

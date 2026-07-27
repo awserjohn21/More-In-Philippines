@@ -17,7 +17,7 @@ import {
 import DescriptionIcon from "@mui/icons-material/Description";
 import DownloadIcon from "@mui/icons-material/Download";
 
-import { listAffidavitSubmissions } from "../../Screening/affidavitApi";
+import { getLawyerApprovalStatus, listAffidavitSubmissions, LawyerApprovalStatus } from "../../Screening/affidavitApi";
 import { AffidavitScreeningSubmission, AffidavitStatus as SubmissionStatus } from "../../Screening/affidavitTypes";
 import { useAffidavitState, useIdState } from "../../States/AuthStates";
 import { convertToHex, fetchMetadata } from "../../Utils/NostrUtilsGlobal";
@@ -48,6 +48,10 @@ const STATUS_LABEL: Record<SubmissionStatus, string> = {
   rejected: "Rejected",
 };
 
+/** Must match MAX_AFFIDAVIT_ATTEMPTS in affidavit_screening.rs — server-side is the
+ * real enforcement; this only drives the client-side CTA/messaging. */
+const MAX_AFFIDAVIT_ATTEMPTS = 3;
+
 /** Steps for each flow mode, in order — drives the shared stepper below, replacing
  * the hardcoded "Step X of 4" indicators each child component used to render on
  * its own (inaccurate now that the flow can be either 2 or 4 steps long). */
@@ -77,6 +81,8 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [latest, setLatest] = useState<AffidavitScreeningSubmission | null>(null);
+  const [attemptCount, setAttemptCount] = useState(0);
+  const [approvalStatus, setApprovalStatus] = useState<LawyerApprovalStatus | null>(null);
   const [showFlow, setShowFlow] = useState(false);
   const [flowStep, setFlowStep] = useState<FlowStep>("id");
   const [flowMode, setFlowMode] = useState<FlowMode>("submit");
@@ -96,10 +102,16 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
     // submission would stay visible on screen for the entire duration of this
     // fetch, indistinguishable from a genuinely current result.
     setLatest(null);
+    setApprovalStatus(null);
     try {
-      const submissions = await listAffidavitSubmissions(npub);
+      const [submissions, status] = await Promise.all([
+        listAffidavitSubmissions(npub),
+        getLawyerApprovalStatus(npub),
+      ]);
       // Ordered by created_at DESC server-side — first entry is the latest.
       setLatest(submissions[0] ?? null);
+      setAttemptCount(submissions.length);
+      setApprovalStatus(status);
     } catch (err) {
       console.error("[AffidavitStatus] failed to fetch submissions:", err);
       setError("Couldn't load your affidavit status. Try again later.");
@@ -332,12 +344,18 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
               <Typography variant="h6" sx={{ fontWeight: 700 }}>
                 Affidavit of Lawyer
               </Typography>
-              <Chip label={STATUS_LABEL[latest.status]} color={STATUS_COLOR[latest.status]} size="small" />
+              {approvalStatus && (
+                <Chip
+                  label={STATUS_LABEL[approvalStatus.approval_status as SubmissionStatus] ?? approvalStatus.approval_status}
+                  color={STATUS_COLOR[approvalStatus.approval_status as SubmissionStatus] ?? "warning"}
+                  size="small"
+                />
+              )}
             </Stack>
 
-            {latest.status === "rejected" && latest.reviewer_notes && (
+            {approvalStatus?.approval_status === "rejected" && approvalStatus.rejection_feedback && (
               <Alert severity="error" sx={{ mb: 2 }}>
-                {latest.reviewer_notes}
+                {approvalStatus.rejection_feedback}
               </Alert>
             )}
 
@@ -367,14 +385,23 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
               </Box>
             </Stack>
 
-            <Stack direction="row" spacing={2} sx={{ mt: 3 }}>
-              <Button variant="text" onClick={() => startFlow("generate")}>
-                Generate Affidavit
-              </Button>
-              <Button variant="text" onClick={() => startFlow("submit")}>
-                Replace ID Photo / Submit New Affidavit
-              </Button>
-            </Stack>
+            {attemptCount >= MAX_AFFIDAVIT_ATTEMPTS && approvalStatus?.approval_status === "rejected" ? (
+              <Alert severity="warning" sx={{ mt: 3 }}>
+                You've reached the maximum number of submission attempts ({MAX_AFFIDAVIT_ATTEMPTS}).
+                Please use "Report an Issue" below to request manual review from our team.
+              </Alert>
+            ) : (
+              <Stack direction="row" spacing={2} sx={{ mt: 3 }}>
+                <Button variant="text" onClick={() => startFlow("generate")}>
+                  Generate Affidavit
+                </Button>
+                <Button variant="text" onClick={() => startFlow("submit")}>
+                  {approvalStatus?.approval_status === "rejected"
+                    ? "Resubmit Affidavit"
+                    : "Replace ID Photo / Submit New Affidavit"}
+                </Button>
+              </Stack>
+            )}
           </CardContent>
         </Card>
       )}

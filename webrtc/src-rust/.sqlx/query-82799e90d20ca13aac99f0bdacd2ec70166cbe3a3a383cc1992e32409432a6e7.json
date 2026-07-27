@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE affidavit_screening_submissions SET status = 'approved', updated_at = NOW() WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "82799e90d20ca13aac99f0bdacd2ec70166cbe3a3a383cc1992e32409432a6e7"
+}
