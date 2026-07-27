@@ -15,6 +15,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **CRDT-based collaboration**: Yjs resolves concurrent edits deterministically, so multiple lawyers can edit the same document simultaneously without conflicts.
 - **Room-based sessions**: Each collaboration session is identified by a room ID; rooms track active participants, shared document state, and WebRTC connections.
 - **Multi-persona admin dashboard**: `SuperAdminMain.tsx` is a shared dashboard shell for Super Admin, Tech Admin, and Paralegal roles. Tab visibility is determined by a runtime permissions matrix (`persona_tab_permissions` table) rather than hardcoded role→tab mappings, letting Super Admin configure which tabs each persona sees without code changes.
+- **MLS/Marmot end-to-end encrypted chat**: 1:1 client↔lawyer chat is built on MLS (Messaging Layer Security) over Nostr relays, not the platform's own transport — this superseded an earlier NIP-04/NIP-17 DM-based design (see [MLS/Marmot Chat](#mlsmarmot-chat) below).
+- **Account badges (all roles)**: every account gets a server-authoritative "platform badge" (DB record + generated JPEG); Contact Lawyers additionally get a portable Nostr-signed badge. This generalizes an original lawyer-only badge feature — see [Account Badges](#account-badges) below.
 
 ### Repository Layout (top level)
 
@@ -65,6 +67,26 @@ npm test -- --testPathPattern=SessionPage
 npm test -- --testNamePattern="authentication"
 ```
 
+### MLS/Marmot Chat (WASM crate)
+
+`webrtc/mls-wasm` is a standalone Rust crate (NOT part of the `src-rust` Cargo workspace) compiled to WebAssembly for the browser. Rebuild it whenever `mls-wasm/src/**` changes:
+
+```bash
+# From webrtc/: rebuild the WASM package into src/mls-wasm-pkg (also runs automatically as part of `npm run build`)
+npm run build:mls
+
+# Run its Rust test suite directly (not covered by `cargo test` in src-rust)
+cd mls-wasm && cargo test
+
+# Manual verification scripts (real relay round-trips, not part of `npm test`)
+npm run verify:mls              # sanity-checks the built wasm-pack output loads
+npm run verify:mls-relay        # round-trips a message over live Nostr relays
+npm run verify:mls-stale-welcome
+npm run verify:mls-reload       # exercises the snapshot export/reload persistence path
+```
+
+Jest cannot load the real wasm-pack glue in jsdom, so `jest.config.cjs` maps `mls-wasm-pkg/mls_wasm.js` to a mock (`src/test/mlsWasmMock.ts`) — keep that mock's shape in sync with the real API when you change `mls-wasm`'s public surface.
+
 ### Rust Backend
 
 ```bash
@@ -75,6 +97,9 @@ cargo build --release
 
 # Run dev (with hot reload via `watch` crate)
 cargo run
+
+# Run tests (workspace members: `.` and `paywall` — mls-wasm is NOT a member, see above)
+cargo test
 
 # Format and lint
 cargo fmt
@@ -110,6 +135,8 @@ This updates `.sqlx/` for compile-time query validation.
 - `persona_tab_permissions` (013): runtime permissions matrix — which tabs each role sees in the shared dashboard shell.
 - `support_tickets.due_date` (011): server-computed deadline for tickets, color-coded in Tech Admin's ticket-deadline calendar.
 - `audit_logs` (012): structured event log for security/compliance (login failures, account creation, escalations, etc.).
+- `account_badges` (015): supersedes the lawyer-only `lawyer_badges` — role-agnostic badge table (`badge_type` enum: `lawyer`/`end_user`/`tech_admin`/`paralegal`/`super_admin`). `nostr_event_id` is populated for lawyers only; see [Account Badges](#account-badges).
+- `persona_tab_permissions` `badge` tab_key (016): lets Super Admin/Tech Admin/Paralegal see their own badge from the shared dashboard shell (UI visibility only — the underlying `GET /api/account/badge` is self-scoped by JWT regardless of this matrix).
 
 ## Directory Structure
 
@@ -144,6 +171,7 @@ webrtc/
 │   │   ├── components/             # JWT validation, query builders, Nostr verification
 │   │   └── structs/                # Request/response DTOs, user types
 │   └── Cargo.toml
+├── mls-wasm/                        # Standalone Rust crate (NOT in src-rust's workspace) — MLS/Marmot chat engine compiled to WASM via wasm-pack; output lands in src/mls-wasm-pkg/
 ├── db/
 │   └── dump.sql                    # PostgreSQL schema & initial data
 ├── postman/
@@ -293,10 +321,31 @@ Key patterns to preserve when touching this code:
 - **DB-polling worker model**: `start_screening_worker` / `start_affidavit_worker` are spawned background tasks that poll for queued rows, run inference, and write results back. Tunable via `*_WORKER_POLL_MS`, `*_MAX_CONCURRENCY`, `*_INFERENCE_TIMEOUT_SECS`.
 - **Two orthogonal status columns** on submission tables: `processing_state` (`queued`→`running`→`completed`/`failed`, machine-owned by the worker) vs. `status` (`pending`/`approved`/`rejected`, the human reviewer's decision). Don't conflate them — the ML result is advisory; a human still approves/rejects.
 
+### MLS/Marmot Chat
+
+1:1 async chat between a client and their lawyer (`LawyerMessages.tsx`, outside the video room) is **end-to-end encrypted** using MLS (Messaging Layer Security) over Nostr relays — this is a distinct system from the in-room session chat below, and superseded an earlier NIP-04/NIP-17 Nostr-DM design (see `webrtc/docs/chat-architecture-decision.md` → `chat-marmot-decision.md` → `chat-marmot-epic.md` for the pivot history). Full write-up: `webrtc/docs/mls-chat-architecture.md`.
+
+- **Where the crypto happens**: `webrtc/mls-wasm` — a standalone Rust crate (not in the `src-rust` workspace) built on `mdk-core` (MIT-licensed Marmot Development Kit) + `OpenMLS`, compiled to WASM via `wasm-pack`. Deliberately built on the MIT `mdk-core` toolkit rather than the AGPL `whitenoise-rs` app core, to avoid AGPL license contamination in a proprietary product.
+- **One engine per logged-in user, not per conversation**: `mlsEngineShared.ts`'s `getSharedMlsSession()` holds every conversation for that user in a single in-memory engine.
+- **Persistence via IndexedDB snapshot export**: the vendored storage layer (`mls-wasm/src/storage/`, copied from the upstream MLS library since it didn't ship save/restore) exposes `export_snapshot_bytes()` / snapshot-restore; the JS side (`mlsEngine.ts`, `mlsStateCache.ts`) persists the whole engine state to IndexedDB (one row per npub) and rebuilds it on page reload instead of starting empty. If you're debugging "chat works but history disappears on reload," start here — this exact bug (welcome/invite IDs reused from a placeholder, plus reconnect never re-hydrating history into the UI) was already found and fixed once; see `webrtc/docs/persistence-explained.txt`.
+- **The backend never sees message content** — not plaintext, not ciphertext. `src-rust/src/components/api/chat.rs` only tracks that two accounts have a conversation (`conversations(user_a_id, user_b_id)`), never what was said. Nostr relays are dumb pipes for encrypted blobs.
+- **Known gaps** (per the architecture doc, not yet hardened): IndexedDB stores MLS private key material in plaintext (no at-rest encryption yet); no multi-device/multi-tab support for one account; old key packages/invites accumulate on public relays since Nostr has no delete.
+- **Relevant files**: `mlsEngine.ts`, `mlsEngineShared.ts`, `mlsChatSocket.ts` (handshake + history replay), `mlsTransport.ts` (relay I/O), `mlsStateCache.ts` (IndexedDB), `chatCache.ts`. Jest mocks the wasm-pack output via `mlsWasmMock.ts` (see [MLS/Marmot Chat (WASM crate)](#mlsmarmot-chat-wasm-crate) above for build/test commands).
+
+### Account Badges
+
+Every **vouched-for** role — Contact Lawyer, Tech Admin, Paralegal, Super Admin — gets a **platform badge**: a server-authoritative PostgreSQL record (`account_badges` table, migration 015, closed enum narrowed by migration 017) plus a generated JPEG. **End-users do not get a badge** (removed 2026-07-24 — self-registration vouches for nothing, so the badge attested no real standing). Contact Lawyers additionally get a **Nostr badge**: a Host-signed, relay-portable, addressable (kind 30777, parameterized-replaceable) custom event, published to public relays and cryptographically verifiable against the issuing Host's key; internal/privileged roles are never broadcast to public relays at all. This generalizes an original lawyer-only badge feature (`lawyer_badges`, superseded by `account_badges`). Full spec: `lawyer-badge-architecture.md` (root level).
+
+- **Issuance is tied to existing account-lifecycle touchpoints, never a client-supplied field**: lawyers get theirs in `approve_lawyer()` on Super Admin **or Paralegal** approval; Tech Admin/Paralegal at `redeem_invite()` (the invite token itself is the trust gate) with a lazy `_if_absent` backfill on login for accounts that predate the hook; Super Admin is seeded/lazy on first login (same `_if_absent` helper). Badge generation is **best-effort and non-fatal** — a failure here must never block the underlying account action.
+- **Storage**: the badge image is a base64 `data:image/jpeg;base64,...` string in a `TEXT` column (same pattern as `profile_pic_url`, `affidavit_key`), not a blob store. S3 is disabled in production; object storage is migrating to GCS, not being re-enabled on S3 — the badge migration path is base64 → GCS object key in the same column, no new storage infra.
+- **Nostr kind is proprietary and the federation is intentionally closed** — not a NIP-58 migration candidate. The Global Server Directory and lawyer multi-homing are designed to work only between MIL - Online instances (including white-labelled ones under a firm's own branding), so a kind third-party Nostr apps don't recognize is a feature, not a gap.
+- **Lawyer badge issuance is server-side only, from `approve_lawyer()`** — `services::badge_issuance::attempt_account_badge()` (platform layer) and `services::nostr_badge::publish_lawyer_badge()` (Nostr layer, Host-signed, `HOST_OPERATOR_NSEC`) fire together from that one chokepoint. There is no client-callable signing endpoint.
+- **Relevant files**: `badge_generator.rs` (`generate_badge_image()`, 800×500 JPEG, per-role label/accent), `api/badge.rs` (`GET /api/account/badge`, self-scoped by JWT; `GET /api/lawyers/badge` kept as a thin alias), `badge_issuance.rs`, `nostr_badge.rs`, frontend `src/components/Badge/AccountBadgePage.tsx` + `ProfileSettings/components/ProfileBadge.tsx` (both lawyer/staff-only — no client access).
+
 ### Other backend services
 
-- **Chat encryption at rest** (`message_crypto.rs`): chat is stored as AES-256-GCM ciphertext + per-message nonce (`chat_messages.content_ciphertext` / `content_nonce`). The server holds the key (`CHAT_ENCRYPTION_KEY`, 32-byte hex) and decrypts on demand. **This is NOT end-to-end** — the platform can read chat (for compliance/audit export).
-- **Badge generation** (`badge_generator.rs`): renders lawyer verification badges as images (backs `lawyer_badges`).
+- **Chat encryption at rest** (`message_crypto.rs`): the separate **in-room session chat** (the `Chat/ChatSidebar` shown during a live video/document session, not the async client↔lawyer MLS chat above) is stored as AES-256-GCM ciphertext + per-message nonce (`chat_messages.content_ciphertext` / `content_nonce`). The server holds the key (`CHAT_ENCRYPTION_KEY`, 32-byte hex) and decrypts on demand. **This is NOT end-to-end** — the platform can read this chat (for compliance/audit export). Don't confuse it with the MLS chat, which the backend genuinely cannot read.
+- **Badge generation** (`badge_generator.rs`): renders lawyer verification badges as images — see [Account Badges](#account-badges) above.
 - **Payments**: beyond the Lightning `paywall-server`, the main backend has a **BTCPay on-chain** flow (`btcpay_onchain_payments`, `invoices` tables). Timestamps here use `chrono::DateTime<Utc>` / `timestamptz`.
 
 ### Escalation & Ticketing (support ticket system)

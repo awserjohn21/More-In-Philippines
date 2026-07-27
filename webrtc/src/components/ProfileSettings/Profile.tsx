@@ -153,7 +153,13 @@ function Profile() {
                         <Tab icon={<RouterIcon />} iconPosition="start" label="Relays" sx={tabSx} />
                         <Tab icon={<StorageIcon />} iconPosition="start" label="Servers" sx={tabSx} />
                         <Tab icon={<BoltIcon />} iconPosition="start" label="Lightning" sx={tabSx} />
-                        <Tab icon={<MilitaryTechIcon />} iconPosition="start" label="Badge" sx={tabSx} />
+                        {/* Badge is lawyer-only: the end-user badge was removed 2026-07-24.
+                            Safe to gate positionally — Badge is the last tab a client would
+                            see, and the two tabs after it are already isLawyer-gated, so
+                            hiding it shifts no indices for either role. */}
+                        {isLawyer && (
+                            <Tab icon={<MilitaryTechIcon />} iconPosition="start" label="Badge" sx={tabSx} />
+                        )}
                         {isLawyer && (
                             <Tab icon={<CalendarMonthIcon />} iconPosition="start" label="Pro Bono" sx={tabSx} />
                         )}
@@ -187,7 +193,7 @@ function Profile() {
                         {activeTab === 2 && <RelaySettings />}
                         {activeTab === 3 && <ServerSettings />}
                         {activeTab === 4 && <LightningSettings />}
-                        {activeTab === 5 && <ProfileBadge />}
+                        {activeTab === 5 && isLawyer && <ProfileBadge />}
                         {activeTab === 6 && isLawyer && lawyerId !== null && (
                             <ProBonoCodeManager lawyerId={lawyerId} />
                         )}

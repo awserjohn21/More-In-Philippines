@@ -19,6 +19,7 @@ use crate::components::authentication::global_auth::{
 };
 use crate::components::enums::auth::TokenType;
 use crate::components::services::audit_log::{log_event, LogEventParams};
+use crate::components::services::badge_issuance::attempt_account_badge_if_absent;
 use crate::components::structs::auth::{ChallengeStore, VerifyLoginRequest};
 
 use actix_web::cookie::{
@@ -131,6 +132,14 @@ pub async fn verify_tech_admin_login(
     if user.approval_status == "rejected" {
         return error_response(StatusCode::FORBIDDEN, "Account rejected", "REJECTED");
     }
+
+    // Backfill: badges are normally issued at invite redemption
+    // (`api::user_invites::redeem_invite`), but tech admins created before that
+    // hook existed have no badge and no other path to ever get one — their
+    // invite has already been redeemed. `_if_absent` is a no-op once a badge
+    // exists, so this is safe on every login (mirrors the same lazy pattern
+    // already used for super_admin in `super_admin_auth.rs`).
+    attempt_account_badge_if_absent(pool.get_ref(), &user.npub, "tech_admin").await;
 
     let access_token = match create_jwt_with_head(
         user.npub.clone(),

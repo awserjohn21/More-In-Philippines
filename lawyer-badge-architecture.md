@@ -10,6 +10,31 @@
 > Original lawyer-only plan confirmed 2026-05-29 ([redacted]);
 > generalized 2026-07-22.
 
+> **Status update (2026-07-27).** The generalization described in this doc is
+> **implemented and shipping**: C1 and C2 (below) are both fixed, `account_badges`
+> (migration 015) is live, `GET /api/account/badge` is the primary read endpoint,
+> and per-role issuance is wired at every touchpoint this doc specifies. Two
+> changes landed on top of the original plan:
+> - **The End-user badge was removed entirely** (demo-day decision, 2026-07-24).
+>   Self-registration vouches for nothing, so the badge attested no real
+>   standing. Badges now cover **lawyer, tech_admin, paralegal, super_admin**
+>   only; `badge_type` is a four-value enum (migration 017). Tech Admin,
+>   Paralegal, and Super Admin badges are all issued **automatically** with no
+>   human-approval gate (invite redemption / lazy first login are themselves the
+>   trust gate) — only the lawyer badge has an approval step, because only
+>   lawyer applications require vetting.
+> - **The Nostr layer's event kind changed from 10777 to 30777**, and its tag
+>   set was trimmed (2026-07-27). See the rewritten
+>   [Nostr Badge Layer](#nostr-badge-layer) section — the original kind was a
+>   correctness bug (it silently capped each Host to one live lawyer badge) that
+>   had never actually been exercised end-to-end (`nostr_event_id` was NULL for
+>   every issued lawyer badge until this fix).
+>
+> Sections below keep their original (2026-07-22) wording where still accurate,
+> with inline notes marking what shipped differently or is now resolved. Treat
+> `FIXED`/`SHIPPED` markers as authoritative over any "present defect" or
+> "blocking" framing that follows them in the same section.
+
 > **Corrections in this revision (2026-07-22, verified against the live `webrtc/`
 > code).** Badges are now a required feature (dropped all "scope creep" framing).
 > **Scope decided:** platform badge for every Host-local role; Nostr attestation
@@ -98,13 +123,15 @@ vouches for it. These are existing account-lifecycle touchpoints — the badge h
 is added alongside the existing write, best-effort, exactly as `approve_lawyer()`
 does. Only the Contact Lawyer additionally gets a **Nostr** badge.
 
+> **SHIPPED (2026-07-27).** Table reflects the current, live issuance map. The
+> End-user row is removed — see the status update at the top of this doc.
+
 | Role | Issuance trigger | Backend touchpoint (existing) | Badge label | Nostr layer? | Gate before issuance |
 |---|---|---|---|---|---|
-| **Contact Lawyer** | Super Admin approves the application | `approve_lawyer()` (`lawyer_onboarding.rs:238`) | `VERIFIED LAWYER` | **Yes** | **Human approval — issued IFF approved** (see [C2](#present-defects-fix-first)) |
-| **End-user** | Self-registration completes | `register_user()` (`authentication/global_auth.rs`) | `END-USER` | No | None — issued at account creation |
-| **Tech Admin** | Invite redeemed | `redeem_invite()` (`api/user_invites.rs`) | `TECH ADMIN` | No | Invite token *is* the gate (Super Admin issued it) |
-| **Paralegal** | Invite redeemed | `redeem_invite()` (`api/user_invites.rs`) | `PARALEGAL` | No | Invite token *is* the gate |
-| **Super Admin** | DB seed / first authenticated login (lazy) | seed migration or login path | `SUPER ADMIN` | No | N/A — seeded, out-of-band trust |
+| **Contact Lawyer** | Super Admin **or Paralegal** approves the application | `approve_lawyer()` (`api/lawyer_onboarding.rs`) | `VERIFIED LAWYER` | **Yes** | **Human approval — issued IFF approved** (fixed; see C2) |
+| **Tech Admin** | Invite redeemed; lazy backfill on login for pre-existing accounts | `redeem_invite()` (`api/user_invites.rs`); `attempt_account_badge_if_absent()` in `verify_tech_admin_login` | `TECH ADMIN` | No | Invite token *is* the gate (Super Admin issued it) — automatic, no approval step |
+| **Paralegal** | Invite redeemed; lazy backfill on login for pre-existing accounts | `redeem_invite()` (`api/user_invites.rs`); `attempt_account_badge_if_absent()` in `verify_paralegal_login` | `PARALEGAL` | No | Invite token *is* the gate — automatic, no approval step |
+| **Super Admin** | First authenticated login (lazy) | `attempt_account_badge_if_absent()` in `verify_super_admin_login` | `SUPER ADMIN` | No | N/A — seeded, out-of-band trust — automatic |
 
 Key principle carried from the ticketing system: **the badge's role is bound
 from server-side state (JWT claims / the row being written), never from a
@@ -114,71 +141,83 @@ ASVS V4 / OWASP A01).
 
 ### Generalized schema — `account_badges`
 
-Rename/supersede `lawyer_badges` with a role-agnostic table. The lawyer row
-shape is preserved; a `badge_type` column carries the role, and the
-lawyer-specific `submission_id` FK becomes nullable (only lawyers have an
-affidavit submission).
+> **SHIPPED** (`db/migrations/015_account_badges.sql`, narrowed by
+> `017_remove_end_user_badge.sql`). Schema below is the actual live table, not a
+> proposal — differs from the original sketch in PK type, index shape, and the
+> enum (four roles, not five).
+
+`account_badges` supersedes `lawyer_badges`. The lawyer row shape is preserved;
+a `badge_type` column carries the role, and the lawyer-specific `submission_id`
+FK is nullable (only lawyers have an affidavit submission).
 
 ```sql
--- 0XX_account_badges.sql  (supersedes 004_lawyer_badges.sql)
+-- db/migrations/015_account_badges.sql + 017_remove_end_user_badge.sql
 CREATE TABLE IF NOT EXISTS public.account_badges (
-    id             SERIAL       PRIMARY KEY,
+    id             BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
     npub           TEXT         NOT NULL,
-    badge_type     TEXT         NOT NULL,   -- 'lawyer' | 'end_user' | 'tech_admin' | 'paralegal' | 'super_admin'
+    badge_type     TEXT         NOT NULL,   -- 'lawyer' | 'tech_admin' | 'paralegal' | 'super_admin'
     issued_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     badge_image    TEXT         NOT NULL,   -- base64 data URL (or GCS object key when enabled)
     submission_id  BIGINT,                  -- lawyers only; NULL otherwise
     badge_version  SMALLINT     NOT NULL DEFAULT 1,
-    nostr_event_id VARCHAR(64),             -- kind 10777 event ID (hex); lawyers only, NULL for other roles
-    revoked_at     TIMESTAMPTZ,             -- NULL = active (see Q1)
-    CONSTRAINT account_badges_npub_key UNIQUE (npub),
+    nostr_event_id VARCHAR(64),             -- kind 30777 event ID (hex); lawyers only, NULL for other roles
+    revoked_at     TIMESTAMPTZ,             -- NULL = active
+    CONSTRAINT account_badges_badge_type_check
+        CHECK (badge_type IN ('lawyer', 'tech_admin', 'paralegal', 'super_admin')),
     FOREIGN KEY (npub)
         REFERENCES public.users(npub) ON DELETE CASCADE,
     FOREIGN KEY (submission_id)
         REFERENCES public.affidavit_screening_submissions(id) ON DELETE SET NULL
 );
+-- One ACTIVE badge per account; re-issue REVOKES the old row (retaining
+-- history) and INSERTs a fresh one, so this is a partial unique index rather
+-- than a plain UNIQUE(npub) — see Q1's resolution below.
+CREATE UNIQUE INDEX uq_account_badges_active
+    ON public.account_badges (npub) WHERE revoked_at IS NULL;
 ```
 
 Notes:
-- `UNIQUE (npub)` keeps one active badge per account; re-issue is an UPSERT that
-  bumps `badge_version` (matches the shipped lawyer behavior).
+- **Re-issue model (Q1 resolved): revoke + reissue for every role.** All badges
+  now share one model — the old active row is stamped `revoked_at` and a new row
+  is inserted, retaining full history (Security Plan §3.5 offboarding). The
+  original per-role split (UPSERT for end-user, revoke+reissue for privileged
+  roles) no longer applies since the end-user badge was removed.
 - `ON DELETE CASCADE` on `npub` satisfies the Security Plan retirement rule
   (§2.5): badge is destroyed with the account; the npub may persist only in
   audit logs as a bare identifier.
-- `badge_type` is written from server-side role, never from the request body.
-  It is a closed enum over the Host-local roles above (no `maintainer`).
+- `badge_type` is written from server-side role, never from the request body
+  (`services/badge_issuance.rs::VALID_BADGE_TYPES`, checked before every insert).
+  It is a closed enum over the four vouched-for roles (no `end_user`,
+  no `maintainer`).
 - `nostr_event_id` is populated for **Contact Lawyers only**; it stays NULL for
   every other role by design (no Nostr layer for internal roles).
-- FKs verified against the current schema: `users.npub` is UNIQUE and
-  `affidavit_screening_submissions.id` is BIGINT, so both references are valid.
-- **Migration approach:** keep `lawyer_badges` readable, or migrate rows into
-  `account_badges` with `badge_type='lawyer'`. Prefer a view or a data-copy
-  migration so the shipped `GET /api/lawyers/badge` keeps working during
-  transition. Follow the idempotent `IF NOT EXISTS` / `DO $$ ... EXCEPTION`
-  style of the existing migrations. *(Schema-versioning note: the paralegal
-  `is_paralegal` column currently lives only in the live/dev DB and the sqlx
-  offline cache, not in a checked-in migration — worth closing that gap when this
-  migration lands.)*
+- `lawyer_badges` is kept readable; `GET /api/lawyers/badge` remains a thin
+  alias reading from `account_badges` (not the old table) during the transition.
+- The paralegal `is_paralegal` column and its gap versus the checked-in
+  migrations were closed alongside this work (`db/migrations/010`,
+  `webrtc/db/dump.sql`).
 
 ### Generalized generation
 
-`generate_badge_image()` already takes `(full_name, npub, issued_at)`. Add a
-`badge_type` (or a `label` + accent color) parameter so the header text and
-accent vary by role while the layout, fonts, and border stay identical:
+> **SHIPPED** (`services/badge_generator.rs`).
+
+`generate_badge_image(full_name, npub, issued_at, badge_type)` takes a
+`badge_type` parameter; header text and accent color vary by role while the
+layout, fonts, and border stay identical:
 
 ```
 generate_badge_image(full_name, npub, issued_at, badge_type)
-  → header label per role (VERIFIED LAWYER / END-USER / TECH ADMIN / …)
-  → optional per-role accent color (gold stays the default MIL - Online mark)
+  → header label per role (VERIFIED LAWYER / TECH ADMIN / PARALEGAL / SUPER ADMIN)
+  → per-role accent color (gold for lawyer, teal/steel/amber for staff roles)
 ```
 
-The pure-function, testable-in-isolation shape is preserved. The existing
-`badge_generates_nonempty_jpeg` test extends to one case per role.
+The pure-function, testable-in-isolation shape is preserved. The
+`badge_generates_nonempty_jpeg_per_role` test covers all four roles (the
+End-user case was removed with the badge itself).
 
 ### Generalized endpoint
 
-Collapse the lawyer-specific route into a role-agnostic one that returns the
-**caller's own** badge, scoped by `claims.sub` (npub):
+> **SHIPPED** (`api/badge.rs`).
 
 ```
 GET /api/account/badge         → caller's own badge (any authenticated role)
@@ -186,11 +225,15 @@ GET /api/account/badge         → caller's own badge (any authenticated role)
   404 { error: "Badge not yet issued", code: "NOT_FOUND" }
 ```
 
-- Keep `GET /api/lawyers/badge` as a thin alias during transition (already
-  shipped and referenced by any lawyer UI).
-- The query stays `WHERE npub = claims.sub` — a user can only ever read their
-  own badge. Cross-account reads (an admin viewing someone's badge) require a
-  separate, role-gated admin endpoint and must be audit-logged.
+- `GET /api/lawyers/badge` remains a thin alias reading from `account_badges`
+  during the transition (already shipped and referenced by the lawyer UI).
+- The query is `WHERE npub = claims.sub` — a user can only ever read their own
+  badge. Cross-account reads (an admin viewing someone's badge) would require a
+  separate, role-gated admin endpoint and audit logging; none exists today.
+- Frontend access is role-gated at the route level: `Routes.tsx`'s `/badge`
+  `allowedRoles` is `["lawyer", "super_admin", "tech_admin", "paralegal"]` — no
+  `"client"` (2026-07-27, following the end-user badge removal), and the shared
+  `Profile.tsx` tab is gated on `isLawyer` for the same reason.
 
 ---
 
@@ -199,46 +242,47 @@ GET /api/account/badge         → caller's own badge (any authenticated role)
 This section maps the badge system onto `docs/plan-docs/MIL-Online Security.md`.
 It is the primary addition of this revision.
 
-### Present defects (fix first)
+### Present defects — BOTH FIXED (2026-07-27)
 
-Two issues exist in the shipping code today and undercut the doc's own
-access-control claims. They are the real false-attestation hole and must be fixed
-before — or alongside — the generalization. Fixing publish *timing* while the
-signing endpoint stays open closes nothing.
+> Kept below for the audit trail / rationale. Neither defect exists in the
+> current code.
 
-- **C1 — `POST /api/badge` is unauthenticated.** The route is registered bare at
-  `main.rs:377` with no `bearer_auth_middleware` and no role guard, unlike the
-  wrapped `/lawyers/badge` (`main.rs:341-346`). Anyone can obtain an
-  `AUTODRAFTER_SECRET`-signed kind-10777 event asserting **any role** — an open
-  attestation oracle. **Fix:** register it under the authenticated scope with a
-  role guard, binding the signed role from JWT claims / the DB row, never the
-  request body. Better: fold signing into the server-side, post-gate issuance
-  flow so no standalone client-callable signing endpoint exists at all.
+Two issues existed in the shipping code and undercut the doc's own
+access-control claims — the real false-attestation hole.
 
-- **C2 — A lawyer badge must be issued if and only if the Super Admin approves
-  the application.** The authoritative signal is `users.approval_status =
-  'approved'`, written only by `approve_lawyer()` (`lawyer_onboarding.rs:225`;
-  route `POST /api/superadmin/lawyers/{npub}/approve`). The AI **lawyer
+- **C1 — FIXED. `POST /api/badge` was unauthenticated.** The route was
+  registered bare with no `bearer_auth_middleware` and no role guard. Anyone
+  could obtain an `AUTODRAFTER_SECRET`-signed kind-10777 event asserting **any
+  role** — an open attestation oracle. **Fix applied:** the standalone endpoint
+  and its handler (`sign_lawyer`) were **removed entirely**, not just gated —
+  `main.rs` carries an explicit comment noting the removal. Badge signing is
+  now server-side only, driven from `approve_lawyer()`'s success arm. The
+  orphaned helper functions this left behind (`verify_attribute`,
+  `hash_metadata`, `sign_hash`, `create_secp` in `lawyer_auth.rs`) were deleted
+  2026-07-27 — none had any remaining caller.
+
+- **C2 — FIXED. A lawyer badge is issued if and only if the Super Admin (or
+  Paralegal) approves the application.** The authoritative signal is
+  `users.approval_status = 'approved'`, written only by `approve_lawyer()`
+  (route `POST /api/superadmin/lawyers/{npub}/approve`). The AI **lawyer
   screening** (affidavit + certificate ONNX workers) is **advisory only** — it
   writes the machine `processing_state` (`queued`→`running`→`completed`) and
   compliance fields, and **never** the approve/reject verdict
-  (`affidavit_processor.rs` does not touch `status`), so it must **not** gate
-  issuance. Three things currently break the rule and must be fixed together:
-  1. `register_user()` inserts lawyers as `'approved'` at signup
-     (`global_auth.rs:39-49`, `// TEMPORARY`) → change to `'pending'` for
-     lawyers, so `approve_lawyer()` is the real gate.
-  2. The Nostr kind-10777 badge is published **client-side at signup,
-     pre-approval** (`accountCreation.tsx:106-118`, `faceVerification.tsx:89-98`)
-     → remove/neutralize; never publish at signup.
-  3. Drive **both** the platform badge and the Nostr publish from the single
-     server-side chokepoint — the `Ok(_)` success arm of `approve_lawyer()`
-     (`lawyer_onboarding.rs:237-246`), where `attempt_badge_generation()` already
-     sits (`:238`).
-  - **Open point:** the approve route is guarded by
-    `require_super_admin_or_paralegal`, so a **Paralegal can also approve**.
-    Confirm whether Paralegal approval likewise issues the lawyer badge
-    (consistent with their firm-wide vetting role) or whether issuance is
-    restricted to Super Admin approval only.
+  (`affidavit_processor.rs` does not touch `status`), so it does not gate
+  issuance. The three fixes landed together:
+  1. `register_user()` now inserts lawyers as `'pending'` at signup (clients
+     stay `'approved'`), so `approve_lawyer()` is the real gate.
+  2. The Nostr badge publish was removed from the client-side signup flow
+     (`accountCreation.tsx`, `faceVerification.tsx`); `publishBadge()` in
+     `NostrUtilsMan.ts` had zero remaining callers and was deleted 2026-07-27.
+  3. Both the platform badge (`attempt_account_badge`) and the Nostr publish
+     (`publish_lawyer_badge`) fire together from the `approve_lawyer()` success
+     arm.
+  - **Open point resolved:** the approve route is guarded by
+    `require_super_admin_or_paralegal`, and **Paralegal approval does issue the
+    lawyer badge** — the route's role guard is treated as the gate, with no
+    additional restriction to Super Admin only. This is an intentional decision,
+    not an oversight, consistent with Paralegal's firm-wide vetting role.
 
 ### Access control — ASVS V4 / OWASP A01 (Broken Access Control)
 
@@ -248,8 +292,8 @@ signing endpoint stays open closes nothing.
   the requester's identity."
 - **Server-bound role.** `badge_type` is derived from the account row / JWT
   role at issuance time, never from client input — the same rule the ticketing
-  system applies to `reporter_role`. Prevents privilege-label forgery. (Note this
-  invariant is currently violated by C1 above until `/api/badge` is gated.)
+  system applies to `reporter_role`. Prevents privilege-label forgery. (C1 fixed
+  — there is no longer a client-callable signing endpoint at all.)
 - **Admin actions gated.** Any cross-account badge view, manual (re)issue, or
   revoke is gated behind the existing role guards (`require_super_admin_role`,
   or inline `require_head_tech_admin` where relevant). No frontend-only gating.
@@ -276,25 +320,20 @@ signing endpoint stays open closes nothing.
   rest, and unlocked by the user's password** for server-side signing during the
   session. User Stories Rev. 6 confirms this **server-side nsec-unlock session
   model** as the chosen direction (Security §6 still lists it as open — doc
-  drift). The **current** Nostr badge flow publishes kind 10777 from the client
-  using the lawyer's nsec (`publishBadge` in `NostrUtilsMan.ts:100`, called from
-  `accountCreation.tsx` / `faceVerification.tsx`). Under the chosen session model
-  this publication **moves server-side** (Actix signs *and* publishes during the
-  authenticated session), so the nsec is never handled outside the defined
-  key-management path. This is realized by C2 item 3 (publish from the
-  `approve_lawyer()` chokepoint).
+  drift). **FIXED:** the Nostr publish is now entirely server-side
+  (`services/nostr_badge.rs::publish_lawyer_badge`), signed with the **Host
+  operator key** (`HOST_OPERATOR_NSEC`) rather than the lawyer's nsec at all —
+  the lawyer's own nsec is never involved in badge publication. The client-side
+  `publishBadge()` (which used the lawyer's nsec) has been deleted.
 
-### Timing (symptom of C1/C2, not a separate defect)
+### Timing — FIXED (was a symptom of C1/C2, not a separate defect)
 
-- Today kind 10777 is published at the **last step of signup — before** Super
-  Admin approval (`accountCreation.tsx:106-118`, `faceVerification.tsx:89-98`).
-  This broadcasts an MIL-Online-attested lawyer claim for an unvetted account —
-  a **false-attestation window** against the threat model's "Rogue/Malicious
-  Lawyer" concern.
-- This is a **symptom** of C1 (open oracle) and C2 (bypassed gate), not a
-  standalone issue: publishing only "post-gate" does nothing while the oracle
-  stays open. The fix is C2 items 1–3 — issue both layers only from the
-  `approve_lawyer()` success arm, server-side.
+- Previously kind 10777 was published at the **last step of signup — before**
+  Super Admin approval, broadcasting an MIL-Online-attested lawyer claim for an
+  unvetted account — a false-attestation window against the threat model's
+  "Rogue/Malicious Lawyer" concern. **Fixed** alongside C1/C2: both badge layers
+  now issue only from the `approve_lawyer()` success arm, server-side, and the
+  client-side signup publish was removed.
 
 ### Logging & monitoring — ASVS V7 / OWASP A09
 
@@ -326,19 +365,20 @@ signing endpoint stays open closes nothing.
 
 ### Summary mapping
 
-| Badge concern | Security Plan anchor | Control |
-|---|---|---|
-| `/api/badge` signing endpoint (C1) | ASVS V4 / A01, §2.3 | **must gate** — currently unauthenticated; bind role from JWT |
-| Read only your own badge | ASVS V4 / A01, §2.3 | `WHERE npub = claims.sub`; no IDOR param |
-| Role label integrity | ASVS V4 / A01 | `badge_type` from server state, not request |
-| Lawyer badge issued IFF approved (C2) | ASVS V4, threat model | issue both layers only from `approve_lawyer()`; insert `'pending'` at signup |
-| Admin (re)issue / revoke | ASVS V4, §2.3 | role-guard middleware + audit log |
-| PII in badge image | ASVS V6 / A02, §2.4 | plaintext, out of (not-yet-shipped) pgcrypto scope — recorded decision |
-| Nostr signing key | §2.5, §3.2 | `AUTODRAFTER_SECRET` never logged; two-tier custody (directory only) |
-| nsec handling for publish | §2.5, §6 | server-side signing/publish under the chosen session model |
-| Pre-approval attestation | Threat model | symptom of C1/C2 — issue only from the approval chokepoint |
-| Issuance/revocation trail | ASVS V7 / A09, §2.8 | `log_event()` badge.* entries |
-| Deletion | §2.5 retirement | `ON DELETE CASCADE`, npub-only in logs |
+| Badge concern | Security Plan anchor | Control | Status |
+|---|---|---|---|
+| `/api/badge` signing endpoint (C1) | ASVS V4 / A01, §2.3 | endpoint removed entirely; signing is server-side only | **FIXED** |
+| Read only your own badge | ASVS V4 / A01, §2.3 | `WHERE npub = claims.sub`; no IDOR param | shipped |
+| Role label integrity | ASVS V4 / A01 | `badge_type` from server state, not request | shipped |
+| Lawyer badge issued IFF approved (C2) | ASVS V4, threat model | issue both layers only from `approve_lawyer()`; insert `'pending'` at signup | **FIXED** |
+| Admin (re)issue / revoke | ASVS V4, §2.3 | role-guard middleware + audit log | shipped (issue); revoke has no admin entrypoint yet |
+| PII in badge image | ASVS V6 / A02, §2.4 | plaintext, out of (not-yet-shipped) pgcrypto scope — recorded decision | shipped |
+| Nostr signing key | §2.5, §3.2 | `AUTODRAFTER_SECRET` never logged; two-tier custody (directory only) | shipped |
+| nsec handling for publish | §2.5, §6 | server-side signing/publish; Host operator key, never the lawyer's nsec | **FIXED** |
+| Pre-approval attestation | Threat model | issue only from the approval chokepoint | **FIXED** |
+| Issuance/revocation trail | ASVS V7 / A09, §2.8 | `log_event()` badge.* entries | shipped |
+| Deletion (platform layer) | §2.5 retirement | `ON DELETE CASCADE`, npub-only in logs | shipped |
+| Deletion (Nostr layer) | §2.5 retirement | structurally unenforceable on public relays — permanent once broadcast; in-band `status` supersession is the best available mitigation | open, mitigated (see Nostr Badge Layer) |
 
 ---
 
@@ -347,13 +387,82 @@ signing endpoint stays open closes nothing.
 *(Applies to **Contact Lawyers only**. The attestation tag carries the account's
 role rather than hardcoding `is_lawyer`.)*
 
-**Event kind:** custom kind **10777** — proprietary, **not** part of any NIP.
+> **Rewritten 2026-07-27.** This section originally proposed kind 10777 and
+> flagged a future NIP-58 migration as an open decision. Both have changed:
+> the kind is now **30777** (a correctness fix, not a stylistic one — see
+> below), and NIP-58 migration is **explicitly rejected**, not merely deferred.
+
+**Event kind:** custom kind **30777** — proprietary, **not** part of any NIP.
 The official standard is **NIP-58** (kind 30009 badge definition, kind 8 award,
-kind 10008 profile badges, kind 30008 badge set). Kind 10777 works as a
-closed-system attestation within MIL - Online but is invisible to other Nostr
-clients. Migrating to NIP-58 would make the lawyer badge natively verifiable by
-any Nostr client — a future decision, not a blocker. (NIP-58's issuer-pubkey
-model also fits the Host-signed decision below.)
+kind 10008 profile badges, kind 30008 badge set).
+
+**DECIDED (2026-07-27): closed federation, no NIP-58 migration.** The Global
+Server Directory and lawyer multi-homing are designed to work **only between
+MIL - Online instances** — including white-labelled ones running under a firm's
+own branding. Worked example: Lawyer A registers with *Gaming Firm* and *Baller
+Firm*, both MIL - Online Hosts; he exists on both firms' servers, and each Host
+independently vouches for him. Verification is Host-to-Host within that
+federation, bootstrapped by the directory — not by any third-party Nostr
+client. Kind 30777 being unrecognised by third-party Nostr apps (Damus,
+Amethyst, Primal, Snort, YakiHonne, …) is therefore a **feature, not a defect**:
+it keeps a legal credential from being rendered as a bare "VERIFIED LAWYER"
+claim inside apps that cannot qualify the issuer, jurisdiction, or liability
+behind it. This **supersedes** the original "NIP-58 migration is a tracked
+future decision, not a blocker" framing — it is now a rejected option, not a
+deferred one.
+
+*(Comparative research, requested separately: YakiHonne, a large Nostr client,
+implements no NIP-58 badges at all — zero hits for kinds 30009/8/10008/30008
+across its GitHub org. Its "badges" are activity-point gamification tiers
+(Bronze/Silver/Gold/Platinum), and its actual identity verification is NIP-05.
+Neither is a precedent for role attestation; if anything it reinforces treating
+badging as a closed-federation credential rather than an open-ecosystem one.)*
+
+**Why the kind changed from 10777 to 30777 — a correctness bug, not a style
+choice.** Kinds 10000–19999 are NIP-01 **replaceable**: a relay stores only the
+latest event per `(pubkey, kind)`. Every lawyer badge is authored by the same
+**Host operator key**, and the kind was a constant — so **every lawyer on a
+Host shared one slot**. Approving a second lawyer would silently evict the
+first lawyer's attestation from the relays. This broke the Gaming Firm / Baller
+Firm scenario directly, and was **never caught in testing** because
+`nostr_event_id` was NULL for every lawyer badge issued before this fix — the
+publish had never actually succeeded end-to-end in this environment.
+**Fix:** kinds 30000–39999 are **parameterized-replaceable** — relays key on
+`(pubkey, kind, d)` — so adding `["d", "<lawyer hex pubkey>"]` gives each
+*(Host, lawyer)* pair its own slot. This borrows only NIP-01's addressable-kind
+*mechanic*; it is not a NIP-58 adoption, and the kind stays proprietary.
+
+**Privacy assessment (requested, 2026-07-27) — public-relay publishing is
+acceptable, with two mitigations.** `HOST_BADGE_RELAYS` points at public relays
+by design (MIL - Online is a Nostr application; no federation-run relay
+infrastructure exists or is planned). The apparent risk — that a relay query
+like `{"kinds":[30777],"authors":["<Host>"]}` enumerates a Host's full lawyer
+roster — turns out to be **no new disclosure**: `GET /db_api/lawyers` is
+already **intentionally unauthenticated** (a public lawyer directory is a
+product requirement) and already returns every approved lawyer's npub, enriched
+with kind-0 profiles from the very same public relays. Roster enumeration,
+cross-Host affiliation, and npub linkage are all already public via that
+endpoint; the relay copy is convenience amplification, not a novel leak. The
+one genuine residual risk is **permanence**: `/db_api/lawyers` drops a
+struck-off lawyer immediately, but a relay event persists indefinitely (NIP-09
+deletion is advisory, not enforced). This means the Security Plan §2.5 erasure
+rule is **structurally unenforceable on the Nostr layer** — recorded here as an
+explicit, accepted gap rather than left implicit. Two mitigations, both
+included in the shipped event shape below:
+- **In-band revocation status**, made possible specifically by the kind
+  30777 fix: re-publishing to the same `(pubkey, kind, d)` *supersedes* the
+  prior event, so a `["status", "active"|"revoked"]` tag lets a verifier read
+  current state rather than trusting the event's mere existence — this is
+  exactly what [Revocation & linkage](#revocation--linkage) below already
+  required of verifiers, now actually enforceable. Best-effort NIP-09 kind-5
+  deletion is still published alongside, belt-and-braces.
+- **Data minimisation**: `verified_by` and `Domain:` were dropped from the
+  event (see payload below) — `verified_by` is redundant (the event's own
+  signature already is the attestation) and `Domain:` was the one tag adding
+  disclosure beyond what `/db_api/lawyers` already serves. `d`/`p` are kept as
+  the raw lawyer pubkey, deliberately not blinded — it is already public via
+  the same endpoint, and blinding would only add a shared-secret rotation
+  burden for no confidentiality gain.
 
 ### Signing authority — decision brief (DECIDED: two-tier)
 
@@ -388,47 +497,69 @@ Who vouches? The pros/cons are recorded rationale; the outcome is approved.
 npub is a legitimate Host"). This gives a global trust *root for Hosts* — what a
 verifier needs to bootstrap — without the forge-the-whole-federation risk.
 
-**Current kind 10777 payload** (role-carrying; `verified_by` becomes the Host npub):
+**SHIPPED kind 30777 payload** (`services/nostr_badge.rs`):
 ```
-kind: 10777
-pubkey: {account hex pubkey}
+kind: 30777                             # addressable/parameterized-replaceable
+pubkey: <Host operator hex>              # Host-authored — the signature IS the attestation
 tags:
-  ["verified_by", "<Host operator npub>"]     # was a hardcoded MIL - Online npub
-  ["attr", "role", "lawyer"]                    # Contact Lawyer only
-  ["Domain:", "<host domain>"]
-  ["attestation", "host_signature", "{hex_sig}"]
+  ["d", "<lawyer hex pubkey>"]           # per-(Host,lawyer) slot — makes the kind addressable
+  ["p", "<lawyer hex pubkey>"]           # subject, standard #p lookup
+  ["attr", "role", "lawyer"]
+  ["status", "active" | "revoked"]       # in-band revocation, see below
+content: ""
 ```
+`verified_by` and `Domain:` from the original sketch were dropped (see the
+privacy assessment above); there is no separate `attestation`/signature tag —
+the event's own signature (by the Host operator key) is the attestation.
 
-- **Signing:** `sign_lawyer()` in `authentication/lawyer_auth.rs` (Secp256k1).
-  Re-target it to sign with the **Host operator nsec** (server-side, session
-  unlock) rather than `AUTODRAFTER_SECRET`; reserve `AUTODRAFTER_SECRET` for
-  directory announcements. A role-agnostic `sign_account_badge()` is unnecessary
-  for now since only lawyers get the Nostr layer.
-- **Verification:** `verify_attribute()` (secp256k1 ECDSA) against the **Host's**
-  public key (resolved from the directory / the badge's embedded Host endpoint).
+- **Signing:** `services::nostr_badge::publish_lawyer_badge()` (secp256k1,
+  Host operator nsec, `HOST_OPERATOR_NSEC`). The originally-sketched
+  `sign_lawyer()` in `lawyer_auth.rs` was a **different** thing — a
+  client-callable signing endpoint using `AUTODRAFTER_SECRET` — and was removed
+  entirely as part of the C1 fix, not repurposed. `AUTODRAFTER_SECRET` stays
+  reserved for Host-level directory announcements only. A role-agnostic
+  `sign_account_badge()` remains unnecessary since only lawyers get the Nostr
+  layer.
+- **Verification:** a verifier checks the event's own signature against the
+  issuing Host's public key (resolved from the directory / the badge's `pubkey`
+  field), not via any MIL-Online-hosted verifier endpoint. The originally-
+  sketched `verify_attribute()` served a different, now-removed flow (verifying
+  `AUTODRAFTER_SECRET`-signed metadata events) and was deleted as dead code
+  2026-07-27 — it was never wired to badge verification and had no route.
 - **Two-layer model:** the Nostr layer proves the credential publicly without
   trusting the server; the platform layer gates access and delivers the image.
   Complementary, not redundant.
 - **`nostr_event_id`** links the two layers; nullable, populated **after the
-  server publishes** (part of the C2 server-side issuance flow). *Today nothing
-  writes it back — the issuance path must `UPDATE` the row's `nostr_event_id`
-  after publication (see [Revocation & linkage](#revocation--linkage)).*
+  server publishes** — `publish_lawyer_badge()` now `UPDATE`s the row itself
+  right after a successful relay publish (see
+  [Revocation & linkage](#revocation--linkage)).
 - **Optional QR:** the card image can embed a QR of the npub so a scanner can
-  look up and verify the kind 10777 event independently (`qrcode` crate;
-  `bardecoder` already present). Optional, no schema change.
+  look up and verify the kind 30777 event independently (`qrcode` crate;
+  `bardecoder` already present). Optional, no schema change. Not implemented.
 
 ### Revocation & linkage
 
+> **Partially improved 2026-07-27** by the kind 30777 fix — revocation now has
+> real in-band signaling, though it still cannot force a relay to forget.
+
 - **Revocation is asymmetric.** The **platform layer** is authoritative for
   gating: set `revoked_at` and the ecosystem stops honoring the badge. The
-  **Nostr layer** cannot be reliably retracted once broadcast (relays need not
-  honor deletions), so it is **advisory** — verifiers must re-check the badge's
+  **Nostr layer** cannot be reliably deleted once broadcast (relays need not
+  honor NIP-09), so it is **advisory** — verifiers must re-check the badge's
   current Host/platform status rather than trust the event's mere existence.
-  Optionally publish a NIP-09 (kind 5) deletion as best-effort. This is moot for
-  internal roles (no Nostr layer). It also argues for keeping privileged roles
-  off public relays entirely.
-- **`nostr_event_id` write-back** is currently missing; the server-side issuance
-  flow must persist it after publication so the two layers stay linked.
+  What changed: because kind 30777 is addressable, **re-publishing to the same
+  `(pubkey, kind, d)` now supersedes the prior event** on every conforming
+  relay, so a verifier reading the current event sees `["status", "revoked"]`
+  rather than stale `"active"` data — this is a real state update, not just a
+  best-effort deletion request. `services::nostr_badge::revoke_lawyer_badge()`
+  implements the republish; it exists but is **not yet wired to any caller**,
+  since there is no lawyer-badge revocation entrypoint in the product today.
+  Still publish a best-effort NIP-09 (kind 5) deletion alongside, belt-and-
+  braces. This is moot for internal roles (no Nostr layer) — keeping privileged
+  roles off public relays remains the right call.
+- **`nostr_event_id` write-back is shipped** — `publish_lawyer_badge()`
+  `UPDATE`s `account_badges.nostr_event_id` immediately after a successful
+  publish, so the two layers stay linked without a separate step.
 
 ---
 
@@ -446,51 +577,81 @@ tags:
 
 ## Open Questions
 
-**Decided (recorded above, no longer open):** badge scope (platform = all roles,
-Nostr = Contact Lawyers only); signing authority (two-tier — Host-signed vouching
-+ maintainer-signed directory); session-model direction (server-side nsec
-unlock); role set (End-user, not "Client"; Paralegal is a live role; Maintainer
-excluded).
+**Decided and shipped:** badge scope (platform = lawyer/tech_admin/paralegal/
+super_admin — **not** end-user, removed 2026-07-24; Nostr = Contact Lawyers
+only); signing authority (two-tier — Host-signed vouching + maintainer-signed
+directory); session-model direction (server-side nsec unlock, and further —
+the Host operator key, never the lawyer's own nsec, signs the badge); role set
+(End-user role exists for accounts, just without a badge; Paralegal is a live
+role; Maintainer excluded); **NIP-58 migration is rejected, not deferred**
+(closed federation is intentional, 2026-07-27); event kind is **30777**, not
+10777 (correctness fix, 2026-07-27).
 
-**Blocking (must be resolved to ship correctly):**
-- **C1 — gate `POST /api/badge`** (currently unauthenticated).
-- **C2 — issue the lawyer badge IFF approved:** insert lawyers `'pending'`, stop
-  the client-side signup publish, issue both layers from `approve_lawyer()`. Plus
-  the open point: does **Paralegal** approval also issue the badge, or Super Admin
-  only?
+**Resolved (previously blocking):**
+- **C1 — FIXED.** `POST /api/badge` removed entirely.
+- **C2 — FIXED**, including the open point: **Paralegal approval does issue the
+  lawyer badge**, same as Super Admin — no restriction.
+- **Q1 — Revocation model.** Every remaining role uses revoke+reissue,
+  retaining full history (the UPSERT-for-end-user split no longer applies since
+  that badge was removed).
+- **Q4 — Super Admin lazy issuance.** Shipped as first-authenticated-login via
+  `attempt_account_badge_if_absent()` — the same helper now also backfills
+  Tech Admin and Paralegal accounts that predate the invite-redemption hook.
+- **Q5 — Per-role visual differentiation.** Shipped: gold (lawyer), teal
+  (tech_admin), steel (paralegal), amber (super_admin).
 
 **Blocked on decision:**
-- **Q2 — pgcrypto scope for `badge_image`.** Moot until pgcrypto exists at all;
-  record `badge_image` as plaintext / out of scope for now.
+- **Q2 — pgcrypto scope for `badge_image`.** Still moot — pgcrypto is not
+  shipped anywhere in the codebase. `badge_image` remains recorded as plaintext
+  / out of scope until that changes.
 
-**Non-blocking:**
-- **Q1 — Revocation vs. UPSERT.** Confirm whether re-issue UPSERTs in place
-  (bump `badge_version`) or inserts a new row and sets `revoked_at` on the old.
-  Security Plan §3.5 (offboarding) leans toward retaining history → prefer revoke
-  + reissue for privileged roles, UPSERT for end-users.
-- **Q4 — Super Admin lazy issuance.** Seeded accounts have no natural "creation
-  event" in application code — issue on first authenticated login, or in the seed
-  migration itself. Confirm.
-- **Q5 — Image dimensions / per-role visual differentiation.** 800×500 JPEG @85%
-  confirmed for lawyers; confirm the per-role label + accent palette.
-- **Doc reconciliation:** User Stories Rev. 6 should re-add Paralegal and the
-  badge feature on its next revision (this doc leads for now).
+**New, opened by the 2026-07-27 work:**
+- **Nostr layer erasure conflict (§2.5).** Recorded above as an explicit,
+  accepted gap: a revoked lawyer's Nostr attestation persists on public relays
+  indefinitely (mitigated, not solved, by in-band `status` supersession).
+- **`revoke_lawyer_badge()` has no caller.** The function exists
+  (`services/nostr_badge.rs`) but nothing in the product revokes a lawyer badge
+  today — there is no "un-approve" or "disbar" flow. Wire it up if/when one is
+  added.
+- **Doc reconciliation:** User Stories Rev. 6 should re-add Paralegal, the
+  badge feature, and the end-user-badge-removal decision on its next revision
+  (this doc leads for now).
 
 ---
 
-## Implementation Sequence (when scope expands beyond docs)
+## Implementation Sequence — COMPLETED (2026-07-27)
 
-1. **Fix the present defects first (code):** gate `POST /api/badge` (C1); insert
-   lawyers as `'pending'` in `register_user()` and stop the client-side signup
-   Nostr publish (C2).
-2. `0XX_account_badges.sql` — new table + data migration from `lawyer_badges`.
-3. `cargo sqlx prepare` after applying the migration to the dev DB.
-4. Generalize `generate_badge_image()` with a `badge_type` param + per-role test.
-5. Add best-effort platform-badge issuance in `register_user()` (end-user),
-   `redeem_invite()` (tech_admin/paralegal), and the Super Admin path.
-6. Add `GET /api/account/badge`; keep `GET /api/lawyers/badge` as an alias.
-7. Wire `log_event()` for `badge.issued` / `badge.revoked`.
-8. Move Nostr kind-10777 issuance server-side into the `approve_lawyer()`
-   chokepoint; sign with the **Host operator nsec** (not `AUTODRAFTER_SECRET`),
-   set `verified_by` = Host npub, and `UPDATE` `nostr_event_id` after publish.
-9. Frontend: role-aware badge screen; "save to device"; 404 → "badge pending".
+> Kept as a historical record of the order this actually shipped in, plus the
+> end-user removal that followed once all nine steps below were done.
+
+1. ~~Fix the present defects first (code)~~ — **done**: `POST /api/badge`
+   removed; lawyers insert `'pending'`; client-side signup publish removed.
+2. ~~`account_badges` migration~~ — **done**: `015_account_badges.sql` +
+   data-copy from `lawyer_badges`.
+3. ~~`cargo sqlx prepare`~~ — **done**.
+4. ~~Generalize `generate_badge_image()`~~ — **done**, per-role test included.
+5. ~~Best-effort platform-badge issuance per role~~ — **done** for lawyer,
+   tech_admin, paralegal, super_admin. (End-user issuance was added, then
+   **removed** 2026-07-24 — see the status update at the top of this doc.)
+6. ~~`GET /api/account/badge`~~ — **done**; `GET /api/lawyers/badge` kept as
+   an alias.
+7. ~~`log_event()` for `badge.issued`/`badge.revoked`/`badge.reissued`~~ —
+   **done**.
+8. ~~Move Nostr issuance server-side into `approve_lawyer()`~~ — **done**,
+   then **corrected 2026-07-27**: kind 10777→30777 (fixes the one-badge-per-Host
+   collision), `verified_by`/`Domain:` dropped, `status` tag added.
+9. ~~Frontend: role-aware badge screen; "save to device"; 404 → "badge
+   pending"~~ — **done**; further narrowed 2026-07-27 to exclude the `client`
+   role entirely (route guard + `Profile.tsx` tab gating), and the pending
+   copy is now role-aware (lawyer vs. staff wording differ).
+
+**Follow-on, post-completion (2026-07-24/27):**
+10. Remove the end-user badge: drop issuance, narrow the DB enum
+    (`017_remove_end_user_badge.sql`), close the client-facing UI/route
+    surface, update this doc + `CLAUDE.md`.
+11. Fix the kind-10777→30777 replaceable-kind collision and ship the privacy
+    mitigations (in-band `status`, tag minimisation) — see
+    [Nostr Badge Layer](#nostr-badge-layer).
+12. Backfill lazy issuance for pre-existing Tech Admin/Paralegal accounts.
+13. Delete dead code orphaned by the C1 fix (`lawyer_auth.rs` helpers,
+    `publishBadge()`).

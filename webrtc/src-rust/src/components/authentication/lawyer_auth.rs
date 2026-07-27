@@ -15,10 +15,7 @@ use nostr::prelude::*;
 use rand::{distributions::Alphanumeric, Rng};
 use reqwest::Client;
 use scraper::{Html, Selector};
-use secp256k1::{All, Keypair, Message, Secp256k1, SecretKey as SecpSecretKey, XOnlyPublicKey};
-use sha2::{Digest, Sha256};
 use std::time::Duration as StdDuration;
-use std::{env, str::FromStr};
 use tracing::{debug, error, warn};
 
 use crate::components::errors::ApiError;
@@ -29,8 +26,8 @@ use crate::components::authentication::global_auth::{
 use crate::components::database::database_query::create_room_for_user;
 use crate::components::enums::auth::TokenType;
 use crate::components::structs::auth::{
-    Base64Request, ChallengeStore, CustomMetadata, InnerData, NostrEventPayload, OuterResponse,
-    Payload, UserInfo, VerificationResponse, VerifyLoginRequest,
+    Base64Request, ChallengeStore, InnerData, OuterResponse, Payload, UserInfo,
+    VerificationResponse, VerifyLoginRequest,
 };
 
 /// `middleware::from_fn` guard for scopes that require the `lawyer` role.
@@ -584,87 +581,13 @@ pub async fn verify_id(req: web::Json<Base64Request>) -> Result<HttpResponse, Ap
 // (`approve_lawyer` → `services::nostr_badge::publish_lawyer_badge`), where the
 // event is Host-authored and signed with the Host operator key.
 
-/// Verifies the attestation signature on a lawyer metadata event.
-///
-/// Checks the signature against the AUTODRAFTER_SECRET's public key.
-pub async fn verify_attribute(
-    _req: HttpRequest,
-    mut event: web::Json<NostrEventPayload>,
-) -> Result<HttpResponse, ApiError> {
-    let (metadata, signature_string) = event
-        .to_custom_metadata_struct_with_sig()
-        .map_err(|e| ApiError::BadRequest(format!("Error converting metadata: {e}")))?;
-
-    let metadata_digest = hash_metadata(&metadata).map_err(|e| {
-        error!(error = ?e, "error serializing custom metadata");
-        ApiError::Internal("Error serializing custom metadata".into())
-    })?;
-
-    let (secp, key_pair) = create_secp().map_err(|err| {
-        error!(error = %err, "AUTODRAFTER_SECRET invalid");
-        ApiError::Internal("Server signing key is misconfigured".into())
-    })?;
-
-    let signature = secp256k1::schnorr::Signature::from_str(&signature_string)
-        .map_err(|e| ApiError::BadRequest(format!("Error extracting signature: {e}")))?;
-    let (autodrafter_pubkey, _) = XOnlyPublicKey::from_keypair(&key_pair);
-
-    match secp.verify_schnorr(&signature, &metadata_digest, &autodrafter_pubkey) {
-        Ok(_) => Ok(HttpResponse::Ok().body("OK")),
-        Err(e) => {
-            error!(error = %e, "signature verification failed");
-            Err(ApiError::Internal("Signature verification failed".into()))
-        }
-    }
-}
-
-/// Hashes custom metadata for signing.
-///
-/// Serializes the metadata to JSON and returns a SHA256 digest.
-fn hash_metadata(metadata: &CustomMetadata) -> Result<Message, Box<dyn std::error::Error>> {
-    let metadata_string = match serde_json::to_string(metadata) {
-        Ok(string) => string,
-        Err(e) => return Err(Box::new(e)),
-    };
-
-    // println!("metadata: {}", metadata_string);
-
-    // Create digest from the metadata
-    let hashed_metadata: [u8; 32] = Sha256::digest(metadata_string.as_bytes()).into();
-    Ok(Message::from_digest(hashed_metadata))
-}
-
-/// Signs a message digest with the internal secret key.
-fn sign_hash(message_digest: &Message) -> Result<secp256k1::schnorr::Signature, String> {
-    let (secp, key_pair) = create_secp()?;
-
-    // Sign digest
-    Ok(secp.sign_schnorr(&message_digest, &key_pair))
-}
-
-/// Creates a Secp256k1 context and loads the keypair from environment variables.
-fn create_secp() -> Result<(Secp256k1<All>, Keypair), String> {
-    let secp = Secp256k1::new();
-
-    let key_pair = {
-        // Setup key in .env
-        let sk_string = std::env::var("AUTODRAFTER_SECRET")
-            .map_err(|_| "AUTODRAFTER_SECRET is not set".to_string())?;
-        let sk_str = sk_string.as_str();
-
-        let sk = match SecpSecretKey::from_str(sk_str) {
-            Ok(sk) => sk,
-            Err(e) => {
-                return Err(format!(
-                    "AUTODRAFTER_SECRET is not a valid secp256k1 secret key: {e}"
-                ))
-            }
-        };
-
-        Keypair::from_secret_key(&secp, &sk)
-    };
-    Ok((secp, key_pair))
-}
+// `verify_attribute`, `hash_metadata`, `sign_hash`, and `create_secp` were removed
+// 2026-07-27: dead code orphaned by the `sign_lawyer` removal above — nothing in
+// the codebase called them (confirmed: no route registration, no other caller),
+// and no verifier endpoint has ever consumed their AUTODRAFTER_SECRET-signature
+// check. Badge verification does not need an MIL-Online-hosted endpoint at all —
+// the Nostr layer is verified by checking the event's own signature against the
+// issuing Host's key (see `services::nostr_badge`), not by asking this server.
 
 #[cfg(test)]
 mod ibp_verification_tests {

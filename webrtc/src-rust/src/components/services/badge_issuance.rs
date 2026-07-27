@@ -6,10 +6,10 @@
 //! is logged and swallowed so it can never break the parent request (approval,
 //! signup, etc.), exactly like the shipped lawyer behavior.
 //!
-//! Re-issue model (decided): privileged roles (everything except `end_user`)
-//! **revoke + reissue** — the old active row is stamped `revoked_at` and a new
-//! row is inserted, retaining history per the Security Plan offboarding rule.
-//! `end_user` badges **UPSERT** in place against the active partial-unique index.
+//! Re-issue model: every badge **revokes + reissues** — the old active row is
+//! stamped `revoked_at` and a new row is inserted, retaining history per the
+//! Security Plan offboarding rule. (The `end_user` badge and its UPSERT-in-place
+//! variant were removed 2026-07-24; badges now attest a vouched-for role only.)
 //!
 //! The badge image contains PII (name + npub) but is a credential the owner is
 //! meant to display, so it stays plaintext `TEXT` — out of scope for the
@@ -26,13 +26,7 @@ use crate::components::services::badge_generator::generate_badge_image;
 
 /// The closed set of badge types, mirrored by the DB
 /// `account_badges_badge_type_check` constraint. Validated before any insert.
-pub const VALID_BADGE_TYPES: &[&str] = &[
-    "lawyer",
-    "end_user",
-    "tech_admin",
-    "paralegal",
-    "super_admin",
-];
+pub const VALID_BADGE_TYPES: &[&str] = &["lawyer", "tech_admin", "paralegal", "super_admin"];
 
 /// Issue the badge only if the account has no active badge yet (lazy issuance).
 ///
@@ -115,15 +109,7 @@ pub async fn attempt_account_badge(pool: &PgPool, npub: &str, badge_type: &str) 
     let b64 = general_purpose::STANDARD.encode(&image_bytes);
     let badge_data = format!("data:image/jpeg;base64,{}", b64);
 
-    let (event_type, badge_version) = if badge_type == "end_user" {
-        match upsert_end_user_badge(pool, npub, &badge_data).await {
-            Ok(v) => ("badge.issued", v),
-            Err(e) => {
-                error!(error = ?e, npub, "badge issuance failed (end_user upsert)");
-                return;
-            }
-        }
-    } else {
+    let (event_type, badge_version) =
         match revoke_and_reissue(pool, npub, badge_type, &badge_data, submission_id).await {
             Ok((reissued, v)) => (
                 if reissued {
@@ -137,8 +123,7 @@ pub async fn attempt_account_badge(pool: &PgPool, npub: &str, badge_type: &str) 
                 error!(error = ?e, npub, badge_type, "badge issuance failed (reissue)");
                 return;
             }
-        }
-    };
+        };
 
     // Audit trail — ids / role / version only, never the image body.
     log_event(
@@ -159,33 +144,6 @@ pub async fn attempt_account_badge(pool: &PgPool, npub: &str, badge_type: &str) 
         },
     )
     .await;
-}
-
-/// UPSERT the single active badge for an end-user, bumping `badge_version` on
-/// conflict. Uses the active partial-unique index as the conflict arbiter.
-/// Returns the resulting `badge_version`.
-async fn upsert_end_user_badge(
-    pool: &PgPool,
-    npub: &str,
-    badge_data: &str,
-) -> Result<i16, sqlx::Error> {
-    let rec = sqlx::query!(
-        r#"
-        INSERT INTO account_badges (npub, badge_type, badge_image, submission_id, badge_version)
-        VALUES ($1, 'end_user', $2, NULL, 1)
-        ON CONFLICT (npub) WHERE revoked_at IS NULL
-        DO UPDATE SET
-            badge_image   = EXCLUDED.badge_image,
-            issued_at     = NOW(),
-            badge_version = account_badges.badge_version + 1
-        RETURNING badge_version
-        "#,
-        npub,
-        badge_data
-    )
-    .fetch_one(pool)
-    .await?;
-    Ok(rec.badge_version)
 }
 
 /// Revoke the current active badge (if any) and insert a fresh one, retaining

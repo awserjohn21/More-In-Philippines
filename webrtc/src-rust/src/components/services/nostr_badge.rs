@@ -1,8 +1,8 @@
 //! Server-side Nostr badge publishing (Contact Lawyers only).
 //!
-//! The verified-lawyer badge (kind 10777) is published from the backend at the
-//! approval chokepoint — never from the client at signup — so an
-//! MIL-Online-attested lawyer claim is only ever broadcast for a vetted account.
+//! The verified-lawyer badge is published from the backend at the approval
+//! chokepoint — never from the client at signup — so an MIL-Online-attested
+//! lawyer claim is only ever broadcast for a vetted account.
 //!
 //! Two-tier signing (decided): the event is **Host-authored** — signed with the
 //! per-Host operator key (`HOST_OPERATOR_NSEC`), with the lawyer referenced via a
@@ -11,6 +11,40 @@
 //! signature present and Host B's absent is meaningful for multi-homed accounts,
 //! and it underpins the future Global Server Directory. The maintainer key
 //! (`AUTODRAFTER_SECRET`) is reserved for Host-level directory announcements.
+//!
+//! Proprietary kind, closed federation (decided 2026-07-27): the Global Server
+//! Directory and lawyer multi-homing are designed to work only between
+//! MIL - Online instances (including white-labelled ones under a firm's own
+//! branding), so this event being unrecognised by third-party Nostr apps is
+//! intentional, not a gap to migrate away via NIP-58.
+//!
+//! **BADGE_KIND is 30777, not the original 10777** (fixed 2026-07-27, never
+//! having successfully published before this fix — see below). Kinds 10000-19999
+//! are NIP-01 *replaceable*: a relay keeps only the latest event per
+//! `(pubkey, kind)`. Every lawyer badge shares the same author (the Host operator
+//! key) and the same kind, so under 10777 every Host could have at most ONE live
+//! lawyer badge on the relays — approving a second lawyer would silently evict
+//! the first lawyer's attestation. 30000-39999 is *parameterized*-replaceable:
+//! relays key on `(pubkey, kind, d)`, so the `["d", <lawyer hex>]` tag below
+//! gives each (Host, lawyer) pair its own slot. This is a NIP-01 addressable-kind
+//! mechanic, not a NIP-58 adoption — the kind stays proprietary and closed.
+//!
+//! Being addressable also gives revocation real teeth: re-publishing to the same
+//! `(pubkey, kind, d)` *supersedes* the prior event on every conforming relay, so
+//! the `["status", "active"|"revoked"]` tag lets a verifier read current state
+//! rather than trusting the event's mere existence — the architecture doc's own
+//! stated verification requirement. Nostr has no reliable delete (NIP-09 is
+//! advisory), so this in-band supersession is the closest thing to real
+//! revocation this layer can offer; the platform (`revoked_at`) stays
+//! authoritative for gating regardless.
+//!
+//! The `verified_by` and `Domain:` tags from the original event were dropped:
+//! `verified_by` is redundant (the event's own signature already is the
+//! attestation) and `Domain:` was the one tag adding disclosure beyond what
+//! `GET /db_api/lawyers` already serves unauthenticated (see
+//! `lawyer-badge-architecture.md`'s Nostr Badge Layer section for the full
+//! privacy assessment) — both are permanent once published, so dropped fields
+//! never accidentally leak.
 //!
 //! Best-effort and non-fatal: any failure (unconfigured key/relays, network) is
 //! logged and swallowed so it never affects the approval outcome. The platform
@@ -21,14 +55,16 @@ use nostr_sdk::prelude::*;
 use sqlx::PgPool;
 use tracing::{error, info, warn};
 
-/// Proprietary MIL - Online attestation kind (not part of any NIP).
-const BADGE_KIND: u16 = 10777;
+/// Proprietary MIL - Online attestation kind (not part of any NIP). Parameterized
+/// replaceable (30000-39999) — see the module doc for why this replaced 10777.
+const BADGE_KIND: u16 = 30777;
 
-/// Publish the Host-authored kind-10777 lawyer badge for `lawyer_npub` and write
-/// the resulting event id back onto the active `account_badges` row.
+/// Publish (or supersede) the Host-authored, addressable lawyer badge for
+/// `lawyer_npub` with `status`, and write the resulting event id back onto the
+/// active `account_badges` row.
 ///
 /// Never returns an error — this is a best-effort side effect of approval.
-pub async fn publish_lawyer_badge(pool: &PgPool, lawyer_npub: &str) {
+async fn publish_lawyer_badge_with_status(pool: &PgPool, lawyer_npub: &str, status: &str) {
     // Per-Host operator key. Absent in dev / unconfigured Hosts → skip publishing
     // (the platform badge still exists); do not fall back to any other key.
     let operator_nsec = match std::env::var("HOST_OPERATOR_NSEC") {
@@ -69,20 +105,17 @@ pub async fn publish_lawyer_badge(pool: &PgPool, lawyer_npub: &str) {
         }
     };
 
-    let host_npub = keys.public_key().to_bech32().unwrap_or_default();
-    let host_domain = std::env::var("HOST_DOMAIN").unwrap_or_else(|_| "localhost.test".to_string());
-
     // Build the Host-authored attestation tags. The event is signed by the Host
-    // operator key below (that signature is the attestation).
+    // operator key below (that signature is the attestation — no separate
+    // `verified_by` tag needed). `d` is the lawyer's raw hex pubkey: it is
+    // already public (served unauthenticated at GET /db_api/lawyers), so there
+    // is nothing gained by blinding it, and keeping it raw preserves standard
+    // `#d`/`#p` relay-filter lookups. This is the tag that makes the event
+    // addressable — see the module doc for why that matters.
+    let lawyer_hex = lawyer_pubkey.to_hex();
     let tags = vec![
-        Tag::public_key(lawyer_pubkey), // ["p", <lawyer hex>] — subject
-        match Tag::parse(&["verified_by", &host_npub]) {
-            Ok(t) => t,
-            Err(e) => {
-                error!(error = %e, "failed to build verified_by tag");
-                return;
-            }
-        },
+        Tag::identifier(lawyer_hex.clone()), // ["d", <lawyer hex>] — per-(Host,lawyer) slot
+        Tag::public_key(lawyer_pubkey),      // ["p", <lawyer hex>] — subject, standard lookup
         match Tag::parse(&["attr", "role", "lawyer"]) {
             Ok(t) => t,
             Err(e) => {
@@ -90,10 +123,10 @@ pub async fn publish_lawyer_badge(pool: &PgPool, lawyer_npub: &str) {
                 return;
             }
         },
-        match Tag::parse(&["Domain:", &host_domain]) {
+        match Tag::parse(&["status", status]) {
             Ok(t) => t,
             Err(e) => {
-                error!(error = %e, "failed to build domain tag");
+                error!(error = %e, "failed to build status tag");
                 return;
             }
         },
@@ -138,5 +171,21 @@ pub async fn publish_lawyer_badge(pool: &PgPool, lawyer_npub: &str) {
         return;
     }
 
-    info!(npub = lawyer_npub, event_id = %event_id_hex, "published lawyer badge to Nostr");
+    info!(npub = lawyer_npub, event_id = %event_id_hex, status, "published lawyer badge to Nostr");
+}
+
+/// Publish the lawyer badge as `status: active`. Called from the `approve_lawyer`
+/// success arm alongside the platform-layer `attempt_account_badge`.
+pub async fn publish_lawyer_badge(pool: &PgPool, lawyer_npub: &str) {
+    publish_lawyer_badge_with_status(pool, lawyer_npub, "active").await;
+}
+
+/// Re-publish the same addressable event with `status: revoked`, superseding the
+/// active-status event on every conforming relay. Not yet wired to a caller —
+/// there is no lawyer badge revocation entrypoint today — but the addressable
+/// kind exists specifically so this becomes possible without any further schema
+/// or event-shape change once one is added.
+#[allow(dead_code)]
+pub async fn revoke_lawyer_badge(pool: &PgPool, lawyer_npub: &str) {
+    publish_lawyer_badge_with_status(pool, lawyer_npub, "revoked").await;
 }

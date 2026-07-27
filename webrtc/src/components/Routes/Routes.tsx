@@ -106,13 +106,15 @@ function Main() {
           }
         />
 
-        {/* Account badge — self-scoped; any authenticated role sees their own badge. */}
+        {/* Account badge — self-scoped; any badged role sees their own badge. No "client"
+            here: the end-user badge was removed 2026-07-24 (self-registration vouches for
+            nothing), so plain clients have no badge to see. */}
         <Route
           path="/badge"
           element={
             <ProtectedRoute
               fallbackPath='/admin'
-              allowedRoles={["client", "lawyer", "super_admin", "tech_admin", "paralegal"]}
+              allowedRoles={["lawyer", "super_admin", "tech_admin", "paralegal"]}
             >
               <AccountBadgePage />
             </ProtectedRoute>

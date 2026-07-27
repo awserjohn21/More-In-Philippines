@@ -3,6 +3,7 @@ import axios from "axios";
 import api from "../Utils/apiClient";
 import { extractApiError } from "../Utils/apiClient";
 import { showAlert } from "../Utils/AlertContext";
+import { BADGE_LABELS, pendingBadgeMessage } from "./badgeCopy";
 
 /** Shape returned by GET /api/account/badge. */
 interface AccountBadge {
@@ -11,15 +12,6 @@ interface AccountBadge {
     issued_at: string;
     badge_version: number;
 }
-
-/** Human-readable label per badge_type (server-side closed enum). */
-const BADGE_LABELS: Record<string, string> = {
-    lawyer: "Verified Lawyer",
-    end_user: "End-User",
-    tech_admin: "Tech Admin",
-    paralegal: "Paralegal",
-    super_admin: "Super Admin",
-};
 
 type LoadState =
     | { status: "loading" }
@@ -92,11 +84,7 @@ export default function AccountBadgePage() {
                 <div className="card border-warning">
                     <div className="card-body">
                         <h5 className="card-title">Badge pending</h5>
-                        <p className="card-text mb-0">
-                            You don&apos;t have a badge yet. If you recently applied as a lawyer, your
-                            badge is issued once a Super Admin or Paralegal approves your application.
-                            Check back after approval.
-                        </p>
+                        <p className="card-text mb-0">{pendingBadgeMessage()}</p>
                     </div>
                 </div>
             )}

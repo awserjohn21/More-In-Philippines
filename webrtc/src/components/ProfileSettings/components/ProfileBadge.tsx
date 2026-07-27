@@ -4,6 +4,7 @@ import DownloadIcon from "@mui/icons-material/Download";
 import axios from "axios";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
+import { BADGE_LABELS, pendingBadgeMessage } from "../../Badge/badgeCopy";
 
 /** Shape returned by GET /api/account/badge. */
 interface AccountBadge {
@@ -12,14 +13,6 @@ interface AccountBadge {
     issued_at: string;
     badge_version: number;
 }
-
-const BADGE_LABELS: Record<string, string> = {
-    lawyer: "Verified Lawyer",
-    end_user: "End-User",
-    tech_admin: "Tech Admin",
-    paralegal: "Paralegal",
-    super_admin: "Super Admin",
-};
 
 type LoadState =
     | { status: "loading" }
@@ -87,9 +80,7 @@ export default function ProfileBadge() {
                     Badge pending
                 </Typography>
                 <Typography variant="body2" color="text.secondary">
-                    You don&apos;t have a badge yet. If you recently applied as a lawyer, your badge is
-                    issued once a Super Admin or Paralegal approves your application. Check back after
-                    approval.
+                    {pendingBadgeMessage()}
                 </Typography>
             </Box>
         );

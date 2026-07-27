@@ -19,7 +19,6 @@ use crate::components::enums::auth::TokenType;
 
 use crate::components::database::database_query::create_room_for_user;
 use crate::components::errors::ApiError;
-use crate::components::services::badge_issuance::attempt_account_badge;
 use crate::components::structs::auth::{
     ChallengeQuery, ChallengeStore, Claims, NostrEventPayload, SignupRequest,
 };
@@ -87,13 +86,10 @@ pub async fn register_user(
                 .await;
             }
 
-            // Issue the end-user platform badge at account creation (best-effort,
-            // non-fatal). Lawyers are NOT badged here — they land 'pending' and
-            // receive the lawyer badge only once approved (`approve_lawyer`).
-            if !user.is_lawyer {
-                attempt_account_badge(pool.get_ref(), &user.npub, "end_user").await;
-            }
-
+            // No badge is issued at signup. End-users have no badge at all (removed
+            // 2026-07-24: a badge attests role and standing, and self-registration
+            // vouches for nothing). Lawyers land 'pending' and receive the lawyer
+            // badge only once approved, from the `approve_lawyer` chokepoint.
             info!(user_id = user.id, npub = %user.npub, is_lawyer = user.is_lawyer, "[AUTH] user registered");
 
             HttpResponse::Ok().json(serde_json::json!({

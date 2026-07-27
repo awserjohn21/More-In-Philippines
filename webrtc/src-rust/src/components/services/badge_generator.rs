@@ -31,7 +31,6 @@ fn abbrev_npub(npub: &str) -> String {
 fn label_and_accent(badge_type: &str) -> (String, Rgb<u8>) {
     match badge_type {
         "lawyer" => ("VERIFIED LAWYER".to_string(), GOLD),
-        "end_user" => ("END-USER".to_string(), GOLD),
         "tech_admin" => ("TECH ADMIN".to_string(), Rgb([0, 191, 165])), // teal
         "paralegal" => ("PARALEGAL".to_string(), Rgb([176, 190, 197])), // steel
         "super_admin" => ("SUPER ADMIN".to_string(), Rgb([255, 179, 0])), // amber
@@ -155,13 +154,7 @@ mod tests {
 
     #[test]
     fn badge_generates_nonempty_jpeg_per_role() {
-        for badge_type in [
-            "lawyer",
-            "end_user",
-            "tech_admin",
-            "paralegal",
-            "super_admin",
-        ] {
+        for badge_type in ["lawyer", "tech_admin", "paralegal", "super_admin"] {
             let bytes = generate_badge_image(
                 "Juan dela Cruz",
                 "npub1qexampleexampleexampleexampleexampleexample",
