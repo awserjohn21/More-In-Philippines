@@ -117,3 +117,4 @@ docs/plan-docs/
 # Ignore all generated knowledge graph outputs
 graphify-out/
 claude.md
+.claude/settings.local.json
