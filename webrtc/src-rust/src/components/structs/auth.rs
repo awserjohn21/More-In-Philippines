@@ -147,6 +147,12 @@ impl NostrEventPayload {
 
 }
 
+/// Default for `Claims.approval_status` when decoding a token minted before the field
+/// existed. `"approved"` avoids force-logging-out every existing session on deploy.
+fn default_claims_approval_status() -> String {
+    "approved".to_string()
+}
+
 /// JWT Claims structure representing the token payload.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Claims {
@@ -164,6 +170,15 @@ pub struct Claims {
     /// so tokens issued before this field existed still decode.
     #[serde(default)]
     pub is_head: bool,
+    /// Snapshot of `users.approval_status` ('pending' | 'approved' | 'rejected') at the
+    /// time the token was minted. This is advisory, not a security boundary: it can go
+    /// stale between issuance and expiry if approval changes mid-session. Only
+    /// `verify_bearer` (frontend routing hint) and `refresh_token` (refreshed on rotation)
+    /// read it — protected lawyer endpoints still gate through
+    /// `require_approved_lawyer_role`'s live DB check. Defaults to `"approved"` so tokens
+    /// issued before this field existed still decode.
+    #[serde(default = "default_claims_approval_status")]
+    pub approval_status: String,
     /// Expiration time as a Unix timestamp.
     pub exp: usize,
 }

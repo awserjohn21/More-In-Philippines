@@ -137,6 +137,7 @@ pub async fn verify_tech_admin_login(
         user.id,
         "tech_admin".to_string(),
         TokenType::Access,
+        user.approval_status.clone(),
         user.is_head_tech_admin,
     ) {
         Ok(t) => t,
@@ -154,6 +155,7 @@ pub async fn verify_tech_admin_login(
         user.id,
         "tech_admin".to_string(),
         TokenType::Refresh,
+        user.approval_status.clone(),
         user.is_head_tech_admin,
     ) {
         Ok(t) => t,
@@ -219,5 +221,6 @@ pub async fn verify_tech_admin_login(
             "npub": user.npub,
             "token": access_token,
             "is_head_tech_admin": user.is_head_tech_admin,
+            "approval_status": user.approval_status,
         }))
 }

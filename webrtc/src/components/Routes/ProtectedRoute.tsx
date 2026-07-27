@@ -49,7 +49,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
           setIsAuth(false);
           return;
         }
-        if (requireApproved && role === "lawyer" && !resp?.data?.lawyer_approved) {
+        if (requireApproved && role === "lawyer" && resp?.data?.approval_status !== "approved") {
           setIsAuth(false);
           return;
         }
@@ -71,7 +71,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
               ? await silentTechAdminLogin()
               : await silentParalegalLogin();
           if (cancelled) return;
-          if (result) {
+          if (result && result.approval_status !== "rejected") {
             setAccessToken(result.token);
             setNpub(result.npub);
             setIsAuth(true);

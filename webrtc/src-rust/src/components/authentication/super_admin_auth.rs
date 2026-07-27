@@ -108,6 +108,7 @@ pub async fn verify_super_admin_login(
             "status": "ok",
             "message": "Super admin login successful",
             "npub": user.npub,
-            "token": access_token_str
+            "token": access_token_str,
+            "approval_status": user.approval_status
         })))
 }

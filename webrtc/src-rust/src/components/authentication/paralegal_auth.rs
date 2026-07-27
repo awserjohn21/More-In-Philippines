@@ -127,6 +127,7 @@ pub async fn verify_paralegal_login(
         user.id,
         "paralegal".to_string(),
         TokenType::Access,
+        user.approval_status.clone(),
     ) {
         Ok(t) => t,
         Err(_) => {
@@ -143,6 +144,7 @@ pub async fn verify_paralegal_login(
         user.id,
         "paralegal".to_string(),
         TokenType::Refresh,
+        user.approval_status.clone(),
     ) {
         Ok(t) => t,
         Err(_) => {
@@ -200,5 +202,6 @@ pub async fn verify_paralegal_login(
             "message": "Paralegal login successful",
             "npub": user.npub,
             "token": access_token,
+            "approval_status": user.approval_status,
         }))
 }

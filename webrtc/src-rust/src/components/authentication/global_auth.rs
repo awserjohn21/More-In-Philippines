@@ -114,8 +114,9 @@ pub fn create_jwt(
     user_id: i32,
     role: String,
     token_type: TokenType,
+    approval_status: String,
 ) -> Result<String, jsonwebtoken::errors::Error> {
-    create_jwt_with_head(npub, user_id, role, token_type, false)
+    create_jwt_with_head(npub, user_id, role, token_type, approval_status, false)
 }
 
 /// Same as [`create_jwt`], but also encodes whether the subject is the Head Tech Admin.
@@ -125,6 +126,7 @@ pub fn create_jwt_with_head(
     user_id: i32,
     role: String,
     token_type: TokenType,
+    approval_status: String,
     is_head: bool,
 ) -> Result<String, jsonwebtoken::errors::Error> {
     dotenv().ok();
@@ -155,6 +157,7 @@ pub fn create_jwt_with_head(
             _ => Some(Uuid::new_v4().to_string()),
         },
         is_head,
+        approval_status,
         exp: expiration,
     };
 
@@ -567,34 +570,19 @@ pub async fn verify_token(req: HttpRequest) -> impl Responder {
 
 /// Actix-web handler to verify a Bearer token.
 ///
-/// Returns a JSON response with user information if the token is valid.
-pub async fn verify_bearer(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
+/// Returns a JSON response with user information if the token is valid. `approval_status`
+
+pub async fn verify_bearer(req: HttpRequest) -> impl Responder {
     let claims = match claims_from_req(&req) {
         Ok(c) => c,
         Err(e) => return e.error_response(),
-    };
-
-    let lawyer_approved = if claims.role == "lawyer" {
-        let approval_status = sqlx::query_scalar!(
-            "SELECT approval_status FROM users WHERE id = $1",
-            claims.user_id
-        )
-        .fetch_optional(pool.get_ref())
-        .await;
-
-        match approval_status {
-            Ok(Some(status)) => status == "approved",
-            _ => false,
-        }
-    } else {
-        true
     };
 
     HttpResponse::Ok().json(serde_json::json!({
         "message": "Authorized access",
         "user_id": claims.sub,
         "role": claims.role,
-        "lawyer_approved": lawyer_approved
+        "approval_status": claims.approval_status
     }))
 }
 
@@ -756,12 +744,27 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> R
     let npub = claims.sub.clone();
     let role = claims.role.clone();
 
+    // Re-read approval_status fresh from the DB (rather than carrying over the old
+    // token's value) so it doesn't stay stale for a full refresh-token lifetime (30 days)
+    // when it can instead be refreshed every access-token rotation.
+    let approval_status: String =
+        sqlx::query_scalar!("SELECT approval_status FROM users WHERE id = $1", user_id)
+            .fetch_optional(pool.get_ref())
+            .await
+            .map_err(|e| {
+                error!(error = ?e, user_id, "[AUTH] db error while refreshing approval status");
+                ApiError::Db(e)
+            })?
+            .unwrap_or_else(|| claims.approval_status.clone());
+
     let new_access = create_jwt(
         npub.clone(),
         user_id,
         role.clone(),
         crate::components::enums::auth::TokenType::Access,
-    ).map_err(|e| {
+        approval_status.clone(),
+    )
+    .map_err(|e| {
         error!(error = ?e, user_id, "[AUTH] failed to create access token");
         ApiError::Internal("Failed to create access token".into())
     })?;
@@ -772,7 +775,9 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> R
         user_id,
         role.clone(),
         crate::components::enums::auth::TokenType::Refresh,
-    ).map_err(|e| {
+        approval_status,
+    )
+    .map_err(|e| {
         error!(error = ?e, user_id, "[AUTH] failed to create refresh token");
         ApiError::Internal("Failed to create refresh token".into())
     })?;
@@ -960,6 +965,7 @@ pub async fn issue_token(
         user.id,
         role.to_string(),
         TokenType::Access,
+        user.approval_status.clone(),
     )
     .map_err(|_| AuthError::TokenCreation("Failed to create access token".into()))?;
 
@@ -968,6 +974,7 @@ pub async fn issue_token(
         user.id,
         role.to_string(),
         TokenType::Refresh,
+        user.approval_status.clone(),
     )
     .map_err(|_| AuthError::TokenCreation("Failed to create refresh token".into()))?;
 

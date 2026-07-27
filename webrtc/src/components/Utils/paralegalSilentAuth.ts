@@ -14,7 +14,9 @@ let inProgress = false;
  * Mirrors `silentTechAdminLogin` — see that file for the rationale (plain axios so a
  * 401 from verify_paralegal doesn't trigger the global refresh loop).
  */
-export async function silentParalegalLogin(): Promise<{ token: string; npub: string } | null> {
+export async function silentParalegalLogin(): Promise<
+  { token: string; npub: string; approval_status: string } | null
+> {
   if (inProgress) return null;
   inProgress = true;
 
@@ -53,7 +55,11 @@ export async function silentParalegalLogin(): Promise<{ token: string; npub: str
     );
 
     if (verifyResp.data.status !== "ok" || !verifyResp.data.token) return null;
-    return { token: verifyResp.data.token, npub: verifyResp.data.npub };
+    return {
+      token: verifyResp.data.token,
+      npub: verifyResp.data.npub,
+      approval_status: verifyResp.data.approval_status,
+    };
   } catch (err) {
     console.error("[paralegalSilentAuth] failed:", err);
     return null;

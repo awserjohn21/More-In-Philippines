@@ -381,6 +381,7 @@ pub async fn redeem_invite(
         user.id,
         invite.invited_role.clone(),
         TokenType::Access,
+        "approved".to_string(),
     ) {
         Ok(t) => t,
         Err(_) => {
@@ -397,6 +398,7 @@ pub async fn redeem_invite(
         user.id,
         invite.invited_role.clone(),
         TokenType::Refresh,
+        "approved".to_string(),
     ) {
         Ok(t) => t,
         Err(_) => {
@@ -464,5 +466,6 @@ pub async fn redeem_invite(
             "npub": user.npub,
             "role": invite.invited_role,
             "token": access_token,
+            "approval_status": "approved",
         }))
 }
