@@ -204,7 +204,7 @@ export default function BookingPage() {
 
   return (
     <Box sx={{ minHeight: '100vh', bgcolor: 'background.default', display: 'flex', justifyContent: 'center', py: 6, px: 2 }}>
-      <Card sx={{ maxWidth: step === 'schedule' ? 1200 : 900, width: '100%', p: 4, height: 'fit-content' }}>
+      <Card sx={{ maxWidth: step === 'schedule' ? 1200 : 900, width: '100%', p: { xs: 2, sm: 4 }, height: 'fit-content' }}>
         {Header}
 
         {step === 'schedule' && (
@@ -266,8 +266,8 @@ export default function BookingPage() {
               </Box>
             )}
 
-            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mt: 4, pt: 2, borderTop: '1px solid', borderColor: 'divider' }}>
-              <Typography variant="body2" color="text.secondary">
+            <Box sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 1.5, mt: 4, pt: 2, borderTop: '1px solid', borderColor: 'divider' }}>
+              <Typography variant="body2" color="text.secondary" sx={{ flex: 1, minWidth: 0 }}>
                 {selectedDate && selectedSlot ? bookingSummary : 'Choose a date and time'}
               </Typography>
               <Button
@@ -275,6 +275,7 @@ export default function BookingPage() {
                 disabled={!selectedDate || !selectedSlot}
                 endIcon={<ChevronRightIcon />}
                 onClick={goToMethod}
+                sx={{ flexShrink: 0 }}
               >
                 Continue
               </Button>

@@ -155,11 +155,11 @@ export default function JoinSessionPreview({ open, room, lawyerName, date, time,
       onClose={onClose}
       slotProps={{ paper: { sx: { bgcolor: "#102D37", color: "#FBF3EA", borderRadius: 3 } } }}
     >
-      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", px: 2.5, pt: 2 }}>
-        <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+      <Box sx={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 1, px: 2.5, pt: 2 }}>
+        <Typography variant="subtitle1" sx={{ fontWeight: 600, flex: 1, minWidth: 0 }}>
           Virtual Consultation{lawyerName ? ` · Atty. ${lawyerName}` : ""}
         </Typography>
-        <IconButton size="small" onClick={onClose} sx={{ color: "rgba(251,243,234,0.7)" }}>
+        <IconButton size="small" onClick={onClose} sx={{ color: "rgba(251,243,234,0.7)", flexShrink: 0 }}>
           <CloseIcon fontSize="small" />
         </IconButton>
       </Box>
@@ -208,6 +208,8 @@ export default function JoinSessionPreview({ open, room, lawyerName, date, time,
             <IconButton
               onClick={() => setMicEnabled((v) => !v)}
               sx={{
+                width: 44,
+                height: 44,
                 bgcolor: micEnabled ? "rgba(251,243,234,0.12)" : "rgba(211,110,79,0.25)",
                 color: micEnabled ? "#FBF3EA" : "#D36E4F",
               }}
@@ -220,6 +222,8 @@ export default function JoinSessionPreview({ open, room, lawyerName, date, time,
             <IconButton
               onClick={() => setVideoEnabled((v) => !v)}
               sx={{
+                width: 44,
+                height: 44,
                 bgcolor: videoEnabled ? "rgba(251,243,234,0.12)" : "rgba(211,110,79,0.25)",
                 color: videoEnabled ? "#FBF3EA" : "#D36E4F",
               }}
@@ -274,7 +278,7 @@ export default function JoinSessionPreview({ open, room, lawyerName, date, time,
       </Box>
 
       <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", px: 2.5, pb: 2.5, gap: 2 }}>
-        <Typography variant="caption" sx={{ color: "rgba(251,243,234,0.6)" }}>
+        <Typography variant="caption" sx={{ color: "rgba(251,243,234,0.6)", minWidth: 0 }}>
           {[date, time].filter(Boolean).join(" · ")}{(date || time) ? " · " : ""}privileged &amp; confidential
         </Typography>
         <Button
