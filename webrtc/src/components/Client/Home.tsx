@@ -253,27 +253,25 @@ function LawyerCard({
 }) {
   return (
     <Card
-      sx={
-        variant === 'carousel'
+      sx={{
+        display: 'flex',
+        flexDirection: 'column',
+        ...(variant === 'carousel'
           ? { width: 300, flex: '0 0 auto', scrollSnapAlign: 'start' }
-          : { width: '100%' }
-      }
+          : { width: '100%' }),
+      }}
     >
-      <CardContent>
+      <CardContent sx={{ display: 'flex', flexDirection: 'column', flexGrow: 1 }}>
         <Avatar src={lawyer.image || undefined} sx={{ mb: 1, width: 56, height: 56 }}>
           {lawyer.name.charAt(0).toUpperCase()}
         </Avatar>
         <Typography variant="h6">{lawyer.name}</Typography>
-        {lawyer.address && (
-          <Typography variant="caption" color="textSecondary" sx={{ display: 'block' }}>
-            {lawyer.address}
-          </Typography>
-        )}
-        {typeof lawyer.distance === 'number' && isFinite(lawyer.distance) && (
-          <Typography variant="caption" color="success.main" sx={{ display: 'block', fontWeight: 600 }}>
-            {lawyer.distance.toFixed(1)} km away
-          </Typography>
-        )}
+        <Typography variant="caption" color="textSecondary" sx={{ display: 'block' }}>
+          {lawyer.address || 'Location not listed'}
+        </Typography>
+        <Typography variant="caption" color="success.main" sx={{ display: 'block', fontWeight: 600 }}>
+          {typeof lawyer.distance === 'number' && isFinite(lawyer.distance) ? `${lawyer.distance.toFixed(1)} km away` : ' '}
+        </Typography>
         {lawyer.about && (
           <Typography
             variant="body2"
@@ -289,9 +287,11 @@ function LawyerCard({
             {lawyer.about}
           </Typography>
         )}
-        <Button variant="contained" fullWidth sx={{ mt: 2 }} onClick={() => onBook(lawyer)}>
-          Book Consultation
-        </Button>
+        <Box sx={{ mt: 'auto', pt: 2 }}>
+          <Button variant="contained" fullWidth onClick={() => onBook(lawyer)}>
+            Book Consultation
+          </Button>
+        </Box>
       </CardContent>
     </Card>
   );

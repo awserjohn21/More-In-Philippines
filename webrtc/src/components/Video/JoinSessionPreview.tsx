@@ -62,6 +62,7 @@ export default function JoinSessionPreview({ open, room, lawyerName, date, time,
 
   const [micEnabled, setMicEnabled] = useState(true);
   const [videoEnabled, setVideoEnabled] = useState(true);
+  const [streamReady, setStreamReady] = useState(false);
   const [micDevices, setMicDevices] = useState<MediaDeviceInfo[]>([]);
   const [cameraDevices, setCameraDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedMicId, setSelectedMicId] = useState("");
@@ -72,6 +73,7 @@ export default function JoinSessionPreview({ open, room, lawyerName, date, time,
   const stopStream = () => {
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
+    setStreamReady(false);
   };
 
   // Acquire (or re-acquire, on device change) the preview stream while the dialog is open.
@@ -97,10 +99,12 @@ export default function JoinSessionPreview({ open, room, lawyerName, date, time,
         streamRef.current = stream;
         stream.getAudioTracks().forEach((t) => (t.enabled = micEnabled));
         stream.getVideoTracks().forEach((t) => (t.enabled = videoEnabled));
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          videoRef.current.play().catch(() => {});
-        }
+        // Don't touch videoRef.current here — the <video> element only mounts once
+        // streamReady flips true (it's behind that conditional in the JSX below), so
+        // the ref is still null at this point. A separate effect attaches the stream
+        // once the element actually exists.
+        setStreamReady(true);
+
         const devices = await navigator.mediaDevices.enumerateDevices();
         if (cancelled) return;
         setMicDevices(devices.filter((d) => d.kind === "audioinput"));
@@ -126,6 +130,16 @@ export default function JoinSessionPreview({ open, room, lawyerName, date, time,
     streamRef.current?.getVideoTracks().forEach((t) => (t.enabled = videoEnabled));
   }, [videoEnabled]);
 
+  // The <video> element only mounts once streamReady is true (see the JSX condition
+  // below), so attaching the stream has to happen here, after it's actually in the DOM —
+  // not inside the getUserMedia callback above, where the ref is still null.
+  useEffect(() => {
+    if (streamReady && videoEnabled && videoRef.current && streamRef.current) {
+      videoRef.current.srcObject = streamRef.current;
+      videoRef.current.play().catch(() => {});
+    }
+  }, [streamReady, videoEnabled]);
+
   useEffect(() => {
     if (!open) return;
     const stored = readStoredUserName(room);
@@ -150,34 +164,32 @@ export default function JoinSessionPreview({ open, room, lawyerName, date, time,
   return (
     <Dialog
       open={open}
-      maxWidth="xs"
+      maxWidth="md"
       fullWidth
       onClose={onClose}
       slotProps={{ paper: { sx: { bgcolor: "#102D37", color: "#FBF3EA", borderRadius: 3 } } }}
     >
-      <Box sx={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 1, px: 2.5, pt: 2 }}>
-        <Typography variant="subtitle1" sx={{ fontWeight: 600, flex: 1, minWidth: 0 }}>
+      <Box sx={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 1, px: 4, pt: 3 }}>
+        <Typography variant="h6" sx={{ fontWeight: 600, flex: 1, minWidth: 0 }}>
           Virtual Consultation{lawyerName ? ` · Atty. ${lawyerName}` : ""}
         </Typography>
-        <IconButton size="small" onClick={onClose} sx={{ color: "rgba(251,243,234,0.7)", flexShrink: 0 }}>
-          <CloseIcon fontSize="small" />
+        <IconButton onClick={onClose} sx={{ color: "rgba(251,243,234,0.7)", flexShrink: 0 }}>
+          <CloseIcon />
         </IconButton>
       </Box>
 
-      <Box sx={{ px: 3, py: 3, display: "flex", flexDirection: "column", alignItems: "center", gap: 1.5 }}>
-        <Box
-          sx={{
-            width: 120,
-            height: 120,
-            borderRadius: "50%",
-            overflow: "hidden",
-            bgcolor: "rgba(251,243,234,0.12)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          {videoEnabled && streamRef.current && !permissionError ? (
+      <Box sx={{ px: 4, py: 4, display: "flex", flexDirection: "column", alignItems: "center", gap: 2 }}>
+        {videoEnabled && streamReady && !permissionError ? (
+          <Box
+            sx={{
+              width: "100%",
+              maxWidth: 640,
+              aspectRatio: "16 / 10",
+              borderRadius: 3,
+              overflow: "hidden",
+              bgcolor: "rgba(251,243,234,0.12)",
+            }}
+          >
             <Box
               component="video"
               ref={videoRef}
@@ -186,12 +198,25 @@ export default function JoinSessionPreview({ open, room, lawyerName, date, time,
               playsInline
               sx={{ width: "100%", height: "100%", objectFit: "cover", transform: "scaleX(-1)" }}
             />
-          ) : (
-            <Avatar sx={{ width: 120, height: 120, bgcolor: "rgba(251,243,234,0.16)", color: "#FBF3EA", fontSize: "1.5rem" }}>
+          </Box>
+        ) : (
+          <Box
+            sx={{
+              width: "100%",
+              maxWidth: 640,
+              aspectRatio: "16 / 10",
+              borderRadius: 3,
+              bgcolor: "rgba(251,243,234,0.08)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Avatar sx={{ width: 160, height: 160, bgcolor: "rgba(251,243,234,0.16)", color: "#FBF3EA", fontSize: "2rem" }}>
               You
             </Avatar>
-          )}
-        </Box>
+          </Box>
+        )}
         {!videoEnabled && (
           <Typography variant="caption" sx={{ color: "rgba(251,243,234,0.6)" }}>
             Camera is off
@@ -203,30 +228,20 @@ export default function JoinSessionPreview({ open, room, lawyerName, date, time,
           </Typography>
         )}
 
-        <Box sx={{ display: "flex", gap: 3, mt: 1 }}>
-          <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 0.5 }}>
+        <Box sx={{ display: "flex", gap: 4, mt: 1 }}>
+          <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 0.75 }}>
             <IconButton
               onClick={() => setMicEnabled((v) => !v)}
-              sx={{
-                width: 44,
-                height: 44,
-                bgcolor: micEnabled ? "rgba(251,243,234,0.12)" : "rgba(211,110,79,0.25)",
-                color: micEnabled ? "#FBF3EA" : "#D36E4F",
-              }}
+              sx={{ width: 52, height: 52, bgcolor: "rgba(251,243,234,0.12)", color: "#FBF3EA" }}
             >
               {micEnabled ? <MicIcon /> : <MicOffIcon />}
             </IconButton>
             <Typography variant="caption" sx={{ color: "rgba(251,243,234,0.7)" }}>Audio</Typography>
           </Box>
-          <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 0.5 }}>
+          <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 0.75 }}>
             <IconButton
               onClick={() => setVideoEnabled((v) => !v)}
-              sx={{
-                width: 44,
-                height: 44,
-                bgcolor: videoEnabled ? "rgba(251,243,234,0.12)" : "rgba(211,110,79,0.25)",
-                color: videoEnabled ? "#FBF3EA" : "#D36E4F",
-              }}
+              sx={{ width: 52, height: 52, bgcolor: "rgba(251,243,234,0.12)", color: "#FBF3EA" }}
             >
               {videoEnabled ? <VideocamIcon /> : <VideocamOffIcon />}
             </IconButton>
@@ -234,12 +249,13 @@ export default function JoinSessionPreview({ open, room, lawyerName, date, time,
           </Box>
         </Box>
 
-        <Box sx={{ display: "flex", gap: 1, width: "100%", mt: 1.5 }}>
-          <FormControl fullWidth size="small" sx={{ "& .MuiOutlinedInput-notchedOutline": { borderColor: "rgba(251,243,234,0.25)" } }}>
+        <Box sx={{ display: "flex", gap: 2, width: "100%", maxWidth: 640, mt: 1.5 }}>
+          <FormControl fullWidth sx={{ "& .MuiOutlinedInput-notchedOutline": { borderColor: "rgba(251,243,234,0.25)" } }}>
             <Select
               value={selectedMicId}
               onChange={(e) => setSelectedMicId(e.target.value)}
               displayEmpty
+              startAdornment={<MicIcon fontSize="small" sx={{ mr: 1, color: "rgba(251,243,234,0.6)" }} />}
               sx={{ color: "#FBF3EA" }}
             >
               <MenuItem value="">{micDevices[0]?.label || "Built-in Microphone"}</MenuItem>
@@ -248,11 +264,12 @@ export default function JoinSessionPreview({ open, room, lawyerName, date, time,
               ))}
             </Select>
           </FormControl>
-          <FormControl fullWidth size="small" sx={{ "& .MuiOutlinedInput-notchedOutline": { borderColor: "rgba(251,243,234,0.25)" } }}>
+          <FormControl fullWidth sx={{ "& .MuiOutlinedInput-notchedOutline": { borderColor: "rgba(251,243,234,0.25)" } }}>
             <Select
               value={selectedCameraId}
               onChange={(e) => setSelectedCameraId(e.target.value)}
               displayEmpty
+              startAdornment={<VideocamIcon fontSize="small" sx={{ mr: 1, color: "rgba(251,243,234,0.6)" }} />}
               sx={{ color: "#FBF3EA" }}
             >
               <MenuItem value="">{cameraDevices[0]?.label || "Built-in HD Camera"}</MenuItem>
@@ -270,21 +287,22 @@ export default function JoinSessionPreview({ open, room, lawyerName, date, time,
               size="small"
               checked={alwaysShow}
               onChange={(e) => setAlwaysShow(e.target.checked)}
-              sx={{ color: "rgba(251,243,234,0.5)", "&.Mui-checked": { color: "#D36E4F" } }}
+              sx={{ color: "rgba(251,243,234,0.5)", "&.Mui-checked": { color: "#FBF3EA" } }}
             />
           }
           label={<Typography variant="caption">Always show this preview when joining consultations</Typography>}
         />
       </Box>
 
-      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", px: 2.5, pb: 2.5, gap: 2 }}>
+      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", px: 4, pb: 4, gap: 2 }}>
         <Typography variant="caption" sx={{ color: "rgba(251,243,234,0.6)", minWidth: 0 }}>
           {[date, time].filter(Boolean).join(" · ")}{(date || time) ? " · " : ""}privileged &amp; confidential
         </Typography>
         <Button
           variant="contained"
+          size="large"
           onClick={handleStart}
-          sx={{ bgcolor: "#D36E4F", "&:hover": { bgcolor: "#B85B3F" }, fontWeight: 600, px: 3, flexShrink: 0 }}
+          sx={{ bgcolor: "#D36E4F", "&:hover": { bgcolor: "#B85B3F" }, fontWeight: 600, px: 4, flexShrink: 0 }}
         >
           Start
         </Button>
