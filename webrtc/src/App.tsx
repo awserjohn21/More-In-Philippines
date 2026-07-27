@@ -169,6 +169,9 @@ function App() {
                     {l.label}
                   </Button>
                 ))}
+                <Button onClick={() => navigate('/lawyers')} sx={{ color: 'text.secondary', textTransform: 'uppercase', fontWeight: 500, fontSize: '0.78rem', letterSpacing: '0.08em' }}>
+                  Browse Attorneys
+                </Button>
                 <Button onClick={() => navigate('/admin')} sx={{ color: 'text.secondary', textTransform: 'uppercase', fontWeight: 500, fontSize: '0.78rem', letterSpacing: '0.08em' }}>
                   For firms
                 </Button>
@@ -199,6 +202,11 @@ function App() {
                 </ListItemButton>
               </ListItem>
             ))}
+            <ListItem disablePadding>
+              <ListItemButton onClick={() => { setDrawerOpen(false); navigate('/lawyers'); }}>
+                <ListItemText primary="Browse Attorneys" />
+              </ListItemButton>
+            </ListItem>
             <ListItem disablePadding>
               <ListItemButton onClick={() => { setDrawerOpen(false); navigate('/admin'); }}>
                 <ListItemText primary="For firms" />

@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
 import GuestOnlyRoute from './GuestOnlyRoute';
 import ProtectedRoute from './ProtectedRoute';
@@ -35,7 +36,7 @@ import TechAdminLogin from '../TechAdmin/Auth/TechAdminLogin';
 import TechAdminDashboard from '../TechAdmin/TechAdminDashboard';
 import ParalegalLogin from '../Paralegal/Auth/ParalegalLogin';
 import AcceptInvitePage from '../Auth/AcceptInvitePage';
-import Placeholder from '../Misc/Placeholder';
+const Placeholder = lazy(() => import('../Misc/Placeholder'));
 // import Step1 from '../components/Auth/credsVerification';
 // import Step2 from '../components/Auth/idVerification';
 // import Step3 from '../components/Auth/faceVerification';
@@ -87,13 +88,22 @@ function Main() {
         />
         <Route path='/feed' element={<Feed />} />
         {/* <Route path='/admin' element={<AdminMain />} /> */}
-        <Route path='/lawyers/:lawyerId/bookings' element={<Calendar />} />
+        <Route
+          path='/lawyers/:lawyerId/bookings'
+          element={
+            <ProtectedRoute fallbackPath='/login' allowedRoles={["client"]}>
+              <Calendar />
+            </ProtectedRoute>
+          }
+        />
         <Route path='/payment/return' element={
           <ProtectedRoute fallbackPath='/login' allowedRoles={["client"]}>
             <PaymentReturn />
           </ProtectedRoute>
         }
 />
+        {/* Public — the only unguarded lawyer-facing page, for pre-login browsing
+            (location filters, "Near You"). Linked from the landing page nav. */}
         <Route path='/lawyers' element={<LawyersPage />} />
         {/* <Route path='/admin/dashboard' element={<AdminMain />} /> */}
         {/* <Route path='/admin/verification' element={<Verification />} /> */}
@@ -218,7 +228,14 @@ function Main() {
           }
         />
         <Route path='/generatekey' element={<CGenerateKey />} />
-        <Route path='/misc' element={<Placeholder />} />
+        <Route
+          path='/misc'
+          element={
+            <Suspense fallback={null}>
+              <Placeholder />
+            </Suspense>
+          }
+        />
 
         {/* Host Dashboard shell — shared by Super Admin, Tech Admin, and Paralegal.
             Tab visibility per role is Host-configurable at runtime (tab_permissions);

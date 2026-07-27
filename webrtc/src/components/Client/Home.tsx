@@ -225,9 +225,24 @@ function UpcomingRibbon() {
  * No fabricated practice area/tags/years/rate: those aren't backed by any
  * data source for real attorneys, so they're not shown (see Phase B decision).
  */
-function LawyerCard({ lawyer, onBook }: { lawyer: Lawyer; onBook: (lawyer: Lawyer) => void }) {
+function LawyerCard({
+  lawyer,
+  onBook,
+  variant = 'carousel',
+}: {
+  lawyer: Lawyer;
+  onBook: (lawyer: Lawyer) => void;
+  /** 'carousel': fixed-width scroll-snap item. 'grid': fills its grid cell (View all). */
+  variant?: 'carousel' | 'grid';
+}) {
   return (
-    <Card sx={{ width: 300, flex: '0 0 auto', scrollSnapAlign: 'start' }}>
+    <Card
+      sx={
+        variant === 'carousel'
+          ? { width: 300, flex: '0 0 auto', scrollSnapAlign: 'start' }
+          : { width: '100%' }
+      }
+    >
       <CardContent>
         <Avatar src={lawyer.image || undefined} sx={{ mb: 1, width: 56, height: 56 }}>
           {lawyer.name.charAt(0).toUpperCase()}
@@ -425,6 +440,10 @@ function CHome() {
   const carouselRef = useRef<HTMLDivElement>(null);
   const scrollCarousel = (dir: 1 | -1) => carouselRef.current?.scrollBy({ left: dir * 320, behavior: 'smooth' });
   const [selectedArea, setSelectedArea] = useState<PracticeArea>('all');
+  // "View all" toggles an in-place static grid of every lawyer, vs the default
+  // carousel — matches the design brief (§3: "View all swaps to a static
+  // 3-per-row grid... Show carousel toggle"), not a navigation to another page.
+  const [showAllGrid, setShowAllGrid] = useState(false);
   // Seed from the session cache so returning to the Dashboard (or a fast
   // reload) shows the roster instantly instead of a fresh skeleton/fetch.
   const [lawyers, setLawyers] = useState<Lawyer[]>(() => loadCachedLawyers());
@@ -582,10 +601,10 @@ function CHome() {
           <Button
             variant="outlined"
             size="small"
-            onClick={() => navigate('/lawyers')}
+            onClick={() => setShowAllGrid(v => !v)}
             sx={{ textTransform: 'none', borderRadius: 999 }}
           >
-            View all
+            {showAllGrid ? 'Show carousel' : 'View all'}
           </Button>
         </Box>
         <Typography variant="body2" sx={{ mb: 3, color: 'textSecondary' }}>
@@ -631,45 +650,58 @@ function CHome() {
             <Typography variant="body2" color="textSecondary">No lawyers available right now.</Typography>
           )}
           {!isLawyersLoading && !lawyersError && filteredLawyers.length > 0 && (
-            <>
-              <IconButton
-                aria-label="Scroll lawyers left"
-                onClick={() => scrollCarousel(-1)}
-                sx={{
-                  position: 'absolute', left: -18, top: '40%', zIndex: 2,
-                  bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', boxShadow: 2,
-                  display: { xs: 'none', sm: 'flex' },
-                }}
-              >
-                <ChevronLeftIcon />
-              </IconButton>
-              <IconButton
-                aria-label="Scroll lawyers right"
-                onClick={() => scrollCarousel(1)}
-                sx={{
-                  position: 'absolute', right: -18, top: '40%', zIndex: 2,
-                  bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', boxShadow: 2,
-                  display: { xs: 'none', sm: 'flex' },
-                }}
-              >
-                <ChevronRightIcon />
-              </IconButton>
-              <Box
-                ref={carouselRef}
-                sx={{
-                  display: 'flex', gap: 2.5, overflowX: 'auto', scrollSnapType: 'x mandatory', pb: 1,
-                  scrollbarWidth: 'none', '&::-webkit-scrollbar': { display: 'none' },
-                }}
-              >
+            showAllGrid ? (
+              <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', md: 'repeat(3, 1fr)' }, gap: 2.5 }}>
                 {filteredLawyers.map(lawyer => (
                   <LawyerCard
                     key={lawyer.id}
                     lawyer={lawyer}
+                    variant="grid"
                     onBook={(l) => navigate(`/book/${l.id}`, { state: { lawyer: l } })}
                   />
                 ))}
               </Box>
-            </>
+            ) : (
+              <>
+                <IconButton
+                  aria-label="Scroll lawyers left"
+                  onClick={() => scrollCarousel(-1)}
+                  sx={{
+                    position: 'absolute', left: -18, top: '40%', zIndex: 2,
+                    bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', boxShadow: 2,
+                    display: { xs: 'none', sm: 'flex' },
+                  }}
+                >
+                  <ChevronLeftIcon />
+                </IconButton>
+                <IconButton
+                  aria-label="Scroll lawyers right"
+                  onClick={() => scrollCarousel(1)}
+                  sx={{
+                    position: 'absolute', right: -18, top: '40%', zIndex: 2,
+                    bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', boxShadow: 2,
+                    display: { xs: 'none', sm: 'flex' },
+                  }}
+                >
+                  <ChevronRightIcon />
+                </IconButton>
+                <Box
+                  ref={carouselRef}
+                  sx={{
+                    display: 'flex', gap: 2.5, overflowX: 'auto', scrollSnapType: 'x mandatory', pb: 1,
+                    scrollbarWidth: 'none', '&::-webkit-scrollbar': { display: 'none' },
+                  }}
+                >
+                  {filteredLawyers.map(lawyer => (
+                    <LawyerCard
+                      key={lawyer.id}
+                      lawyer={lawyer}
+                      onBook={(l) => navigate(`/book/${l.id}`, { state: { lawyer: l } })}
+                    />
+                  ))}
+                </Box>
+              </>
+            )
           )}
         </Box>
 
