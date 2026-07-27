@@ -116,3 +116,4 @@ docs/plan-docs/
 
 # Ignore all generated knowledge graph outputs
 graphify-out/
+claude.md
