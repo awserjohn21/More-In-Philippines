@@ -492,7 +492,16 @@ async fn main() -> std::io::Result<()> {
                     .wrap(from_fn(bearer_auth_middleware))
                     .route("", web::post().to(create_screening_submission))
                     .route("", web::get().to(list_screening_submissions))
-                    .route("/{id}/decision", web::post().to(update_screening_decision))
+                    // Approving/rejecting a certificate is a privileged lawyer action, so it
+                    // needs the approval guard on top of bearer auth — the handler itself only
+                    // checks `claims.role == "lawyer"`, which a pending/rejected lawyer passes.
+                    // create/list stay on bearer auth alone: create is client-only and list is
+                    // ownership-scoped, and neither should require an approved lawyer.
+                    .service(
+                        web::resource("/{id}/decision")
+                            .wrap(from_fn(require_approved_lawyer_role))
+                            .route(web::post().to(update_screening_decision))
+                    )
             )
             
             // Affidavit of Lawyer Screening (No auth on any of these 4)

@@ -36,10 +36,11 @@ use crate::components::authentication::global_auth::{error_response, verify_chal
 /// `middleware::from_fn` guard for scopes that require an *approved* lawyer.
 ///
 /// Checks the caller's role is `lawyer`, then does a fresh per-request DB lookup
-/// of `approval_status` — deliberately not read from the JWT, since the token's
-/// `role` claim is minted at login and won't reflect an approval that happened
-/// after the token was issued. Checking the DB on every request means approval
-/// unlocks access immediately, with no re-login or token-refresh delay.
+/// confirming the row is both `is_lawyer = true` and `approval_status = 'approved'`
+/// — deliberately not read from the JWT, since the token's claims are minted at
+/// login and won't reflect an approval (or a promotion) that happened after the
+/// token was issued. Checking the DB on every request means approval unlocks
+/// access immediately, with no re-login or token-refresh delay.
 ///
 /// Only proves the caller is an approved lawyer — it does NOT prove the caller
 /// owns the specific resource in the URL path (e.g. a lawyer-owned approval
@@ -74,10 +75,17 @@ pub async fn require_approved_lawyer_role(
         return Ok(req.into_response(resp).map_into_boxed_body());
     }
 
+    // `is_lawyer = true` is part of the predicate, not just `approval_status`: a row that
+    // was never promoted to lawyer must not pass this guard no matter what its
+    // approval_status says. That matters because `get_or_create_user` inserts brand-new
+    // users as (is_lawyer = false, approval_status = 'approved'), so any npub that hits
+    // /login/verify_lawyer gets a role="lawyer" token whose status already reads
+    // "approved". Filtering here means such a row yields no match and falls into the
+    // deny arm below.
     let pool = req.app_data::<web::Data<sqlx::PgPool>>().cloned();
     let approval_status = match pool {
         Some(pool) => sqlx::query_scalar!(
-            "SELECT approval_status FROM users WHERE id = $1",
+            "SELECT approval_status FROM users WHERE id = $1 AND is_lawyer = true",
             claims.user_id
         )
         .fetch_optional(pool.get_ref())
@@ -110,26 +118,29 @@ pub async fn require_approved_lawyer_role(
 ///
 /// Similar to client login, but assigns the "lawyer" role. If the user is not
 /// already marked as a lawyer in the DB, it returns a `needs_verification` status.
+/// Verifies a lawyer login request.
+///
+/// Similar to client login, but assigns the "lawyer" role. If the user is not
+/// already marked as a lawyer in the DB, it returns a `needs_verification` status.
 pub async fn verify_lawyer_login(
     pool: web::Data<sqlx::PgPool>,
     store: web::Data<ChallengeStore>,
     form: web::Json<VerifyLoginRequest>,
 ) -> Result<HttpResponse, AuthError> {
     tracing::info!(form_npub = %form.npub, "Verifying (lawyer) challenge for npub.");
-        
-    //Challenge
+
+    // Challenge
     verify_challenge(&store, &form).await?;
 
     // Get/Create User
     let user = get_or_create_user(&pool, &form.npub).await?;
 
-    // Issue and Store Tokens
-    let(access_token_str, refresh_token_str) = issue_token(&pool, &user, "lawyer").await?;
+    if !user.is_lawyer {
+        // User exists but needs verification — this is the one non-approved case that
+        // legitimately needs a token, to authenticate into /admin/verification.
+        let (access_token_str, refresh_token_str) = issue_token(&pool, &user, "lawyer").await?;
+        let refresh_cookie = build_refresh_cookie(refresh_token_str, "refresh_token_lawyer");
 
-    let refresh_cookie = build_refresh_cookie(refresh_token_str, "refresh_token_lawyer");
-
-    // Verify if user is lawyer
-    if !user.is_lawyer{
         return Ok(HttpResponse::Ok()
             .cookie(refresh_cookie)
             .json(serde_json::json!({
@@ -141,31 +152,35 @@ pub async fn verify_lawyer_login(
             })));
     }
 
-    // Standby until Super Admin approves login
-    match user.approval_status.as_str(){
+    // ✅ Issue the token FIRST. Pending and rejected lawyers MUST receive a session 
+    // so they can pass ProtectedRoute, reach /profile, and check their status or resubmit.
+    // The `require_approved_lawyer_role` middleware protects the actual sensitive endpoints.
+    let (access_token_str, refresh_token_str) = issue_token(&pool, &user, "lawyer").await?;
+    let refresh_cookie = build_refresh_cookie(refresh_token_str, "refresh_token_lawyer");
+
+    match user.approval_status.as_str() {
         "pending" => {
             return Ok(HttpResponse::Ok()
                 .cookie(refresh_cookie)
                 .json(serde_json::json!({
-                    "status": "pending_approval",
-                    "message": "Your account is pending Super Admin approval",
-                    "npub": user.npub,
-                    "token": access_token_str
-                })));
-
+                "status": "pending_approval",
+                "message": "Your account is pending Super Admin approval",
+                "npub": user.npub,
+                "token": access_token_str
+            })));
         }
         "rejected" => {
             return Ok(HttpResponse::Ok()
                 .cookie(refresh_cookie)
                 .json(serde_json::json!({
-                    "status": "rejected",
-                    "message": "Your application was rejected",
-                    "feedback": user.rejection_feedback,
-                    "npub": user.npub,
-                    "token": access_token_str
-                })));
+                "status": "rejected",
+                "message": "Your application was rejected",
+                "feedback": user.rejection_feedback,
+                "npub": user.npub,
+                "token": access_token_str
+            })));
         }
-        _ => {}
+        _ => {} // "approved" — fall through to dashboard
     }
 
     // Activate room for verified lawyers

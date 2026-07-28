@@ -1,6 +1,7 @@
-use actix_web::{web, HttpResponse};
-use tracing::error;
+use actix_web::{web, HttpRequest, HttpResponse};
+use tracing::{error, warn};
 
+use crate::components::authentication::global_auth::check_auth_bearer;
 use crate::components::errors::ApiError;
 use crate::components::structs::affidavit::{
     AffidavitScreeningSubmission, CreateAffidavitSubmissionRequest, ListAffidavitQuery,
@@ -16,8 +17,16 @@ const MAX_AFFIDAVIT_ATTEMPTS: i64 = 3;
 
 /// POST /affidavit_screening/submissions
 /// Lawyer submits a signed/notarized affidavit scan for AI screening.
-/// No auth required — this is part of the signup flow. The lawyer is identified by npub.
+///
+/// Auth is *optional* rather than required, because this is part of the signup flow:
+/// a first-time applicant has no session yet, and the submission is linked by npub (or
+/// left unlinked entirely). But the privileged side effects below — the attempt cap and
+/// the `rejected` -> `pending` requeue — must never be driven by a client-supplied npub,
+/// since lawyer npubs are public on Nostr by design. Those are gated on a bearer token
+/// proving the caller *is* the user being mutated. A genuine resubmit-after-rejection
+/// always has a session (it happens from /profile), so requiring one there costs nothing.
 pub async fn create_affidavit_submission(
+    req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     payload: web::Json<CreateAffidavitSubmissionRequest>,
 ) -> Result<HttpResponse, ApiError> {
@@ -53,10 +62,46 @@ pub async fn create_affidavit_submission(
         },
     };
 
+    // Identity proven by a bearer token, if one was sent. Absent/invalid is not an error
+    // here — it just means "anonymous signup submission" (see the doc comment above).
+    let authenticated_user_id: Option<i32> = check_auth_bearer(&req).ok().map(|c| c.user_id);
+
     // Enforce the resubmission cap and, for a lawyer resubmitting after rejection,
     // requeue them for review — otherwise the new submission would sit under a
-    // stale `rejected` approval_status forever.
+    // stale `rejected` approval_status forever. Both are gated on the caller having
+    // proven they are this user.
     if let Some(id) = lawyer_id {
+        let is_self = authenticated_user_id == Some(id);
+
+        let current_status = sqlx::query_scalar::<_, String>(
+            "SELECT approval_status FROM users WHERE id = $1"
+        )
+        .bind(id)
+        .fetch_one(pool.get_ref())
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "DB error reading approval status");
+            ApiError::Db(e)
+        })?;
+
+        // Resubmitting against a rejected account is the sensitive path: it clears the
+        // Super Admin's decision. Refuse unless the caller authenticated as that user,
+        // otherwise anyone knowing a public npub could un-reject them or burn their
+        // attempt budget and pollute the history the reviewer sees.
+        if current_status == "rejected" && !is_self {
+            warn!(
+                lawyer_id = id,
+                authenticated = ?authenticated_user_id,
+                "[AFFIDAVIT] blocked unauthenticated resubmission against a rejected account"
+            );
+            return Err(ApiError::Forbidden(
+                "You must be signed in as this lawyer to resubmit after a rejection.".into(),
+            ));
+        }
+
+        // The cap applies to every linked submission, authenticated or not — gating it on
+        // `is_self` would let an anonymous caller spam unlimited rows against someone
+        // else's npub and flood the reviewer's history.
         let attempt_count = sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM affidavit_screening_submissions WHERE lawyer_id = $1"
         )
@@ -78,16 +123,20 @@ pub async fn create_affidavit_submission(
             }
         }
 
-        if let Err(e) = sqlx::query!(
-            "UPDATE users SET approval_status = 'pending', reviewed_at = NULL
-             WHERE id = $1 AND approval_status = 'rejected'",
-            id
-        )
-        .execute(pool.get_ref())
-        .await
-        {
-            error!(error = ?e, "DB error requeuing lawyer for review");
-            return Err(ApiError::Db(e));
+        // Clearing the Super Admin's decision, on the other hand, requires proof of
+        // identity — this is the write the `rejected` guard above exists to protect.
+        if is_self {
+            if let Err(e) = sqlx::query!(
+                "UPDATE users SET approval_status = 'pending', reviewed_at = NULL
+                 WHERE id = $1 AND approval_status = 'rejected'",
+                id
+            )
+            .execute(pool.get_ref())
+            .await
+            {
+                error!(error = ?e, "DB error requeuing lawyer for review");
+                return Err(ApiError::Db(e));
+            }
         }
     }
 
