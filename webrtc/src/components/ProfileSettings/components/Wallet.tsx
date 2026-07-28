@@ -1,6 +1,9 @@
 import { useState } from "react";
 import { Box, Typography, TextField, Button, Stack, InputAdornment, Divider } from "@mui/material";
 import BoltIcon from "@mui/icons-material/Bolt";
+import StorefrontIcon from "@mui/icons-material/Storefront";
+import LinkIcon from "@mui/icons-material/Link";
+import KeyIcon from "@mui/icons-material/Key";
 import CurrencyBitcoinIcon from "@mui/icons-material/CurrencyBitcoin";
 import { publishMetadata } from "../../Utils/NostrUtilsMan";
 import { publishMetadataExtension } from "../../Utils/NostrUtilsExt";
@@ -13,11 +16,16 @@ interface Props {
   npub: string;
   lnUrl: string;
   setLnUrl: (v: string) => void;
-  onchainAddress: string;
-  setOnchainAddress: (v: string) => void;
   isLawyer: boolean;
   consultationFee: number | null;
   setConsultationFee: (v: number | null) => void;
+  btcpayUrl: string;
+  setBtcpayUrl: (v: string) => void;
+  btcpayStoreId: string;
+  setBtcpayStoreId: (v: string) => void;
+  // Whether an encrypted API key is already stored server-side. The key itself is
+  // never sent back to the client, so this drives the "configured" hint/placeholder.
+  btcpayConfigured: boolean;
 }
 
 /** Wallet/payments tab: lud16 address (all users) + on-chain payout wallet & consultation fee (lawyers). */
@@ -25,13 +33,19 @@ export default function WalletSettings({
   npub,
   lnUrl,
   setLnUrl,
-  onchainAddress,
-  setOnchainAddress,
   isLawyer,
   consultationFee,
   setConsultationFee,
+  btcpayUrl,
+  setBtcpayUrl,
+  btcpayStoreId,
+  setBtcpayStoreId,
+  btcpayConfigured,
 }: Props) {
   const [saving, setSaving] = useState(false);
+  // Write-only: the stored key is never returned, so this stays empty on load. A non-empty
+  // value means the lawyer is (re)setting the key; empty means "leave the stored key as-is".
+  const [btcpayApiKey, setBtcpayApiKey] = useState("");
 
   const handleSave = async () => {
     setSaving(true);
@@ -62,10 +76,13 @@ export default function WalletSettings({
       // the paywall reads when generating a booking invoice. Clients skip this.
       // On-chain address is DB-only (no Nostr equivalent).
       if (isLawyer) {
+        const trimmedKey = btcpayApiKey.trim();
         await api.patch("/db_api/user/payment_settings", {
           lightning_contact: address,
-          onchain_address: onchainAddress.trim() || undefined,
           consultation_fee_sats: consultationFee ?? undefined,
+          btcpay_url: btcpayUrl.trim() || undefined,
+          btcpay_store_id: btcpayStoreId.trim() || undefined,
+          btcpay_api_key: trimmedKey || undefined,
         });
       }
 
@@ -89,6 +106,32 @@ export default function WalletSettings({
           } else if (!probe.supports_verify) {
             showAlert(
               "Saved. Note: this Lightning address doesn't support instant confirmation (LUD-21), so client payments will use a slower custodial fallback.",
+              "warning",
+            );
+          }
+        } catch {
+          // Best-effort only; a probe failure must never affect the save.
+        }
+      }
+
+      // Non-blocking BTCPay probe (lawyers only): test-call the store the lawyer just
+      // configured. We can only probe when the API key was entered this session (it's
+      // write-only), so skip when the field is empty but a key is already stored.
+      if (isLawyer && btcpayUrl.trim() && btcpayStoreId.trim() && btcpayApiKey.trim()) {
+        try {
+          const res = await fetch(`${PAYWALL_SERVER_URL}/probe-btcpay`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              btcpay_url: btcpayUrl.trim(),
+              btcpay_store_id: btcpayStoreId.trim(),
+              btcpay_api_key: btcpayApiKey.trim(),
+            }),
+          });
+          const probe = await res.json();
+          if (!probe.reachable) {
+            showAlert(
+              `Saved — but your BTCPay store couldn't be verified: ${probe.reason || "unreachable"}. On-chain client payments may fail until this is fixed.`,
               "warning",
             );
           }
@@ -152,48 +195,104 @@ export default function WalletSettings({
         />
 
         {isLawyer && (
-          <TextField
-            label="Bitcoin address (on-chain)"
-            placeholder="bc1q… or 1… / 3…"
-            value={onchainAddress}
-            onChange={(e) => setOnchainAddress(e.target.value)}
-            size="small"
-            fullWidth
-            helperText="Where on-chain booking payments are forwarded. Leave empty to disable on-chain payments."
-            slotProps={{
-              input: {
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <CurrencyBitcoinIcon fontSize="small" color="warning" />
-                  </InputAdornment>
-                ),
-              },
-            }}
-          />
+          <>
+            <Divider sx={{ my: 1 }} />
+            <Typography variant="caption"
+              sx={{ fontWeight: 800, fontSize: 20, letterSpacing: 0.5, color: "text.primary", display: "block" }}>
+              On-chain (BTCPay Server)
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
+              When a client pays on-chain, they're sent to your own BTCPay store's checkout and
+              funds settle directly to you. Fill in all three fields to enable on-chain payments;
+              leave them empty to disable.
+            </Typography>
+
+            <TextField
+              label="BTCPay Server URL"
+              placeholder="https://btcpay.yourfirm.com"
+              value={btcpayUrl}
+              onChange={(e) => setBtcpayUrl(e.target.value)}
+              size="small"
+              fullWidth
+              slotProps={{
+                input: {
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <LinkIcon fontSize="small" color="warning" />
+                    </InputAdornment>
+                  ),
+                },
+              }}
+            />
+
+            <TextField
+              label="Store ID"
+              placeholder="e.g. FN7HP57pAw5rEZKpT8zD…"
+              value={btcpayStoreId}
+              onChange={(e) => setBtcpayStoreId(e.target.value)}
+              size="small"
+              fullWidth
+              slotProps={{
+                input: {
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <StorefrontIcon fontSize="small" color="warning" />
+                    </InputAdornment>
+                  ),
+                },
+              }}
+            />
+
+            <TextField
+              label="API key"
+              type="password"
+              value={btcpayApiKey}
+              onChange={(e) => setBtcpayApiKey(e.target.value)}
+              size="small"
+              fullWidth
+              placeholder={btcpayConfigured ? "•••••••• (key configured — leave blank to keep)" : "Greenfield API key"}
+              helperText={
+                btcpayConfigured
+                  ? "A key is already stored. Enter a new key only to replace it; leave blank to keep the current one."
+                  : "Needs the cancreateinvoice and canviewinvoices permissions. Stored encrypted; never shown again after saving."
+              }
+              slotProps={{
+                input: {
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <KeyIcon fontSize="small" color="warning" />
+                    </InputAdornment>
+                  ),
+                },
+              }}
+            />
+          </>
         )}
 
-        <Divider sx={{ my: 3 }} />
-
-        <Typography variant="caption"
-        sx={{
-            fontWeight: 800,
-            fontSize: 20,
-            letterSpacing: 0.5,
-            color: "text.primary",
-            display: "block",
-          }}>Consultation Fee</Typography>
+        
         {isLawyer && (
-          <TextField
-            label="Consultation fee (sats)"
-            type="number"
-            value={consultationFee ?? ""}
-            onChange={(e) =>
-              setConsultationFee(e.target.value === "" ? null : Number(e.target.value))
-            }
-            size="small"
-            fullWidth
-            helperText="Amount a client pays to book a consultation with you."
-          />
+          <>
+          <Divider sx={{ my: 3 }} />
+            <Typography variant="caption"
+          sx={{
+              fontWeight: 800,
+              fontSize: 20,
+              letterSpacing: 0.5,
+              color: "text.primary",
+              display: "block",
+            }}>Consultation Fee</Typography>
+            <TextField
+              label="Consultation fee (sats)"
+              type="number"
+              value={consultationFee ?? ""}
+              onChange={(e) =>
+                setConsultationFee(e.target.value === "" ? null : Number(e.target.value))
+              }
+              size="small"
+              fullWidth
+              helperText="Amount a client pays to book a consultation with you."
+            />
+          </>
         )}
 
         <Button

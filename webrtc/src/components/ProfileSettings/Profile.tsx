@@ -38,7 +38,9 @@ function Profile() {
     const [picture, setPicture] = useState<string | null>(null);
     const [preview, setPreview] = useState<string | null>(null);
     const [lnUrl, setLnUrl] = useState("");
-    const [onchainAddress, setOnchainAddress] = useState<string>("");
+    const [btcpayUrl, setBtcpayUrl] = useState("");
+    const [btcpayStoreId, setBtcpayStoreId] = useState("");
+    const [btcpayConfigured, setBtcpayConfigured] = useState(false);
     const [bio, setBio] = useState("");
     const [lawyerId, setLawyerId] = useState<number | null>(null);
     const [isLawyer, setIsLawyer] = useState(false);
@@ -56,7 +58,9 @@ function Profile() {
                 setLawyerId(user.id);
                 setIsLawyer(Boolean(user.is_lawyer));
                 setConsultationFee(user.consultation_fee_sats ?? null);
-                setOnchainAddress(user.onchain_address ?? "");
+                setBtcpayUrl(user.btcpay_url ?? "");
+                setBtcpayStoreId(user.btcpay_store_id ?? "");
+                setBtcpayConfigured(Boolean(user.btcpay_configured));
 
                 const userNpub = db_result.data.user.npub;
                 setNpub(userNpub);
@@ -196,8 +200,11 @@ function Profile() {
                                 npub={npub}
                                 lnUrl={lnUrl}
                                 setLnUrl={setLnUrl}
-                                onchainAddress={onchainAddress}
-                                setOnchainAddress={setOnchainAddress}
+                                btcpayUrl={btcpayUrl}
+                                setBtcpayUrl={setBtcpayUrl}
+                                btcpayStoreId={btcpayStoreId}
+                                setBtcpayStoreId={setBtcpayStoreId}
+                                btcpayConfigured={btcpayConfigured}
                                 isLawyer={isLawyer}
                                 consultationFee={consultationFee}
                                 setConsultationFee={setConsultationFee}

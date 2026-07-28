@@ -119,10 +119,20 @@ pub struct RescheduleSlotRequest {
 pub struct UpdatePaymentSettingsRequest {
     /// Lightning address / LNURL used as the payout destination (mirrors Nostr lud16).
     pub lightning_contact: Option<String>,
-    /// Bitcoin on-chain payout address; the paywall forwards received sats here.
+    /// DORMANT: legacy on-chain payout address. On-chain payments now redirect to the
+    /// lawyer's own BTCPay store (see the `btcpay_*` fields below), so this is no longer
+    /// used for forwarding. Kept for backward compatibility until a cleanup migration.
     pub onchain_address: Option<String>,
     /// Consultation fee in satoshis. When omitted, the existing fee is kept.
     pub consultation_fee_sats: Option<i32>,
+    /// Lawyer's own BTCPay Server base URL (e.g. `https://btcpay.example.com`). On-chain
+    /// booking invoices are created directly on this instance. Empty string clears it.
+    pub btcpay_url: Option<String>,
+    /// Store ID on the lawyer's BTCPay instance. Empty string clears it.
+    pub btcpay_store_id: Option<String>,
+    /// BTCPay Greenfield API key (bearer secret). Write-only: encrypted at rest and never
+    /// returned by the API. Omit (or send empty) to leave the stored key unchanged.
+    pub btcpay_api_key: Option<String>,
 }
 
 /// Data for booking a new time slot with a lawyer.

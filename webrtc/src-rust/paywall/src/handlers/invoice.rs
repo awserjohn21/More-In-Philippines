@@ -424,12 +424,36 @@ pub async fn probe_lnurl(
     match btcpay_service::lnurl_request_invoice(&config.http_client, &address, amount_sats).await {
         Ok(inv) => HttpResponse::Ok().json(json!({
             "resolves": true,
+            "reachable": true,
             "supports_verify": inv.verify.is_some(),
         })),
-        Err(e) => HttpResponse::Ok().json(json!({
-            "resolves": false,
-            "supports_verify": false,
-            "reason": e,
-        })),
+        Err(e) => {
+            // Distinguish "couldn't reach the address" (metadata fetch failed) from
+            // "reached it, but it can't mint an invoice" (callback failed — e.g. the
+            // lawyer's Lightning node is down/unsynced). Callback-stage errors are the
+            // ones whose text mentions the callback; everything else is a metadata/reach
+            // failure. This lets the UI give an actionable message instead of a blanket
+            // "couldn't be reached".
+            let reached = e.contains("callback");
+            let node_cant_mint = e.contains("could not generate invoice") || e.contains("(500)");
+
+            let reason = if node_cant_mint {
+                "Your Lightning address resolved, but its Lightning node couldn't create an invoice. \
+                 Check that the node is connected and fully synced in BTCPay."
+            } else if reached {
+                "Your Lightning address resolved, but a test invoice couldn't be created."
+            } else {
+                "Your Lightning address couldn't be reached — double-check it."
+            };
+
+            HttpResponse::Ok().json(json!({
+                "resolves": false,
+                "reachable": reached,
+                "supports_verify": false,
+                "reason": reason,
+                // Raw upstream error, for logs/debugging — not meant for end users.
+                "detail": e,
+            }))
+        }
     }
 }

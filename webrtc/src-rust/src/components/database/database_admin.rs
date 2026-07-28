@@ -5,6 +5,7 @@ use crate::components::errors::ApiError;
 use crate::components::structs::auth::UserInfo;
 use crate::components::structs::database::{RoomInfo, DataInfo, RequestApproval, UpdatePaymentSettingsRequest};
 use crate::components::authentication::global_auth::claims_from_req;
+use crate::components::services::message_crypto;
 
 /// Fetches information for the currently authenticated user.
 ///
@@ -22,15 +23,41 @@ pub async fn get_user_info(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> R
     .fetch_one(pool.get_ref())
     .await;
 
-    match result {
-        Ok(user) => Ok(HttpResponse::Ok().json(serde_json::json!({ "user": user }))),
-        Err(sqlx::Error::RowNotFound) => Err(ApiError::NotFound("User not found".into())),
+    let user = match result {
+        Ok(user) => user,
+        Err(sqlx::Error::RowNotFound) => return Err(ApiError::NotFound("User not found".into())),
         Err(e) => {
             error!(error = ?e, "failed to fetch user info");
-            Err(ApiError::Db(e))
+            return Err(ApiError::Db(e));
         }
+    };
+
+    // BTCPay store config for the Wallet tab. Fetched separately so UserInfo (used by
+    // several other endpoints) stays untouched. The API key itself is NEVER returned —
+    // only a `btcpay_configured` boolean derived from whether an encrypted key exists.
+    let btcpay = sqlx::query!(
+        r#"SELECT btcpay_url,
+                  btcpay_store_id,
+                  (btcpay_api_key_enc IS NOT NULL) AS "btcpay_configured!"
+           FROM users WHERE npub = $1"#,
+        claims.sub
+    )
+    .fetch_one(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to fetch user btcpay config");
+        ApiError::Db(e)
+    })?;
+
+    // Merge the BTCPay fields onto the serialized UserInfo without changing its struct.
+    let mut user_json = serde_json::to_value(&user).unwrap_or_else(|_| serde_json::json!({}));
+    if let Some(obj) = user_json.as_object_mut() {
+        obj.insert("btcpay_url".into(), serde_json::json!(btcpay.btcpay_url));
+        obj.insert("btcpay_store_id".into(), serde_json::json!(btcpay.btcpay_store_id));
+        obj.insert("btcpay_configured".into(), serde_json::json!(btcpay.btcpay_configured));
     }
 
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "user": user_json })))
 }
 
 /// Updates the authenticated lawyer's Lightning payment settings (payout wallet + fee).
@@ -72,6 +99,9 @@ pub async fn update_payment_settings(
 
     // Light sanity check — Bitcoin addresses are ~26–62 chars (mirrors the
     // >= 26 lower bound send_onchain enforces before broadcasting).
+    // NOTE: onchain_address is DORMANT (on-chain now uses the lawyer's BTCPay store,
+    // see below). Kept only so legacy values aren't wiped mid-transition; COALESCE'd
+    // in the UPDATE so omitting it preserves any existing value.
     if let Some(a) = &onchain_address {
         if a.len() < 26 || a.len() > 90 {
             return HttpResponse::BadRequest().json(serde_json::json!({
@@ -82,16 +112,87 @@ pub async fn update_payment_settings(
         }
     }
 
+    // Lawyer's own BTCPay store: base URL + store ID are non-secret; empty clears them.
+    let btcpay_url = body
+        .btcpay_url
+        .as_ref()
+        .map(|u| u.trim().to_string())
+        .filter(|u| !u.is_empty());
+
+    let btcpay_store_id = body
+        .btcpay_store_id
+        .as_ref()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    if let Some(u) = &btcpay_url {
+        if !(u.starts_with("http://") || u.starts_with("https://")) {
+            return HttpResponse::BadRequest().json(serde_json::json!({
+                "error": "BTCPay Server URL must start with http:// or https://.",
+                "code": "INVALID_BTCPAY_URL",
+                "details": {}
+            }));
+        }
+    }
+
+    // API key is a bearer secret: encrypt at rest (AES-256-GCM) as `nonce || ciphertext`.
+    // Write-only — an omitted/empty key leaves the stored value untouched (COALESCE below),
+    // so saving other settings never wipes a previously configured key.
+    let btcpay_api_key_enc: Option<Vec<u8>> = match body
+        .btcpay_api_key
+        .as_ref()
+        .map(|k| k.trim())
+        .filter(|k| !k.is_empty())
+    {
+        Some(key_plain) => {
+            let enc_key = match message_crypto::load_key() {
+                Ok(k) => k,
+                Err(e) => {
+                    error!(error = ?e, "CHAT_ENCRYPTION_KEY unavailable; cannot encrypt BTCPay API key");
+                    return HttpResponse::InternalServerError().json(serde_json::json!({
+                        "error": "Server is misconfigured for storing secrets.",
+                        "code": "CRYPTO_KEY_UNAVAILABLE",
+                        "details": {}
+                    }));
+                }
+            };
+            match message_crypto::encrypt_message(&enc_key, key_plain) {
+                // encrypt_message returns (ciphertext, nonce); store nonce first so the
+                // paywall can split the fixed 12-byte prefix back off on decrypt.
+                Ok((ciphertext, nonce)) => {
+                    let mut enc = nonce;
+                    enc.extend_from_slice(&ciphertext);
+                    Some(enc)
+                }
+                Err(e) => {
+                    error!(error = ?e, "failed to encrypt BTCPay API key");
+                    return HttpResponse::InternalServerError().json(serde_json::json!({
+                        "error": "Failed to secure the BTCPay API key.",
+                        "code": "CRYPTO_ENCRYPT_FAILED",
+                        "details": {}
+                    }));
+                }
+            }
+        }
+        None => None,
+    };
+
     let result = sqlx::query!(
         "UPDATE users
          SET lightning_contact = $1,
              consultation_fee_sats = COALESCE($2, consultation_fee_sats),
-             onchain_address = $3
-         WHERE id = $4
+             onchain_address = COALESCE($3, onchain_address),
+             btcpay_url = $4,
+             btcpay_store_id = $5,
+             btcpay_api_key_enc = COALESCE($6, btcpay_api_key_enc)
+         WHERE id = $7
          RETURNING id",
         lightning_contact,
         body.consultation_fee_sats,
         onchain_address,
+        btcpay_url,
+        btcpay_store_id,
+        btcpay_api_key_enc,
         claims.user_id
     )
     .fetch_optional(pool.get_ref())

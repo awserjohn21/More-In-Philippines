@@ -89,6 +89,26 @@ impl BtcPayClient {
         format!("token {}", self.api_key)
     }
 
+    /// Lightweight credential/connectivity check for the Wallet settings probe: GET the
+    /// store via the Greenfield API. Success means the URL, store ID, and API key line up.
+    /// Returns a user-facing reason on failure (never leaks the key).
+    pub async fn test_connection(&self) -> Result<(), String> {
+        let url = format!("{}/api/v1/stores/{}", self.base_url, self.store_id);
+        let response = self.http_client
+            .get(&url)
+            .header("Authorization", self.auth_header())
+            .send()
+            .await
+            .map_err(|e| format!("Could not reach BTCPay at {}: {}", self.base_url, e))?;
+
+        match response.status().as_u16() {
+            200..=299 => Ok(()),
+            401 | 403 => Err("BTCPay rejected the API key (check the key and its store permissions).".to_string()),
+            404 => Err("Store not found on this BTCPay instance (check the store ID and URL).".to_string()),
+            other => Err(format!("BTCPay returned HTTP {}.", other)),
+        }
+    }
+
     // ==================== Lightning Methods ====================
 
     /// Fetch the BOLT11 for a created invoice, for inline QR display.
@@ -648,11 +668,17 @@ pub async fn create_btcpay_onchain_payment(
     address: String,
     expires_at: chrono::DateTime<chrono::Utc>,
 ) -> Result<i32, sqlx::Error> {
+    // NOTE: `forwarded = TRUE` at creation is intentional. On-chain payments now land
+    // directly in the lawyer's OWN BTCPay store (the invoice is created there), so there
+    // is nothing for the platform to forward. Marking the row forwarded keeps the
+    // custodial `onchain_payment_forwarder` loop from ever picking it up and paying the
+    // lawyer a second time out of the platform wallet. Legacy platform-store rows (if any)
+    // predate this and remain forwarded = FALSE so they still forward correctly.
     let result = sqlx::query(
         r#"
-        INSERT INTO btcpay_onchain_payments 
+        INSERT INTO btcpay_onchain_payments
         (lawyer_id, btcpay_invoice_id, address, paid, forwarded, created_at, expires_at)
-        VALUES ($1, $2, $3, FALSE, FALSE, CURRENT_TIMESTAMP, $4)
+        VALUES ($1, $2, $3, FALSE, TRUE, CURRENT_TIMESTAMP, $4)
         RETURNING id
         "#
     )
