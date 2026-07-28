@@ -363,7 +363,7 @@ Tabs themselves are code-defined (a fixed universe of `tab_key` strings: `lawyer
 ### Testing
 
 - **Frontend unit tests**: Jest + React Testing Library, run with `npm test`
-- **Integration tests**: Postman/Newman in Docker Compose (tests API endpoints, DB, auth flow)
+- **Integration tests**: Postman/Newman in Docker Compose (tests API endpoints, DB, auth flow). See `webrtc/postman/README.md` for the testing standards (naming convention, JWT-forging pattern, fixture requirements, CI wiring) — required reading before adding tests for a new handler.
 - **Test data**: Loaded from `db/dump.sql` on container startup
 
 ### Important Caveats
