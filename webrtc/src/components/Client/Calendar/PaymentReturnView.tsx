@@ -1,6 +1,7 @@
 // PaymentReturnView.tsx — confirmation UI + book/notify, no router. Reused in-modal and by the route.
 import { useEffect, useRef, useState } from "react";
 import { Typography, Button, CircularProgress, Alert, Stack } from "@mui/material";
+import CheckCircleOutlinedIcon from '@mui/icons-material/CheckCircleOutlined';
 import { PAYWALL_SERVER_URL } from "../../../config/api";
 import api from "../../Utils/apiClient";
 import { updatePendingPayment, clearPendingPayment, type PendingPayment } from "./pendingPayment";
@@ -83,7 +84,7 @@ export default function PaymentReturnView({
   return (
     <Stack spacing={3} sx={{ alignItems: "center", width: "100%" }}>
       {state === "checking" && (<><CircularProgress /><Typography variant="h6">{message}</Typography></>)}
-      {state === "success" && (<><Typography variant="h5">✅ {message}</Typography>
+      {state === "success" && (<><CheckCircleOutlinedIcon sx={{fontSize: 150, color: "success.main"}}></CheckCircleOutlinedIcon><Typography variant="h5">{message}</Typography>
         <Button variant="contained" onClick={onDone}>{doneLabel ?? "Done"}</Button></>)}
       {state === "pending" && (<><Alert severity="info" sx={{ width: "100%" }}>{message}</Alert>
         <Stack direction="row" spacing={2}>
