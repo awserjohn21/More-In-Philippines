@@ -263,8 +263,9 @@ function LawyerCard({
       sx={{
         display: 'flex',
         flexDirection: 'column',
+        borderRadius: 4,
         ...(variant === 'carousel'
-          ? { width: 340, flex: '0 0 auto', scrollSnapAlign: 'start' }
+          ? { width: 340, flex: '0 0 auto', scrollSnapAlign: 'center' }
           : { width: '100%' }),
       }}
     >
@@ -516,11 +517,27 @@ const CAROUSEL_CARD_STEP = 360; // card width (340) + gap (2.5 * 8px)
 function CHome() {
   const navigate = useNavigate();
   const carouselRef = useRef<HTMLDivElement>(null);
+  const cardRefs = useRef<(HTMLDivElement | null)[]>([]);
   const [activeCardIndex, setActiveCardIndex] = useState(0);
+  // Finds whichever card's actual on-screen center is nearest the carousel's
+  // center, rather than inferring it from scrollLeft math — robust regardless
+  // of snap alignment, and correct even mid-scroll or after a resize.
   const handleCarouselScroll = () => {
     const el = carouselRef.current;
     if (!el) return;
-    setActiveCardIndex(Math.round(el.scrollLeft / CAROUSEL_CARD_STEP));
+    const containerCenter = el.getBoundingClientRect().left + el.clientWidth / 2;
+    let nearestIndex = 0;
+    let nearestDistance = Infinity;
+    cardRefs.current.forEach((card, i) => {
+      if (!card) return;
+      const cardCenter = card.getBoundingClientRect().left + card.clientWidth / 2;
+      const distance = Math.abs(cardCenter - containerCenter);
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        nearestIndex = i;
+      }
+    });
+    setActiveCardIndex(nearestIndex);
   };
   // Wraps around at either end instead of stopping, so the carousel feels
   // continuous front-to-back rather than hitting a dead stop.
@@ -799,17 +816,35 @@ function CHome() {
                   ref={carouselRef}
                   onScroll={handleCarouselScroll}
                   sx={{
-                    display: 'flex', gap: 2.5, overflowX: 'auto', scrollSnapType: 'x mandatory', pb: 1,
+                    display: 'flex', alignItems: 'center', gap: 2.5, overflowX: 'auto', scrollSnapType: 'x mandatory', py: 2,
                     scrollbarWidth: 'none', '&::-webkit-scrollbar': { display: 'none' },
                   }}
                 >
-                  {filteredLawyers.map(lawyer => (
-                    <LawyerCard
-                      key={lawyer.id}
-                      lawyer={lawyer}
-                      onBook={(l) => navigate(`/book/${l.id}`, { state: { lawyer: l } })}
-                    />
-                  ))}
+                  {filteredLawyers.map((lawyer, i) => {
+                    const isActive = i === activeCardIndex;
+                    const restScale = isActive ? 1.05 : 0.94;
+                    return (
+                      <Box
+                        key={lawyer.id}
+                        ref={(el) => { cardRefs.current[i] = el as HTMLDivElement | null; }}
+                        sx={{
+                          flex: '0 0 auto',
+                          opacity: isActive ? 1 : 0.55,
+                          transform: `scale(${restScale})`,
+                          transition: 'transform 200ms ease, opacity 200ms ease',
+                          '&:hover': {
+                            transform: `translateY(-8px) scale(${restScale})`,
+                            opacity: 1,
+                          },
+                        }}
+                      >
+                        <LawyerCard
+                          lawyer={lawyer}
+                          onBook={(l) => navigate(`/book/${l.id}`, { state: { lawyer: l } })}
+                        />
+                      </Box>
+                    );
+                  })}
                 </Box>
                 <Box sx={{ display: 'flex', justifyContent: 'center', gap: 0.75, mt: 1.5 }}>
                   {filteredLawyers.map((lawyer, i) => (
