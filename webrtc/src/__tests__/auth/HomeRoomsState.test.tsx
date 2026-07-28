@@ -164,10 +164,10 @@ describe('Client home dashboard', () => {
     await waitFor(() => expect(capturedHandlers).not.toBeNull());
     await fireAllLawyerProfiles();
 
-    expect(await within(roster).findByText('Sarah Martinez')).toBeInTheDocument();
-    expect(within(roster).getByText('James Chen')).toBeInTheDocument();
-    expect(within(roster).getByText('Michelle Williams')).toBeInTheDocument();
-    expect(within(roster).getByText('Robert Johnson')).toBeInTheDocument();
+    expect(await within(roster).findByText('Atty. Sarah Martinez')).toBeInTheDocument();
+    expect(within(roster).getByText('Atty. James Chen')).toBeInTheDocument();
+    expect(within(roster).getByText('Atty. Michelle Williams')).toBeInTheDocument();
+    expect(within(roster).getByText('Atty. Robert Johnson')).toBeInTheDocument();
     expect(screen.getByText('4 available')).toBeInTheDocument();
   });
 
@@ -232,7 +232,7 @@ describe('Client home dashboard', () => {
       // The cached roster should appear immediately — no "Loading…" count text.
       expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
       const roster = await screen.findByTestId('lawyer-roster');
-      expect(within(roster).getByText('Cached Attorney')).toBeInTheDocument();
+      expect(within(roster).getByText('Atty. Cached Attorney')).toBeInTheDocument();
     });
 
     // Regression test: JSON.stringify(Infinity) === "null". Lawyers without a
@@ -255,7 +255,7 @@ describe('Client home dashboard', () => {
       renderHome();
 
       const roster = await screen.findByTestId('lawyer-roster');
-      expect(within(roster).getByText('No Geohash Attorney')).toBeInTheDocument();
+      expect(within(roster).getByText('Atty. No Geohash Attorney')).toBeInTheDocument();
       expect(within(roster).queryByText(/km away/)).not.toBeInTheDocument();
     });
 
@@ -265,7 +265,7 @@ describe('Client home dashboard', () => {
       const roster = await screen.findByTestId('lawyer-roster');
       await waitFor(() => expect(capturedHandlers).not.toBeNull());
       await fireAllLawyerProfiles();
-      await within(roster).findByText('Sarah Martinez');
+      await within(roster).findByText('Atty. Sarah Martinez');
 
       const cached = JSON.parse(sessionStorage.getItem('clientDashboardLawyers') ?? '[]');
       expect(cached.some((l: { name: string }) => l.name === 'Sarah Martinez')).toBe(true);

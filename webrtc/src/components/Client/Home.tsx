@@ -15,6 +15,7 @@ import {
   IconButton,
 } from '@mui/material';
 import MyLocationIcon from '@mui/icons-material/MyLocation';
+import PlaceOutlinedIcon from '@mui/icons-material/PlaceOutlined';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import { SimplePool, nip19 } from 'nostr-tools';
@@ -262,16 +263,53 @@ function LawyerCard({
       }}
     >
       <CardContent sx={{ display: 'flex', flexDirection: 'column', flexGrow: 1 }}>
-        <Avatar src={lawyer.image || undefined} sx={{ mb: 1, width: 56, height: 56 }}>
-          {lawyer.name.charAt(0).toUpperCase()}
-        </Avatar>
-        <Typography variant="h6">{lawyer.name}</Typography>
-        <Typography variant="caption" color="textSecondary" sx={{ display: 'block' }}>
-          {lawyer.address || 'Location not listed'}
-        </Typography>
-        <Typography variant="caption" color="success.main" sx={{ display: 'block', fontWeight: 600 }}>
-          {typeof lawyer.distance === 'number' && isFinite(lawyer.distance) ? `${lawyer.distance.toFixed(1)} km away` : ' '}
-        </Typography>
+        <Box
+          sx={{
+            width: 64,
+            height: 64,
+            borderRadius: 2,
+            overflow: 'hidden',
+            bgcolor: 'action.hover',
+            border: '1px solid',
+            borderColor: 'divider',
+            mb: 1.5,
+          }}
+        >
+          <Avatar
+            src={lawyer.image || undefined}
+            variant="square"
+            sx={{ width: '100%', height: '100%', bgcolor: 'transparent', color: 'text.secondary', fontSize: '1.5rem' }}
+          >
+            {lawyer.name.charAt(0).toUpperCase()}
+          </Avatar>
+        </Box>
+        <Typography variant="h6">Atty. {lawyer.name}</Typography>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mt: 0.5, minHeight: 20 }}>
+          <PlaceOutlinedIcon sx={{ fontSize: 16, color: 'text.secondary' }} />
+          <Typography variant="caption" color="text.secondary">
+            {lawyer.address || 'Location not listed'}
+          </Typography>
+        </Box>
+        <Box sx={{ minHeight: 28, mt: 1, display: 'flex', alignItems: 'center' }}>
+          {typeof lawyer.distance === 'number' && isFinite(lawyer.distance) && (
+            <Box
+              sx={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                px: 1.25,
+                py: 0.25,
+                borderRadius: 999,
+                fontSize: '0.72rem',
+                fontWeight: 600,
+                bgcolor: 'success.light',
+                color: 'success.dark',
+              }}
+            >
+              {lawyer.distance.toFixed(1)} km away
+            </Box>
+          )}
+        </Box>
+        <Box sx={{ borderTop: '1px solid', borderColor: 'divider', my: 1 }} />
         {lawyer.about && (
           <Typography
             variant="body2"
@@ -466,7 +504,21 @@ function FilterBar({ selectedArea, onAreaChange }: { selectedArea: PracticeArea;
 function CHome() {
   const navigate = useNavigate();
   const carouselRef = useRef<HTMLDivElement>(null);
-  const scrollCarousel = (dir: 1 | -1) => carouselRef.current?.scrollBy({ left: dir * 320, behavior: 'smooth' });
+  // Wraps around at either end instead of stopping, so the carousel feels
+  // continuous front-to-back rather than hitting a dead stop.
+  const scrollCarousel = (dir: 1 | -1) => {
+    const el = carouselRef.current;
+    if (!el) return;
+    const atEnd = el.scrollLeft + el.clientWidth >= el.scrollWidth - 10;
+    const atStart = el.scrollLeft <= 10;
+    if (dir === 1 && atEnd) {
+      el.scrollTo({ left: 0, behavior: 'smooth' });
+    } else if (dir === -1 && atStart) {
+      el.scrollTo({ left: el.scrollWidth, behavior: 'smooth' });
+    } else {
+      el.scrollBy({ left: dir * 320, behavior: 'smooth' });
+    }
+  };
   const [selectedArea, setSelectedArea] = useState<PracticeArea>('all');
   // "View all" toggles an in-place static grid of every lawyer, vs the default
   // carousel — matches the design brief (§3: "View all swaps to a static
@@ -642,19 +694,27 @@ function CHome() {
         {/* Same permission-request UX as the former booking page (lawyers.tsx):
             show why location is being requested before the roster reorders. */}
         {locationStatus === 'requesting' && (
-          <Alert severity="info" icon={<MyLocationIcon fontSize="small" />} sx={{ mb: 2, borderRadius: 2 }}>
-            <Typography variant="body2" sx={{ mb: 0.5 }}>
+          <Alert
+            severity="info"
+            variant="filled"
+            icon={<MyLocationIcon fontSize="small" />}
+            sx={{ mb: 2, borderRadius: 2 }}
+          >
+            <Typography variant="body2" sx={{ mb: 0.5, fontWeight: 600 }}>
               Detecting your location to find nearby lawyers…
             </Typography>
-            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
+            <Typography variant="caption" sx={{ display: 'block', mb: 1, opacity: 0.9 }}>
               Only a location area hash is used — your exact coordinates are never stored or transmitted.
             </Typography>
-            <LinearProgress sx={{ borderRadius: 1 }} />
+            <LinearProgress
+              color="inherit"
+              sx={{ borderRadius: 1, bgcolor: 'rgba(255,255,255,0.3)' }}
+            />
           </Alert>
         )}
 
         {locationStatus === 'denied' && (
-          <Alert severity="warning" sx={{ mb: 2 }}>
+          <Alert severity="warning" variant="filled" sx={{ mb: 2 }}>
             Location access denied — showing lawyers in default order. Enable location to see nearest first.
           </Alert>
         )}

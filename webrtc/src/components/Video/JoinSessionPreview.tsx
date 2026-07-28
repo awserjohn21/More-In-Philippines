@@ -59,10 +59,15 @@ export default function JoinSessionPreview({ open, room, lawyerName, date, time,
   const navigate = useNavigate();
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const rafRef = useRef<number | undefined>(undefined);
 
   const [micEnabled, setMicEnabled] = useState(true);
   const [videoEnabled, setVideoEnabled] = useState(true);
   const [streamReady, setStreamReady] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
+  const [micTesting, setMicTesting] = useState(false);
+  const [micTestPassed, setMicTestPassed] = useState(false);
   const [micDevices, setMicDevices] = useState<MediaDeviceInfo[]>([]);
   const [cameraDevices, setCameraDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedMicId, setSelectedMicId] = useState("");
@@ -70,7 +75,16 @@ export default function JoinSessionPreview({ open, room, lawyerName, date, time,
   const [alwaysShow, setAlwaysShow] = useState(readAlwaysShowPreference);
   const [permissionError, setPermissionError] = useState<string | null>(null);
 
+  const stopLevelMeter = () => {
+    if (rafRef.current !== undefined) cancelAnimationFrame(rafRef.current);
+    rafRef.current = undefined;
+    audioCtxRef.current?.close().catch(() => {});
+    audioCtxRef.current = null;
+    setMicLevel(0);
+  };
+
   const stopStream = () => {
+    stopLevelMeter();
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
     setStreamReady(false);
@@ -139,6 +153,49 @@ export default function JoinSessionPreview({ open, room, lawyerName, date, time,
       videoRef.current.play().catch(() => {});
     }
   }, [streamReady, videoEnabled]);
+
+  // Live mic level, for the glow around the Audio button — reads the real stream
+  // (silence while muted, since a disabled track's samples are zeroed), so this
+  // doubles as visual proof the selected mic is actually picking up sound.
+  useEffect(() => {
+    if (!streamReady || !streamRef.current) {
+      stopLevelMeter();
+      return;
+    }
+    const ctx = new AudioContext();
+    audioCtxRef.current = ctx;
+    const source = ctx.createMediaStreamSource(streamRef.current);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 512;
+    source.connect(analyser);
+    const buffer = new Uint8Array(analyser.frequencyBinCount);
+    const tick = () => {
+      analyser.getByteFrequencyData(buffer);
+      const avg = buffer.reduce((sum, v) => sum + v, 0) / buffer.length;
+      setMicLevel(Math.min(100, (avg / 60) * 100));
+      rafRef.current = requestAnimationFrame(tick);
+    };
+    rafRef.current = requestAnimationFrame(tick);
+
+    return () => stopLevelMeter();
+  }, [streamReady]);
+
+  // Explicit "Test" affordance: watches the live level for a few seconds and
+  // reports a clear pass/fail, rather than relying on the passive glow alone.
+  useEffect(() => {
+    if (!micTesting) return;
+    if (micLevel > 15) {
+      setMicTestPassed(true);
+      return;
+    }
+    const timeout = setTimeout(() => setMicTesting(false), 4000);
+    return () => clearTimeout(timeout);
+  }, [micTesting, micLevel]);
+
+  const handleTestMic = () => {
+    setMicTestPassed(false);
+    setMicTesting(true);
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -232,11 +289,26 @@ export default function JoinSessionPreview({ open, room, lawyerName, date, time,
           <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 0.75 }}>
             <IconButton
               onClick={() => setMicEnabled((v) => !v)}
-              sx={{ width: 52, height: 52, bgcolor: "rgba(251,243,234,0.12)", color: "#FBF3EA" }}
+              sx={{
+                width: 52,
+                height: 52,
+                bgcolor: "rgba(251,243,234,0.12)",
+                color: "#FBF3EA",
+                boxShadow: micEnabled ? `0 0 0 ${2 + micLevel / 12}px rgba(95,160,133,${Math.min(0.5, micLevel / 130)})` : "none",
+                transition: "box-shadow 90ms linear",
+              }}
             >
               {micEnabled ? <MicIcon /> : <MicOffIcon />}
             </IconButton>
             <Typography variant="caption" sx={{ color: "rgba(251,243,234,0.7)" }}>Audio</Typography>
+            <Button
+              size="small"
+              disabled={!micEnabled || !streamReady}
+              onClick={handleTestMic}
+              sx={{ minWidth: 0, py: 0, color: "rgba(251,243,234,0.6)", textTransform: "none", fontSize: "0.7rem" }}
+            >
+              {micTesting ? (micTestPassed ? "Mic detected" : "Say something…") : "Test"}
+            </Button>
           </Box>
           <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 0.75 }}>
             <IconButton
