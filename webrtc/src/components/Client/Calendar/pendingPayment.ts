@@ -33,6 +33,30 @@ export interface PendingPayment {
 
   /** Set once add_booked_slot has succeeded, to guard against double-booking. */
   booked?: boolean;
+
+  /** When the record was written. Absent on legacy records, which count as stale. */
+  createdAtISO?: string;
+}
+
+// How long a record stays resumable, mirroring the server-side windows: a Lightning
+// invoice lives 5 minutes (its row is deleted on expiry), a BTCPay on-chain payment
+// 24 hours. Past that there's nothing left to poll, so the record must never reopen
+// the modal — the calendar settles it quietly and drops it instead.
+const MAX_AGE_MS: Record<PaymentMethod, number> = {
+  lightning: 10 * 60 * 1000, // 5-minute invoice TTL + slack for clock skew
+  onchain: 24 * 60 * 60 * 1000,
+};
+
+/**
+ * True when a record can no longer be resumed. Legacy records written before
+ * `createdAtISO` existed are treated as stale so they get swept on first read
+ * instead of reopening the modal forever.
+ */
+export function isPendingPaymentStale(rec: PendingPayment): boolean {
+  if (!rec.createdAtISO) return true;
+  const age = Date.now() - new Date(rec.createdAtISO).getTime();
+  if (Number.isNaN(age)) return true;
+  return age > (MAX_AGE_MS[rec.method] ?? 0);
 }
 
 function pendingPaymentKey(lawyerId: string): string {

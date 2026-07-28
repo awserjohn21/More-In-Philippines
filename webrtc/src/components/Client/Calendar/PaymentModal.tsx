@@ -1,5 +1,6 @@
 //PaymentModal.tsx
 import { useState, useEffect, useRef } from "react";
+import axios from "axios";
 import {
 	Dialog, DialogTitle, DialogContent, IconButton, Box, Typography, Card,
 	CardActionArea, CardContent, Button, Stack, Alert, TextField, Checkbox,
@@ -7,6 +8,7 @@ import {
 } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import EventAvailableIcon from "@mui/icons-material/EventAvailable";
+import EventBusyIcon from "@mui/icons-material/EventBusy";
 import BoltIcon from "@mui/icons-material/Bolt";
 import CurrencyBitcoinIcon from "@mui/icons-material/CurrencyBitcoin";
 import VolunteerActivismIcon from "@mui/icons-material/VolunteerActivism";
@@ -15,21 +17,23 @@ import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import ErrorIcon from "@mui/icons-material/Error";
 import { PAYWALL_SERVER_URL } from "../../../config/api";
 import api from "../../Utils/apiClient";
-import { PendingPayment, persistPendingPayment, updatePendingPayment, type PaymentMethod } from "./pendingPayment";
+import { PendingPayment, persistPendingPayment, updatePendingPayment, clearPendingPayment, type PaymentMethod } from "./pendingPayment";
 import { notifyLawyer, bookingDmBody } from "./notifyLawyer";
 import LightningPaymentModal from "./LightningPaymentModal";
 import PaymentReturnView from "./PaymentReturnView";
 
+
 interface PaymentModalProps {
 	isOpen: boolean;
 	onClose: () => void;
+    onStepChange?: (step: PaymentStep) => void; //track changes in step
 	lawyerId: string;
 	lawyerNpub?: string | null; //NEW: persisted so the return page can message the lawyer
 	selectedDate: Date | null;
-	selectedTimeSlot: string;
 	timeSlotDisplay: string;
 	slotStartTime: Date | null;
 	slotEndTime: Date | null;
+    resume?: PendingPayment | null;
 	onPaymentSuccess?: () => Promise<void>;
 }
  
@@ -59,7 +63,7 @@ interface ValidateMonthlyProBonoResponse {
 }
  
 // REMOVED: 'verification' and 'blocked' steps — BTCPay confirms automatically, no preimage needed
-type PaymentStep =
+export type PaymentStep =
 	| 'payment-choice'
 	| 'btcpay-method' //new step: separates BTCPay choices (Lightning, On Chain) from Probono
 	| 'terms'
@@ -69,6 +73,7 @@ type PaymentStep =
 	| 'probono-entry'
 	//'onchain-address'
 	| 'return'
+    | 'slot-unavailable'
 	| 'success'
 	| 'error';
  
@@ -97,12 +102,14 @@ interface OnchainStatusResponse {
 export default function PaymentModal({
 	isOpen,
 	onClose,
+    onStepChange,
 	lawyerId,
 	lawyerNpub,
 	selectedDate,
 	timeSlotDisplay,
 	slotStartTime,
 	slotEndTime,
+    resume,
 	onPaymentSuccess,
 }: PaymentModalProps) {
 	const [step, setStep] = useState<PaymentStep>('payment-choice');
@@ -124,6 +131,7 @@ export default function PaymentModal({
 	const [userId, setUserId] = useState<number | null>(null);
 	const [returnCtx, setReturnCtx] = useState<PendingPayment | null>(null);
 	// On-chain staged progress (mirrors the previous OnchainPaymentModal's
+    const [slotProblem, setSlotProblem] = useState<'taken' | 'expired' | null>(null);
 	// waiting → detected → confirmed feedback instead of a bare spinner).
 	const [onchainStatus, setOnchainStatus] = useState<'waiting' | 'confirming' | 'settled'>('waiting');
 	const [onchainTxid, setOnchainTxid] = useState<string | null>(null);
@@ -134,15 +142,29 @@ export default function PaymentModal({
 
     // Once payment confirms we must NOT release the hold on close.
     const confirmedRef = useRef(false);
+    const paymentStartedRef = useRef(false); // true once we've shown an invoice / opened a checkout
+
+    // Effective booking context. On resume the parent's selection props are gone (a reload
+    // wiped them), so the persisted record is the source of truth; live props otherwise.
+    const ctxDateISO  = resume?.selectedDateISO ?? (selectedDate ? selectedDate.toISOString() : null);
+    const ctxTimeSlot = resume?.timeSlotDisplay ?? timeSlotDisplay;
+    const ctxStartISO = resume?.slotStartISO ?? (slotStartTime ? slotStartTime.toISOString() : null);
+    const ctxEndISO   = resume?.slotEndISO   ?? (slotEndTime   ? slotEndTime.toISOString()   : null);
+
     const releaseHold = () => {
-        if (confirmedRef.current) return;
-        if (!slotStartTime || !slotEndTime) return;
+        if (confirmedRef.current) return;        // paid — the hold is now a real booking
+        if (paymentStartedRef.current) return;   // payment in flight elsewhere — keep holding the slot
+        if (!ctxStartISO || !ctxEndISO) return;
         api.post("/db_api/release_slot", {
             lawyer_id: parseInt(lawyerId, 10),
-            start_time: slotStartTime.toISOString(),
-            end_time: slotEndTime.toISOString(),
+            start_time: ctxStartISO,
+            end_time: ctxEndISO,
         }).catch((e) => console.error("release_slot failed:", e));
     };
+
+
+    useEffect(() => { onStepChange?.(step); }, [step, onStepChange]);
+
   
     // Fetch the user ID when the modal opens (unchanged)
 	useEffect(() => {
@@ -162,6 +184,24 @@ export default function PaymentModal({
 		}
 	}, [isOpen]);
 
+    // Resume a payment the parent has validated (same lawyer, live TTL, real method).
+    useEffect(() => {
+        if (!isOpen || !resume) return;
+        paymentStartedRef.current = true;   // a real payment exists → never release the hold
+        if (resume.method === "onchain") {
+            setIsProBono(false); setIsOnchain(true);
+            setOnchainTxid(null); setOnchainAmountSats(null); setOnchainForwardError(null);
+            setOnchainStatus("waiting"); setStep("onchain-wait");
+            onchainBookedRef.current = resume.booked === true;
+            startOnchainPoll(resume.invoiceId);   // re-watch the same payment; no new one, no new tab
+            return () => stopOnchainPoll();
+        }
+        // Lightning: the QR can't be rebuilt (5-min TTL, row deleted on expiry, no bolt11
+        // endpoint), so go straight to settle-or-expire.
+        setReturnCtx(resume); setStep("return");
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isOpen, resume]);
+
     // REMOVED: resumption QR code -> handled elsewhere
 
     // REMOVED: isBlocked auto-close timer effect
@@ -170,14 +210,15 @@ export default function PaymentModal({
     // REMOVED: QR Code display logic and invoice fetching logic -> handled in BTCPay Server redirect
     
     // Build the booking context once, from live props (single source of truth for the in-modal path).
-    const buildCtx = (method: PaymentMethod, invoiceId: number): PendingPayment => ({
+    const buildCtx = (method: PaymentMethod, invoiceId: number, checkoutUrl?: string): PendingPayment => ({
 		lawyerId, method, invoiceId, isHire: false, lawyerNpub: lawyerNpub ?? null,
-		selectedDateISO: selectedDate ? selectedDate.toISOString() : null,
-		timeSlotDisplay,
-		slotStartISO: slotStartTime ? slotStartTime.toISOString() : null,
-		slotEndISO: slotEndTime ? slotEndTime.toISOString() : null,
+		checkoutUrl,
+		selectedDateISO: ctxDateISO,
+		timeSlotDisplay: ctxTimeSlot,
+		slotStartISO: ctxStartISO,
+		slotEndISO: ctxEndISO,
+		createdAtISO: new Date().toISOString(),
 	});
-  
 
     const validateMonthlyProBonoCode = async () => {
         if (verifying) return;
@@ -266,15 +307,14 @@ export default function PaymentModal({
     // happens on the /payment/return page after redirect).
     const bookSlot = async () => {
         //REMOVED: resume invoice -> now handled by the return page and calendar banner
-        
-        if (!slotStartTime || !slotEndTime) {
+        if (!ctxStartISO || !ctxEndISO) {
         console.error('Missing slot start or end time');
         return;
         }
         // UTC end-to-end: send proper UTC ISO strings (backend columns are now `timestamptz`).
         await api.post('/db_api/add_booked_slot', {
-        start_time: slotStartTime.toISOString(),
-        end_time: slotEndTime.toISOString(),
+        start_time: ctxStartISO,
+        end_time: ctxEndISO,
         lawyer_id: parseInt(lawyerId),
         });
         console.log('Slot booked successfully');
@@ -301,9 +341,19 @@ export default function PaymentModal({
         setOnchainForwardError(null);
         onchainBookedRef.current = false;
         confirmedRef.current = false;
+        paymentStartedRef.current = false;
         onClose();
         //window.location.reload();
     };
+
+    // Explicit cancel: the user is abandoning this attempt, so drop the resume record and
+    // free the hold immediately (the only case where a started payment releases its slot).
+    const handleCancel = () => {
+        paymentStartedRef.current = false;
+        clearPendingPayment(lawyerId);
+        handleClose();
+    };
+
 
     // Re-arranged payment checkout into two branches: Lightning payment and BTCPay invoice/payment redirect to the hosted checkout.
 
@@ -314,7 +364,10 @@ export default function PaymentModal({
         };
 
     // LIGHTNING: persist for resume when the invoice id arrives, then on paid → return view
-    const onLightningInvoice = (invoiceId: number) => persistPendingPayment(buildCtx('lightning', invoiceId));
+    const onLightningInvoice = (invoiceId: number) => {
+        paymentStartedRef.current = true;
+        persistPendingPayment(buildCtx('lightning', invoiceId));
+    };
     const onLightningPaid = (invoiceId: number) => { confirmedRef.current = true; setReturnCtx(buildCtx('lightning', invoiceId)); setStep('return'); };
 
     // ON-CHAIN: open BTCPay in a NEW tab, poll in THIS tab, and surface a staged
@@ -327,25 +380,63 @@ export default function PaymentModal({
     const completeOnchainBooking = async () => {
         if (onchainBookedRef.current) return;
         onchainBookedRef.current = true;
-        if (slotStartTime && slotEndTime) {
+        if (ctxStartISO && ctxEndISO) {
             try {
                 await api.post('/db_api/add_booked_slot', {
-                    start_time: slotStartTime.toISOString(),
-                    end_time: slotEndTime.toISOString(),
+                    start_time: ctxStartISO,
+                    end_time: ctxEndISO,
                     lawyer_id: parseInt(lawyerId),
                 });
                 confirmedRef.current = true;
                 updatePendingPayment(lawyerId, { booked: true });
-            } catch (e) { console.error('add_booked_slot failed (onchain 0-conf):', e); }
+            } catch (e) { 
+                console.error('add_booked_slot failed (onchain 0-conf):', e); 
+                // 409 → the hold lapsed and someone else took the slot. The payment is real,
+                // so keep polling it to settlement but tell the user their slot is gone.
+                const status = axios.isAxiosError(e) ? e.response?.status : undefined;
+                if (status === 409) { setSlotProblem('taken'); setStep('slot-unavailable'); }
+            }
         }
         if (lawyerNpub) {
             try {
                 await notifyLawyer(lawyerNpub, bookingDmBody({
-                    timeSlotDisplay,
-                    selectedDateISO: selectedDate ? selectedDate.toISOString() : null,
+                    timeSlotDisplay: ctxTimeSlot,
+                    selectedDateISO: ctxDateISO,
                 }));
             } catch (e) { console.error('notifyLawyer failed (onchain):', e); }
         }
+    };
+
+    // Watch an existing on-chain payment. Used both by a fresh checkout and by resume,
+    // which must NOT create a second payment.
+    const startOnchainPoll = (paymentId: number) => {
+        stopOnchainPoll();
+        onchainPollRef.current = setInterval(async () => {
+        try {
+            const r = await fetch(`${PAYWALL_SERVER_URL}/check-onchain-payment?payment_id=${paymentId}`);
+            const s: OnchainStatusResponse & { forward_error?: string } = await r.json();
+            if (typeof s.forward_error === 'string') setOnchainForwardError(s.forward_error);
+            if (s.txid) {
+                // Transaction detected — BTCPay has seen it (may still be 0-conf).
+                setOnchainTxid(s.txid);
+                if (typeof s.amount_received_sats === 'number') setOnchainAmountSats(s.amount_received_sats);
+                await completeOnchainBooking();
+                if (s.paid === true) {
+                    setOnchainStatus('settled');
+                    stopOnchainPoll();
+                    clearPendingPayment(lawyerId);   // settled → must never resume again
+                }
+                else setOnchainStatus('confirming');
+            } else if (s.expired === true) {
+                stopOnchainPoll();
+                clearPendingPayment(lawyerId);
+                setErrorMessage("Payment expired before any transaction was detected.");
+                setStep('error');
+            } else {
+                setOnchainStatus('waiting');
+            }
+        } catch { /* transient */ }
+        }, 5000);
     };
 
     const startOnchainNewTab = async () => {
@@ -363,30 +454,11 @@ export default function PaymentModal({
         const data: GenerateResponse = await res.json();
         if (!data.checkout_url) throw new Error("BTCPay did not return a checkout URL");
 
-        persistPendingPayment(buildCtx('onchain', data.id));
+        persistPendingPayment(buildCtx('onchain', data.id, data.checkout_url));
         window.open(data.checkout_url, "_blank", "noopener,noreferrer");
+        paymentStartedRef.current = true;
 
-        onchainPollRef.current = setInterval(async () => {
-        try {
-            const r = await fetch(`${PAYWALL_SERVER_URL}/check-onchain-payment?payment_id=${data.id}`);
-            const s = await r.json();
-            if (typeof s.forward_error === 'string') setOnchainForwardError(s.forward_error);
-            if (s.txid) {
-                // Transaction detected — BTCPay has seen it (may still be 0-conf).
-                setOnchainTxid(s.txid);
-                if (typeof s.amount_received_sats === 'number') setOnchainAmountSats(s.amount_received_sats);
-                await completeOnchainBooking();
-                if (s.paid === true) { setOnchainStatus('settled'); stopOnchainPoll(); }
-                else setOnchainStatus('confirming');
-            } else if (s.expired === true) {
-                stopOnchainPoll();
-                setErrorMessage("Payment expired before any transaction was detected.");
-                setStep('error');
-            } else {
-                setOnchainStatus('waiting');
-            }
-        } catch { /* transient */ }
-        }, 5000);
+        startOnchainPoll(data.id);
     } catch (e) {
         setErrorMessage(e instanceof Error ? e.message : "Failed to start checkout"); setStep('error');
     }
@@ -401,13 +473,14 @@ export default function PaymentModal({
 
     if (!isOpen) return null;
 
-    const bookingWhen = (selectedDate)?.toLocaleDateString("en-US", {
+    const bookingWhen = ctxDateISO ? new Date(ctxDateISO)?.toLocaleDateString("en-US", {
         weekday: "long", year: "numeric", month: "long", day: "numeric",
-    });
+    }): undefined;
 
     const title =
         step === "payment-choice" ? "Booking Payment"
         : step === "btcpay-method" ? "Booking Payment — BTCPay"
+        : step === "slot-unavailable" ?"Time Slot Unavailable"
         : isProBono ? "🎁 Pro Bono Booking"
         : isOnchain ? "₿ On-chain Bitcoin Payment"
         : "⚡ Lightning Network Payment";
@@ -602,7 +675,7 @@ export default function PaymentModal({
                 onInvoiceCreated={onLightningInvoice}
                 onPaid={onLightningPaid}
                 onError={(m) => { setErrorMessage(m); setStep("error"); }}
-                onBack={() => setStep("btcpay-method")}
+                onBack={() => { clearPendingPayment(lawyerId); setStep("btcpay-method");}}
             />
             )}
 
@@ -617,6 +690,15 @@ export default function PaymentModal({
                     A BTCPay checkout opened in a new tab. Complete your payment there —
                     we'll confirm it here automatically.
                     </Typography>
+                    {resume?.checkoutUrl && (
+                    <Button
+                        variant="outlined" sx={{ mt: 2 }}
+                        component="a" href={resume.checkoutUrl} target="_blank" rel="noopener noreferrer"
+                    >
+                        Reopen BTCPay checkout
+                    </Button>
+                    )}
+
                 </>
                 )}
 
@@ -677,7 +759,7 @@ export default function PaymentModal({
 
                 <Box sx={{ mt: 3 }}>
                 {onchainStatus === "waiting" ? (
-                    <Button variant="text" color="inherit" onClick={() => { stopOnchainPoll(); setStep("btcpay-method"); }}>Cancel</Button>
+                    <Button variant="text" color="inherit" onClick={() => { stopOnchainPoll(); handleCancel(); setStep("btcpay-method"); }}>Cancel</Button>
                 ) : (
                     <Button
                     variant="contained"
@@ -725,10 +807,32 @@ export default function PaymentModal({
                 }}>
                     Try Again
                 </Button>
-                <Button variant="outlined" color="inherit" onClick={handleClose}>Close</Button>
+                <Button variant="outlined" color="inherit" onClick={handleCancel}>Close</Button>
                 </Stack>
             </Box>
             )}
+
+            {step === "slot-unavailable" && (
+            <Box sx={{ textAlign: "center", py: 4 }}>
+                <EventBusyIcon color="warning" sx={{ fontSize: 64, mb: 1 }} />
+                <Typography variant="h6" sx={{ mb: 1 }}>
+                {slotProblem === "expired" ? "This time slot has already passed" : "Someone else booked this time slot"}
+                </Typography>
+                {confirmedRef.current || onchainTxid ? (
+                <Alert severity="warning" sx={{ textAlign: "left", mb: 2 }}>
+                    Your payment is confirmed and the lawyer has been notified, but the slot was taken
+                    while the payment was in progress. Please pick another time — the lawyer will
+                    reschedule you without paying again.
+                </Alert>
+                ) : (
+                <Typography color="text.secondary" sx={{ mb: 2 }}>
+                    Please choose another time.
+                </Typography>
+                )}
+                <Button variant="contained" onClick={handleCancel}>Pick another time</Button>
+            </Box>
+            )}
+
         </DialogContent>
     </Dialog>
   );

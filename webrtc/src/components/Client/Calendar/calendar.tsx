@@ -15,11 +15,11 @@ import styles from "./Calendar.module.css";
 import type { UnavailableSlotsWithNpub, UnavailableSlot } from "./NostrCalendar";
 import { fetchLawyerNostrCalendarEvents } from "./NostrCalendar";
 import PaymentModal from "./PaymentModal";
-import { readPendingPayment } from "./pendingPayment"; //new readPayment, replaces readPendingInvoice
-import { notifyLawyer } from "./notifyLawyer";
+import { readPendingPayment, clearPendingPayment, isPendingPaymentStale, type PendingPayment } from "./pendingPayment";
+import { notifyLawyer, bookingDmBody } from "./notifyLawyer";
 import { useChat } from "../../../hooks/useChat";
 import { nip19 } from "nostr-tools";
-import { CHAT_TRANSPORT } from "../../../config/api";
+import { CHAT_TRANSPORT, PAYWALL_SERVER_URL } from "../../../config/api";
 import OnchainPaymentModal from "./OnchainPaymentModal";
 import { showAlert } from "../../Utils/AlertContext";
 import AppCalendar from "../../Calendar/AppCalendar";
@@ -61,6 +61,7 @@ import EventBusyIcon from "@mui/icons-material/EventBusy";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import SendIcon from "@mui/icons-material/Send";
 import CurrencyBitcoinIcon from "@mui/icons-material/CurrencyBitcoin";
+import type { PaymentStep } from "./PaymentModal";
 
 const RELAYS = [
   "wss://relay.damus.io",
@@ -149,17 +150,137 @@ export default function Calendar() {
   const [bookingsLoading, setBookingsLoading] = useState(false);
   const [bookingsError, setBookingsError] = useState<string | null>(null);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [step, setStep] = useState<PaymentStep>('payment-choice');
+  const [resumePayment, setResumePayment] = useState<PendingPayment | null>(null);
 
-  // Resume an in-flight Lightning invoice after a reload/network blip: if a persisted
-  // invoice for this lawyer exists, reopen the payment modal and let it rehydrate +
-  // resume polling (PaymentModal's own resume effect does the rehydration;
-  // this just needs to make the modal visible again).
+  // ---------------------- fetchers ----------------------
+  const fetchUnavailableSlots = useCallback(async () => {
+    if (!lawyerId) return;
+    setLoading(true);
+    setError(null);
+
+    try {
+      const response = await api.get(`/db_api/lawyer_unavailable_slots/${lawyerId}`);
+      const apiSlots = response.data as UnavailableSlotsWithNpub;
+
+      const nostrSlots = await fetchLawyerNostrCalendarEvents({
+        relays: RELAYS,
+        lawyerPublicKey: apiSlots.npub?.npub,
+        lawyerId: +lawyerId,
+      }).catch((e) => {
+        console.warn("fetchLawyerNostrCalendarEvents failed", e);
+        return [] as UnavailableSlot[];
+      });
+
+      if (apiSlots.npub?.npub) setLawyerNpub(apiSlots.npub.npub);
+
+      const combinedSlots = [...(apiSlots.slots ?? []), ...nostrSlots];
+      setUnavailableSlots(combinedSlots);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to fetch unavailable slots");
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  }, [lawyerId]);
+
+  const fetchMyBookings = useCallback(async () => {
+    if (!lawyerId) return;
+    setBookingsLoading(true);
+    setBookingsError(null);
+
+    try {
+      const response = await api.get(`/db_api/get_my_bookings/${lawyerId}`);
+      const data = response.data;
+
+      const upcoming = (data || []).filter((b: any) => new Date(b.start_time) >= new Date());
+      upcoming.sort(
+        (a: any, b: any) =>
+          new Date(a.start_time).getTime() - new Date(b.start_time).getTime()
+      );
+
+      setMyBookings(upcoming);
+    } catch (err) {
+      setBookingsError(err instanceof Error ? err.message : "Failed to load bookings");
+      console.error(err);
+    } finally {
+      setBookingsLoading(false);
+    }
+  }, [lawyerId]);
+
+  useEffect(() => {
+    fetchUnavailableSlots();
+    if (isClientViewer) {
+      fetchMyBookings();
+    }
+  }, [fetchUnavailableSlots, fetchMyBookings, isClientViewer]);
+
+  // Settle a payment we can't resume interactively: ask the paywall once, finish the
+  // booking if it was actually paid, and drop the record either way. Never opens the modal.
+  const settleQuietly = useCallback(async (rec: PendingPayment) => {
+    const url = rec.method === "lightning"
+      ? `${PAYWALL_SERVER_URL}/check-payment?invoice_id=${rec.invoiceId}`
+      : `${PAYWALL_SERVER_URL}/check-onchain-payment?payment_id=${rec.invoiceId}`;
+    try {
+      const res = await fetch(url);
+      const data = await res.json();
+      if (data.paid === true) {
+        let taken = false;
+        if (!rec.booked && rec.slotStartISO && rec.slotEndISO) {
+          try {
+            await api.post("/db_api/add_booked_slot", {
+              lawyer_id: parseInt(rec.lawyerId, 10),
+              start_time: rec.slotStartISO,
+              end_time: rec.slotEndISO,
+            });
+          } catch (e) {
+            taken = axios.isAxiosError(e) && e.response?.status === 409;
+            if (!taken) console.error("add_booked_slot failed while settling:", e);
+          }
+        }
+        if (rec.lawyerNpub) {
+          void notifyLawyer(rec.lawyerNpub, bookingDmBody({
+            timeSlotDisplay: rec.timeSlotDisplay,
+            selectedDateISO: rec.selectedDateISO,
+          })).catch((e) => console.error("notifyLawyer failed while settling:", e));
+        }
+        showAlert(
+          taken
+            ? "Your payment was confirmed, but that time slot was taken in the meantime. The lawyer has been notified — please pick another time."
+            : "Your earlier payment was confirmed — your slot is booked.",
+          taken ? "warning" : "success",
+        );
+        fetchUnavailableSlots();
+        fetchMyBookings();
+      }
+    } catch (e) {
+      console.error("settleQuietly failed:", e);   // transient — drop it, nothing was booked
+    }
+    clearPendingPayment(rec.lawyerId);
+  }, [fetchUnavailableSlots, fetchMyBookings]);
+
+  // Resume an in-flight payment on mount. Records are keyed per-lawyer, so finding one
+  // here already means it belongs to this lawyer; everything else has to be checked.
   useEffect(() => {
     if (!isClientViewer || !lawyerId) return;
-    if (readPendingPayment(lawyerId)) {
-      setShowPaymentModal(true);
+    const rec = readPendingPayment(lawyerId);
+    if (!rec || rec.booked) return;
+
+    // Past its window: nothing left to poll, so never show the modal — but don't throw
+    // away a payment that settled while the user was away either.
+    if (isPendingPaymentStale(rec)) { void settleQuietly(rec); return; }
+
+    // Lightning can't be resumed visually (5-min TTL, no bolt11 endpoint) — settle silently.
+    if (rec.method === "lightning") { void settleQuietly(rec); return; }
+
+    // Anything that isn't a real, resumable on-chain payment for a real slot is junk.
+    if (rec.method !== "onchain" || (!rec.isHire && !rec.slotStartISO)) {
+      clearPendingPayment(lawyerId);
+      return;
     }
-    // Run once on mount for this lawyer.
+
+    setResumePayment(rec);
+    setShowPaymentModal(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lawyerId]);
 
@@ -299,68 +420,6 @@ export default function Calendar() {
     };
   }, [chatOpen, lawyerNpub]);
 
-  // ---------------------- fetchers ----------------------
-  const fetchUnavailableSlots = useCallback(async () => {
-    if (!lawyerId) return;
-    setLoading(true);
-    setError(null);
-
-    try {
-      const response = await api.get(`/db_api/lawyer_unavailable_slots/${lawyerId}`);
-      const apiSlots = response.data as UnavailableSlotsWithNpub;
-
-      const nostrSlots = await fetchLawyerNostrCalendarEvents({
-        relays: RELAYS,
-        lawyerPublicKey: apiSlots.npub?.npub,
-        lawyerId: +lawyerId,
-      }).catch((e) => {
-        console.warn("fetchLawyerNostrCalendarEvents failed", e);
-        return [] as UnavailableSlot[];
-      });
-
-      if (apiSlots.npub?.npub) setLawyerNpub(apiSlots.npub.npub);
-
-      const combinedSlots = [...(apiSlots.slots ?? []), ...nostrSlots];
-      setUnavailableSlots(combinedSlots);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to fetch unavailable slots");
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  }, [lawyerId]);
-
-  const fetchMyBookings = useCallback(async () => {
-    if (!lawyerId) return;
-    setBookingsLoading(true);
-    setBookingsError(null);
-
-    try {
-      const response = await api.get(`/db_api/get_my_bookings/${lawyerId}`);
-      const data = response.data;
-
-      const upcoming = (data || []).filter((b: any) => new Date(b.start_time) >= new Date());
-      upcoming.sort(
-        (a: any, b: any) =>
-          new Date(a.start_time).getTime() - new Date(b.start_time).getTime()
-      );
-
-      setMyBookings(upcoming);
-    } catch (err) {
-      setBookingsError(err instanceof Error ? err.message : "Failed to load bookings");
-      console.error(err);
-    } finally {
-      setBookingsLoading(false);
-    }
-  }, [lawyerId]);
-
-  useEffect(() => {
-    fetchUnavailableSlots();
-    if (isClientViewer) {
-      fetchMyBookings();
-    }
-  }, [fetchUnavailableSlots, fetchMyBookings, isClientViewer]);
-
 
   // ---------------------- handlers ----------------------
   const handleDayClick = (day: Date) => {
@@ -455,7 +514,10 @@ export default function Calendar() {
     setShowPaymentModal(false);
     // Auto-reload the calendar on close so a freshly booked slot appears immediately.
     // A data refetch (not window.location.reload) avoids wiping the in-memory access token.
-    fetchUnavailableSlots();
+    
+    if (step === 'return' || step === 'success' || step === 'error' || step === 'lightning'){
+      fetchUnavailableSlots();
+    }
     if (isClientViewer) fetchMyBookings();
   };
 
@@ -1596,13 +1658,14 @@ export default function Calendar() {
         <PaymentModal
           isOpen={showPaymentModal}
           onClose={handleCloseModal}
+          onStepChange={setStep}
           lawyerId={lawyerId}
           lawyerNpub={lawyerNpub}
           selectedDate={selectedDate}
-          selectedTimeSlot={selectedTimeSlot}
           timeSlotDisplay={getSelectedTimeSlotDisplay()}
           slotStartTime={getSelectedTimeSlotTimes().start}
           slotEndTime={getSelectedTimeSlotTimes().end}
+          resume={resumePayment}
           onPaymentSuccess={async () => {
             if (!lawyerNpub) return;
 
