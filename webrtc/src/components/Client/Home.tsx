@@ -275,7 +275,6 @@ function LawyerCard({
             height: 64,
             borderRadius: 2,
             overflow: 'hidden',
-            bgcolor: 'action.hover',
             border: '1px solid',
             borderColor: 'divider',
             mb: 1.5,
@@ -284,7 +283,7 @@ function LawyerCard({
           <Avatar
             src={lawyer.image || undefined}
             variant="square"
-            sx={{ width: '100%', height: '100%', bgcolor: 'transparent', color: 'text.secondary', fontSize: '1.5rem' }}
+            sx={{ width: '100%', height: '100%', bgcolor: 'primary.main', color: 'primary.contrastText', fontSize: '1.5rem' }}
           >
             {lawyer.name.charAt(0).toUpperCase()}
           </Avatar>

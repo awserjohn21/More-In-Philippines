@@ -112,9 +112,11 @@ export function buildTheme(mode: ThemeMode): Theme {
       mode,
       primary: isDark
         ? {
-            main: '#C08A6C',
-            dark: '#8C5C46',
-            light: 'rgba(192, 138, 108, 0.16)',
+            // Same terracotta hue as the light-mode primary (#8C5C46), just more
+            // saturated/brighter for visibility and punch against a dark ground.
+            main: '#D28356',
+            dark: '#B5673D',
+            light: 'rgba(210, 131, 86, 0.18)',
             contrastText: '#1A1210',
           }
         : {
