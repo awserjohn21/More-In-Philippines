@@ -23,7 +23,7 @@ use crate::components::services::message_crypto::{self, ChatKey};
 use crate::components::websockets::video_conference::{ws_index, get_room_occupancy, WebSocketManager, reconcile_room_presence_on_startup};
 use crate::components::websockets::chat::{ws_dm, ChatManager};
 
-use crate::components::authentication::global_auth::{get_challenge, logout_user, register_user, verify_token, verify_bearer, refresh_token, bearer_auth_middleware};
+use crate::components::authentication::global_auth::{get_challenge, logout_user, register_user, verify_token, verify_bearer, refresh_token, bearer_auth_middleware, jwt_secret};
 use crate::components::authentication::client_auth::verify_login;
 use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promote_user, verify_id, sign_lawyer, require_lawyer_role};
 use crate::components::authentication::super_admin_auth::{verify_super_admin_login, require_super_admin_role, require_super_admin_or_paralegal};
@@ -102,6 +102,10 @@ async fn main() -> std::io::Result<()> {
     // Determine if HTTPS should be used
     let use_https = std::env::var("USE_HTTPS")
         .unwrap_or_else(|_| "true".to_string()) == "true";
+
+    // Fails the boot loud and fast if unset, rather than only surfacing on the first
+    // authenticated request (see global_auth::jwt_secret's fail-loud-on-misconfig rule).
+    jwt_secret();
 
     let autodrafter_secret = std::env::var("AUTODRAFTER_SECRET")
         .expect("AUTODRAFTER_SECRET not set. Required for /api/badge lawyer attestation signing.");

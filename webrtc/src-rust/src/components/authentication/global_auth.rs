@@ -5,7 +5,7 @@ use jsonwebtoken::{encode, EncodingKey, Header, decode, DecodingKey, Validation,
 use chrono;
 use dotenv::dotenv;
 use uuid::Uuid;
-use std::{env, str::FromStr};
+use std::{env, str::FromStr, sync::OnceLock};
 use actix_web::cookie::{Cookie, SameSite, time::{Duration, OffsetDateTime}};
 use rand::{distributions::Alphanumeric, Rng};
 use nostr::prelude::*;
@@ -22,6 +22,15 @@ use crate::components::structs::auth::{
 }; 
 use crate::components::database::database_query::create_room_for_user;
 use crate::components::errors::ApiError;
+
+static JWT_SECRET: OnceLock<String> = OnceLock::new();
+
+/// Reads JWT_SECRET once and caches it for the life of the process. Panics if unset --
+/// a missing signing secret is a startup misconfiguration, not something to silently
+/// paper over with a guessable fallback (see CLAUDE.md's fail-loud-on-misconfig rule).
+pub fn jwt_secret() -> &'static str {
+    JWT_SECRET.get_or_init(|| env::var("JWT_SECRET").expect("JWT_SECRET not set"))
+}
 
 /// Inserts a new user (npub, is_lawyer) into the database.
 /// 
@@ -124,7 +133,7 @@ pub fn create_jwt_with_head(
     is_head: bool,
 ) -> Result<String, jsonwebtoken::errors::Error> {
     dotenv().ok();
-    let jwt_secret_key = env::var("JWT_SECRET").expect("JWT_SECRET not set");
+    let jwt_secret_key = jwt_secret();
 
     let token_type_label = match token_type {
         TokenType::Access => "access",
@@ -396,8 +405,7 @@ pub fn check_auth(req: &HttpRequest) -> Result<Claims, ApiError> {
         }
     };
 
-    let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| "secret".into());
-
+    let secret = jwt_secret();
 
     let claims = match decode::<Claims>(
         cookie.value(),
@@ -448,10 +456,7 @@ pub fn check_auth(req: &HttpRequest) -> Result<Claims, ApiError> {
 /// query param because browsers cannot set headers on `new WebSocket(...)`.
 /// Header-based callers should use [`check_auth_bearer`].
 pub fn decode_access_token(token: &str) -> Result<Claims, jsonwebtoken::errors::Error> {
-    let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| {
-        warn!("[AUTH] JWT_SECRET not set, using fallback secret");
-        "secret".into()
-    });
+    let secret = jwt_secret();
     decode::<Claims>(
         token,
         &DecodingKey::from_secret(secret.as_bytes()),
@@ -465,10 +470,7 @@ pub fn check_auth_bearer(req: &HttpRequest) -> Result<Claims, ApiError> {
         if let Ok(auth_str) = auth_header.to_str() {
             if auth_str.to_lowercase().starts_with("bearer ") {
                 let token = auth_str[7..].trim();
-                let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| {
-                    warn!("[AUTH] JWT_SECRET not set, using fallback secret");
-                    "secret".into()
-                });
+                let secret = jwt_secret();
 
                 match decode::<Claims>(
                     token,
@@ -585,7 +587,7 @@ pub async fn verify_bearer(req: HttpRequest) -> impl Responder {
 pub async fn extract_jti(token: &str) -> Option<String> {
     debug!(token_len = token.len(), "[AUTH] extracting jti from token");
     
-    let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| "secret".into());
+    let secret = jwt_secret();
 
     // Attempt to decode the JWT
     let decoded = decode::<Claims>(
@@ -640,7 +642,7 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> R
     info!(token_len = token_str.len(), "[AUTH] refresh token request received");
 
     // Decode the token and validate
-    let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| "secret".into());
+    let secret = jwt_secret();
 
     let token_data = match decode::<Claims>(
         token_str,
