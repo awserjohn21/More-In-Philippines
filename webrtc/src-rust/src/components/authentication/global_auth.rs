@@ -386,13 +386,13 @@ pub async fn logout_user(
 /// Extracts and decodes JWT from the `refresh_token` cookie.
 /// 
 /// Returns the decoded `Claims` or an `Unauthorized` response if the token is missing or invalid.
-pub fn check_auth(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> {
+pub fn check_auth(req: &HttpRequest) -> Result<Claims, ApiError> {
     // Fallback to cookie-based token (legacy / cookie flows)
     let cookie = match req.cookie("refresh_token") {
         Some(c) => c,
         None => {
             warn!("[AUTH] refresh_token cookie missing");
-            return Err(actix_web::HttpResponse::Unauthorized().body("No authorization token"));
+            return Err(ApiError::Unauthorized("No authorization token".into()));
         }
     };
 
@@ -407,7 +407,7 @@ pub fn check_auth(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> 
         Ok(token) => token.claims,
         Err(e) => {
             warn!(error = ?e, "[AUTH] failed to decode refresh_token cookie");
-            return Err(actix_web::HttpResponse::Unauthorized().body("Invalid token"))
+            return Err(ApiError::Unauthorized("Invalid token".into()))
         },
     };
 
@@ -558,17 +558,14 @@ pub async fn bearer_auth_middleware(
 /// Actix-web handler to verify a cookie-based JWT.
 /// 
 /// Returns a JSON response with user information if the token is valid.
-pub async fn verify_token(req: HttpRequest) -> impl Responder {
-    let claims = match check_auth(&req) {
-        Ok(claims) => claims,
-        Err(resp) => return resp, // Early return with error response
-    };
+pub async fn verify_token(req: HttpRequest) -> Result<HttpResponse, ApiError> {
+    let claims = check_auth(&req)?;
 
-    HttpResponse::Ok().json(serde_json::json!({
+    Ok(HttpResponse::Ok().json(serde_json::json!({
         "message": "Authorized access",
         "user_id": claims.sub,
         "role": claims.role
-    }))
+    })))
 }
 
 /// Actix-web handler to verify a Bearer token.
