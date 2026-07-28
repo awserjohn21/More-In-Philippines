@@ -59,7 +59,7 @@ function UpNextCard({ consultation }: { consultation: Consultation }) {
         <Button
           variant="contained"
           color="primary"
-          sx={{ textTransform: 'none', fontWeight: 600, px: 3 }}
+          sx={{ fontWeight: 600, px: 3, borderRadius: 999 }}
           disabled={!consultation.room}
           onClick={() => {
             if (!consultation.room) return;

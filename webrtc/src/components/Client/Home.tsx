@@ -122,6 +122,12 @@ function persistCachedLawyers(lawyers: Lawyer[]) {
   }
 }
 
+// Cosmetic display only — navigation always uses the real room id as-is.
+// Matches the app's own SAL-XXXX-XX room-code convention (see genRoom())
+// for seed rows whose id is a bare number.
+const formatRoomCode = (room: string) =>
+  /^\d+$/.test(room) ? `SAL-${room.padStart(4, '0')}-AX` : room;
+
 export const SEED_CONSULTATIONS: Consultation[] = [
   {
     id: 'cons-1',
@@ -207,13 +213,13 @@ function UpcomingRibbon() {
           <Typography variant="h6" sx={{ fontWeight: 600 }}>{cons.lawyerName}</Typography>
         </Box>
         <Typography variant="body2" sx={{ color: 'rgba(251,243,234,0.8)', mt: 0.5 }}>
-          Virtual · {cons.date} · {cons.time}
+          Virtual · {cons.date} · {cons.time}{cons.room && ` · Room ${formatRoomCode(cons.room)}`}
         </Typography>
       </Box>
       <Button
         variant="contained"
         color="primary"
-        sx={{ textTransform: 'none', fontWeight: 600, px: 3 }}
+        sx={{ fontWeight: 600, px: 3, borderRadius: 999 }}
         onClick={() => {
           if (!cons.room) return;
           if (readAlwaysShowPreference()) setPreviewOpen(true);
@@ -258,7 +264,7 @@ function LawyerCard({
         display: 'flex',
         flexDirection: 'column',
         ...(variant === 'carousel'
-          ? { width: 300, flex: '0 0 auto', scrollSnapAlign: 'start' }
+          ? { width: 340, flex: '0 0 auto', scrollSnapAlign: 'start' }
           : { width: '100%' }),
       }}
     >
@@ -284,9 +290,13 @@ function LawyerCard({
           </Avatar>
         </Box>
         <Typography variant="h6">Atty. {lawyer.name}</Typography>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mt: 0.5, minHeight: 20 }}>
-          <PlaceOutlinedIcon sx={{ fontSize: 16, color: 'text.secondary' }} />
-          <Typography variant="caption" color="text.secondary">
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mt: 0.5, minHeight: 20, minWidth: 0 }}>
+          <PlaceOutlinedIcon sx={{ fontSize: 16, color: 'text.secondary', flexShrink: 0 }} />
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            sx={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+          >
             {lawyer.address || 'Location not listed'}
           </Typography>
         </Box>
@@ -301,6 +311,7 @@ function LawyerCard({
                 borderRadius: 999,
                 fontSize: '0.72rem',
                 fontWeight: 600,
+                whiteSpace: 'nowrap',
                 bgcolor: 'success.light',
                 color: 'success.dark',
               }}
@@ -501,9 +512,17 @@ function FilterBar({ selectedArea, onAreaChange }: { selectedArea: PracticeArea;
  * Shows upcoming consultations, real lawyer roster (geolocation-sorted), and
  * "My Consultations" preview.
  */
+const CAROUSEL_CARD_STEP = 360; // card width (340) + gap (2.5 * 8px)
+
 function CHome() {
   const navigate = useNavigate();
   const carouselRef = useRef<HTMLDivElement>(null);
+  const [activeCardIndex, setActiveCardIndex] = useState(0);
+  const handleCarouselScroll = () => {
+    const el = carouselRef.current;
+    if (!el) return;
+    setActiveCardIndex(Math.round(el.scrollLeft / CAROUSEL_CARD_STEP));
+  };
   // Wraps around at either end instead of stopping, so the carousel feels
   // continuous front-to-back rather than hitting a dead stop.
   const scrollCarousel = (dir: 1 | -1) => {
@@ -516,7 +535,7 @@ function CHome() {
     } else if (dir === -1 && atStart) {
       el.scrollTo({ left: el.scrollWidth, behavior: 'smooth' });
     } else {
-      el.scrollBy({ left: dir * 320, behavior: 'smooth' });
+      el.scrollBy({ left: dir * CAROUSEL_CARD_STEP, behavior: 'smooth' });
     }
   };
   const [selectedArea, setSelectedArea] = useState<PracticeArea>('all');
@@ -664,6 +683,7 @@ function CHome() {
   // or filtering shouldn't leave it scrolled to the middle of the previous set.
   useEffect(() => {
     if (carouselRef.current) carouselRef.current.scrollLeft = 0;
+    setActiveCardIndex(0);
   }, [selectedArea, lawyers]);
 
   return (
@@ -676,20 +696,23 @@ function CHome() {
         <UpcomingRibbon />
 
         {/* Section: Choose your Counsel */}
-        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', mb: 1 }}>
-          <Typography variant="h5">Choose your counsel</Typography>
+        <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1.5, mb: 3 }}>
+          <Typography variant="h5" sx={{ whiteSpace: 'nowrap' }}>Choose your counsel</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>
+            {isLawyersLoading ? 'Loading…' : `${filteredLawyers.length} attorneys`}
+            {' · '}
+            {PRACTICE_AREAS.find(a => a.value === selectedArea)?.label ?? 'All Attorneys'}
+          </Typography>
+          <Box sx={{ flex: 1, borderTop: '1px solid', borderColor: 'divider' }} />
           <Button
             variant="outlined"
             size="small"
             onClick={() => setShowAllGrid(v => !v)}
-            sx={{ textTransform: 'none', borderRadius: 999 }}
+            sx={{ textTransform: 'none', borderRadius: 999, flexShrink: 0 }}
           >
             {showAllGrid ? 'Show carousel' : 'View all'}
           </Button>
         </Box>
-        <Typography variant="body2" sx={{ mb: 3, color: 'textSecondary' }}>
-          {isLawyersLoading ? 'Loading…' : `${filteredLawyers.length} available`}
-        </Typography>
 
         {/* Same permission-request UX as the former booking page (lawyers.tsx):
             show why location is being requested before the roster reorders. */}
@@ -775,6 +798,7 @@ function CHome() {
                 </IconButton>
                 <Box
                   ref={carouselRef}
+                  onScroll={handleCarouselScroll}
                   sx={{
                     display: 'flex', gap: 2.5, overflowX: 'auto', scrollSnapType: 'x mandatory', pb: 1,
                     scrollbarWidth: 'none', '&::-webkit-scrollbar': { display: 'none' },
@@ -785,6 +809,20 @@ function CHome() {
                       key={lawyer.id}
                       lawyer={lawyer}
                       onBook={(l) => navigate(`/book/${l.id}`, { state: { lawyer: l } })}
+                    />
+                  ))}
+                </Box>
+                <Box sx={{ display: 'flex', justifyContent: 'center', gap: 0.75, mt: 1.5 }}>
+                  {filteredLawyers.map((lawyer, i) => (
+                    <Box
+                      key={lawyer.id}
+                      sx={{
+                        width: i === activeCardIndex ? 22 : 8,
+                        height: 8,
+                        borderRadius: 999,
+                        bgcolor: i === activeCardIndex ? 'primary.main' : 'divider',
+                        transition: 'width 150ms ease, background-color 150ms ease',
+                      }}
                     />
                   ))}
                 </Box>

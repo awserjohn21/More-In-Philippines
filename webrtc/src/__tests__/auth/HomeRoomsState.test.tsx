@@ -168,7 +168,7 @@ describe('Client home dashboard', () => {
     expect(within(roster).getByText('Atty. James Chen')).toBeInTheDocument();
     expect(within(roster).getByText('Atty. Michelle Williams')).toBeInTheDocument();
     expect(within(roster).getByText('Atty. Robert Johnson')).toBeInTheDocument();
-    expect(screen.getByText('4 available')).toBeInTheDocument();
+    expect(screen.getByText((text) => text.includes('4 attorneys'))).toBeInTheDocument();
   });
 
   it('shows an empty state when no lawyers are returned', async () => {
