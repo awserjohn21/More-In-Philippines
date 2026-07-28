@@ -71,7 +71,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
               ? await silentTechAdminLogin()
               : await silentParalegalLogin();
           if (cancelled) return;
-          if (result && result.approval_status !== "rejected") {
+          if (result && result.approval_status === "approved") {
             setAccessToken(result.token);
             setNpub(result.npub);
             setIsAuth(true);
