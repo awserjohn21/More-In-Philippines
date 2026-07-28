@@ -57,14 +57,15 @@ services:
     image: postman/newman:alpine # Lightweight Newman image
     container_name: auto_drafter_newman_tests
     command: >
-      run /etc/newman/collection.json
+      run /etc/newman/collections/${COLLECTION_FILE:-auth.json}
       --environment /etc/newman/environment.json
       --env-var "baseUrl=http://backend:6969"
       --env-var "JWT_SECRET=${JWT_SECRET}"
+      --delay-request ${NEWMAN_DELAY_MS:-1}
       --reporters cli,json
       --reporter-json-export /etc/newman/report.json
     volumes:
-      - ./postman/collection.json:/etc/newman/collection.json:ro
+      - ./postman/collections:/etc/newman/collections:ro
       - ./postman/environment.json:/etc/newman/environment.json:ro
       - ./reports:/etc/newman/reports # Directory to store test reports on your host
     depends_on:

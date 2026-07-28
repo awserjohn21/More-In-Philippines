@@ -1,8 +1,11 @@
 name: API Integration Tests
 
 # Two jobs run in parallel on every PR into main:
-#   integration-tests : builds the Rust backend in Docker, boots a throwaway Postgres,
-#                       and runs Newman against the real API. Highest-confidence check.
+#   integration-tests : builds the Rust backend in Docker and, per matrix leg, boots a
+#                       throwaway Postgres + backend and runs one postman/collections/*.json
+#                       domain file against the real API. Legs run in parallel (their own
+#                       isolated DB each) so splitting the old collection.json into per-domain
+#                       files doesn't add to total wall-clock. Highest-confidence check.
 #   code-quality      : fast static analysis (fmt, clippy, unit tests) -- no Docker, no DB.
 # Both must pass before a PR can merge.
 
@@ -16,6 +19,25 @@ jobs:
   integration-tests:
     environment: LOCAL TESTING
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        collection:
+          - approvals.json
+          - audit_logs.json
+          - auth.json
+          - badges.json
+          - booking.json
+          - chat.json
+          - db_api.json
+          - invites.json
+          - pro_bono.json
+          - screening_submissions.json
+          - superadmin_lawyer.json
+          - superadmin_screening.json
+          - tab_permissions.json
+          - tech_admin.json
+          - tickets.json
 
     steps:
       - name: Checkout repository
@@ -49,7 +71,14 @@ jobs:
           cache-from: type=gha,scope=ad-backend
           cache-to: type=gha,mode=max,scope=ad-backend
 
-      - name: Run integration tests
+      - name: Run integration tests (${{ matrix.collection }})
+        env:
+          COLLECTION_FILE: ${{ matrix.collection }}
+          # tickets.json fires ~35 requests at the real, unmodified /api/tickets rate
+          # limiter (1 req/sec refill past its burst of 20) -- pace requests to match
+          # so the suite exercises production's actual limiter instead of tripping it
+          # via Newman's speed. See postman/run-all.sh for the local-run equivalent.
+          NEWMAN_DELAY_MS: ${{ matrix.collection == 'tickets.json' && '1000' || '1' }}
         run: |
           cd webrtc && docker compose up \
             --no-build \
