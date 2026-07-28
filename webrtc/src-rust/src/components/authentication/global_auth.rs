@@ -571,7 +571,9 @@ pub async fn verify_token(req: HttpRequest) -> impl Responder {
 /// Actix-web handler to verify a Bearer token.
 ///
 /// Returns a JSON response with user information if the token is valid. `approval_status`
-
+/// is the snapshot carried in the token's claims, exposed so the frontend can route
+/// pending/rejected lawyers away from approved-only pages. It is not a security boundary —
+/// see [`Claims::approval_status`] and `require_approved_lawyer_role`.
 pub async fn verify_bearer(req: HttpRequest) -> impl Responder {
     let claims = match claims_from_req(&req) {
         Ok(c) => c,

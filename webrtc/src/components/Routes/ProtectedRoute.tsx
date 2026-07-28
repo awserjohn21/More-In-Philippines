@@ -12,7 +12,12 @@ interface ProtectedRouteProps {
   fallbackPath?: string;
   condition?: boolean;
   allowedRoles?: Array<"client" | "lawyer" | "super_admin" | "tech_admin" | "paralegal">;
-  /** When true, a "lawyer" role also requires Super Admin approval (fresh from the DB, not the JWT). */
+  /**
+   * When true, a "lawyer" role also requires Super Admin approval, read from
+   * `verify_bearer`'s `approval_status` (the JWT snapshot). This is a routing hint only —
+   * the real boundary is the backend's `require_approved_lawyer_role`, which re-reads the
+   * DB per request.
+   */
   requireApproved?: boolean;
 }
 
