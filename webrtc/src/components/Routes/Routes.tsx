@@ -25,11 +25,13 @@ import LawyerScreeningQueuePage from '../Screening/LawyerScreeningQueuePage';
 import LawyerMessages from '../Admin/Messages/LawyerMessages';
 import SuperAdminLogin from '../SuperAdmin/Auth/SuperAdminLogin';
 import SuperAdminMain from '../SuperAdmin/SuperAdminMain';
+import SuperAdminIndexRedirect from '../SuperAdmin/SuperAdminIndexRedirect';
 import LawyerReviewDetail from '../SuperAdmin/LawyerOnboarding/LawyerReviewDetail';
 import ScreeningReviewDetail from '../SuperAdmin/IndigencyScreening/ScreeningReviewDetail';
 import DebugCreateTicket from '../SuperAdmin/DebugTools/DebugCreateTicket';
+import TabGuard from './TabGuard';
+import { HOST_ROUTES, TAB_ELIGIBILITY } from '../SuperAdmin/tabCatalog';
 import TechAdminLogin from '../TechAdmin/Auth/TechAdminLogin';
-import TechAdminDashboard from '../TechAdmin/TechAdminDashboard';
 import ParalegalLogin from '../Paralegal/Auth/ParalegalLogin';
 import AcceptInvitePage from '../Auth/AcceptInvitePage';
 // import Step1 from '../components/Auth/credsVerification';
@@ -194,41 +196,54 @@ function Main() {
         <Route path='/generatekey' element={<CGenerateKey />} />
 
         {/* Host Dashboard shell — shared by Super Admin, Tech Admin, and Paralegal.
-            Tab visibility per role is Host-configurable at runtime (tab_permissions);
-            route access here is the outer gate, backend guards are the real boundary. */}
+            `persona_tab_permissions` is now a REAL authorization boundary, bounded by the
+            `TAB_ELIGIBILITY` ceiling (see tabCatalog.tsx) — `allowedRoles` below is the ceiling
+            (coarse defense-in-depth), and SuperAdminMain itself gates the pane against the
+            live matrix (the fine-grained, Host-configurable check), so the two can't drift. */}
         <Route path='/superadmin/login' element={<SuperAdminLogin />} />
         <Route
-          path='/superadmin/lawyers'
+          path='/superadmin'
           element={
-            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "paralegal"]}>
-              <SuperAdminMain />
+            <ProtectedRoute
+              fallbackPath='/superadmin/login'
+              allowedRoles={["super_admin", "tech_admin", "paralegal"]}
+            >
+              <SuperAdminIndexRedirect />
             </ProtectedRoute>
           }
         />
+        {HOST_ROUTES.map(({ path, tabKey, fallbackPath }) => (
+          <Route
+            key={path}
+            path={path}
+            element={
+              <ProtectedRoute fallbackPath={fallbackPath} allowedRoles={[...TAB_ELIGIBILITY[tabKey]]}>
+                <SuperAdminMain />
+              </ProtectedRoute>
+            }
+          />
+        ))}
         <Route
           path='/superadmin/lawyers/:npub'
           element={
-            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "paralegal"]}>
-              <LawyerReviewDetail />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path='/superadmin/screenings'
-          element={
-            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "paralegal"]}>
-              <SuperAdminMain />
+            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={[...TAB_ELIGIBILITY.lawyers]}>
+              <TabGuard tabKey='lawyers'>
+                <LawyerReviewDetail />
+              </TabGuard>
             </ProtectedRoute>
           }
         />
         <Route
           path='/superadmin/screenings/:id'
           element={
-            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "paralegal"]}>
-              <ScreeningReviewDetail />
+            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={[...TAB_ELIGIBILITY.certifications]}>
+              <TabGuard tabKey='certifications'>
+                <ScreeningReviewDetail />
+              </TabGuard>
             </ProtectedRoute>
           }
         />
+        {/* Not tab-scoped -- a debug tool for filing test tickets, super_admin only. */}
         <Route
           path='/superadmin/debug-create-ticket'
           element={
@@ -237,76 +252,10 @@ function Main() {
             </ProtectedRoute>
           }
         />
-        <Route
-          path='/superadmin/tickets'
-          element={
-            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "tech_admin"]}>
-              <SuperAdminMain />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path='/superadmin/schedule'
-          element={
-            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "paralegal"]}>
-              <SuperAdminMain />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path='/superadmin/accounts'
-          element={
-            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin"]}>
-              <SuperAdminMain />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path='/superadmin/logs'
-          element={
-            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "tech_admin"]}>
-              <SuperAdminMain />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path='/superadmin/permissions'
-          element={
-            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin"]}>
-              <SuperAdminMain />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path='/superadmin/badge'
-          element={
-            <ProtectedRoute
-              fallbackPath='/superadmin/login'
-              allowedRoles={["super_admin", "tech_admin", "paralegal"]}
-            >
-              <SuperAdminMain />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path='/techadmin/calendar'
-          element={
-            <ProtectedRoute fallbackPath='/techadmin/login' allowedRoles={["tech_admin", "super_admin"]}>
-              <SuperAdminMain />
-            </ProtectedRoute>
-          }
-        />
 
-        {/* Tech Admin */}
+        {/* Tech Admin -- login only; the dashboard itself is the shared Host Dashboard shell
+            (see HOST_ROUTES above), not a standalone route. */}
         <Route path='/techadmin/login' element={<TechAdminLogin />} />
-        <Route
-          path='/techadmin/dashboard'
-          element={
-            <ProtectedRoute fallbackPath='/techadmin/login' allowedRoles={["tech_admin"]}>
-              <TechAdminDashboard />
-            </ProtectedRoute>
-          }
-        />
 
         {/* Paralegal — invite-only, no self-signup */}
         <Route path='/paralegal/login' element={<ParalegalLogin />} />

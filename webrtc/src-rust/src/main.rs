@@ -60,7 +60,10 @@ use crate::components::authentication::lawyer_auth::{
 };
 use crate::components::authentication::paralegal_auth::verify_paralegal_login;
 use crate::components::authentication::super_admin_auth::{
-    require_super_admin_or_paralegal, require_super_admin_role, verify_super_admin_login,
+    require_super_admin_role, verify_super_admin_login,
+};
+use crate::components::authentication::tab_guard::{
+    require_tab_certifications, require_tab_lawyers, require_tab_schedule,
 };
 use crate::components::authentication::tech_admin_auth::verify_tech_admin_login;
 
@@ -88,6 +91,7 @@ use crate::components::api::aws::{
 use crate::components::services::affidavit_processor::start_affidavit_worker;
 use crate::components::services::screening_inference::GemmaOnnxClient;
 use crate::components::services::screening_processor::start_screening_worker;
+use crate::components::services::tab_access_cache::{start_tab_access_refresher, TabAccessCache};
 use crate::components::services::ticket_sla_worker::start_sla_worker;
 
 /// Health check endpoint. Returns 200 with body "ok".
@@ -194,6 +198,20 @@ async fn main() -> std::io::Result<()> {
     // unconditional unlike the ML workers above.
     start_sla_worker(pool.clone());
 
+    // In-memory snapshot of `persona_tab_permissions`, backing the `tab_decision` authorization
+    // check. Built ONCE here (not inside the app factory) and cloned as an `Arc` into every
+    // worker's `app_data` below — building it inside the factory would give each worker its
+    // own empty, never-reloaded cache, producing intermittent 403s that only reproduce on some
+    // requests. Fails fast like the DB pool above: a matrix that never loads must not silently
+    // serve a wide-open (or fully-closed) permission set.
+    let tab_access_cache = web::Data::new(TabAccessCache::new());
+    let tab_access_rows = tab_access_cache
+        .reload(&pool)
+        .await
+        .expect("failed to load persona_tab_permissions into the tab-access cache");
+    info!(enabled_rows = tab_access_rows, "[tab_access] matrix cache primed");
+    start_tab_access_refresher(tab_access_cache.clone(), pool.clone());
+
     // Initialize WebSocket server
     let server = WebSocketManager::new(pool.clone()).start();
 
@@ -266,6 +284,7 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::new(chat_server.clone()))
             .app_data(web::Data::new(chat_key.clone()))
             .app_data(web::Data::new(pool.clone()))
+            .app_data(tab_access_cache.clone())
             // Raised from the 2 MB default to accommodate base64-encoded images stored
             // directly in PostgreSQL while AWS S3 is disabled. Revert to a lower limit
             // (e.g. 512 KB) once S3 is re-enabled and keys replace raw image data.
@@ -300,15 +319,16 @@ async fn main() -> std::io::Result<()> {
                             .route("/conversations/{id}/messages", web::get().to(list_messages))
                             .route("/conversations/{id}/read", web::post().to(mark_read)),
                     )
-                    // Super Admin + Paralegal — Lawyer Onboarding ("Investigation of Lawyer",
-                    // including affidavit review, which is part of this same detail view).
-                    // Paralegal access is enforced HERE, at the middleware layer -- the
-                    // Host-editable tab matrix (persona_tab_permissions) only controls
-                    // sidebar visibility and never grants data access by itself (ASVS A01).
+                    // Lawyer Onboarding ("Investigation of Lawyer", including affidavit review,
+                    // which is part of this same detail view). Gated by the `lawyers` tab
+                    // authorization matrix (persona_tab_permissions), bounded by the
+                    // super_admin/tech_admin/paralegal ceiling -- see
+                    // `authentication::tab_guard::tab_decision`. This is a REAL authorization
+                    // boundary, not merely sidebar visibility.
                     .service(
                         // Protected routes (require a valid Bearer token, enforced by middleware)
                         web::scope("/superadmin/lawyers")
-                            .wrap(from_fn(require_super_admin_or_paralegal))
+                            .wrap(from_fn(require_tab_lawyers))
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("", web::get().to(list_pending))
                             .route("/{npub}/approve", web::post().to(approve_lawyer))
@@ -316,12 +336,12 @@ async fn main() -> std::io::Result<()> {
                             .route("/{npub}/delete", web::delete().to(delete_lawyer))
                             .route("/{npub}", web::get().to(get_detail)),
                     )
-                    // Super Admin + Paralegal — Certificate of Indigency Screening
-                    // ("Eyeball of Certifications"). Same paralegal-access rationale as above.
+                    // Certificate of Indigency Screening ("Eyeball of Certifications"). Gated by
+                    // the `certifications` tab, same rationale as above.
                     .service(
                         // Protected routes (require a valid Bearer token, enforced by middleware)
                         web::scope("/superadmin/screenings")
-                            .wrap(from_fn(require_super_admin_or_paralegal))
+                            .wrap(from_fn(require_tab_certifications))
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("", web::get().to(list_screenings))
                             .route("/{id}/approve", web::post().to(approve_screening))
@@ -507,8 +527,10 @@ async fn main() -> std::io::Result<()> {
                                 web::get().to(get_my_unavailable_slots),
                             )
                             .service(
+                                // Backs the `schedule` tab -- gated by the tab authorization
+                                // matrix, bounded by the ceiling (see `tab_guard`).
                                 web::scope("/admin")
-                                    .wrap(from_fn(require_super_admin_or_paralegal))
+                                    .wrap(from_fn(require_tab_schedule))
                                     .route(
                                         "/all_unavailable_slots",
                                         web::get().to(get_all_unavailable_slots),

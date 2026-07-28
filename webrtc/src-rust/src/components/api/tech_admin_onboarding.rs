@@ -22,17 +22,10 @@ async fn resolve_image_key(key: &Option<String>) -> Option<String> {
     }
 }
 
-/// Tech Admin OR Super Admin — Super Admin accounts (which include paralegals doing lawyer
-/// screening, not just the owner) get the same ticket-board access as a regular Tech Admin.
-pub fn require_tech_admin(
-    req: &HttpRequest,
-) -> Result<crate::components::structs::auth::Claims, ApiError> {
-    let claims = check_auth_bearer(req)?;
-    if claims.role != "tech_admin" && claims.role != "super_admin" {
-        return Err(ApiError::Forbidden("Tech admin access required".into()));
-    }
-    Ok(claims)
-}
+// `require_tech_admin` was removed: the ticket board and audit log are now gated by the tab
+// authorization matrix (`authentication::tab_guard::require_tab_access`/`require_any_tab_access`),
+// which also grants the newly-eligible `paralegal` role, bounded by the ceiling. The onboarding
+// queue/roster/Head-handoff endpoints below are NOT tab-scoped and keep their own guards.
 
 /// Head Tech Admin OR Super Admin — Super Admin retains override power over the approval
 /// queue and Head handoff, per the product doc.

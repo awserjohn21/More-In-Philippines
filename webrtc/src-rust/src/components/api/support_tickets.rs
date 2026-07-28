@@ -6,8 +6,9 @@ use chrono::Utc;
 use sqlx::PgPool;
 use tracing::error;
 
-use crate::components::api::tech_admin_onboarding::{require_head_tech_admin, require_tech_admin};
+use crate::components::api::tech_admin_onboarding::require_head_tech_admin;
 use crate::components::authentication::global_auth::check_auth_bearer;
+use crate::components::authentication::tab_guard::{require_any_tab_access, require_tab_access};
 use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::services::escalation_deliverer::{deliver_escalation, EscalationContext};
@@ -15,6 +16,7 @@ use crate::components::structs::support_ticket::{
     CreateTicketRequest, EscalateTicketRequest, ReassignTicketRequest, ResolveTicketRequest,
     TicketEscalationHistoryItem, TicketItem, URGENT_SEVERITIES, VALID_SEVERITIES,
 };
+use crate::components::structs::tab_permissions::{TAB_TECHADMIN_CALENDAR, TAB_TICKETS};
 
 /// Server-side caps, re-checked regardless of what the client already enforced.
 const MAX_LOG_TEXT_BYTES: usize = 10_000;
@@ -106,21 +108,19 @@ const TICKET_COLUMNS: &str = "id, title, body, reporter_user_id, reporter_role, 
     needs_attention, severity, due_date, diagnostic_context, created_at, updated_at";
 
 /// POST /api/tickets — file a new ticket. Any authenticated role may call this (universal
-/// escalation, Debian reportbug-style) — still behind `bearer_auth_middleware`, so anonymous
-/// callers are rejected upstream. `reporter_role` is bound from `claims.role`, never the
-/// body. `is_urgent` and `due_date` are derived server-side from `severity`, never accepted
-/// from the client.
+/// escalation, Debian reportbug-style, widened by `014_universal_escalation.sql`) — still
+/// behind `bearer_auth_middleware`, so anonymous callers are rejected upstream. Deliberately
+/// NOT gated by the tab authorization matrix: client and lawyer aren't in that matrix at all,
+/// and the globally-mounted `EscalationWidget` posts here for every logged-in role, so a
+/// matrix gate would 403 the majority of callers. `reporter_role` is bound from `claims.role`,
+/// never the body. `is_urgent` and `due_date` are derived server-side from `severity`, never
+/// accepted from the client.
 pub async fn create_ticket(
     req: HttpRequest,
     pool: web::Data<PgPool>,
     body: web::Json<CreateTicketRequest>,
 ) -> Result<HttpResponse, ApiError> {
     let claims = check_auth_bearer(&req)?;
-    if claims.role != "lawyer" && claims.role != "super_admin" {
-        return Err(ApiError::Forbidden(
-            "Only lawyers or super admins can file tickets".into(),
-        ));
-    }
 
     let severity = validate_severity(&body.severity)?;
     validate_screenshot(&body.screenshot_key)?;
@@ -165,14 +165,18 @@ pub async fn create_ticket(
     Ok(HttpResponse::Ok().json(ticket))
 }
 
-/// GET /api/tickets?bucket=free|ongoing|resolved|escalated&urgent_only=true — tech-admin-only.
-/// `ongoing` filters to the caller's own assigned tickets; other buckets are instance-wide.
+/// GET /api/tickets?bucket=free|ongoing|resolved|escalated&urgent_only=true — backs BOTH the
+/// `tickets` board and the `techadmin_calendar` tab (`TicketDeadlineCalendar.tsx` hits this same
+/// endpoint), so the guard is an OR across the two tab keys -- without it, `techadmin_calendar`
+/// could never be an independent grant (enabling only the calendar would render a tab that
+/// 403s on load). `ongoing` filters to the caller's own assigned tickets; other buckets are
+/// instance-wide.
 pub async fn list_tickets(
     req: HttpRequest,
     pool: web::Data<PgPool>,
     query: web::Query<std::collections::HashMap<String, String>>,
 ) -> Result<HttpResponse, ApiError> {
-    let claims = require_tech_admin(&req)?;
+    let claims = require_any_tab_access(&req, &[TAB_TICKETS, TAB_TECHADMIN_CALENDAR])?;
 
     let bucket = query.get("bucket").map(|s| s.as_str()).unwrap_or("free");
     if !["free", "ongoing", "resolved", "escalated"].contains(&bucket) {
@@ -230,7 +234,7 @@ pub async fn claim_ticket(
     pool: web::Data<PgPool>,
     path: web::Path<i64>,
 ) -> Result<HttpResponse, ApiError> {
-    let claims = require_tech_admin(&req)?;
+    let claims = require_tab_access(&req, TAB_TICKETS)?;
     let ticket_id = path.into_inner();
 
     let result = sqlx::query!(
@@ -260,7 +264,7 @@ pub async fn unclaim_ticket(
     pool: web::Data<PgPool>,
     path: web::Path<i64>,
 ) -> Result<HttpResponse, ApiError> {
-    let claims = require_tech_admin(&req)?;
+    let claims = require_tab_access(&req, TAB_TICKETS)?;
     let ticket_id = path.into_inner();
 
     let result = sqlx::query!(
@@ -290,7 +294,7 @@ pub async fn resolve_ticket(
     path: web::Path<i64>,
     body: web::Json<ResolveTicketRequest>,
 ) -> Result<HttpResponse, ApiError> {
-    let claims = require_tech_admin(&req)?;
+    let claims = require_tab_access(&req, TAB_TICKETS)?;
     let ticket_id = path.into_inner();
     let is_override = claims.is_head || claims.role == "super_admin";
 
@@ -316,15 +320,18 @@ pub async fn resolve_ticket(
     Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))
 }
 
-/// POST /api/tickets/{id}/reassign — Head Tech Admin/Super Admin only. Bypasses the
-/// claim-from-free gate; blocked on already-resolved tickets (reopening a closed ticket via
-/// reassignment isn't a supported action).
+/// POST /api/tickets/{id}/reassign — Head Tech Admin/Super Admin only, AND the tickets tab
+/// must still be enabled for tech_admin (the two guards AND, so revoking `tech_admin x
+/// tickets` also revokes the Head's reassign power). Bypasses the claim-from-free gate;
+/// blocked on already-resolved tickets (reopening a closed ticket via reassignment isn't a
+/// supported action).
 pub async fn reassign_ticket(
     req: HttpRequest,
     pool: web::Data<PgPool>,
     path: web::Path<i64>,
     body: web::Json<ReassignTicketRequest>,
 ) -> Result<HttpResponse, ApiError> {
+    require_tab_access(&req, TAB_TICKETS)?;
     require_head_tech_admin(&req)?;
     let ticket_id = path.into_inner();
 
@@ -380,7 +387,7 @@ pub async fn escalate_ticket(
     path: web::Path<i64>,
     body: web::Json<EscalateTicketRequest>,
 ) -> Result<HttpResponse, ApiError> {
-    let claims = require_tech_admin(&req)?;
+    let claims = require_tab_access(&req, TAB_TICKETS)?;
     let ticket_id = path.into_inner();
 
     let ticket = sqlx::query!(
@@ -504,7 +511,7 @@ pub async fn get_escalation_history(
     pool: web::Data<PgPool>,
     path: web::Path<i64>,
 ) -> Result<HttpResponse, ApiError> {
-    require_tech_admin(&req)?;
+    require_tab_access(&req, TAB_TICKETS)?;
     let ticket_id = path.into_inner();
 
     let result = sqlx::query_as::<_, TicketEscalationHistoryItem>(

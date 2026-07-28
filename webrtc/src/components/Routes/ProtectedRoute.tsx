@@ -6,6 +6,7 @@ import { silentSuperAdminLogin } from "../Utils/superAdminSilentAuth";
 import { silentTechAdminLogin } from "../Utils/techAdminSilentAuth";
 import { silentParalegalLogin } from "../Utils/paralegalSilentAuth";
 import { useTokenState } from "../States/AuthStates";
+import { useTabPermissionState } from "../States/TabPermissionStates";
 
 interface ProtectedRouteProps {
   children: React.ReactElement;
@@ -67,6 +68,12 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
           if (result) {
             setAccessToken(result.token);
             setNpub(result.npub);
+            // Silent re-auth mints a fresh token without going through `setAuthContext`, so
+            // the tab-permission store's subscription (which only fires on authContext/
+            // accessToken-cleared transitions) never sees this. Invalidate explicitly so a
+            // store left in `status: 'error'` from the expired token recovers instead of
+            // staying stuck until the user manually retries.
+            useTabPermissionState.getState().invalidate();
             setIsAuth(true);
             return;
           }

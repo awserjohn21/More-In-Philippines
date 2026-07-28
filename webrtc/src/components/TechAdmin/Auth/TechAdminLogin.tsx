@@ -88,7 +88,10 @@ function TechAdminLogin() {
 
       clearFormData();
       showAlert("Tech admin login successful", "success");
-      navigate("/techadmin/dashboard");
+      // Route through the shared Host Dashboard shell (like Super Admin and Paralegal) rather
+      // than the old standalone board, so Tech Admin also gets the sidebar and whichever tabs
+      // (Ticket Calendar, Server Logs, My Badge) the tab-permissions matrix grants them.
+      navigate("/superadmin");
     } catch (error: unknown) {
       const err = error as { response?: { data?: { error?: string } }; message?: string };
       setLoginError(err.response?.data?.error || err.message || "Login failed.");

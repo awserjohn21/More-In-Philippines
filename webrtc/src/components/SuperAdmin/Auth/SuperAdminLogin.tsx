@@ -82,7 +82,10 @@ function SuperAdminLogin() {
 
       clearFormData();
       showAlert("Super Admin login successful", "success");
-      navigate("/superadmin/lawyers");
+      // Super Admin is eligible for every tab, so this always resolves to /superadmin/lawyers
+      // today -- routed through the index redirect anyway so the destination stays correct if
+      // the ceiling or matrix ever changes without needing another edit here.
+      navigate("/superadmin");
     } catch (error: unknown) {
       const err = error as { response?: { data?: { error?: string } }; message?: string };
       setLoginError(err.response?.data?.error || err.message || "Login failed.");

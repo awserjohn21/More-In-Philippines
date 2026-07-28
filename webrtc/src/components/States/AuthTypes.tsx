@@ -1,3 +1,5 @@
+import { AuthContextRole } from '../Utils/AuthContext';
+
 /** State and actions for the login form. */
 export type LoginType = {
     formData: {
@@ -71,9 +73,9 @@ export type AffidavitType = {
 export type TokenType = {
     accessToken: string | null;
     npub: string | null;
-    authContext: "client" | "lawyer" | "super_admin" | null;
+    authContext: AuthContextRole | null;
     setAccessToken: (token: string | null) => void;
     setNpub: (npub: string | null) => void;
-    setAuthContext: (context: "client" | "lawyer" | "super_admin" | null) => void;
+    setAuthContext: (context: AuthContextRole | null) => void;
     clearAccessToken: () => void;
 }

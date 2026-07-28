@@ -87,7 +87,9 @@ function ParalegalLogin() {
 
       clearFormData();
       showAlert("Paralegal login successful", "success");
-      navigate("/superadmin/lawyers");
+      // Land on whichever tab is actually enabled for paralegal, rather than assuming
+      // `lawyers` -- a Host may have disabled it in the tab-permissions matrix.
+      navigate("/superadmin");
     } catch (error: unknown) {
       const err = error as { response?: { data?: { error?: string } }; message?: string };
       setLoginError(err.response?.data?.error || err.message || "Login failed.");
