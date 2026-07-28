@@ -211,13 +211,41 @@ that limiter mid-run.
 ## 8. Running tests: local vs CI
 
 **Local — `./postman/run-all.sh`** (run from `webrtc/`):
-- Boots `test-db` + `backend` once
+- Boots `test-db` + `backend` once, reusing whatever backend image is already
+  cached — it does **not** rebuild, so repeat runs stay fast
 - Runs every collection back-to-back against that same fresh DB
 - Tears everything down on exit, even if something fails
+
+Because it doesn't rebuild, **if you've changed any Rust code in `src-rust`
+since the last build, run `docker compose --env-file .env.test build backend`
+first** — otherwise `run-all.sh` silently keeps testing the old binary. The same
+applies to the single-collection command below.
+
+Run `./scripts/setup-docker.sh` once beforehand if this is a fresh machine — it
+checks Docker is installed/running and creates the `.env.test` file this depends on
+(gitignored, so a fresh clone won't have it). See `../scripts/README.md`.
 
 **CI — `.github/workflows/ci.yaml`:**
 - Runs one job per collection file, in parallel
 - Each job gets its own fresh, throwaway `test-db` + `backend`
+
+**Running a single collection manually** (e.g. while iterating on one handler):
+
+```bash
+COLLECTION_FILE=tickets.json docker compose --env-file .env.test up \
+  --exit-code-from newman --abort-on-container-exit
+```
+
+Same caveat as above: this reuses whatever `auto_drafter_backend:ci` image is
+already cached, so backend code changes need an explicit
+`docker compose --env-file .env.test build backend` first.
+
+`test-db` doesn't have this problem — every `up` without `-v`-persisted volumes
+loads `dump.sql` fresh — but do note that `test-db` only re-reads `dump.sql` on a
+genuinely new container. If a previous run's `test-db` container is still around
+(you didn't `down -v` after it), `up` will reuse it as-is, `dump.sql` changes and
+all. Run `docker compose --env-file .env.test down -v` first if you've edited
+`dump.sql` and want to be sure you're testing against the new version.
 
 ## 9. PR checklist
 
