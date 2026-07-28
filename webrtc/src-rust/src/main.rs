@@ -49,7 +49,7 @@ use crate::components::api::tab_permissions::{
 };
 use crate::components::api::audit_logs::list_audit_logs;
 
-use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyers, log_location, get_lawyer_unavailable_slots, get_my_unavailable_slots, add_unavailable_slot, add_booked_slot, get_user_bookings_from_a_lawyer, update_unavailable_slot, cancel_unavailable_slot, get_my_bookings, confirm_booking, decline_booking, store_probono_docs, get_approved_lawyers_resources, get_all_unavailable_slots};
+use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyers, log_location, get_lawyer_unavailable_slots, get_my_unavailable_slots, add_unavailable_slot, add_booked_slot, reserve_slot, release_slot, get_user_bookings_from_a_lawyer, update_unavailable_slot, cancel_unavailable_slot, get_my_bookings, confirm_booking, decline_booking, store_probono_docs, get_approved_lawyers_resources, get_all_unavailable_slots};
 use crate::components::database::database_admin::{get_user_room, get_user_info, get_data, fetch_approvals, approve_request, reject_request, update_payment_settings};
 use crate::components::api::screening::{create_screening_submission, list_screening_submissions, update_screening_decision};
 use crate::components::api::affidavit_screening::{create_affidavit_submission, list_affidavit_submissions, get_affidavit_submission, update_selfie_key};
@@ -91,6 +91,30 @@ fn init_logging() {
         }
     }
 }
+
+/// Periodically cancels expired slot holds so abandoned checkouts free the slot.
+fn start_slot_hold_sweeper(pool: sqlx::PgPool) {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
+        loop {
+            interval.tick().await;
+            match sqlx::query!(
+                "UPDATE public.lawyer_time_slots SET status = 'cancelled', updated_at = now()
+                 WHERE status = 'pending' AND reserved_until < now()"
+            )
+            .execute(&pool)
+            .await
+            {
+                Ok(r) if r.rows_affected() > 0 => {
+                    tracing::info!(count = r.rows_affected(), "swept expired slot holds");
+                }
+                Ok(_) => {}
+                Err(e) => tracing::error!(err = ?e, "slot hold sweeper failed"),
+            }
+        }
+    });
+}
+
 
 /// Entry point: loads env, initializes WebSocket manager, DB pool, challenge store; mounts routes; starts HTTP or HTTPS server on 6969.
 #[actix_web::main]
@@ -161,6 +185,7 @@ async fn main() -> std::io::Result<()> {
     // Ticket SLA flagging worker — visual-only, no external client to load, so it's
     // unconditional unlike the ML workers above.
     start_sla_worker(pool.clone());
+    start_slot_hold_sweeper(pool.clone());
 
     // Initialize WebSocket server
     let server = WebSocketManager::new(pool.clone()).start();
@@ -450,6 +475,8 @@ async fn main() -> std::io::Result<()> {
                                 .route("/all_unavailable_slots", web::get().to(get_all_unavailable_slots))
                         )
                         .route("/add_booked_slot", web::post().to(add_booked_slot))
+                        .route("/reserve_slot", web::post().to(reserve_slot))
+                        .route("/release_slot", web::post().to(release_slot))
                         .route("/my_bookings", web::get().to(get_my_bookings))
                         .route("/lawyer_bookings", web::get().to(get_my_bookings))
                         .route("/confirm_booking/{id}", web::post().to(confirm_booking))

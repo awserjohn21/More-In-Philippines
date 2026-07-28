@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE public.lawyer_time_slots\n         SET status = 'booked', reserved_until = NULL, updated_at = now()\n         WHERE lawyer_id = $1 AND start_time = $2 AND end_time = $3\n           AND client_id = $4 AND status = 'pending'\n         RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Timestamptz",
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "eda17bac0e0decf20cad284fb7cab19b5c06aeb8983d7a448a578659a935a010"
+}

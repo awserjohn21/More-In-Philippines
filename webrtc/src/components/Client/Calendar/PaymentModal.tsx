@@ -131,6 +131,18 @@ export default function PaymentModal({
 	const [onchainForwardError, setOnchainForwardError] = useState<string | null>(null);
 	// Guards the one-time 0-conf booking + lawyer DM so repeated polls don't duplicate it.
 	const onchainBookedRef = useRef(false);
+
+    // Once payment confirms we must NOT release the hold on close.
+    const confirmedRef = useRef(false);
+    const releaseHold = () => {
+        if (confirmedRef.current) return;
+        if (!slotStartTime || !slotEndTime) return;
+        api.post("/db_api/release_slot", {
+            lawyer_id: parseInt(lawyerId, 10),
+            start_time: slotStartTime.toISOString(),
+            end_time: slotEndTime.toISOString(),
+        }).catch((e) => console.error("release_slot failed:", e));
+    };
   
     // Fetch the user ID when the modal opens (unchanged)
 	useEffect(() => {
@@ -221,6 +233,7 @@ export default function PaymentModal({
     const bookSlotWithMonthlyProBono = async (codeId: number) => {
         try {
         await bookSlot();
+        confirmedRef.current = true;
         
         await fetch(`${PAYWALL_SERVER_URL}/use-monthly-probono-code`, {
             method: 'POST',
@@ -270,7 +283,7 @@ export default function PaymentModal({
 
 
     const handleClose = () => {
-
+        releaseHold();
         setStep('payment-choice');
         //setInvoiceData(null);
         setProBonoCode("");
@@ -287,6 +300,7 @@ export default function PaymentModal({
         setOnchainAmountSats(null);
         setOnchainForwardError(null);
         onchainBookedRef.current = false;
+        confirmedRef.current = false;
         onClose();
         //window.location.reload();
     };
@@ -301,7 +315,7 @@ export default function PaymentModal({
 
     // LIGHTNING: persist for resume when the invoice id arrives, then on paid → return view
     const onLightningInvoice = (invoiceId: number) => persistPendingPayment(buildCtx('lightning', invoiceId));
-    const onLightningPaid = (invoiceId: number) => { setReturnCtx(buildCtx('lightning', invoiceId)); setStep('return'); };
+    const onLightningPaid = (invoiceId: number) => { confirmedRef.current = true; setReturnCtx(buildCtx('lightning', invoiceId)); setStep('return'); };
 
     // ON-CHAIN: open BTCPay in a NEW tab, poll in THIS tab, and surface a staged
     // waiting → detected → confirmed progress view (no bare, endless spinner).
@@ -320,6 +334,7 @@ export default function PaymentModal({
                     end_time: slotEndTime.toISOString(),
                     lawyer_id: parseInt(lawyerId),
                 });
+                confirmedRef.current = true;
                 updatePendingPayment(lawyerId, { booked: true });
             } catch (e) { console.error('add_booked_slot failed (onchain 0-conf):', e); }
         }

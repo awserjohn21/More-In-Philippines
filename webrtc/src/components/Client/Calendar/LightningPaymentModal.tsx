@@ -121,8 +121,6 @@ export default function LightningPaymentModal({
           htmlInput: {
             readOnly: true, style: { fontFamily: "monospace", fontSize: "0.72rem", cursor: "pointer" },
           },
-          // endAdornment belongs on the OutlinedInput (`input` slot), NOT the raw <input>
-          // (`htmlInput`) — putting it there drops it and warns in the console.
           input: {
             readOnly: true,
             endAdornment: (

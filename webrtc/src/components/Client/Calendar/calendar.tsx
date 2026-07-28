@@ -403,6 +403,30 @@ export default function Calendar() {
     }
 
     setChatOpen(false);
+    // Reserve the slot BEFORE opening payment. If someone else already holds/booked it,
+    // the second client is rejected here (409) and the payment UI never opens.
+    try {
+      const resp = await api.post("/db_api/reserve_slot", {
+        lawyer_id: parseInt(lawyerId, 10),
+        start_time: slot.startTime.toISOString(),
+        end_time: slot.endTime.toISOString(),
+      });
+      if (resp.data?.status === "already_booked") {
+        showAlert("You've already booked this time slot.", "info");
+        fetchMyBookings();
+        return; // don't open payment
+      }
+    } catch (err) {
+      if (axios.isAxiosError(err) && err.response?.status === 409) {
+        showAlert("This slot was just booked by someone else. Please choose another time.", "warning");
+        fetchUnavailableSlots(); // refresh so the taken slot disappears
+        return;
+      }
+      showAlert("Failed to reserve this slot. Please try again.", "danger");
+      console.error("reserve_slot failed:", err);
+      return;
+    }
+
     setShowPaymentModal(true);
   };
 

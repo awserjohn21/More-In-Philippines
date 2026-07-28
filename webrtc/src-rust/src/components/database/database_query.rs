@@ -178,6 +178,127 @@ pub async fn get_lawyer_calendar(
     Ok(HttpResponse::Ok().body("API test endpoint"))
 }
 
+// Reserves a time slot for a short-lived 'pending' hold for the authenticated end-user
+// before payment, makes the partial unique index atomic
+// a second end-user going for the same slot gets a 409 CONFLICT and never reaches payment.
+pub async fn reserve_slot(
+    req: HttpRequest,
+    slot: web::Json<NewBookedSlot>,
+    pool: web::Data<sqlx::PgPool>,
+) -> Result<HttpResponse, ApiError> {
+    let claims = claims_from_req(&req);
+    let client_id = f64::from(claims.user_id) as i64;
+
+    if slot.start_time <= chrono::Utc::now() {
+        return Err(ApiError::BadRequest("Cannot reserve a time slot in the past".into()))
+    }
+
+    //Verify first if lawyer exist and is actually a lawyer
+    let lawyer_exists = sqlx::query!(
+        "SELECT id FROM public.users WHERE id = $1 AND is_lawyer = true",
+        slot.lawyer_id as i64
+    )
+    .fetch_optional(pool.get_ref())
+    .await
+    .map_err(|e| { error!(error = ?e, "failed to verify lawyer"); ApiError::Db(e)})?;
+
+    if lawyer_exists.is_none() {
+        return Err(ApiError::NotFound("Lawyer not found or user is not a lawyer".into()));
+    }
+
+    let mut tx = pool.begin().await.map_err(|e| {
+        error!(error = ?e, "failed to begin reserve tx"); ApiError::Db(e)
+    })?;
+
+    // Release any stale (expired) pending hold on this exact slot so it can be re-claimed.
+    sqlx::query!(
+        "UPDATE public.lawyer_time_slots
+         SET status = 'cancelled', updated_at = now()
+         WHERE lawyer_id = $1 AND start_time = $2 AND end_time = $3
+           AND status = 'pending' AND reserved_until < now()",
+        slot.lawyer_id as i64, slot.start_time, slot.end_time
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| { error!(error = ?e, "failed to release stale holds"); ApiError::Db(e) })?;
+
+    // Claim the slot as a 15-minute hold. ON CONFLICT against the partial unique index
+    // makes this a no-op if someone already holds/booked it.
+    let inserted = sqlx::query!(
+        "INSERT INTO public.lawyer_time_slots
+            (lawyer_id, client_id, start_time, end_time, status, reserved_until, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, 'pending', now() + interval '15 minutes', now(), now())
+         ON CONFLICT (lawyer_id, start_time, end_time) WHERE status IN ('booked', 'pending')
+         DO NOTHING
+         RETURNING id",
+        slot.lawyer_id as i64, client_id, slot.start_time, slot.end_time
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| { error!(error = ?e, "failed to reserve slot"); ApiError::Db(e) })?;
+
+    if let Some(row) = inserted {
+        tx.commit().await.map_err(|e| { error!(error = ?e, "reserve commit failed"); ApiError::Db(e) })?;
+        return Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "reserved", "id": row.id })));
+    }
+
+    // No row inserted → an active claim already exists. If it's THIS client's own hold
+    // (double-click / resume), treat as success (idempotent); otherwise it's taken.
+    let existing = sqlx::query!(
+        "SELECT id, client_id, status FROM public.lawyer_time_slots
+         WHERE lawyer_id = $1 AND start_time = $2 AND end_time = $3
+           AND status IN ('booked', 'pending')
+         LIMIT 1",
+        slot.lawyer_id as i64, slot.start_time, slot.end_time
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| { error!(error = ?e, "failed to read existing claim"); ApiError::Db(e) })?;
+
+    tx.commit().await.map_err(|e| { error!(error = ?e, "reserve commit failed"); ApiError::Db(e) })?;
+
+    match existing {
+        // Client's own live hold → resume the same reservation (idempotent).
+        Some(r) if r.status == "pending" && r.client_id == Some(client_id) =>
+            Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "reserved", "id": r.id }))),
+
+        // Client's own confirmed booking → they already paid for this slot; don't let them pay again.
+        Some(r) if r.status == "booked" && r.client_id == Some(client_id) =>
+            Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "already_booked", "id": r.id }))),
+
+        // Held/booked by someone else.
+        _ => Err(ApiError::Conflict(
+            "This slot is no longer available. Please choose another time.".into(),
+        )),
+    }
+
+}
+
+// Releases the authenticated end-user's own 'pending' hold on a slot (called when they
+// abandon/cancel payment) so it frees immediately instead of waiting for expiry.
+
+pub async fn release_slot(
+    req: HttpRequest,
+    slot: web::Json<NewBookedSlot>,
+    pool: web::Data<sqlx::PgPool>,
+) -> Result<HttpResponse, ApiError> {
+    let claims = claims_from_req(&req);
+    let client_id = f64::from(claims.user_id) as i64;
+
+    sqlx::query!(
+        "UPDATE public.lawyer_time_slots
+        SET status = 'cancelled', updated_at = now()
+        WHERE lawyer_id = $1 AND start_time = $2 AND end_time = $3
+            AND client_id=$4 AND status='pending'",
+        slot.lawyer_id as i64, slot.start_time, slot.end_time, client_id
+    )
+    .execute(pool.get_ref())
+    .await
+    .map_err(|e| {error!(error = ?e, "failed to release slot"); ApiError::Db(e)})?;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "released" })))
+}
+
 // pub async fn get_all_lawyer_slots(
 //     req: HttpRequest,
 //     pool: web::Data<sqlx::PgPool>,
@@ -278,7 +399,7 @@ pub async fn get_lawyer_unavailable_slots(
     // Fetch booked slots from lawyer_time_slots
     let booked = sqlx::query_as!(
         LawyerTimeSlot,
-        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, NULL::varchar AS event_type FROM public.lawyer_time_slots WHERE lawyer_id = $1 AND status = 'booked' ORDER BY start_time ASC",
+        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, NULL::varchar AS event_type FROM public.lawyer_time_slots WHERE lawyer_id = $1 AND (status = 'booked' OR status = 'pending' AND reserved_until > now()) ORDER BY start_time ASC",
         lawyer_id_i64
     )
     .fetch_all(pool.get_ref())
@@ -476,27 +597,80 @@ pub async fn add_booked_slot(
         }
     }
 
-    let now = chrono::Utc::now();
-
-    sqlx::query!(
-        "INSERT INTO public.lawyer_time_slots (lawyer_id, client_id, start_time, end_time, status, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)",
-        slot.lawyer_id as i64,
-        client_id,
-        slot.start_time,
-        slot.end_time,
-        "booked",
-        now,
-        now
-    )
-    .execute(pool.get_ref())
-    .await
-    .map_err(|e| {
-        error!(error = ?e, "failed to add booked slot");
-        ApiError::Db(e)
+    let mut tx = pool.begin().await.map_err(|e| {
+        error!(error = ?e, "failed to begin booking tx"); ApiError::Db(e)
     })?;
 
-    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))
+    // Preferred path: promote this client's own pending hold to a confirmed booking.
+    // (Matches even an expired-but-not-yet-swept hold — the slot is still theirs.)
+    let promoted = sqlx::query!(
+        "UPDATE public.lawyer_time_slots
+         SET status = 'booked', reserved_until = NULL, updated_at = now()
+         WHERE lawyer_id = $1 AND start_time = $2 AND end_time = $3
+           AND client_id = $4 AND status = 'pending'
+         RETURNING id",
+        slot.lawyer_id as i64, slot.start_time, slot.end_time, client_id
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| { error!(error = ?e, "failed to promote hold"); ApiError::Db(e) })?;
+
+    if promoted.is_some() {
+        tx.commit().await.map_err(|e| { error!(error = ?e, "booking commit failed"); ApiError::Db(e) })?;
+        return Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })));
+    }
+
+    // Idempotent: this client already has it booked (e.g. a duplicate confirm) → success.
+    let already = sqlx::query!(
+        "SELECT id FROM public.lawyer_time_slots
+         WHERE lawyer_id = $1 AND start_time = $2 AND end_time = $3
+           AND client_id = $4 AND status = 'booked' LIMIT 1",
+        slot.lawyer_id as i64, slot.start_time, slot.end_time, client_id
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| { error!(error = ?e, "failed to check existing booking"); ApiError::Db(e) })?;
+
+    if already.is_some() {
+        tx.commit().await.map_err(|e| { error!(error = ?e, "booking commit failed"); ApiError::Db(e) })?;
+        return Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })));
+    }
+
+    // Fallback (no hold — e.g. pro-bono path that skipped reserve, or hold swept away).
+    // Clear any expired hold on this exact slot, then insert atomically.
+    sqlx::query!(
+        "UPDATE public.lawyer_time_slots
+         SET status = 'cancelled', updated_at = now()
+         WHERE lawyer_id = $1 AND start_time = $2 AND end_time = $3
+           AND status = 'pending' AND reserved_until < now()",
+        slot.lawyer_id as i64, slot.start_time, slot.end_time
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| { error!(error = ?e, "failed to clear expired holds"); ApiError::Db(e) })?;
+
+    let inserted = sqlx::query!(
+        "INSERT INTO public.lawyer_time_slots
+            (lawyer_id, client_id, start_time, end_time, status, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, 'booked', now(), now())
+         ON CONFLICT (lawyer_id, start_time, end_time) WHERE status IN ('booked', 'pending')
+         DO NOTHING
+         RETURNING id",
+        slot.lawyer_id as i64, client_id, slot.start_time, slot.end_time
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| { error!(error = ?e, "failed to add booked slot"); ApiError::Db(e) })?;
+
+    tx.commit().await.map_err(|e| { error!(error = ?e, "booking commit failed"); ApiError::Db(e) })?;
+
+    if inserted.is_some() {
+        Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))
+    } else {
+        Err(ApiError::Conflict(
+            "This slot was just taken. Please choose another time.".into(),
+        ))
+    }
 }
 
 /// Fetches all bookings made by the authenticated client with a specific lawyer.
