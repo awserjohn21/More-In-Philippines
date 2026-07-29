@@ -21,6 +21,12 @@ declare module '@mui/material/styles' {
       card: string;   // warm card surface (vs background.paper white)
       gold: string;
       goldBright: string; // gold on dark surfaces
+      /** Third-tier surface for wells/chips inside authenticated views (Lawyer
+       * View brief's --surface-2) — one step up from background.paper. */
+      surface2: string;
+      /** Fourth-tier, raised above surface2 (brief's --surface-raise) — used
+       * for e.g. an action bar sitting on top of an already-tinted card. */
+      surfaceRaise: string;
     };
   }
   interface PaletteOptions {
@@ -39,6 +45,8 @@ declare module '@mui/material/styles' {
       card: string;
       gold: string;
       goldBright: string;
+      surface2: string;
+      surfaceRaise: string;
     };
   }
 }
@@ -174,6 +182,8 @@ export function buildTheme(mode: ThemeMode): Theme {
             card: '#1B2328',       // matches dark background.paper
             gold: '#C9A24A',
             goldBright: '#E7B84F',
+            surface2: '#1C3138',
+            surfaceRaise: '#274149',
           }
         : {
             desk: '#E2D2BF',       // outermost ground
@@ -181,6 +191,8 @@ export function buildTheme(mode: ThemeMode): Theme {
             card: '#FFFCF8',       // warm card surface
             gold: '#A9752A',
             goldBright: '#E7B84F',
+            surface2: '#F1E5D8',
+            surfaceRaise: '#EBDCCB',
           },
     },
 

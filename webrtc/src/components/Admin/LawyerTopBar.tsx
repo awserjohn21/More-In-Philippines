@@ -1,0 +1,269 @@
+import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  AppBar,
+  Toolbar,
+  Box,
+  Typography,
+  Button,
+  IconButton,
+  Avatar,
+  Badge,
+  Popover,
+  Drawer,
+  List,
+  ListItemButton,
+  ListItemText,
+  Divider,
+  useTheme,
+  useMediaQuery,
+} from '@mui/material';
+import MenuIcon from '@mui/icons-material/Menu';
+import BalanceIcon from '@mui/icons-material/Balance';
+import HomeOutlinedIcon from '@mui/icons-material/HomeOutlined';
+import CalendarMonthOutlinedIcon from '@mui/icons-material/CalendarMonthOutlined';
+import PeopleAltOutlinedIcon from '@mui/icons-material/PeopleAltOutlined';
+import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutlined';
+import ConnectWithoutContactOutlinedIcon from '@mui/icons-material/ConnectWithoutContactOutlined';
+import PaidOutlinedIcon from '@mui/icons-material/PaidOutlined';
+import NotificationsOutlinedIcon from '@mui/icons-material/NotificationsOutlined';
+import LightModeOutlinedIcon from '@mui/icons-material/LightModeOutlined';
+import DarkModeOutlinedIcon from '@mui/icons-material/DarkModeOutlined';
+import api from '../Utils/apiClient';
+import { convertToHex, fetchMetadata } from '../Utils/NostrUtilsGlobal';
+import { showAlert } from '../Utils/AlertContext';
+import { useThemeState } from '../States/ThemeState';
+
+export type LawyerTab = 'home' | 'schedule' | 'clients' | 'chat' | 'counsel' | 'gain';
+
+/**
+ * Route for tabs with a real page already; `null` for tabs not built yet
+ * (Clients/Counsel/Gain — Stage 4 phases D/F/G). Clicking a null-route tab
+ * shows a toast instead of navigating, matching the brief's own "inert tabs
+ * fire a toast" spec — an honest placeholder, not a dead link.
+ */
+const TAB_ROUTES: Record<LawyerTab, string | null> = {
+  home: '/admin/dashboard',
+  schedule: '/admin/calendar',
+  clients: null,
+  chat: '/admin/messages',
+  counsel: null,
+  gain: null,
+};
+
+const TAB_ITEMS: { tab: LawyerTab; label: string; icon: React.ReactNode }[] = [
+  { tab: 'home', label: 'Home', icon: <HomeOutlinedIcon sx={{ fontSize: 20 }} /> },
+  { tab: 'schedule', label: 'Schedule', icon: <CalendarMonthOutlinedIcon sx={{ fontSize: 20 }} /> },
+  { tab: 'clients', label: 'Clients', icon: <PeopleAltOutlinedIcon sx={{ fontSize: 20 }} /> },
+  { tab: 'chat', label: 'Chat', icon: <ChatBubbleOutlineIcon sx={{ fontSize: 20 }} /> },
+  { tab: 'counsel', label: 'Counsel', icon: <ConnectWithoutContactOutlinedIcon sx={{ fontSize: 20 }} /> },
+  { tab: 'gain', label: 'Gain', icon: <PaidOutlinedIcon sx={{ fontSize: 20 }} /> },
+];
+
+/**
+ * Per-tab page background ("PAGE_THEME" in the brief) — Chat sits on
+ * background.paper (a slightly raised surface for the two-pane layout);
+ * every other tab sits on the plain page ground. Exported so each tab's
+ * page component can read its own background from one place, not hunt.
+ */
+export const LAWYER_PAGE_THEME: Record<LawyerTab, 'background.default' | 'background.paper'> = {
+  home: 'background.default',
+  schedule: 'background.default',
+  clients: 'background.default',
+  chat: 'background.paper',
+  counsel: 'background.default',
+  gain: 'background.default',
+};
+
+/**
+ * Shared shell for every Lawyer View (Attorney Portal) tab — 74px fixed-teal
+ * bar (does not invert in dark mode, same brand color as Client View's own
+ * top bar/ribbon), folder-style tabs (active tab's background matches the
+ * page ground below it, per LAWYER_PAGE_THEME), notifications bell, avatar,
+ * and a theme-toggle FAB wired to the existing persisted useThemeState store
+ * (not a new toggle mechanism — Account.tsx already uses the same store).
+ *
+ * Kept as its own component rather than sharing Client/AppTopBar.tsx: the
+ * two specs genuinely diverge (folder vs underline tabs, 74 vs 64px, no
+ * "Hi, {name}" greeting text here, theme FAB + notifications popover only
+ * here) — forcing both through one component would mean either regressing
+ * AppTopBar's tested Client View behavior or a conditional-heavy component
+ * for two distinct designs. See plan doc for a list of lower-risk Client
+ * View consolidation opportunities deferred to after Lawyer View ships.
+ *
+ * Per the brief's own "known gaps" list: the top bar's decorative search
+ * pill is intentionally omitted rather than shipped non-functional — no
+ * confirmed client-search endpoint to wire it to yet.
+ */
+export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab }) {
+  const navigate = useNavigate();
+  const theme = useTheme();
+  const isMobile = useMediaQuery(theme.breakpoints.down('md'));
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [notifAnchor, setNotifAnchor] = useState<HTMLElement | null>(null);
+  const [displayName, setDisplayName] = useState('');
+  const mode = useThemeState((s) => s.mode);
+  const toggleMode = useThemeState((s) => s.toggleMode);
+
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      try {
+        const res = await api.get('/db_api/user');
+        const npub = res.data.user?.npub;
+        if (npub) {
+          const meta = await fetchMetadata(convertToHex(npub) as string).catch(() => null);
+          const name = (meta as { display_name?: string; name?: string } | null)?.display_name
+            || (meta as { display_name?: string; name?: string } | null)?.name
+            || npub;
+          if (mounted) setDisplayName(name);
+        }
+      } catch {
+        if (mounted) setDisplayName('Attorney');
+      }
+    })();
+    return () => { mounted = false; };
+  }, []);
+
+  const goToTab = (tab: LawyerTab) => {
+    const route = TAB_ROUTES[tab];
+    if (route) {
+      navigate(route);
+    } else {
+      const label = TAB_ITEMS.find((t) => t.tab === tab)?.label ?? tab;
+      showAlert(`${label} isn't built yet.`, 'info');
+    }
+    setDrawerOpen(false);
+  };
+
+  return (
+    <>
+      <AppBar
+        position="sticky"
+        sx={{ bgcolor: '#102D37', color: '#F7EDE4', height: 74, justifyContent: 'center', zIndex: (t) => t.zIndex.drawer + 1 }}
+      >
+        <Toolbar sx={{ height: 74, minHeight: '74px !important', gap: 1.5 }}>
+          <BalanceIcon sx={{ fontSize: 22, flexShrink: 0 }} />
+          <Box sx={{ flexShrink: 0, lineHeight: 1 }}>
+            <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: '1.05rem', letterSpacing: '0.12em' }}>
+              main-dev LAW
+            </Typography>
+            <Typography sx={{ fontSize: '0.58rem', letterSpacing: '0.22em', color: 'rgba(247,237,228,0.55)', mt: 0.3 }}>
+              ATTORNEY PORTAL
+            </Typography>
+          </Box>
+
+          {!isMobile && (
+            <Box sx={{ flex: 1, display: 'flex', alignItems: 'flex-end', gap: 0.5, height: '100%', overflowX: 'auto', ml: 2 }}>
+              {TAB_ITEMS.map(({ tab, label, icon }) => {
+                const isActive = activeTab === tab;
+                return (
+                  <Button
+                    key={tab}
+                    onClick={() => goToTab(tab)}
+                    sx={{
+                      flexDirection: 'column',
+                      gap: 0.5,
+                      minWidth: 0,
+                      px: 1.5,
+                      py: 1.4,
+                      borderRadius: '14px 14px 0 0',
+                      fontSize: '0.72rem',
+                      letterSpacing: '0.05em',
+                      textTransform: 'none',
+                      whiteSpace: 'nowrap',
+                      color: isActive ? 'text.primary' : 'rgba(247,237,228,0.72)',
+                      bgcolor: isActive ? LAWYER_PAGE_THEME[tab] : 'transparent',
+                      '&:hover': { color: '#F7EDE4', bgcolor: isActive ? LAWYER_PAGE_THEME[tab] : 'rgba(255,255,255,0.06)' },
+                    }}
+                  >
+                    {icon}
+                    {label}
+                  </Button>
+                );
+              })}
+            </Box>
+          )}
+          {isMobile && <Box sx={{ flex: 1 }} />}
+
+          {isMobile && (
+            <IconButton sx={{ color: '#F7EDE4' }} onClick={() => setDrawerOpen(true)}>
+              <MenuIcon />
+            </IconButton>
+          )}
+
+          <IconButton
+            sx={{ color: '#F7EDE4', border: '1px solid rgba(255,255,255,0.2)', borderRadius: '10px' }}
+            onClick={(e) => setNotifAnchor(e.currentTarget)}
+          >
+            <Badge badgeContent={0} color="primary" invisible>
+              <NotificationsOutlinedIcon sx={{ fontSize: 20 }} />
+            </Badge>
+          </IconButton>
+
+          <IconButton onClick={() => navigate('/profile')} sx={{ p: 0 }}>
+            <Avatar sx={{ width: 36, height: 36, bgcolor: 'primary.main', fontSize: '0.9rem', border: '1px solid rgba(255,255,255,0.2)' }}>
+              {displayName ? displayName.charAt(0).toUpperCase() : 'A'}
+            </Avatar>
+          </IconButton>
+        </Toolbar>
+      </AppBar>
+
+      <Popover
+        open={Boolean(notifAnchor)}
+        anchorEl={notifAnchor}
+        onClose={() => setNotifAnchor(null)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+        transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+      >
+        <Box sx={{ width: 340, maxHeight: 420, overflowY: 'auto' }}>
+          <Box sx={{ px: 2, py: 1.75, borderBottom: '1px solid', borderColor: 'divider' }}>
+            <Typography variant="h6" sx={{ fontWeight: 500 }}>Activity</Typography>
+          </Box>
+          <Box sx={{ p: 4, textAlign: 'center' }}>
+            <Typography variant="caption" color="text.secondary">No activity yet.</Typography>
+          </Box>
+        </Box>
+      </Popover>
+
+      <Drawer anchor="left" open={drawerOpen} onClose={() => setDrawerOpen(false)}>
+        <List sx={{ width: 250 }}>
+          <Box sx={{ px: 2, py: 1.5 }}>
+            <Typography variant="body2" sx={{ fontWeight: 600 }}>{displayName || 'Attorney'}</Typography>
+          </Box>
+          <Divider />
+          {TAB_ITEMS.map(({ tab, label }) => (
+            <ListItemButton key={tab} selected={activeTab === tab} onClick={() => goToTab(tab)}>
+              <ListItemText primary={label} />
+            </ListItemButton>
+          ))}
+        </List>
+      </Drawer>
+
+      {/* Theme toggle FAB — reuses the same persisted mode/toggleMode store
+          Account.tsx already drives; not a second theme mechanism. */}
+      <IconButton
+        onClick={toggleMode}
+        aria-label={mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+        sx={{
+          position: 'fixed',
+          bottom: 24,
+          right: 24,
+          zIndex: (t) => t.zIndex.speedDial,
+          bgcolor: 'background.paper',
+          border: '1px solid',
+          borderColor: 'divider',
+          boxShadow: (t) => t.shadows[6],
+          px: 2,
+          py: 1,
+          borderRadius: 999,
+          gap: 1,
+          '&:hover': { borderColor: 'primary.main', color: 'primary.dark' },
+        }}
+      >
+        {mode === 'dark' ? <LightModeOutlinedIcon sx={{ fontSize: 18 }} /> : <DarkModeOutlinedIcon sx={{ fontSize: 18 }} />}
+        <Typography variant="caption" sx={{ fontWeight: 600 }}>{mode === 'dark' ? 'Light' : 'Dark'}</Typography>
+      </IconButton>
+    </>
+  );
+}
