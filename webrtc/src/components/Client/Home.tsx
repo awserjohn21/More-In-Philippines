@@ -14,6 +14,7 @@ import {
   LinearProgress,
   IconButton,
 } from '@mui/material';
+import { alpha } from '@mui/material/styles';
 import MyLocationIcon from '@mui/icons-material/MyLocation';
 import PlaceOutlinedIcon from '@mui/icons-material/PlaceOutlined';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
@@ -179,7 +180,7 @@ function UpcomingRibbon() {
         mb: 4,
         p: 2.5,
         borderRadius: 2,
-        bgcolor: '#102D37',
+        background: 'linear-gradient(100deg, #0B2530, #102D37 55%, #17414F)',
         color: '#FBF3EA',
         display: 'flex',
         alignItems: 'center',
@@ -262,10 +263,24 @@ function LawyerCard({
 }) {
   return (
     <Card
+      onClick={() => onBook(lawyer)}
       sx={{
         display: 'flex',
         flexDirection: 'column',
         borderRadius: 4,
+        height: variant === 'carousel' ? 312 : undefined,
+        minHeight: variant === 'grid' ? 312 : undefined,
+        cursor: 'pointer',
+        transition: 'transform 200ms ease, box-shadow 200ms ease, border-color 200ms ease',
+        '&:hover': {
+          transform: 'translateY(-4px)',
+          boxShadow: (theme) => `0 18px 40px ${alpha(theme.palette.primary.main, 0.3)}`,
+          '& .lawyer-card-cta': {
+            backgroundColor: 'primary.main',
+            color: 'primary.contrastText',
+            borderColor: 'primary.main',
+          },
+        },
         ...(variant === 'carousel'
           ? { width: CAROUSEL_CARD_WIDTH, flex: '0 0 auto', scrollSnapAlign: 'center' }
           : { width: '100%' }),
@@ -339,7 +354,16 @@ function LawyerCard({
           </Typography>
         )}
         <Box sx={{ mt: 'auto', pt: 2 }}>
-          <Button variant="contained" fullWidth onClick={() => onBook(lawyer)}>
+          <Button
+            variant="outlined"
+            fullWidth
+            className="lawyer-card-cta"
+            sx={{ transition: 'background-color 200ms ease, color 200ms ease, border-color 200ms ease' }}
+            onClick={(e) => {
+              e.stopPropagation();
+              onBook(lawyer);
+            }}
+          >
             Book Consultation
           </Button>
         </Box>
