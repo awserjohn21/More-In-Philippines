@@ -2,7 +2,7 @@
 //! underlying data endpoint keeps its own independent role guard (see
 //! `require_super_admin_or_paralegal` etc.), so this endpoint never grants access by itself.
 
-use actix_web::{web, HttpRequest, HttpResponse, Responder};
+use actix_web::{web, HttpRequest, HttpResponse};
 use sqlx::PgPool;
 use tracing::error;
 
@@ -13,29 +13,19 @@ use crate::components::structs::tab_permissions::{
     TabPermissionRow, UpdateTabPermissionsRequest, VALID_TAB_KEYS, VALID_TAB_ROLES,
 };
 
-fn error_response(status: actix_web::http::StatusCode, error: &str, code: &str) -> HttpResponse {
-    HttpResponse::build(status).json(serde_json::json!({ "error": error, "code": code }))
-}
-
 /// GET /api/superadmin/tab_permissions — full matrix. Super Admin only.
-pub async fn get_tab_permissions(pool: web::Data<PgPool>) -> impl Responder {
-    let result = sqlx::query_as::<_, TabPermissionRow>(
+pub async fn get_tab_permissions(pool: web::Data<PgPool>) -> Result<HttpResponse, ApiError> {
+    let rows = sqlx::query_as::<_, TabPermissionRow>(
         "SELECT role, tab_key, enabled FROM persona_tab_permissions ORDER BY role, tab_key",
     )
     .fetch_all(pool.get_ref())
-    .await;
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "[TAB_PERMISSIONS] failed to list tab permissions");
+        ApiError::Db(e)
+    })?;
 
-    match result {
-        Ok(rows) => HttpResponse::Ok().json(rows),
-        Err(e) => {
-            error!(error = ?e, "[TAB_PERMISSIONS] failed to list tab permissions");
-            error_response(
-                actix_web::http::StatusCode::INTERNAL_SERVER_ERROR,
-                "DB error",
-                "DB_ERROR",
-            )
-        }
-    }
+    Ok(HttpResponse::Ok().json(rows))
 }
 
 /// PUT /api/superadmin/tab_permissions — bulk upsert. Super Admin only.

@@ -1,32 +1,26 @@
-use actix_web::{http::StatusCode, web, HttpResponse, Responder};
+use actix_web::{web, HttpResponse};
 use actix_web::cookie::{Cookie, SameSite, time::{OffsetDateTime, Duration}};
 use chrono::{DateTime, Utc, Duration as ChronoDuration};
 
 
 use crate::components::enums::auth::TokenType;
+use crate::components::errors::ApiError;
 use crate::components::structs::auth::{
     VerifyLoginRequest,
-    ChallengeStore, 
+    ChallengeStore,
     UserInfo
-}; 
+};
 use crate::components::authentication::global_auth::{verify_signature, create_jwt, extract_jti};
 
-fn error_response(status: StatusCode, error: &str, code: &str) -> HttpResponse {
-    HttpResponse::build(status).json(serde_json::json!({
-        "error": error,
-        "code": code,
-    }))
-}
-
 /// Verifies a client login request.
-/// 
+///
 /// Validates the challenge and Nostr signature, upserts the user in the database,
 /// activates their room, and issues access/refresh tokens.
 pub async fn verify_login(
     pool: web::Data<sqlx::PgPool>,
     store: web::Data<ChallengeStore>,
     form: web::Json<VerifyLoginRequest>,
-) -> impl Responder {
+) -> Result<HttpResponse, ApiError> {
     println!("Verifying challenge for npub: {}", form.npub);
 
     let mut challenges = store
@@ -35,29 +29,15 @@ pub async fn verify_login(
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let challenge = match challenges.remove(&form.npub) {
         Some(ch) => ch,
-        None => {
-            return error_response(
-                StatusCode::UNAUTHORIZED,
-                "No challenge found or expired",
-                "CHALLENGE_NOT_FOUND",
-            )
-        }
+        None => return Err(ApiError::Unauthorized("No challenge found or expired".into())),
     };
 
     if form.event.content != challenge {
-        return error_response(
-            StatusCode::UNAUTHORIZED,
-            "Challenge mismatch",
-            "CHALLENGE_MISMATCH",
-        );
+        return Err(ApiError::Unauthorized("Challenge mismatch".into()));
     }
 
     if !verify_signature(&form.event, &form.signature) {
-        return error_response(
-            StatusCode::UNAUTHORIZED,
-            "Invalid signature",
-            "INVALID_SIGNATURE",
-        );
+        return Err(ApiError::Unauthorized("Invalid signature".into()));
     }
 
     // Try lookup user by npub
@@ -87,21 +67,13 @@ pub async fn verify_login(
                 Ok(new_user) => new_user,
                 Err(e) => {
                     eprintln!("Failed to insert new user: {:?}", e);
-                    return error_response(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "Failed to create user",
-                        "USER_CREATE_FAILED",
-                    );
+                    return Err(ApiError::Db(e));
                 }
             }
         }
         Err(e) => {
             eprintln!("DB error: {:?}", e);
-            return error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "DB error",
-                "DB_ERROR",
-            );
+            return Err(ApiError::Db(e));
         }
     };
 
@@ -110,37 +82,17 @@ pub async fn verify_login(
         .execute(pool.get_ref())
         .await;
 
-    let access_token = match create_jwt (user.npub.clone(), user.id, "client".to_string(), TokenType::Access) {
-        Ok(token) => token,
-        Err(_) => {
-            return error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to create access token",
-                "TOKEN_CREATION_FAILED",
-            )
-        }
-    };
+    let access_token = create_jwt(user.npub.clone(), user.id, "client".to_string(), TokenType::Access)
+        .map_err(|_| ApiError::Internal("Failed to create access token".into()))?;
 
-    let refresh_token = match create_jwt(user.npub.clone(), user.id, "client".to_string(), TokenType::Refresh) {
-        Ok(token) => token,
-        Err(_) => {
-            return error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to create refresh token",
-                "REFRESH_TOKEN_CREATION_FAILED",
-            )
-        }
-    };
+    let refresh_token = create_jwt(user.npub.clone(), user.id, "client".to_string(), TokenType::Refresh)
+        .map_err(|_| ApiError::Internal("Failed to create refresh token".into()))?;
 
     let jti = match extract_jti(&refresh_token).await {
         Some(jti) => jti,
         None => {
             eprintln!("Failed to extract JTI from refresh token");
-            return error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to extract JTI from refresh token",
-                "REFRESH_TOKEN_JTI_FAILED",
-            );
+            return Err(ApiError::Internal("Failed to extract JTI from refresh token".into()));
         }
     };
 
@@ -165,12 +117,12 @@ pub async fn verify_login(
 
     match sqlx::query!(
         "
-        INSERT INTO refresh_tokens (user_id, token_hash, created_at, expires_at) 
+        INSERT INTO refresh_tokens (user_id, token_hash, created_at, expires_at)
         VALUES ($1, $2, $3, $4)
-        ON CONFLICT (user_id) 
-        DO UPDATE SET 
-            token_hash = EXCLUDED.token_hash, 
-            created_at = EXCLUDED.created_at, 
+        ON CONFLICT (user_id)
+        DO UPDATE SET
+            token_hash = EXCLUDED.token_hash,
+            created_at = EXCLUDED.created_at,
             expires_at = EXCLUDED.expires_at
         ",
         user.id as i64,
@@ -186,20 +138,16 @@ pub async fn verify_login(
         },
         Err(e) => {
             eprintln!("Failed to insert refresh token: {}", e);
-            return error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to insert refresh token",
-                "REFRESH_TOKEN_STORE_FAILED",
-            );
+            return Err(ApiError::Db(e));
         }
     };
 
 
-    HttpResponse::Ok()
+    Ok(HttpResponse::Ok()
         .cookie(refresh_cookie)
         .json(serde_json::json!({
             "message": "Login Successful",
             "npub": user.npub,
             "token": access_token
-        }))
+        })))
 }
