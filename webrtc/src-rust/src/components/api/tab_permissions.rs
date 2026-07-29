@@ -65,7 +65,7 @@ pub async fn get_tab_permissions(pool: web::Data<PgPool>) -> impl actix_web::Res
 ///
 /// `INSERT ... ON CONFLICT DO UPDATE`, not a plain `UPDATE` -- the previous `UPDATE`-only form
 /// silently no-op'd (0 rows affected, still `200 ok`) for any `(role, tab_key)` pair whose row
-/// hadn't been seeded yet (e.g. `badge` on a DB that skipped migration 016). Now self-healing,
+/// hadn't been seeded yet (e.g. `badge` on a DB that skipped migration 019). Now self-healing,
 /// and `rows_affected` is reported so a client can tell "saved" from "nothing changed".
 pub async fn update_tab_permissions(
     req: HttpRequest,

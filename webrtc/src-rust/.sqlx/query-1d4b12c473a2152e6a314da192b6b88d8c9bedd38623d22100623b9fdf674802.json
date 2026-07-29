@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id FROM users WHERE npub = $1 AND is_tech_admin = true AND approval_status = 'approved'",
+  "query": "SELECT id FROM users\n         WHERE npub = $1 AND is_tech_admin = true AND approval_status = 'approved'\n           AND deactivated_at IS NULL",
   "describe": {
     "columns": [
       {
@@ -18,5 +18,5 @@
       false
     ]
   },
-  "hash": "9223909770ce4d43265061e3161c7225017e1f970f551e4cd1f6866a43bbb4a7"
+  "hash": "1d4b12c473a2152e6a314da192b6b88d8c9bedd38623d22100623b9fdf674802"
 }

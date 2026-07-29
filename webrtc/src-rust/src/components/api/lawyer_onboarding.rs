@@ -5,7 +5,7 @@ use tracing::error;
 use crate::components::api::aws::presign_document_key;
 use crate::components::authentication::global_auth::check_auth_bearer;
 use crate::components::errors::ApiError;
-use crate::components::services::account_lifecycle::hard_delete_account;
+use crate::components::services::account_lifecycle::{check_removal_guards, hard_delete_account};
 use crate::components::services::badge_issuance::attempt_account_badge;
 use crate::components::services::nostr_badge::publish_lawyer_badge;
 use crate::components::structs::auth::{PendingLawyerItem, ReviewLawyerRequest};
@@ -198,13 +198,13 @@ pub async fn approve_lawyer(
 /// `/superadmin/lawyers` scope is wrapped in `require_tab_lawyers`, and `paralegal` sits inside
 /// the `lawyers` eligibility ceiling — so the scope guard alone would let a paralegal delete
 /// lawyer accounts. That was latent-harmless while this endpoint was broken by the missing FK
-/// actions; repairing it in migration 019 makes the gap live, so deletion is narrowed to
+/// actions; repairing it in migration 022 makes the gap live, so deletion is narrowed to
 /// super_admin explicitly. Paralegals keep the rest of the tab (listing, detail, approve,
 /// reject) — firm-wide vetting is their job; erasing accounts is not.
 ///
 /// Delegates to `account_lifecycle::hard_delete_account`, which refuses (409
 /// `ACCOUNT_HAS_HISTORY`) when the lawyer filed or was assigned support tickets, and otherwise
-/// lets migration 019's cascades remove everything the account owns. The previous version
+/// lets migration 022's cascades remove everything the account owns. The previous version
 /// hand-deleted the `rooms` row and asserted every other FK was already CASCADE or SET NULL;
 /// that was true when written but stopped being true once migrations 007–013 landed the
 /// `NO ACTION` FKs, at which point this handler became just as broken as `delete_tech_admin`.
@@ -233,11 +233,10 @@ pub async fn delete_lawyer(
     })?
     .ok_or_else(|| ApiError::NotFound("User not found".into()))?;
 
-    if row.id == claims.user_id {
-        return Err(ApiError::Forbidden(
-            "You cannot remove your own account".into(),
-        ));
-    }
+    // Lawyers have no Head concept, so this only ever exercises the self-removal half of the
+    // shared guard -- `target_is_head: false` keeps this call site consistent with the other
+    // two removal paths rather than duplicating the self-check inline.
+    check_removal_guards(row.id, claims.user_id, false)?;
 
     hard_delete_account(pool.get_ref(), row.id, &npub, &claims).await?;
 

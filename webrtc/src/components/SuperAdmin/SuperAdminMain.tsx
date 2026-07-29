@@ -18,6 +18,7 @@ import TechAdminDashboard from "../TechAdmin/TechAdminDashboard";
 import LawyerScheduleOverview from "../Admin/Calendar/LawyerScheduleOverview";
 import TicketDeadlineCalendar from "../TechAdmin/TicketDeadlineCalendar";
 import CreateInvitePage from "./Accounts/CreateInvitePage";
+import AccountRosterPanel from "./Accounts/AccountRosterPanel";
 import ServerLogsPage from "./ServerLogs/ServerLogsPage";
 import TabPermissionsEditor from "./TabPermissions/TabPermissionsEditor";
 import ProfileBadge from "../ProfileSettings/components/ProfileBadge";
@@ -32,7 +33,14 @@ const TAB_RENDERERS: Record<TabKey, () => React.ReactNode> = {
   tickets: () => <TechAdminDashboard />,
   schedule: () => <LawyerScheduleOverview />,
   techadmin_calendar: () => <TicketDeadlineCalendar />,
-  accounts: () => <CreateInvitePage />,
+  // Invite creation + removal/deactivation live under the same tab: both are Super-Admin-only
+  // privilege-delegation actions (creating an account vs. revoking one).
+  accounts: () => (
+    <>
+      <CreateInvitePage />
+      <AccountRosterPanel />
+    </>
+  ),
   logs: () => <ServerLogsPage />,
   tab_permissions: () => <TabPermissionsEditor />,
   badge: () => <ProfileBadge />,

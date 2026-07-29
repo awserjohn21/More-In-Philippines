@@ -3,7 +3,7 @@
 //! doesn't need to `await` a DB query on every call.
 //!
 //! Only enabled pairs are stored, so "row disabled" and "row missing" collapse into the same
-//! fail-closed answer -- important because migration 016 (the `badge` rows) is applied by hand
+//! fail-closed answer -- important because migration 019 (the `badge` rows) is applied by hand
 //! and may be absent on some databases (see `db/migrations/SHARED_DB_CATCHUP.md`).
 
 use std::collections::{HashMap, HashSet};

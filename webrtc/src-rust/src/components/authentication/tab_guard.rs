@@ -20,7 +20,7 @@ use crate::components::structs::tab_permissions::tab_eligible;
 /// Order matters: the ceiling is checked BEFORE the matrix, so a tampered or stale
 /// `enabled = true` row can never grant outside it. `super_admin` is unconditionally allowed
 /// once eligible (anti-lockout: survives a cold cache, a DB error, or a direct `psql UPDATE`
-/// that disabled a super_admin row -- the CHECK constraint added by migration 018 should make
+/// that disabled a super_admin row -- the CHECK constraint added by migration 021 should make
 /// that last case impossible anyway, but this is belt-and-suspenders).
 pub fn tab_decision(cache: Option<&TabAccessCache>, role: &str, tab_key: &str) -> bool {
     if !tab_eligible(tab_key, role) {

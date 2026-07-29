@@ -695,7 +695,7 @@ pub async fn refresh_token(
     // check a deleted or deactivated user keeps rotating fresh access tokens for the remaining
     // 30-day refresh window, because `refresh_tokens` is consulted by user_id alone and the
     // `users` row is never re-read. Deleting the account now cascades its refresh_tokens row
-    // away (migration 019), so this is belt-and-braces for the delete case and the primary
+    // away (migration 022), so this is belt-and-braces for the delete case and the primary
     // enforcement point for deactivation.
     ensure_account_active(pool.get_ref(), user_id).await?;
 

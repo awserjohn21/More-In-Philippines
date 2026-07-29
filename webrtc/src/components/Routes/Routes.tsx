@@ -199,7 +199,11 @@ function Main() {
             `persona_tab_permissions` is now a REAL authorization boundary, bounded by the
             `TAB_ELIGIBILITY` ceiling (see tabCatalog.tsx) — `allowedRoles` below is the ceiling
             (coarse defense-in-depth), and SuperAdminMain itself gates the pane against the
-            live matrix (the fine-grained, Host-configurable check), so the two can't drift. */}
+            live matrix (the fine-grained, Host-configurable check), so the two can't drift.
+
+            The `/superadmin/*` path prefix and the `"super_admin"` role string below are both
+            frozen wire values, kept even though the product/UI term is "Host" — see
+            webrtc/docs/Change-Code-docs.md ("Super Admin vs Host"). */}
         <Route path='/superadmin/login' element={<SuperAdminLogin />} />
         <Route
           path='/superadmin'

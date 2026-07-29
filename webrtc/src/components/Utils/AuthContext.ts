@@ -1,3 +1,13 @@
+// `super_admin` here is the wire role value, not a display label -- the product/UI term is
+// "Host" (see CLAUDE.md, the Host Dashboard, and `__tests__/hostdashboard/`), but the literal
+// stays "super_admin" everywhere it crosses a boundary: this union member, the derived
+// localStorage key below, `users.is_super_admin`, the JWT `role` claim, the `/api/superadmin/*`
+// and `/superadmin/*` path prefixes, and every `role IN ('super_admin', ...)` DB CHECK
+// constraint. Renaming this union member (or `ACCOUNT_INFO_KEYS.super_admin` below) would
+// silently orphan the `accountInfo.super_admin` key already sitting in every logged-in Host's
+// browser localStorage -- a rename here is a data migration, not a find-and-replace. See
+// webrtc/docs/Change-Code-docs.md ("Super Admin vs Host") for the full boundary list and why
+// the identifier rename is deferred until PR #243 merges.
 export type AuthContextRole = "client" | "lawyer" | "super_admin" | "tech_admin" | "paralegal";
 
 const ACTIVE_CONTEXT_KEY = "auth.activeContext";

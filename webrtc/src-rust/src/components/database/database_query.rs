@@ -792,9 +792,12 @@ pub async fn store_probono_docs(
 pub async fn get_approved_lawyers_resources(
     pool: web::Data<sqlx::PgPool>,
 ) -> Result<HttpResponse, ApiError> {
+    // `deactivated_at IS NULL`: this is the public-facing resource list, so a deactivated
+    // lawyer must not appear as if they were still available.
     let lawyers = sqlx::query_as!(
         LawyerInfo,
-        "SELECT id, npub FROM users WHERE is_lawyer = true AND approval_status = 'approved'"
+        "SELECT id, npub FROM users
+         WHERE is_lawyer = true AND approval_status = 'approved' AND deactivated_at IS NULL"
     )
     .fetch_all(pool.get_ref())
     .await

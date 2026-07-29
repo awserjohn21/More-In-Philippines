@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, is_head_tech_admin, deactivated_at\n         FROM users WHERE npub = $1 AND is_tech_admin = true",
+  "query": "SELECT id, is_head_tech_admin, deactivated_at\n         FROM users WHERE npub = $1 AND (is_tech_admin = true OR is_paralegal = true)",
   "describe": {
     "columns": [
       {
@@ -30,5 +30,5 @@
       true
     ]
   },
-  "hash": "9269c81374b8e1a2d6eeb4c638e0c555937ffff943919c97e5928d5a0a6202b0"
+  "hash": "19773ab4c8ac97980465e1d3c32cd027abd3c91907a10ae135336d5d2888360b"
 }

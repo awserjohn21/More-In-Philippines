@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, npub FROM users WHERE is_lawyer = true AND approval_status = 'approved'",
+  "query": "SELECT id, is_head_tech_admin FROM users WHERE npub = $1 AND is_tech_admin = true",
   "describe": {
     "columns": [
       {
@@ -10,17 +10,19 @@
       },
       {
         "ordinal": 1,
-        "name": "npub",
-        "type_info": "Text"
+        "name": "is_head_tech_admin",
+        "type_info": "Bool"
       }
     ],
     "parameters": {
-      "Left": []
+      "Left": [
+        "Text"
+      ]
     },
     "nullable": [
       false,
       false
     ]
   },
-  "hash": "a84edb799b30f43c1d575eb00bbdddffa4603f43034b5db8c87044826647650d"
+  "hash": "4cd49fe828ce070d79ed7423e12834b05bfc4976d9ea9c1f20e427c9ed50eb29"
 }

@@ -7,7 +7,7 @@
 -- Three defensive steps, in order (order matters -- see step 3):
 --
 -- 1. Re-seed every (role, tab_key) pair. A missing row now means DENIED (the in-memory cache
---    only stores enabled pairs), and migration 016 (the `badge` rows) is applied by hand and
+--    only stores enabled pairs), and migration 019 (the `badge` rows) is applied by hand and
 --    is not in db/migrations/SHARED_DB_CATCHUP.md's apply loop, so missing rows are a real
 --    risk on some databases.
 --

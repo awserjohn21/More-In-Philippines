@@ -78,6 +78,12 @@ export const TAB_META: Record<TabKey, { label: string; icon: React.ReactNode; pa
  * `accounts` and `tab_permissions` are Super-Admin-only: both are privilege delegation (invite
  * creation; editing this very matrix), so they are deliberately never Host-configurable and are
  * excluded from the TabPermissionsEditor grid (see TabPermissionsEditor.tsx).
+ *
+ * `"super_admin"` below is the wire role value (matched against `AuthContextRole` and the DB),
+ * not the "Host" product/UI term -- see the boundary note on `AuthContextRole` in
+ * `Utils/AuthContext.ts` and `webrtc/docs/Change-Code-docs.md`. Left as `super_admin` on
+ * purpose: this array is also regexed by `tabEligibility.parity.test.ts` against the Rust
+ * `TAB_ELIGIBILITY`, so the two must keep using the identical string.
  */
 export const TAB_ELIGIBILITY: Record<TabKey, readonly AuthContextRole[]> = {
   lawyers: ["super_admin", "tech_admin", "paralegal"],

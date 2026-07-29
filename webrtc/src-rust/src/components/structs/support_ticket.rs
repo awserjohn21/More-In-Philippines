@@ -96,7 +96,7 @@ pub struct TicketItem {
     pub id: i64,
     pub title: String,
     pub body: String,
-    /// `None` once the reporter's account has been deleted. Migration 019 made this FK
+    /// `None` once the reporter's account has been deleted. Migration 022 made this FK
     /// `ON DELETE SET NULL` so the ticket itself survives — deleting an account must not take
     /// other people's open tickets with it. `reporter_role` is denormalised and still tells you
     /// what kind of user filed it.

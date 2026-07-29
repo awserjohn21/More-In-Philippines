@@ -3,7 +3,7 @@ import {
   Box, Typography, Tabs, Tab, Card, Stack, Chip, Button, TextField,
   ToggleButton, ToggleButtonGroup, Divider, Alert, CircularProgress,
 } from "@mui/material";
-import api, { extractApiError, extractApiErrorCode } from "../Utils/apiClient";
+import api, { extractApiError } from "../Utils/apiClient";
 import { showAlert } from "../Utils/AlertContext";
 import { getActiveAuthContext, getNamespacedAccountInfo } from "../Utils/AuthContext";
 
@@ -44,16 +44,6 @@ interface PendingTechAdmin {
   deactivated_at: string | null;
 }
 
-/** An already-approved Tech Admin, from the super-admin-only roster endpoint. */
-interface RosterTechAdmin {
-  user_id: number;
-  npub: string;
-  is_head_tech_admin: boolean;
-  full_name: string | null;
-  department: string | null;
-  deactivated_at: string | null;
-}
-
 /**
  * PROOF OF CONCEPT — a single-page throwaway dashboard for exercising the Tech Admin
  * backend (ticket board + approvals) before the real TechAdmin/* frontend lands.
@@ -72,12 +62,6 @@ function TechAdminDashboard() {
 
   const [pending, setPending] = useState<PendingTechAdmin[]>([]);
   const [loadingPending, setLoadingPending] = useState(false);
-
-  // The roster (approved accounts) is where deactivation actually matters, and its endpoint is
-  // super-admin-only — a Head Tech Admin gets a 403 there, so don't render or fetch it for them.
-  const isSuperAdmin = activeRole === "super_admin";
-  const [roster, setRoster] = useState<RosterTechAdmin[]>([]);
-  const [loadingRoster, setLoadingRoster] = useState(false);
 
   const [escalatingId, setEscalatingId] = useState<number | null>(null);
   const [escalationTitle, setEscalationTitle] = useState("");
@@ -109,43 +93,8 @@ function TechAdminDashboard() {
     }
   }, [isHead]);
 
-  const fetchRoster = useCallback(async () => {
-    if (!isSuperAdmin) return;
-    setLoadingRoster(true);
-    try {
-      const resp = await api.get("/api/techadmin/roster");
-      setRoster(resp.data ?? []);
-    } catch (err) {
-      showAlert(extractApiError(err), "danger");
-    } finally {
-      setLoadingRoster(false);
-    }
-  }, [isSuperAdmin]);
-
   useEffect(() => { fetchTickets(); }, [fetchTickets]);
   useEffect(() => { fetchPending(); }, [fetchPending]);
-  useEffect(() => { fetchRoster(); }, [fetchRoster]);
-
-  const refreshAccounts = useCallback(() => {
-    fetchPending();
-    fetchRoster();
-  }, [fetchPending, fetchRoster]);
-
-  const setAccountActive = async (npub: string, active: boolean) => {
-    const verb = active ? "reactivate" : "deactivate";
-    if (!active && !window.confirm(
-      "Deactivate this account? They will be signed out and unable to log in until reactivated. " +
-      "Nothing is deleted."
-    )) return;
-
-    try {
-      await api.post(`/api/techadmin/pending/${encodeURIComponent(npub)}/${verb}`);
-      showAlert(`Tech admin ${verb}d`, "success");
-      refreshAccounts();
-    } catch (err) {
-      showAlert(extractApiError(err), "danger");
-    }
-  };
 
   const deleteTechAdmin = async (npub: string) => {
     if (!window.confirm(
@@ -156,17 +105,11 @@ function TechAdminDashboard() {
     try {
       await api.delete(`/api/techadmin/pending/${encodeURIComponent(npub)}/delete`);
       showAlert("Tech admin deleted", "success");
-      refreshAccounts();
+      fetchPending();
     } catch (err) {
       // The backend refuses to erase an account that filed, was assigned, escalated or issued
-      // anything — offer the reversible action instead of leaving the user at a dead end.
-      if (extractApiErrorCode(err) === "ACCOUNT_HAS_HISTORY") {
-        showAlert(extractApiError(err), "warning");
-        if (window.confirm(`${extractApiError(err)}\n\nDeactivate this account instead?`)) {
-          await setAccountActive(npub, false);
-        }
-        return;
-      }
+      // anything — the reversible action (deactivate) now lives on the accounts tab, which is
+      // Super-Admin-only, so this pending-queue Delete just surfaces the reason.
       showAlert(extractApiError(err), "danger");
     }
   };
@@ -248,60 +191,6 @@ function TechAdminDashboard() {
                   <Button size="small" variant="contained" onClick={() => approveTechAdmin(p.npub)}>Approve</Button>
                   <Button size="small" variant="outlined" color="error" onClick={() => rejectTechAdmin(p.npub)}>Reject</Button>
                   <Button size="small" variant="text" color="error" onClick={() => deleteTechAdmin(p.npub)}>Delete</Button>
-                </Stack>
-              </Box>
-            ))}
-          </Stack>
-        </Card>
-      )}
-
-      {isSuperAdmin && (
-        <Card sx={{ p: 2, mb: 3 }}>
-          <Typography variant="h6" sx={{ mb: 0.5 }}>Approved Tech Admins</Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-            Deactivating signs the account out and blocks login while keeping every record intact.
-            Deletion is permanent and is refused for any account with activity history. The Head
-            must be handed off before their account can be removed.
-          </Typography>
-          {loadingRoster && <CircularProgress size={20} />}
-          {!loadingRoster && roster.length === 0 && (
-            <Typography variant="body2" color="text.secondary">No approved tech admins.</Typography>
-          )}
-          <Stack spacing={1}>
-            {roster.map((r) => (
-              <Box key={r.npub} sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", border: "1px solid", borderColor: "divider", borderRadius: 1, p: 1.5 }}>
-                <Box>
-                  <Typography variant="body2" sx={{ fontWeight: 600 }}>{r.full_name ?? "(no name)"}</Typography>
-                  <Typography variant="caption" color="text.secondary" sx={{ fontFamily: "monospace" }}>{r.npub}</Typography>
-                  {r.department && <Chip size="small" label={r.department} sx={{ ml: 1 }} />}
-                  {r.is_head_tech_admin && <Chip size="small" color="primary" label="Head" sx={{ ml: 1 }} />}
-                  {r.deactivated_at && <Chip size="small" color="warning" label="Deactivated" sx={{ ml: 1 }} />}
-                </Box>
-                <Stack direction="row" spacing={1}>
-                  {r.deactivated_at ? (
-                    <Button size="small" variant="contained" onClick={() => setAccountActive(r.npub, true)}>
-                      Reactivate
-                    </Button>
-                  ) : (
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      color="warning"
-                      disabled={r.is_head_tech_admin}
-                      onClick={() => setAccountActive(r.npub, false)}
-                    >
-                      Deactivate
-                    </Button>
-                  )}
-                  <Button
-                    size="small"
-                    variant="text"
-                    color="error"
-                    disabled={r.is_head_tech_admin}
-                    onClick={() => deleteTechAdmin(r.npub)}
-                  >
-                    Delete
-                  </Button>
                 </Stack>
               </Box>
             ))}

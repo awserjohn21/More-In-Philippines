@@ -335,8 +335,12 @@ pub async fn reassign_ticket(
     require_head_tech_admin(&req)?;
     let ticket_id = path.into_inner();
 
+    // `deactivated_at IS NULL`: a deactivated tech admin cannot log in, so reassigning a
+    // ticket to them would hand it to someone with no way to act on it.
     let target = sqlx::query!(
-        "SELECT id FROM users WHERE npub = $1 AND is_tech_admin = true AND approval_status = 'approved'",
+        "SELECT id FROM users
+         WHERE npub = $1 AND is_tech_admin = true AND approval_status = 'approved'
+           AND deactivated_at IS NULL",
         body.tech_admin_npub
     )
     .fetch_optional(pool.get_ref())
@@ -346,7 +350,7 @@ pub async fn reassign_ticket(
         Ok(Some(row)) => row.id,
         Ok(None) => {
             return Err(ApiError::NotFound(
-                "Target is not an approved tech admin".into(),
+                "Target is not an active, approved tech admin".into(),
             ))
         }
         Err(e) => {

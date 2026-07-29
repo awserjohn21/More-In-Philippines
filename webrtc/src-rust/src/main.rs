@@ -27,6 +27,9 @@ use crate::components::websockets::video_conference::{
     get_room_occupancy, reconcile_room_presence_on_startup, ws_index, WebSocketManager,
 };
 
+use crate::components::api::account_admin::{
+    deactivate_account_admin, delete_account_admin, list_accounts, reactivate_account_admin,
+};
 use crate::components::api::approval_status::get_approval_status;
 use crate::components::api::audit_logs::list_audit_logs;
 use crate::components::api::badge::{get_account_badge, get_lawyer_badge};
@@ -44,9 +47,8 @@ use crate::components::api::tab_permissions::{
     get_my_tab_permissions, get_tab_permissions, update_tab_permissions,
 };
 use crate::components::api::tech_admin_onboarding::{
-    approve_tech_admin, deactivate_tech_admin, delete_tech_admin, get_tech_admin_detail,
-    list_pending_tech_admins, list_tech_admins, reactivate_tech_admin, reject_tech_admin,
-    set_head_tech_admin,
+    approve_tech_admin, delete_tech_admin, get_tech_admin_detail, list_pending_tech_admins,
+    list_tech_admins, reject_tech_admin, set_head_tech_admin,
 };
 use crate::components::api::user_invites::{
     create_invite, get_invite, list_invites, redeem_invite, revoke_invite,
@@ -323,6 +325,12 @@ async fn main() -> std::io::Result<()> {
                             .route("/conversations/{id}/messages", web::get().to(list_messages))
                             .route("/conversations/{id}/read", web::post().to(mark_read)),
                     )
+                    // Every route below this point under `/superadmin/*` keeps that path
+                    // prefix even though the product/UI term is "Host" (see CLAUDE.md) -- it's
+                    // a client/server URL contract, same freeze as the frontend's `/superadmin/*`
+                    // routes, and churning it buys nothing while the `super_admin` role value
+                    // itself stays. See webrtc/docs/Change-Code-docs.md ("Super Admin vs Host").
+                    //
                     // Lawyer Onboarding ("Investigation of Lawyer", including affidavit review,
                     // which is part of this same detail view). Gated by the `lawyers` tab
                     // authorization matrix (persona_tab_permissions), bounded by the
@@ -360,6 +368,27 @@ async fn main() -> std::io::Result<()> {
                             .route("", web::post().to(create_invite))
                             .route("", web::get().to(list_invites))
                             .route("/{id}/revoke", web::post().to(revoke_invite)),
+                    )
+                    // Super Admin — Account administration (Tech Admin + Paralegal roster,
+                    // deactivate/reactivate/delete). Role-agnostic sibling of the invite
+                    // scope above -- same guard, same privilege-delegation rationale.
+                    // Deliberately not `/techadmin/*`: it must cover paralegals too, and
+                    // `accounts` is Super-Admin-only in the tab eligibility ceiling, unlike
+                    // the Head-or-Super-Admin pending-queue tools under `/techadmin`.
+                    .service(
+                        web::scope("/superadmin/accounts")
+                            .wrap(from_fn(require_super_admin_role))
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("", web::get().to(list_accounts))
+                            .route(
+                                "/{npub}/deactivate",
+                                web::post().to(deactivate_account_admin),
+                            )
+                            .route(
+                                "/{npub}/reactivate",
+                                web::post().to(reactivate_account_admin),
+                            )
+                            .route("/{npub}", web::delete().to(delete_account_admin)),
                     )
                     // Public invite lookup/redemption -- rate-limited (token-guessing/replay
                     // defense-in-depth; 32-byte tokens already make enumeration infeasible).
@@ -475,17 +504,6 @@ async fn main() -> std::io::Result<()> {
                             .route(
                                 "/pending/{npub}/delete",
                                 web::delete().to(delete_tech_admin),
-                            )
-                            // Reversible removal — the default action. Hard delete is refused
-                            // for any account with activity history, so these are what the
-                            // dashboard actually reaches for most of the time.
-                            .route(
-                                "/pending/{npub}/deactivate",
-                                web::post().to(deactivate_tech_admin),
-                            )
-                            .route(
-                                "/pending/{npub}/reactivate",
-                                web::post().to(reactivate_tech_admin),
                             )
                             .route("/pending/{npub}", web::get().to(get_tech_admin_detail))
                             .route("/roster", web::get().to(list_tech_admins))

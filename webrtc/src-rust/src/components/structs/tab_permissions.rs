@@ -3,7 +3,7 @@
 //! `authentication::tab_guard::tab_decision`) consult it directly, bounded by the hard,
 //! code-defined `TAB_ELIGIBILITY` ceiling below. The matrix can only RESTRICT within that
 //! ceiling; it can never grant outside it. See `api::tab_permissions` and
-//! `db/migrations/013_persona_tab_permissions.sql` / `018_tab_permissions_authoritative.sql`.
+//! `db/migrations/013_persona_tab_permissions.sql` / `021_tab_permissions_authoritative.sql`.
 
 use serde::{Deserialize, Serialize};
 
@@ -46,7 +46,11 @@ pub const VALID_TAB_ROLES: &[&str] = &["super_admin", "tech_admin", "paralegal"]
 /// MUST be kept in sync with the frontend ceiling at
 /// `webrtc/src/components/SuperAdmin/tabCatalog.tsx` (`TAB_ELIGIBILITY`) -- see
 /// `src/__tests__/hostdashboard/tabEligibility.parity.test.ts`. One entry per line so that
-/// parity test can regex this block.
+/// parity test can regex this block -- this file is deliberately excluded from `cargo fmt`
+/// for exactly that reason; don't let a blanket format wrap these back onto multiple lines.
+///
+/// `"super_admin"` below is the wire role value the JWT `role` claim and `users.is_super_admin`
+/// use, not the "Host" product/UI term -- see `webrtc/docs/Change-Code-docs.md`.
 pub const TAB_ELIGIBILITY: &[(&str, &[&str])] = &[
     (TAB_LAWYERS, &["super_admin", "tech_admin", "paralegal"]),
     (TAB_CERTIFICATIONS, &["super_admin", "tech_admin", "paralegal"]),

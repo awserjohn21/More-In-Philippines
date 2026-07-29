@@ -19,7 +19,7 @@ jest.mock('../../components/Utils/AlertContext', () => ({
 
 const mockedApi = api as unknown as { get: jest.Mock; put: jest.Mock };
 
-/** A full 27-row matrix mirroring migration 018's post-authoritative defaults. */
+/** A full 27-row matrix mirroring migration 021's post-authoritative defaults. */
 function seedRows() {
   const roles = ['super_admin', 'tech_admin', 'paralegal'];
   const allTabs = [...CONFIGURABLE_TAB_KEYS, 'accounts', 'tab_permissions'];

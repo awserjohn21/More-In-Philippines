@@ -1,0 +1,178 @@
+# Change notes: account deletion integrity, account lifecycle, migration renumbering
+
+Developer-facing notes for a cluster of changes: migration `022_account_deletion_integrity.sql`,
+the `services::account_lifecycle` module and `api::account_admin`, the migration renumber that
+went with it, and the still-open "Super Admin vs Host" naming split. Written so a future reader
+doesn't have to reconstruct the reasoning from commit history.
+
+## Why account deletion used to fail
+
+`DELETE /api/techadmin/pending/{npub}/delete` (and the lawyer equivalent) always returned a
+generic `500 Internal server error` for real accounts. Postgres foreign keys default to
+`NO ACTION`, and eleven FKs referencing `public.users` were added across migrations 007–013
+without an explicit `ON DELETE` clause. Two of them —
+`tech_admin_submissions.tech_admin_id` (legacy self-registered accounts) and
+`admin_persona_profiles.user_id` (invite-created accounts) — cover *every* tech admin, so the
+delete endpoint could never actually succeed; it just hit an FK violation that the generic
+`ApiError::Db` handler renders as an opaque 500.
+
+Migration `022_account_deletion_integrity.sql` gives every one of those FKs an explicit action:
+
+- **`CASCADE`** for data owned by the user (their submission, persona profile, calendar
+  events, room, refresh token) — meaningless without them, so it goes away with them.
+- **`SET NULL`** for actor references (tickets, invites, escalation history, audit logs,
+  tab-permission edits) — records of something the user *did*, which should outlive the actor.
+  Three of these columns were `NOT NULL` and had to be relaxed to nullable first.
+
+It also adds the FK that `refresh_tokens.user_id` never had at all — before this, a deleted
+account's orphaned `refresh_tokens` row kept minting fresh access tokens for the remainder of the
+30-day refresh window, since `refresh_token()` never re-read `users`.
+
+## The two-tier model: deactivate vs. hard delete
+
+Repairing the FKs means a bare `DELETE FROM users` now *succeeds* in cases where it used to
+fail — but nothing at the database level stops it from silently erasing the actor behind an
+audit-log entry or a support ticket. `services::account_lifecycle::hard_delete_account`
+re-imposes that limit in code:
+
+- **`deactivate_account` / `reactivate_account`** — the default, reversible action. Sets/clears
+  `users.deactivated_at` + `deactivated_by_user_id`, revokes the stored refresh token (capping
+  residual access to the ~5-minute access-token TTL), and releases any of the account's `ongoing`
+  support tickets back to `free` so claimed work doesn't stall behind someone who can no longer
+  act on it. Idempotent — a double-click is a no-op, not an error.
+- **`hard_delete_account`** — permanent, and refused (409 `ACCOUNT_HAS_HISTORY`) for any account
+  that appears in `HISTORY_PROBES` (see below). Reserved for accounts that never acted: a
+  mistyped invite, a seat that was never logged into.
+
+Enforcement of deactivation happens at the two DB-touching auth boundaries — login (all five
+role-specific login handlers) and `refresh_token` — via
+`account_lifecycle::ensure_account_active`. `bearer_auth_middleware` deliberately stays a pure
+JWT check with no DB round-trip, so an access token issued before deactivation survives until it
+expires.
+
+**Known gap, not fixed here:** `refresh_token`'s `X-Auth-Context` header match only recognizes
+`lawyer` and `client` (`global_auth.rs`, in the `match auth_context.as_deref()` block). Every
+other value — including `tech_admin`, `paralegal`, and `super_admin`, which the frontend does
+send — falls through to a 401 "Missing auth context". Concretely: tech admin, paralegal, and
+Host sessions cannot refresh at all today, access tokens for those roles simply expire after an
+hour with no renewal, and `ensure_account_active`'s refresh-path check is consequently
+unreachable for those three roles — for them, **login is the only place deactivation is actually
+enforced**. This predates the work in this document and was found (not fixed) while building
+Newman coverage for account deactivation.
+
+### Why `HISTORY_PROBES` excludes `audit_logs`
+
+`account_lifecycle::HISTORY_PROBES` lists every `SET NULL`-FK table that would lose its actor if
+hard-deleted, *except* `audit_logs`. Two reasons:
+
+1. `audit_logs` denormalises `actor_npub` and `actor_role` as plain columns alongside the FK, so
+   nulling `actor_user_id` still leaves a fully attributable record — the security log isn't
+   degraded by the delete the way a ticket's `reporter_user_id` would be.
+2. Probing it would make hard delete *impossible for every invite-created account, ever* —
+   `redeem_invite` writes an `account_admin.invite_redeemed` row attributed to the brand-new
+   user the moment their account exists, which is exactly the never-used-seat case hard delete
+   exists to handle.
+
+A Rust test (`account_lifecycle::tests::history_probes_matches_migration_set_null_fks`) reads
+migration 022 at test time (not compile time — `include_str!` would pull a path outside `webrtc/`
+into the Docker backend build's compile graph) and asserts its `SET NULL` FKs equal
+`HISTORY_PROBES` plus that one documented exclusion. If a future migration adds a `SET NULL` FK
+without updating `HISTORY_PROBES`, this test fails instead of silently letting
+`hard_delete_account` orphan that table's history. It needs no database, so it runs in CI's
+`code-quality` job. This same pass also caught and fixed a second, pre-existing gap:
+`persona_tab_permissions.updated_by_user_id` was a `SET NULL` FK never listed in
+`HISTORY_PROBES` at all — now added.
+
+### Guards shared by every removal path
+
+`account_lifecycle::check_removal_guards(target_user_id, actor_user_id, target_is_head)` is a
+pure function (no DB access) used by `api::account_admin` and
+`tech_admin_onboarding::delete_tech_admin` alike: no removing your own account, and no removing
+the current Head Tech Admin (hand off via `set_head_tech_admin` first — that function goes to
+some trouble to guarantee the system is never left with zero Heads, and letting the Head be
+deleted directly would walk around it). Extracting it as a plain function made it independently
+unit-testable and stopped the checks being copy-pasted inline at each call site.
+
+## Role-agnostic account administration
+
+`api::account_admin` (mounted at `/api/superadmin/accounts`, Super-Admin-only) generalizes what
+used to be tech-admin-only tooling in `tech_admin_onboarding.rs`. Before this, a paralegal could
+be invited but never removed or deactivated — no roster, no route, nothing; `is_paralegal`
+appeared in the backend only in `redeem_invite`'s `INSERT`. An offboarded paralegal kept
+firm-wide access to the lawyer-vetting and certifications queues indefinitely, since their login
+gate (`ensure_account_active`) had nothing that could ever set `deactivated_at` for them.
+
+`DELETE /api/techadmin/pending/{npub}/delete` still exists separately, tech-admin-only,
+Head-or-Super-Admin-guarded — it's the Head's own pending-queue tool for rejecting a bogus
+application, distinct from Super-Admin-only account administration.
+
+The roster/deactivate/reactivate/delete controls live in the frontend under
+`SuperAdmin/Accounts/` (`AccountRosterPanel.tsx`, rendered alongside `CreateInvitePage.tsx` under
+the `accounts` tab), not in `TechAdminDashboard.tsx` where they briefly lived. That mattered for
+two reasons: `TechAdminDashboard.tsx` is a documented throwaway POC, and its old roster fetch hit
+a Super-Admin-only endpoint, so a Head Tech Admin — who the backend does authorize for tech-admin
+removal — saw no controls despite having permission to use them.
+
+## Migration renumbering (018–022) and the ann/teammate-a collision
+
+This work's migrations were originally cut as `015`–`019` directly off `014_universal_escalation`
+on `main`. Three other branches were also cut from the same point:
+
+| Branch | Claims | Notes |
+|---|---|---|
+| `teammate-f-dev` | — | no migrations, no conflict |
+| `ann-dev` (PR #243, open at time of writing) | **015** | `015_lawyer_approved_unique_npub` — a partial unique index |
+| `teammate-a-dev` | **015, 016** | `invoices_verify_url`, `lawyer_btcpay_store` — payments work, `ADD COLUMN` only, no new FKs on `users` |
+| this work | **015–019** → renumbered to **018–022** | badges, tab-permission authority, account deletion integrity |
+
+Renumbering another branch's files isn't possible without creating a merge conflict for its
+author, so only this branch's migrations moved — up to **018–022**, above every number any of
+the four branches currently claims. That's collision-free regardless of how `ann-dev` and
+`teammate-a-dev` resolve their own overlap at 015 between themselves, which **this repo does not
+resolve** — it's flagged in a tracked issue (see the repo's issue tracker for the current
+status) rather than fixed here, since editing either of those branches' files directly isn't this
+branch's call to make.
+
+Renumbering was pure file/reference churn, not a data migration: every migration here is
+idempotent, and per `db/migrations/SHARED_DB_CATCHUP.md` there is no migration-tracking table, so
+no database state depends on these filenames.
+
+## Super Admin vs Host
+
+The product and UI call this role "Host" (see `CLAUDE.md`'s Host Dashboard section, the
+`__tests__/hostdashboard/` test directory, and the shared dashboard shell), but the code
+still says `super_admin` almost everywhere. That's not an oversight — it's deliberate for now,
+and the rename is planned but deferred.
+
+**Deferred, not abandoned, and why:** PR #243 modifies `superAdminSilentAuth.ts`. A rename would
+`git mv` that file to `hostSilentAuth.ts`, which git typically resolves as a modify/delete
+conflict — #243's change would be silently dropped rather than merged. #243 also touches
+`global_auth.rs`, `super_admin_auth.rs`, `tech_admin_auth.rs`, `paralegal_auth.rs`, and
+`user_invites.rs`, all of which this work also touched; those conflicts are ordinary line edits
+and merge fine. The rename should land as its own mechanical commit once #243 merges.
+
+**What the eventual rename covers:** ~64 user-visible strings ("Super Admin" → "Host" in page
+headings, button labels, error messages) and ~286 identifiers/filenames — `SuperAdminMain.tsx` →
+`HostMain.tsx`, the `SuperAdmin/` directory → `Host/`, `require_super_admin_role` →
+`require_host_role`, `verify_super_admin_login` → `verify_host_login`, and so on, via `git mv` so
+history follows.
+
+**What it deliberately does NOT cover — these are frozen wire values, not naming choices:**
+
+- The `"super_admin"` string literal itself, everywhere it appears in Rust, TypeScript, or SQL.
+- `AuthContextRole`'s `super_admin` member and `ACCOUNT_INFO_KEYS.super_admin` in
+  `src/components/Utils/AuthContext.ts` — the derived localStorage key `accountInfo.super_admin`
+  already exists in every logged-in Host's browser. Renaming either silently orphans that
+  session data.
+- `users.is_super_admin`, the `role` claim in every issued JWT (`Claims.role`,
+  `create_jwt`/`create_jwt_with_head`), and every `role IN ('super_admin', ...)` DB `CHECK`
+  constraint (first introduced in migration `013_persona_tab_permissions.sql`).
+- The `/api/superadmin/*` backend path prefix and the `/superadmin/*` frontend route prefix —
+  client/server and bookmark contracts.
+- `TAB_ELIGIBILITY` in `structs/tab_permissions.rs` (Rust) and `tabCatalog.tsx` (frontend) — here
+  `super_admin` is a *value* matched against DB rows and kept in sync by
+  `tabEligibility.parity.test.ts`, not a label.
+
+Changing any of the above would require a data migration (rewriting live rows and every issued
+JWT's expected value) and would sign out every currently logged-in user, for no functional gain.
+Each of these locations carries an inline comment pointing back to this section.
