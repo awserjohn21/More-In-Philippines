@@ -1,5 +1,5 @@
 use actix_web::{http::StatusCode, web, HttpMessage, HttpRequest, HttpResponse};
-use tracing::{error, warn};
+use tracing::warn;
 
 use crate::components::errors::ApiError;
 use crate::components::structs::auth::{VerifyLoginRequest, ChallengeStore, Claims, UserInfo};
