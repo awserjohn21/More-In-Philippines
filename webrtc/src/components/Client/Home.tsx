@@ -255,10 +255,16 @@ const CAROUSEL_CARD_WIDTH = 340;
 function LawyerCard({
   lawyer,
   onBook,
+  onJoin,
+  roomActive = false,
   variant = 'carousel',
 }: {
   lawyer: Lawyer;
   onBook: (lawyer: Lawyer) => void;
+  /** Real room-join handler — only rendered when roomActive is true. */
+  onJoin?: (lawyer: Lawyer) => void;
+  /** Whether this lawyer's real static room (/db_api/rooms) is currently active. */
+  roomActive?: boolean;
   /** 'carousel': fixed-width scroll-snap item. 'grid': fills its grid cell (View all). */
   variant?: 'carousel' | 'grid';
 }) {
@@ -371,9 +377,38 @@ function LawyerCard({
             {lawyer.about}
           </Typography>
         )}
-        <Box sx={{ mt: 'auto', pt: 2 }}>
+        <Box sx={{ mt: 'auto', pt: 2, display: 'flex', flexDirection: 'column', gap: 1 }}>
+          {roomActive && onJoin && (
+            <Button
+              variant="contained"
+              color="primary"
+              fullWidth
+              startIcon={
+                <Box
+                  sx={{
+                    width: 8,
+                    height: 8,
+                    borderRadius: '50%',
+                    bgcolor: 'success.main',
+                    '@keyframes lawyerCardLive': {
+                      '0%': { boxShadow: '0 0 0 0 rgba(76,175,80,0.6)' },
+                      '70%': { boxShadow: '0 0 0 6px rgba(76,175,80,0)' },
+                      '100%': { boxShadow: '0 0 0 0 rgba(76,175,80,0)' },
+                    },
+                    animation: 'lawyerCardLive 1.8s ease-out infinite',
+                  }}
+                />
+              }
+              onClick={(e) => {
+                e.stopPropagation();
+                onJoin(lawyer);
+              }}
+            >
+              Join conference
+            </Button>
+          )}
           <Button
-            variant={noHover ? 'contained' : 'outlined'}
+            variant={roomActive ? 'outlined' : noHover ? 'contained' : 'outlined'}
             fullWidth
             className="lawyer-card-cta"
             sx={{ transition: 'background-color 200ms ease, color 200ms ease, border-color 200ms ease' }}
@@ -625,6 +660,10 @@ function CHome() {
   const [lawyers, setLawyers] = useState<Lawyer[]>(() => loadCachedLawyers());
   const [isLawyersLoading, setIsLawyersLoading] = useState(() => loadCachedLawyers().length === 0);
   const [lawyersError, setLawyersError] = useState<string | null>(null);
+  // Real per-lawyer room state, keyed by room_id (= lawyer.id, per the backend's
+  // create_room_for_user convention). Powers the "Join conference" action on
+  // each real LawyerCard — no fabricated room, only actual /db_api/rooms data.
+  const [activeLawyerRooms, setActiveLawyerRooms] = useState<Record<string, boolean>>({});
 
   // Only a location area hash is requested — raw coordinates never leave
   // useGeolocation's callback scope and are never stored/sent to the server.
@@ -737,6 +776,34 @@ function CHome() {
     }
   }, [lawyers]);
 
+  // Real room state per lawyer (/db_api/rooms — bearer-auth only, no role
+  // gate, so any logged-in client can read it). Each lawyer's static room id
+  // equals their user id (see create_room_for_user in the Rust backend), so
+  // matching room_id === lawyer.id gives the real, joinable room — no seed
+  // data involved. Polled every 15s so "active" reflects the lawyer actually
+  // being in-room right now, not a stale snapshot.
+  useEffect(() => {
+    let cancelled = false;
+    const fetchRooms = async () => {
+      try {
+        const resp = await api.get('/db_api/rooms');
+        if (cancelled) return;
+        const rows: { room_id: number; active: boolean }[] = resp.data ?? [];
+        const map: Record<string, boolean> = {};
+        rows.forEach(r => { map[String(r.room_id)] = r.active; });
+        setActiveLawyerRooms(map);
+      } catch {
+        // Non-fatal: Join actions simply stay hidden if this fails.
+      }
+    };
+    fetchRooms();
+    const interval = setInterval(fetchRooms, 15000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, []);
+
   // Re-sort the roster by distance whenever geolocation resolves — nearest
   // first. Falls back to fetch order if location is denied/unavailable.
   useEffect(() => {
@@ -845,6 +912,8 @@ function CHome() {
                     key={lawyer.id}
                     lawyer={lawyer}
                     variant="grid"
+                    roomActive={!!activeLawyerRooms[lawyer.id]}
+                    onJoin={(l) => navigate(`/session/${l.id}`)}
                     onBook={(l) => navigate(`/book/${l.id}`, { state: { lawyer: l } })}
                   />
                 ))}
@@ -902,6 +971,8 @@ function CHome() {
                       >
                         <LawyerCard
                           lawyer={lawyer}
+                          roomActive={!!activeLawyerRooms[lawyer.id]}
+                          onJoin={(l) => navigate(`/session/${l.id}`)}
                           onBook={(l) => navigate(`/book/${l.id}`, { state: { lawyer: l } })}
                         />
                       </Box>
