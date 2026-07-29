@@ -13,7 +13,10 @@ import {
   List,
   ListItemButton,
   ListItemText,
+  ListItemIcon,
   Divider,
+  Menu,
+  MenuItem,
   useTheme,
   useMediaQuery,
 } from '@mui/material';
@@ -28,10 +31,19 @@ import PaidOutlinedIcon from '@mui/icons-material/PaidOutlined';
 import NotificationsOutlinedIcon from '@mui/icons-material/NotificationsOutlined';
 import LightModeOutlinedIcon from '@mui/icons-material/LightModeOutlined';
 import DarkModeOutlinedIcon from '@mui/icons-material/DarkModeOutlined';
+import FactCheckOutlinedIcon from '@mui/icons-material/FactCheckOutlined';
+import VerifiedUserOutlinedIcon from '@mui/icons-material/VerifiedUserOutlined';
+import PersonOutlineIcon from '@mui/icons-material/PersonOutlined';
+import LogoutIcon from '@mui/icons-material/Logout';
 import api from '../Utils/apiClient';
 import { convertToHex, fetchMetadata } from '../Utils/NostrUtilsGlobal';
 import { showAlert } from '../Utils/AlertContext';
 import { useThemeState } from '../States/ThemeState';
+import { useLoginState, useTokenState } from '../States/AuthStates';
+import { clearNamespacedAccountInfo } from '../Utils/AuthContext';
+import { clearChatCache } from '../Utils/chatCache';
+import { clearMlsStateCache } from '../Utils/mlsStateCache';
+import { resetSharedMlsEngine } from '../Utils/mlsEngineShared';
 import { InitialsAvatar } from '../Utils/LawyerPrimitives';
 
 export type LawyerTab = 'home' | 'schedule' | 'clients' | 'chat' | 'counsel' | 'gain';
@@ -101,7 +113,12 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab }) {
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [notifAnchor, setNotifAnchor] = useState<HTMLElement | null>(null);
+  const [avatarAnchor, setAvatarAnchor] = useState<HTMLElement | null>(null);
   const [displayName, setDisplayName] = useState('');
+  const [pendingApprovals, setPendingApprovals] = useState(0);
+  const [unreadMessages, setUnreadMessages] = useState(
+    parseInt(localStorage.getItem('lawyer_unread_messages') || '0', 10)
+  );
   const mode = useThemeState((s) => s.mode);
   const toggleMode = useThemeState((s) => s.toggleMode);
 
@@ -125,9 +142,45 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab }) {
     return () => { mounted = false; };
   }, []);
 
+  useEffect(() => {
+    let mounted = true;
+    const fetchPendingApprovals = async () => {
+      try {
+        const resp = await api.get('/db_api/approvals');
+        const list = Array.isArray(resp.data) ? resp.data : resp.data?.approvals || [];
+        const count = list.filter((a: { status?: string }) => a.status !== 'approved' && a.status !== 'rejected').length;
+        if (mounted) setPendingApprovals(count);
+      } catch (err) {
+        console.warn('Could not fetch approvals count', err);
+      }
+    };
+    fetchPendingApprovals();
+    const interval = setInterval(fetchPendingApprovals, 30000);
+    return () => { mounted = false; clearInterval(interval); };
+  }, []);
+
+  const handleLogout = async () => {
+    const npub = useTokenState.getState().npub;
+    try {
+      await api.post('/api/logout', {}, { withCredentials: true });
+    } catch (error) {
+      console.error('Logout failed:', error);
+    } finally {
+      useLoginState.getState().clearFormData();
+      useTokenState.getState().clearAccessToken();
+      clearNamespacedAccountInfo('lawyer');
+      localStorage.removeItem('accountInfo');
+      if (npub) void clearChatCache(npub);
+      if (npub) void clearMlsStateCache(npub);
+      resetSharedMlsEngine();
+      navigate('/admin');
+    }
+  };
+
   const goToTab = (tab: LawyerTab) => {
     const route = TAB_ROUTES[tab];
     if (route) {
+      if (tab === 'chat') setUnreadMessages(0);
       navigate(route);
     } else {
       const label = TAB_ITEMS.find((t) => t.tab === tab)?.label ?? tab;
@@ -177,7 +230,11 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab }) {
                       '&:hover': { color: '#F7EDE4', bgcolor: isActive ? LAWYER_PAGE_THEME[tab] : 'rgba(255,255,255,0.06)' },
                     }}
                   >
-                    {icon}
+                    {tab === 'chat' && unreadMessages > 0 ? (
+                      <Badge badgeContent={unreadMessages} color="error">
+                        {icon}
+                      </Badge>
+                    ) : icon}
                     {label}
                   </Button>
                 );
@@ -192,6 +249,27 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab }) {
             </IconButton>
           )}
 
+          {!isMobile && (
+            <>
+              <IconButton
+                sx={{ color: '#F7EDE4', border: '1px solid rgba(255,255,255,0.2)', borderRadius: '10px' }}
+                onClick={() => navigate('/admin/approvals')}
+                aria-label="Approvals"
+              >
+                <Badge badgeContent={pendingApprovals > 0 ? pendingApprovals : null} color="error">
+                  <FactCheckOutlinedIcon sx={{ fontSize: 20 }} />
+                </Badge>
+              </IconButton>
+              <IconButton
+                sx={{ color: '#F7EDE4', border: '1px solid rgba(255,255,255,0.2)', borderRadius: '10px' }}
+                onClick={() => navigate('/lawyer/screening')}
+                aria-label="Certificate Screening"
+              >
+                <VerifiedUserOutlinedIcon sx={{ fontSize: 20 }} />
+              </IconButton>
+            </>
+          )}
+
           <IconButton
             sx={{ color: '#F7EDE4', border: '1px solid rgba(255,255,255,0.2)', borderRadius: '10px' }}
             onClick={(e) => setNotifAnchor(e.currentTarget)}
@@ -201,13 +279,24 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab }) {
             </Badge>
           </IconButton>
 
-          <IconButton onClick={() => navigate('/profile')} sx={{ p: 0 }}>
+          <IconButton onClick={(e) => setAvatarAnchor(e.currentTarget)} sx={{ p: 0 }} aria-label={displayName || 'Attorney'}>
             <InitialsAvatar
               name={displayName || 'Attorney'}
               size={36}
               sx={{ fontSize: '0.9rem', border: '1px solid rgba(255,255,255,0.2)' }}
             />
           </IconButton>
+
+          <Menu anchorEl={avatarAnchor} open={Boolean(avatarAnchor)} onClose={() => setAvatarAnchor(null)}>
+            <MenuItem onClick={() => { setAvatarAnchor(null); navigate('/profile'); }}>
+              <ListItemIcon><PersonOutlineIcon fontSize="small" /></ListItemIcon>
+              Profile
+            </MenuItem>
+            <MenuItem onClick={() => { setAvatarAnchor(null); handleLogout(); }}>
+              <ListItemIcon><LogoutIcon fontSize="small" /></ListItemIcon>
+              Logout
+            </MenuItem>
+          </Menu>
         </Toolbar>
       </AppBar>
 

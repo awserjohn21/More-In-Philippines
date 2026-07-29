@@ -68,8 +68,9 @@ describe('Admin logout', () => {
       </MemoryRouter>
     );
 
-    // Simulate the user clicking logout.
-    await userEvent.click(await screen.findByRole('button', { name: 'Logout' }));
+    // Logout now lives behind the top bar's avatar menu.
+    await userEvent.click(await screen.findByRole('button', { name: 'Lawyer Alice' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Logout' }));
 
     // Confirm the component calls the backend logout endpoint, then clears local state.
     await waitFor(() => {
