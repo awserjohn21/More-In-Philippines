@@ -111,7 +111,14 @@ function Login() {
       const accountInfo = { pubkey: pubkeyHex, signerType: "nip-07" };
       setNamespacedAccountInfo("lawyer", accountInfo);
       await verifyLogin(npub, signedEvent.sig, signedEvent);
-    } catch (err) {
+    } catch (err: any) {
+      // Signature proved key ownership but there's no lawyer record for this npub —
+      // send them to sign up as a lawyer, reusing the key they just signed with
+      // rather than clearing it.
+      if (err?.response?.data?.code === "NOT_REGISTERED_LAWYER") {
+        navigate("/admin/signup");
+        return;
+      }
       const message = extractApiError(err);
       console.error("Extension login failed:", err);
       clearNamespacedAccountInfo("lawyer");
@@ -147,6 +154,13 @@ function Login() {
       const SignedEvent = { ...unsignedEvent, id: eventId, sig: signatureHex };
       await verifyLogin(npub, signatureHex, SignedEvent);
     } catch (error: any) {
+      // Signature proved key ownership but there's no lawyer record for this npub —
+      // send them to sign up as a lawyer, reusing the nsec they just entered
+      // rather than clearing it.
+      if (error?.response?.data?.code === "NOT_REGISTERED_LAWYER") {
+        navigate("/admin/signup");
+        return;
+      }
       const message = extractApiError(error);
       console.error(message, error);
       setErrorMsg(message);
