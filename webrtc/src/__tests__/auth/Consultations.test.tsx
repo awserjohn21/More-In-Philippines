@@ -1,5 +1,4 @@
 import { render, screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { ThemeProvider } from '@mui/material';
 
@@ -120,10 +119,4 @@ describe('Consultations (Bookings) page', () => {
     expect(within(pastSection).getByText('James Chen')).toBeInTheDocument();
   });
 
-  it('navigates back to the Dashboard', async () => {
-    renderPage();
-
-    await userEvent.click(await screen.findByRole('button', { name: /Back to Dashboard/ }));
-    expect(mockNavigate).toHaveBeenCalledWith('/home');
-  });
 });

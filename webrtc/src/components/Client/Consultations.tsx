@@ -91,8 +91,6 @@ function UpNextCard({ consultation }: { consultation: Consultation }) {
  * both views stay in sync until real booking endpoints exist.
  */
 export default function ConsultationsPage() {
-  const navigate = useNavigate();
-
   const upNext = useMemo(
     () => SEED_CONSULTATIONS.find(c => c.status === 'ready'),
     []
@@ -115,14 +113,6 @@ export default function ConsultationsPage() {
       <AppTopBar activeTab="consultations" />
 
       <Container maxWidth="lg" sx={{ py: 4, flex: 1 }}>
-        <Button
-          onClick={() => navigate('/home')}
-          sx={{ mb: 1, textTransform: 'none', color: 'text.secondary' }}
-        >
-          ← Back to Dashboard
-        </Button>
-
-        <Typography variant="overline" color="text.secondary">My Consultations</Typography>
         <Typography variant="h4" sx={{ fontWeight: 700, mb: 3 }}>Your Consultations.</Typography>
 
         {/* Stat tiles */}

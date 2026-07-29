@@ -243,6 +243,8 @@ function UpcomingRibbon() {
   );
 }
 
+const CAROUSEL_CARD_WIDTH = 340;
+
 /**
  * Lawyer card — real fields only (name, photo, location, distance, bio).
  * No fabricated practice area/tags/years/rate: those aren't backed by any
@@ -265,7 +267,7 @@ function LawyerCard({
         flexDirection: 'column',
         borderRadius: 4,
         ...(variant === 'carousel'
-          ? { width: 340, flex: '0 0 auto', scrollSnapAlign: 'center' }
+          ? { width: CAROUSEL_CARD_WIDTH, flex: '0 0 auto', scrollSnapAlign: 'center' }
           : { width: '100%' }),
       }}
     >
@@ -512,13 +514,28 @@ function FilterBar({ selectedArea, onAreaChange }: { selectedArea: PracticeArea;
  * Shows upcoming consultations, real lawyer roster (geolocation-sorted), and
  * "My Consultations" preview.
  */
-const CAROUSEL_CARD_STEP = 360; // card width (340) + gap (2.5 * 8px)
-
 function CHome() {
   const navigate = useNavigate();
   const carouselRef = useRef<HTMLDivElement>(null);
   const cardRefs = useRef<(HTMLDivElement | null)[]>([]);
   const [activeCardIndex, setActiveCardIndex] = useState(0);
+  // Side padding so the first/last card can actually sit centered at rest —
+  // without this, scrollLeft: 0 puts card 0 flush left, not in the middle,
+  // even though scrollSnapAlign: 'center' implies it should be centered.
+  const [carouselSidePad, setCarouselSidePad] = useState(0);
+
+  useEffect(() => {
+    const el = carouselRef.current;
+    if (!el) return;
+    const updatePad = () => {
+      setCarouselSidePad(Math.max(0, (el.clientWidth - CAROUSEL_CARD_WIDTH) / 2));
+    };
+    updatePad();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(updatePad);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
   // Finds whichever card's actual on-screen center is nearest the carousel's
   // center, rather than inferring it from scrollLeft math — robust regardless
   // of snap alignment, and correct even mid-scroll or after a resize.
@@ -539,20 +556,22 @@ function CHome() {
     });
     setActiveCardIndex(nearestIndex);
   };
-  // Wraps around at either end instead of stopping, so the carousel feels
-  // continuous front-to-back rather than hitting a dead stop.
-  const scrollCarousel = (dir: 1 | -1) => {
+  // Scrolls to precisely center a given card, by its actual measured position
+  // — not a fixed pixel step — so it's correct regardless of card width/gap.
+  const scrollToCard = (index: number) => {
     const el = carouselRef.current;
-    if (!el) return;
-    const atEnd = el.scrollLeft + el.clientWidth >= el.scrollWidth - 10;
-    const atStart = el.scrollLeft <= 10;
-    if (dir === 1 && atEnd) {
-      el.scrollTo({ left: 0, behavior: 'smooth' });
-    } else if (dir === -1 && atStart) {
-      el.scrollTo({ left: el.scrollWidth, behavior: 'smooth' });
-    } else {
-      el.scrollBy({ left: dir * CAROUSEL_CARD_STEP, behavior: 'smooth' });
-    }
+    const card = cardRefs.current[index];
+    if (!el || !card) return;
+    const target = card.offsetLeft - (el.clientWidth - card.clientWidth) / 2;
+    el.scrollTo({ left: target, behavior: 'smooth' });
+  };
+  // Wraps around at either end (index-based modulo, not a scrollWidth-based
+  // pixel jump) so prev-from-first goes straight to last and vice versa —
+  // connects front and back into a circle instead of hitting a dead stop.
+  const scrollCarousel = (dir: 1 | -1) => {
+    const count = filteredLawyers.length;
+    if (!count) return;
+    scrollToCard((activeCardIndex + dir + count) % count);
   };
   const [selectedArea, setSelectedArea] = useState<PracticeArea>('all');
   // "View all" toggles an in-place static grid of every lawyer, vs the default
@@ -816,7 +835,8 @@ function CHome() {
                   ref={carouselRef}
                   onScroll={handleCarouselScroll}
                   sx={{
-                    display: 'flex', alignItems: 'center', gap: 2.5, overflowX: 'auto', scrollSnapType: 'x mandatory', py: 2,
+                    display: 'flex', gap: 2.5, overflowX: 'auto', scrollSnapType: 'x mandatory', py: 2,
+                    px: `${carouselSidePad}px`,
                     scrollbarWidth: 'none', '&::-webkit-scrollbar': { display: 'none' },
                   }}
                 >
