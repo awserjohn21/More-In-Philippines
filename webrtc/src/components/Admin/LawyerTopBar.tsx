@@ -7,7 +7,6 @@ import {
   Typography,
   Button,
   IconButton,
-  Avatar,
   Badge,
   Popover,
   Drawer,
@@ -33,6 +32,7 @@ import api from '../Utils/apiClient';
 import { convertToHex, fetchMetadata } from '../Utils/NostrUtilsGlobal';
 import { showAlert } from '../Utils/AlertContext';
 import { useThemeState } from '../States/ThemeState';
+import { InitialsAvatar } from '../Utils/LawyerPrimitives';
 
 export type LawyerTab = 'home' | 'schedule' | 'clients' | 'chat' | 'counsel' | 'gain';
 
@@ -202,9 +202,11 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab }) {
           </IconButton>
 
           <IconButton onClick={() => navigate('/profile')} sx={{ p: 0 }}>
-            <Avatar sx={{ width: 36, height: 36, bgcolor: 'primary.main', fontSize: '0.9rem', border: '1px solid rgba(255,255,255,0.2)' }}>
-              {displayName ? displayName.charAt(0).toUpperCase() : 'A'}
-            </Avatar>
+            <InitialsAvatar
+              name={displayName || 'Attorney'}
+              size={36}
+              sx={{ fontSize: '0.9rem', border: '1px solid rgba(255,255,255,0.2)' }}
+            />
           </IconButton>
         </Toolbar>
       </AppBar>
