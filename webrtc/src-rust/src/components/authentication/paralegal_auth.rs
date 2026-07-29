@@ -31,12 +31,12 @@ pub async fn verify_paralegal_login(
 
     let challenge = match challenges.remove(&form.npub) {
         Some(ch) => ch,
-        None => return Err(ApiError::Unauthorized("No challenge found or expired".into())),
+        None => return Err(ApiError::ChallengeNotFound("No challenge found or expired".into())),
     };
     drop(challenges);
 
     if form.event.content != challenge {
-        return Err(ApiError::Unauthorized("Challenge mismatch".into()));
+        return Err(ApiError::ChallengeMismatch("Challenge mismatch".into()));
     }
 
     if !verify_signature(&form.event, &form.signature) {
@@ -54,7 +54,7 @@ pub async fn verify_paralegal_login(
             },
         )
         .await;
-        return Err(ApiError::Unauthorized("Invalid signature".into()));
+        return Err(ApiError::InvalidSignature("Invalid signature".into()));
     }
 
     let maybe_user = sqlx::query!(

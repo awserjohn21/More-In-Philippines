@@ -12,6 +12,18 @@ pub enum ApiError {
     #[error("{0}")]
     Unauthorized(String),
 
+    /// Nostr challenge-response login: no matching (or expired) challenge for this npub.
+    #[error("{0}")]
+    ChallengeNotFound(String),
+
+    /// Nostr challenge-response login: challenge value did not match what was issued.
+    #[error("{0}")]
+    ChallengeMismatch(String),
+
+    /// Nostr challenge-response login: signature failed verification against the pubkey.
+    #[error("{0}")]
+    InvalidSignature(String),
+
     #[error("{0}")]
     Forbidden(String),
 
@@ -21,8 +33,18 @@ pub enum ApiError {
     #[error("{0}")]
     BadRequest(String),
 
+    /// Nostr npub failed bech32/format validation.
+    #[error("{0}")]
+    InvalidNpub(String),
+
     #[error("{0}")]
     Conflict(String),
+
+    /// A resource that used to be actionable no longer is (e.g. an invite that
+    /// was already redeemed, revoked, or expired) — distinct from a generic
+    /// Conflict because there's no retry that would ever succeed.
+    #[error("{0}")]
+    InviteNotPending(String),
 
     #[error("{0}")]
     Unprocessable(String),
@@ -41,11 +63,15 @@ impl ResponseError for ApiError {
     fn status_code(&self) -> StatusCode {
         match self {
             ApiError::Db(_) | ApiError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
-            ApiError::Unauthorized(_) => StatusCode::UNAUTHORIZED,
+            ApiError::Unauthorized(_)
+            | ApiError::ChallengeNotFound(_)
+            | ApiError::ChallengeMismatch(_)
+            | ApiError::InvalidSignature(_) => StatusCode::UNAUTHORIZED,
             ApiError::Forbidden(_) => StatusCode::FORBIDDEN,
             ApiError::NotFound(_) => StatusCode::NOT_FOUND,
-            ApiError::BadRequest(_) => StatusCode::BAD_REQUEST,
+            ApiError::BadRequest(_) | ApiError::InvalidNpub(_) => StatusCode::BAD_REQUEST,
             ApiError::Conflict(_) => StatusCode::CONFLICT,
+            ApiError::InviteNotPending(_) => StatusCode::GONE,
             ApiError::Unprocessable(_) => StatusCode::UNPROCESSABLE_ENTITY,
             ApiError::RateLimited(_) => StatusCode::TOO_MANY_REQUESTS,
             ApiError::Upstream(_) => StatusCode::BAD_GATEWAY,
@@ -56,10 +82,15 @@ impl ResponseError for ApiError {
         let code = match self {
             ApiError::Db(_) => "DB_ERROR",
             ApiError::Unauthorized(_) => "UNAUTHORIZED",
+            ApiError::ChallengeNotFound(_) => "CHALLENGE_NOT_FOUND",
+            ApiError::ChallengeMismatch(_) => "CHALLENGE_MISMATCH",
+            ApiError::InvalidSignature(_) => "INVALID_SIGNATURE",
             ApiError::Forbidden(_) => "FORBIDDEN",
             ApiError::NotFound(_) => "NOT_FOUND",
             ApiError::BadRequest(_) => "INVALID_INPUT",
+            ApiError::InvalidNpub(_) => "INVALID_NPUB",
             ApiError::Conflict(_) => "CONFLICT",
+            ApiError::InviteNotPending(_) => "INVITE_NOT_PENDING",
             ApiError::Unprocessable(_) => "UNPROCESSABLE",
             ApiError::RateLimited(_) => "RATE_LIMITED",
             ApiError::Upstream(_) => "UPSTREAM_ERROR",

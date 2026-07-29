@@ -194,7 +194,7 @@ pub async fn redeem_invite(
     body: web::Json<RedeemInviteRequest>,
 ) -> Result<HttpResponse, ApiError> {
     if nostr::PublicKey::from_bech32(&body.npub).is_err() {
-        return Err(ApiError::BadRequest(
+        return Err(ApiError::InvalidNpub(
             "npub is not a well-formed Nostr public key".into(),
         ));
     }
@@ -220,7 +220,7 @@ pub async fn redeem_invite(
     .ok_or_else(|| ApiError::NotFound("Invite not found".into()))?;
 
     if invite.status != "pending" {
-        return Err(ApiError::Conflict(
+        return Err(ApiError::InviteNotPending(
             "Invite has already been used or is no longer valid".into(),
         ));
     }

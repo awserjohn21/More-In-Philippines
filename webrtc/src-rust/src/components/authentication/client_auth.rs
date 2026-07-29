@@ -29,15 +29,15 @@ pub async fn verify_login(
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let challenge = match challenges.remove(&form.npub) {
         Some(ch) => ch,
-        None => return Err(ApiError::Unauthorized("No challenge found or expired".into())),
+        None => return Err(ApiError::ChallengeNotFound("No challenge found or expired".into())),
     };
 
     if form.event.content != challenge {
-        return Err(ApiError::Unauthorized("Challenge mismatch".into()));
+        return Err(ApiError::ChallengeMismatch("Challenge mismatch".into()));
     }
 
     if !verify_signature(&form.event, &form.signature) {
-        return Err(ApiError::Unauthorized("Invalid signature".into()));
+        return Err(ApiError::InvalidSignature("Invalid signature".into()));
     }
 
     // Try lookup user by npub
