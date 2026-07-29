@@ -184,7 +184,7 @@ export default function BookingPage() {
         {lawyer.name.charAt(0).toUpperCase()}
       </Avatar>
       <Box sx={{ flex: 1 }}>
-        <Typography variant="overline" color="text.secondary">
+        <Typography variant="overline" color="primary.main">
           {step === 'schedule' && 'Step 1 of 2 · Schedule'}
           {step === 'method' && 'Step 2 of 2 · Choose booking method'}
           {step === 'bitcoin-rail' && 'Pay in Bitcoin · Choose method'}
@@ -235,20 +235,39 @@ export default function BookingPage() {
                     Select a time {!selectedDate && '— pick a date first'}
                   </Typography>
                   {selectedDate && (
-                    <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mt: 1, mb: 2 }}>
+                    <Box sx={{ mt: 1, mb: 2 }}>
                       {availableSlotsForSelectedDate.length === 0 ? (
                         <Typography variant="body2" color="text.secondary">No open slots this day.</Typography>
                       ) : (
-                        availableSlotsForSelectedDate.map((slot) => (
-                          <Button
-                            key={slot.id}
-                            size="small"
-                            variant={selectedSlot?.id === slot.id ? 'contained' : 'outlined'}
-                            onClick={() => setSelectedSlot(slot)}
-                          >
-                            {slot.display}
-                          </Button>
-                        ))
+                        [
+                          { label: 'Morning', slots: availableSlotsForSelectedDate.filter((s) => s.startTime.getHours() < 12) },
+                          { label: 'Afternoon', slots: availableSlotsForSelectedDate.filter((s) => s.startTime.getHours() >= 12) },
+                        ]
+                          .filter((group) => group.slots.length > 0)
+                          .map((group) => (
+                            <Box key={group.label} sx={{ mb: 2 }}>
+                              <Typography
+                                variant="caption"
+                                color="text.secondary"
+                                sx={{ display: 'block', mb: 0.75, textTransform: 'uppercase', letterSpacing: '0.08em', fontWeight: 600 }}
+                              >
+                                {group.label}
+                              </Typography>
+                              <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1 }}>
+                                {group.slots.map((slot) => (
+                                  <Button
+                                    key={slot.id}
+                                    size="small"
+                                    variant={selectedSlot?.id === slot.id ? 'contained' : 'outlined'}
+                                    onClick={() => setSelectedSlot(slot)}
+                                    sx={{ justifyContent: 'flex-start' }}
+                                  >
+                                    {slot.display}
+                                  </Button>
+                                ))}
+                              </Box>
+                            </Box>
+                          ))
                       )}
                     </Box>
                   )}

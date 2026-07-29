@@ -13,6 +13,7 @@ import {
   Tooltip,
   LinearProgress,
   IconButton,
+  useMediaQuery,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import MyLocationIcon from '@mui/icons-material/MyLocation';
@@ -261,6 +262,9 @@ function LawyerCard({
   /** 'carousel': fixed-width scroll-snap item. 'grid': fills its grid cell (View all). */
   variant?: 'carousel' | 'grid';
 }) {
+  // Touch devices have no hover, so the CTA would never reach its filled
+  // "primary" state if it only swapped on hover — default it to primary here.
+  const noHover = useMediaQuery('(hover: none)');
   return (
     <Card
       onClick={() => onBook(lawyer)}
@@ -268,13 +272,17 @@ function LawyerCard({
         display: 'flex',
         flexDirection: 'column',
         borderRadius: 4,
-        height: variant === 'carousel' ? 312 : undefined,
-        minHeight: variant === 'grid' ? 312 : undefined,
+        border: '1px solid',
+        borderColor: 'divider',
         cursor: 'pointer',
         transition: 'transform 200ms ease, box-shadow 200ms ease, border-color 200ms ease',
+        ...(variant === 'carousel'
+          ? { height: { xs: 'auto', sm: 312 }, minHeight: { xs: 312, sm: 'auto' } }
+          : { minHeight: 312 }),
         '&:hover': {
           transform: 'translateY(-4px)',
           boxShadow: (theme) => `0 18px 40px ${alpha(theme.palette.primary.main, 0.3)}`,
+          borderColor: (theme) => alpha(theme.palette.text.primary, 0.2),
           '& .lawyer-card-cta': {
             backgroundColor: 'primary.main',
             color: 'primary.contrastText',
@@ -306,7 +314,9 @@ function LawyerCard({
             {lawyer.name.charAt(0).toUpperCase()}
           </Avatar>
         </Box>
-        <Typography variant="h6">Atty. {lawyer.name}</Typography>
+        <Typography variant="h6" noWrap sx={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          Atty. {lawyer.name}
+        </Typography>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mt: 0.5, minHeight: 20, minWidth: 0 }}>
           <PlaceOutlinedIcon sx={{ fontSize: 16, color: 'text.secondary', flexShrink: 0 }} />
           <Typography
@@ -355,7 +365,7 @@ function LawyerCard({
         )}
         <Box sx={{ mt: 'auto', pt: 2 }}>
           <Button
-            variant="outlined"
+            variant={noHover ? 'contained' : 'outlined'}
             fullWidth
             className="lawyer-card-cta"
             sx={{ transition: 'background-color 200ms ease, color 200ms ease, border-color 200ms ease' }}
