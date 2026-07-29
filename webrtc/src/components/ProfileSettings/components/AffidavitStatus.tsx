@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Box,
   Typography,
@@ -36,21 +36,44 @@ interface AffidavitStatusProps {
 type FlowStep = "id" | "generate" | "screening" | "face";
 type FlowMode = "generate" | "submit";
 
-const STATUS_COLOR: Record<SubmissionStatus, "warning" | "success" | "error"> = {
+// Partial, not Record: `approval_status` comes from the server as a plain string, so a
+// value outside this union (or a future status this map hasn't caught up with yet) is a
+// real runtime possibility, not just a theoretical one — Partial keeps the `??` fallback
+// below reachable to the type checker instead of it wrongly considering the lookup exhaustive.
+const STATUS_COLOR: Partial<Record<SubmissionStatus, "warning" | "success" | "error">> = {
   pending: "warning",
   approved: "success",
   rejected: "error",
 };
 
-const STATUS_LABEL: Record<SubmissionStatus, string> = {
+const STATUS_LABEL: Partial<Record<SubmissionStatus, string>> = {
   pending: "Pending review",
   approved: "Approved",
   rejected: "Rejected",
 };
 
 /** Must match MAX_AFFIDAVIT_ATTEMPTS in affidavit_screening.rs — server-side is the
- * real enforcement; this only drives the client-side CTA/messaging. */
-const MAX_AFFIDAVIT_ATTEMPTS = 3;
+ * real enforcement; this only drives the client-side CTA/messaging. Exported so the
+ * parity test can compare it against the Rust source directly. */
+export const MAX_AFFIDAVIT_ATTEMPTS = 3;
+
+/** Derives a download file extension from a `data:<mime>;base64,...` URL. The affidavit
+ * key is always `data:image/jpeg` while S3 is disabled — `compressImage` re-encodes every
+ * upload to JPEG regardless of its original type — so a hardcoded ".pdf" mislabels the
+ * actual bytes. Falls back to "jpg" (today's only real pipeline output) for anything
+ * unrecognized rather than guessing at a format the data doesn't actually have. */
+function extensionFromDataUrl(dataUrl: string): string {
+  const mime = /^data:([^;]+);/.exec(dataUrl)?.[1];
+  switch (mime) {
+    case "application/pdf":
+      return "pdf";
+    case "image/png":
+      return "png";
+    case "image/jpeg":
+    default:
+      return "jpg";
+  }
+}
 
 /** Steps for each flow mode, in order — drives the shared stepper below, replacing
  * the hardcoded "Step X of 4" indicators each child component used to render on
@@ -94,8 +117,18 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
   const { setFormData: setAffidavitFormData, clearFormData: clearAffidavitData } = useAffidavitState((state) => state);
   const { clearFormData: clearIdData } = useIdState((state) => state);
 
+  // Real stale-response guard: a request id bumped synchronously at the start of every
+  // fetchLatest call, then compared *after* each await before committing to state. A
+  // `cancelled` flag checked only once, synchronously before the first await (the previous
+  // approach), never actually catches anything — cleanup can't run before the async work it's
+  // meant to guard has even started.
+  const latestFetchIdRef = useRef(0);
+
   const fetchLatest = useCallback(async () => {
     if (!npub) return;
+    const fetchId = ++latestFetchIdRef.current;
+    const isStale = () => fetchId !== latestFetchIdRef.current;
+
     setLoading(true);
     setError("");
     // Reset immediately, not just on success — otherwise the previous npub's
@@ -103,21 +136,35 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
     // fetch, indistinguishable from a genuinely current result.
     setLatest(null);
     setApprovalStatus(null);
-    try {
-      const [submissions, status] = await Promise.all([
-        listAffidavitSubmissions(npub),
-        getLawyerApprovalStatus(npub),
-      ]);
-      // Ordered by created_at DESC server-side — first entry is the latest.
-      setLatest(submissions[0] ?? null);
-      setAttemptCount(submissions.length);
-      setApprovalStatus(status);
-    } catch (err) {
-      console.error("[AffidavitStatus] failed to fetch submissions:", err);
-      setError("Couldn't load your affidavit status. Try again later.");
-    } finally {
-      setLoading(false);
-    }
+
+    // Independent requests, independently handled: an approval-status failure must not
+    // hide a submission list that loaded successfully (and vice versa), which a single
+    // Promise.all + catch would do by failing both together.
+    const submissionsDone = listAffidavitSubmissions(npub)
+      .then((submissions) => {
+        if (isStale()) return;
+        // Ordered by created_at DESC server-side — first entry is the latest.
+        setLatest(submissions[0] ?? null);
+        setAttemptCount(submissions.length);
+      })
+      .catch((err) => {
+        if (isStale()) return;
+        console.error("[AffidavitStatus] failed to fetch submissions:", err);
+        setError("Couldn't load your affidavit status. Try again later.");
+      });
+
+    const approvalStatusDone = getLawyerApprovalStatus() // self-scoped via bearer token, not npub
+      .then((status) => {
+        if (!isStale()) setApprovalStatus(status);
+      })
+      .catch((err) => {
+        console.error("[AffidavitStatus] failed to fetch approval status:", err);
+        // Left null — the status chip/feedback alert just won't render; the
+        // submission list above is unaffected.
+      });
+
+    await Promise.all([submissionsDone, approvalStatusDone]);
+    if (!isStale()) setLoading(false);
   }, [npub]);
 
   useEffect(() => {
@@ -378,14 +425,14 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
                   startIcon={<DownloadIcon />}
                   component="a"
                   href={latest.affidavit_key}
-                  download={`Affidavit_of_Lawyer_${latest.full_name.replace(/\s+/g, "_")}.pdf`}
+                  download={`Affidavit_of_Lawyer_${latest.full_name.replace(/\s+/g, "_")}.${extensionFromDataUrl(latest.affidavit_key)}`}
                 >
                   Download Affidavit
                 </Button>
               </Box>
             </Stack>
 
-            {attemptCount >= MAX_AFFIDAVIT_ATTEMPTS && approvalStatus?.approval_status === "rejected" ? (
+            {attemptCount >= MAX_AFFIDAVIT_ATTEMPTS ? (
               <Alert severity="warning" sx={{ mt: 3 }}>
                 You've reached the maximum number of submission attempts ({MAX_AFFIDAVIT_ATTEMPTS}).
                 Please use "Report an Issue" below to request manual review from our team.

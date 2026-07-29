@@ -3,13 +3,13 @@ use actix_web::cookie::{Cookie, SameSite, time::{OffsetDateTime, Duration}};
 use chrono::{DateTime, Utc, Duration as ChronoDuration};
 
 
+use crate::components::errors::ApiError;
 use crate::components::structs::auth::{VerifyLoginRequest, ChallengeStore};
 use crate::components::authentication::global_auth::{
     verify_challenge,
     get_or_create_user,
     issue_token,
     build_refresh_cookie,
-    AuthError
 };
 
 /// Verifies a client login request.
@@ -20,7 +20,7 @@ pub async fn verify_login(
     pool: web::Data<sqlx::PgPool>,
     store: web::Data<ChallengeStore>,
     form: web::Json<VerifyLoginRequest>,
-) -> Result<HttpResponse, AuthError> {
+) -> Result<HttpResponse, ApiError> {
     println!("Verifying challenge for npub: {}", form.npub);
 
     verify_challenge(&store, &form).await?;

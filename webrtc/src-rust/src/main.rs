@@ -19,13 +19,15 @@ mod components;
 use crate::components::api::ai_chat::handle_chat;
 use crate::components::api::chat::{list_conversations, list_messages, mark_read, conversation_with, send_message};
 use crate::components::structs::auth::ChallengeStore;
+use crate::components::services::approval_cache::ApprovalCache;
 use crate::components::services::message_crypto::{self, ChatKey};
 use crate::components::websockets::video_conference::{ws_index, get_room_occupancy, WebSocketManager, reconcile_room_presence_on_startup};
 use crate::components::websockets::chat::{ws_dm, ChatManager};
 
-use crate::components::authentication::global_auth::{get_challenge, logout_user, register_user, verify_token, verify_bearer, refresh_token, bearer_auth_middleware};
+use crate::components::authentication::global_auth::{get_challenge, logout_user, register_user, verify_bearer, refresh_token, bearer_auth_middleware};
 use crate::components::authentication::client_auth::verify_login;
 use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promote_user, verify_id, sign_lawyer, require_approved_lawyer_role};
+use crate::components::authentication::chat_auth::require_chat_participant;
 use crate::components::authentication::super_admin_auth::{verify_super_admin_login, require_super_admin_role, require_super_admin_or_paralegal};
 use crate::components::authentication::tech_admin_auth::verify_tech_admin_login;
 use crate::components::authentication::paralegal_auth::verify_paralegal_login;
@@ -39,7 +41,7 @@ use crate::components::api::support_tickets::{
     escalate_ticket, get_escalation_history,
 };
 use crate::components::api::superadmin_screening::{list_screenings, get_screening, approve_screening, reject_screening};
-use crate::components::api::approval_status::get_approval_status;
+use crate::components::api::approval_status::{get_approval_status, get_my_approval_status};
 use crate::components::api::badge::get_lawyer_badge;
 use crate::components::api::user_invites::{
     create_invite, list_invites, revoke_invite, get_invite, redeem_invite,
@@ -64,6 +66,23 @@ use crate::components::services::ticket_sla_worker::start_sla_worker;
 /// Used by the docker-compose backend healthcheck (`curl /health`) to gate startup.
 async fn health() -> actix_web::HttpResponse {
     actix_web::HttpResponse::Ok().body("ok")
+}
+
+/// Global `JsonConfig` error handler: without this, a malformed/missing JSON body returns
+/// actix's plain-text default response instead of the `{ "error", "code" }` shape every other
+/// error path in this codebase uses (see `.github/instructions/error-handling.instructions.md`).
+/// The parse error text itself is safe to surface — it describes the caller's own malformed
+/// input, not internal state.
+fn json_error_handler(
+    err: actix_web::error::JsonPayloadError,
+    _req: &actix_web::HttpRequest,
+) -> actix_web::Error {
+    let message = err.to_string();
+    let resp = actix_web::HttpResponse::BadRequest().json(serde_json::json!({
+        "error": message,
+        "code": "INVALID_JSON",
+    }));
+    actix_web::error::InternalError::from_response(err, resp).into()
 }
 
 fn init_logging() {
@@ -125,7 +144,7 @@ async fn main() -> std::io::Result<()> {
         .max_connections(15)
         .connect(&db_url)
         .await
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::NotConnected, format!("DB connection failed")))?;
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::NotConnected, format!("DB connection failed: {e}")))?;
 
     if let Err(err) = reconcile_room_presence_on_startup(&pool).await {
         tracing::error!(error = %err, "[presence] startup reconciliation failed");
@@ -175,26 +194,28 @@ async fn main() -> std::io::Result<()> {
         challenges: Mutex::new(HashMap::new()),
     });
 
-    // Frontend origins allowed to call this API. Overridable via CORS_ALLOWED_ORIGINS (comma-separated)
-    // so a new dev's LAN IP doesn't require editing source — just set it in .env. Falls back to the
-    // historical hardcoded list (localhost + past developers' LAN IPs) when unset, so behavior is
-    // unchanged for anyone who hasn't set the var.
-    const DEFAULT_CORS_ORIGINS: &str = "http://localhost:5173,https://localhost:5173,\
-        http://localhost:4173,https://localhost:4173,\
-        http://192.168.1.160:5173,https://192.168.1.160:5173,\
-        http://192.168.1.160:4173,https://192.168.1.160:4173,\
-        http://192.168.1.144:5173,https://192.168.1.144:5173,\
-        http://192.168.1.144:4173,https://192.168.1.144:4173,\
-        https://192.168.1.80:5173,http://192.168.1.80:5173,\
-        https://172.31.27.85:5173/,http://172.31.27.85:5173,\
-        https://10.255.255.254:5173/,http://10.255.255.254:5173,\
-        https://192.168.1.70:5173,http://192.168.1.70:5173";
+    // Short-TTL cache fronting the "is this user id an approved lawyer?" DB check used by
+    // `require_approved_lawyer_role` and the chat access guard — see ApprovalCache's doc
+    // comment for the staleness tradeoff. 30s bounds how long a revoked lawyer can keep
+    // hitting guarded endpoints on a stale cached `true`; approve/reject also invalidate
+    // the affected user's entry immediately rather than waiting out the TTL.
+    let approval_cache = web::Data::new(ApprovalCache::new(std::time::Duration::from_secs(30)));
 
+    // Frontend origins allowed to call this API. Overridable via CORS_ALLOWED_ORIGINS
+    // (comma-separated) so a dev's LAN/WSL IP doesn't require editing source — just set it in
+    // .env (see .env.example). Falls back to localhost-only when unset. Past developers' LAN
+    // IPs used to be hardcoded here; they've been removed since they're meaningless to anyone
+    // else's machine and only encouraged editing source instead of using the env var.
+    const DEFAULT_CORS_ORIGINS: &str =
+        "http://localhost:5173,https://localhost:5173,http://localhost:4173,https://localhost:4173";
 
+    // trim_end_matches('/') also normalizes operator-supplied .env values: an Origin header
+    // never carries a trailing slash, so an allow-listed entry that has one (a bug the old
+    // hardcoded list actually had for two of its IPs) could never match anything.
     let cors_origins: Vec<String> = std::env::var("CORS_ALLOWED_ORIGINS")
         .unwrap_or_else(|_| DEFAULT_CORS_ORIGINS.to_string())
         .split(',')
-        .map(|s| s.trim().to_string())
+        .map(|s| s.trim().trim_end_matches('/').to_string())
         .filter(|s| !s.is_empty())
         .collect();
 
@@ -233,6 +254,7 @@ async fn main() -> std::io::Result<()> {
         App::new()
             .wrap(cors)
             .app_data(store.clone())
+            .app_data(approval_cache.clone())
             .app_data(web::Data::new(server.clone()))
             .app_data(web::Data::new(chat_server.clone()))
             .app_data(web::Data::new(chat_key.clone()))
@@ -240,7 +262,11 @@ async fn main() -> std::io::Result<()> {
             // Raised from the 2 MB default to accommodate base64-encoded images stored
             // directly in PostgreSQL while AWS S3 is disabled. Revert to a lower limit
             // (e.g. 512 KB) once S3 is re-enabled and keys replace raw image data.
-            .app_data(web::JsonConfig::default().limit(10 * 1024 * 1024))
+            .app_data(
+                web::JsonConfig::default()
+                    .limit(10 * 1024 * 1024)
+                    .error_handler(json_error_handler),
+            )
             // Health Check
             .route("/health", web::get().to(health))
             
@@ -258,10 +284,17 @@ async fn main() -> std::io::Result<()> {
                     .route("/get_document", web::post().to(sign_url))
 
 
-                    // Chat (WebSocket-backed DMs) — REST read paths, auth enforced by middleware
+                    // Chat (WebSocket-backed DMs) — REST read paths, auth enforced by middleware.
+                    // `require_chat_participant` restricts this to clients and *approved*
+                    // lawyers: pending/rejected lawyers hold a full lawyer-role token by
+                    // design (so they can reach /profile), so bearer auth alone would let a
+                    // rejected lawyer message clients. The matching check lives inline in
+                    // `ws_dm` — the /ws/dm upgrade is registered at the App root and can't be
+                    // covered by this scope's middleware.
                     .service(
                         // Protected routes (require a valid Bearer token, enforced by middleware)
                         web::scope("/chat")
+                            .wrap(from_fn(require_chat_participant))
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("/conversations", web::get().to(list_conversations))
                             .route("/send", web::post().to(send_message))
@@ -350,13 +383,23 @@ async fn main() -> std::io::Result<()> {
                     )
 
                     // no auth at all — the doc comment explicitly says this is intentional.
+                    // Bare approval_status only; rejection_feedback lives behind the
+                    // bearer-authed, self-scoped route directly below.
                     .route("/lawyers/approval-status", web::get().to(get_approval_status))
+                    .service(
+                        web::resource("/lawyers/my-approval-status")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route(web::get().to(get_my_approval_status))
+                    )
 
 
                     // Global Authentication
                     .route("/login/challenge", web::get().to(get_challenge))
                     .route("/signup", web::post().to(register_user))
-                    .route("/verify", web::get().to(verify_token))
+                    // GET /verify (cookie-based JWT check) was removed: it read a bare
+                    // "refresh_token" cookie no login path has ever set (each role sets its
+                    // own refresh_token_<role> cookie), so it could only ever 401. Its one
+                    // frontend caller (VideoConference2.tsx) is itself unrouted dead code.
                     .route("/login/refresh", web::post().to(refresh_token))
                    
                     // Client Authentication
@@ -453,18 +496,55 @@ async fn main() -> std::io::Result<()> {
                                 .wrap(from_fn(require_super_admin_or_paralegal))
                                 .route("/all_unavailable_slots", web::get().to(get_all_unavailable_slots))
                         )
+                        // Bookings — full route inventory (recorded per review request):
+                        //   add_booked_slot             any authenticated user — a client books
+                        //                                 a lawyer's open slot.
+                        //   my_bookings                  any authenticated user — zero callers
+                        //                                 found (Postman hits the distinct
+                        //                                 get_my_bookings/{lawyer_id} route below
+                        //                                 instead); left unguarded rather than
+                        //                                 guessing at intent, flagged for deletion.
+                        //   lawyer_bookings              approved lawyer only — the lawyer's own
+                        //                                 bookings list.
+                        //   confirm_booking/{id}         approved lawyer only — accept a request.
+                        //   decline_booking/{id}         approved lawyer only — decline a request.
+                        //   get_my_bookings/{lawyer_id}  any authenticated user — CLIENT route:
+                        //                                 binds client_id = claims.user_id inside
+                        //                                 the query itself (calendar.tsx:358), so
+                        //                                 it must stay reachable by clients. Do
+                        //                                 NOT add the lawyer-only guard here.
                         .route("/add_booked_slot", web::post().to(add_booked_slot))
                         .route("/my_bookings", web::get().to(get_my_bookings))
-                        .route("/lawyer_bookings", web::get().to(get_my_bookings))
-                        .route("/confirm_booking/{id}", web::post().to(confirm_booking))
-                        .route("/decline_booking/{id}", web::post().to(decline_booking))
+                        .service(
+                            web::scope("/lawyer_bookings")
+                                .wrap(from_fn(require_approved_lawyer_role))
+                                .route("", web::get().to(get_my_bookings))
+                        )
+                        .service(
+                            web::scope("/confirm_booking/{id}")
+                                .wrap(from_fn(require_approved_lawyer_role))
+                                .route("", web::post().to(confirm_booking))
+                        )
+                        .service(
+                            web::scope("/decline_booking/{id}")
+                                .wrap(from_fn(require_approved_lawyer_role))
+                                .route("", web::post().to(decline_booking))
+                        )
                         .route("/get_my_bookings/{lawyer_id}", web::get().to(get_user_bookings_from_a_lawyer))
                         .route("/user", web::get().to(get_user_info))
                         .route("/rooms", web::get().to(get_rooms))
                         .route("/user_room", web::get().to(get_user_room))
                         .route("/data", web::get().to(get_data))
                         .route("/approvals", web::get().to(fetch_approvals))
-                        .route("/users", web::get().to(get_users_table))
+                        // Returns the full users table, incl. is_super_admin and other
+                        // users' rejection_feedback — super_admin only, not merely any
+                        // bearer token (no frontend caller found; only stale Postman
+                        // fixtures assumed the old any-authenticated-role behavior).
+                        .service(
+                            web::scope("/users")
+                                .wrap(from_fn(require_super_admin_role))
+                                .route("", web::get().to(get_users_table))
+                        )
                         .service(
                             web::scope("/approvals/{id}")
                                 .wrap(from_fn(require_approved_lawyer_role))
@@ -504,7 +584,20 @@ async fn main() -> std::io::Result<()> {
                     )
             )
             
-            // Affidavit of Lawyer Screening (No auth on any of these 4)
+            // Affidavit of Lawyer Screening — mixed auth, checked inline per-route (via
+            // check_auth_bearer in the handler) rather than middleware, because each one has
+            // to treat "linked to an account" vs. "anonymous signup" as a per-request branch:
+            //   create submissions (POST)        auth optional — required only when linking to
+            //                                      an existing account (npub supplied); a true
+            //                                      anonymous signup needs none.
+            //   list submissions (GET)           auth required — scoped to the bearer token's
+            //                                      own user id.
+            //   get submission/{id} (GET)        auth optional — required only for linked
+            //                                      submissions; unlinked ones return a redacted
+            //                                      AffidavitStatusView instead.
+            //   update selfie/{id} (PATCH)       auth optional — same linked/unlinked split,
+            //                                      with a time window standing in for auth on
+            //                                      the unlinked path.
             .route("/affidavit_screening/submissions", web::post().to(create_affidavit_submission))
             .route("/affidavit_screening/submissions", web::get().to(list_affidavit_submissions))
             .route("/affidavit_screening/submissions/{id}", web::get().to(get_affidavit_submission))

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT approval_status, rejection_feedback FROM users WHERE npub = $1",
+  "query": "SELECT approval_status, rejection_feedback FROM users WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -16,7 +16,7 @@
     ],
     "parameters": {
       "Left": [
-        "Text"
+        "Int4"
       ]
     },
     "nullable": [
@@ -24,5 +24,5 @@
       true
     ]
   },
-  "hash": "49a90ca6734f069de675db03de5c6d9fe762540a9cdd875813173a4d791e8364"
+  "hash": "383abc752d76a42b59170f37e8f333e85a8b185c319dab6f56fe6501a4667d71"
 }

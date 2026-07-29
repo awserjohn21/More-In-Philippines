@@ -14,7 +14,6 @@ use jsonwebtoken::{
 use nostr::prelude::*;
 use rand::{distributions::Alphanumeric, Rng};
 use serde_json::json;
-use std::fmt;
 use std::{env, str::FromStr};
 use tracing::{debug, error, info, warn};
 use uuid::Uuid;
@@ -317,6 +316,7 @@ fn refresh_cookie_name_for_role(role: &str) -> &'static str {
         "lawyer" => "refresh_token_lawyer",
         "super_admin" => "refresh_token_super_admin",
         "tech_admin" => "refresh_token_tech_admin",
+        "paralegal" => "refresh_token_paralegal",
         _ => "refresh_token_client",
     }
 }
@@ -349,7 +349,11 @@ pub async fn logout_user(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> imp
     .await
     {
         error!(error = ?e, user_id = claims.user_id, "[AUTH] failed to mark room inactive during logout");
-        return HttpResponse::InternalServerError().body("Failed to update user status.");
+        return error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to update user status.",
+            "ROOM_STATUS_UPDATE_FAILED",
+        );
     }
 
     if let Err(e) = sqlx::query!(
@@ -360,7 +364,11 @@ pub async fn logout_user(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> imp
     .await
     {
         error!(error = ?e, user_id = claims.user_id, "[AUTH] failed to revoke refresh token during logout");
-        return HttpResponse::InternalServerError().body("Failed to clear login session.");
+        return error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to clear login session.",
+            "SESSION_CLEAR_FAILED",
+        );
     }
 
     info!(user_id = claims.user_id, "[AUTH] user logged out");
@@ -379,38 +387,6 @@ pub async fn logout_user(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> imp
     HttpResponse::Ok()
         .cookie(end_cookie)
         .json(serde_json::json!({ "message": "Logout successful" }))
-}
-
-/// Extracts and decodes JWT from the `refresh_token` cookie.
-///
-/// Returns the decoded `Claims` or an `Unauthorized` response if the token is missing or invalid.
-pub fn check_auth(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> {
-    // Fallback to cookie-based token (legacy / cookie flows)
-    let cookie = match req.cookie("refresh_token") {
-        Some(c) => c,
-        None => {
-            warn!("[AUTH] refresh_token cookie missing");
-            return Err(actix_web::HttpResponse::Unauthorized().body("No authorization token"));
-        }
-    };
-
-    let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| "secret".into());
-
-    let claims = match decode::<Claims>(
-        cookie.value(),
-        &DecodingKey::from_secret(secret.as_bytes()),
-        &Validation::default(),
-    ) {
-        Ok(token) => token.claims,
-        Err(e) => {
-            warn!(error = ?e, "[AUTH] failed to decode refresh_token cookie");
-            return Err(actix_web::HttpResponse::Unauthorized().body("Invalid token"));
-        }
-    };
-
-    debug!(user_id = claims.user_id, role = %claims.role, token_type = %claims.token_type, "[AUTH] cookie token validated");
-
-    Ok(claims)
 }
 
 /// Validates the `Authorization: Bearer <token>` header.
@@ -550,22 +526,6 @@ pub async fn bearer_auth_middleware(
     };
     req.extensions_mut().insert(claims);
     next.call(req).await.map(|res| res.map_into_boxed_body())
-}
-
-/// Actix-web handler to verify a cookie-based JWT.
-///
-/// Returns a JSON response with user information if the token is valid.
-pub async fn verify_token(req: HttpRequest) -> impl Responder {
-    let claims = match check_auth(&req) {
-        Ok(claims) => claims,
-        Err(resp) => return resp, // Early return with error response
-    };
-
-    HttpResponse::Ok().json(serde_json::json!({
-        "message": "Authorized access",
-        "user_id": claims.sub,
-        "role": claims.role
-    }))
 }
 
 /// Actix-web handler to verify a Bearer token.
@@ -830,7 +790,7 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> R
         .json(serde_json::json!({"token": new_access})))
 }
 
-/// Builds a `{error, code}` JSON response for handlers that don't go through `AuthError`.
+/// Builds a `{error, code}` JSON response for handlers that don't go through `ApiError`.
 pub fn error_response(status: StatusCode, error: &str, code: &str) -> HttpResponse {
     HttpResponse::build(status).json(serde_json::json!({
         "error": error,
@@ -838,78 +798,11 @@ pub fn error_response(status: StatusCode, error: &str, code: &str) -> HttpRespon
     }))
 }
 
-// Create enum for middleware
-#[derive(Debug)]
-pub enum AuthError {
-    Database(sqlx::Error),
-    TokenCreation(String),
-    ChallengeNotFound,
-    ChallengeMismatch,
-    InvalidSignature,
-    NotSuperAdmin,
-    Unauthorized(String),
-}
-
-impl fmt::Display for AuthError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            AuthError::Database(e) => write!(f, "Database error: {}", e),
-            AuthError::TokenCreation(msg) => write!(f, "Token creation error: {}", msg),
-            AuthError::ChallengeNotFound => write!(f, "No Challenge found or expired"),
-            AuthError::ChallengeMismatch => write!(f, "Challenge mismatch"),
-            AuthError::InvalidSignature => write!(f, "Invalid signature"),
-            AuthError::NotSuperAdmin => write!(f, "User is not a super admin"),
-            AuthError::Unauthorized(msg) => write!(f, "Unauthorized: {}", msg),
-        }
-    }
-}
-
-impl ResponseError for AuthError {
-    fn status_code(&self) -> StatusCode {
-        match self {
-            AuthError::Database(_) => StatusCode::INTERNAL_SERVER_ERROR,
-            AuthError::TokenCreation(_) => StatusCode::INTERNAL_SERVER_ERROR,
-            AuthError::ChallengeNotFound => StatusCode::UNAUTHORIZED,
-            AuthError::ChallengeMismatch => StatusCode::UNAUTHORIZED,
-            AuthError::InvalidSignature => StatusCode::UNAUTHORIZED,
-            AuthError::NotSuperAdmin => StatusCode::FORBIDDEN,
-            AuthError::Unauthorized(_) => StatusCode::UNAUTHORIZED,
-        }
-    }
-
-    fn error_response(&self) -> HttpResponse {
-        let (error_msg, code) = match self {
-            AuthError::Database(_) => ("DB error", "DB_ERROR"),
-            AuthError::TokenCreation(_) => ("Failed to create token", "TOKEN_CREATION_FAILED"),
-            AuthError::ChallengeNotFound => {
-                ("No Challenge found or expired", "CHALLENGE_NOT_FOUND")
-            }
-            AuthError::ChallengeMismatch => ("Challenge mismatch", "CHALLENGE_MISMATCH"),
-            AuthError::InvalidSignature => ("Invalid signature", "INVALID_SIGNATURE"),
-            AuthError::NotSuperAdmin => ("Not a super admin", "NOT_SUPER_ADMIN"),
-            AuthError::Unauthorized(msg) => (msg.as_str(), "UNAUTHORIZED"),
-        };
-
-        HttpResponse::build(self.status_code()).json(json!({
-            "error": error_msg,
-            "code": code,
-        }))
-    }
-}
-
-impl From<sqlx::Error> for AuthError {
-    fn from(error: sqlx::Error) -> Self {
-        // Note: 'from' should be lowercase
-        tracing::error!("Database error occurred: {:?}", error);
-        AuthError::Database(error)
-    }
-}
-
 // Verify Challenge
 pub async fn verify_challenge(
     store: &ChallengeStore,
     form: &VerifyLoginRequest,
-) -> Result<(), AuthError> {
+) -> Result<(), ApiError> {
     println!("Verifying challenge for npub: {}", form.npub);
 
     let mut challenges = store
@@ -919,21 +812,21 @@ pub async fn verify_challenge(
 
     let challenge = challenges
         .remove(&form.npub)
-        .ok_or(AuthError::ChallengeNotFound)?;
+        .ok_or(ApiError::ChallengeNotFound)?;
 
     if form.event.content != challenge {
-        return Err(AuthError::ChallengeMismatch);
+        return Err(ApiError::ChallengeMismatch);
     }
 
     if !verify_signature(&form.event, &form.signature) {
-        return Err(AuthError::InvalidSignature);
+        return Err(ApiError::InvalidSignature);
     }
 
     Ok(())
 }
 
 // Try lookup user by npub
-pub async fn get_or_create_user(pool: &sqlx::PgPool, npub: &str) -> Result<UserInfo, AuthError> {
+pub async fn get_or_create_user(pool: &sqlx::PgPool, npub: &str) -> Result<UserInfo, ApiError> {
     if let Some(user) = sqlx::query_as!(
         UserInfo,
         "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url FROM users WHERE npub = $1",
@@ -961,7 +854,7 @@ pub async fn issue_token(
     pool: &sqlx::PgPool,
     user: &UserInfo,
     role: &str,
-) -> Result<(String, String), AuthError> {
+) -> Result<(String, String), ApiError> {
     let access_token = create_jwt(
         user.npub.clone(),
         user.id,
@@ -969,7 +862,7 @@ pub async fn issue_token(
         TokenType::Access,
         user.approval_status.clone(),
     )
-    .map_err(|_| AuthError::TokenCreation("Failed to create access token".into()))?;
+    .map_err(|_| ApiError::TokenCreation("Failed to create access token".into()))?;
 
     let refresh_token = create_jwt(
         user.npub.clone(),
@@ -978,11 +871,11 @@ pub async fn issue_token(
         TokenType::Refresh,
         user.approval_status.clone(),
     )
-    .map_err(|_| AuthError::TokenCreation("Failed to create refresh token".into()))?;
+    .map_err(|_| ApiError::TokenCreation("Failed to create refresh token".into()))?;
 
     let jti = extract_jti(&refresh_token)
         .await
-        .ok_or_else(|| AuthError::TokenCreation("Failed to extract JTI".into()))?;
+        .ok_or_else(|| ApiError::TokenCreation("Failed to extract JTI".into()))?;
 
     let expiration = Utc::now() + ChronoDuration::days(30);
     let created_at = Utc::now();

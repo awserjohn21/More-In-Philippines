@@ -31,16 +31,61 @@ use crate::components::structs::auth::{
     UserInfo,
 };
 use crate::components::database::database_query::create_room_for_user;
-use crate::components::authentication::global_auth::{error_response, verify_challenge, get_or_create_user, issue_token, build_refresh_cookie, claims_from_req, AuthError};
+use crate::components::authentication::global_auth::{error_response, verify_challenge, get_or_create_user, issue_token, build_refresh_cookie, claims_from_req};
+use crate::components::services::approval_cache::ApprovalCache;
+
+/// Single source of truth for "is this user id an approved lawyer?".
+///
+/// `is_lawyer = true` is part of the predicate, not just `approval_status`: a row that
+/// was never promoted to lawyer must not pass no matter what its approval_status says.
+/// That matters because `get_or_create_user` inserts brand-new users as
+/// (is_lawyer = false, approval_status = 'approved'), so any npub that hits
+/// /login/verify_lawyer gets a role="lawyer" token whose status already reads
+/// "approved". Filtering here means such a row yields no match and is denied.
+///
+/// Deliberately a live DB read rather than a JWT claim — `Claims.approval_status` is a
+/// snapshot from login and won't reflect an approval (or a revocation) that happened
+/// since the token was issued.
+///
+/// Returns `Ok(false)` for "definitively not approved" and `Err` for "couldn't tell";
+/// callers must keep those distinct (403 vs. 500) and never collapse an error into a
+/// deny-or-allow decision.
+pub async fn is_approved_lawyer(pool: &sqlx::PgPool, user_id: i32) -> Result<bool, sqlx::Error> {
+    let status = sqlx::query_scalar!(
+        "SELECT approval_status FROM users WHERE id = $1 AND is_lawyer = true",
+        user_id
+    )
+    .fetch_optional(pool)
+    .await?;
+
+    Ok(matches!(status, Some(s) if s == "approved"))
+}
+
+/// Same predicate as [`is_approved_lawyer`], fronted by a short-TTL cache so hot guarded
+/// paths (calendar polling, every chat send) don't pay a DB round-trip per request. See
+/// [`ApprovalCache`] for the staleness tradeoff and invalidation on approve/reject.
+pub async fn is_approved_lawyer_cached(
+    cache: &ApprovalCache,
+    pool: &sqlx::PgPool,
+    user_id: i32,
+) -> Result<bool, sqlx::Error> {
+    if let Some(cached) = cache.get(user_id) {
+        return Ok(cached);
+    }
+
+    let approved = is_approved_lawyer(pool, user_id).await?;
+    cache.set(user_id, approved);
+    Ok(approved)
+}
 
 /// `middleware::from_fn` guard for scopes that require an *approved* lawyer.
 ///
-/// Checks the caller's role is `lawyer`, then does a fresh per-request DB lookup
-/// confirming the row is both `is_lawyer = true` and `approval_status = 'approved'`
-/// — deliberately not read from the JWT, since the token's claims are minted at
-/// login and won't reflect an approval (or a promotion) that happened after the
-/// token was issued. Checking the DB on every request means approval unlocks
-/// access immediately, with no re-login or token-refresh delay.
+/// Checks the caller's role is `lawyer`, then confirms the row is both `is_lawyer = true`
+/// and `approval_status = 'approved'` via [`is_approved_lawyer_cached`] — deliberately not
+/// read from the JWT, since the token's claims are minted at login and won't reflect an
+/// approval (or a promotion) that happened after the token was issued. The short-TTL cache
+/// means approval unlocks access within one TTL window, with no re-login or token-refresh
+/// delay, while avoiding a DB round-trip on every single guarded request.
 ///
 /// Only proves the caller is an approved lawyer — it does NOT prove the caller
 /// owns the specific resource in the URL path (e.g. a lawyer-owned approval
@@ -75,21 +120,8 @@ pub async fn require_approved_lawyer_role(
         return Ok(req.into_response(resp).map_into_boxed_body());
     }
 
-    // `is_lawyer = true` is part of the predicate, not just `approval_status`: a row that
-    // was never promoted to lawyer must not pass this guard no matter what its
-    // approval_status says. That matters because `get_or_create_user` inserts brand-new
-    // users as (is_lawyer = false, approval_status = 'approved'), so any npub that hits
-    // /login/verify_lawyer gets a role="lawyer" token whose status already reads
-    // "approved". Filtering here means such a row yields no match and falls into the
-    // deny arm below.
-    let pool = req.app_data::<web::Data<sqlx::PgPool>>().cloned();
-    let approval_status = match pool {
-        Some(pool) => sqlx::query_scalar!(
-            "SELECT approval_status FROM users WHERE id = $1 AND is_lawyer = true",
-            claims.user_id
-        )
-        .fetch_optional(pool.get_ref())
-        .await,
+    let pool = match req.app_data::<web::Data<sqlx::PgPool>>().cloned() {
+        Some(pool) => pool,
         None => {
             error!(user_id = claims.user_id, "[AUTH] missing PgPool app_data for approved-lawyer guard");
             let resp = error_response(StatusCode::INTERNAL_SERVER_ERROR, "Server misconfiguration", "SERVER_ERROR");
@@ -97,9 +129,18 @@ pub async fn require_approved_lawyer_role(
         }
     };
 
-    match approval_status {
-        Ok(Some(status)) if status == "approved" => {}
-        Ok(_) => {
+    let cache = match req.app_data::<web::Data<ApprovalCache>>().cloned() {
+        Some(cache) => cache,
+        None => {
+            error!(user_id = claims.user_id, "[AUTH] missing ApprovalCache app_data for approved-lawyer guard");
+            let resp = error_response(StatusCode::INTERNAL_SERVER_ERROR, "Server misconfiguration", "SERVER_ERROR");
+            return Ok(req.into_response(resp).map_into_boxed_body());
+        }
+    };
+
+    match is_approved_lawyer_cached(cache.get_ref(), pool.get_ref(), claims.user_id).await {
+        Ok(true) => {}
+        Ok(false) => {
             warn!(user_id = claims.user_id, "[AUTH] lawyer access denied (not approved)");
             let resp = error_response(StatusCode::FORBIDDEN, "Lawyer account not yet approved", "LAWYER_NOT_APPROVED");
             return Ok(req.into_response(resp).map_into_boxed_body());
@@ -118,15 +159,11 @@ pub async fn require_approved_lawyer_role(
 ///
 /// Similar to client login, but assigns the "lawyer" role. If the user is not
 /// already marked as a lawyer in the DB, it returns a `needs_verification` status.
-/// Verifies a lawyer login request.
-///
-/// Similar to client login, but assigns the "lawyer" role. If the user is not
-/// already marked as a lawyer in the DB, it returns a `needs_verification` status.
 pub async fn verify_lawyer_login(
     pool: web::Data<sqlx::PgPool>,
     store: web::Data<ChallengeStore>,
     form: web::Json<VerifyLoginRequest>,
-) -> Result<HttpResponse, AuthError> {
+) -> Result<HttpResponse, ApiError> {
     tracing::info!(form_npub = %form.npub, "Verifying (lawyer) challenge for npub.");
 
     // Challenge
@@ -183,10 +220,15 @@ pub async fn verify_lawyer_login(
         _ => {} // "approved" — fall through to dashboard
     }
 
-    // Activate room for verified lawyers
-    let _ = sqlx::query!("UPDATE rooms SET active = TRUE WHERE room_id = $1", user.id)
+    // Activate room for verified lawyers. Failure here must not turn an otherwise valid
+    // login into a 500 — log and continue, matching how promote_user treats a failed
+    // create_room_for_user call.
+    if let Err(e) = sqlx::query!("UPDATE rooms SET active = TRUE WHERE room_id = $1", user.id)
         .execute(pool.get_ref())
-        .await?;
+        .await
+    {
+        error!(error = ?e, user_id = user.id, "failed to activate room during lawyer login");
+    }
 
     Ok(HttpResponse::Ok()
         .cookie(refresh_cookie)

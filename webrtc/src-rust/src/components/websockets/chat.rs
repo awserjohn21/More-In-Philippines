@@ -30,7 +30,9 @@ use tracing::{error, info, warn};
 use sqlx::PgPool;
 
 use crate::components::api::chat::get_or_create_conversation;
+use crate::components::authentication::chat_auth::chat_access_allowed;
 use crate::components::authentication::global_auth::decode_access_token;
+use crate::components::services::approval_cache::ApprovalCache;
 use crate::components::services::message_crypto::{self, ChatKey, ENC_VERSION};
 
 /// Server-to-client ping cadence (browsers auto-respond to Ping frames).
@@ -444,6 +446,7 @@ pub async fn ws_dm(
     manager: web::Data<Addr<ChatManager>>,
     pool: web::Data<PgPool>,
     key: web::Data<ChatKey>,
+    approval_cache: web::Data<ApprovalCache>,
 ) -> HttpResponse {
     let peer_npub = path.into_inner();
 
@@ -461,6 +464,27 @@ pub async fn ws_dm(
             "error": "Access token required.", "code": "WRONG_TOKEN_TYPE"
         }));
     }
+
+    // Same policy the /api/chat scope enforces via `require_chat_participant`, applied
+    // inline because this route is registered at the App root and upgrades the connection
+    // itself. Gating only the REST paths would be theater — a rejected lawyer blocked from
+    // POST /api/chat/send can otherwise just open this socket and send over it.
+    match chat_access_allowed(pool.get_ref(), approval_cache.get_ref(), &claims).await {
+        Ok(true) => {}
+        Ok(false) => {
+            warn!(user_id = claims.user_id, role = %claims.role, "[chat-ws] websocket rejected: chat access denied");
+            return HttpResponse::Forbidden().json(json!({
+                "error": "You are not authorized to use chat.", "code": "CHAT_ACCESS_DENIED"
+            }));
+        }
+        Err(e) => {
+            error!(error = ?e, user_id = claims.user_id, "[chat-ws] chat access check failed");
+            return HttpResponse::InternalServerError().json(json!({
+                "error": "Could not verify chat access.", "code": "DB_ERROR"
+            }));
+        }
+    }
+
     let my_user_id = claims.user_id;
 
     let peer = sqlx::query!("SELECT id FROM users WHERE npub = $1", peer_npub)

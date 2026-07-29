@@ -12,7 +12,7 @@ use sqlx::PgPool;
 use tracing::error;
 
 use crate::components::authentication::global_auth::{
-    check_auth_bearer, create_jwt, extract_jti,
+    check_auth_bearer, create_jwt, error_response, extract_jti,
 };
 use crate::components::enums::auth::TokenType;
 use crate::components::errors::ApiError;
@@ -28,10 +28,6 @@ use actix_web::cookie::{
 
 const VALID_INVITED_ROLES: &[&str] = &["tech_admin", "paralegal"];
 const TOKEN_BYTES: usize = 32;
-
-fn error_response(status: actix_web::http::StatusCode, error: &str, code: &str) -> HttpResponse {
-    HttpResponse::build(status).json(serde_json::json!({ "error": error, "code": code }))
-}
 
 fn hash_token(raw_token: &str) -> String {
     let mut hasher = Sha256::new();

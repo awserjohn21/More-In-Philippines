@@ -1,10 +1,10 @@
-use actix_web::{web, HttpRequest, HttpResponse, HttpMessage};
+use actix_web::{http::StatusCode, web, HttpMessage, HttpRequest, HttpResponse};
 use tracing::{error, warn};
 
 use crate::components::errors::ApiError;
 use crate::components::structs::auth::{VerifyLoginRequest, ChallengeStore, Claims, UserInfo};
 use crate::components::authentication::global_auth::{
-    error_response, verify_challenge, issue_token, build_refresh_cookie, claims_from_req, AuthError
+    error_response, verify_challenge, issue_token, build_refresh_cookie, claims_from_req
 };
 
 /// `middleware::from_fn` guard for scopes that require the `super_admin` role.
@@ -23,20 +23,14 @@ pub async fn require_super_admin_role(
     let claims = match maybe_claims {
         Some(c) => c,
         None => {
-            let resp = HttpResponse::Unauthorized().json(serde_json::json!({
-                "error": "Authentication required",
-                "code": "UNAUTHORIZED"
-            }));
+            let resp = error_response(StatusCode::UNAUTHORIZED, "Authentication required", "UNAUTHORIZED");
             return Ok(req.into_response(resp).map_into_boxed_body());
         }
     };
 
     if claims.role != "super_admin" {
         warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] super admin access denied");
-        let resp = HttpResponse::Forbidden().json(serde_json::json!({
-            "error": "Super admin access required",
-            "code": "FORBIDDEN"
-        }));
+        let resp = error_response(StatusCode::FORBIDDEN, "Super admin access required", "FORBIDDEN");
         return Ok(req.into_response(resp).map_into_boxed_body());
     }
 
@@ -62,10 +56,7 @@ pub async fn require_super_admin_or_paralegal(
 
     if claims.role != "super_admin" && claims.role != "paralegal" {
         warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] super admin/paralegal access denied");
-        let resp = HttpResponse::Forbidden().json(serde_json::json!({
-            "error": "Super admin or paralegal access required",
-            "code": "FORBIDDEN"
-        }));
+        let resp = error_response(StatusCode::FORBIDDEN, "Super admin or paralegal access required", "FORBIDDEN");
         return Ok(req.into_response(resp).map_into_boxed_body());
     }
 
@@ -80,7 +71,7 @@ pub async fn verify_super_admin_login(
     pool: web::Data<sqlx::PgPool>,
     store: web::Data<ChallengeStore>,
     form: web::Json<VerifyLoginRequest>,
-) -> Result<HttpResponse, AuthError> {
+) -> Result<HttpResponse, ApiError> {
     verify_challenge(&store, &form).await?;
 
     let user = sqlx::query_as!(
@@ -90,10 +81,10 @@ pub async fn verify_super_admin_login(
     )
     .fetch_optional(pool.get_ref())
     .await?
-    .ok_or(AuthError::NotSuperAdmin)?;
+    .ok_or(ApiError::NotSuperAdmin)?;
 
     if !user.is_super_admin {
-            return Err(AuthError::NotSuperAdmin);
+            return Err(ApiError::NotSuperAdmin);
     }
 
     // TOKENS
