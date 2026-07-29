@@ -27,6 +27,7 @@ interface PaymentModalProps {
 	isOpen: boolean;
 	onClose: () => void;
     onStepChange?: (step: PaymentStep) => void; //track changes in step
+    onSlotReleased?: () => void;
 	lawyerId: string;
 	lawyerNpub?: string | null; //NEW: persisted so the return page can message the lawyer
 	selectedDate: Date | null;
@@ -103,6 +104,7 @@ export default function PaymentModal({
 	isOpen,
 	onClose,
     onStepChange,
+    onSlotReleased,
 	lawyerId,
 	lawyerNpub,
 	selectedDate,
@@ -357,15 +359,38 @@ export default function PaymentModal({
 
     // Re-arranged payment checkout into two branches: Lightning payment and BTCPay invoice/payment redirect to the hosted checkout.
 
-    const handleProceedToPayment = () => {
+    const handleProceedToPayment = async () => {
         if (!agreeToTerms) return;
+        if (!ctxStartISO || !ctxEndISO) return;
+        // Claim the slot when payment actually starts -> similar to concert ticket systems.
+        try {
+            const res = await api.post("/db_api/reserve_slot", {
+                lawyer_id: parseInt(lawyerId, 10),
+                start_time: ctxStartISO,
+                end_time: ctxEndISO,
+            });
+            if (res.data?.status === "already_booked") {
+                setErrorMessage("You've already booked this time slot.");
+                setStep("error"); return;
+            }
+        } catch (err) {
+            const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+            if (status === 409) { setSlotProblem("taken"); setStep("slot-unavailable"); return; }
+            if (status === 400) { setSlotProblem("expired"); setStep("slot-unavailable"); return; }
+            console.error("reserve_slot failed:", err);
+            setErrorMessage("Failed to reserve this slot. Please try again.");
+            setStep("error");
+            releaseHold();
+            onSlotReleased?.();
+            return;
+        }
         if (isOnchain) startOnchainNewTab();
         else setStep('lightning');            // LightningPaymentModal mounts + generates invoice
         };
 
     // LIGHTNING: persist for resume when the invoice id arrives, then on paid → return view
     const onLightningInvoice = (invoiceId: number) => {
-        paymentStartedRef.current = true;
+        // no paymentStartedRef hold - all lightning invoices reset every time.
         persistPendingPayment(buildCtx('lightning', invoiceId));
     };
     const onLightningPaid = (invoiceId: number) => { confirmedRef.current = true; setReturnCtx(buildCtx('lightning', invoiceId)); setStep('return'); };
@@ -675,7 +700,11 @@ export default function PaymentModal({
                 onInvoiceCreated={onLightningInvoice}
                 onPaid={onLightningPaid}
                 onError={(m) => { setErrorMessage(m); setStep("error"); }}
-                onBack={() => { clearPendingPayment(lawyerId); setStep("btcpay-method");}}
+                onBack={() => { 
+                    paymentStartedRef.current = false;
+                    void releaseHold(); // frees the slot
+                    clearPendingPayment(lawyerId); 
+                    setStep("btcpay-method");}}
             />
             )}
 
