@@ -326,14 +326,30 @@ fn refresh_cookie_name_for_role(role: &str) -> &'static str {
     }
 }
 
-/// Pulls the `Claims` inserted by `bearer_auth_middleware`. Safe to unwrap:
-/// the middleware rejects the request before any handler it wraps runs if
-/// the claims aren't present. Shared by every module whose routes are
-/// wrapped with `bearer_auth_middleware` (chat REST handlers, this module's).
-pub fn claims_from_req(req: &HttpRequest) -> Claims {
-    req.extensions().get::<Claims>().cloned().expect(
-        "Claims missing from request extensions — is this route wrapped with bearer_auth_middleware?",
-    )
+/// Pulls the `Claims` inserted by `bearer_auth_middleware`. Returns
+/// `ApiError::Unauthorized` if the claims aren't present — e.g. if this is
+/// ever called for a route not wrapped with `bearer_auth_middleware`. Shared
+/// by the `Claims` `FromRequest` impl below and the `middleware::from_fn`
+/// role guards, which run before extraction and can't use the extractor.
+pub fn claims_from_req(req: &HttpRequest) -> Result<Claims, ApiError> {
+    req.extensions().get::<Claims>().cloned().ok_or_else(|| {
+        ApiError::Unauthorized(
+            "Claims missing from request extensions — is this route wrapped with bearer_auth_middleware?".into(),
+        )
+    })
+}
+
+/// Lets handlers take `claims: Claims` directly as a parameter instead of
+/// taking `req: HttpRequest` and calling `claims_from_req(&req)` manually.
+/// Extraction failure short-circuits before the handler body runs, so
+/// handlers never need to handle the "missing claims" case themselves.
+impl actix_web::FromRequest for Claims {
+    type Error = ApiError;
+    type Future = std::future::Ready<Result<Self, Self::Error>>;
+
+    fn from_request(req: &HttpRequest, _payload: &mut actix_web::dev::Payload) -> Self::Future {
+        std::future::ready(claims_from_req(req))
+    }
 }
 
 /// Deactivates the user's room and logs them out.
@@ -341,13 +357,12 @@ pub fn claims_from_req(req: &HttpRequest) -> Claims {
 /// Extracts user identity from the JWT, sets their room to inactive in the DB,
 /// and clears the `refresh_token` cookie.
 pub async fn logout_user(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>,
 ) -> Result<HttpResponse, ApiError> {
     // Bearer token identity is validated by `bearer_auth_middleware` before this
     // handler runs; namespaced sessions send the access token in the Authorization
     // header, not the legacy refresh_token cookie that check_auth reads.
-    let claims = claims_from_req(&req);
 
     // Use claims.sub (user_id) to deactivate the room
     sqlx::query!(
@@ -573,9 +588,7 @@ pub async fn verify_token(req: HttpRequest) -> Result<HttpResponse, ApiError> {
 /// Actix-web handler to verify a Bearer token.
 /// 
 /// Returns a JSON response with user information if the token is valid.
-pub async fn verify_bearer(req: HttpRequest) -> impl Responder {
-    let claims = claims_from_req(&req);
-
+pub async fn verify_bearer(claims: Claims) -> impl Responder {
     HttpResponse::Ok().json(serde_json::json!({
         "message": "Authorized access",
         "user_id": claims.sub,

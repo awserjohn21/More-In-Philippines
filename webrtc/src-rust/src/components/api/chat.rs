@@ -7,13 +7,13 @@
 //! leaves the server. Error responses follow the `{error, code, details}` shape.
 
 use actix::Addr;
-use actix_web::{web, HttpRequest, HttpResponse, Responder};
+use actix_web::{web, HttpResponse, Responder};
 use serde::Deserialize;
 use serde_json::json;
 use sqlx::PgPool;
 use tracing::error;
 
-use crate::components::authentication::global_auth::claims_from_req;
+use crate::components::structs::auth::Claims;
 use crate::components::services::message_crypto::{self, ChatKey};
 use crate::components::websockets::chat::{ChatManager, DeliverMessage};
 
@@ -92,11 +92,10 @@ async fn ensure_participant(
 /// GET /api/chat/conversations — list the caller's conversations with peer info,
 /// last-activity timestamp, unread count, and a decrypted last-message preview.
 pub async fn list_conversations(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<PgPool>,
     key: web::Data<ChatKey>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
     let me = claims.user_id;
 
     let rows = sqlx::query!(
@@ -180,13 +179,12 @@ pub struct HistoryQuery {
 /// GET /api/chat/conversations/{id}/messages — paginated, decrypted history.
 /// Newest-first keyset pagination; response messages are oldest-first.
 pub async fn list_messages(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<PgPool>,
     key: web::Data<ChatKey>,
     path: web::Path<i64>,
     query: web::Query<HistoryQuery>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
     let conversation_id = path.into_inner();
 
     if let Err(resp) = ensure_participant(pool.get_ref(), conversation_id, claims.user_id).await {
@@ -264,12 +262,11 @@ pub struct MarkReadBody {
 
 /// POST /api/chat/conversations/{id}/read — mark messages addressed to the caller as read.
 pub async fn mark_read(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<PgPool>,
     path: web::Path<i64>,
     body: Option<web::Json<MarkReadBody>>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
     let conversation_id = path.into_inner();
     let up_to = body.and_then(|b| b.up_to_message_id);
 
@@ -317,13 +314,12 @@ pub struct SendBody {
 /// (e.g. booking/payment notifications) that don't hold a chat WebSocket. The
 /// interactive client/lawyer panels send over the WebSocket instead.
 pub async fn send_message(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<PgPool>,
     key: web::Data<ChatKey>,
     manager: web::Data<Addr<ChatManager>>,
     body: web::Json<SendBody>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
     let sender = claims.user_id;
 
     let text = body.body.trim();
@@ -450,11 +446,10 @@ pub async fn send_message(
 /// GET /api/chat/conversations/with/{peer_npub} — resolve (or create) the
 /// conversation id for the caller and a peer identified by npub.
 pub async fn conversation_with(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<PgPool>,
     path: web::Path<String>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
     let peer_npub = path.into_inner();
 
     let peer = sqlx::query!("SELECT id FROM users WHERE npub = $1", peer_npub)

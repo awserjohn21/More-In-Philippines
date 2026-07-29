@@ -1,4 +1,4 @@
-use actix_web::{web, HttpRequest, HttpResponse};
+use actix_web::{web, HttpRequest, HttpResponse, ResponseError};
 
 use jsonwebtoken::{encode, EncodingKey, Header, decode, DecodingKey, Validation};
 use chrono;
@@ -24,13 +24,14 @@ use std::time::Duration as StdDuration;
 use crate::components::errors::ApiError;
 
 use crate::components::structs::auth::{
-    Base64Request, 
+    Base64Request,
+    Claims,
     CustomMetadata,
     VerifyLoginRequest,
-    ChallengeStore, 
-    InnerData, 
-    OuterResponse, 
-    Payload, 
+    ChallengeStore,
+    InnerData,
+    OuterResponse,
+    Payload,
     NostrEventPayload,
     VerificationResponse,
     UserInfo,
@@ -54,7 +55,10 @@ pub async fn require_lawyer_role(
     req: actix_web::dev::ServiceRequest,
     next: actix_web::middleware::Next<impl actix_web::body::MessageBody + 'static>,
 ) -> Result<actix_web::dev::ServiceResponse<actix_web::body::BoxBody>, actix_web::Error> {
-    let claims = claims_from_req(req.request());
+    let claims = match claims_from_req(req.request()) {
+        Ok(c) => c,
+        Err(e) => return Ok(req.into_response(e.error_response()).map_into_boxed_body()),
+    };
 
     if claims.role != "lawyer" {
         warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] lawyer access denied");
@@ -249,12 +253,11 @@ pub async fn verify_lawyer_login(
 /// Sets `is_lawyer = true` in the DB and creates a dedicated room for them.
 /// Returns an error if the user is not found or is already a lawyer.
 pub async fn promote_user(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>,
 ) -> Result<HttpResponse, ApiError> {
     // Bearer token identity, not the request body — the caller can only ever
     // promote themselves, never an npub someone else supplies.
-    let claims = claims_from_req(&req);
 
     // 🔍 Lookup user
     debug!(npub = %claims.sub, "promoting user");

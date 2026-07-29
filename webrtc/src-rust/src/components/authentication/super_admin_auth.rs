@@ -1,4 +1,4 @@
-use actix_web::{web, HttpResponse};
+use actix_web::{web, HttpResponse, ResponseError};
 use actix_web::cookie::{Cookie, SameSite, time::{OffsetDateTime, Duration}};
 use chrono::{Utc, Duration as ChronoDuration};
 use tracing::{error, warn};
@@ -121,7 +121,10 @@ pub async fn require_super_admin_role(
     req: actix_web::dev::ServiceRequest,
     next: actix_web::middleware::Next<impl actix_web::body::MessageBody + 'static>,
 ) -> Result<actix_web::dev::ServiceResponse<actix_web::body::BoxBody>, actix_web::Error> {
-    let claims = claims_from_req(req.request());
+    let claims = match claims_from_req(req.request()) {
+        Ok(c) => c,
+        Err(e) => return Ok(req.into_response(e.error_response()).map_into_boxed_body()),
+    };
 
     if claims.role != "super_admin" {
         warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] super admin access denied");
@@ -147,7 +150,10 @@ pub async fn require_super_admin_or_paralegal(
     req: actix_web::dev::ServiceRequest,
     next: actix_web::middleware::Next<impl actix_web::body::MessageBody + 'static>,
 ) -> Result<actix_web::dev::ServiceResponse<actix_web::body::BoxBody>, actix_web::Error> {
-    let claims = claims_from_req(req.request());
+    let claims = match claims_from_req(req.request()) {
+        Ok(c) => c,
+        Err(e) => return Ok(req.into_response(e.error_response()).map_into_boxed_body()),
+    };
 
     if claims.role != "super_admin" && claims.role != "paralegal" {
         warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] super admin/paralegal access denied");

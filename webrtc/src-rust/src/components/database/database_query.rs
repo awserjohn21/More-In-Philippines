@@ -1,9 +1,9 @@
 use actix_web::{web, HttpRequest, HttpResponse, Responder};
 use serde::Deserialize;
 
-use crate::components::authentication::global_auth::{check_auth_bearer, claims_from_req};
+use crate::components::authentication::global_auth::check_auth_bearer;
 use crate::components::errors::ApiError;
-use crate::components::structs::auth::{LawyerInfo, UserInfo};
+use crate::components::structs::auth::{Claims, LawyerInfo, UserInfo};
 use crate::components::structs::database::{
     CalendarSlot, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithNpub, NewUnavailableSlot, RescheduleSlotRequest, RoomInfo, NewBookedSlot, ProBonoDocs
 };
@@ -329,10 +329,9 @@ pub async fn get_lawyer_unavailable_slots(
 /// 
 /// Intended for use in the lawyer's admin dashboard. Requires Bearer authentication.
 pub async fn get_my_unavailable_slots(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>,
 ) -> Result<HttpResponse, ApiError> {
-    let claims = claims_from_req(&req);
     let lawyer_id = claims.user_id;
 
     info!(lawyer_id, "fetching unavailable slots for authenticated lawyer");
@@ -409,11 +408,10 @@ pub async fn get_my_unavailable_slots(
 ///
 /// Takes a JSON body with `start_time`, `end_time`, and `reason`. Requires Bearer authentication and lawyer role.
 pub async fn add_unavailable_slot(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>,
     slot: web::Json<NewUnavailableSlot>,
 ) -> Result<HttpResponse, ApiError> {
-    let claims = claims_from_req(&req);
     let owner_user_id = f64::from(claims.user_id) as i64;
 
     // Validate and default event_type
@@ -450,11 +448,10 @@ pub async fn add_unavailable_slot(
 ///
 /// Creates a new entry in `lawyer_time_slots` with status 'booked'. Requires Bearer authentication.
 pub async fn add_booked_slot(
-    req: HttpRequest,
+    claims: Claims,
     slot: web::Json<NewBookedSlot>,
     pool: web::Data<sqlx::PgPool>,
 ) -> Result<HttpResponse, ApiError> {
-    let claims = claims_from_req(&req);
     let client_id = f64::from(claims.user_id) as i64;
 
     // Verify the lawyer exists and is actually a lawyer
@@ -503,11 +500,10 @@ pub async fn add_booked_slot(
 /// 
 /// Returns a list of `LawyerTimeSlot` objects with status 'booked'. Requires Bearer authentication.
 pub async fn get_user_bookings_from_a_lawyer(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>,
     lawyer_id: web::Path<i32>,
 ) -> Result<HttpResponse, ApiError> {
-    let claims = claims_from_req(&req);
     let client_id = claims.user_id;
 
     info!(lawyer_id = *lawyer_id, client_id, "fetching booked slots for lawyer and client");
@@ -536,12 +532,11 @@ pub async fn get_user_bookings_from_a_lawyer(
 ///
 /// Requires Bearer authentication and lawyer role. Validates that end_time > start_time before querying the database.
 pub async fn update_unavailable_slot(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>,
     slot_id: web::Path<i64>,
     body: web::Json<RescheduleSlotRequest>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
     let owner_user_id = f64::from(claims.user_id) as i64;
 
     // Validate time range before hitting the database
@@ -588,11 +583,10 @@ pub async fn update_unavailable_slot(
 /// Sets the slot's status to 'cancelled' instead of hard-deleting it, preserving audit history.
 /// Requires Bearer authentication and lawyer role.
 pub async fn cancel_unavailable_slot(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>,
     slot_id: web::Path<i64>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
     let owner_user_id = f64::from(claims.user_id) as i64;
 
     let result = sqlx::query!(
@@ -629,10 +623,9 @@ pub async fn cancel_unavailable_slot(
 /// Returns a list of `LawyerTimeSlot` objects with status 'booked', ordered by start_time.
 /// Requires Bearer authentication.
 pub async fn get_my_bookings(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
     let lawyer_id = f64::from(claims.user_id) as i64;
 
     let result = sqlx::query_as!(
@@ -660,11 +653,10 @@ pub async fn get_my_bookings(
 
 /// Marks a booking as confirmed by the attorney.
 pub async fn confirm_booking(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>,
     slot_id: web::Path<i64>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
     let lawyer_id = f64::from(claims.user_id) as i64;
     let id = slot_id.into_inner();
 
@@ -700,11 +692,10 @@ pub async fn confirm_booking(
 
 /// Declines a booking by the attorney (marks as cancelled).
 pub async fn decline_booking(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>,
     slot_id: web::Path<i64>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
     let lawyer_id = f64::from(claims.user_id) as i64;
     let id = slot_id.into_inner();
 

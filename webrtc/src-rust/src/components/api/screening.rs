@@ -1,9 +1,9 @@
-use actix_web::{web, HttpRequest, HttpResponse};
+use actix_web::{web, HttpResponse};
 use sqlx::{Postgres, QueryBuilder};
 use tracing::error;
 
-use crate::components::authentication::global_auth::claims_from_req;
 use crate::components::errors::ApiError;
+use crate::components::structs::auth::Claims;
 use crate::components::structs::screening::{
     CreateSubmissionRequest, ListSubmissionsQuery, ScreeningSubmission, UpdateDecisionRequest,
 };
@@ -13,12 +13,10 @@ fn is_valid_status(status: &str) -> bool {
 }
 
 pub async fn create_screening_submission(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>,
     payload: web::Json<CreateSubmissionRequest>,
 ) -> Result<HttpResponse, ApiError> {
-    let claims = claims_from_req(&req);
-
     if claims.role != "client" {
         return Err(ApiError::Forbidden("Only clients can create screening submissions".into()));
     }
@@ -85,12 +83,10 @@ pub async fn create_screening_submission(
 }
 
 pub async fn list_screening_submissions(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>,
     query: web::Query<ListSubmissionsQuery>,
 ) -> Result<HttpResponse, ApiError> {
-    let claims = claims_from_req(&req);
-
     let role = query.role.trim().to_lowercase();
     if role != "client" && role != "lawyer" {
         return Err(ApiError::BadRequest("role must be either 'client' or 'lawyer'".into()));
@@ -149,12 +145,11 @@ pub async fn list_screening_submissions(
 }
 
 pub async fn update_screening_decision(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>,
     path: web::Path<i64>,
     payload: web::Json<UpdateDecisionRequest>,
 ) -> Result<HttpResponse, ApiError> {
-    let claims = claims_from_req(&req);
 
     if claims.role != "lawyer" {
         return Err(ApiError::Forbidden("Only lawyers can update screening decisions".into()));
