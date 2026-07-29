@@ -2,13 +2,13 @@
 //! underlying data endpoint keeps its own independent role guard (see
 //! `require_super_admin_or_paralegal` etc.), so this endpoint never grants access by itself.
 
-use actix_web::{web, HttpRequest, HttpResponse};
+use actix_web::{web, HttpResponse};
 use sqlx::PgPool;
 use tracing::error;
 
-use crate::components::authentication::global_auth::check_auth_bearer;
 use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
+use crate::components::structs::auth::Claims;
 use crate::components::structs::tab_permissions::{
     TabPermissionRow, UpdateTabPermissionsRequest, VALID_TAB_KEYS, VALID_TAB_ROLES,
 };
@@ -35,12 +35,10 @@ pub async fn get_tab_permissions(pool: web::Data<PgPool>) -> Result<HttpResponse
 /// disable `super_admin` x `tab_permissions` -- Host can never lock themselves out of the
 /// editor that controls this very table.
 pub async fn update_tab_permissions(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<PgPool>,
     body: web::Json<UpdateTabPermissionsRequest>,
 ) -> Result<HttpResponse, ApiError> {
-    let claims = check_auth_bearer(&req)?;
-
     for update in &body.updates {
         if !VALID_TAB_ROLES.contains(&update.role.as_str()) {
             return Err(ApiError::BadRequest(
@@ -106,11 +104,9 @@ pub async fn update_tab_permissions(
 /// GET /api/tab_permissions/me — bearer-authenticated, any role. Role is derived from the
 /// validated JWT claims, never from a client-supplied parameter (A01). UI-convenience only.
 pub async fn get_my_tab_permissions(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<PgPool>,
 ) -> Result<HttpResponse, ApiError> {
-    let claims = check_auth_bearer(&req)?;
-
     if !VALID_TAB_ROLES.contains(&claims.role.as_str()) {
         // Roles outside the dashboard-shell universe (client, lawyer) simply see no tabs.
         return Ok(HttpResponse::Ok().json(serde_json::json!({ "tab_keys": [] })));

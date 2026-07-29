@@ -3,7 +3,7 @@
 //! landing immediately logged in. Raw tokens are 32-byte CSPRNG values, shown once in the
 //! invite link and never persisted -- only their SHA-256 hash lives in `user_invites`.
 
-use actix_web::{web, HttpRequest, HttpResponse};
+use actix_web::{web, HttpResponse};
 use chrono::Utc;
 use nostr::nips::nip19::FromBech32;
 use rand::RngCore;
@@ -11,12 +11,11 @@ use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use tracing::error;
 
-use crate::components::authentication::global_auth::{
-    check_auth_bearer, create_jwt, extract_jti,
-};
+use crate::components::authentication::global_auth::{create_jwt, extract_jti};
 use crate::components::enums::auth::TokenType;
 use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
+use crate::components::structs::auth::Claims;
 use crate::components::structs::user_invites::{
     CreateInviteRequest, InviteItem, InviteMetadata, RedeemInviteRequest,
 };
@@ -57,12 +56,10 @@ fn invite_link_base() -> String {
 
 /// POST /api/superadmin/invites — create a new invite. Super Admin ("Host") only.
 pub async fn create_invite(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<PgPool>,
     body: web::Json<CreateInviteRequest>,
 ) -> Result<HttpResponse, ApiError> {
-    let claims = check_auth_bearer(&req)?;
-
     if !VALID_INVITED_ROLES.contains(&body.invited_role.as_str()) {
         return Err(ApiError::BadRequest(
             "invited_role must be one of: tech_admin, paralegal".into(),

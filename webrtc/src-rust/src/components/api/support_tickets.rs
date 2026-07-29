@@ -7,10 +7,10 @@ use sqlx::PgPool;
 use tracing::error;
 
 use crate::components::api::tech_admin_onboarding::{require_head_tech_admin, require_tech_admin};
-use crate::components::authentication::global_auth::check_auth_bearer;
 use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::services::escalation_deliverer::{deliver_escalation, EscalationContext};
+use crate::components::structs::auth::Claims;
 use crate::components::structs::support_ticket::{
     CreateTicketRequest, EscalateTicketRequest, ReassignTicketRequest, ResolveTicketRequest,
     TicketEscalationHistoryItem, TicketItem, URGENT_SEVERITIES, VALID_SEVERITIES,
@@ -105,11 +105,10 @@ const TICKET_COLUMNS: &str = "id, title, body, reporter_user_id, reporter_role, 
 /// body. `is_urgent` and `due_date` are derived server-side from `severity`, never accepted
 /// from the client.
 pub async fn create_ticket(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<PgPool>,
     body: web::Json<CreateTicketRequest>,
 ) -> Result<HttpResponse, ApiError> {
-    let claims = check_auth_bearer(&req)?;
     if claims.role != "lawyer" && claims.role != "super_admin" {
         return Err(ApiError::Forbidden("Only lawyers or super admins can file tickets".into()));
     }
