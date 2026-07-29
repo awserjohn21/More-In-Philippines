@@ -154,9 +154,9 @@ export default function Calendar() {
   const [resumePayment, setResumePayment] = useState<PendingPayment | null>(null);
 
   // ---------------------- fetchers ----------------------
-  const fetchUnavailableSlots = useCallback(async () => {
+  const fetchUnavailableSlots = useCallback(async (opts?: { silent?: boolean}) => {
     if (!lawyerId) return;
-    setLoading(true);
+    if (!opts?.silent) setLoading(true);
     setError(null);
 
     try {
@@ -208,6 +208,21 @@ export default function Calendar() {
     }
   }, [lawyerId]);
 
+  /**
+   * Refresh availability AND return to the month view. Use after an outcome that
+   * invalidates the user's current pick (slot booked, slot taken) so they re-choose
+   * from fresh data. `silent` skips the full-page skeleton.
+   */
+  const refreshToCalendarView = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      setSelectedTimeSlot("");
+      setSelectedDate(null);
+      await fetchUnavailableSlots({ silent: opts?.silent });
+      if (isClientViewer) fetchMyBookings();
+    },
+    [fetchUnavailableSlots, fetchMyBookings, isClientViewer],
+  );
+
   useEffect(() => {
     fetchUnavailableSlots();
     if (isClientViewer) {
@@ -250,7 +265,7 @@ export default function Calendar() {
             : "Your earlier payment was confirmed — your slot is booked.",
           taken ? "warning" : "success",
         );
-        fetchUnavailableSlots();
+        fetchUnavailableSlots({silent: true});
         fetchMyBookings();
       }
     } catch (e) {
@@ -380,6 +395,19 @@ export default function Calendar() {
     return "green";
   };
 
+    /** A live, resumable on-chain payment for exactly this slot — else null. */
+  const findResumableFor = (start: Date, end: Date): PendingPayment | null => {
+    if (!lawyerId) return null;
+    const rec = readPendingPayment(lawyerId);
+    if (!rec || rec.booked || rec.method !== "onchain") return null;
+    if (isPendingPaymentStale(rec)) return null;
+    if (!rec.slotStartISO || !rec.slotEndISO) return null;
+    return new Date(rec.slotStartISO).getTime() === start.getTime() &&
+           new Date(rec.slotEndISO).getTime() === end.getTime()
+      ? rec
+      : null;
+  };
+
   // ---------------------- chat ----------------------
   const scrollToBottom = () => {
     if (chatMessagesRef.current) {
@@ -462,10 +490,10 @@ export default function Calendar() {
     }
 
     setChatOpen(false);
-    // Reserve the slot BEFORE opening payment. If someone else already holds/booked it,
-    // the second client is rejected here (409) and the payment UI never opens.
-    // MOVED: reserve slot now happens inside the modal.
-
+    // Re-picking the slot you're mid-payment on reopens the waiting view instead of
+    // starting a second payment. Must set null explicitly, or a record matched earlier
+    // would hijack a different slot.
+    setResumePayment(findResumableFor(slot.startTime, slot.endTime));
     setShowPaymentModal(true);
   };
 
@@ -495,10 +523,13 @@ export default function Calendar() {
     // Auto-reload the calendar on close so a freshly booked slot appears immediately.
     // A data refetch (not window.location.reload) avoids wiping the in-memory access token.
     
-    if (step === 'return' || step === 'success' || step === 'error' || step === 'lightning'
-      || step == 'slot-unavailable'
-    ){
-      fetchUnavailableSlots();
+    if (step === 'return' || step === 'success' || step === 'slot-unavailable') {
+      void refreshToCalendarView();
+      return;
+    }
+
+    if (step === 'error' || step === 'lightning'){
+      void fetchUnavailableSlots({silent: false});
     }
     if (isClientViewer) fetchMyBookings();
   };
@@ -786,7 +817,7 @@ export default function Calendar() {
           <Alert
             severity="error"
             action={
-              <Button color="error" size="small" onClick={fetchUnavailableSlots}>
+              <Button color="error" size="small" onClick={() => fetchUnavailableSlots}>
                 Retry
               </Button>
             }
@@ -1641,7 +1672,7 @@ export default function Calendar() {
           isOpen={showPaymentModal}
           onClose={handleCloseModal}
           onStepChange={setStep}
-          onSlotReleased={fetchUnavailableSlots}
+          onSlotReleased={() => fetchUnavailableSlots({silent: true})}
           lawyerId={lawyerId}
           lawyerNpub={lawyerNpub}
           selectedDate={selectedDate}
@@ -1674,6 +1705,8 @@ export default function Calendar() {
               console.error("Failed to notify lawyer after payment:", err);
               showAlert("Payment successful, but failed to notify lawyer.", "warning");
             }
+            refreshToCalendarView();
+
           }}
         />
       )}
