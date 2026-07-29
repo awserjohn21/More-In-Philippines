@@ -35,6 +35,38 @@ pub enum ApiError {
 
     #[error("{0}")]
     Internal(String),
+
+    /// Carries a bespoke machine-readable `code` alongside the status. The variants above
+    /// derive their code from the variant name, which is fine for generic failures but too
+    /// coarse when the frontend has to branch on *why* (e.g. a 409 that means "deactivate this
+    /// account instead of deleting it" vs. any other conflict). Prefer the plain variants;
+    /// reach for this only when a caller genuinely needs to distinguish the case.
+    #[error("{message}")]
+    Coded {
+        status: StatusCode,
+        code: &'static str,
+        message: String,
+    },
+}
+
+impl ApiError {
+    /// 409 — the account has activity history, so it must be deactivated rather than deleted.
+    pub fn account_has_history(message: impl Into<String>) -> Self {
+        ApiError::Coded {
+            status: StatusCode::CONFLICT,
+            code: "ACCOUNT_HAS_HISTORY",
+            message: message.into(),
+        }
+    }
+
+    /// 403 — the account exists but has been deactivated by a Host.
+    pub fn account_deactivated(message: impl Into<String>) -> Self {
+        ApiError::Coded {
+            status: StatusCode::FORBIDDEN,
+            code: "ACCOUNT_DEACTIVATED",
+            message: message.into(),
+        }
+    }
 }
 
 impl ResponseError for ApiError {
@@ -49,6 +81,7 @@ impl ResponseError for ApiError {
             ApiError::Unprocessable(_) => StatusCode::UNPROCESSABLE_ENTITY,
             ApiError::RateLimited(_) => StatusCode::TOO_MANY_REQUESTS,
             ApiError::Upstream(_) => StatusCode::BAD_GATEWAY,
+            ApiError::Coded { status, .. } => *status,
         }
     }
 
@@ -64,6 +97,7 @@ impl ResponseError for ApiError {
             ApiError::RateLimited(_) => "RATE_LIMITED",
             ApiError::Upstream(_) => "UPSTREAM_ERROR",
             ApiError::Internal(_) => "INTERNAL_ERROR",
+            ApiError::Coded { code, .. } => code,
         };
 
         // Never leak raw DB/internal error text to the client — log it, return a generic message.

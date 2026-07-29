@@ -29,6 +29,25 @@ export function extractApiError(err: unknown): string {
   return 'An unexpected error occurred.';
 }
 
+/**
+ * Extracts the machine-readable `code` slug from an API error, for the cases where the UI has
+ * to branch on *why* a request failed rather than just show the message (e.g. distinguishing
+ * `ACCOUNT_HAS_HISTORY` from any other 409 so the caller can offer "deactivate instead").
+ *
+ * Returns `undefined` when the response carried no code — always pair it with
+ * `extractApiError` for the human-facing text rather than switching on the code alone.
+ */
+export function extractApiErrorCode(err: unknown): string | undefined {
+  if (axios.isAxiosError(err)) {
+    const data = err.response?.data;
+    if (data && typeof data === 'object' && 'code' in data) {
+      const code = (data as ApiError).code;
+      return typeof code === 'string' ? code : undefined;
+    }
+  }
+  return undefined;
+}
+
 // Create an axios instance for API calls. We don't set withCredentials here because
 // normal API calls should use the in-memory access token. Only the refresh call uses
 // the HTTP-only refresh cookie and sets withCredentials: true.

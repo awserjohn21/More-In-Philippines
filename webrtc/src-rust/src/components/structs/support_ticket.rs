@@ -24,6 +24,10 @@ pub struct PendingTechAdminItem {
     pub submission_status: Option<String>,
     pub id_card_key: Option<String>,
     pub selfie_key: Option<String>,
+    /// Set when a Host has deactivated the account: it still exists and keeps its history, but
+    /// cannot log in. Distinct from `approval_status = 'rejected'`, which is a verdict on the
+    /// original application rather than a revocation of an active account.
+    pub deactivated_at: Option<DateTime<Utc>>,
 }
 
 /// One row in the roster of already-approved Tech Admins (for the Super Admin's
@@ -35,6 +39,9 @@ pub struct TechAdminRosterItem {
     pub is_head_tech_admin: bool,
     pub full_name: Option<String>,
     pub department: Option<String>,
+    /// See `PendingTechAdminItem::deactivated_at`. A deactivated admin stays on the roster so
+    /// they can be reactivated, but must not be offered as a Head handoff target.
+    pub deactivated_at: Option<DateTime<Utc>>,
 }
 
 // --- Support tickets ---
@@ -89,7 +96,11 @@ pub struct TicketItem {
     pub id: i64,
     pub title: String,
     pub body: String,
-    pub reporter_user_id: i32,
+    /// `None` once the reporter's account has been deleted. Migration 019 made this FK
+    /// `ON DELETE SET NULL` so the ticket itself survives — deleting an account must not take
+    /// other people's open tickets with it. `reporter_role` is denormalised and still tells you
+    /// what kind of user filed it.
+    pub reporter_user_id: Option<i32>,
     pub reporter_role: String,
     pub is_urgent: bool,
     pub status: String,
@@ -118,7 +129,9 @@ pub struct TicketItem {
 pub struct TicketEscalationHistoryItem {
     pub id: i64,
     pub ticket_id: i64,
-    pub escalated_by_tech_admin_id: i32,
+    /// `None` once the escalating admin's account has been deleted — see
+    /// `TicketItem::reporter_user_id`. The append-only history row is kept regardless.
+    pub escalated_by_tech_admin_id: Option<i32>,
     pub title: String,
     pub body: String,
     pub urgency: String,

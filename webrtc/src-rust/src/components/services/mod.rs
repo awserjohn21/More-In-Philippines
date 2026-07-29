@@ -1,3 +1,4 @@
+pub mod account_lifecycle;
 pub mod affidavit_inference;
 pub mod affidavit_processor;
 pub mod audit_log;

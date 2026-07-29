@@ -8,6 +8,9 @@ use tracing::error;
 use crate::components::api::aws::presign_document_key;
 use crate::components::authentication::global_auth::check_auth_bearer;
 use crate::components::errors::ApiError;
+use crate::components::services::account_lifecycle::{
+    deactivate_account, hard_delete_account, reactivate_account,
+};
 use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::structs::support_ticket::{
     PendingTechAdminItem, ReviewTechAdminRequest, TechAdminRosterItem,
@@ -63,6 +66,7 @@ pub async fn list_pending_tech_admins(
             u.approval_status,
             u.rejection_feedback,
             u.reviewed_at,
+            u.deactivated_at,
             s.full_name,
             s.department,
             s.created_at,
@@ -114,6 +118,7 @@ pub async fn get_tech_admin_detail(
             u.approval_status,
             u.rejection_feedback,
             u.reviewed_at,
+            u.deactivated_at,
             COALESCE(s.full_name, p.full_name) AS full_name,
             COALESCE(s.department, p.department) AS department,
             COALESCE(s.created_at, p.created_at) AS created_at,
@@ -152,6 +157,7 @@ pub async fn get_tech_admin_detail(
                 "approval_status": item.approval_status,
                 "rejection_feedback": item.rejection_feedback,
                 "reviewed_at": item.reviewed_at,
+                "deactivated_at": item.deactivated_at,
                 "full_name": item.full_name,
                 "department": item.department,
                 "created_at": item.created_at,
@@ -262,31 +268,121 @@ pub async fn reject_tech_admin(
         .json(serde_json::json!({ "status": "ok", "message": "Tech admin rejected" })))
 }
 
-/// DELETE /api/techadmin/{npub}/delete
+/// A tech admin targeted by a removal action, after the shared guards have passed.
+struct RemovalTarget {
+    user_id: i32,
+    deactivated: bool,
+}
+
+/// Resolves the target and applies the guards shared by delete/deactivate/reactivate.
+///
+/// Two refusals, both 403:
+/// - **Self**: an admin removing their own account locks themselves out mid-request and, if they
+///   are the last Head, leaves the approval queue unattended.
+/// - **The current Head**: `set_head_tech_admin` goes to some length to guarantee the system is
+///   never left with zero Heads; letting the Head be deleted straight out would walk around that.
+///   Hand off Head status first, then remove the account.
+async fn resolve_removal_target(
+    pool: &PgPool,
+    npub: &str,
+    claims: &crate::components::structs::auth::Claims,
+) -> Result<RemovalTarget, ApiError> {
+    let row = sqlx::query!(
+        "SELECT id, is_head_tech_admin, deactivated_at
+         FROM users WHERE npub = $1 AND is_tech_admin = true",
+        npub
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "[TECH_ADMIN] DB error resolving removal target");
+        ApiError::Db(e)
+    })?
+    .ok_or_else(|| ApiError::NotFound("Tech admin not found".into()))?;
+
+    if row.id == claims.user_id {
+        return Err(ApiError::Forbidden(
+            "You cannot remove your own account".into(),
+        ));
+    }
+
+    if row.is_head_tech_admin {
+        return Err(ApiError::Forbidden(
+            "Hand off Head Tech Admin status before removing this account".into(),
+        ));
+    }
+
+    Ok(RemovalTarget {
+        user_id: row.id,
+        deactivated: row.deactivated_at.is_some(),
+    })
+}
+
+/// DELETE /api/techadmin/pending/{npub}/delete
+/// Permanent removal, refused (409 `ACCOUNT_HAS_HISTORY`) for any account that filed, was
+/// assigned, escalated, or issued anything -- deactivate those instead. Before migration 019
+/// this endpoint could not delete anybody at all: `tech_admin_submissions` and
+/// `admin_persona_profiles` both referenced `users` with the default `NO ACTION`, so every
+/// realistic account hit an FK violation that surfaced as an opaque 500.
 pub async fn delete_tech_admin(
     req: HttpRequest,
     pool: web::Data<PgPool>,
     path: web::Path<String>,
 ) -> Result<HttpResponse, ApiError> {
-    require_head_tech_admin(&req)?;
+    let claims = require_head_tech_admin(&req)?;
     let npub = path.into_inner();
 
-    let result = sqlx::query!(
-        "DELETE FROM users WHERE npub = $1 AND is_tech_admin = true",
-        npub
-    )
-    .execute(pool.get_ref())
-    .await
-    .map_err(|e| {
-        error!(error = ?e, "[TECH_ADMIN] DB error deleting tech admin");
-        ApiError::Db(e)
-    })?;
-
-    if result.rows_affected() == 0 {
-        return Err(ApiError::NotFound("Tech admin not found".into()));
-    }
+    let target = resolve_removal_target(pool.get_ref(), &npub, &claims).await?;
+    hard_delete_account(pool.get_ref(), target.user_id, &npub, &claims).await?;
 
     Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))
+}
+
+/// POST /api/techadmin/pending/{npub}/deactivate
+///
+/// The default removal action: reversible, keeps every record intact, and revokes the account's
+/// refresh token so the session dies within the access-token TTL.
+pub async fn deactivate_tech_admin(
+    req: HttpRequest,
+    pool: web::Data<PgPool>,
+    path: web::Path<String>,
+) -> Result<HttpResponse, ApiError> {
+    let claims = require_head_tech_admin(&req)?;
+    let npub = path.into_inner();
+
+    let target = resolve_removal_target(pool.get_ref(), &npub, &claims).await?;
+    if target.deactivated {
+        // Already deactivated -- report success rather than erroring on a double-click.
+        return Ok(HttpResponse::Ok().json(serde_json::json!({
+            "status": "ok",
+            "message": "Tech admin already deactivated"
+        })));
+    }
+
+    deactivate_account(pool.get_ref(), target.user_id, &npub, &claims).await?;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "status": "ok",
+        "message": "Tech admin deactivated"
+    })))
+}
+
+/// POST /api/techadmin/pending/{npub}/reactivate
+pub async fn reactivate_tech_admin(
+    req: HttpRequest,
+    pool: web::Data<PgPool>,
+    path: web::Path<String>,
+) -> Result<HttpResponse, ApiError> {
+    let claims = require_head_tech_admin(&req)?;
+    let npub = path.into_inner();
+
+    let target = resolve_removal_target(pool.get_ref(), &npub, &claims).await?;
+    reactivate_account(pool.get_ref(), target.user_id, &npub, &claims).await?;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "status": "ok",
+        "message": "Tech admin reactivated"
+    })))
 }
 
 /// GET /api/techadmin/roster — all approved Tech Admins, for the Super Admin's Head picker.
@@ -304,6 +400,7 @@ pub async fn list_tech_admins(
             u.id AS user_id,
             u.npub,
             u.is_head_tech_admin,
+            u.deactivated_at,
             COALESCE(s.full_name, p.full_name) AS full_name,
             COALESCE(s.department, p.department) AS department
          FROM users u
@@ -362,9 +459,12 @@ pub async fn set_head_tech_admin(
             ApiError::Db(e)
         })?;
 
+    // `deactivated_at IS NULL`: handing Head status to an account that cannot log in would
+    // recreate the zero-effective-Heads state this transaction exists to prevent.
     let updated = sqlx::query!(
         "UPDATE users SET is_head_tech_admin = true
-         WHERE npub = $1 AND is_tech_admin = true AND approval_status = 'approved'",
+         WHERE npub = $1 AND is_tech_admin = true AND approval_status = 'approved'
+           AND deactivated_at IS NULL",
         npub
     )
     .execute(&mut *tx)
@@ -378,7 +478,7 @@ pub async fn set_head_tech_admin(
         // Roll back — otherwise we'd commit a state with zero Heads.
         let _ = tx.rollback().await;
         return Err(ApiError::NotFound(
-            "Target is not an approved tech admin".into(),
+            "Target is not an active, approved tech admin".into(),
         ));
     }
 

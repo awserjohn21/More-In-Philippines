@@ -44,8 +44,9 @@ use crate::components::api::tab_permissions::{
     get_my_tab_permissions, get_tab_permissions, update_tab_permissions,
 };
 use crate::components::api::tech_admin_onboarding::{
-    approve_tech_admin, delete_tech_admin, get_tech_admin_detail, list_pending_tech_admins,
-    list_tech_admins, reject_tech_admin, set_head_tech_admin,
+    approve_tech_admin, deactivate_tech_admin, delete_tech_admin, get_tech_admin_detail,
+    list_pending_tech_admins, list_tech_admins, reactivate_tech_admin, reject_tech_admin,
+    set_head_tech_admin,
 };
 use crate::components::api::user_invites::{
     create_invite, get_invite, list_invites, redeem_invite, revoke_invite,
@@ -209,7 +210,10 @@ async fn main() -> std::io::Result<()> {
         .reload(&pool)
         .await
         .expect("failed to load persona_tab_permissions into the tab-access cache");
-    info!(enabled_rows = tab_access_rows, "[tab_access] matrix cache primed");
+    info!(
+        enabled_rows = tab_access_rows,
+        "[tab_access] matrix cache primed"
+    );
     start_tab_access_refresher(tab_access_cache.clone(), pool.clone());
 
     // Initialize WebSocket server
@@ -471,6 +475,17 @@ async fn main() -> std::io::Result<()> {
                             .route(
                                 "/pending/{npub}/delete",
                                 web::delete().to(delete_tech_admin),
+                            )
+                            // Reversible removal — the default action. Hard delete is refused
+                            // for any account with activity history, so these are what the
+                            // dashboard actually reaches for most of the time.
+                            .route(
+                                "/pending/{npub}/deactivate",
+                                web::post().to(deactivate_tech_admin),
+                            )
+                            .route(
+                                "/pending/{npub}/reactivate",
+                                web::post().to(reactivate_tech_admin),
                             )
                             .route("/pending/{npub}", web::get().to(get_tech_admin_detail))
                             .route("/roster", web::get().to(list_tech_admins))

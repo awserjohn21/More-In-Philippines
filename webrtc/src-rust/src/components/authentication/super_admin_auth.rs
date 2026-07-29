@@ -11,6 +11,7 @@ use crate::components::authentication::global_auth::{
 };
 use crate::components::enums::auth::TokenType;
 use crate::components::errors::ApiError;
+use crate::components::services::account_lifecycle::ensure_account_active;
 use crate::components::services::badge_issuance::attempt_account_badge_if_absent;
 use crate::components::structs::auth::{ChallengeStore, UserInfo, VerifyLoginRequest};
 
@@ -63,6 +64,9 @@ pub async fn verify_super_admin_login(
     if !user.is_super_admin {
         return Err(ApiError::Forbidden("Not a super admin".into()));
     }
+
+    // A deactivated account keeps its row and its history but must not receive tokens.
+    ensure_account_active(pool.get_ref(), user.id).await?;
 
     // Lazy badge issuance: seeded Super Admin accounts have no application-level
     // creation event, so they are badged on first authenticated login. Issue-once

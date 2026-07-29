@@ -19,6 +19,7 @@ use crate::components::enums::auth::TokenType;
 
 use crate::components::database::database_query::create_room_for_user;
 use crate::components::errors::ApiError;
+use crate::components::services::account_lifecycle::ensure_account_active;
 use crate::components::structs::auth::{
     ChallengeQuery, ChallengeStore, Claims, NostrEventPayload, SignupRequest,
 };
@@ -689,6 +690,14 @@ pub async fn refresh_token(
     }
 
     let user_id = claims.user_id;
+
+    // Everything below validates the *token*; nothing validates the *account*. Without this
+    // check a deleted or deactivated user keeps rotating fresh access tokens for the remaining
+    // 30-day refresh window, because `refresh_tokens` is consulted by user_id alone and the
+    // `users` row is never re-read. Deleting the account now cascades its refresh_tokens row
+    // away (migration 019), so this is belt-and-braces for the delete case and the primary
+    // enforcement point for deactivation.
+    ensure_account_active(pool.get_ref(), user_id).await?;
 
     // Ensure JTI exists in token
     let jti = match claims.jti.clone() {

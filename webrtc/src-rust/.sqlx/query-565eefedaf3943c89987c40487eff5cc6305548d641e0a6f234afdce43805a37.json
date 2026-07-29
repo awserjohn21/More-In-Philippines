@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, npub, is_tech_admin, is_head_tech_admin, approval_status\n         FROM users WHERE npub = $1",
+  "query": "SELECT id, npub, is_paralegal, approval_status, deactivated_at\n         FROM users WHERE npub = $1",
   "describe": {
     "columns": [
       {
@@ -15,18 +15,18 @@
       },
       {
         "ordinal": 2,
-        "name": "is_tech_admin",
+        "name": "is_paralegal",
         "type_info": "Bool"
       },
       {
         "ordinal": 3,
-        "name": "is_head_tech_admin",
-        "type_info": "Bool"
+        "name": "approval_status",
+        "type_info": "Varchar"
       },
       {
         "ordinal": 4,
-        "name": "approval_status",
-        "type_info": "Varchar"
+        "name": "deactivated_at",
+        "type_info": "Timestamptz"
       }
     ],
     "parameters": {
@@ -39,8 +39,8 @@
       false,
       false,
       false,
-      false
+      true
     ]
   },
-  "hash": "d8815eed9d7322e281b65c3197698e4607bde94ecd616d217e663baf532054f7"
+  "hash": "565eefedaf3943c89987c40487eff5cc6305548d641e0a6f234afdce43805a37"
 }

@@ -25,6 +25,7 @@ use crate::components::authentication::global_auth::{
 };
 use crate::components::database::database_query::create_room_for_user;
 use crate::components::enums::auth::TokenType;
+use crate::components::services::account_lifecycle::ensure_account_active;
 use crate::components::structs::auth::{
     Base64Request, ChallengeStore, InnerData, OuterResponse, Payload, UserInfo,
     VerificationResponse, VerifyLoginRequest,
@@ -119,6 +120,9 @@ pub async fn verify_lawyer_login(
         }
         Err(e) => return Err(ApiError::Db(e)),
     };
+
+    // A deactivated account keeps its row and its history but must not receive tokens.
+    ensure_account_active(pool.get_ref(), user.id).await?;
 
     let access_token = create_jwt(
         user.npub.clone(),

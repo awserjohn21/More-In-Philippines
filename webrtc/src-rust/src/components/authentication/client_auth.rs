@@ -2,11 +2,14 @@ use actix_web::cookie::{
     time::{Duration, OffsetDateTime},
     Cookie, SameSite,
 };
-use actix_web::{http::StatusCode, web, HttpResponse, Responder};
+// `ResponseError` is in scope so an `ApiError` from the shared account-lifecycle helpers can be
+// rendered into this module's `HttpResponse`-returning handlers.
+use actix_web::{http::StatusCode, web, HttpResponse, Responder, ResponseError};
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 
 use crate::components::authentication::global_auth::{create_jwt, extract_jti, verify_signature};
 use crate::components::enums::auth::TokenType;
+use crate::components::services::account_lifecycle::ensure_account_active;
 use crate::components::structs::auth::{ChallengeStore, UserInfo, VerifyLoginRequest};
 
 fn error_response(status: StatusCode, error: &str, code: &str) -> HttpResponse {
@@ -98,6 +101,13 @@ pub async fn verify_login(
             return error_response(StatusCode::INTERNAL_SERVER_ERROR, "DB error", "DB_ERROR");
         }
     };
+
+    // A deactivated account keeps its row and its history but must not receive tokens. Checked
+    // after the upsert above rather than folded into the SELECT, because a brand-new row is
+    // never deactivated and `UserInfo` is a shared response DTO not worth widening for this.
+    if let Err(e) = ensure_account_active(pool.get_ref(), user.id).await {
+        return e.error_response();
+    }
 
     // Update rooms.active if needed
     let _ = sqlx::query!("UPDATE rooms SET active = TRUE WHERE room_id = $1", user.id)

@@ -93,10 +93,45 @@ psql "$SHARED" -c "select count(*) from public.persona_tab_permissions;"
 #    GET /api/audit_logs, GET /api/tab_permissions/me, POST /api/tickets
 ```
 
+## Follow-on set (015–019)
+
+This runbook was written for the 008–014 delta. Migrations **015–019** landed afterwards and are
+**not** covered by the loop above; apply them in numeric order once shared is caught up:
+
+```bash
+for f in db/migrations/01[5-9]_*.sql ; do
+  echo ">> applying $f"
+  psql "$SHARED" -v ON_ERROR_STOP=1 -f "$f" || { echo "FAILED at $f — stop, investigate"; break; }
+done
+```
+
+Two of these need a word of warning:
+
+- **`018_tab_permissions_authoritative.sql`** flips `persona_tab_permissions` from sidebar-visibility
+  data into a real authorization source and adds a `CHECK` constraint. It force-closes every pair
+  outside the eligibility ceiling — a Host who had manually enabled `accounts` or `tab_permissions`
+  for tech_admin/paralegal will see that setting reverted (by design).
+- **`019_account_deletion_integrity.sql`** is **structural and partly destructive**. It rewrites
+  every FK referencing `public.users` (11 of which previously defaulted to `NO ACTION`), relaxes
+  three `NOT NULL` actor columns, and **deletes orphaned `refresh_tokens` rows** — those are
+  sessions belonging to accounts that no longer exist, and they must go before the new FK can be
+  validated. Anyone holding such a token is logged out. **Take the step-1 backup before running it.**
+
+Verify 019 landed correctly — expect `0`, then `2`:
+
+```bash
+psql "$SHARED" -c "select count(*) from pg_constraint
+  where contype='f' and confrelid='public.users'::regclass and confdeltype='a';"   -- NO ACTION leftovers
+psql "$SHARED" -c "select count(*) from information_schema.columns
+  where table_name='users' and column_name like 'deactivated%';"
+```
+
 ## Notes
 
-- **`.sqlx/` needs no regeneration.** The offline cache was built against the local DB, which already
-  has this schema, so `SQLX_OFFLINE=true cargo check` continues to pass. (No queries changed here.)
+- **`.sqlx/` needs no regeneration** *for the 008–014 set*. The offline cache was built against the
+  local DB, which already has this schema, so `SQLX_OFFLINE=true cargo check` continues to pass.
+  (No queries changed there.) **019 is different** — it changes column nullability that
+  `query_as`/`query!` call sites depend on, so `cargo sqlx prepare` must be re-run after applying it.
 - **`webrtc/db/dump.sql` (CI seed) is a separate task.** Per `webrtc/db/INSTRUCTIONS.md`, refresh it by
   re-`pg_dump`-ing shared *after* this catch-up, if/when the CI seed needs to reflect the new tables.
 - **`webrtc/db/006_attorney_confirmed.sql`** lives in the secondary `webrtc/db/` set rather than the

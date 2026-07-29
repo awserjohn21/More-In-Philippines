@@ -89,7 +89,7 @@ pub async fn verify_tech_admin_login(
     }
 
     let maybe_user = sqlx::query!(
-        "SELECT id, npub, is_tech_admin, is_head_tech_admin, approval_status
+        "SELECT id, npub, is_tech_admin, is_head_tech_admin, approval_status, deactivated_at
          FROM users WHERE npub = $1",
         form.npub
     )
@@ -131,6 +131,31 @@ pub async fn verify_tech_admin_login(
 
     if user.approval_status == "rejected" {
         return error_response(StatusCode::FORBIDDEN, "Account rejected", "REJECTED");
+    }
+
+    // Deactivation is separate from `approval_status`: the application was approved, the
+    // account simply had its access withdrawn afterwards. Logged, because a deactivated
+    // account still attempting to sign in is worth seeing in the audit trail.
+    if user.deactivated_at.is_some() {
+        log_event(
+            pool.get_ref(),
+            LogEventParams {
+                category: "auth",
+                event_type: "auth.login_failed",
+                severity: "warning",
+                actor_user_id: Some(user.id),
+                actor_npub: Some(&user.npub),
+                actor_role: Some("tech_admin"),
+                message: "Tech admin login failed: account deactivated",
+                details: None,
+            },
+        )
+        .await;
+        return error_response(
+            StatusCode::FORBIDDEN,
+            "This account has been deactivated. Contact your administrator.",
+            "ACCOUNT_DEACTIVATED",
+        );
     }
 
     // Backfill: badges are normally issued at invite redemption
