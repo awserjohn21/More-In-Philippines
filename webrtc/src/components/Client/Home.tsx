@@ -274,6 +274,7 @@ function LawyerCard({
         borderRadius: 4,
         border: '1px solid',
         borderColor: 'divider',
+        overflow: 'hidden',
         cursor: 'pointer',
         transition: 'transform 200ms ease, box-shadow 200ms ease, border-color 200ms ease',
         ...(variant === 'carousel'
@@ -294,6 +295,13 @@ function LawyerCard({
           : { width: '100%' }),
       }}
     >
+      <Box
+        sx={{
+          height: 5,
+          flexShrink: 0,
+          background: (theme) => `linear-gradient(90deg, ${theme.palette.primary.main}, ${alpha(theme.palette.primary.main, 0.45)})`,
+        }}
+      />
       <CardContent sx={{ display: 'flex', flexDirection: 'column', flexGrow: 1 }}>
         <Box
           sx={{
