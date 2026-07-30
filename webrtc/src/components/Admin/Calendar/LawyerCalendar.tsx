@@ -10,6 +10,7 @@ import { calendarEventToEvent } from '../../Calendar/types';
 import { detectUserCountry, toRealUtcDate } from '../../Calendar/timezone';
 import { useHolidays } from '../../Calendar/useHolidays';
 import type { AppCalendarEventClickInfo, AppCalendarEventDropInfo, AppCalendarEventResizeInfo } from '../../Calendar/calendarTypes';
+import LawyerTopBar from '../LawyerTopBar';
 
 interface BookingResponse {
   id: number;
@@ -386,6 +387,7 @@ const LawyerCalendar: React.FC = () => {
 
   return (
     <div className={styles.wrapper}>
+      <LawyerTopBar activeTab="schedule" />
       <div className={styles.container}>
         <div className={styles.header}>
           <h1 className={styles.title}>My Calendar</h1>
