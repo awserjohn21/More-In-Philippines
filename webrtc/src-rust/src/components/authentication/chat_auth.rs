@@ -4,11 +4,11 @@
 //! the other half of every conversation, so a lawyer-only guard would lock out every
 //! client caller (`Client/Calendar/calendar.tsx` posts to `/api/chat/send` when booking).
 
-use actix_web::{http::StatusCode, web, HttpMessage};
+use actix_web::{web, HttpMessage, ResponseError};
 use tracing::{error, warn};
 
-use crate::components::authentication::global_auth::error_response;
 use crate::components::authentication::lawyer_auth::is_approved_lawyer;
+use crate::components::errors::ApiError;
 use crate::components::structs::auth::Claims;
 
 /// Shared chat access policy, in one place because two very different call sites need it:
@@ -55,7 +55,7 @@ pub async fn require_chat_participant(
         Some(c) => c,
         None => {
             error!("[AUTH] chat guard ran without Claims — is bearer_auth_middleware registered after it?");
-            let resp = error_response(StatusCode::UNAUTHORIZED, "Authentication required", "UNAUTHORIZED");
+            let resp = ApiError::Unauthorized("Authentication required".into()).error_response();
             return Ok(req.into_response(resp).map_into_boxed_body());
         }
     };
@@ -64,7 +64,7 @@ pub async fn require_chat_participant(
         Some(pool) => pool,
         None => {
             error!(user_id = claims.user_id, "[AUTH] missing PgPool app_data for chat guard");
-            let resp = error_response(StatusCode::INTERNAL_SERVER_ERROR, "Server misconfiguration", "SERVER_ERROR");
+            let resp = ApiError::Internal("Server misconfiguration".into()).error_response();
             return Ok(req.into_response(resp).map_into_boxed_body());
         }
     };
@@ -73,12 +73,12 @@ pub async fn require_chat_participant(
         Ok(true) => {}
         Ok(false) => {
             warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] chat access denied");
-            let resp = error_response(StatusCode::FORBIDDEN, "You are not authorized to use chat", "CHAT_ACCESS_DENIED");
+            let resp = ApiError::Forbidden("You are not authorized to use chat".into()).error_response();
             return Ok(req.into_response(resp).map_into_boxed_body());
         }
         Err(e) => {
             error!(error = ?e, user_id = claims.user_id, "[AUTH] db error while checking chat access");
-            let resp = error_response(StatusCode::INTERNAL_SERVER_ERROR, "Failed to verify chat access", "SERVER_ERROR");
+            let resp = ApiError::Db(e).error_response();
             return Ok(req.into_response(resp).map_into_boxed_body());
         }
     }

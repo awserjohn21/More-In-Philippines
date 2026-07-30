@@ -7,7 +7,7 @@ use actix_web::{web, HttpResponse};
 use tracing::error;
 
 use crate::components::authentication::global_auth::{
-    create_jwt, error_response, extract_jti, verify_signature,
+    create_jwt, extract_jti, verify_signature,
 };
 use crate::components::enums::auth::TokenType;
 use crate::components::errors::ApiError;
@@ -109,44 +109,18 @@ pub async fn verify_paralegal_login(
         user.id,
         "paralegal".to_string(),
         TokenType::Access,
-<<<<<<< HEAD
+        user.approval_status.clone(),
     )
     .map_err(|_| ApiError::Internal("Failed to create access token".into()))?;
-=======
-        user.approval_status.clone(),
-    ) {
-        Ok(t) => t,
-        Err(_) => {
-            return error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to create access token",
-                "TOKEN_CREATION_FAILED",
-            )
-        }
-    };
->>>>>>> origin/main
 
     let refresh_token = create_jwt(
         user.npub.clone(),
         user.id,
         "paralegal".to_string(),
         TokenType::Refresh,
-<<<<<<< HEAD
+        user.approval_status.clone(),
     )
     .map_err(|_| ApiError::Internal("Failed to create refresh token".into()))?;
-=======
-        user.approval_status.clone(),
-    ) {
-        Ok(t) => t,
-        Err(_) => {
-            return error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to create refresh token",
-                "REFRESH_TOKEN_CREATION_FAILED",
-            )
-        }
-    };
->>>>>>> origin/main
 
     let jti = extract_jti(&refresh_token)
         .await
@@ -187,10 +161,6 @@ pub async fn verify_paralegal_login(
             "message": "Paralegal login successful",
             "npub": user.npub,
             "token": access_token,
-<<<<<<< HEAD
-        })))
-=======
             "approval_status": user.approval_status,
-        }))
->>>>>>> origin/main
+        })))
 }

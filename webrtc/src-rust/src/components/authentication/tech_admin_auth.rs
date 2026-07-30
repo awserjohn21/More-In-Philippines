@@ -15,7 +15,7 @@ use actix_web::{web, HttpResponse};
 use tracing::{error, info, warn};
 
 use crate::components::authentication::global_auth::{
-    create_jwt_with_head, error_response, extract_jti, verify_signature,
+    create_jwt_with_head, extract_jti, verify_signature,
 };
 use crate::components::enums::auth::TokenType;
 use crate::components::errors::ApiError;
@@ -178,10 +178,6 @@ pub async fn verify_tech_admin_login(
             "npub": user.npub,
             "token": access_token,
             "is_head_tech_admin": user.is_head_tech_admin,
-<<<<<<< HEAD
-        })))
-=======
             "approval_status": user.approval_status,
-        }))
->>>>>>> origin/main
+        })))
 }

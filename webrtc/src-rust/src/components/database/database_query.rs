@@ -1,11 +1,8 @@
 use actix_web::{web, HttpRequest, HttpResponse, Responder};
-use serde::Deserialize;
-
 use crate::components::authentication::global_auth::check_auth_bearer;
 use crate::components::errors::ApiError;
 use crate::components::structs::auth::{Claims, LawyerInfo, UserInfo};
-use crate::components::structs::database::{
-    CalendarSlot, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithNpub, NewUnavailableSlot, RescheduleSlotRequest, RoomInfo, NewBookedSlot, ProBonoDocs
+use crate::components::structs::database::{LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithNpub, NewUnavailableSlot, RescheduleSlotRequest, RoomInfo, NewBookedSlot, ProBonoDocs
 };
 // use crate::components::authentication::global_auth::check_auth;
 
@@ -171,7 +168,7 @@ pub async fn log_location(body: web::Json<LocationLog>) -> impl Responder {
 /// Placeholder: returns "API test endpoint". Used for lawyer calendar; Bearer required.
 pub async fn get_lawyer_calendar(
     req: HttpRequest,
-    pool: web::Data<sqlx::PgPool>,
+    _pool: web::Data<sqlx::PgPool>,
 ) -> Result<HttpResponse, ApiError> {
     let _claims = check_auth_bearer(&req)?;
 
@@ -606,7 +603,7 @@ pub async fn cancel_unavailable_slot(
 pub async fn get_my_bookings(
     claims: Claims,
     pool: web::Data<sqlx::PgPool>,
-) -> impl Responder {
+) -> Result<HttpResponse, ApiError> {
     let lawyer_id = f64::from(claims.user_id) as i64;
 
     let slots = sqlx::query_as!(

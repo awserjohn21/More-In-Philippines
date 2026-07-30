@@ -56,25 +56,10 @@ pub enum ApiError {
     ConflictWithCode(String, &'static str),
 
     #[error("{0}")]
-    Unprocessable(String),
-
-    #[error("{0}")]
-    RateLimited(String),
-
-    #[error("{0}")]
     Upstream(String),
 
     #[error("{0}")]
     Internal(String),
-
-    #[error("No Challenge found or expired")]
-    ChallengeNotFound,
-
-    #[error("Challenge mismatch")]
-    ChallengeMismatch,
-
-    #[error("Invalid signature")]
-    InvalidSignature,
 
     #[error("Not a super admin")]
     NotSuperAdmin,
@@ -86,20 +71,22 @@ pub enum ApiError {
 impl ResponseError for ApiError {
     fn status_code(&self) -> StatusCode {
         match self {
-            ApiError::Db(_) | ApiError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
-            ApiError::Unauthorized(_)
-            | ApiError::ChallengeNotFound(_)
-            | ApiError::ChallengeMismatch(_)
-            | ApiError::InvalidSignature(_) => StatusCode::UNAUTHORIZED,
-            ApiError::Forbidden(_) | ApiError::LawyerNotApproved(_) => StatusCode::FORBIDDEN,
-            ApiError::NotFound(_) => StatusCode::NOT_FOUND,
-            ApiError::BadRequest(_) | ApiError::InvalidNpub(_) => StatusCode::BAD_REQUEST,
-            ApiError::Conflict(_) => StatusCode::CONFLICT,
-            ApiError::InviteNotPending(_) => StatusCode::GONE,
-            ApiError::Unprocessable(_) => StatusCode::UNPROCESSABLE_ENTITY,
-            ApiError::RateLimited(_) => StatusCode::TOO_MANY_REQUESTS,
-            ApiError::Upstream(_) => StatusCode::BAD_GATEWAY,
+            ApiError::Db(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            ApiError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            ApiError::Unauthorized(_) => StatusCode::UNAUTHORIZED,
+            ApiError::ChallengeNotFound(_) => StatusCode::UNAUTHORIZED,
+            ApiError::ChallengeMismatch(_) => StatusCode::UNAUTHORIZED,
+            ApiError::InvalidSignature(_) => StatusCode::UNAUTHORIZED,
+            ApiError::Forbidden(_) => StatusCode::FORBIDDEN,
+            ApiError::LawyerNotApproved(_) => StatusCode::FORBIDDEN,
             ApiError::NotSuperAdmin => StatusCode::FORBIDDEN,
+            ApiError::NotFound(_) => StatusCode::NOT_FOUND,
+            ApiError::BadRequest(_) => StatusCode::BAD_REQUEST,
+            ApiError::InvalidNpub(_) => StatusCode::BAD_REQUEST,
+            ApiError::Conflict(_) => StatusCode::CONFLICT,
+            ApiError::ConflictWithCode(_, _) => StatusCode::CONFLICT,
+            ApiError::InviteNotPending(_) => StatusCode::GONE,
+            ApiError::Upstream(_) => StatusCode::BAD_GATEWAY,
             ApiError::TokenCreation(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -117,14 +104,10 @@ impl ResponseError for ApiError {
             ApiError::BadRequest(_) => "INVALID_INPUT",
             ApiError::InvalidNpub(_) => "INVALID_NPUB",
             ApiError::Conflict(_) => "CONFLICT",
+            ApiError::ConflictWithCode(_, code) => code,
             ApiError::InviteNotPending(_) => "INVITE_NOT_PENDING",
-            ApiError::Unprocessable(_) => "UNPROCESSABLE",
-            ApiError::RateLimited(_) => "RATE_LIMITED",
             ApiError::Upstream(_) => "UPSTREAM_ERROR",
             ApiError::Internal(_) => "INTERNAL_ERROR",
-            ApiError::ChallengeNotFound => "CHALLENGE_NOT_FOUND",
-            ApiError::ChallengeMismatch => "CHALLENGE_MISMATCH",
-            ApiError::InvalidSignature => "INVALID_SIGNATURE",
             ApiError::NotSuperAdmin => "NOT_SUPER_ADMIN",
             ApiError::TokenCreation(_) => "TOKEN_CREATION_FAILED",
         };

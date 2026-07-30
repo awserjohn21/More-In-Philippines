@@ -1,8 +1,4 @@
-<<<<<<< HEAD
 use actix_web::{web, HttpRequest, HttpResponse, ResponseError};
-=======
-use actix_web::{http::StatusCode, web, HttpRequest, HttpMessage, HttpResponse, Responder};
->>>>>>> origin/main
 
 use std::{str::FromStr};
 use bardecoder::{default_decoder};
@@ -23,10 +19,7 @@ use crate::components::errors::ApiError;
 
 use crate::components::structs::auth::{
     Base64Request,
-<<<<<<< HEAD
     Claims,
-=======
->>>>>>> origin/main
     CustomMetadata,
     VerifyLoginRequest,
     ChallengeStore,
@@ -35,16 +28,14 @@ use crate::components::structs::auth::{
     Payload,
     NostrEventPayload,
     VerificationResponse,
-    Claims,
     UserInfo,
 };
 use crate::components::database::database_query::create_room_for_user;
-use crate::components::authentication::global_auth::{error_response, verify_challenge, get_or_create_user, issue_token, build_refresh_cookie, claims_from_req};
+use crate::components::authentication::global_auth::{verify_challenge, get_or_create_user, issue_token, build_refresh_cookie, claims_from_req};
 
-<<<<<<< HEAD
 /// Whether the given user's account is Super-Admin-approved. No caching — every
 /// call hits the DB directly.
-async fn is_approved_lawyer(pool: &sqlx::PgPool, user_id: i32) -> Result<bool, sqlx::Error> {
+pub async fn is_approved_lawyer(pool: &sqlx::PgPool, user_id: i32) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar!(
         r#"SELECT (approval_status = 'approved') AS "approved!" FROM users WHERE id = $1"#,
         user_id
@@ -64,46 +55,6 @@ async fn is_approved_lawyer(pool: &sqlx::PgPool, user_id: i32) -> Result<bool, s
 /// owns the specific resource in the URL path (e.g. a lawyer-owned approval
 /// request). Handlers still need to bind ownership (e.g. `lawyer_id =
 /// claims.user_id`) into their queries.
-=======
-/// Single source of truth for "is this user id an approved lawyer?".
-///
-/// `is_lawyer = true` is part of the predicate, not just `approval_status`: a row that
-/// was never promoted to lawyer must not pass no matter what its approval_status says.
-/// That matters because `get_or_create_user` inserts brand-new users as
-/// (is_lawyer = false, approval_status = 'approved'), so any npub that hits
-/// /login/verify_lawyer gets a role="lawyer" token whose status already reads
-/// "approved". Filtering here means such a row yields no match and is denied.
-///
-/// Deliberately a live DB read rather than a JWT claim — `Claims.approval_status` is a
-/// snapshot from login and won't reflect an approval (or a revocation) that happened
-/// since the token was issued.
-///
-/// Returns `Ok(false)` for "definitively not approved" and `Err` for "couldn't tell";
-/// callers must keep those distinct (403 vs. 500) and never collapse an error into a
-/// deny-or-allow decision.
-pub async fn is_approved_lawyer(pool: &sqlx::PgPool, user_id: i32) -> Result<bool, sqlx::Error> {
-    let status = sqlx::query_scalar!(
-        "SELECT approval_status FROM users WHERE id = $1 AND is_lawyer = true",
-        user_id
-    )
-    .fetch_optional(pool)
-    .await?;
-
-    Ok(matches!(status, Some(s) if s == "approved"))
-}
-
-/// `middleware::from_fn` guard for scopes that require an *approved* lawyer.
-///
-/// Checks the caller's role is `lawyer`, then confirms the row is both `is_lawyer = true`
-/// and `approval_status = 'approved'` via [`is_approved_lawyer`] — deliberately not
-/// read from the JWT, since the token's claims are minted at login and won't reflect an
-/// approval (or a promotion) that happened after the token was issued.
-///
-/// Only proves the caller is an approved lawyer — it does NOT prove the caller
-/// owns the specific resource in the URL path (e.g. a lawyer-owned approval
-/// request). Handlers still need to bind ownership (e.g. `lawyer_id = claims.user_id`)
-/// into their queries.
->>>>>>> origin/main
 ///
 /// Must be registered *before* `bearer_auth_middleware` in `.wrap()` order —
 /// actix runs middleware in reverse-registration order, so
@@ -113,29 +64,14 @@ pub async fn require_approved_lawyer_role(
     req: actix_web::dev::ServiceRequest,
     next: actix_web::middleware::Next<impl actix_web::body::MessageBody + 'static>,
 ) -> Result<actix_web::dev::ServiceResponse<actix_web::body::BoxBody>, actix_web::Error> {
-<<<<<<< HEAD
     let claims = match claims_from_req(req.request()) {
         Ok(c) => c,
         Err(e) => return Ok(req.into_response(e.error_response()).map_into_boxed_body()),
-=======
-    // Extract the claims
-    let maybe_claims = req.extensions().get::<Claims>().cloned();
-    let claims = match maybe_claims {
-        Some(c) => c,
-        None => {
-            let resp = HttpResponse::Unauthorized().json(serde_json::json!({
-                "error": "Authentication required",
-                "code": "UNAUTHORIZED"
-            }));
-            return Ok(req.into_response(resp).map_into_boxed_body());
-        }
->>>>>>> origin/main
     };
 
     // Verify lawyer role
     if claims.role != "lawyer" {
         warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] approved-lawyer access denied (wrong role)");
-<<<<<<< HEAD
         let resp = ApiError::Forbidden("Lawyer access required".into()).error_response();
         return Ok(req.into_response(resp).map_into_boxed_body());
     }
@@ -145,17 +81,6 @@ pub async fn require_approved_lawyer_role(
         None => {
             error!(user_id = claims.user_id, "[AUTH] missing PgPool app_data for approved-lawyer guard");
             let resp = ApiError::Internal("Server misconfiguration".into()).error_response();
-=======
-        let resp = error_response(StatusCode::FORBIDDEN, "Lawyer access required", "FORBIDDEN");
-        return Ok(req.into_response(resp).map_into_boxed_body());
-    }
-
-    let pool = match req.app_data::<web::Data<sqlx::PgPool>>().cloned() {
-        Some(pool) => pool,
-        None => {
-            error!(user_id = claims.user_id, "[AUTH] missing PgPool app_data for approved-lawyer guard");
-            let resp = error_response(StatusCode::INTERNAL_SERVER_ERROR, "Server misconfiguration", "SERVER_ERROR");
->>>>>>> origin/main
             return Ok(req.into_response(resp).map_into_boxed_body());
         }
     };
@@ -164,24 +89,15 @@ pub async fn require_approved_lawyer_role(
         Ok(true) => {}
         Ok(false) => {
             warn!(user_id = claims.user_id, "[AUTH] lawyer access denied (not approved)");
-<<<<<<< HEAD
             let resp = ApiError::LawyerNotApproved("Lawyer account not yet approved".into()).error_response();
-=======
-            let resp = error_response(StatusCode::FORBIDDEN, "Lawyer account not yet approved", "LAWYER_NOT_APPROVED");
->>>>>>> origin/main
             return Ok(req.into_response(resp).map_into_boxed_body());
         }
         Err(e) => {
             error!(error = ?e, user_id = claims.user_id, "[AUTH] db error while checking lawyer approval status");
-<<<<<<< HEAD
             let resp = ApiError::Db(e).error_response();
-=======
-            let resp = error_response(StatusCode::INTERNAL_SERVER_ERROR, "Failed to verify approval status", "SERVER_ERROR");
->>>>>>> origin/main
             return Ok(req.into_response(resp).map_into_boxed_body());
         }
     }
-
     next.call(req).await.map(|res| res.map_into_boxed_body())
 }
 
@@ -196,125 +112,12 @@ pub async fn verify_lawyer_login(
 ) -> Result<HttpResponse, ApiError> {
     tracing::info!(form_npub = %form.npub, "Verifying (lawyer) challenge for npub.");
 
-<<<<<<< HEAD
-    let mut challenges = store
-        .challenges
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let challenge = match challenges.remove(&form.npub) {
-        Some(ch) => ch,
-        None => {
-            return Err(ApiError::ChallengeNotFound("No challenge found or expired".into()));
-        }
-    };
-    drop(challenges);
-
-    if form.event.content != challenge {
-        return Err(ApiError::ChallengeMismatch("Challenge mismatch".into()));
-    }
-
-    if !verify_signature(&form.event, &form.signature) {
-        return Err(ApiError::InvalidSignature("Invalid signature".into()));
-    }
-
-    // 🔍 Lookup user
-    let maybe_user = sqlx::query_as!(
-        UserInfo,
-        "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url FROM users WHERE npub = $1",
-        form.npub
-    )
-    .fetch_optional(pool.get_ref())
-    .await;
-
-    let user = match maybe_user {
-        Ok(Some(user)) => {
-            debug!(user_id = user.id, npub = %user.npub, is_lawyer = user.is_lawyer, "user found");
-            user
-        }
-        Ok(None) => {
-            debug!(npub = %form.npub, "lawyer not found, inserting new user with is_lawyer=false");
-            sqlx::query_as!(
-                UserInfo,
-                "INSERT INTO users (npub, is_lawyer, approval_status) VALUES ($1, false, 'approved') RETURNING id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url",
-                form.npub
-            )
-            .fetch_one(pool.get_ref())
-            .await
-            .map_err(ApiError::Db)?
-        }
-        Err(e) => return Err(ApiError::Db(e)),
-    };
-
-    let access_token = create_jwt(user.npub.clone(), user.id, "lawyer".to_string(), TokenType::Access)
-        .map_err(|e| {
-            error!(error = ?e, user_id = user.id, "failed to create access token");
-            ApiError::Internal("Failed to create access token".into())
-        })?;
-
-    let refresh_token = create_jwt(user.npub.clone(), user.id, "lawyer".to_string(), TokenType::Refresh)
-        .map_err(|e| {
-            error!(error = ?e, user_id = user.id, "failed to create refresh token");
-            ApiError::Internal("Failed to create refresh token".into())
-        })?;
-
-    let jti = match extract_jti(&refresh_token).await {
-        Some(jti) => jti,
-        None => {
-            error!(user_id = user.id, "failed to extract jti from refresh token");
-            return Err(ApiError::Internal("Failed to extract JTI from refresh token".into()));
-        }
-    };
-
-    // Always set cookie
-    let access_cookie = Cookie::build("access_token", access_token.clone())
-        .path("/")
-        .http_only(true)
-        .same_site(SameSite::None)
-        .secure(true) // true in prod
-        .expires(OffsetDateTime::now_utc() + Duration::hours(1))
-        .finish();
-    
-    let refresh_cookie = Cookie::build("refresh_token_lawyer", refresh_token.clone())
-        .path("/")
-        .http_only(true)
-        .same_site(SameSite::None)
-        .secure(true) // true in prod
-        .expires(OffsetDateTime::now_utc() + Duration::days(30))
-        .finish();
-    
-    let expiration = Utc::now() + ChronoDuration::days(30);
-    let created_at = Utc::now();
-
-    sqlx::query!(
-        "
-        INSERT INTO refresh_tokens (user_id, token_hash, created_at, expires_at)
-        VALUES ($1, $2, $3, $4)
-        ON CONFLICT (user_id)
-        DO UPDATE SET
-            token_hash = EXCLUDED.token_hash,
-            created_at = EXCLUDED.created_at,
-            expires_at = EXCLUDED.expires_at
-        ",
-        user.id as i64,
-        jti,
-        created_at,
-        expiration
-    )
-    .execute(pool.get_ref())
-    .await
-    .map_err(ApiError::Db)?;
-
-    debug!(user_id = user.id, "access token stored successfully");
-
-    // 🚨 Check lawyer status
-=======
     // Challenge
     verify_challenge(&store, &form).await?;
 
     // Get/Create User
     let user = get_or_create_user(&pool, &form.npub).await?;
 
->>>>>>> origin/main
     if !user.is_lawyer {
         // User exists but needs verification — this is the one non-approved case that
         // legitimately needs a token, to authenticate into /admin/verification.
@@ -394,11 +197,6 @@ pub async fn promote_user(
 ) -> Result<HttpResponse, ApiError> {
     // Bearer token identity, not the request body — the caller can only ever
     // promote themselves, never an npub someone else supplies.
-<<<<<<< HEAD
-=======
-    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
->>>>>>> origin/main
-
     // Lookup user
     debug!(npub = %claims.sub, "promoting user");
     let maybe_user = sqlx::query_as!(
@@ -797,7 +595,7 @@ pub async fn sign_lawyer(
 /// Checks the signature against the AUTODRAFTER_SECRET's public key.
 pub async fn verify_attribute(
     _req: HttpRequest,
-    mut event: web::Json<NostrEventPayload>,
+    event: web::Json<NostrEventPayload>,
 ) -> Result<HttpResponse, ApiError> {
     let (metadata, signature_string) = event
         .to_custom_metadata_struct_with_sig()

@@ -1,27 +1,17 @@
 use actix_web::{
-    http::StatusCode, web, HttpMessage, HttpRequest, HttpResponse, Responder, ResponseError,
+    web, HttpMessage, HttpRequest, HttpResponse, Responder, ResponseError,
 };
 
-use actix_web::cookie::{
-    time::{Duration, OffsetDateTime},
-    Cookie, SameSite,
-};
 use chrono::{Duration as ChronoDuration, Utc};
 use dotenv::dotenv;
-<<<<<<< HEAD
-use uuid::Uuid;
 use std::{env, str::FromStr, sync::OnceLock};
 use actix_web::cookie::{Cookie, SameSite, time::{Duration, OffsetDateTime}};
-use rand::{distributions::Alphanumeric, Rng};
-=======
 use jsonwebtoken::{
     decode, encode, errors::ErrorKind, DecodingKey, EncodingKey, Header, Validation,
 };
->>>>>>> origin/main
 use nostr::prelude::*;
 use rand::{distributions::Alphanumeric, Rng};
-use serde_json::json;
-use std::{env, str::FromStr};
+
 use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
@@ -30,7 +20,6 @@ use crate::components::enums::auth::TokenType;
 use crate::components::database::database_query::create_room_for_user;
 use crate::components::errors::ApiError;
 
-<<<<<<< HEAD
 static JWT_SECRET: OnceLock<String> = OnceLock::new();
 
 /// Reads JWT_SECRET once and caches it for the life of the process. Panics if unset --
@@ -39,12 +28,10 @@ static JWT_SECRET: OnceLock<String> = OnceLock::new();
 pub fn jwt_secret() -> &'static str {
     JWT_SECRET.get_or_init(|| env::var("JWT_SECRET").expect("JWT_SECRET not set"))
 }
-=======
 use crate::components::structs::auth::{
     ChallengeQuery, ChallengeStore, Claims, NostrEventPayload, SignupRequest, UserInfo,
     VerifyLoginRequest,
 };
->>>>>>> origin/main
 
 /// Inserts a new user (npub, is_lawyer) into the database.
 ///
@@ -339,7 +326,6 @@ fn refresh_cookie_name_for_role(role: &str) -> &'static str {
     }
 }
 
-<<<<<<< HEAD
 /// Pulls the `Claims` inserted by `bearer_auth_middleware`. Returns
 /// `ApiError::Unauthorized` if the claims aren't present — e.g. if this is
 /// ever called for a route not wrapped with `bearer_auth_middleware`. Shared
@@ -364,23 +350,12 @@ impl actix_web::FromRequest for Claims {
     fn from_request(req: &HttpRequest, _payload: &mut actix_web::dev::Payload) -> Self::Future {
         std::future::ready(claims_from_req(req))
     }
-=======
-/// Pulls the `Claims` inserted by `bearer_auth_middleware`. Safe to unwrap:
-/// the middleware rejects the request before any handler it wraps runs if
-/// the claims aren't present. Shared by every module whose routes are
-/// wrapped with `bearer_auth_middleware` (chat REST handlers, this module's).
-pub fn claims_from_req(req: &HttpRequest) -> Result<Claims, actix_web::Error> {
-    req.extensions().get::<Claims>().cloned().ok_or_else(|| {
-        actix_web::error::ErrorUnauthorized("Missing or invalid authentication context")
-    })
->>>>>>> origin/main
 }
 
 /// Deactivates the user's room and logs them out.
 ///
 /// Extracts user identity from the JWT, sets their room to inactive in the DB,
 /// and clears the `refresh_token` cookie.
-<<<<<<< HEAD
 pub async fn logout_user(
     claims: Claims,
     pool: web::Data<sqlx::PgPool>,
@@ -388,13 +363,6 @@ pub async fn logout_user(
     // Bearer token identity is validated by `bearer_auth_middleware` before this
     // handler runs; namespaced sessions send the access token in the Authorization
     // header, not the legacy refresh_token cookie that check_auth reads.
-=======
-pub async fn logout_user(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
-    let claims = match claims_from_req(&req) {
-        Ok(c) => c,
-        Err(e) => return e.error_response(),
-    };
->>>>>>> origin/main
 
     if let Err(e) = sqlx::query!(
         "UPDATE rooms SET active = FALSE WHERE room_id = $1",
@@ -404,11 +372,7 @@ pub async fn logout_user(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> imp
     .await
     {
         error!(error = ?e, user_id = claims.user_id, "[AUTH] failed to mark room inactive during logout");
-        return error_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to update user status.",
-            "ROOM_STATUS_UPDATE_FAILED",
-        );
+        return Err(ApiError::Internal("Failed to update user status.".into()));
     }
 
     if let Err(e) = sqlx::query!(
@@ -419,11 +383,7 @@ pub async fn logout_user(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> imp
     .await
     {
         error!(error = ?e, user_id = claims.user_id, "[AUTH] failed to revoke refresh token during logout");
-        return error_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to clear login session.",
-            "SESSION_CLEAR_FAILED",
-        );
+        return Err(ApiError::Internal("Failed to clear login session.".into()));
     }
 
     info!(user_id = claims.user_id, "[AUTH] user logged out");
@@ -439,9 +399,8 @@ pub async fn logout_user(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> imp
         .expires(OffsetDateTime::now_utc() - Duration::seconds(1))
         .finish();
 
-    HttpResponse::Ok()
+    Ok(HttpResponse::Ok()
         .cookie(end_cookie)
-<<<<<<< HEAD
         .json(serde_json::json!({ "message": "Logout successful" })))
 }
 
@@ -477,9 +436,6 @@ pub fn check_auth(req: &HttpRequest) -> Result<Claims, ApiError> {
     debug!(user_id = claims.user_id, role = %claims.role, token_type = %claims.token_type, "[AUTH] cookie token validated");
 
     Ok(claims)
-=======
-        .json(serde_json::json!({ "message": "Logout successful" }))
->>>>>>> origin/main
 }
 
 /// Validates the `Authorization: Bearer <token>` header.
@@ -615,30 +571,15 @@ pub async fn bearer_auth_middleware(
     next.call(req).await.map(|res| res.map_into_boxed_body())
 }
 
-<<<<<<< HEAD
 /// Actix-web handler to verify a cookie-based JWT.
 /// 
 /// Returns a JSON response with user information if the token is valid.
 pub async fn verify_token(req: HttpRequest) -> Result<HttpResponse, ApiError> {
     let claims = check_auth(&req)?;
-=======
-/// Actix-web handler to verify a Bearer token.
-///
-/// Returns a JSON response with user information if the token is valid. `approval_status`
-/// is the snapshot carried in the token's claims, exposed so the frontend can route
-/// pending/rejected lawyers away from approved-only pages. It is not a security boundary —
-/// see [`Claims::approval_status`] and `require_approved_lawyer_role`.
-pub async fn verify_bearer(req: HttpRequest) -> impl Responder {
-    let claims = match claims_from_req(&req) {
-        Ok(c) => c,
-        Err(e) => return e.error_response(),
-    };
->>>>>>> origin/main
 
     Ok(HttpResponse::Ok().json(serde_json::json!({
         "message": "Authorized access",
         "user_id": claims.sub,
-<<<<<<< HEAD
         "role": claims.role
     })))
 }
@@ -650,24 +591,16 @@ pub async fn verify_bearer(claims: Claims) -> impl Responder {
     HttpResponse::Ok().json(serde_json::json!({
         "message": "Authorized access",
         "user_id": claims.sub,
-        "role": claims.role
-=======
         "role": claims.role,
         "approval_status": claims.approval_status
->>>>>>> origin/main
     }))
 }
 
 /// Decodes JWT and returns the `jti` claim if present (used for refresh token rotation).
 pub async fn extract_jti(token: &str) -> Option<String> {
     debug!(token_len = token.len(), "[AUTH] extracting jti from token");
-<<<<<<< HEAD
     
     let secret = jwt_secret();
-=======
-
-    let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| "secret".into());
->>>>>>> origin/main
 
     // Attempt to decode the JWT
     let decoded = decode::<Claims>(
@@ -905,14 +838,6 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> R
         .json(serde_json::json!({"token": new_access})))
 }
 
-/// Builds a `{error, code}` JSON response for handlers that don't go through `ApiError`.
-pub fn error_response(status: StatusCode, error: &str, code: &str) -> HttpResponse {
-    HttpResponse::build(status).json(serde_json::json!({
-        "error": error,
-        "code": code,
-    }))
-}
-
 // Verify Challenge
 pub async fn verify_challenge(
     store: &ChallengeStore,
@@ -927,14 +852,14 @@ pub async fn verify_challenge(
 
     let challenge = challenges
         .remove(&form.npub)
-        .ok_or(ApiError::ChallengeNotFound)?;
+        .ok_or(ApiError::ChallengeNotFound("No challenge found or expired".into()))?;
 
     if form.event.content != challenge {
-        return Err(ApiError::ChallengeMismatch);
+        return Err(ApiError::ChallengeMismatch("Challenge mismatch".into()));
     }
 
     if !verify_signature(&form.event, &form.signature) {
-        return Err(ApiError::InvalidSignature);
+        return Err(ApiError::InvalidSignature("Invalid signature".into()));
     }
 
     Ok(())

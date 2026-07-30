@@ -1,7 +1,7 @@
 //! Support ticket handlers: filing (lawyer/super_admin), the tech-admin board
 //! (claim/unclaim/resolve/reassign), and escalation to the maintainer team.
 
-use actix_web::{web, HttpRequest, HttpResponse, Responder};
+use actix_web::{web, HttpRequest, HttpResponse};
 use chrono::Utc;
 use sqlx::PgPool;
 use tracing::error;
@@ -110,13 +110,9 @@ pub async fn create_ticket(
     pool: web::Data<PgPool>,
     body: web::Json<CreateTicketRequest>,
 ) -> Result<HttpResponse, ApiError> {
-<<<<<<< HEAD
     if claims.role != "lawyer" && claims.role != "super_admin" {
         return Err(ApiError::Forbidden("Only lawyers or super admins can file tickets".into()));
     }
-=======
-    let claims = check_auth_bearer(&req)?;
->>>>>>> origin/main
 
     let severity = validate_severity(&body.severity)?;
     validate_screenshot(&body.screenshot_key)?;
