@@ -29,8 +29,8 @@ import api from './components/Utils/apiClient';
 import CounselCarousel from './components/Client/Lawyers/CounselCarousel';
 
 const NAV_LINKS = [
-  { label: 'Principles', anchor: '#product' },
   { label: 'Counsel', anchor: '#counsel' },
+  { label: 'Principles', anchor: '#product' },
   { label: 'How It Works', anchor: '#how' },
 ];
 
