@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 use actix_web::{web, HttpResponse, ResponseError};
 use actix_web::cookie::{Cookie, SameSite, time::{OffsetDateTime, Duration}};
 use chrono::{Utc, Duration as ChronoDuration};
@@ -108,6 +109,16 @@ pub async fn verify_super_admin_login(
             "token": access_token
         })))
 }
+=======
+use actix_web::{http::StatusCode, web, HttpMessage, HttpRequest, HttpResponse};
+use tracing::warn;
+
+use crate::components::errors::ApiError;
+use crate::components::structs::auth::{VerifyLoginRequest, ChallengeStore, Claims, UserInfo};
+use crate::components::authentication::global_auth::{
+    error_response, verify_challenge, issue_token, build_refresh_cookie, claims_from_req
+};
+>>>>>>> origin/main
 
 /// `middleware::from_fn` guard for scopes that require the `super_admin` role.
 ///
@@ -121,17 +132,24 @@ pub async fn require_super_admin_role(
     req: actix_web::dev::ServiceRequest,
     next: actix_web::middleware::Next<impl actix_web::body::MessageBody + 'static>,
 ) -> Result<actix_web::dev::ServiceResponse<actix_web::body::BoxBody>, actix_web::Error> {
+<<<<<<< HEAD
     let claims = match claims_from_req(req.request()) {
         Ok(c) => c,
         Err(e) => return Ok(req.into_response(e.error_response()).map_into_boxed_body()),
+=======
+    let maybe_claims = req.extensions().get::<Claims>().cloned();
+    let claims = match maybe_claims {
+        Some(c) => c,
+        None => {
+            let resp = error_response(StatusCode::UNAUTHORIZED, "Authentication required", "UNAUTHORIZED");
+            return Ok(req.into_response(resp).map_into_boxed_body());
+        }
+>>>>>>> origin/main
     };
 
     if claims.role != "super_admin" {
         warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] super admin access denied");
-        let resp = HttpResponse::Forbidden().json(serde_json::json!({
-            "error": "Super admin access required",
-            "code": "FORBIDDEN"
-        }));
+        let resp = error_response(StatusCode::FORBIDDEN, "Super admin access required", "FORBIDDEN");
         return Ok(req.into_response(resp).map_into_boxed_body());
     }
 
@@ -157,12 +175,50 @@ pub async fn require_super_admin_or_paralegal(
 
     if claims.role != "super_admin" && claims.role != "paralegal" {
         warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] super admin/paralegal access denied");
-        let resp = HttpResponse::Forbidden().json(serde_json::json!({
-            "error": "Super admin or paralegal access required",
-            "code": "FORBIDDEN"
-        }));
+        let resp = error_response(StatusCode::FORBIDDEN, "Super admin or paralegal access required", "FORBIDDEN");
         return Ok(req.into_response(resp).map_into_boxed_body());
     }
 
     next.call(req).await.map(|res| res.map_into_boxed_body())
+}
+
+/// Verifies a Super Admin login request.
+///
+/// Same Nostr challenge flow as lawyer login, but checks `is_super_admin = true`.
+/// Super Admin accounts are seeded directly in the DB — no self-registration.
+pub async fn verify_super_admin_login(
+    pool: web::Data<sqlx::PgPool>,
+    store: web::Data<ChallengeStore>,
+    form: web::Json<VerifyLoginRequest>,
+) -> Result<HttpResponse, ApiError> {
+    verify_challenge(&store, &form).await?;
+
+    let user = sqlx::query_as!(
+        UserInfo,
+        "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url FROM users WHERE npub = $1",
+        form.npub
+    )
+    .fetch_optional(pool.get_ref())
+    .await?
+    .ok_or(ApiError::NotSuperAdmin)?;
+
+    if !user.is_super_admin {
+            return Err(ApiError::NotSuperAdmin);
+    }
+
+    // TOKENS
+    let (access_token_str, refresh_token_str) = issue_token(&pool, &user, "super_admin").await?;
+
+    // COOKIE
+    let refresh_cookie = build_refresh_cookie(refresh_token_str, "refresh_token_super_admin");
+
+    Ok(HttpResponse::Ok()
+        .cookie(refresh_cookie)
+        .json(serde_json::json!({
+            "status": "ok",
+            "message": "Super admin login successful",
+            "npub": user.npub,
+            "token": access_token_str,
+            "approval_status": user.approval_status
+        })))
 }

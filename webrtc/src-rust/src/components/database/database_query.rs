@@ -144,7 +144,7 @@ pub async fn get_lawyers(
 ) -> Result<HttpResponse, ApiError> {
     let result = sqlx::query_as!(
         LawyerInfo,
-        "SELECT id, npub FROM users WHERE is_lawyer = true"
+        "SELECT id, npub FROM users WHERE is_lawyer = true AND approval_status = 'approved'"
     )
     .fetch_all(pool.get_ref())
     .await;
@@ -541,10 +541,7 @@ pub async fn update_unavailable_slot(
 
     // Validate time range before hitting the database
     if body.end_time <= body.start_time {
-        return HttpResponse::BadRequest().json(serde_json::json!({
-            "error": "end_time must be after start_time",
-            "code": "INVALID_INPUT"
-        }));
+        return Err(ApiError::BadRequest("end_time must be after start_time".into()));
     }
 
     let result = sqlx::query!(
@@ -558,23 +555,15 @@ pub async fn update_unavailable_slot(
         owner_user_id
     )
     .fetch_optional(pool.get_ref())
-    .await;
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to update unavailable slot");
+        ApiError::Db(e)
+    })?;
 
     match result {
-        Ok(Some(_)) => HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })),
-        Ok(None) => {
-            HttpResponse::NotFound().json(serde_json::json!({
-                "error": "Unavailable slot not found",
-                "code": "NOT_FOUND"
-            }))
-        }
-        Err(e) => {
-            error!("Failed to update unavailable slot: {:?}", e);
-            HttpResponse::InternalServerError().json(serde_json::json!({
-                "error": "Database error",
-                "code": "DB_ERROR"
-            }))
-        }
+        Some(_) => Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" }))),
+        None => Err(ApiError::NotFound("Unavailable slot not found".into())),
     }
 }
 
@@ -598,23 +587,15 @@ pub async fn cancel_unavailable_slot(
         owner_user_id
     )
     .fetch_optional(pool.get_ref())
-    .await;
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to cancel unavailable slot");
+        ApiError::Db(e)
+    })?;
 
     match result {
-        Ok(Some(_)) => HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })),
-        Ok(None) => {
-            HttpResponse::NotFound().json(serde_json::json!({
-                "error": "Unavailable slot not found",
-                "code": "NOT_FOUND"
-            }))
-        }
-        Err(e) => {
-            error!("Failed to cancel unavailable slot: {:?}", e);
-            HttpResponse::InternalServerError().json(serde_json::json!({
-                "error": "Database error",
-                "code": "DB_ERROR"
-            }))
-        }
+        Some(_) => Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" }))),
+        None => Err(ApiError::NotFound("Unavailable slot not found".into())),
     }
 }
 
@@ -628,7 +609,7 @@ pub async fn get_my_bookings(
 ) -> impl Responder {
     let lawyer_id = f64::from(claims.user_id) as i64;
 
-    let result = sqlx::query_as!(
+    let slots = sqlx::query_as!(
         LawyerTimeSlot,
         r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, NULL::varchar AS event_type
          FROM public.lawyer_time_slots
@@ -637,18 +618,13 @@ pub async fn get_my_bookings(
         lawyer_id
     )
     .fetch_all(pool.get_ref())
-    .await;
+    .await
+    .map_err(|e| {
+        error!(lawyer_id = %lawyer_id, error = %e, "get_my_bookings failed");
+        ApiError::Db(e)
+    })?;
 
-    match result {
-        Ok(slots) => HttpResponse::Ok().json(slots),
-        Err(e) => {
-            error!(lawyer_id = %lawyer_id, error = %e, "get_my_bookings failed");
-            HttpResponse::InternalServerError().json(serde_json::json!({
-                "error": "Database error",
-                "code": "DB_ERROR"
-            }))
-        }
-    }
+    Ok(HttpResponse::Ok().json(slots))
 }
 
 /// Marks a booking as confirmed by the attorney.
@@ -660,34 +636,24 @@ pub async fn confirm_booking(
     let lawyer_id = f64::from(claims.user_id) as i64;
     let id = slot_id.into_inner();
 
-    let result = sqlx::query!(
+    let query_result = sqlx::query!(
         "UPDATE public.lawyer_time_slots SET attorney_confirmed = true, updated_at = now() WHERE id = $1 AND lawyer_id = $2 AND status = 'booked'",
         id,
         lawyer_id
     )
     .execute(pool.get_ref())
-    .await;
+    .await
+    .map_err(|e| {
+        error!(lawyer_id = %lawyer_id, slot_id = %id, error = %e, "confirm_booking failed");
+        ApiError::Db(e)
+    })?;
 
-    match result {
-        Ok(query_result) => {
-            if query_result.rows_affected() == 0 {
-                error!(lawyer_id = %lawyer_id, slot_id = %id, "confirm_booking: booking not found");
-                HttpResponse::NotFound().json(serde_json::json!({
-                    "error": "Booking not found or already declined",
-                    "code": "BOOKING_NOT_FOUND"
-                }))
-            } else {
-                HttpResponse::Ok().json(serde_json::json!({"message": "Booking confirmed"}))
-            }
-        }
-        Err(e) => {
-            error!(lawyer_id = %lawyer_id, slot_id = %id, error = %e, "confirm_booking failed");
-            HttpResponse::InternalServerError().json(serde_json::json!({
-                "error": "Database error",
-                "code": "DB_ERROR"
-            }))
-        }
+    if query_result.rows_affected() == 0 {
+        warn!(lawyer_id = %lawyer_id, slot_id = %id, "confirm_booking: booking not found");
+        return Err(ApiError::NotFound("Booking not found or already declined".into()));
     }
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({"message": "Booking confirmed"})))
 }
 
 /// Declines a booking by the attorney (marks as cancelled).
@@ -699,45 +665,61 @@ pub async fn decline_booking(
     let lawyer_id = f64::from(claims.user_id) as i64;
     let id = slot_id.into_inner();
 
-    let result = sqlx::query!(
+    let query_result = sqlx::query!(
         "UPDATE public.lawyer_time_slots SET status = 'cancelled', updated_at = now() WHERE id = $1 AND lawyer_id = $2 AND status = 'booked'",
         id,
         lawyer_id
     )
     .execute(pool.get_ref())
-    .await;
+    .await
+    .map_err(|e| {
+        error!(lawyer_id = %lawyer_id, slot_id = %id, error = %e, "decline_booking failed");
+        ApiError::Db(e)
+    })?;
 
-    match result {
-        Ok(query_result) => {
-            if query_result.rows_affected() == 0 {
-                error!(lawyer_id = %lawyer_id, slot_id = %id, "decline_booking: booking not found");
-                HttpResponse::NotFound().json(serde_json::json!({
-                    "error": "Booking not found or already declined",
-                    "code": "BOOKING_NOT_FOUND"
-                }))
-            } else {
-                HttpResponse::Ok().json(serde_json::json!({"message": "Booking declined"}))
-            }
-        }
-        Err(e) => {
-            error!(lawyer_id = %lawyer_id, slot_id = %id, error = %e, "decline_booking failed");
-            HttpResponse::InternalServerError().json(serde_json::json!({
-                "error": "Database error",
-                "code": "DB_ERROR"
-            }))
-        }
+    if query_result.rows_affected() == 0 {
+        warn!(lawyer_id = %lawyer_id, slot_id = %id, "decline_booking: booking not found");
+        return Err(ApiError::NotFound("Booking not found or already declined".into()));
     }
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({"message": "Booking declined"})))
 }
 
 /// Stores pro bono documentation for lawyer approval.
-/// 
-/// Inserts a new row in the `approval` table with a 'pending' status. Requires Bearer authentication.
+///
+/// Inserts a new row in the `approval` table with a 'pending' status. Requires Bearer
+/// authentication. `lawyer_id` legitimately names a *different* user than the caller: this is
+/// filed by a client applying to a specific lawyer's pro-bono program (see the `lawyerId`
+/// route param in `Client/Calendar/calendar.tsx`, the calendar page being viewed), so it
+/// can't simply be swapped for the caller's own `claims.user_id`. What must be validated
+/// instead is that `lawyer_id` actually names an approved lawyer — otherwise any
+/// authenticated caller (any role) could write an `approval` row against an arbitrary or
+/// nonexistent user id.
 pub async fn store_probono_docs(
     _req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     docs: web::Json<ProBonoDocs>,
 ) -> Result<HttpResponse, ApiError> {
     debug!(lawyer_id = docs.lawyer_id, document1 = ?docs.document1, document2 = ?docs.document2, "storing pro bono docs");
+
+    let is_valid_lawyer = sqlx::query_scalar!(
+        r#"SELECT EXISTS(
+            SELECT 1 FROM users WHERE id::bigint = $1 AND is_lawyer = true AND approval_status = 'approved'
+        ) as "exists!""#,
+        docs.lawyer_id
+    )
+    .fetch_one(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, lawyer_id = docs.lawyer_id, "DB error validating pro bono target lawyer");
+        ApiError::Db(e)
+    })?;
+
+    if !is_valid_lawyer {
+        return Err(ApiError::BadRequest(
+            "lawyer_id must refer to an approved lawyer".into(),
+        ));
+    }
 
     sqlx::query!(
         "INSERT INTO approval (lawyer_id, document1, document2, status) VALUES ($1, $2, $3, $4)",

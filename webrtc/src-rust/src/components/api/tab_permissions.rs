@@ -6,6 +6,10 @@ use actix_web::{web, HttpResponse};
 use sqlx::PgPool;
 use tracing::error;
 
+<<<<<<< HEAD
+=======
+use crate::components::authentication::global_auth::{check_auth_bearer, error_response};
+>>>>>>> origin/main
 use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::structs::auth::Claims;

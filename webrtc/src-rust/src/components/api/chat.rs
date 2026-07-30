@@ -97,7 +97,6 @@ pub async fn list_conversations(
     key: web::Data<ChatKey>,
 ) -> impl Responder {
     let me = claims.user_id;
-
     let rows = sqlx::query!(
         r#"
         SELECT

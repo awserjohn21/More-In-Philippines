@@ -103,15 +103,20 @@ const TICKET_COLUMNS: &str = "id, title, body, reporter_user_id, reporter_role, 
 /// escalation, Debian reportbug-style) — still behind `bearer_auth_middleware`, so anonymous
 /// callers are rejected upstream. `reporter_role` is bound from `claims.role`, never the
 /// body. `is_urgent` and `due_date` are derived server-side from `severity`, never accepted
-/// from the client.
+/// from the client. The per-role Governor on this scope (main.rs) is what makes opening this
+/// up to every role safe from a flood-filing standpoint.
 pub async fn create_ticket(
     claims: Claims,
     pool: web::Data<PgPool>,
     body: web::Json<CreateTicketRequest>,
 ) -> Result<HttpResponse, ApiError> {
+<<<<<<< HEAD
     if claims.role != "lawyer" && claims.role != "super_admin" {
         return Err(ApiError::Forbidden("Only lawyers or super admins can file tickets".into()));
     }
+=======
+    let claims = check_auth_bearer(&req)?;
+>>>>>>> origin/main
 
     let severity = validate_severity(&body.severity)?;
     validate_screenshot(&body.screenshot_key)?;

@@ -147,6 +147,12 @@ impl NostrEventPayload {
 
 }
 
+/// Default for `Claims.approval_status` when decoding a token minted before the field
+/// existed. `"approved"` avoids force-logging-out every existing session on deploy.
+fn default_claims_approval_status() -> String {
+    "approved".to_string()
+}
+
 /// JWT Claims structure representing the token payload.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Claims {
@@ -164,6 +170,15 @@ pub struct Claims {
     /// so tokens issued before this field existed still decode.
     #[serde(default)]
     pub is_head: bool,
+    /// Snapshot of `users.approval_status` ('pending' | 'approved' | 'rejected') at the
+    /// time the token was minted. This is advisory, not a security boundary: it can go
+    /// stale between issuance and expiry if approval changes mid-session. Only
+    /// `verify_bearer` (frontend routing hint) and `refresh_token` (refreshed on rotation)
+    /// read it — protected lawyer endpoints still gate through
+    /// `require_approved_lawyer_role`'s live DB check. Defaults to `"approved"` so tokens
+    /// issued before this field existed still decode.
+    #[serde(default = "default_claims_approval_status")]
+    pub approval_status: String,
     /// Expiration time as a Unix timestamp.
     pub exp: usize,
 }
@@ -180,10 +195,17 @@ pub struct UserInfo {
     pub profile_pic_url: Option<String>,
 }
 
-/// Request body for approve/reject endpoints.
+/// Request body for approve/reject endpoints. Both fields are optional in the
+/// JSON body itself (`#[serde(default)]`) since approve doesn't send feedback
+/// and legacy callers may not send submission_id.
 #[derive(Deserialize)]
 pub struct ReviewLawyerRequest {
+    #[serde(default)]
     pub feedback: Option<String>,
+    /// The specific submission attempt being decided. `None` for legacy lawyers
+    /// whose current submission predates per-submission decision tracking.
+    #[serde(default)]
+    pub submission_id: Option<i64>,
 }
 
 /// One row in the Super Admin lawyer applications list.
@@ -212,6 +234,23 @@ pub struct PendingLawyerItem {
 #[derive(Deserialize)]
 pub struct SelfieKeyRequest {
     pub selfie_key: String,
+}
+
+/// One attempt in a lawyer's affidavit submission history, most recent first.
+#[derive(Debug, Serialize, Deserialize, sqlx::FromRow)]
+pub struct AffidavitSubmissionHistoryItem {
+    pub id: i64,
+    pub status: String,
+    pub reviewer_notes: Option<String>,
+    pub full_name: String,
+    pub country: String,
+    pub lawyer_registry_website: Option<String>,
+    pub classification_label: Option<String>,
+    pub classification_confidence: Option<f64>,
+    pub created_at: DateTime<Utc>,
+    pub affidavit_key: Option<String>,
+    pub id_card_key: Option<String>,
+    pub selfie_key: Option<String>,
 }
 
 /// Detailed information about a signed-up lawyer.

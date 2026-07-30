@@ -12,6 +12,13 @@ interface ProtectedRouteProps {
   fallbackPath?: string;
   condition?: boolean;
   allowedRoles?: Array<"client" | "lawyer" | "super_admin" | "tech_admin" | "paralegal">;
+  /**
+   * When true, a "lawyer" role also requires Super Admin approval, read from
+   * `verify_bearer`'s `approval_status` (the JWT snapshot). This is a routing hint only —
+   * the real boundary is the backend's `require_approved_lawyer_role`, which re-reads the
+   * DB per request.
+   */
+  requireApproved?: boolean;
 }
 
 /** Renders children only if /api/verify_bearer succeeds; otherwise redirects to fallbackPath with location state. */
@@ -19,6 +26,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   children,
   fallbackPath = "/",
   allowedRoles,
+  requireApproved,
 }) => {
   const location = useLocation();
   const [isAuth, setIsAuth] = useState<boolean | null>(null);
@@ -46,6 +54,10 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
           setIsAuth(false);
           return;
         }
+        if (requireApproved && role === "lawyer" && resp?.data?.approval_status !== "approved") {
+          setIsAuth(false);
+          return;
+        }
         setIsAuth(true);
       } catch {
         if (cancelled) return;
@@ -64,7 +76,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
               ? await silentTechAdminLogin()
               : await silentParalegalLogin();
           if (cancelled) return;
-          if (result) {
+          if (result && result.approval_status === "approved") {
             setAccessToken(result.token);
             setNpub(result.npub);
             setIsAuth(true);
@@ -77,7 +89,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
 
     verify();
     return () => { cancelled = true; };
-  }, [allowedRoles, setAccessToken, setNpub]);
+  }, [allowedRoles, requireApproved, setAccessToken, setNpub]);
 
   if (isAuth === null) {
     return null;

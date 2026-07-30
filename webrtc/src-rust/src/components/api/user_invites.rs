@@ -11,7 +11,9 @@ use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use tracing::error;
 
-use crate::components::authentication::global_auth::{create_jwt, extract_jti};
+use crate::components::authentication::global_auth::{
+    check_auth_bearer, create_jwt, error_response, extract_jti,
+};
 use crate::components::enums::auth::TokenType;
 use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
@@ -358,5 +360,6 @@ pub async fn redeem_invite(
             "npub": user.npub,
             "role": invite.invited_role,
             "token": access_token,
+            "approval_status": "approved",
         })))
 }

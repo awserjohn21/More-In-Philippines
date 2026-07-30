@@ -1,4 +1,4 @@
-use actix_web::{web, HttpResponse};
+use actix_web::{web, HttpRequest, HttpResponse, Responder};
 use sqlx::PgPool;
 use tracing::error;
 
@@ -7,7 +7,7 @@ use crate::components::structs::auth::Claims;
 
 /// GET /api/lawyers/badge
 /// Returns the platform badge image for the authenticated lawyer.
-/// Route is gated by `require_lawyer_role` + `bearer_auth_middleware`.
+/// Route is gated by `require_approved_lawyer_role` + `bearer_auth_middleware`.
 /// Returns 404 if the badge has not been generated yet (approval pending or badge gen failed).
 pub async fn get_lawyer_badge(
     claims: Claims,
