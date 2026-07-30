@@ -27,6 +27,12 @@ pub enum ApiError {
     #[error("{0}")]
     Forbidden(String),
 
+    /// Caller has the "lawyer" role but their account isn't Super-Admin-approved yet
+    /// (still `pending` or `rejected`) — distinct from a generic Forbidden so the
+    /// frontend can branch on it specifically.
+    #[error("{0}")]
+    LawyerNotApproved(String),
+
     #[error("{0}")]
     NotFound(String),
 
@@ -67,7 +73,7 @@ impl ResponseError for ApiError {
             | ApiError::ChallengeNotFound(_)
             | ApiError::ChallengeMismatch(_)
             | ApiError::InvalidSignature(_) => StatusCode::UNAUTHORIZED,
-            ApiError::Forbidden(_) => StatusCode::FORBIDDEN,
+            ApiError::Forbidden(_) | ApiError::LawyerNotApproved(_) => StatusCode::FORBIDDEN,
             ApiError::NotFound(_) => StatusCode::NOT_FOUND,
             ApiError::BadRequest(_) | ApiError::InvalidNpub(_) => StatusCode::BAD_REQUEST,
             ApiError::Conflict(_) => StatusCode::CONFLICT,
@@ -86,6 +92,7 @@ impl ResponseError for ApiError {
             ApiError::ChallengeMismatch(_) => "CHALLENGE_MISMATCH",
             ApiError::InvalidSignature(_) => "INVALID_SIGNATURE",
             ApiError::Forbidden(_) => "FORBIDDEN",
+            ApiError::LawyerNotApproved(_) => "LAWYER_NOT_APPROVED",
             ApiError::NotFound(_) => "NOT_FOUND",
             ApiError::BadRequest(_) => "INVALID_INPUT",
             ApiError::InvalidNpub(_) => "INVALID_NPUB",

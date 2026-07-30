@@ -40,18 +40,34 @@ use crate::components::database::database_query::create_room_for_user;
 use crate::components::authentication::global_auth::{verify_signature, create_jwt, extract_jti, claims_from_req};
 use crate::components::enums::auth::TokenType;
 
-/// `middleware::from_fn` guard for scopes that require the `lawyer` role.
+/// Whether the given user's account is Super-Admin-approved. No caching — every
+/// call hits the DB directly.
+async fn is_approved_lawyer(pool: &sqlx::PgPool, user_id: i32) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT (approval_status = 'approved') AS "approved!" FROM users WHERE id = $1"#,
+        user_id
+    )
+    .fetch_one(pool)
+    .await
+}
+
+/// `middleware::from_fn` guard for scopes that require an *approved* lawyer.
 ///
-/// Only proves the caller is a lawyer — it does NOT prove the caller owns the
-/// specific resource in the URL path (e.g. a lawyer-owned approval request).
-/// Handlers still need to bind ownership (e.g. `lawyer_id = claims.user_id`)
-/// into their queries.
+/// Checks `claims.role == "lawyer"`, then `approval_status`, since a JWT gets
+/// `role: "lawyer"` at login time regardless of approval state — without the
+/// second check, a pending or rejected lawyer would pass identically to an
+/// approved one.
+///
+/// Only proves the caller is an approved lawyer — it does NOT prove the caller
+/// owns the specific resource in the URL path (e.g. a lawyer-owned approval
+/// request). Handlers still need to bind ownership (e.g. `lawyer_id =
+/// claims.user_id`) into their queries.
 ///
 /// Must be registered *before* `bearer_auth_middleware` in `.wrap()` order —
 /// actix runs middleware in reverse-registration order, so
-/// `.wrap(from_fn(require_lawyer_role)).wrap(from_fn(bearer_auth_middleware))`
+/// `.wrap(from_fn(require_approved_lawyer_role)).wrap(from_fn(bearer_auth_middleware))`
 /// ensures bearer auth populates `Claims` first.
-pub async fn require_lawyer_role(
+pub async fn require_approved_lawyer_role(
     req: actix_web::dev::ServiceRequest,
     next: actix_web::middleware::Next<impl actix_web::body::MessageBody + 'static>,
 ) -> Result<actix_web::dev::ServiceResponse<actix_web::body::BoxBody>, actix_web::Error> {
@@ -61,12 +77,32 @@ pub async fn require_lawyer_role(
     };
 
     if claims.role != "lawyer" {
-        warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] lawyer access denied");
-        let resp = HttpResponse::Forbidden().json(serde_json::json!({
-            "error": "Lawyer access required",
-            "code": "FORBIDDEN"
-        }));
+        warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] approved-lawyer access denied (wrong role)");
+        let resp = ApiError::Forbidden("Lawyer access required".into()).error_response();
         return Ok(req.into_response(resp).map_into_boxed_body());
+    }
+
+    let pool = match req.app_data::<web::Data<sqlx::PgPool>>() {
+        Some(p) => p.clone(),
+        None => {
+            error!(user_id = claims.user_id, "[AUTH] missing PgPool app_data for approved-lawyer guard");
+            let resp = ApiError::Internal("Server misconfiguration".into()).error_response();
+            return Ok(req.into_response(resp).map_into_boxed_body());
+        }
+    };
+
+    match is_approved_lawyer(pool.get_ref(), claims.user_id).await {
+        Ok(true) => {}
+        Ok(false) => {
+            warn!(user_id = claims.user_id, "[AUTH] lawyer access denied (not approved)");
+            let resp = ApiError::LawyerNotApproved("Lawyer account not yet approved".into()).error_response();
+            return Ok(req.into_response(resp).map_into_boxed_body());
+        }
+        Err(e) => {
+            error!(error = ?e, user_id = claims.user_id, "[AUTH] db error while checking lawyer approval status");
+            let resp = ApiError::Db(e).error_response();
+            return Ok(req.into_response(resp).map_into_boxed_body());
+        }
     }
 
     next.call(req).await.map(|res| res.map_into_boxed_body())

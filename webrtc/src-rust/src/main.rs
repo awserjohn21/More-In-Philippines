@@ -25,7 +25,7 @@ use crate::components::websockets::chat::{ws_dm, ChatManager};
 
 use crate::components::authentication::global_auth::{get_challenge, logout_user, register_user, verify_token, verify_bearer, refresh_token, bearer_auth_middleware, jwt_secret};
 use crate::components::authentication::client_auth::verify_login;
-use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promote_user, verify_id, sign_lawyer, require_lawyer_role};
+use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promote_user, verify_id, sign_lawyer, require_approved_lawyer_role};
 use crate::components::authentication::super_admin_auth::{verify_super_admin_login, require_super_admin_role, require_super_admin_or_paralegal};
 use crate::components::authentication::tech_admin_auth::verify_tech_admin_login;
 use crate::components::authentication::paralegal_auth::verify_paralegal_login;
@@ -344,7 +344,7 @@ async fn main() -> std::io::Result<()> {
                     // Lawyer — Badge
                     .service(
                         web::resource("/lawyers/badge")
-                            .wrap(from_fn(require_lawyer_role))
+                            .wrap(from_fn(require_approved_lawyer_role))
                             .wrap(from_fn(bearer_auth_middleware))
                             .route(web::get().to(get_lawyer_badge))
                     )
@@ -467,19 +467,19 @@ async fn main() -> std::io::Result<()> {
                         .route("/users", web::get().to(get_users_table))
                         .service(
                             web::scope("/approvals/{id}")
-                                .wrap(from_fn(require_lawyer_role))
+                                .wrap(from_fn(require_approved_lawyer_role))
                                 .route("/approve", web::post().to(approve_request))
                                 .route("/reject", web::post().to(reject_request))
                         )
                         .service(
                             web::scope("/unavailable_slot/{slot_id}")
-                                .wrap(from_fn(require_lawyer_role))
+                                .wrap(from_fn(require_approved_lawyer_role))
                                 .route("", web::patch().to(update_unavailable_slot))
                                 .route("/cancel", web::post().to(cancel_unavailable_slot))
                         )
                         .service(
                             web::scope("/add_unavailable_slot")
-                                .wrap(from_fn(require_lawyer_role))
+                                .wrap(from_fn(require_approved_lawyer_role))
                                 .route("", web::post().to(add_unavailable_slot))
                         )
                         .route("/pro_bono_store", web::post().to(store_probono_docs))
