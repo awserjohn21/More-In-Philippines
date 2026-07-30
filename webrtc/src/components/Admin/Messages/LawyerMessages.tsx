@@ -1,10 +1,9 @@
 import { useState, useEffect, useRef, useCallback } from "react";
-import { useNavigate } from "react-router-dom";
 import { format, isToday, isYesterday } from "date-fns";
 import {
   Box, Typography, Stack, Avatar, Chip, Button, IconButton,
   TextField, CircularProgress, Alert, Skeleton,
-  AppBar, Toolbar, useTheme, useMediaQuery,
+  useTheme, useMediaQuery,
 } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import SendIcon from "@mui/icons-material/Send";
@@ -12,6 +11,7 @@ import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import ForumOutlinedIcon from "@mui/icons-material/ForumOutlined";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { useChat } from "../../../hooks/useChat";
+import LawyerTopBar from "../LawyerTopBar";
 
 const AVATAR_COLORS = ["#1e3a5f", "#0f766e", "#6d28d9", "#b45309", "#be123c", "#0369a1"];
 /** Background poll cadence so unread counts / new conversations stay fresh. */
@@ -83,7 +83,6 @@ function mapConversation(row: ConversationApiRow): Conversation {
 // ─── component ───────────────────────────────────────────────────────────────
 
 export default function LawyerMessages() {
-  const navigate = useNavigate();
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
 
@@ -565,22 +564,10 @@ export default function LawyerMessages() {
   // ─── main layout ─────────────────────────────────────────────────────────────
 
   return (
-    <Box sx={{ minHeight: "100vh", bgcolor: "grey.50", display: "flex", flexDirection: "column" }}>
-      <AppBar position="sticky" color="default" elevation={1}>
-        <Toolbar>
-          <IconButton edge="start" onClick={() => navigate("/admin/dashboard")} sx={{ mr: 1.5 }}>
-            <ArrowBackIcon />
-          </IconButton>
-          <Stack direction="row" spacing={1} sx={{ alignItems: "center", flexGrow: 1 }}>
-            <Typography variant="h6" sx={{ fontWeight: 700 }}>
-              Client Messages
-            </Typography>
-            <LockOutlinedIcon sx={{ fontSize: 16, color: "text.disabled" }} />
-          </Stack>
-        </Toolbar>
-      </AppBar>
+    <Box sx={{ minHeight: "100vh", bgcolor: "background.paper", display: "flex", flexDirection: "column" }}>
+      <LawyerTopBar activeTab="chat" />
 
-      <Box sx={{ flex: 1, display: "flex", overflow: "hidden", maxHeight: "calc(100vh - 64px)" }}>
+      <Box sx={{ flex: 1, display: "flex", overflow: "hidden", maxHeight: "calc(100vh - 74px)" }}>
         {(!isMobile || mobileView === "list") && renderConversationList()}
         {(!isMobile || mobileView === "thread") && renderThread()}
       </Box>

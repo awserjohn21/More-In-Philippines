@@ -27,6 +27,8 @@ import Profile from '../ProfileSettings/Profile';
 import CertificateScreeningPage from '../Screening/CertificateScreeningPage';
 import LawyerScreeningQueuePage from '../Screening/LawyerScreeningQueuePage';
 import LawyerMessages from '../Admin/Messages/LawyerMessages';
+import ClientsPage from '../Admin/Clients/ClientsPage';
+import CounselPage from '../Admin/Counsel/CounselPage';
 import SuperAdminLogin from '../SuperAdmin/Auth/SuperAdminLogin';
 import SuperAdminMain from '../SuperAdmin/SuperAdminMain';
 import LawyerReviewDetail from '../SuperAdmin/LawyerOnboarding/LawyerReviewDetail';
@@ -182,7 +184,7 @@ function Main() {
         <Route
           path='/book/:lawyerId'
           element={
-            <ProtectedRoute fallbackPath='/login' allowedRoles={["client"]}>
+            <ProtectedRoute fallbackPath='/login' allowedRoles={["client", "lawyer"]}>
               <BookingPage />
             </ProtectedRoute>
           }
@@ -208,6 +210,22 @@ function Main() {
           element={
             <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
               <LawyerMessages />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path='/admin/clients'
+          element={
+            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]}>
+              <ClientsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path='/admin/counsel'
+          element={
+            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]}>
+              <CounselPage />
             </ProtectedRoute>
           }
         />

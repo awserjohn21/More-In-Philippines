@@ -57,9 +57,9 @@ export type LawyerTab = 'home' | 'schedule' | 'clients' | 'chat' | 'counsel' | '
 const TAB_ROUTES: Record<LawyerTab, string | null> = {
   home: '/admin/dashboard',
   schedule: '/admin/calendar',
-  clients: null,
+  clients: '/admin/clients',
   chat: '/admin/messages',
-  counsel: null,
+  counsel: '/admin/counsel',
   gain: null,
 };
 

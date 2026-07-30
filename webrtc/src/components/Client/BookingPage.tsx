@@ -16,7 +16,9 @@ import VolunteerActivismIcon from '@mui/icons-material/VolunteerActivism';
 import CurrencyBitcoinIcon from '@mui/icons-material/CurrencyBitcoin';
 import BoltIcon from '@mui/icons-material/Bolt';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
+import HandshakeOutlinedIcon from '@mui/icons-material/HandshakeOutlined';
 import api from '../Utils/apiClient';
+import { getActiveAuthContext } from '../Utils/AuthContext';
 import { PAYWALL_SERVER_URL } from '../../config/api';
 import { DEFAULT_RELAYS } from '../Utils/NostrUtilsGlobal';
 import { useHolidays } from '../Calendar/useHolidays';
@@ -64,6 +66,13 @@ export default function BookingPage() {
   const location = useLocation();
   const navigate = useNavigate();
   const lawyer = (location.state as { lawyer?: BookingLawyer } | null)?.lawyer;
+  // A lawyer can also land here (booking a colleague via the Counsel tab) —
+  // exit destinations must match whichever role is actually signed in, and
+  // the "Pro Bono Code" option doesn't make sense lawyer-to-lawyer.
+  const isLawyerCaller = getActiveAuthContext() === 'lawyer';
+  const exitPath = isLawyerCaller ? '/admin/counsel' : '/home';
+  const doneCta = isLawyerCaller ? 'Back to Counsel' : 'View My Consultations';
+  const donePath = isLawyerCaller ? '/admin/counsel' : '/consultations';
 
   const [step, setStep] = useState<Step>('schedule');
   const [unavailableSlots, setUnavailableSlots] = useState<UnavailableSlot[]>([]);
@@ -115,7 +124,7 @@ export default function BookingPage() {
   if (!lawyer) {
     return (
       <Box sx={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', p: 3 }}>
-        <Alert severity="warning" action={<Button onClick={() => navigate('/home')}>Back to Dashboard</Button>}>
+        <Alert severity="warning" action={<Button onClick={() => navigate(exitPath)}>Back to Dashboard</Button>}>
           No attorney selected. Please start booking again from the Dashboard.
         </Alert>
       </Box>
@@ -196,7 +205,7 @@ export default function BookingPage() {
           <Typography variant="body2" color="text.secondary">{lawyer.address}</Typography>
         )}
       </Box>
-      <IconButton onClick={() => navigate('/home')} aria-label="Close">
+      <IconButton onClick={() => navigate(exitPath)} aria-label="Close">
         <CloseIcon />
       </IconButton>
     </Box>
@@ -309,19 +318,31 @@ export default function BookingPage() {
             </Box>
 
             <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2, mb: 3 }}>
-              <Card
-                variant="outlined"
-                sx={{ p: 3, cursor: 'pointer', '&:hover': { borderColor: 'success.main' } }}
-                onClick={() => setStep('probono')}
-              >
-                <VolunteerActivismIcon color="success" sx={{ fontSize: 32, mb: 1 }} />
-                <Typography variant="h6" sx={{ fontWeight: 600 }}>Pro Bono Code</Typography>
-                <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-                  Book a free consultation with a lawyer-provided code.
-                </Typography>
-                <Typography variant="caption" sx={{ display: 'block' }}>✓ No payment required</Typography>
-                <Typography variant="caption" sx={{ display: 'block' }}>✓ Rate-limited to prevent spam</Typography>
-              </Card>
+              {isLawyerCaller ? (
+                <Card variant="outlined" sx={{ p: 3, opacity: 0.6 }}>
+                  <HandshakeOutlinedIcon color="disabled" sx={{ fontSize: 32, mb: 1 }} />
+                  <Typography variant="h6" sx={{ fontWeight: 600 }}>Collegial Terms</Typography>
+                  <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+                    Coming soon — terms for lawyer-to-lawyer consults (referral split, professional
+                    courtesy, etc.) will live here.
+                  </Typography>
+                  <Typography variant="caption" sx={{ display: 'block' }}>Not yet available</Typography>
+                </Card>
+              ) : (
+                <Card
+                  variant="outlined"
+                  sx={{ p: 3, cursor: 'pointer', '&:hover': { borderColor: 'success.main' } }}
+                  onClick={() => setStep('probono')}
+                >
+                  <VolunteerActivismIcon color="success" sx={{ fontSize: 32, mb: 1 }} />
+                  <Typography variant="h6" sx={{ fontWeight: 600 }}>Pro Bono Code</Typography>
+                  <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+                    Book a free consultation with a lawyer-provided code.
+                  </Typography>
+                  <Typography variant="caption" sx={{ display: 'block' }}>✓ No payment required</Typography>
+                  <Typography variant="caption" sx={{ display: 'block' }}>✓ Rate-limited to prevent spam</Typography>
+                </Card>
+              )}
 
               <Card
                 variant="outlined"
@@ -421,8 +442,8 @@ export default function BookingPage() {
             <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
               A receipt has been sent and your consultation is on the calendar.
             </Typography>
-            <Button variant="contained" onClick={() => navigate('/consultations')}>
-              View my consultations
+            <Button variant="contained" onClick={() => navigate(donePath)}>
+              {doneCta}
             </Button>
           </Box>
         )}

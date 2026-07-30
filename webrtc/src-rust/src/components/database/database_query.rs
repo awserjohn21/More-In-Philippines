@@ -3,7 +3,7 @@ use crate::components::authentication::global_auth::check_auth_bearer;
 use crate::components::errors::ApiError;
 use crate::components::structs::auth::{Claims, LawyerInfo, UserInfo};
 use crate::components::structs::database::{
-    LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithNpub, NewUnavailableSlot, RescheduleSlotRequest, RoomInfo, NewBookedSlot, ProBonoDocs
+    CalendarSlot, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithClientNpub, LawyerTimeSlotWithNpub, NewUnavailableSlot, RescheduleSlotRequest, RoomInfo, NewBookedSlot, ProBonoDocs
 };
 // use crate::components::authentication::global_auth::check_auth;
 
@@ -799,12 +799,17 @@ pub async fn get_my_bookings(
 ) -> Result<HttpResponse, ApiError> {
     let lawyer_id = f64::from(claims.user_id) as i64;
 
-    let slots = sqlx::query_as!(
-        LawyerTimeSlot,
-        r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, payment_tier, lightning_payment_hash, payment_proof_key, NULL::varchar AS event_type
-         FROM public.lawyer_time_slots
-         WHERE lawyer_id = $1 AND status = 'booked'
-         ORDER BY start_time ASC"#,
+    // Union of both sides of the 2026-08-07 rebase: the client-npub LEFT JOIN (needed by
+    // the Clients tab and AdminMain's client-name resolution) plus the payment columns
+    // (rendered by BookingRequests' payment-proof panel). Dropping either breaks a live
+    // feature, since both consume this same list endpoint.
+    let result = sqlx::query_as!(
+        LawyerTimeSlotWithClientNpub,
+        r#"SELECT s.id, s.lawyer_id, s.client_id, u.npub AS client_npub, s.start_time, s.end_time, s.status, s.reason, s.attorney_confirmed, s.payment_tier, s.lightning_payment_hash, s.payment_proof_key
+         FROM public.lawyer_time_slots s
+         LEFT JOIN public.users u ON u.id = s.client_id
+         WHERE s.lawyer_id = $1 AND s.status = 'booked'
+         ORDER BY s.start_time ASC"#,
         lawyer_id
     )
     .fetch_all(pool.get_ref())
@@ -814,7 +819,7 @@ pub async fn get_my_bookings(
         ApiError::Db(e)
     })?;
 
-    Ok(HttpResponse::Ok().json(slots))
+    Ok(HttpResponse::Ok().json(result))
 }
 
 /// Fetches a single booking owned by the authenticated lawyer, for the "view submission" detail page.

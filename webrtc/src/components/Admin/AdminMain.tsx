@@ -21,6 +21,7 @@ const MAX_USERS = 5;
 interface LawyerBooking {
   id: number;
   client_id: number | null;
+  client_npub: string | null;
   start_time: string;
   end_time: string;
   status: string;
@@ -51,6 +52,7 @@ const AdminMain = () => {
     const [now, setNow] = useState(() => new Date())
     const [requests, setRequests] = useState<LawyerBooking[]>([])
     const [requestsLoading, setRequestsLoading] = useState(true)
+    const [clientNames, setClientNames] = useState<Record<number, string>>({})
     const [actingId, setActingId] = useState<number | null>(null)
     const { holidays, onVisibleRangeChange } = useHolidays(detectUserCountry() ?? 'PH')
     // Set by handleCriticalFetchError but not rendered: the Phase D Home-tab rebuild
@@ -93,9 +95,20 @@ const AdminMain = () => {
         const fetchRequests = async () => {
             try {
                 const { data: list } = await api.get<LawyerBooking[]>('/db_api/lawyer_bookings')
+                const pending = Array.isArray(list) ? list.filter((b) => !b.attorney_confirmed) : []
                 if (mounted) {
-                    setRequests(Array.isArray(list) ? list.filter((b) => !b.attorney_confirmed) : [])
+                    setRequests(pending)
                     setRequestsLoading(false)
+                }
+                for (const b of pending) {
+                    if (b.client_id != null && b.client_npub) {
+                        fetchMetadata(convertToHex(b.client_npub) as string)
+                            .then((meta: any) => {
+                                const clientName = meta?.display_name || meta?.name || b.client_npub
+                                if (mounted) setClientNames((prev) => ({ ...prev, [b.client_id as number]: clientName }))
+                            })
+                            .catch(() => {})
+                    }
                 }
             } catch (err) {
                 console.warn("Could not fetch booking requests", err)
@@ -346,6 +359,11 @@ const AdminMain = () => {
                                     {requests.map((b) => (
                                         <AccentCard key={b.id} accentPosition="left">
                                             <CardContent>
+                                                {b.client_id != null && clientNames[b.client_id] && (
+                                                    <Typography variant="body2" sx={{ fontWeight: 700, mb: 0.25 }}>
+                                                        {clientNames[b.client_id]}
+                                                    </Typography>
+                                                )}
                                                 <Typography variant="body2" sx={{ fontWeight: 600 }}>{fmtDateTime(b.start_time)}</Typography>
                                                 <Typography variant="caption" color="text.secondary">to {fmtDateTime(b.end_time)}</Typography>
                                                 {b.reason && (
