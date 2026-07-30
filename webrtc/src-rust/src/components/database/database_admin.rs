@@ -5,7 +5,6 @@ use crate::components::authentication::global_auth::claims_from_req;
 use crate::components::errors::ApiError;
 use crate::components::structs::auth::UserInfo;
 use crate::components::structs::database::{RoomInfo, DataInfo, RequestApproval, UpdatePaymentSettingsRequest};
-use crate::components::authentication::global_auth::claims_from_req;
 use crate::components::services::message_crypto;
 
 /// Fetches information for the currently authenticated user.
@@ -68,13 +67,16 @@ pub async fn get_user_info(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
 ///
 /// Owner-scoped: the row is selected by `claims.user_id`, never a client-supplied id.
 /// The paywall reads these columns when generating a booking invoice. Lawyer-gated at the
-/// route level (`require_lawyer_role`). Requires a valid Bearer token.
+/// route level (`require_approved_lawyer_role`). Requires a valid Bearer token.
 pub async fn update_payment_settings(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     body: web::Json<UpdatePaymentSettingsRequest>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
 
     // Normalise wallet: trim, and treat an empty string as "clear it" (NULL).
     let lightning_contact = body

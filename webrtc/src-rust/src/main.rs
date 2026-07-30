@@ -559,7 +559,7 @@ async fn main() -> std::io::Result<()> {
                         .route("/user", web::get().to(get_user_info))
                         .service(
                             web::scope("/user/payment_settings")
-                                .wrap(from_fn(require_lawyer_role))
+                                .wrap(from_fn(require_approved_lawyer_role))
                                 .route("", web::patch().to(update_payment_settings))
                         )
                         .route("/rooms", web::get().to(get_rooms))

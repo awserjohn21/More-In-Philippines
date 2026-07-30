@@ -186,7 +186,7 @@ pub async fn reserve_slot(
     slot: web::Json<NewBookedSlot>,
     pool: web::Data<sqlx::PgPool>,
 ) -> Result<HttpResponse, ApiError> {
-    let claims = claims_from_req(&req);
+    let claims = check_auth_bearer(&req)?;
     let client_id = f64::from(claims.user_id) as i64;
 
     if slot.start_time <= chrono::Utc::now() {
@@ -282,7 +282,7 @@ pub async fn release_slot(
     slot: web::Json<NewBookedSlot>,
     pool: web::Data<sqlx::PgPool>,
 ) -> Result<HttpResponse, ApiError> {
-    let claims = claims_from_req(&req);
+    let claims = check_auth_bearer(&req)?;
     let client_id = f64::from(claims.user_id) as i64;
 
     sqlx::query!(
