@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Box,
@@ -593,62 +593,15 @@ function FilterBar({ selectedArea, onAreaChange }: { selectedArea: PracticeArea;
  */
 function CHome() {
   const navigate = useNavigate();
-  const carouselRef = useRef<HTMLDivElement>(null);
-  const cardRefs = useRef<(HTMLDivElement | null)[]>([]);
   const [activeCardIndex, setActiveCardIndex] = useState(0);
-  // Side padding so the first/last card can actually sit centered at rest —
-  // without this, scrollLeft: 0 puts card 0 flush left, not in the middle,
-  // even though scrollSnapAlign: 'center' implies it should be centered.
-  const [carouselSidePad, setCarouselSidePad] = useState(0);
-
-  useEffect(() => {
-    const el = carouselRef.current;
-    if (!el) return;
-    const updatePad = () => {
-      setCarouselSidePad(Math.max(0, (el.clientWidth - CAROUSEL_CARD_WIDTH) / 2));
-    };
-    updatePad();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(updatePad);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-  // Finds whichever card's actual on-screen center is nearest the carousel's
-  // center, rather than inferring it from scrollLeft math — robust regardless
-  // of snap alignment, and correct even mid-scroll or after a resize.
-  const handleCarouselScroll = () => {
-    const el = carouselRef.current;
-    if (!el) return;
-    const containerCenter = el.getBoundingClientRect().left + el.clientWidth / 2;
-    let nearestIndex = 0;
-    let nearestDistance = Infinity;
-    cardRefs.current.forEach((card, i) => {
-      if (!card) return;
-      const cardCenter = card.getBoundingClientRect().left + card.clientWidth / 2;
-      const distance = Math.abs(cardCenter - containerCenter);
-      if (distance < nearestDistance) {
-        nearestDistance = distance;
-        nearestIndex = i;
-      }
-    });
-    setActiveCardIndex(nearestIndex);
-  };
-  // Scrolls to precisely center a given card, by its actual measured position
-  // — not a fixed pixel step — so it's correct regardless of card width/gap.
-  const scrollToCard = (index: number) => {
-    const el = carouselRef.current;
-    const card = cardRefs.current[index];
-    if (!el || !card) return;
-    const target = card.offsetLeft - (el.clientWidth - card.clientWidth) / 2;
-    el.scrollTo({ left: target, behavior: 'smooth' });
-  };
-  // Wraps around at either end (index-based modulo, not a scrollWidth-based
-  // pixel jump) so prev-from-first goes straight to last and vice versa —
-  // connects front and back into a circle instead of hitting a dead stop.
-  const scrollCarousel = (dir: 1 | -1) => {
+  // Index-driven, transform-based carousel (same mechanism as the landing
+  // page's CounselCarousel) — no real DOM scrolling, so there's no native
+  // scroll-snap boundary/animation fight to get stuck on. Wraparound is pure
+  // modulo math over activeCardIndex; it always reaches the first/last card.
+  const advanceCard = (dir: 1 | -1) => {
     const count = filteredLawyers.length;
     if (!count) return;
-    scrollToCard((activeCardIndex + dir + count) % count);
+    setActiveCardIndex((i) => ((i + dir) % count + count) % count);
   };
   const [selectedArea, setSelectedArea] = useState<PracticeArea>('all');
   // "View all" toggles an in-place static grid of every lawyer, vs the default
@@ -826,7 +779,6 @@ function CHome() {
   // Keep the carousel anchored at the first lawyer — re-sorting (geolocation)
   // or filtering shouldn't leave it scrolled to the middle of the previous set.
   useEffect(() => {
-    if (carouselRef.current) carouselRef.current.scrollLeft = 0;
     setActiveCardIndex(0);
   }, [selectedArea, lawyers]);
 
@@ -920,53 +872,64 @@ function CHome() {
               </Box>
             ) : (
               <>
-                <IconButton
-                  aria-label="Scroll lawyers left"
-                  onClick={() => scrollCarousel(-1)}
-                  sx={{
-                    position: 'absolute', left: -18, top: '40%', zIndex: 2,
-                    bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', boxShadow: 2,
-                    display: { xs: 'none', sm: 'flex' },
-                  }}
-                >
-                  <ChevronLeftIcon />
-                </IconButton>
-                <IconButton
-                  aria-label="Scroll lawyers right"
-                  onClick={() => scrollCarousel(1)}
-                  sx={{
-                    position: 'absolute', right: -18, top: '40%', zIndex: 2,
-                    bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', boxShadow: 2,
-                    display: { xs: 'none', sm: 'flex' },
-                  }}
-                >
-                  <ChevronRightIcon />
-                </IconButton>
-                <Box
-                  ref={carouselRef}
-                  onScroll={handleCarouselScroll}
-                  sx={{
-                    display: 'flex', gap: 2.5, overflowX: 'auto', scrollSnapType: 'x mandatory', py: 2,
-                    px: `${carouselSidePad}px`,
-                    scrollbarWidth: 'none', '&::-webkit-scrollbar': { display: 'none' },
-                  }}
-                >
+                {filteredLawyers.length > 1 && (
+                  <>
+                    <IconButton
+                      aria-label="Scroll lawyers left"
+                      onClick={() => advanceCard(-1)}
+                      sx={{
+                        position: 'absolute', left: -18, top: '40%', zIndex: 20,
+                        bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', boxShadow: 2,
+                      }}
+                    >
+                      <ChevronLeftIcon />
+                    </IconButton>
+                    <IconButton
+                      aria-label="Scroll lawyers right"
+                      onClick={() => advanceCard(1)}
+                      sx={{
+                        position: 'absolute', right: -18, top: '40%', zIndex: 20,
+                        bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', boxShadow: 2,
+                      }}
+                    >
+                      <ChevronRightIcon />
+                    </IconButton>
+                  </>
+                )}
+                <Box sx={{ position: 'relative', width: '100%', minHeight: 340 }}>
                   {filteredLawyers.map((lawyer, i) => {
-                    const isActive = i === activeCardIndex;
-                    const restScale = isActive ? 1.05 : 0.94;
+                    const n = filteredLawyers.length;
+                    // Shortest signed circular distance from the active index
+                    // — same wraparound math as the landing page's
+                    // CounselCarousel. Pure state + transform, no real DOM
+                    // scrolling, so there's no scroll-snap boundary/animation
+                    // fight that can get stuck short of the first/last card.
+                    let offset = i - activeCardIndex;
+                    offset = ((offset % n) + n) % n;
+                    if (offset > n / 2) offset -= n;
+
+                    const distance = Math.abs(offset);
+                    const isActive = offset === 0;
+                    const visible = distance <= 2;
+                    const restScale = Math.max(0.86, 1.05 - distance * 0.08);
+                    const restOpacity = visible ? Math.max(0.45, 1 - distance * 0.18) : 0;
+                    const baseTransform = `translate(-50%, -50%) translateX(${offset * 220}px) scale(${restScale})`;
+
                     return (
                       <Box
                         key={lawyer.id}
-                        ref={(el) => { cardRefs.current[i] = el as HTMLDivElement | null; }}
                         sx={{
-                          flex: '0 0 auto',
-                          opacity: isActive ? 1 : 0.55,
-                          transform: `scale(${restScale})`,
-                          transition: 'transform 200ms ease, opacity 200ms ease',
-                          '&:hover': {
-                            transform: `translateY(-8px) scale(${restScale})`,
-                            opacity: 1,
-                          },
+                          position: 'absolute',
+                          top: '50%',
+                          left: '50%',
+                          transform: baseTransform,
+                          opacity: restOpacity,
+                          zIndex: 100 - distance,
+                          pointerEvents: visible ? (isActive ? 'auto' : 'none') : 'none',
+                          transition: 'transform 500ms cubic-bezier(0.22, 1, 0.36, 1), opacity 500ms cubic-bezier(0.22, 1, 0.36, 1)',
+                          '&:hover': isActive ? {
+                            transform: `translate(-50%, -50%) translateX(${offset * 220}px) translateY(-8px) scale(${restScale})`,
+                          } : undefined,
                         }}
                       >
                         <LawyerCard

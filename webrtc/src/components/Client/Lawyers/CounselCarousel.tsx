@@ -49,9 +49,9 @@ const PLACEHOLDERS: Counsel[] = Array.from({ length: 4 }, (_, i) => ({
 // flanking left/right, shifted outward + scaled down + stacked behind by
 // z-index. Only the transform math wraps circularly; `counsel` itself is
 // never cloned/duplicated to fake the infinite loop.
-const CARD_W = 300;
-const CARD_H = 348;
-const CARD_SPACING = 208;
+const CARD_W = 340;
+const CARD_H = 300;
+const CARD_SPACING = 230;
 const VISIBLE_RANGE = 2;
 const SCALE_STEP = 0.16;
 const TRANSITION = "transform 620ms cubic-bezier(0.22, 1, 0.36, 1), opacity 620ms cubic-bezier(0.22, 1, 0.36, 1)";
