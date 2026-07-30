@@ -64,7 +64,7 @@ const TAB_ROUTES: Record<LawyerTab, string | null> = {
 };
 
 const TAB_ITEMS: { tab: LawyerTab; label: string; icon: React.ReactNode }[] = [
-  { tab: 'home', label: 'Home', icon: <HomeOutlinedIcon sx={{ fontSize: 20 }} /> },
+  { tab: 'home', label: 'Dashboard', icon: <HomeOutlinedIcon sx={{ fontSize: 20 }} /> },
   { tab: 'schedule', label: 'Schedule', icon: <CalendarMonthOutlinedIcon sx={{ fontSize: 20 }} /> },
   { tab: 'clients', label: 'Clients', icon: <PeopleAltOutlinedIcon sx={{ fontSize: 20 }} /> },
   { tab: 'chat', label: 'Chat', icon: <ChatBubbleOutlineIcon sx={{ fontSize: 20 }} /> },

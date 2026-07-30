@@ -9,8 +9,6 @@ import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal"
 import { useTokenState } from "../States/AuthStates"
 import { clearNamespacedAccountInfo } from "../Utils/AuthContext"
 import { showAlert } from "../Utils/AlertContext"
-import AppCalendar from "../Calendar/AppCalendar"
-import { calendarEventToEvent } from "../Calendar/types"
 import { useHolidays } from "../Calendar/useHolidays"
 import { detectUserCountry } from "../Calendar/timezone"
 import LawyerTopBar from "./LawyerTopBar"
@@ -54,7 +52,7 @@ const AdminMain = () => {
     const [requestsLoading, setRequestsLoading] = useState(true)
     const [clientNames, setClientNames] = useState<Record<number, string>>({})
     const [actingId, setActingId] = useState<number | null>(null)
-    const { holidays, onVisibleRangeChange } = useHolidays(detectUserCountry() ?? 'PH')
+    const { holidays } = useHolidays(detectUserCountry() ?? 'PH')
     // Set by handleCriticalFetchError but not rendered: the Phase D Home-tab rebuild
     // replaced the inline error banner main used to show. Kept so the handler's
     // non-auth error path still has somewhere to go; surfacing it again is a follow-up.
@@ -168,7 +166,7 @@ const AdminMain = () => {
             try {
                 const result = await api.get(`/db_api/lawyer_unavailable_slots`)
                 if (mounted) {
-                    setWeekEvents(result.data || [])
+                    setWeekEvents(Array.isArray(result.data) ? result.data : [])
                 }
             } catch (error) {
                 console.warn("Could not fetch calendar events", error)
@@ -415,22 +413,6 @@ const AdminMain = () => {
                             </Box>
                         </Box>
                     )}
-
-                    {/* This Week Calendar */}
-                    <Card sx={{ mt: 3.5 }}>
-                        <CardContent>
-                            <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.3rem", fontWeight: 500, mb: 2 }}>This Week</Typography>
-                            <Box sx={{ height: 400, overflow: 'auto' }}>
-                                <AppCalendar
-                                    mode="view"
-                                    initialView="timeGridWeek"
-                                    events={weekEvents.map(calendarEventToEvent)}
-                                    holidays={holidays}
-                                    onVisibleRangeChange={onVisibleRangeChange}
-                                />
-                            </Box>
-                        </CardContent>
-                    </Card>
 
                     {/* Upcoming Holidays */}
                     <Card sx={{ mt: 3.5 }}>

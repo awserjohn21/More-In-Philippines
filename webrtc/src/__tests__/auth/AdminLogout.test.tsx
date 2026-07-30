@@ -97,7 +97,8 @@ describe('Admin logout', () => {
     );
 
     // The user can still click logout even if the backend request fails.
-    await userEvent.click(await screen.findByRole('button', { name: 'Logout' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Lawyer Alice' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Logout' }));
 
     // We still expect a redirect and local state cleared so the UI does not keep stale auth data.
     await waitFor(() => {
