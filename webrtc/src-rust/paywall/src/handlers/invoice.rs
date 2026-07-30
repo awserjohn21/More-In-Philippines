@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use crate::config::Config;
 use crate::database::Database;
+use crate::handlers::btcpay_onchain::lawyer_btcpay_client;
 use crate::models::*;
 use crate::services::{btcpay as btcpay_service, invoice as invoice_service};
 
@@ -104,7 +105,7 @@ pub async fn generate_invoice(
     )
     .await;
 
-    let (bolt11, checkout_link) = match direct {
+    let (bolt11, checkout_link, payment_method, address) = match direct {
         Ok(inv) if inv.verify.is_some() => {
             let verify_url = inv.verify.unwrap();
             // DIRECT: persist the lawyer's invoice + verify URL. Mark forwarded_to_lawyer
@@ -123,56 +124,145 @@ pub async fn generate_invoice(
             .await
             .ok();
 
-            (inv.pr, String::new())
+            (inv.pr, String::new(), "lud21_direct".to_string(), String::new())
         }
-        other => {
-            // FALLBACK (custodial): the lawyer's wallet is unreachable or lacks LUD-21
-            // `verify`, so a direct payment can't be confirmed non-custodially. Mint on the
-            // platform BTCPay store and forward after settlement (pre-existing behavior).
-            match &other {
-                Err(e) => println!(
-                    "↩️  Direct LNURL unavailable ({}) — falling back to custodial BTCPay for invoice {}",
-                    e, invoice_id
-                ),
-                Ok(_) => println!(
-                    "↩️  Lawyer wallet has no LUD-21 verify — falling back to custodial BTCPay for invoice {}",
-                    invoice_id
-                ),
-            }
+        Ok(inv) => {
+            // TIER 1.5 (still non-custodial, manually confirmed): the lawyer's own wallet
+            // resolved and minted a real BOLT11, it just doesn't support LUD-21 `verify`.
+            // Hand the client that BOLT11 directly — it still pays straight into the
+            // lawyer's own wallet, no platform hop, and doesn't require the lawyer to have
+            // a BTCPay store configured at all. There's nothing to poll (no verify, no
+            // BTCPay invoice), so the client self-reports via /confirm-manual-payment; the
+            // lawyer can check their own wallet's history and cancel the booking if the
+            // claim turns out to be false. Leave user_payment_hash empty — that (together
+            // with verify_url IS NULL) is what tells check_payment there's no BTCPay
+            // invoice to poll here, same convention tier 1 already uses.
+            println!(
+                "↩️  Lawyer wallet has no LUD-21 verify — falling back to manual self-report for invoice {}",
+                invoice_id
+            );
 
-            let btcpay = config.btcpay_client();
-            let (btcpay_invoice_id, checkout_link, bolt11) = match btcpay.create_lightning_invoice(
+            sqlx::query(
+                "UPDATE invoices
+                 SET lawyer_invoice = $1, user_payment_hash = '',
+                     forwarded_to_lawyer = TRUE
+                 WHERE id = $2",
+            )
+            .bind(&inv.pr)
+            .bind(invoice_id)
+            .execute(&db.pool)
+            .await
+            .ok();
+
+            (inv.pr, String::new(), "lud16_manual_confirm".to_string(), String::new())
+        }
+        Err(e) => {
+            // The lawyer's own wallet couldn't even mint an invoice (unreachable, node
+            // down, etc.) — no BOLT11 to hand the client at all. Never fall back to the
+            // PLATFORM's own BTCPay store — try the LAWYER'S OWN BTCPay store instead,
+            // Lightning first (tier 2), then on-chain (tier 3) if their store has no
+            // Lightning node configured. Funds settle straight to the lawyer either way.
+            println!(
+                "↩️  Direct LNURL unavailable ({}) — falling back to lawyer's own BTCPay for invoice {}",
+                e, invoice_id
+            );
+
+            let btcpay = match lawyer_btcpay_client(&db, lawyer_id).await {
+                Ok(client) => client,
+                Err(resp) => {
+                    sqlx::query("DELETE FROM invoices WHERE id = $1")
+                        .bind(invoice_id).execute(&db.pool).await.ok();
+                    return resp;
+                }
+            };
+
+            // TIER 2: Lightning invoice minted on the lawyer's OWN BTCPay store (requires
+            // their store to have a connected Lightning node).
+            let lightning_result = btcpay.create_lightning_invoice(
                 total_amount_sats,
                 &format!("Consultation with lawyer ID {}", lawyer_id),
                 300, //5 minutes
                 query.return_url.as_deref(),
-            ).await {
-                Ok(result) => result,
-                Err(e) => {
-                    sqlx::query("DELETE FROM invoices WHERE id = $1")
-                        .bind(invoice_id).execute(&db.pool).await.ok();
-                    return HttpResponse::InternalServerError().json(json!({
-                        "error": format!("Failed to generate invoice: {}", e),
-                        "code": "UPSTREAM_ERROR"
-                    }));
+            ).await;
+
+            match lightning_result {
+                Ok((btcpay_invoice_id, checkout_link, bolt11)) => {
+                    // Store the BTCPay invoice id (the polling key) in user_payment_hash,
+                    // checkout link in user_invoice, and the BOLT11 in lawyer_invoice.
+                    // forwarded_to_lawyer = TRUE — this settles directly on the lawyer's
+                    // own store, so there's nothing for the platform to forward.
+                    sqlx::query(
+                        "UPDATE invoices
+                         SET user_payment_hash = $1, user_invoice = $2, lawyer_invoice = $3,
+                             forwarded_to_lawyer = TRUE
+                         WHERE id = $4",
+                    )
+                    .bind(&btcpay_invoice_id)
+                    .bind(&checkout_link)
+                    .bind(&bolt11)
+                    .bind(invoice_id)
+                    .execute(&db.pool)
+                    .await
+                    .ok();
+
+                    (bolt11, checkout_link, "lawyer_btcpay_lightning_fallback".to_string(), String::new())
                 }
-            };
+                Err(e2) => {
+                    println!(
+                        "↩️  Lawyer's BTCPay store has no Lightning support ({}) — falling back to on-chain for invoice {}",
+                        e2, invoice_id
+                    );
 
-            // Store the BTCPay invoice id (the polling key) in user_payment_hash; checkout link in user_invoice.
-            sqlx::query("UPDATE invoices SET user_payment_hash = $1, user_invoice = $2 WHERE id = $3")
-                .bind(&btcpay_invoice_id).bind(&checkout_link).bind(invoice_id)
-                .execute(&db.pool).await.ok();
+                    // TIER 3: on-chain invoice on the lawyer's OWN BTCPay store.
+                    let (btcpay_invoice_id, onchain_address, checkout_link) = match btcpay
+                        .create_onchain_invoice(total_amount_sats, query.return_url.as_deref())
+                        .await
+                    {
+                        Ok(result) => result,
+                        Err(e3) => {
+                            sqlx::query("DELETE FROM invoices WHERE id = $1")
+                                .bind(invoice_id).execute(&db.pool).await.ok();
+                            return HttpResponse::InternalServerError().json(json!({
+                                "error": format!("Failed to generate invoice: {}", e3),
+                                "code": "UPSTREAM_ERROR"
+                            }));
+                        }
+                    };
 
-            (bolt11, checkout_link)
+                    // Same reuse pattern as tier 2, just with the on-chain address instead
+                    // of a BOLT11 in lawyer_invoice (no BOLT11 exists on this path).
+                    sqlx::query(
+                        "UPDATE invoices
+                         SET user_payment_hash = $1, user_invoice = $2, lawyer_invoice = $3,
+                             forwarded_to_lawyer = TRUE
+                         WHERE id = $4",
+                    )
+                    .bind(&btcpay_invoice_id)
+                    .bind(&checkout_link)
+                    .bind(&onchain_address)
+                    .bind(invoice_id)
+                    .execute(&db.pool)
+                    .await
+                    .ok();
+
+                    (String::new(), checkout_link, "lawyer_onchain_fallback".to_string(), onchain_address)
+                }
+            }
         }
     };
 
-    let qr_svg = if bolt11.is_empty() {
-        String::new()
-    } else {
+    let qr_svg = if !bolt11.is_empty() {
         QrCode::new(bolt11.as_bytes())
             .map(|c| c.render::<svg::Color>().min_dimensions(220, 220).build())
             .unwrap_or_default()
+    } else if !address.is_empty() {
+        let amount_btc = total_amount_sats as f64 / 100_000_000.0;
+        let uri = format!("bitcoin:{}?amount={:.8}", address, amount_btc);
+        QrCode::new(uri.as_bytes())
+            .map(|c| c.render::<svg::Color>().min_dimensions(220, 220).build())
+            .unwrap_or_default()
+    } else {
+        String::new()
     };
 
     HttpResponse::Ok().json(InvoiceResponse {
@@ -184,6 +274,8 @@ pub async fn generate_invoice(
         message: "Invoice generated (expires in 5 minutes)".to_string(),
         consultation_fee_sats,
         total_amount_sats,
+        payment_method,
+        address,
     })
 }
 
@@ -217,7 +309,8 @@ pub async fn check_payment(
             // Get invoice from DB
             let row = sqlx::query(
                 "SELECT paid, forwarded_to_lawyer, lawyer_wallet, forward_error,
-                        user_payment_hash, amount_forwarded_to_lawyer_sats, verify_url
+                        user_payment_hash, amount_forwarded_to_lawyer_sats, verify_url,
+                        lawyer_id, lawyer_invoice
                  FROM invoices WHERE id = $1",
             )
             .bind(query.invoice_id)
@@ -230,6 +323,15 @@ pub async fn check_payment(
                 let wallet: String = row.get("lawyer_wallet");
                 let forward_error: Option<String> = row.get("forward_error");
                 let verify_url: Option<String> = row.get("verify_url");
+                // Repurposed for every non-verify fallback tier (manual-confirm BOLT11,
+                // or lawyer's-own-BTCPay Lightning/on-chain) to hold that invoice's BOLT11
+                // or address. Only ever set together with verify_url = NULL, so this alone
+                // distinguishes it from the LUD-21 direct path (verify_url handled above).
+                // Whether it's further pollable via BTCPay is told apart below by
+                // user_payment_hash: empty means no BTCPay invoice exists (manual-confirm
+                // tier — same convention the LUD-21 direct path already uses), non-empty
+                // means it's a real BTCPay invoice ID on the lawyer's own store.
+                let lawyer_btcpay_detail: Option<String> = row.get("lawyer_invoice");
 
                 // DIRECT (non-custodial) invoice: the client paid a BOLT11 minted by the
                 // lawyer's own wallet. Confirm by polling the lawyer's LUD-21 verify URL —
@@ -268,6 +370,92 @@ pub async fn check_payment(
                     };
                 }
 
+                // TIER 1.5 (manual self-report): the lawyer's own wallet minted a real
+                // BOLT11 but has no LUD-21 verify and no BTCPay invoice exists for it
+                // (user_payment_hash empty, same convention as the LUD-21 direct path) —
+                // there is nothing here the server can poll. The client confirms via
+                // /confirm-manual-payment; until then, just report waiting.
+                let payment_hash: String = row.get("user_payment_hash");
+                if lawyer_btcpay_detail.is_some() && payment_hash.is_empty() {
+                    if already_paid {
+                        return HttpResponse::Ok().json(json!({
+                            "paid": true,
+                            "forwarded": true,
+                            "meeting_link": format!("https://meet.jit.si/session-{}", query.invoice_id)
+                        }));
+                    }
+                    return HttpResponse::Ok().json(json!({
+                        "paid": false,
+                        "expired": false,
+                        "remaining_seconds": remaining_seconds,
+                        "message": "Waiting for you to confirm payment..."
+                    }));
+                }
+
+                // LAWYER'S OWN BTCPAY FALLBACK (tier 2 Lightning or tier 3 on-chain — never
+                // the platform's store): the lawyer's LNURL wallet lacked LUD-21 verify, so
+                // this invoice was minted directly on the lawyer's own BTCPay instance.
+                // forwarded_to_lawyer is already TRUE (nothing to forward), so once paid the
+                // generic "already_paid && forwarded" branch below returns the meeting link —
+                // poll here only while still unpaid. BTCPay's basic invoice-status endpoint
+                // reports Settled/Processing regardless of whether the underlying payment
+                // method was Lightning or on-chain, so one check covers both tiers.
+                if let Some(detail) = lawyer_btcpay_detail {
+                    if !already_paid {
+                        let fallback_lawyer_id: i32 = row.get("lawyer_id");
+
+                        let btcpay = match lawyer_btcpay_client(&db, fallback_lawyer_id as i64).await {
+                            Ok(client) => client,
+                            Err(resp) => return resp,
+                        };
+
+                        return match btcpay.check_lightning_invoice(&payment_hash).await {
+                            Ok(status) if matches!(status.status.as_str(), "Settled" | "Processing") => {
+                                sqlx::query(
+                                    "UPDATE invoices SET paid = TRUE, paid_at = CURRENT_TIMESTAMP
+                                     WHERE id = $1 AND paid = FALSE",
+                                )
+                                .bind(query.invoice_id)
+                                .execute(&db.pool)
+                                .await
+                                .ok();
+                                HttpResponse::Ok().json(json!({
+                                    "paid": true,
+                                    "forwarded": true,
+                                    "meeting_link": format!("https://meet.jit.si/session-{}", query.invoice_id)
+                                }))
+                            }
+                            Ok(status) if status.status == "Expired" => {
+                                sqlx::query("DELETE FROM invoices WHERE id = $1")
+                                    .bind(query.invoice_id)
+                                    .execute(&db.pool)
+                                    .await
+                                    .ok();
+                                HttpResponse::Ok().json(json!({
+                                    "paid": false,
+                                    "expired": true,
+                                    "message": "Invoice expired. Please generate a new one."
+                                }))
+                            }
+                            Ok(_) => HttpResponse::Ok().json(json!({
+                                "paid": false,
+                                "expired": false,
+                                "remaining_seconds": remaining_seconds,
+                                "message": format!("Waiting for payment to {}...", detail)
+                            })),
+                            Err(e) => {
+                                eprintln!("Lawyer's own BTCPay check error: {}", e);
+                                HttpResponse::Ok().json(json!({
+                                    "paid": false,
+                                    "expired": false,
+                                    "remaining_seconds": remaining_seconds,
+                                    "message": "Waiting for payment..."
+                                }))
+                            }
+                        };
+                    }
+                }
+
                 // Already confirmed in a previous poll
                 if already_paid && forwarded {
                     return HttpResponse::Ok().json(json!({
@@ -292,8 +480,8 @@ pub async fn check_payment(
                     }));
                 }
 
-                // Not yet paid — poll BTCPay to check
-                let payment_hash: String = row.get("user_payment_hash");
+                // Not yet paid — poll BTCPay to check (legacy platform-custodial rows only;
+                // payment_hash was already fetched above)
                 let lawyer_amount: i32 = row.get("amount_forwarded_to_lawyer_sats");
 
                 let btcpay = config.btcpay_client();
@@ -389,6 +577,73 @@ pub async fn check_payment(
 // NOTE: /verify-payment endpoint is REMOVED.
 // BTCPay confirms payment server-side — no preimage needed from user.
 // The frontend should poll /check-payment every 3 seconds instead.
+
+/// CONFIRM MANUAL PAYMENT — the client self-reports having paid a tier-1.5 invoice (the
+/// lawyer's own wallet resolved a real BOLT11 but doesn't support LUD-21 `verify`, so there
+/// is no verify URL and no BTCPay invoice for the server to poll). This is a trust-based
+/// claim, not a cryptographic proof: the lawyer can still check their own wallet's payment
+/// history afterward and cancel the booking if the claim turns out to be false.
+///
+/// Only usable on rows actually in that state (verify_url NULL, lawyer_invoice set,
+/// user_payment_hash empty) — anything else has either a real confirmation path already
+/// (LUD-21 verify, or a lawyer's-own-BTCPay invoice) or hasn't reached this tier at all.
+#[get("/confirm-manual-payment")]
+pub async fn confirm_manual_payment(
+    db: web::Data<Database>,
+    query: web::Query<CheckQuery>,
+) -> impl Responder {
+    let row = sqlx::query(
+        "SELECT paid, verify_url, lawyer_invoice, user_payment_hash
+         FROM invoices WHERE id = $1",
+    )
+    .bind(query.invoice_id)
+    .fetch_optional(&db.pool)
+    .await;
+
+    match row {
+        Ok(Some(row)) => {
+            let already_paid: bool = row.get("paid");
+            let verify_url: Option<String> = row.get("verify_url");
+            let lawyer_invoice: Option<String> = row.get("lawyer_invoice");
+            let payment_hash: String = row.get("user_payment_hash");
+
+            let is_manual_confirm_tier =
+                verify_url.is_none() && lawyer_invoice.is_some() && payment_hash.is_empty();
+
+            if !is_manual_confirm_tier {
+                return HttpResponse::BadRequest().json(json!({
+                    "error": "This invoice isn't awaiting manual confirmation.",
+                    "code": "NOT_MANUAL_CONFIRM"
+                }));
+            }
+
+            if !already_paid {
+                sqlx::query(
+                    "UPDATE invoices SET paid = TRUE, paid_at = CURRENT_TIMESTAMP
+                     WHERE id = $1 AND paid = FALSE",
+                )
+                .bind(query.invoice_id)
+                .execute(&db.pool)
+                .await
+                .ok();
+            }
+
+            HttpResponse::Ok().json(json!({
+                "paid": true,
+                "forwarded": true,
+                "meeting_link": format!("https://meet.jit.si/session-{}", query.invoice_id)
+            }))
+        }
+        Ok(None) => HttpResponse::NotFound().json(json!({
+            "error": "Invoice not found",
+            "code": "INVOICE_NOT_FOUND"
+        })),
+        Err(e) => {
+            eprintln!("DB error confirming manual payment: {}", e);
+            HttpResponse::InternalServerError().json(json!({"error": "Database error"}))
+        }
+    }
+}
 
 /// PROBE LNURL — save-time check for the lawyer's wallet.
 ///

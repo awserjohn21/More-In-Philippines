@@ -22,6 +22,17 @@ interface LightningInvoiceResponse {
   checkout_url: string,
   bolt11: string,
   qr_svg: string,
+  // "lud21_direct": paid straight to the lawyer's Lightning wallet, auto-confirmed via
+  // LUD-21 verify.
+  // "lud16_manual_confirm": the lawyer's wallet minted a real BOLT11 but has no LUD-21
+  // verify, so there's nothing to auto-poll — the client self-reports payment.
+  // "lawyer_btcpay_lightning_fallback": the wallet couldn't even mint an invoice, so this
+  // is a Lightning invoice minted on the lawyer's OWN BTCPay store instead (still BOLT11 +
+  // QR, auto-confirmed by polling that store).
+  // "lawyer_onchain_fallback": the lawyer's BTCPay store has no Lightning node either, so
+  // this is an on-chain invoice on that same store. Never the platform's, in any case.
+  payment_method: string,
+  address: string,
 }
 
 
@@ -95,18 +106,96 @@ export default function LightningPaymentModal({
     try { await checkOnce(inv.id); } catch { /* transient */ } finally { setChecking(false); }
   };
 
+  // Tier "lud16_manual_confirm": the lawyer's wallet has no LUD-21 verify and no BTCPay
+  // invoice exists, so there's nothing the server can auto-poll — the client self-reports
+  // having paid. Not cryptographically confirmed; the lawyer can still check their own
+  // wallet's history and cancel the booking if the claim was false.
+  const confirmManualPayment = async () => {
+    if (!inv) return;
+    setChecking(true);
+    try {
+      const res = await fetch(`${PAYWALL_SERVER_URL}/confirm-manual-payment?invoice_id=${inv.id}`);
+      const data = await res.json();
+      if (data.paid === true && !paidRef.current) { paidRef.current = true; stopPoll(); onPaid(inv.id); }
+    } catch {
+      /* transient — the periodic poll or a retry click will pick it back up */
+    } finally {
+      setChecking(false);
+    }
+  };
+
   if (!inv) {
     return (
       <Box sx={{ textAlign: "center", py: 6 }}>
         <CircularProgress sx={{ mb: 2 }} />
-        <Typography color="text.secondary">Generating Lightning invoice…</Typography>
+        <Typography color="text.secondary">Generating invoice…</Typography>
       </Box>
     );
   }
-    return (
 
+  const isOnchainFallback = inv.payment_method === "lawyer_onchain_fallback";
+
+  if (isOnchainFallback) {
+    // The lawyer's Lightning wallet doesn't support LUD-21, so this settles on-chain on
+    // the LAWYER'S OWN BTCPay store instead — never a platform-custodied invoice.
+    return (
       <Stack spacing={2}>
-      <Alert severity="info">Scan with any Lightning wallet, or open the invoice in your wallet.</Alert>
+        <Alert severity="info">
+          This lawyer's wallet doesn't support instant Lightning confirmation, so pay this on-chain
+          Bitcoin address instead — it goes directly to the lawyer, not through MIL - Online.
+        </Alert>
+        <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1, p: 2, textAlign: "center" }}>
+          {inv.qr_svg
+            ? <div dangerouslySetInnerHTML={{ __html: inv.qr_svg }} />
+            : <Alert severity="warning">QR unavailable — use the address below.</Alert>}
+        </Box>
+        <TextField
+          label="Bitcoin Address — click to copy" value={inv.address} fullWidth size="small"
+          onClick={() => { navigator.clipboard.writeText(inv.address); setCopied(true); setTimeout(() => setCopied(false), 1500); }}
+          title="Click to copy"
+          sx={{ cursor: "pointer", "& .MuiInputBase-root, & input": { cursor: "pointer" } }}
+          slotProps={{
+            htmlInput: {
+              readOnly: true, style: { fontFamily: "monospace", fontSize: "0.72rem", cursor: "pointer" },
+            },
+            input: {
+              readOnly: true,
+              endAdornment: (
+                <InputAdornment position="end">
+                  {copied ? <CheckCircleIcon color="success" /> : <ContentCopyIcon fontSize="small" color="action" />}
+                </InputAdornment>
+              ),
+            },
+          }}
+        />
+        <Stack spacing={1}>
+          {inv.checkout_url && (
+            <Button variant="outlined" startIcon={<OpenInNewIcon />} component="a" href={inv.checkout_url} target="_blank" rel="noopener noreferrer">
+              Open payment page
+            </Button>
+          )}
+          <Button variant="contained" onClick={manualCheck} disabled={checking}
+            startIcon={checking ? <CircularProgress size={16} color="inherit" /> : <RefreshIcon />}>
+            {checking ? "Checking…" : "I've paid — check now"}
+          </Button>
+          <Button variant="text" color="inherit" onClick={() => { stopPoll(); onBack(); }}>Back</Button>
+        </Stack>
+      </Stack>
+    );
+  }
+
+  const isManualConfirm = inv.payment_method === "lud16_manual_confirm";
+
+  return (
+      <Stack spacing={2}>
+      {isManualConfirm ? (
+        <Alert severity="warning">
+          This lawyer's wallet can't be auto-confirmed. Pay the invoice below, then click "I've
+          paid" — this isn't independently verified, so only confirm once you've actually sent it.
+        </Alert>
+      ) : (
+        <Alert severity="info">Scan with any Lightning wallet, or open the invoice in your wallet.</Alert>
+      )}
       <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1, p: 2, textAlign: "center" }}>
         {inv.qr_svg
           ? <div dangerouslySetInnerHTML={{ __html: inv.qr_svg }} />
@@ -135,10 +224,17 @@ export default function LightningPaymentModal({
         <Button variant="outlined" startIcon={<OpenInNewIcon />} component="a" href={`lightning:${inv.bolt11}`}>
           Open in wallet
         </Button>
-        <Button variant="contained" onClick={manualCheck} disabled={checking}
-          startIcon={checking ? <CircularProgress size={16} color="inherit" /> : <RefreshIcon />}>
-          {checking ? "Checking…" : "I've paid — check now"}
-        </Button>
+        {isManualConfirm ? (
+          <Button variant="contained" color="warning" onClick={confirmManualPayment} disabled={checking}
+            startIcon={checking ? <CircularProgress size={16} color="inherit" /> : <CheckCircleIcon />}>
+            {checking ? "Confirming…" : "I've paid — confirm"}
+          </Button>
+        ) : (
+          <Button variant="contained" onClick={manualCheck} disabled={checking}
+            startIcon={checking ? <CircularProgress size={16} color="inherit" /> : <RefreshIcon />}>
+            {checking ? "Checking…" : "I've paid — check now"}
+          </Button>
+        )}
         <Button variant="text" color="inherit" onClick={() => { stopPoll(); onBack(); }}>Back</Button>
       </Stack>
     </Stack>

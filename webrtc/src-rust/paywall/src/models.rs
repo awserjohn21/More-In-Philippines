@@ -29,6 +29,10 @@ pub struct InvoiceResponse {
     //pub platform_fee_percentage: f64,
     //pub amount_forwarded_to_lawyer_sats: i32,
     pub total_amount_sats: i32,
+    //specify if lightning or onchain, especially on on-chain fallback
+    pub payment_method: String,
+    //specific row if lightning goes to on-chain fallback
+    pub address: String
 }
 
 // ==================== Monthly Pro Bono Models ====================

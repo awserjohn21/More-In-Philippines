@@ -23,7 +23,7 @@ use crate::services::btcpay::{
 ///
 /// Returns a ready-to-use client, or an `HttpResponse` the caller can return verbatim if
 /// the lawyer hasn't configured on-chain payments or the key can't be decrypted.
-async fn lawyer_btcpay_client(db: &Database, lawyer_id: i64) -> Result<BtcPayClient, HttpResponse> {
+pub(crate) async fn lawyer_btcpay_client(db: &Database, lawyer_id: i64) -> Result<BtcPayClient, HttpResponse> {
     let row = match sqlx::query(
         "SELECT btcpay_url, btcpay_store_id, btcpay_api_key_enc FROM users WHERE id = $1",
     )

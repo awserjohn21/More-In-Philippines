@@ -90,8 +90,9 @@ export default function WalletSettings({
 
       // Non-blocking LNURL/LUD-21 probe (lawyers only): warn — but never block — if the
       // saved lud16 won't resolve or lacks LUD-21 `verify`. Without verify, client
-      // Lightning payments fall back to the slower custodial BTCPay path instead of
-      // settling directly to the lawyer.
+      // Lightning payments fall back to an on-chain invoice on the lawyer's OWN BTCPay
+      // store instead — the platform never custodies funds either way, but that fallback
+      // only works if the BTCPay Server section below is also filled in.
       if (isLawyer && address) {
         try {
           const params = new URLSearchParams({ address });
@@ -104,8 +105,11 @@ export default function WalletSettings({
               "warning",
             );
           } else if (!probe.supports_verify) {
+            const hasBtcpayStore = btcpayUrl.trim() && btcpayStoreId.trim() && (btcpayApiKey.trim() || btcpayConfigured);
             showAlert(
-              "Saved. Note: this Lightning address doesn't support instant confirmation (LUD-21), so client payments will use a slower custodial fallback.",
+              hasBtcpayStore
+                ? "Saved. Note: this Lightning address doesn't support instant confirmation (LUD-21), so client payments will fall back to an on-chain invoice on your BTCPay store instead."
+                : "Saved. Warning: this Lightning address doesn't support instant confirmation (LUD-21), and you haven't configured a BTCPay store below — clients won't be able to pay you at all until you set one up.",
               "warning",
             );
           }
@@ -170,7 +174,7 @@ export default function WalletSettings({
       >
         <Typography variant="body2" color="text.secondary">
           {isLawyer
-            ? "These wallets receive clients' booking payments. Lightning is used for instant payments; the on-chain Bitcoin address is used when a client pays on-chain. Set your consultation fee below."
+            ? "These wallets receive clients' booking payments — directly to you, never through MIL - Online. Lightning is used for instant payments when your wallet supports it; otherwise (and whenever a client pays on-chain directly) it settles as an on-chain invoice on your own BTCPay store. Set your consultation fee below."
             : "A Lightning address (lud16) lets others send you Bitcoin — e.g. tips or zaps. This is optional; leave it empty if you don't use Lightning."}
         </Typography>
       </Box>
@@ -179,6 +183,7 @@ export default function WalletSettings({
         <TextField
           label="Lightning address (lud16)"
           placeholder="you@walletofsatoshi.com"
+          helperText="Self-hosted LNURL server? Paste the full URL instead, e.g. http://192.168.1.50/.well-known/lnurlp/username"
           value={lnUrl}
           onChange={(e) => setLnUrl(e.target.value)}
           size="small"
@@ -202,9 +207,11 @@ export default function WalletSettings({
               On-chain (BTCPay Server)
             </Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
-              When a client pays on-chain, they're sent to your own BTCPay store's checkout and
-              funds settle directly to you. Fill in all three fields to enable on-chain payments;
-              leave them empty to disable.
+              When a client pays on-chain — either directly, or as the automatic fallback when
+              your Lightning address doesn't support instant confirmation (LUD-21) — they're sent
+              to your own BTCPay store's checkout and funds settle directly to you. Fill in all
+              three fields to enable on-chain payments and the Lightning fallback; leave them
+              empty to disable both.
             </Typography>
 
             <TextField
