@@ -6,16 +6,12 @@ use actix_web::{web, HttpRequest, HttpResponse, Responder};
 use sqlx::PgPool;
 use tracing::error;
 
-use crate::components::authentication::global_auth::check_auth_bearer;
+use crate::components::authentication::global_auth::{check_auth_bearer, error_response};
 use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::structs::tab_permissions::{
     TabPermissionRow, UpdateTabPermissionsRequest, VALID_TAB_KEYS, VALID_TAB_ROLES,
 };
-
-fn error_response(status: actix_web::http::StatusCode, error: &str, code: &str) -> HttpResponse {
-    HttpResponse::build(status).json(serde_json::json!({ "error": error, "code": code }))
-}
 
 /// GET /api/superadmin/tab_permissions — full matrix. Super Admin only.
 pub async fn get_tab_permissions(pool: web::Data<PgPool>) -> impl Responder {

@@ -1,9 +1,11 @@
+import * as fs from 'fs';
+import * as path from 'path';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
-import AffidavitStatus from '../../components/ProfileSettings/components/AffidavitStatus';
+import AffidavitStatus, { MAX_AFFIDAVIT_ATTEMPTS } from '../../components/ProfileSettings/components/AffidavitStatus';
 import { useAffidavitState, useIdState } from '../../components/States/AuthStates';
-import { listAffidavitSubmissions } from '../../components/Screening/affidavitApi';
+import { listAffidavitSubmissions, getLawyerApprovalStatus } from '../../components/Screening/affidavitApi';
 import { fetchMetadata } from '../../components/Utils/NostrUtilsGlobal';
 import { publishMetadata } from '../../components/Utils/NostrUtilsMan';
 import { publishMetadataExtension } from '../../components/Utils/NostrUtilsExt';
@@ -11,6 +13,7 @@ import { SignupProps, SignupFaceProps } from '../../components/Props/SignupProps
 
 jest.mock('../../components/Screening/affidavitApi', () => ({
   listAffidavitSubmissions: jest.fn(),
+  getLawyerApprovalStatus: jest.fn(),
 }));
 
 jest.mock('../../components/Utils/NostrUtilsGlobal', () => ({
@@ -86,6 +89,7 @@ jest.mock('../../components/Admin/Auth/signup/faceVerification', () => ({
 }));
 
 const mockedListSubmissions = listAffidavitSubmissions as jest.Mock;
+const mockedGetApprovalStatus = getLawyerApprovalStatus as jest.Mock;
 const mockedFetchMetadata = fetchMetadata as jest.Mock;
 const mockedPublishMetadata = publishMetadata as jest.Mock;
 const mockedPublishMetadataExtension = publishMetadataExtension as jest.Mock;
@@ -102,6 +106,9 @@ describe('AffidavitStatus', () => {
     });
     useIdState.setState({ formData: { id: '', liveCheckPhoto: '' } });
     mockedListSubmissions.mockReset();
+    // Neutral default (no decision yet) so tests that don't care about approval
+    // status don't need to set this up themselves.
+    mockedGetApprovalStatus.mockReset().mockResolvedValue({ approval_status: 'pending', rejection_feedback: null });
     // The registry-website field fetches metadata on every mount now, not just
     // after clicking the CTA — give it a harmless default so tests that don't
     // care about the registry field don't need to set this up themselves.
@@ -141,38 +148,81 @@ describe('AffidavitStatus', () => {
   });
 
   it('shows the status card (chip, affidavit preview, download link) for an existing submission, and rejection feedback only when rejected', async () => {
+    // affidavit_key/id_card_key are always data:image/jpeg while S3 is disabled —
+    // compressImage re-encodes every upload to JPEG regardless of source type.
     mockedListSubmissions.mockResolvedValue([
       {
-        id: 1, lawyer_id: 5, affidavit_key: 'data:application/pdf;base64,AFF',
+        id: 1, lawyer_id: 5, affidavit_key: 'data:image/jpeg;base64,AFF',
         id_card_key: 'data:image/jpeg;base64,IDCARD', full_name: 'Juan Dela Cruz',
         country: 'Philippines', address: '123 Main St', lawyer_registry_website: 'https://myibp.ph',
         status: 'rejected', reviewer_notes: 'Blurry ID photo', created_at: '2026-01-01T00:00:00Z',
       },
     ]);
+    // The chip and feedback alert read from the separate approval-status fetch, not
+    // from the submission's own AI-screening `status`/`reviewer_notes` fields.
+    mockedGetApprovalStatus.mockResolvedValue({ approval_status: 'rejected', rejection_feedback: 'Blurry ID photo' });
 
     render(<AffidavitStatus npub={NPUB} />);
 
     expect(await screen.findByText('Rejected')).toBeInTheDocument();
     expect(screen.getByText('Blurry ID photo')).toBeInTheDocument();
-    expect(screen.getByAltText('Affidavit of Lawyer document')).toHaveAttribute('src', 'data:application/pdf;base64,AFF');
-    expect(screen.getByRole('link', { name: /Download Affidavit/ })).toHaveAttribute(
-      'href', 'data:application/pdf;base64,AFF'
-    );
+    expect(screen.getByAltText('Affidavit of Lawyer document')).toHaveAttribute('src', 'data:image/jpeg;base64,AFF');
+    const downloadLink = screen.getByRole('link', { name: /Download Affidavit/ });
+    expect(downloadLink).toHaveAttribute('href', 'data:image/jpeg;base64,AFF');
+    // EXTRA-2: extension is derived from the data-URL MIME type, not hardcoded — a
+    // JPEG data URL must not be downloaded with a misleading ".pdf" name.
+    expect(downloadLink).toHaveAttribute('download', 'Affidavit_of_Lawyer_Juan_Dela_Cruz.jpg');
   });
 
   it('does not show a rejection alert for an approved submission', async () => {
     mockedListSubmissions.mockResolvedValue([
       {
-        id: 1, affidavit_key: 'data:application/pdf;base64,AFF', id_card_key: 'data:image/jpeg;base64,IDCARD',
+        id: 1, affidavit_key: 'data:image/jpeg;base64,AFF', id_card_key: 'data:image/jpeg;base64,IDCARD',
         full_name: 'Juan Dela Cruz', country: 'Philippines', address: '123 Main St',
         lawyer_registry_website: 'https://myibp.ph', status: 'approved', created_at: '2026-01-01T00:00:00Z',
       },
     ]);
+    mockedGetApprovalStatus.mockResolvedValue({ approval_status: 'approved', rejection_feedback: null });
 
     render(<AffidavitStatus npub={NPUB} />);
 
     expect(await screen.findByText('Approved')).toBeInTheDocument();
     expect(screen.queryByText(/reviewer/i)).not.toBeInTheDocument();
+  });
+
+  it('shows a pending status chip with no rejection alert while awaiting review', async () => {
+    mockedListSubmissions.mockResolvedValue([
+      {
+        id: 1, affidavit_key: 'data:image/jpeg;base64,AFF', id_card_key: 'data:image/jpeg;base64,IDCARD',
+        full_name: 'Juan Dela Cruz', country: 'Philippines', address: '123 Main St',
+        lawyer_registry_website: 'https://myibp.ph', status: 'pending', created_at: '2026-01-01T00:00:00Z',
+      },
+    ]);
+    mockedGetApprovalStatus.mockResolvedValue({ approval_status: 'pending', rejection_feedback: null });
+
+    render(<AffidavitStatus npub={NPUB} />);
+
+    expect(await screen.findByText('Pending review')).toBeInTheDocument();
+    expect(screen.queryByText(/reviewer/i)).not.toBeInTheDocument();
+  });
+
+  it('shows the attempt-cap warning once MAX_AFFIDAVIT_ATTEMPTS is reached, regardless of approval status', async () => {
+    // G4 regression guard: the cap used to be gated on approval_status === "rejected"
+    // too, even though the server's cap is status-independent. Using "approved" here
+    // (not "rejected") is the point — this must show the cap warning either way.
+    const submission = {
+      id: 1, affidavit_key: 'data:image/jpeg;base64,AFF', id_card_key: 'data:image/jpeg;base64,IDCARD',
+      full_name: 'Juan Dela Cruz', country: 'Philippines', address: '123 Main St',
+      lawyer_registry_website: 'https://myibp.ph', status: 'approved', created_at: '2026-01-01T00:00:00Z',
+    };
+    mockedListSubmissions.mockResolvedValue(Array(MAX_AFFIDAVIT_ATTEMPTS).fill(submission));
+    mockedGetApprovalStatus.mockResolvedValue({ approval_status: 'approved', rejection_feedback: null });
+
+    render(<AffidavitStatus npub={NPUB} />);
+
+    expect(await screen.findByText(/reached the maximum number of submission attempts/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Generate Affidavit' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Resubmit Affidavit|Replace ID Photo/ })).not.toBeInTheDocument();
   });
 
   it('launches the flow from the CTA, prefilling name/country/address from Nostr metadata', async () => {
@@ -222,7 +272,7 @@ describe('AffidavitStatus', () => {
   it('launches the same flow from "Replace" when a submission already exists', async () => {
     mockedListSubmissions.mockResolvedValue([
       {
-        id: 1, affidavit_key: 'data:application/pdf;base64,AFF', id_card_key: 'data:image/jpeg;base64,IDCARD',
+        id: 1, affidavit_key: 'data:image/jpeg;base64,AFF', id_card_key: 'data:image/jpeg;base64,IDCARD',
         full_name: 'Juan Dela Cruz', country: 'Philippines', address: '123 Main St',
         lawyer_registry_website: 'https://myibp.ph', status: 'approved', created_at: '2026-01-01T00:00:00Z',
       },
@@ -294,7 +344,7 @@ describe('AffidavitStatus', () => {
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([
         {
-          id: 2, affidavit_key: 'data:application/pdf;base64,NEW', id_card_key: 'data:image/jpeg;base64,NEWID',
+          id: 2, affidavit_key: 'data:image/jpeg;base64,NEW', id_card_key: 'data:image/jpeg;base64,NEWID',
           full_name: 'Juan Dela Cruz', country: 'Philippines', address: '123 Main St',
           lawyer_registry_website: 'https://myibp.ph', status: 'pending', created_at: '2026-02-01T00:00:00Z',
         },
@@ -408,11 +458,12 @@ describe('AffidavitStatus', () => {
 
       mockedListSubmissions.mockResolvedValueOnce([
         {
-          id: 1, affidavit_key: 'data:application/pdf;base64,OLD', id_card_key: 'data:image/jpeg;base64,OLDID',
+          id: 1, affidavit_key: 'data:image/jpeg;base64,OLD', id_card_key: 'data:image/jpeg;base64,OLDID',
           full_name: 'Juan Dela Cruz', country: 'Philippines', address: '123 Main St',
           lawyer_registry_website: 'https://myibp.ph', status: 'approved', created_at: '2026-01-01T00:00:00Z',
         },
       ]);
+      mockedGetApprovalStatus.mockResolvedValueOnce({ approval_status: 'approved', rejection_feedback: null });
       mockedFetchMetadata.mockResolvedValueOnce({ registryWebsite: 'https://old-registry.ph' });
 
       const { rerender } = render(<AffidavitStatus npub={NPUB} />);
@@ -438,5 +489,19 @@ describe('AffidavitStatus', () => {
       resolveMetadata({});
       await waitFor(() => expect(screen.queryByRole('progressbar')).not.toBeInTheDocument());
     });
+  });
+});
+
+describe('MAX_AFFIDAVIT_ATTEMPTS parity', () => {
+  it('matches the server-side MAX_AFFIDAVIT_ATTEMPTS constant in affidavit_screening.rs', () => {
+    const rustSourcePath = path.resolve(
+      __dirname,
+      '../../../src-rust/src/components/api/affidavit_screening.rs'
+    );
+    const rustSource = fs.readFileSync(rustSourcePath, 'utf8');
+    const match = /const MAX_AFFIDAVIT_ATTEMPTS: i64 = (\d+);/.exec(rustSource);
+
+    expect(match).not.toBeNull();
+    expect(MAX_AFFIDAVIT_ATTEMPTS).toBe(Number(match?.[1]));
   });
 });

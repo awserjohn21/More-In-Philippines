@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE users SET approval_status = 'pending', reviewed_at = NULL WHERE id = $1 AND approval_status = 'rejected'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "affe8d96522f887ccbe47d463a6d051e7f0f788167b2efa7d6681f3ae4bf2c80"
+}

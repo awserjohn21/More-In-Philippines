@@ -59,9 +59,11 @@ function Login() {
         "Your account is pending Super Admin approval. You will receive a Nostr DM at your npub when approved.",
         "warning"
       );
+      navigate("/profile");
     } else if (verifyResp.data.status === "rejected") {
       const feedbackLine = verifyResp.data.feedback ? ` Reason: ${verifyResp.data.feedback}` : "";
       showAlert(`Your application was rejected.${feedbackLine}`, "danger");
+      navigate("/profile");
     } else {
       showAlert(verifyResp.data.message || "Login successful", "success");
       navigate("/admin/dashboard");

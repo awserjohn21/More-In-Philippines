@@ -1,9 +1,11 @@
-use actix_web::{web, HttpResponse};
-use tracing::error;
+use actix_web::{web, HttpRequest, HttpResponse};
+use serde::Serialize;
+use tracing::{error, warn};
 
+use crate::components::authentication::global_auth::check_auth_bearer;
 use crate::components::errors::ApiError;
 use crate::components::structs::affidavit::{
-    AffidavitScreeningSubmission, CreateAffidavitSubmissionRequest, ListAffidavitQuery,
+    AffidavitScreeningSubmission, CreateAffidavitSubmissionRequest, AffidavitStatusView, ListAffidavitQuery,
 };
 use crate::components::structs::auth::SelfieKeyRequest;
 
@@ -11,10 +13,84 @@ fn is_valid_status(status: &str) -> bool {
     matches!(status, "pending" | "approved" | "rejected")
 }
 
+/// Total submission attempts (initial + resubmissions) allowed per lawyer before
+/// self-service resubmission locks out and they must go through support instead.
+const MAX_AFFIDAVIT_ATTEMPTS: i64 = 3;
+
+/// How long after creation an *unlinked* (anonymous signup) submission may still have its
+/// selfie key set. Long enough to finish face verification on a slow connection; short
+/// enough that the window in which an attacker can guess a sequential id and overwrite a
+/// genuine applicant's key stays small. Superseded once the capability token below lands.
+const SELFIE_WINDOW_MINUTES: i32 = 15;
+
+/// `classid` for this module's `pg_advisory_xact_lock(classid, objid)` calls.
+///
+/// Advisory lock keys live in a single database-wide namespace, so a bare row id as the
+/// only key silently serializes against any unrelated feature that happens to lock the
+/// same integer. Every feature taking an advisory lock must claim a distinct classid
+/// constant and record it in the shared advisory-lock registry; `objid` is then free to
+/// be a plain row id.
+const ADVISORY_LOCK_CLASS_AFFIDAVIT_CAP: i32 = 4_100;
+
+const INSERT_SUBMISSION_SQL: &str = "INSERT INTO affidavit_screening_submissions (
+        lawyer_id,
+        affidavit_key,
+        id_card_key,
+        full_name,
+        country,
+        address,
+        lawyer_registry_website,
+        status,
+        ml_model_version,
+        processing_state
+    )
+    VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, 'queued')
+    RETURNING
+        id, lawyer_id, affidavit_key, id_card_key, full_name, country, address,
+        lawyer_registry_website, status, reviewer_notes, created_at, updated_at,
+        classification_label, classification_confidence, compliance_fields, processing_state";
+
+/// Shared by the linked path (runs inside a transaction alongside the cap check and
+/// requeue) and the unlinked path (runs directly on the pool, since there is nothing to
+/// make atomic with it).
+async fn insert_submission<'e, E>(
+    executor: E,
+    payload: &CreateAffidavitSubmissionRequest,
+    lawyer_id: Option<i32>,
+) -> Result<AffidavitScreeningSubmission, sqlx::Error>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    sqlx::query_as::<_, AffidavitScreeningSubmission>(INSERT_SUBMISSION_SQL)
+        .bind(lawyer_id)
+        .bind(payload.affidavit_key.trim())
+        .bind(payload.id_card_key.trim())
+        .bind(payload.full_name.trim())
+        .bind(payload.country.trim())
+        .bind(payload.address.trim())
+        .bind(payload.lawyer_registry_website.as_deref().map(str::trim))
+        .bind("gemma-4-e2b-it")
+        .fetch_one(executor)
+        .await
+}
+
+
 /// POST /affidavit_screening/submissions
 /// Lawyer submits a signed/notarized affidavit scan for AI screening.
-/// No auth required — this is part of the signup flow. The lawyer is identified by npub.
+///
+/// Auth is optional for unlinked signups (where no npub is supplied). If linking to an
+/// existing account, the caller must authenticate as that user — npubs are public on
+/// Nostr, so a client-supplied one must never drive the attempt cap or the requeue.
+///
+/// The linked path holds a namespaced advisory transaction lock across the count, the
+/// requeue, and the insert, which is what actually enforces the cap under concurrency;
+/// the transaction alone only makes them atomic.
+///
+/// TODO(security): the unlinked path has no cap and no per-caller limit — it is now the
+/// only way to reach the insert without a bearer token. Needs a per-IP rate limit in
+/// middleware on this route; tracked separately, deliberately not solved in the handler.
 pub async fn create_affidavit_submission(
+    req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     payload: web::Json<CreateAffidavitSubmissionRequest>,
 ) -> Result<HttpResponse, ApiError> {
@@ -27,92 +103,154 @@ pub async fn create_affidavit_submission(
     if payload.full_name.trim().is_empty() {
         return Err(ApiError::BadRequest("full_name is required".into()));
     }
+    if payload.country.trim().is_empty() {
+        return Err(ApiError::BadRequest("country is required".into()));
+    }
+    if payload.address.trim().is_empty() {
+        return Err(ApiError::BadRequest("address is required".into()));
+    }
 
-    // In the login-based flow, npub can link the submission to an existing user.
-    // In the true signup flow, no user exists yet, so lawyer_id stays NULL.
     let lawyer_id: Option<i32> = match payload.npub.as_deref().map(str::trim) {
         Some("") | None => None,
-        Some(npub) => match sqlx::query_scalar::<_, i32>(
-            "SELECT id FROM users WHERE npub = $1"
-        )
-        .bind(npub)
-        .fetch_optional(pool.get_ref())
-        .await
-        {
-            Ok(Some(id)) => Some(id),
-            Ok(None) => {
-                return Err(ApiError::BadRequest("User not found for the provided npub".into()))
-            }
-            Err(e) => {
+        Some(npub) => match sqlx::query_scalar::<_, i32>("SELECT id FROM users WHERE npub = $1")
+            .bind(npub)
+            .fetch_optional(pool.get_ref())
+            .await
+            .map_err(|e| {
                 error!(error = ?e, "db error looking up user by npub");
-                return Err(ApiError::Db(e));
+                ApiError::Db(e)
+            })? {
+            Some(id) => Some(id),
+            None => {
+                return Err(ApiError::BadRequest(
+                    "User not found for the provided npub".into(),
+                ))
             }
         },
     };
 
-    let result = sqlx::query_as::<_, AffidavitScreeningSubmission>(
-        "INSERT INTO affidavit_screening_submissions (
-            lawyer_id,
-            affidavit_key,
-            id_card_key,
-            full_name,
-            country,
-            address,
-            lawyer_registry_website,
-            status,
-            ml_model_version,
-            processing_state
-        )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, 'queued')
-        RETURNING
-            id, lawyer_id, affidavit_key, id_card_key,
-            full_name, country, address, lawyer_registry_website,
-            status, reviewer_notes, created_at, updated_at,
-            classification_label, classification_confidence,
-            compliance_fields, processing_state",
-    )
-            .bind(lawyer_id)
-    .bind(payload.affidavit_key.trim())
-    .bind(payload.id_card_key.trim())
-    .bind(payload.full_name.trim())
-    .bind(payload.country.trim())
-    .bind(payload.address.trim())
-    .bind(payload.lawyer_registry_website.as_deref().map(str::trim))
-    .bind("gemma-4-e2b-it")
-    .fetch_one(pool.get_ref())
-    .await;
+    let authenticated_user_id: Option<i32> = check_auth_bearer(&req).ok().map(|c| c.user_id);
 
-    let submission = result.map_err(|e| {
-        error!(error = ?e, "failed to create affidavit submission");
-        ApiError::Db(e)
-    })?;
+    let submission = match lawyer_id {
+        // Linked submission: prove identity before touching the pool, then serialize the
+        // cap check / requeue / insert against concurrent submissions for the same lawyer.
+        Some(id) => {
+            match authenticated_user_id {
+                None => {
+                    warn!(
+                        lawyer_id = id,
+                        "Unauthenticated attempt to submit against an existing account"
+                    );
+                    return Err(ApiError::Unauthorized(
+                        "Authentication is required to update an existing account.".into(),
+                    ));
+                }
+                Some(auth_id) if auth_id != id => {
+                    warn!(
+                        lawyer_id = id,
+                        authenticated_as = auth_id,
+                        "Cross-account submission attempt blocked"
+                    );
+                    return Err(ApiError::Forbidden(
+                        "You cannot submit an affidavit on behalf of another user.".into(),
+                    ));
+                }
+                _ => {} // Auth checks out
+            }
+
+            let mut tx = pool.begin().await.map_err(|e| {
+                error!(error = ?e, "failed to start transaction");
+                ApiError::Db(e)
+            })?;
+
+            sqlx::query!(
+                "SELECT pg_advisory_xact_lock($1, $2)",
+                ADVISORY_LOCK_CLASS_AFFIDAVIT_CAP,
+                id
+            )
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| {
+                error!(error = ?e, "DB error acquiring advisory lock");
+                ApiError::Db(e)
+            })?;
+
+            let attempt_record = sqlx::query!(
+                r#"SELECT COUNT(*) as "count!" FROM affidavit_screening_submissions WHERE lawyer_id = $1"#,
+                id
+            )
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| {
+                error!(error = ?e, "DB error counting affidavit submissions");
+                ApiError::Db(e)
+            })?;
+
+            if attempt_record.count >= MAX_AFFIDAVIT_ATTEMPTS {
+                return Err(ApiError::ConflictWithCode(
+                    "You've reached the maximum number of affidavit submissions. Please contact support for manual review.".into(),
+                    "RESUBMIT_LIMIT_REACHED",
+                ));
+            }
+
+            sqlx::query!(
+                "UPDATE users SET approval_status = 'pending', reviewed_at = NULL WHERE id = $1 AND approval_status = 'rejected'",
+                id
+            )
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| {
+                error!(error = ?e, "DB error requeuing lawyer for review");
+                ApiError::Db(e)
+            })?;
+
+            let submission = insert_submission(&mut *tx, &payload, lawyer_id)
+                .await
+                .map_err(|e| {
+                    error!(error = ?e, "failed to create affidavit submission");
+                    ApiError::Db(e)
+                })?;
+
+            tx.commit().await.map_err(|e| {
+                error!(error = ?e, "failed to commit transaction");
+                ApiError::Db(e)
+            })?;
+
+            submission
+        }
+
+        // True anonymous signup: a single INSERT, nothing to make atomic with it, so no
+        // transaction on what is the highest-volume path through this handler.
+        None => insert_submission(pool.get_ref(), &payload, None)
+            .await
+            .map_err(|e| {
+                error!(error = ?e, "failed to create affidavit submission");
+                ApiError::Db(e)
+            })?,
+    };
 
     Ok(HttpResponse::Ok().json(submission))
 }
 
 /// GET /affidavit_screening/submissions
 /// Lawyer lists their own affidavit submissions, optionally filtered by status.
-/// No auth required — uses npub query param to identify the lawyer when available.
+///
+/// Scoped to the bearer token's user id. `npub` is not read: it is public, so accepting
+/// it made this endpoint an existence oracle for arbitrary npubs, and it can only ever
+/// equal the caller's own id anyway. Drop the field from `ListAffidavitQuery`, or make it
+/// `Option<String>` if any client still sends it — as a required `String` it will 400 on
+/// clients that stop.
 pub async fn list_affidavit_submissions(
+    req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     query: web::Query<ListAffidavitQuery>,
 ) -> Result<HttpResponse, ApiError> {
-    if query.npub.trim().is_empty() {
-        return Err(ApiError::BadRequest("npub query parameter is required".into()));
-    }
-
-    let user_id: i32 = match sqlx::query_scalar::<_, i32>(
-        "SELECT id FROM users WHERE npub = $1"
-    )
-    .bind(query.npub.trim())
-    .fetch_optional(pool.get_ref())
-    .await
-    {
-        Ok(Some(id)) => id,
-        Ok(None) => return Err(ApiError::BadRequest("User not found".into())),
-        Err(e) => {
-            error!(error = ?e, "db error looking up user by npub");
-            return Err(ApiError::Db(e));
+    let user_id = match check_auth_bearer(&req).ok().map(|c| c.user_id) {
+        Some(id) => id,
+        None => {
+            return Err(ApiError::Unauthorized(
+                "Authentication is required to view submissions.".into(),
+            ))
         }
     };
 
@@ -156,13 +294,21 @@ pub async fn list_affidavit_submissions(
 
 /// GET /affidavit_screening/submissions/{id}
 /// Fetch a single submission by ID.
+///
+/// Linked submissions require the owner's bearer token. Unlinked ones have no owner to
+/// check against, so they return only `AffidavitStatusView` — the row is read in full but
+/// the PII never leaves the process.
+///
+/// TODO(security): require a single-use capability token minted at creation for the
+/// unlinked path, so a sequential id stops being sufficient authorization.
 pub async fn get_affidavit_submission(
+    req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     path: web::Path<i64>,
 ) -> Result<HttpResponse, ApiError> {
     let submission_id = path.into_inner();
 
-    let result = sqlx::query_as::<_, AffidavitScreeningSubmission>(
+    let submission = sqlx::query_as::<_, AffidavitScreeningSubmission>(
         "SELECT
             id, lawyer_id, affidavit_key, id_card_key,
             full_name, country, address, lawyer_registry_website,
@@ -174,30 +320,138 @@ pub async fn get_affidavit_submission(
     )
     .bind(submission_id)
     .fetch_one(pool.get_ref())
-    .await;
-
-    match result {
-        Ok(submission) => Ok(HttpResponse::Ok().json(submission)),
-        Err(sqlx::Error::RowNotFound) => {
-            Err(ApiError::NotFound("Submission not found".into()))
-        }
-        Err(e) => {
+    .await
+    .map_err(|e| match e {
+        sqlx::Error::RowNotFound => ApiError::NotFound("Submission not found".into()),
+        _ => {
             error!(error = ?e, "failed to fetch affidavit submission");
-            Err(ApiError::Db(e))
+            ApiError::Db(e)
         }
+    })?;
+
+    match submission.lawyer_id {
+        Some(owner_id) => {
+            let authenticated_user_id: Option<i32> =
+                check_auth_bearer(&req).ok().map(|c| c.user_id);
+
+            match authenticated_user_id {
+                None => {
+                    warn!(submission_id, owner_id, "Unauthenticated read attempt");
+                    return Err(ApiError::Unauthorized(
+                        "Authentication is required to view this submission.".into(),
+                    ));
+                }
+                Some(auth_id) if auth_id != owner_id => {
+                    warn!(
+                        submission_id,
+                        owner_id,
+                        authenticated = auth_id,
+                        "Blocked cross-account read attempt"
+                    );
+                    return Err(ApiError::Forbidden(
+                        "You are not authorized to view this submission.".into(),
+                    ));
+                }
+                _ => {}
+            }
+
+            Ok(HttpResponse::Ok().json(submission))
+        }
+        None => Ok(HttpResponse::Ok().json(AffidavitStatusView {
+            id: submission.id,
+            status: submission.status,
+            processing_state: submission.processing_state,
+            created_at: submission.created_at,
+            updated_at: submission.updated_at,
+        })),
     }
 }
 
 /// PATCH /affidavit_screening/submissions/{id}/selfie
 /// Updates the selfie key for a submission after face verification succeeds.
-/// No auth required — called during the unauthenticated signup flow (same pattern as
-/// create_affidavit_submission). The submission id is the only authorization needed.
+///
+/// Linked submissions require the owner's bearer token. Unlinked ones are writable only
+/// within `SELFIE_WINDOW_MINUTES` of creation: last-write-wins inside the window, so a
+/// genuine applicant retrying still succeeds. First-writer-wins was tried and rejected —
+/// with sequential ids it let an attacker permanently brick any in-flight signup, which
+/// is worse than the overwrite it prevented.
+///
+/// The window bounds how long the overwrite is possible, not how hard it is; an attacker
+/// who creates their own submission knows the neighbouring ids.
+///
+/// TODO(security): require a single-use capability token minted at creation for the
+/// unlinked path. That is the actual fix; the window is a stopgap.
 pub async fn update_selfie_key(
+    req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     path: web::Path<i64>,
     body: web::Json<SelfieKeyRequest>,
 ) -> Result<HttpResponse, ApiError> {
     let submission_id = path.into_inner();
+
+    // COALESCE fails closed: a NULL `created_at` yields "expired" rather than a decode
+    // error on the `!` override.
+    let existing = sqlx::query!(
+        r#"SELECT
+               lawyer_id,
+               COALESCE(now() - created_at > make_interval(mins => $2::int), true) as "is_expired!"
+           FROM affidavit_screening_submissions
+           WHERE id = $1"#,
+        submission_id,
+        SELFIE_WINDOW_MINUTES
+    )
+    .fetch_optional(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "DB error fetching submission to patch");
+        ApiError::Db(e)
+    })?;
+
+    let existing = match existing {
+        Some(e) => e,
+        None => return Err(ApiError::NotFound("Submission not found".into())),
+    };
+
+    match existing.lawyer_id {
+        Some(owner_id) => {
+            let authenticated_user_id: Option<i32> =
+                check_auth_bearer(&req).ok().map(|c| c.user_id);
+
+            match authenticated_user_id {
+                None => {
+                    warn!(submission_id, owner_id, "Unauthenticated patch attempt");
+                    return Err(ApiError::Unauthorized(
+                        "Authentication is required to modify this submission.".into(),
+                    ));
+                }
+                Some(auth_id) if auth_id != owner_id => {
+                    warn!(
+                        submission_id,
+                        owner_id,
+                        authenticated = auth_id,
+                        "Blocked cross-account patch attempt"
+                    );
+                    return Err(ApiError::Forbidden(
+                        "You are not authorized to modify this submission.".into(),
+                    ));
+                }
+                _ => {}
+            }
+        }
+        None => {
+            if existing.is_expired {
+                warn!(
+                    submission_id,
+                    window_minutes = SELFIE_WINDOW_MINUTES,
+                    "Attempted to update selfie key outside the allowed window"
+                );
+                return Err(ApiError::ConflictWithCode(
+                    "The time window to submit a selfie for this application has expired. Please restart the process.".into(),
+                    "SELFIE_WINDOW_EXPIRED",
+                ));
+            }
+        }
+    }
 
     sqlx::query!(
         "UPDATE affidavit_screening_submissions SET selfie_key = $1 WHERE id = $2",

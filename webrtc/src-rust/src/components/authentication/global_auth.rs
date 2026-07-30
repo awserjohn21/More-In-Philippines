@@ -1,49 +1,52 @@
+use actix_web::{
+    http::StatusCode, web, HttpMessage, HttpRequest, HttpResponse, Responder, ResponseError,
+};
 
-use actix_web::{web, HttpResponse, Responder, HttpRequest, HttpMessage, ResponseError};
-
-use jsonwebtoken::{encode, EncodingKey, Header, decode, DecodingKey, Validation, errors::ErrorKind};
-use chrono;
+use actix_web::cookie::{
+    time::{Duration, OffsetDateTime},
+    Cookie, SameSite,
+};
+use chrono::{Duration as ChronoDuration, Utc};
 use dotenv::dotenv;
-use uuid::Uuid;
-use std::{env, str::FromStr};
-use actix_web::cookie::{Cookie, SameSite, time::{Duration, OffsetDateTime}};
-use rand::{distributions::Alphanumeric, Rng};
+use jsonwebtoken::{
+    decode, encode, errors::ErrorKind, DecodingKey, EncodingKey, Header, Validation,
+};
 use nostr::prelude::*;
+use rand::{distributions::Alphanumeric, Rng};
+use serde_json::json;
+use std::{env, str::FromStr};
 use tracing::{debug, error, info, warn};
+use uuid::Uuid;
 
 use crate::components::enums::auth::TokenType;
 
-use crate::components::structs::auth::{
-    ChallengeStore, 
-    ChallengeQuery,
-    Claims,  
-    NostrEventPayload,
-    SignupRequest, 
-}; 
 use crate::components::database::database_query::create_room_for_user;
 use crate::components::errors::ApiError;
 
+use crate::components::structs::auth::{
+    ChallengeQuery, ChallengeStore, Claims, NostrEventPayload, SignupRequest, UserInfo,
+    VerifyLoginRequest,
+};
+
 /// Inserts a new user (npub, is_lawyer) into the database.
-/// 
+///
 /// If the user is a lawyer, it also creates a dedicated room for them.
 /// Returns a JSON response with the user's ID, name, and lawyer status.
 pub async fn register_user(
     pool: web::Data<sqlx::PgPool>,
     form: web::Json<SignupRequest>,
 ) -> impl Responder {
-    // TEMPORARY: lawyer accounts are auto-approved during development, same as
-    // clients, instead of landing in 'pending'. The Super Admin approve/reject
-    // flow is expected to be significantly reworked (three-tier status, confidence
-    // scoring, etc.) — this auto-approve behavior goes away naturally once that
-    // work resumes and reintroduces real gating, so it's a direct code change
-    // rather than an env-gated toggle to remember to flip later.
     let user_result = sqlx::query!(
         "
         INSERT INTO users (npub, is_lawyer, approval_status, profile_pic_url, live_check_photo)
-        VALUES ($1, $2, 'approved', $3, $4)
+        VALUES ($1, $2, CASE WHEN $2 THEN 'pending' ELSE 'approved' END, $3, $4)
         ON CONFLICT (npub)
         DO UPDATE SET
             is_lawyer = users.is_lawyer OR EXCLUDED.is_lawyer,
+            approval_status = CASE
+                WHEN NOT users.is_lawyer AND EXCLUDED.is_lawyer THEN 'pending'
+                ELSE users.approval_status
+            END,
             profile_pic_url = COALESCE(EXCLUDED.profile_pic_url, users.profile_pic_url),
             live_check_photo = COALESCE(EXCLUDED.live_check_photo, users.live_check_photo)
         RETURNING id, npub, is_lawyer
@@ -102,16 +105,17 @@ pub async fn register_user(
 }
 
 /// Builds and signs a JWT for a user.
-/// 
+///
 /// The token includes the npub, user_id, role, and token_type.
 /// Access tokens expire in 1 hour, while refresh tokens expire in 30 days.
 pub fn create_jwt(
     npub: String,
     user_id: i32,
     role: String,
-    token_type: TokenType
+    token_type: TokenType,
+    approval_status: String,
 ) -> Result<String, jsonwebtoken::errors::Error> {
-    create_jwt_with_head(npub, user_id, role, token_type, false)
+    create_jwt_with_head(npub, user_id, role, token_type, approval_status, false)
 }
 
 /// Same as [`create_jwt`], but also encodes whether the subject is the Head Tech Admin.
@@ -121,6 +125,7 @@ pub fn create_jwt_with_head(
     user_id: i32,
     role: String,
     token_type: TokenType,
+    approval_status: String,
     is_head: bool,
 ) -> Result<String, jsonwebtoken::errors::Error> {
     dotenv().ok();
@@ -141,7 +146,6 @@ pub fn create_jwt_with_head(
         .unwrap()
         .timestamp() as usize;
 
-
     let claims = Claims {
         sub: npub,
         user_id: user_id,
@@ -149,9 +153,10 @@ pub fn create_jwt_with_head(
         token_type: token_type_label.to_string(),
         jti: match token_type_label {
             "access" => None,
-            _ => Some(Uuid::new_v4().to_string())
+            _ => Some(Uuid::new_v4().to_string()),
         },
         is_head,
+        approval_status,
         exp: expiration,
     };
 
@@ -180,12 +185,10 @@ pub fn create_jwt_with_head(
     }
 }
 
-
-
 /// Generates a random 32-char challenge, stores it by npub in ChallengeStore, returns `{ "challenge": "..." }`.
 pub async fn get_challenge(
     store: web::Data<ChallengeStore>,
-    query: web::Query<ChallengeQuery>
+    query: web::Query<ChallengeQuery>,
 ) -> impl Responder {
     let challenge: String = rand::thread_rng()
         .sample_iter(&Alphanumeric)
@@ -212,12 +215,12 @@ pub async fn get_challenge(
 }
 
 /// Verifies a Nostr event signature according to NIP-01.
-/// 
+///
 /// Performs serialization, SHA256 hashing, and Schnorr verification.
 /// Returns `true` if the signature is valid for the given event and public key.
 pub fn verify_signature(event: &NostrEventPayload, sig_hex: &str) -> bool {
-    use secp256k1::{Secp256k1, XOnlyPublicKey, Message, schnorr::Signature as SchnorrSignature};
-    use sha2::{Sha256, Digest};
+    use secp256k1::{schnorr::Signature as SchnorrSignature, Message, Secp256k1, XOnlyPublicKey};
+    use sha2::{Digest, Sha256};
 
     info!(
         pubkey = %event.pubkey,
@@ -313,6 +316,7 @@ fn refresh_cookie_name_for_role(role: &str) -> &'static str {
         "lawyer" => "refresh_token_lawyer",
         "super_admin" => "refresh_token_super_admin",
         "tech_admin" => "refresh_token_tech_admin",
+        "paralegal" => "refresh_token_paralegal",
         _ => "refresh_token_client",
     }
 }
@@ -321,47 +325,51 @@ fn refresh_cookie_name_for_role(role: &str) -> &'static str {
 /// the middleware rejects the request before any handler it wraps runs if
 /// the claims aren't present. Shared by every module whose routes are
 /// wrapped with `bearer_auth_middleware` (chat REST handlers, this module's).
-pub fn claims_from_req(req: &HttpRequest) -> Claims {
-    req.extensions().get::<Claims>().cloned().expect(
-        "Claims missing from request extensions — is this route wrapped with bearer_auth_middleware?",
-    )
+pub fn claims_from_req(req: &HttpRequest) -> Result<Claims, actix_web::Error> {
+    req.extensions().get::<Claims>().cloned().ok_or_else(|| {
+        actix_web::error::ErrorUnauthorized("Missing or invalid authentication context")
+    })
 }
 
 /// Deactivates the user's room and logs them out.
 ///
 /// Extracts user identity from the JWT, sets their room to inactive in the DB,
 /// and clears the `refresh_token` cookie.
-pub async fn logout_user(
-    req: HttpRequest,
-    pool: web::Data<sqlx::PgPool>,
-) -> Result<HttpResponse, ApiError> {
-    // Bearer token identity is validated by `bearer_auth_middleware` before this
-    // handler runs; namespaced sessions send the access token in the Authorization
-    // header, not the legacy refresh_token cookie that check_auth reads.
-    let claims = claims_from_req(&req);
+pub async fn logout_user(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
 
-    // Use claims.sub (user_id) to deactivate the room
-    sqlx::query!(
+    if let Err(e) = sqlx::query!(
         "UPDATE rooms SET active = FALSE WHERE room_id = $1",
         claims.user_id
     )
     .execute(pool.get_ref())
     .await
-    .map_err(|e| {
+    {
         error!(error = ?e, user_id = claims.user_id, "[AUTH] failed to mark room inactive during logout");
-        ApiError::Internal("Failed to update user status.".into())
-    })?;
+        return error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to update user status.",
+            "ROOM_STATUS_UPDATE_FAILED",
+        );
+    }
 
-    sqlx::query!(
+    if let Err(e) = sqlx::query!(
         "DELETE FROM refresh_tokens WHERE user_id = $1",
         claims.user_id as i64
     )
     .execute(pool.get_ref())
     .await
-    .map_err(|e| {
+    {
         error!(error = ?e, user_id = claims.user_id, "[AUTH] failed to revoke refresh token during logout");
-        ApiError::Internal("Failed to clear login session.".into())
-    })?;
+        return error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to clear login session.",
+            "SESSION_CLEAR_FAILED",
+        );
+    }
 
     info!(user_id = claims.user_id, "[AUTH] user logged out");
 
@@ -376,48 +384,13 @@ pub async fn logout_user(
         .expires(OffsetDateTime::now_utc() - Duration::seconds(1))
         .finish();
 
-    Ok(HttpResponse::Ok()
+    HttpResponse::Ok()
         .cookie(end_cookie)
-        .json(serde_json::json!({ "message": "Logout successful" })))
-}
-
-
-/// Extracts and decodes JWT from refresh_token cookie. Returns Claims or Unauthorized response.
-/// Extracts and decodes JWT from the `refresh_token` cookie.
-/// 
-/// Returns the decoded `Claims` or an `Unauthorized` response if the token is missing or invalid.
-pub fn check_auth(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> {
-    // Fallback to cookie-based token (legacy / cookie flows)
-    let cookie = match req.cookie("refresh_token") {
-        Some(c) => c,
-        None => {
-            warn!("[AUTH] refresh_token cookie missing");
-            return Err(actix_web::HttpResponse::Unauthorized().body("No authorization token"));
-        }
-    };
-
-    let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| "secret".into());
-
-
-    let claims = match decode::<Claims>(
-        cookie.value(),
-        &DecodingKey::from_secret(secret.as_bytes()),
-        &Validation::default(),
-    ) {
-        Ok(token) => token.claims,
-        Err(e) => {
-            warn!(error = ?e, "[AUTH] failed to decode refresh_token cookie");
-            return Err(actix_web::HttpResponse::Unauthorized().body("Invalid token"))
-        },
-    };
-
-    debug!(user_id = claims.user_id, role = %claims.role, token_type = %claims.token_type, "[AUTH] cookie token validated");
-
-    Ok(claims)
+        .json(serde_json::json!({ "message": "Logout successful" }))
 }
 
 /// Validates the `Authorization: Bearer <token>` header.
-/// 
+///
 /// Decodes the JWT and returns the user `Claims`. This does not fall back to cookies.
 // pub fn check_auth_bearer(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> {
 //     if let Some(auth_header) = req.headers().get("Authorization") {
@@ -555,53 +528,49 @@ pub async fn bearer_auth_middleware(
     next.call(req).await.map(|res| res.map_into_boxed_body())
 }
 
-/// Actix-web handler to verify a cookie-based JWT.
-/// 
-/// Returns a JSON response with user information if the token is valid.
-pub async fn verify_token(req: HttpRequest) -> impl Responder {
-    let claims = match check_auth(&req) {
-        Ok(claims) => claims,
-        Err(resp) => return resp, // Early return with error response
+/// Actix-web handler to verify a Bearer token.
+///
+/// Returns a JSON response with user information if the token is valid. `approval_status`
+/// is the snapshot carried in the token's claims, exposed so the frontend can route
+/// pending/rejected lawyers away from approved-only pages. It is not a security boundary —
+/// see [`Claims::approval_status`] and `require_approved_lawyer_role`.
+pub async fn verify_bearer(req: HttpRequest) -> impl Responder {
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
     };
 
     HttpResponse::Ok().json(serde_json::json!({
         "message": "Authorized access",
         "user_id": claims.sub,
-        "role": claims.role
-    }))
-}
-
-/// Actix-web handler to verify a Bearer token.
-/// 
-/// Returns a JSON response with user information if the token is valid.
-pub async fn verify_bearer(req: HttpRequest) -> impl Responder {
-    let claims = claims_from_req(&req);
-
-    HttpResponse::Ok().json(serde_json::json!({
-        "message": "Authorized access",
-        "user_id": claims.sub,
-        "role": claims.role
+        "role": claims.role,
+        "approval_status": claims.approval_status
     }))
 }
 
 /// Decodes JWT and returns the `jti` claim if present (used for refresh token rotation).
 pub async fn extract_jti(token: &str) -> Option<String> {
     debug!(token_len = token.len(), "[AUTH] extracting jti from token");
-    
+
     let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| "secret".into());
 
     // Attempt to decode the JWT
     let decoded = decode::<Claims>(
         token,
-        &DecodingKey::from_secret(secret.as_bytes()),  // Ensure this matches the key used to sign the token
+        &DecodingKey::from_secret(secret.as_bytes()), // Ensure this matches the key used to sign the token
         &Validation::default(),
     );
-    
+
     match decoded {
         Ok(token_data) => {
-            debug!(user_id = token_data.claims.user_id, has_jti = token_data.claims.jti.is_some(), exp = token_data.claims.exp, "[AUTH] token decoded for jti extraction");
+            debug!(
+                user_id = token_data.claims.user_id,
+                has_jti = token_data.claims.jti.is_some(),
+                exp = token_data.claims.exp,
+                "[AUTH] token decoded for jti extraction"
+            );
             token_data.claims.jti
-        },
+        }
         Err(e) => {
             error!(error = ?e, token_len = token.len(), "[AUTH] failed to decode token for jti extraction");
             None
@@ -610,7 +579,7 @@ pub async fn extract_jti(token: &str) -> Option<String> {
 }
 
 /// Handler for token refresh requests.
-/// 
+///
 /// Validates the `refresh_token` cookie, checks its JTI against the database,
 /// issues a new pair of access and refresh tokens (rotation), and updates the DB.
 pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> Result<HttpResponse, ApiError> {
@@ -633,14 +602,20 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> R
     let cookie = match req.cookie(refresh_cookie_name) {
         Some(c) => c,
         None => {
-            warn!(cookie = refresh_cookie_name, "[AUTH] refresh cookie missing");
+            warn!(
+                cookie = refresh_cookie_name,
+                "[AUTH] refresh cookie missing"
+            );
             return Err(ApiError::Unauthorized("No refresh token cookie".into()));
         }
     };
 
     let token_str = cookie.value();
 
-    info!(token_len = token_str.len(), "[AUTH] refresh token request received");
+    info!(
+        token_len = token_str.len(),
+        "[AUTH] refresh token request received"
+    );
 
     // Decode the token and validate
     let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| "secret".into());
@@ -731,23 +706,51 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> R
     let npub = claims.sub.clone();
     let role = claims.role.clone();
 
-    let new_access = create_jwt(npub.clone(), user_id, role.clone(), crate::components::enums::auth::TokenType::Access)
-        .map_err(|e| {
-            error!(error = ?e, user_id, "[AUTH] failed to create access token");
-            ApiError::Internal("Failed to create access token".into())
-        })?;
+    // Re-read approval_status fresh from the DB (rather than carrying over the old
+    // token's value) so it doesn't stay stale for a full refresh-token lifetime (30 days)
+    // when it can instead be refreshed every access-token rotation.
+    let approval_status: String =
+        sqlx::query_scalar!("SELECT approval_status FROM users WHERE id = $1", user_id)
+            .fetch_optional(pool.get_ref())
+            .await
+            .map_err(|e| {
+                error!(error = ?e, user_id, "[AUTH] db error while refreshing approval status");
+                ApiError::Db(e)
+            })?
+            .unwrap_or_else(|| claims.approval_status.clone());
+
+    let new_access = create_jwt(
+        npub.clone(),
+        user_id,
+        role.clone(),
+        crate::components::enums::auth::TokenType::Access,
+        approval_status.clone(),
+    )
+    .map_err(|e| {
+        error!(error = ?e, user_id, "[AUTH] failed to create access token");
+        ApiError::Internal("Failed to create access token".into())
+    })?;
 
     // Rotate refresh token: create new refresh JWT with new JTI
-    let new_refresh = create_jwt(npub.clone(), user_id, role.clone(), crate::components::enums::auth::TokenType::Refresh)
-        .map_err(|e| {
-            error!(error = ?e, user_id, "[AUTH] failed to create refresh token");
-            ApiError::Internal("Failed to create refresh token".into())
-        })?;
+    let new_refresh = create_jwt(
+        npub.clone(),
+        user_id,
+        role.clone(),
+        crate::components::enums::auth::TokenType::Refresh,
+        approval_status,
+    )
+    .map_err(|e| {
+        error!(error = ?e, user_id, "[AUTH] failed to create refresh token");
+        ApiError::Internal("Failed to create refresh token".into())
+    })?;
 
     let new_jti = match extract_jti(&new_refresh).await {
         Some(j) => j,
         None => {
-            error!(user_id, "[AUTH] failed to extract jti from new refresh token");
+            error!(
+                user_id,
+                "[AUTH] failed to extract jti from new refresh token"
+            );
             return Err(ApiError::Internal("Failed to create refresh token".into()));
         }
     };
@@ -772,8 +775,6 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> R
 
     info!(user_id, "[AUTH] refresh token rotated successfully");
 
-    // Build refresh cookie
-    // let use_https = std::env::var("USE_HTTPS").unwrap_or_else(|_| "true".into()) == "true";
     let refresh_cookie_name = refresh_cookie_name_for_role(&role);
 
     let refresh_cookie = Cookie::build(refresh_cookie_name, new_refresh.clone())
@@ -789,3 +790,124 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> R
         .json(serde_json::json!({"token": new_access})))
 }
 
+/// Builds a `{error, code}` JSON response for handlers that don't go through `ApiError`.
+pub fn error_response(status: StatusCode, error: &str, code: &str) -> HttpResponse {
+    HttpResponse::build(status).json(serde_json::json!({
+        "error": error,
+        "code": code,
+    }))
+}
+
+// Verify Challenge
+pub async fn verify_challenge(
+    store: &ChallengeStore,
+    form: &VerifyLoginRequest,
+) -> Result<(), ApiError> {
+    println!("Verifying challenge for npub: {}", form.npub);
+
+    let mut challenges = store
+        .challenges
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    let challenge = challenges
+        .remove(&form.npub)
+        .ok_or(ApiError::ChallengeNotFound)?;
+
+    if form.event.content != challenge {
+        return Err(ApiError::ChallengeMismatch);
+    }
+
+    if !verify_signature(&form.event, &form.signature) {
+        return Err(ApiError::InvalidSignature);
+    }
+
+    Ok(())
+}
+
+// Try lookup user by npub
+pub async fn get_or_create_user(pool: &sqlx::PgPool, npub: &str) -> Result<UserInfo, ApiError> {
+    if let Some(user) = sqlx::query_as!(
+        UserInfo,
+        "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url FROM users WHERE npub = $1",
+        npub
+    )
+    .fetch_optional(pool)
+    .await?
+    {
+        return Ok(user);
+    }
+
+    // Create new user if non existent
+    let new_user = sqlx::query_as!(
+        UserInfo,
+        "INSERT INTO users (npub, is_lawyer, approval_status) VALUES ($1, false, 'approved') RETURNING id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url",
+        npub
+    )
+    .fetch_one(pool)
+    .await?;
+
+    Ok(new_user)
+}
+
+pub async fn issue_token(
+    pool: &sqlx::PgPool,
+    user: &UserInfo,
+    role: &str,
+) -> Result<(String, String), ApiError> {
+    let access_token = create_jwt(
+        user.npub.clone(),
+        user.id,
+        role.to_string(),
+        TokenType::Access,
+        user.approval_status.clone(),
+    )
+    .map_err(|_| ApiError::TokenCreation("Failed to create access token".into()))?;
+
+    let refresh_token = create_jwt(
+        user.npub.clone(),
+        user.id,
+        role.to_string(),
+        TokenType::Refresh,
+        user.approval_status.clone(),
+    )
+    .map_err(|_| ApiError::TokenCreation("Failed to create refresh token".into()))?;
+
+    let jti = extract_jti(&refresh_token)
+        .await
+        .ok_or_else(|| ApiError::TokenCreation("Failed to extract JTI".into()))?;
+
+    let expiration = Utc::now() + ChronoDuration::days(30);
+    let created_at = Utc::now();
+
+    sqlx::query!(
+        "
+        INSERT INTO refresh_tokens (user_id, token_hash, created_at, expires_at)
+        VALUES ($1, $2, $3, $4)
+        ON CONFLICT (user_id)
+        DO UPDATE SET
+            token_hash = EXCLUDED.token_hash,
+            created_at = EXCLUDED.created_at,
+            expires_at = EXCLUDED.expires_at
+        ",
+        user.id as i64,
+        jti,
+        created_at,
+        expiration
+    )
+    .execute(pool)
+    .await?;
+
+    Ok((access_token, refresh_token))
+}
+
+/// Builds the refresh token cookie
+pub fn build_refresh_cookie(refresh_token: String, refresh_cookie_name: &str) -> Cookie<'static> {
+    Cookie::build(refresh_cookie_name.to_owned(), refresh_token)
+        .path("/")
+        .http_only(true)
+        .same_site(SameSite::None)
+        .secure(true)
+        .expires(OffsetDateTime::now_utc() + Duration::hours(24 * 30))
+        .finish()
+}

@@ -45,11 +45,18 @@ function Main() {
       <Routes>
         <Route path="/" element={<App />} />
         <Route path="/session/:room" element={<SessionPage />} />
-<Route path="/admin/calendar" element={<LawyerCalendar />} />
+        <Route
+          path="/admin/calendar"
+          element={
+            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
+              <LawyerCalendar />
+            </ProtectedRoute>
+          }
+        />
         <Route
           path="/admin/bookings"
           element={
-            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]}>
+            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
               <BookingRequestsPage />
             </ProtectedRoute>
           }
@@ -90,7 +97,7 @@ function Main() {
         <Route
           path="/admin/dashboard"
           element={
-            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]}>
+            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
               <AdminMain />
             </ProtectedRoute>
           }
@@ -115,7 +122,7 @@ function Main() {
         <Route
           path="/admin/approvals"
           element={
-            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]}>
+            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
               <ApprovalRequests />
             </ProtectedRoute>
           }
@@ -124,7 +131,7 @@ function Main() {
         <Route
           path="/admin/bug-report"
           element={
-            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]}>
+            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
               <BugReportPage />
             </ProtectedRoute>
           }
@@ -153,7 +160,7 @@ function Main() {
         <Route
           path='/lawyer/screening'
           element={
-            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]}>
+            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
               <LawyerScreeningQueuePage />
             </ProtectedRoute>
           }
@@ -161,7 +168,7 @@ function Main() {
         <Route
           path='/admin/messages'
           element={
-            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]}>
+            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
               <LawyerMessages />
             </ProtectedRoute>
           }

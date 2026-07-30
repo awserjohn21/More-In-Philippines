@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT approval_status FROM users WHERE id = $1 AND is_lawyer = true",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "approval_status",
+        "type_info": "Varchar"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "fda7641d32f0d90bc21a74c0bd309eae5b7269c52dbd15f577cd72597fc682a0"
+}

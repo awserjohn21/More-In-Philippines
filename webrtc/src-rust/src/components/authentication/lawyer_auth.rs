@@ -1,16 +1,10 @@
-use actix_web::{web, HttpRequest, HttpResponse};
+use actix_web::{http::StatusCode, web, HttpRequest, HttpMessage, HttpResponse, Responder};
 
-use jsonwebtoken::{encode, EncodingKey, Header, decode, DecodingKey, Validation};
-use chrono;
-use dotenv::dotenv;
-
-use std::{env, str::FromStr};
-use actix_web::cookie::{Cookie, SameSite, time::{OffsetDateTime, Duration}};
+use std::{str::FromStr};
 use bardecoder::{default_decoder};
 use reqwest::Client;
-use rand::{distributions::Alphanumeric, Rng};
+use rand::{Rng};
 use base64::{engine::general_purpose, Engine as _};
-use chrono::{DateTime, Utc, Duration as ChronoDuration};
 use nostr::prelude::*;
 use secp256k1::{
     All, Keypair, Message, Secp256k1,
@@ -24,226 +18,188 @@ use std::time::Duration as StdDuration;
 use crate::components::errors::ApiError;
 
 use crate::components::structs::auth::{
-    Base64Request, 
+    Base64Request,
     CustomMetadata,
     VerifyLoginRequest,
-    ChallengeStore, 
-    InnerData, 
-    OuterResponse, 
-    Payload, 
+    ChallengeStore,
+    InnerData,
+    OuterResponse,
+    Payload,
     NostrEventPayload,
     VerificationResponse,
+    Claims,
     UserInfo,
 };
 use crate::components::database::database_query::create_room_for_user;
-use crate::components::authentication::global_auth::{verify_signature, create_jwt, extract_jti, claims_from_req};
-use crate::components::enums::auth::TokenType;
+use crate::components::authentication::global_auth::{error_response, verify_challenge, get_or_create_user, issue_token, build_refresh_cookie, claims_from_req};
 
-/// `middleware::from_fn` guard for scopes that require the `lawyer` role.
+/// Single source of truth for "is this user id an approved lawyer?".
 ///
-/// Only proves the caller is a lawyer — it does NOT prove the caller owns the
-/// specific resource in the URL path (e.g. a lawyer-owned approval request).
-/// Handlers still need to bind ownership (e.g. `lawyer_id = claims.user_id`)
+/// `is_lawyer = true` is part of the predicate, not just `approval_status`: a row that
+/// was never promoted to lawyer must not pass no matter what its approval_status says.
+/// That matters because `get_or_create_user` inserts brand-new users as
+/// (is_lawyer = false, approval_status = 'approved'), so any npub that hits
+/// /login/verify_lawyer gets a role="lawyer" token whose status already reads
+/// "approved". Filtering here means such a row yields no match and is denied.
+///
+/// Deliberately a live DB read rather than a JWT claim — `Claims.approval_status` is a
+/// snapshot from login and won't reflect an approval (or a revocation) that happened
+/// since the token was issued.
+///
+/// Returns `Ok(false)` for "definitively not approved" and `Err` for "couldn't tell";
+/// callers must keep those distinct (403 vs. 500) and never collapse an error into a
+/// deny-or-allow decision.
+pub async fn is_approved_lawyer(pool: &sqlx::PgPool, user_id: i32) -> Result<bool, sqlx::Error> {
+    let status = sqlx::query_scalar!(
+        "SELECT approval_status FROM users WHERE id = $1 AND is_lawyer = true",
+        user_id
+    )
+    .fetch_optional(pool)
+    .await?;
+
+    Ok(matches!(status, Some(s) if s == "approved"))
+}
+
+/// `middleware::from_fn` guard for scopes that require an *approved* lawyer.
+///
+/// Checks the caller's role is `lawyer`, then confirms the row is both `is_lawyer = true`
+/// and `approval_status = 'approved'` via [`is_approved_lawyer`] — deliberately not
+/// read from the JWT, since the token's claims are minted at login and won't reflect an
+/// approval (or a promotion) that happened after the token was issued.
+///
+/// Only proves the caller is an approved lawyer — it does NOT prove the caller
+/// owns the specific resource in the URL path (e.g. a lawyer-owned approval
+/// request). Handlers still need to bind ownership (e.g. `lawyer_id = claims.user_id`)
 /// into their queries.
 ///
 /// Must be registered *before* `bearer_auth_middleware` in `.wrap()` order —
 /// actix runs middleware in reverse-registration order, so
-/// `.wrap(from_fn(require_lawyer_role)).wrap(from_fn(bearer_auth_middleware))`
+/// `.wrap(from_fn(require_approved_lawyer_role)).wrap(from_fn(bearer_auth_middleware))`
 /// ensures bearer auth populates `Claims` first.
-pub async fn require_lawyer_role(
+pub async fn require_approved_lawyer_role(
     req: actix_web::dev::ServiceRequest,
     next: actix_web::middleware::Next<impl actix_web::body::MessageBody + 'static>,
 ) -> Result<actix_web::dev::ServiceResponse<actix_web::body::BoxBody>, actix_web::Error> {
-    let claims = claims_from_req(req.request());
+    // Extract the claims
+    let maybe_claims = req.extensions().get::<Claims>().cloned();
+    let claims = match maybe_claims {
+        Some(c) => c,
+        None => {
+            let resp = HttpResponse::Unauthorized().json(serde_json::json!({
+                "error": "Authentication required",
+                "code": "UNAUTHORIZED"
+            }));
+            return Ok(req.into_response(resp).map_into_boxed_body());
+        }
+    };
 
+    // Verify lawyer role
     if claims.role != "lawyer" {
-        warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] lawyer access denied");
-        let resp = HttpResponse::Forbidden().json(serde_json::json!({
-            "error": "Lawyer access required",
-            "code": "FORBIDDEN"
-        }));
+        warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] approved-lawyer access denied (wrong role)");
+        let resp = error_response(StatusCode::FORBIDDEN, "Lawyer access required", "FORBIDDEN");
         return Ok(req.into_response(resp).map_into_boxed_body());
+    }
+
+    let pool = match req.app_data::<web::Data<sqlx::PgPool>>().cloned() {
+        Some(pool) => pool,
+        None => {
+            error!(user_id = claims.user_id, "[AUTH] missing PgPool app_data for approved-lawyer guard");
+            let resp = error_response(StatusCode::INTERNAL_SERVER_ERROR, "Server misconfiguration", "SERVER_ERROR");
+            return Ok(req.into_response(resp).map_into_boxed_body());
+        }
+    };
+
+    match is_approved_lawyer(pool.get_ref(), claims.user_id).await {
+        Ok(true) => {}
+        Ok(false) => {
+            warn!(user_id = claims.user_id, "[AUTH] lawyer access denied (not approved)");
+            let resp = error_response(StatusCode::FORBIDDEN, "Lawyer account not yet approved", "LAWYER_NOT_APPROVED");
+            return Ok(req.into_response(resp).map_into_boxed_body());
+        }
+        Err(e) => {
+            error!(error = ?e, user_id = claims.user_id, "[AUTH] db error while checking lawyer approval status");
+            let resp = error_response(StatusCode::INTERNAL_SERVER_ERROR, "Failed to verify approval status", "SERVER_ERROR");
+            return Ok(req.into_response(resp).map_into_boxed_body());
+        }
     }
 
     next.call(req).await.map(|res| res.map_into_boxed_body())
 }
 
 /// Verifies a lawyer login request.
-/// 
-/// Similar to client login, but assigns the "lawyer" role. If the user is not 
+///
+/// Similar to client login, but assigns the "lawyer" role. If the user is not
 /// already marked as a lawyer in the DB, it returns a `needs_verification` status.
 pub async fn verify_lawyer_login(
     pool: web::Data<sqlx::PgPool>,
     store: web::Data<ChallengeStore>,
     form: web::Json<VerifyLoginRequest>,
 ) -> Result<HttpResponse, ApiError> {
-    debug!(npub = %form.npub, "verifying (lawyer) challenge");
+    tracing::info!(form_npub = %form.npub, "Verifying (lawyer) challenge for npub.");
 
-    let mut challenges = store
-        .challenges
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let challenge = match challenges.remove(&form.npub) {
-        Some(ch) => ch,
-        None => {
-            return Err(ApiError::Unauthorized("No challenge found or expired".into()));
-        }
-    };
-    drop(challenges);
+    // Challenge
+    verify_challenge(&store, &form).await?;
 
-    if form.event.content != challenge {
-        return Err(ApiError::Unauthorized("Challenge mismatch".into()));
-    }
+    // Get/Create User
+    let user = get_or_create_user(&pool, &form.npub).await?;
 
-    if !verify_signature(&form.event, &form.signature) {
-        return Err(ApiError::Unauthorized("Invalid signature".into()));
-    }
-
-    // 🔍 Lookup user
-    let maybe_user = sqlx::query_as!(
-        UserInfo,
-        "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats, onchain_address FROM users WHERE npub = $1",
-        form.npub
-    )
-    .fetch_optional(pool.get_ref())
-    .await;
-
-        let user = match maybe_user {
-        Ok(Some(user)) => {
-            debug!(user_id = user.id, npub = %user.npub, is_lawyer = user.is_lawyer, "user found");
-            user
-        }
-        // Unknown npub — reject. A valid Nostr signature only proves key
-        // ownership, NOT lawyer registration. Do NOT auto-provision a user or
-        // mint a lawyer token here; new lawyers must go through `/api/signup`.
-        Ok(None) => {
-            debug!("Rejected lawyer login for unregistered npub: {}", form.npub);
-            return Ok(HttpResponse::Forbidden().json(serde_json::json!({
-                "error": "You are not a registered lawyer. Please sign up first.",
-                "code": "NOT_REGISTERED_LAWYER",
-                "details": {}
-            })));
-        }
-        Err(e) => return Err(ApiError::Db(e)),
-    };
-
-    // Reject non-lawyer accounts (e.g. an existing client npub) BEFORE issuing
-    // any lawyer token or cookie — signature validity is not lawyer registration.
     if !user.is_lawyer {
-        println!("Rejected lawyer login for non-lawyer user: id = {}, npub = {}", user.id, user.npub);
-        return Ok(HttpResponse::Forbidden().json(serde_json::json!({
-            "error": "You are not a registered lawyer. Please sign up first.",
-            "code": "NOT_REGISTERED_LAWYER",
-            "details": {}
-        })));
-    }
+        // User exists but needs verification — this is the one non-approved case that
+        // legitimately needs a token, to authenticate into /admin/verification.
+        let (access_token_str, refresh_token_str) = issue_token(&pool, &user, "lawyer").await?;
+        let refresh_cookie = build_refresh_cookie(refresh_token_str, "refresh_token_lawyer");
 
-    let access_token = create_jwt(user.npub.clone(), user.id, "lawyer".to_string(), TokenType::Access)
-        .map_err(|e| {
-            error!(error = ?e, user_id = user.id, "failed to create access token");
-            ApiError::Internal("Failed to create access token".into())
-        })?;
-
-    let refresh_token = create_jwt(user.npub.clone(), user.id, "lawyer".to_string(), TokenType::Refresh)
-        .map_err(|e| {
-            error!(error = ?e, user_id = user.id, "failed to create refresh token");
-            ApiError::Internal("Failed to create refresh token".into())
-        })?;
-
-    let jti = match extract_jti(&refresh_token).await {
-        Some(jti) => jti,
-        None => {
-            error!(user_id = user.id, "failed to extract jti from refresh token");
-            return Err(ApiError::Internal("Failed to extract JTI from refresh token".into()));
-        }
-    };
-
-    // Always set cookie
-    let access_cookie = Cookie::build("access_token", access_token.clone())
-        .path("/")
-        .http_only(true)
-        .same_site(SameSite::None)
-        .secure(true) // true in prod
-        .expires(OffsetDateTime::now_utc() + Duration::hours(1))
-        .finish();
-    
-    let refresh_cookie = Cookie::build("refresh_token_lawyer", refresh_token.clone())
-        .path("/")
-        .http_only(true)
-        .same_site(SameSite::None)
-        .secure(true) // true in prod
-        .expires(OffsetDateTime::now_utc() + Duration::days(30))
-        .finish();
-    
-    let expiration = Utc::now() + ChronoDuration::days(30);
-    let created_at = Utc::now();
-
-    sqlx::query!(
-        "
-        INSERT INTO refresh_tokens (user_id, token_hash, created_at, expires_at)
-        VALUES ($1, $2, $3, $4)
-        ON CONFLICT (user_id)
-        DO UPDATE SET
-            token_hash = EXCLUDED.token_hash,
-            created_at = EXCLUDED.created_at,
-            expires_at = EXCLUDED.expires_at
-        ",
-        user.id as i64,
-        jti,
-        created_at,
-        expiration
-    )
-    .execute(pool.get_ref())
-    .await
-    .map_err(ApiError::Db)?;
-
-    debug!(user_id = user.id, "access token stored successfully");
-
-    // 🚨 Check lawyer status
-    if !user.is_lawyer {
-        // User exists but needs verification
         return Ok(HttpResponse::Ok()
-            .cookie(access_cookie)
             .cookie(refresh_cookie)
             .json(serde_json::json!({
                 "status": "needs_verification",
                 "message": "Lawyer verification required",
                 "redirect_to": "/admin/verification",
                 "npub": user.npub,
-                "token": access_token
+                "token": access_token_str
             })));
     }
-    // 🚨 Check approval status — blocks login until Super Admin approves
+
+    // ✅ Issue the token FIRST. Pending and rejected lawyers MUST receive a session 
+    // so they can pass ProtectedRoute, reach /profile, and check their status or resubmit.
+    // The `require_approved_lawyer_role` middleware protects the actual sensitive endpoints.
+    let (access_token_str, refresh_token_str) = issue_token(&pool, &user, "lawyer").await?;
+    let refresh_cookie = build_refresh_cookie(refresh_token_str, "refresh_token_lawyer");
+
     match user.approval_status.as_str() {
         "pending" => {
             return Ok(HttpResponse::Ok()
-                .cookie(access_cookie)
                 .cookie(refresh_cookie)
                 .json(serde_json::json!({
-                    "status": "pending_approval",
-                    "message": "Your account is pending Super Admin approval.",
-                    "npub": user.npub,
-                    "token": access_token
-                })));
+                "status": "pending_approval",
+                "message": "Your account is pending Super Admin approval",
+                "npub": user.npub,
+                "token": access_token_str
+            })));
         }
         "rejected" => {
             return Ok(HttpResponse::Ok()
-                .cookie(access_cookie)
                 .cookie(refresh_cookie)
                 .json(serde_json::json!({
-                    "status": "rejected",
-                    "message": "Your application was rejected.",
-                    "feedback": user.rejection_feedback,
-                    "npub": user.npub,
-                    "token": access_token
-                })));
+                "status": "rejected",
+                "message": "Your application was rejected",
+                "feedback": user.rejection_feedback,
+                "npub": user.npub,
+                "token": access_token_str
+            })));
         }
         _ => {} // "approved" — fall through to dashboard
     }
-    // ✅ Verified lawyer login
-    let _ = sqlx::query!("UPDATE rooms SET active = TRUE WHERE room_id = $1", user.id)
+
+    // Activate room for verified lawyers. Failure here must not turn an otherwise valid
+    // login into a 500 — log and continue, matching how promote_user treats a failed
+    // create_room_for_user call.
+    if let Err(e) = sqlx::query!("UPDATE rooms SET active = TRUE WHERE room_id = $1", user.id)
         .execute(pool.get_ref())
-        .await;
+        .await
+    {
+        error!(error = ?e, user_id = user.id, "failed to activate room during lawyer login");
+    }
 
     Ok(HttpResponse::Ok()
         .cookie(refresh_cookie)
@@ -251,12 +207,13 @@ pub async fn verify_lawyer_login(
             "status": "ok",
             "message": "Lawyer login successful",
             "npub": user.npub,
-            "token": access_token
+            "token": access_token_str
         })))
 }
 
+
 /// Promotes a user to lawyer status by their npub.
-/// 
+///
 /// Sets `is_lawyer = true` in the DB and creates a dedicated room for them.
 /// Returns an error if the user is not found or is already a lawyer.
 pub async fn promote_user(
@@ -265,9 +222,9 @@ pub async fn promote_user(
 ) -> Result<HttpResponse, ApiError> {
     // Bearer token identity, not the request body — the caller can only ever
     // promote themselves, never an npub someone else supplies.
-    let claims = claims_from_req(&req);
+    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
 
-    // 🔍 Lookup user
+    // Lookup user
     debug!(npub = %claims.sub, "promoting user");
     let maybe_user = sqlx::query_as!(
         UserInfo,
@@ -279,7 +236,7 @@ pub async fn promote_user(
 
     let user = match maybe_user {
         Ok(Some(user)) => {
-            debug!(user_id = user.id, npub = %user.npub, is_lawyer = user.is_lawyer, "user found");
+            tracing::info!(user_id = %user.id, user_npub = %user.npub, is_lawyer = %user.is_lawyer, "User found.");
             user
         }
         Ok(None) => {
@@ -288,7 +245,6 @@ pub async fn promote_user(
         Err(e) => return Err(ApiError::Db(e)),
     };
 
-    // 🚨 Check lawyer status
     if user.is_lawyer {
         return Ok(HttpResponse::Ok().json(serde_json::json!({
             "status": "error",
@@ -296,13 +252,13 @@ pub async fn promote_user(
         })));
     }
 
-    // ✅ Promote user to lawyer — set approval_status to pending (awaits Super Admin review)
+    // Promote user to lawyer — set approval_status to pending (awaits Super Admin review)
     sqlx::query!("UPDATE users SET is_lawyer = TRUE, approval_status = 'pending' WHERE npub = $1", user.npub)
         .execute(pool.get_ref())
         .await
         .map_err(ApiError::Db)?;
 
-    // ✅ Call create_user_room here
+    // Call create_user_room here
     if let Err(e) = create_room_for_user(pool.get_ref(), user.id, &user.npub).await {
         error!(error = ?e, user_id = user.id, npub = %user.npub, "error creating user room");
         // Log the error but still return success — the promotion itself succeeded.
@@ -314,8 +270,9 @@ pub async fn promote_user(
     })))
 }
 
+
 /// Decodes a base64 image string and extracts QR code content.
-/// 
+///
 /// Validates that the QR content matches the expected IBP verification URL.
 fn decode_qr(base64_str: &str) -> Result<String, Box<dyn std::error::Error>> {
     // Strips any "data:<mime-type>;base64," prefix (png, jpeg, webp, etc.) — browsers set
@@ -424,7 +381,7 @@ async fn fetch_photo_as_base64(photo_url: &str) -> Option<String> {
         match fetch_photo_as_base64_once(photo_url).await {
             Ok(data_url) => return Some(data_url),
             Err(e) => {
-                warn!("IBP photo fetch attempt {attempt}/{MAX_ATTEMPTS} failed for {photo_url}: {e}");
+                warn!(%attempt, max_attempts = MAX_ATTEMPTS, %photo_url, err = %e, "IBP photo fetch attempt failed.");
                 if attempt < MAX_ATTEMPTS {
                     tokio::time::sleep(StdDuration::from_millis(300 * attempt as u64)).await;
                 }
@@ -477,7 +434,7 @@ fn generate_5_digits() -> u64 {
 }
 
 /// Requests an access token from the IBP rest-api.
-/// 
+///
 /// Used for subsequent ID verification requests.
 async fn request_api() -> Result<String, Box<dyn std::error::Error>> {
     debug!("requesting IBP API token");
@@ -514,17 +471,23 @@ async fn request_api() -> Result<String, Box<dyn std::error::Error>> {
 }
 
 /// Verifies a user's IBP ID via a scanned QR code image.
-/// 
+///
 /// Decodes the QR, obtains an API key from IBP, and performs the verification request.
 pub async fn verify_id(req: web::Json<Base64Request>) -> Result<HttpResponse, ApiError> {
     debug!("verifying ID");
 
-    let base_url = decode_qr(&req.data)
-        .map_err(|e| ApiError::BadRequest(format!("QR decode error: {e}")))?;
+    let base_url = decode_qr(&req.data).map_err(|e| {
+        error!(err = %e, "QR decode error");
+        ApiError::BadRequest("Invalid QR code format".into())
+    })?;
 
     let key = request_api()
         .await
-        .map_err(|e| ApiError::Upstream(format!("API key error: {e}")))?;
+        .map_err(|e| {
+            error!(err = %e, "API key error");
+            ApiError::Upstream("Failed to obtain verification token".into())
+        })?;
+    
 
     let client = Client::new();
     let response = client
@@ -532,17 +495,26 @@ pub async fn verify_id(req: web::Json<Base64Request>) -> Result<HttpResponse, Ap
         .query(&[("key", key)])
         .send()
         .await
-        .map_err(|e| ApiError::Upstream(format!("Request error: {e}")))?;
+        .map_err(|e| {
+            error!(err = %e, "Request error to IBP");
+            ApiError::Upstream("Failed to reach IBP verification service".into())
+        })?;
 
     match response.status().as_u16() {
         200 => {
             let body = response
                 .text()
                 .await
-                .map_err(|e| ApiError::Upstream(format!("Failed to read IBP response body: {e}")))?;
+                .map_err(|e| {
+                    error!(err = %e, "Failed to read IBP response body");
+                    ApiError::Upstream("Invalid response from verification service".into())
+                })?;
 
             let data = parse_ibp_verification_html(&body)
-                .map_err(|e| ApiError::Upstream(format!("Failed to parse IBP verification page: {e}")))?;
+                .map_err(|e| {
+                    error!(err = %e, "Failed to parse IBP verification page");
+                    ApiError::Upstream("Failed to process verification data".into())
+                })?;
 
             let photo_base64 = match &data.photo_url {
                 Some(url) => fetch_photo_as_base64(url).await,
@@ -563,9 +535,13 @@ pub async fn verify_id(req: web::Json<Base64Request>) -> Result<HttpResponse, Ap
             photo_url: None,
             photo_base64: None,
         })),
-        other => Err(ApiError::Upstream(format!("Unexpected status code: {other}"))),
+        other => {
+            error!(status = other, "Unexpected status code from IBP");
+            Err(ApiError::Upstream("Verification service returned an unexpected error".into()))
+        }
     }
 }
+
 
 /// Digitally signs lawyer metadata for Nostr.
 ///
@@ -589,7 +565,10 @@ pub async fn sign_lawyer(
     // CustomMetadata for signing the needed properties
     let mut metadata = event
         .to_custom_metadata_struct_with_sig()
-        .map_err(|e| ApiError::BadRequest(format!("Error converting metadata: {e}")))?
+        .map_err(|e| {
+            error!(err = %e, "Error converting metadata in sign_lawyer");
+            ApiError::BadRequest("Invalid event metadata structure".into())
+        })?
         .0;
 
     let message_digest = hash_metadata(&metadata).map_err(|e| {
@@ -612,8 +591,8 @@ pub async fn sign_lawyer(
 
     // Add the is_lawyer tag (verified lawyer)
     metadata.tags.push(vec![
-        "attr".to_string(), 
-        "is_lawyer".to_string(), 
+        "attr".to_string(),
+        "is_lawyer".to_string(),
         "true".to_string()
     ]);
 
@@ -639,7 +618,7 @@ pub async fn sign_lawyer(
 }
 
 /// Verifies the attestation signature on a lawyer metadata event.
-/// 
+///
 /// Checks the signature against the AUTODRAFTER_SECRET's public key.
 pub async fn verify_attribute(
     _req: HttpRequest,
@@ -647,7 +626,10 @@ pub async fn verify_attribute(
 ) -> Result<HttpResponse, ApiError> {
     let (metadata, signature_string) = event
         .to_custom_metadata_struct_with_sig()
-        .map_err(|e| ApiError::BadRequest(format!("Error converting metadata: {e}")))?;
+        .map_err(|e| {
+            error!(err = %e, "Error converting metadata in verify_attribute.");
+            ApiError::BadRequest("Invalid event metadata structure".into())
+        })?;
 
     let metadata_digest = hash_metadata(&metadata).map_err(|e| {
         error!(error = ?e, "error serializing custom metadata");
@@ -660,7 +642,10 @@ pub async fn verify_attribute(
     })?;
 
     let signature = secp256k1::schnorr::Signature::from_str(&signature_string)
-        .map_err(|e| ApiError::BadRequest(format!("Error extracting signature: {e}")))?;
+        .map_err(|e| {
+            error!(err = %e, "Error extracting signature");
+            ApiError::BadRequest("Invalid signature format".into())
+        })?;
     let (autodrafter_pubkey, _) = XOnlyPublicKey::from_keypair(&key_pair);
 
     match secp.verify_schnorr(&signature, &metadata_digest, &autodrafter_pubkey) {
@@ -673,7 +658,7 @@ pub async fn verify_attribute(
 }
 
 /// Hashes custom metadata for signing.
-/// 
+///
 /// Serializes the metadata to JSON and returns a SHA256 digest.
 fn hash_metadata(metadata: &CustomMetadata) -> Result<Message, Box<dyn std::error::Error>> {
     let metadata_string = match serde_json::to_string(metadata) {
