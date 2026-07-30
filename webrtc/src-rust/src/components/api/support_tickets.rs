@@ -114,7 +114,8 @@ const TICKET_COLUMNS: &str = "id, title, body, reporter_user_id, reporter_role, 
 /// and the globally-mounted `EscalationWidget` posts here for every logged-in role, so a
 /// matrix gate would 403 the majority of callers. `reporter_role` is bound from `claims.role`,
 /// never the body. `is_urgent` and `due_date` are derived server-side from `severity`, never
-/// accepted from the client.
+/// accepted from the client. The per-IP Governor on this scope (main.rs) is what makes opening
+/// this up to every role safe from a flood-filing standpoint.
 pub async fn create_ticket(
     req: HttpRequest,
     pool: web::Data<PgPool>,

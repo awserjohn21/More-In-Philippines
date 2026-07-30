@@ -11,7 +11,9 @@ use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use tracing::error;
 
-use crate::components::authentication::global_auth::{check_auth_bearer, create_jwt, extract_jti};
+use crate::components::authentication::global_auth::{
+    check_auth_bearer, create_jwt, error_response, extract_jti,
+};
 use crate::components::enums::auth::TokenType;
 use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
@@ -27,10 +29,6 @@ use actix_web::cookie::{
 
 const VALID_INVITED_ROLES: &[&str] = &["tech_admin", "paralegal"];
 const TOKEN_BYTES: usize = 32;
-
-fn error_response(status: actix_web::http::StatusCode, error: &str, code: &str) -> HttpResponse {
-    HttpResponse::build(status).json(serde_json::json!({ "error": error, "code": code }))
-}
 
 fn hash_token(raw_token: &str) -> String {
     let mut hasher = Sha256::new();
@@ -387,6 +385,7 @@ pub async fn redeem_invite(
         user.id,
         invite.invited_role.clone(),
         TokenType::Access,
+        "approved".to_string(),
     ) {
         Ok(t) => t,
         Err(_) => {
@@ -403,6 +402,7 @@ pub async fn redeem_invite(
         user.id,
         invite.invited_role.clone(),
         TokenType::Refresh,
+        "approved".to_string(),
     ) {
         Ok(t) => t,
         Err(_) => {
@@ -470,5 +470,6 @@ pub async fn redeem_invite(
             "npub": user.npub,
             "role": invite.invited_role,
             "token": access_token,
+            "approval_status": "approved",
         }))
 }

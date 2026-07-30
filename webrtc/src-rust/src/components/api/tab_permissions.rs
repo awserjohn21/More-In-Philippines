@@ -9,17 +9,13 @@ use actix_web::{web, HttpRequest, HttpResponse};
 use sqlx::PgPool;
 use tracing::error;
 
-use crate::components::authentication::global_auth::check_auth_bearer;
+use crate::components::authentication::global_auth::{check_auth_bearer, error_response};
 use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::services::tab_access_cache::TabAccessCache;
 use crate::components::structs::tab_permissions::{
     tab_eligible, TabPermissionRow, UpdateTabPermissionsRequest, VALID_TAB_KEYS, VALID_TAB_ROLES,
 };
-
-fn error_response(status: actix_web::http::StatusCode, error: &str, code: &str) -> HttpResponse {
-    HttpResponse::build(status).json(serde_json::json!({ "error": error, "code": code }))
-}
 
 /// GET /api/superadmin/tab_permissions — full matrix, `eligible` computed server-side from the
 /// ceiling (never stored). Super Admin only.

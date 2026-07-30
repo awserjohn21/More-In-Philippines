@@ -1,4 +1,4 @@
-use actix_web::{web, HttpRequest, HttpResponse};
+use actix_web::{web, HttpRequest, HttpResponse, Responder};
 use sqlx::{Postgres, QueryBuilder};
 use tracing::error;
 
@@ -16,8 +16,11 @@ pub async fn create_screening_submission(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     payload: web::Json<CreateSubmissionRequest>,
-) -> Result<HttpResponse, ApiError> {
-    let claims = claims_from_req(&req);
+) -> impl Responder {
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return Err(ApiError::Unauthorized(e.to_string())),
+    };
 
     if claims.role != "client" {
         return Err(ApiError::Forbidden(
@@ -92,8 +95,11 @@ pub async fn list_screening_submissions(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     query: web::Query<ListSubmissionsQuery>,
-) -> Result<HttpResponse, ApiError> {
-    let claims = claims_from_req(&req);
+) -> impl Responder {
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return Err(ApiError::Unauthorized(e.to_string())),
+    };
 
     let role = query.role.trim().to_lowercase();
     if role != "client" && role != "lawyer" {
@@ -161,8 +167,11 @@ pub async fn update_screening_decision(
     pool: web::Data<sqlx::PgPool>,
     path: web::Path<i64>,
     payload: web::Json<UpdateDecisionRequest>,
-) -> Result<HttpResponse, ApiError> {
-    let claims = claims_from_req(&req);
+) -> impl Responder {
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return Err(ApiError::Unauthorized(e.to_string())),
+    };
 
     if claims.role != "lawyer" {
         return Err(ApiError::Forbidden(

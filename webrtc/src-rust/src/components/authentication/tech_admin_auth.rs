@@ -15,7 +15,7 @@ use actix_web::{http::StatusCode, web, HttpResponse, Responder};
 use tracing::{error, info, warn};
 
 use crate::components::authentication::global_auth::{
-    create_jwt_with_head, extract_jti, verify_signature,
+    create_jwt_with_head, error_response, extract_jti, verify_signature,
 };
 use crate::components::enums::auth::TokenType;
 use crate::components::services::audit_log::{log_event, LogEventParams};
@@ -27,13 +27,6 @@ use actix_web::cookie::{
     Cookie, SameSite,
 };
 use chrono::Utc;
-
-fn error_response(status: StatusCode, error: &str, code: &str) -> HttpResponse {
-    HttpResponse::build(status).json(serde_json::json!({
-        "error": error,
-        "code": code,
-    }))
-}
 
 /// POST /api/login/verify_tech_admin — Nostr challenge-response login, gated on approval.
 pub async fn verify_tech_admin_login(
@@ -171,6 +164,7 @@ pub async fn verify_tech_admin_login(
         user.id,
         "tech_admin".to_string(),
         TokenType::Access,
+        user.approval_status.clone(),
         user.is_head_tech_admin,
     ) {
         Ok(t) => t,
@@ -188,6 +182,7 @@ pub async fn verify_tech_admin_login(
         user.id,
         "tech_admin".to_string(),
         TokenType::Refresh,
+        user.approval_status.clone(),
         user.is_head_tech_admin,
     ) {
         Ok(t) => t,
@@ -253,5 +248,6 @@ pub async fn verify_tech_admin_login(
             "npub": user.npub,
             "token": access_token,
             "is_head_tech_admin": user.is_head_tech_admin,
+            "approval_status": user.approval_status,
         }))
 }

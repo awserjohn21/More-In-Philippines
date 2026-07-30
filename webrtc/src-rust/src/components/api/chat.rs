@@ -96,7 +96,10 @@ pub async fn list_conversations(
     pool: web::Data<PgPool>,
     key: web::Data<ChatKey>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
     let me = claims.user_id;
 
     let rows = sqlx::query!(
@@ -186,7 +189,10 @@ pub async fn list_messages(
     path: web::Path<i64>,
     query: web::Query<HistoryQuery>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
     let conversation_id = path.into_inner();
 
     if let Err(resp) = ensure_participant(pool.get_ref(), conversation_id, claims.user_id).await {
@@ -269,7 +275,10 @@ pub async fn mark_read(
     path: web::Path<i64>,
     body: Option<web::Json<MarkReadBody>>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
     let conversation_id = path.into_inner();
     let up_to = body.and_then(|b| b.up_to_message_id);
 
@@ -323,7 +332,10 @@ pub async fn send_message(
     manager: web::Data<Addr<ChatManager>>,
     body: web::Json<SendBody>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
     let sender = claims.user_id;
 
     let text = body.body.trim();
@@ -455,7 +467,10 @@ pub async fn conversation_with(
     pool: web::Data<PgPool>,
     path: web::Path<String>,
 ) -> impl Responder {
-    let claims = claims_from_req(&req);
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
     let peer_npub = path.into_inner();
 
     let peer = sqlx::query!("SELECT id FROM users WHERE npub = $1", peer_npub)

@@ -8,7 +8,9 @@ use crate::components::errors::ApiError;
 use crate::components::services::account_lifecycle::{check_removal_guards, hard_delete_account};
 use crate::components::services::badge_issuance::attempt_account_badge;
 use crate::components::services::nostr_badge::publish_lawyer_badge;
-use crate::components::structs::auth::{PendingLawyerItem, ReviewLawyerRequest};
+use crate::components::structs::auth::{
+    AffidavitSubmissionHistoryItem, PendingLawyerItem, ReviewLawyerRequest,
+};
 
 /// Returns the image URL for Super Admin display.
 ///
@@ -76,7 +78,9 @@ pub async fn list_pending(
     Ok(HttpResponse::Ok().json(items))
 }
 
-/// GET /api/superadmin/lawyers/{npub} — returns full detail for one lawyer including presigned image URLs.
+/// GET /api/superadmin/lawyers/{npub} — returns full detail for one lawyer, including
+/// presigned image URLs and their complete submission history (most recent first),
+/// so a resubmission after rejection doesn't erase the prior attempt's context.
 pub async fn get_detail(
     _req: HttpRequest,
     pool: web::Data<PgPool>,
@@ -84,73 +88,113 @@ pub async fn get_detail(
 ) -> Result<HttpResponse, ApiError> {
     let npub = path.into_inner();
 
-    let result = sqlx::query_as::<_, PendingLawyerItem>(
-        "SELECT
-            u.id AS user_id,
-            u.npub,
-            u.approval_status,
-            u.rejection_feedback,
-            u.reviewed_at,
-            u.profile_pic_url,
-            s.full_name,
-            s.country,
-            s.lawyer_registry_website,
-            s.classification_label,
-            s.classification_confidence,
-            s.created_at,
-            s.id AS submission_id,
-            s.status AS submission_status,
-            s.selfie_key,
-            s.affidavit_key,
-            s.id_card_key
-         FROM users u
-         LEFT JOIN LATERAL (
-             SELECT id, full_name, country, lawyer_registry_website,
-                    classification_label, classification_confidence,
-                    created_at, status, selfie_key, affidavit_key, id_card_key
-             FROM affidavit_screening_submissions
-             WHERE lawyer_id = u.id
-             ORDER BY created_at DESC
-             LIMIT 1
-         ) s ON true
-         WHERE u.npub = $1",
+    let user_row = sqlx::query!(
+        "SELECT id, npub, approval_status, rejection_feedback, reviewed_at, profile_pic_url
+         FROM users WHERE npub = $1",
+        npub
     )
-    .bind(npub)
     .fetch_optional(pool.get_ref())
     .await;
 
-    match result {
-        Ok(Some(item)) => {
-            let id_card_url = resolve_image_key(&item.id_card_key).await;
-            let affidavit_url = resolve_image_key(&item.affidavit_key).await;
-            let selfie_url = resolve_image_key(&item.selfie_key).await;
-
-            Ok(HttpResponse::Ok().json(serde_json::json!({
-                "user_id": item.user_id,
-                "npub": item.npub,
-                "approval_status": item.approval_status,
-                "rejection_feedback": item.rejection_feedback,
-                "reviewed_at": item.reviewed_at,
-                "full_name": item.full_name,
-                "country": item.country,
-                "lawyer_registry_website": item.lawyer_registry_website,
-                "classification_label": item.classification_label,
-                "classification_confidence": item.classification_confidence,
-                "created_at": item.created_at,
-                "submission_id": item.submission_id,
-                "submission_status": item.submission_status,
-                "profile_pic_url": item.profile_pic_url,
-                "id_card_url": id_card_url,
-                "affidavit_url": affidavit_url,
-                "selfie_url": selfie_url,
-            })))
-        }
-        Ok(None) => Err(ApiError::NotFound("User not found".into())),
+    let user = match user_row {
+        Ok(Some(user)) => user,
+        Ok(None) => return Err(ApiError::NotFound("User not found".into())),
         Err(e) => {
             error!(error = ?e, "DB error fetching lawyer detail");
-            Err(ApiError::Db(e))
+            return Err(ApiError::Db(e));
         }
-    }
+    };
+
+    let submissions_result = sqlx::query_as::<_, AffidavitSubmissionHistoryItem>(
+        "SELECT id, status, reviewer_notes, full_name, country, lawyer_registry_website,
+                classification_label, classification_confidence,
+                created_at, affidavit_key, id_card_key, selfie_key
+         FROM affidavit_screening_submissions
+         WHERE lawyer_id = $1
+         ORDER BY created_at DESC",
+    )
+    .bind(user.id)
+    .fetch_all(pool.get_ref())
+    .await;
+
+    let submissions = submissions_result.map_err(|e| {
+        error!(error = ?e, "DB error fetching submission history");
+        ApiError::Db(e)
+    })?;
+
+    let submission_history: Vec<_> = submissions
+        .iter()
+        .map(|s| {
+            serde_json::json!({
+                "id": s.id,
+                "status": s.status,
+                "reviewer_notes": s.reviewer_notes,
+                "classification_label": s.classification_label,
+                "classification_confidence": s.classification_confidence,
+                "created_at": s.created_at,
+            })
+        })
+        .collect();
+
+    // `submissions` is ORDER BY created_at DESC, so the first entry is the latest — image
+    // resolution (a presign + fresh S3 client per key once S3 is restored) only ever needs
+    // to happen for that one, not the whole history.
+    let latest_submission = submissions.first();
+    let (id_card_url, affidavit_url, selfie_url) = match latest_submission {
+        Some(s) => (
+            resolve_image_key(&s.id_card_key).await,
+            resolve_image_key(&s.affidavit_key).await,
+            resolve_image_key(&s.selfie_key).await,
+        ),
+        None => (None, None, None),
+    };
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "user_id": user.id,
+        "npub": user.npub,
+        "approval_status": user.approval_status,
+        "rejection_feedback": user.rejection_feedback,
+        "reviewed_at": user.reviewed_at,
+        "full_name": latest_submission.map(|s| s.full_name.clone()),
+        "country": latest_submission.map(|s| s.country.clone()),
+        "lawyer_registry_website": latest_submission.and_then(|s| s.lawyer_registry_website.clone()),
+        "classification_label": latest_submission.and_then(|s| s.classification_label.clone()),
+        "classification_confidence": latest_submission.and_then(|s| s.classification_confidence),
+        "created_at": latest_submission.map(|s| s.created_at),
+        "submission_id": latest_submission.map(|s| s.id),
+        "submission_status": latest_submission.map(|s| s.status.clone()),
+        "profile_pic_url": user.profile_pic_url,
+        "id_card_url": id_card_url,
+        "affidavit_url": affidavit_url,
+        "selfie_url": selfie_url,
+        "submissions": submission_history,
+    })))
+}
+
+/// Resolves the most recent submission id for a lawyer by user id. Used as the implicit
+/// approve/reject target when the request body is absent: `Option<web::Json<_>>` silently
+/// coerces a missing or malformed body to `None` (actix-web-4.14.0/src/extract.rs:176-181),
+/// so without this the submission-side write would be silently skipped instead of falling
+/// back to "most recent", which is what an admin clicking approve/reject with no explicit
+/// submission actually means.
+async fn resolve_latest_submission_id<'e, E>(
+    user_id: i32,
+    executor: E,
+) -> Result<Option<i64>, sqlx::Error>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    let row = sqlx::query!(
+        "SELECT id FROM affidavit_screening_submissions
+         WHERE lawyer_id = $1
+         ORDER BY created_at DESC
+         LIMIT 1",
+        user_id
+    )
+    .fetch_optional(executor)
+    .await?;
+
+    Ok(row.map(|r| r.id))
 }
 
 /// POST /api/superadmin/lawyers/{npub}/approve
@@ -158,23 +202,61 @@ pub async fn approve_lawyer(
     _req: HttpRequest,
     pool: web::Data<PgPool>,
     path: web::Path<String>,
+    body: Option<web::Json<ReviewLawyerRequest>>,
 ) -> Result<HttpResponse, ApiError> {
     let npub = path.into_inner();
 
-    let result = sqlx::query!(
-        "UPDATE users SET approval_status = 'approved', reviewed_at = NOW() WHERE npub = $1",
+    let mut tx = pool.begin().await.map_err(|e| {
+        error!(error = ?e, "DB error starting transaction");
+        ApiError::Db(e)
+    })?;
+
+    let updated_user = sqlx::query!(
+        "UPDATE users SET approval_status = 'approved', reviewed_at = NOW()
+         WHERE npub = $1 AND is_lawyer = true
+         RETURNING id",
         npub
     )
-    .execute(pool.get_ref())
+    .fetch_optional(&mut *tx)
     .await
     .map_err(|e| {
         error!(error = ?e, "DB error approving lawyer");
         ApiError::Db(e)
     })?;
 
-    if result.rows_affected() == 0 {
-        return Err(ApiError::NotFound("User not found".into()));
+    let user_id = match updated_user {
+        Some(r) => r.id,
+        None => return Err(ApiError::NotFound("User not found".into())),
+    };
+
+    let submission_id = match &body {
+        Some(b) => b.submission_id,
+        None => resolve_latest_submission_id(user_id, &mut *tx)
+            .await
+            .map_err(|e| {
+                error!(error = ?e, user_id, "DB error resolving latest submission for approval");
+                ApiError::Db(e)
+            })?,
+    };
+
+    if let Some(submission_id) = submission_id {
+        sqlx::query!(
+            "UPDATE affidavit_screening_submissions SET status = 'approved', updated_at = NOW() WHERE id = $1 AND lawyer_id = $2",
+            submission_id,
+            user_id
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| {
+            error!(error = ?e, submission_id, "DB error approving submission");
+            ApiError::Db(e)
+        })?;
     }
+
+    tx.commit().await.map_err(|e| {
+        error!(error = ?e, "DB error committing approval");
+        ApiError::Db(e)
+    })?;
 
     // Issue the platform badge from this approval chokepoint (best-effort,
     // non-fatal). Both Super Admin and Paralegal approvals reach here, so both
@@ -248,26 +330,67 @@ pub async fn reject_lawyer(
     _req: HttpRequest,
     pool: web::Data<PgPool>,
     path: web::Path<String>,
-    body: web::Json<ReviewLawyerRequest>,
+    body: Option<web::Json<ReviewLawyerRequest>>,
 ) -> Result<HttpResponse, ApiError> {
     let npub = path.into_inner();
-    let feedback = body.feedback.as_deref().unwrap_or("");
+    let feedback = body
+        .as_deref()
+        .and_then(|b| b.feedback.as_deref())
+        .unwrap_or("");
 
-    let result = sqlx::query!(
-        "UPDATE users SET approval_status = 'rejected', rejection_feedback = $2, reviewed_at = NOW() WHERE npub = $1",
+    let mut tx = pool.begin().await.map_err(|e| {
+        error!(error = ?e, "DB error starting transaction");
+        ApiError::Db(e)
+    })?;
+
+    let updated_user = sqlx::query!(
+        "UPDATE users SET approval_status = 'rejected', rejection_feedback = $2, reviewed_at = NOW()
+         WHERE npub = $1 AND is_lawyer = true
+         RETURNING id",
         npub,
         feedback
     )
-    .execute(pool.get_ref())
+    .fetch_optional(&mut *tx)
     .await
     .map_err(|e| {
         error!(error = ?e, "DB error rejecting lawyer");
         ApiError::Db(e)
     })?;
 
-    if result.rows_affected() == 0 {
-        return Err(ApiError::NotFound("User not found".into()));
+    let user_id = match updated_user {
+        Some(r) => r.id,
+        None => return Err(ApiError::NotFound("User not found".into())),
+    };
+
+    let submission_id = match &body {
+        Some(b) => b.submission_id,
+        None => resolve_latest_submission_id(user_id, &mut *tx)
+            .await
+            .map_err(|e| {
+                error!(error = ?e, user_id, "DB error resolving latest submission for rejection");
+                ApiError::Db(e)
+            })?,
+    };
+
+    if let Some(submission_id) = submission_id {
+        sqlx::query!(
+            "UPDATE affidavit_screening_submissions SET status = 'rejected', reviewer_notes = $3, updated_at = NOW() WHERE id = $1 AND lawyer_id = $2",
+            submission_id,
+            user_id,
+            feedback
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| {
+            error!(error = ?e, submission_id, "DB error rejecting submission");
+            ApiError::Db(e)
+        })?;
     }
+
+    tx.commit().await.map_err(|e| {
+        error!(error = ?e, "DB error committing rejection");
+        ApiError::Db(e)
+    })?;
 
     // Rejection (with feedback) is surfaced via GET /api/lawyers/approval-status
     // polling. The former Nostr NIP-04 DM notification was removed with the

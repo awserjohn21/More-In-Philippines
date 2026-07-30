@@ -124,3 +124,6 @@ docs/features/nostr-nips-and-kinds.md
 # app-local workspace artifacts, not part of the codebase.
 /.postman/
 /postman/
+
+claude.md
+.claude/settings.local.json

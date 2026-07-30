@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE users SET approval_status = 'rejected', rejection_feedback = $2, reviewed_at = NOW()\n         WHERE npub = $1 AND is_lawyer = true\n         RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "adb7a69d601114aaabffbe060f56775aa4862b9f1ce08ff2651d262a4a9bb6df"
+}

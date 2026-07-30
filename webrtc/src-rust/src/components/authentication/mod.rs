@@ -3,6 +3,7 @@
 pub mod client_auth;
 pub mod global_auth;
 pub mod lawyer_auth;
+pub mod chat_auth;
 pub mod paralegal_auth;
 pub mod super_admin_auth;
 pub mod tab_guard;

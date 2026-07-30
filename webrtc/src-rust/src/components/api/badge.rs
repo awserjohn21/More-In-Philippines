@@ -1,4 +1,4 @@
-use actix_web::{web, HttpRequest, HttpResponse};
+use actix_web::{web, HttpRequest, HttpResponse, Responder};
 use sqlx::PgPool;
 use tracing::error;
 
@@ -17,7 +17,7 @@ pub async fn get_account_badge(
     req: HttpRequest,
     pool: web::Data<PgPool>,
 ) -> Result<HttpResponse, ApiError> {
-    let claims = claims_from_req(&req);
+    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
 
     match sqlx::query!(
         "SELECT badge_image, badge_type, issued_at, badge_version
@@ -47,13 +47,16 @@ pub async fn get_account_badge(
 /// Thin alias kept for the shipped lawyer UI during the transition to
 /// `account_badges`. Reads the caller's active badge from the generalized table
 /// (a lawyer's active badge is their `lawyer` badge). Route is gated by
-/// `require_lawyer_role` + `bearer_auth_middleware`.
+/// `require_approved_lawyer_role` + `bearer_auth_middleware`.
 /// Returns 404 if the badge has not been issued yet (approval pending or gen failed).
 pub async fn get_lawyer_badge(
     req: HttpRequest,
     pool: web::Data<PgPool>,
-) -> Result<HttpResponse, ApiError> {
-    let claims = claims_from_req(&req);
+) -> impl Responder {
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return Err(ApiError::Unauthorized(e.to_string())),
+    };
 
     match sqlx::query!(
         "SELECT badge_image, issued_at, badge_version

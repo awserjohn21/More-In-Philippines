@@ -25,6 +25,9 @@ pub enum ApiError {
     Conflict(String),
 
     #[error("{0}")]
+    ConflictWithCode(String, &'static str),
+
+    #[error("{0}")]
     Unprocessable(String),
 
     #[error("{0}")]
@@ -35,6 +38,21 @@ pub enum ApiError {
 
     #[error("{0}")]
     Internal(String),
+
+    #[error("No Challenge found or expired")]
+    ChallengeNotFound,
+
+    #[error("Challenge mismatch")]
+    ChallengeMismatch,
+
+    #[error("Invalid signature")]
+    InvalidSignature,
+
+    #[error("Not a super admin")]
+    NotSuperAdmin,
+
+    #[error("Token creation failed: {0}")]
+    TokenCreation(String),
 
     /// Carries a bespoke machine-readable `code` alongside the status. The variants above
     /// derive their code from the variant name, which is fine for generic failures but too
@@ -77,10 +95,15 @@ impl ResponseError for ApiError {
             ApiError::Forbidden(_) => StatusCode::FORBIDDEN,
             ApiError::NotFound(_) => StatusCode::NOT_FOUND,
             ApiError::BadRequest(_) => StatusCode::BAD_REQUEST,
-            ApiError::Conflict(_) => StatusCode::CONFLICT,
+            ApiError::Conflict(_) | ApiError::ConflictWithCode(_, _) => StatusCode::CONFLICT,
             ApiError::Unprocessable(_) => StatusCode::UNPROCESSABLE_ENTITY,
             ApiError::RateLimited(_) => StatusCode::TOO_MANY_REQUESTS,
             ApiError::Upstream(_) => StatusCode::BAD_GATEWAY,
+            ApiError::ChallengeNotFound
+            | ApiError::ChallengeMismatch
+            | ApiError::InvalidSignature => StatusCode::UNAUTHORIZED,
+            ApiError::NotSuperAdmin => StatusCode::FORBIDDEN,
+            ApiError::TokenCreation(_) => StatusCode::INTERNAL_SERVER_ERROR,
             ApiError::Coded { status, .. } => *status,
         }
     }
@@ -93,10 +116,16 @@ impl ResponseError for ApiError {
             ApiError::NotFound(_) => "NOT_FOUND",
             ApiError::BadRequest(_) => "INVALID_INPUT",
             ApiError::Conflict(_) => "CONFLICT",
+            ApiError::ConflictWithCode(_, code) => code,
             ApiError::Unprocessable(_) => "UNPROCESSABLE",
             ApiError::RateLimited(_) => "RATE_LIMITED",
             ApiError::Upstream(_) => "UPSTREAM_ERROR",
             ApiError::Internal(_) => "INTERNAL_ERROR",
+            ApiError::ChallengeNotFound => "CHALLENGE_NOT_FOUND",
+            ApiError::ChallengeMismatch => "CHALLENGE_MISMATCH",
+            ApiError::InvalidSignature => "INVALID_SIGNATURE",
+            ApiError::NotSuperAdmin => "NOT_SUPER_ADMIN",
+            ApiError::TokenCreation(_) => "TOKEN_CREATION_FAILED",
             ApiError::Coded { code, .. } => code,
         };
 
@@ -109,6 +138,10 @@ impl ResponseError for ApiError {
             ApiError::Internal(msg) => {
                 tracing::error!(msg = %msg, "internal error");
                 "Internal server error".to_string()
+            }
+            ApiError::TokenCreation(msg) => {
+                tracing::error!(msg = %msg, "token creation error");
+                "Failed to create token".to_string()
             }
             other => other.to_string(),
         };

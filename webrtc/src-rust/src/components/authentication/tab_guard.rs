@@ -91,7 +91,10 @@ async fn require_tab_mw<B: MessageBody + 'static>(
     next: Next<B>,
     tab_key: &'static str,
 ) -> Result<ServiceResponse<BoxBody>, actix_web::Error> {
-    let claims = claims_from_req(req.request());
+    let claims = match claims_from_req(req.request()) {
+        Ok(c) => c,
+        Err(e) => return Ok(req.into_response(e.error_response()).map_into_boxed_body()),
+    };
 
     let allowed = {
         let cache = req.app_data::<web::Data<TabAccessCache>>().map(|d| d.get_ref());
