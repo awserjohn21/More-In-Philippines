@@ -1,5 +1,4 @@
 pub mod affidavit_inference;
-pub mod approval_cache;
 pub mod affidavit_processor;
 pub mod badge_generator;
 pub mod message_crypto;

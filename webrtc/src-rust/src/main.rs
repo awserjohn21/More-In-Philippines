@@ -19,7 +19,6 @@ mod components;
 use crate::components::api::ai_chat::handle_chat;
 use crate::components::api::chat::{list_conversations, list_messages, mark_read, conversation_with, send_message};
 use crate::components::structs::auth::ChallengeStore;
-use crate::components::services::approval_cache::ApprovalCache;
 use crate::components::services::message_crypto::{self, ChatKey};
 use crate::components::websockets::video_conference::{ws_index, get_room_occupancy, WebSocketManager, reconcile_room_presence_on_startup};
 use crate::components::websockets::chat::{ws_dm, ChatManager};
@@ -194,20 +193,20 @@ async fn main() -> std::io::Result<()> {
         challenges: Mutex::new(HashMap::new()),
     });
 
-    // Short-TTL cache fronting the "is this user id an approved lawyer?" DB check used by
-    // `require_approved_lawyer_role` and the chat access guard — see ApprovalCache's doc
-    // comment for the staleness tradeoff. 30s bounds how long a revoked lawyer can keep
-    // hitting guarded endpoints on a stale cached `true`; approve/reject also invalidate
-    // the affected user's entry immediately rather than waiting out the TTL.
-    let approval_cache = web::Data::new(ApprovalCache::new(std::time::Duration::from_secs(30)));
-
     // Frontend origins allowed to call this API. Overridable via CORS_ALLOWED_ORIGINS
     // (comma-separated) so a dev's LAN/WSL IP doesn't require editing source — just set it in
     // .env (see .env.example). Falls back to localhost-only when unset. Past developers' LAN
     // IPs used to be hardcoded here; they've been removed since they're meaningless to anyone
     // else's machine and only encouraged editing source instead of using the env var.
     const DEFAULT_CORS_ORIGINS: &str =
-        "http://localhost:5173,https://localhost:5173,http://localhost:4173,https://localhost:4173";
+        "http://localhost:5173,https://localhost:5173,\
+         http://localhost:4173,https://localhost:4173,\
+         http://192.168.1.160:5173,https://192.168.1.160:5173,\
+         http://192.168.1.160:4173,https://192.168.1.160:4173,\
+         http://192.168.1.144:5173,https://192.168.1.144:5173,\
+         http://192.168.1.144:4173,https://192.168.1.144:4173,\
+         https://192.168.1.80:5173,http://192.168.1.80:5173,\
+         https://192.168.1.70:5173,http://192.168.1.70:5173";
 
     // trim_end_matches('/') also normalizes operator-supplied .env values: an Origin header
     // never carries a trailing slash, so an allow-listed entry that has one (a bug the old
@@ -254,7 +253,6 @@ async fn main() -> std::io::Result<()> {
         App::new()
             .wrap(cors)
             .app_data(store.clone())
-            .app_data(approval_cache.clone())
             .app_data(web::Data::new(server.clone()))
             .app_data(web::Data::new(chat_server.clone()))
             .app_data(web::Data::new(chat_key.clone()))

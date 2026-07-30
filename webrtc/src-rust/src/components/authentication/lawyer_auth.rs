@@ -32,7 +32,6 @@ use crate::components::structs::auth::{
 };
 use crate::components::database::database_query::create_room_for_user;
 use crate::components::authentication::global_auth::{error_response, verify_challenge, get_or_create_user, issue_token, build_refresh_cookie, claims_from_req};
-use crate::components::services::approval_cache::ApprovalCache;
 
 /// Single source of truth for "is this user id an approved lawyer?".
 ///
@@ -61,31 +60,12 @@ pub async fn is_approved_lawyer(pool: &sqlx::PgPool, user_id: i32) -> Result<boo
     Ok(matches!(status, Some(s) if s == "approved"))
 }
 
-/// Same predicate as [`is_approved_lawyer`], fronted by a short-TTL cache so hot guarded
-/// paths (calendar polling, every chat send) don't pay a DB round-trip per request. See
-/// [`ApprovalCache`] for the staleness tradeoff and invalidation on approve/reject.
-pub async fn is_approved_lawyer_cached(
-    cache: &ApprovalCache,
-    pool: &sqlx::PgPool,
-    user_id: i32,
-) -> Result<bool, sqlx::Error> {
-    if let Some(cached) = cache.get(user_id) {
-        return Ok(cached);
-    }
-
-    let approved = is_approved_lawyer(pool, user_id).await?;
-    cache.set(user_id, approved);
-    Ok(approved)
-}
-
 /// `middleware::from_fn` guard for scopes that require an *approved* lawyer.
 ///
 /// Checks the caller's role is `lawyer`, then confirms the row is both `is_lawyer = true`
-/// and `approval_status = 'approved'` via [`is_approved_lawyer_cached`] — deliberately not
+/// and `approval_status = 'approved'` via [`is_approved_lawyer`] — deliberately not
 /// read from the JWT, since the token's claims are minted at login and won't reflect an
-/// approval (or a promotion) that happened after the token was issued. The short-TTL cache
-/// means approval unlocks access within one TTL window, with no re-login or token-refresh
-/// delay, while avoiding a DB round-trip on every single guarded request.
+/// approval (or a promotion) that happened after the token was issued.
 ///
 /// Only proves the caller is an approved lawyer — it does NOT prove the caller
 /// owns the specific resource in the URL path (e.g. a lawyer-owned approval
@@ -129,16 +109,7 @@ pub async fn require_approved_lawyer_role(
         }
     };
 
-    let cache = match req.app_data::<web::Data<ApprovalCache>>().cloned() {
-        Some(cache) => cache,
-        None => {
-            error!(user_id = claims.user_id, "[AUTH] missing ApprovalCache app_data for approved-lawyer guard");
-            let resp = error_response(StatusCode::INTERNAL_SERVER_ERROR, "Server misconfiguration", "SERVER_ERROR");
-            return Ok(req.into_response(resp).map_into_boxed_body());
-        }
-    };
-
-    match is_approved_lawyer_cached(cache.get_ref(), pool.get_ref(), claims.user_id).await {
+    match is_approved_lawyer(pool.get_ref(), claims.user_id).await {
         Ok(true) => {}
         Ok(false) => {
             warn!(user_id = claims.user_id, "[AUTH] lawyer access denied (not approved)");

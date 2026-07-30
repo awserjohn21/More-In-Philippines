@@ -7,7 +7,6 @@ use chrono::Utc;
 
 use crate::components::api::aws::presign_document_key;
 use crate::components::errors::ApiError;
-use crate::components::services::approval_cache::ApprovalCache;
 use crate::components::services::badge_generator::generate_badge_image;
 use crate::components::structs::auth::{
     AffidavitSubmissionHistoryItem, PendingLawyerItem, ReviewLawyerRequest,
@@ -257,7 +256,6 @@ where
 pub async fn approve_lawyer(
     _req: HttpRequest,
     pool: web::Data<PgPool>,
-    approval_cache: web::Data<ApprovalCache>,
     path: web::Path<String>,
     body: Option<web::Json<ReviewLawyerRequest>>,
 ) -> Result<HttpResponse, ApiError> {
@@ -314,10 +312,6 @@ pub async fn approve_lawyer(
         error!(error = ?e, "DB error committing approval");
         ApiError::Db(e)
     })?;
-
-    // Force the next guarded request to re-check the DB rather than reuse a stale
-    // cached `false` from before this approval landed.
-    approval_cache.invalidate(user_id);
 
     attempt_badge_generation(&npub, pool.get_ref()).await;
     // Approval/rejection is surfaced to the lawyer via the existing
@@ -392,7 +386,6 @@ pub async fn delete_lawyer(
 pub async fn reject_lawyer(
     _req: HttpRequest,
     pool: web::Data<PgPool>,
-    approval_cache: web::Data<ApprovalCache>,
     path: web::Path<String>,
     body: Option<web::Json<ReviewLawyerRequest>>,
 ) -> Result<HttpResponse, ApiError> {
@@ -455,10 +448,6 @@ pub async fn reject_lawyer(
         error!(error = ?e, "DB error committing rejection");
         ApiError::Db(e)
     })?;
-
-    // Security-critical: without this, a just-rejected lawyer could keep hitting
-    // guarded endpoints on a stale cached `true` for up to the cache's TTL.
-    approval_cache.invalidate(user_id);
 
     // Rejection (with feedback) is surfaced via GET /api/lawyers/approval-status
     // polling. The former Nostr NIP-04 DM notification was removed with the
