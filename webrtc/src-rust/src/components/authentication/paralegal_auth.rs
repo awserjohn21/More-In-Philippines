@@ -6,7 +6,9 @@
 use actix_web::{http::StatusCode, web, HttpResponse, Responder};
 use tracing::{error, warn};
 
-use crate::components::authentication::global_auth::{create_jwt, extract_jti, verify_signature};
+use crate::components::authentication::global_auth::{
+    create_jwt, error_response, extract_jti, verify_signature,
+};
 use crate::components::enums::auth::TokenType;
 use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::structs::auth::{ChallengeStore, VerifyLoginRequest};
@@ -16,13 +18,6 @@ use actix_web::cookie::{
     Cookie, SameSite,
 };
 use chrono::Utc;
-
-fn error_response(status: StatusCode, error: &str, code: &str) -> HttpResponse {
-    HttpResponse::build(status).json(serde_json::json!({
-        "error": error,
-        "code": code,
-    }))
-}
 
 /// POST /api/login/verify_paralegal — Nostr challenge-response login, gated on approval.
 pub async fn verify_paralegal_login(
@@ -127,6 +122,7 @@ pub async fn verify_paralegal_login(
         user.id,
         "paralegal".to_string(),
         TokenType::Access,
+        user.approval_status.clone(),
     ) {
         Ok(t) => t,
         Err(_) => {
@@ -143,6 +139,7 @@ pub async fn verify_paralegal_login(
         user.id,
         "paralegal".to_string(),
         TokenType::Refresh,
+        user.approval_status.clone(),
     ) {
         Ok(t) => t,
         Err(_) => {
@@ -200,5 +197,6 @@ pub async fn verify_paralegal_login(
             "message": "Paralegal login successful",
             "npub": user.npub,
             "token": access_token,
+            "approval_status": user.approval_status,
         }))
 }

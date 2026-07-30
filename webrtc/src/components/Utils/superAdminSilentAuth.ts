@@ -14,7 +14,9 @@ let inProgress = false;
  * Uses plain axios (not the intercepted `api` instance) so a 401 from verify_super_admin
  * does not trigger the global refresh loop.
  */
-export async function silentSuperAdminLogin(): Promise<{ token: string; npub: string } | null> {
+export async function silentSuperAdminLogin(): Promise<
+  { token: string; npub: string; approval_status: string } | null
+> {
   if (inProgress) return null;
   inProgress = true;
 
@@ -53,7 +55,11 @@ export async function silentSuperAdminLogin(): Promise<{ token: string; npub: st
     );
 
     if (verifyResp.data.status !== "ok" || !verifyResp.data.token) return null;
-    return { token: verifyResp.data.token, npub: verifyResp.data.npub };
+    return {
+      token: verifyResp.data.token,
+      npub: verifyResp.data.npub,
+      approval_status: verifyResp.data.approval_status,
+    };
   } catch (err) {
     console.error("[superAdminSilentAuth] failed:", err);
     return null;
