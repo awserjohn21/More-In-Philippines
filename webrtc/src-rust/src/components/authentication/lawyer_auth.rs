@@ -140,8 +140,29 @@ pub async fn verify_lawyer_login(
     // Challenge
     verify_challenge(&store, &form).await?;
 
-    // Get/Create User
-    let user = get_or_create_user(&pool, &form.npub).await?;
+    // Look up without auto-creating: a signature only proves key ownership, not lawyer
+    // registration. A genuinely unknown npub must be rejected and sent through full
+    // signup, not silently provisioned via get_or_create_user.
+    let maybe_user = sqlx::query_as!(
+        UserInfo,
+        "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats, onchain_address FROM users WHERE npub = $1",
+        form.npub
+    )
+    .fetch_optional(pool.get_ref())
+    .await?;
+
+    // check if User exists
+    let user = match maybe_user {
+        Some(user) => user,
+        None => {
+            debug!("Rejected lawyer login for unregistered npub: {}", form.npub);
+            return Ok(HttpResponse::Forbidden().json(serde_json::json!({
+                "error": "You are not a registered lawyer. Please sign up first.",
+                "code": "NOT_REGISTERED_LAWYER",
+                "details": {}
+            })));
+        }
+    };
 
     if !user.is_lawyer {
         // User exists but needs verification — this is the one non-approved case that

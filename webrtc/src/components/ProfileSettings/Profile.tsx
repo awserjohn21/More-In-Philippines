@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useLocation } from "react-router-dom";
 import {
     Box,
     Typography,
@@ -32,7 +32,9 @@ const tabSx = { textTransform: "none", fontWeight: 600, minHeight: 56 };
 /** Profile page: hero identity card + tabbed settings panels. */
 function Profile() {
     const navigate = useNavigate();
-    const [activeTab, setActiveTab] = useState(0);
+    const location = useLocation();
+    const needsVerification = Boolean((location.state as any)?.openVerificationTab);
+    const [activeTab, setActiveTab] = useState(needsVerification ? 4 : 0);
     const [npub, setNpub] = useState("");
     const [name, setName] = useState("");
     const [picture, setPicture] = useState<string | null>(null);
@@ -168,7 +170,7 @@ function Profile() {
                         {isLawyer && (
                             <Tab icon={<CalendarMonthIcon />} iconPosition="start" label="Pro Bono" sx={tabSx} />
                         )}
-                        {isLawyer && (
+                        {(isLawyer || needsVerification) && (
                             <Tab icon={<DescriptionIcon />} iconPosition="start" label="Verification" sx={tabSx} />
                         )}
                     </Tabs>
@@ -214,7 +216,7 @@ function Profile() {
                         {activeTab === 3 && isLawyer && lawyerId !== null && (
                             <ProBonoCodeManager lawyerId={lawyerId} />
                         )}
-                        {activeTab === 4 && isLawyer && (
+                        {activeTab === 4 && (isLawyer || needsVerification) && (
                             <AffidavitStatus npub={npub} />
                         )}
                     </Box>

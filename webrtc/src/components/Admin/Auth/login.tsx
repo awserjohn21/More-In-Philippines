@@ -64,6 +64,9 @@ function Login() {
       const feedbackLine = verifyResp.data.feedback ? ` Reason: ${verifyResp.data.feedback}` : "";
       showAlert(`Your application was rejected.${feedbackLine}`, "danger");
       navigate("/profile");
+    } else if (verifyResp.data.status === "needs_verification") {
+      showAlert(verifyResp.data.message || "Lawyer verification required", "warning");
+      navigate("/profile", { state: { openVerificationTab: true } });
     } else {
       showAlert(verifyResp.data.message || "Login successful", "success");
       navigate("/admin/dashboard");
