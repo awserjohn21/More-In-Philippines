@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Box,
@@ -45,12 +45,21 @@ const PLACEHOLDERS: Counsel[] = Array.from({ length: 4 }, (_, i) => ({
   isPlaceholder: true,
 }));
 
-const CARD_W = 340;
+// 3D layered showcase geometry — one active card front-and-center, neighbors
+// flanking left/right, shifted outward + scaled down + stacked behind by
+// z-index. Only the transform math wraps circularly; `counsel` itself is
+// never cloned/duplicated to fake the infinite loop.
+const CARD_W = 300;
+const CARD_H = 348;
+const CARD_SPACING = 208;
+const VISIBLE_RANGE = 2;
+const SCALE_STEP = 0.16;
+const TRANSITION = "transform 620ms cubic-bezier(0.22, 1, 0.36, 1), opacity 620ms cubic-bezier(0.22, 1, 0.36, 1)";
 
 /**
- * Landing "counsel storefront": a horizontal, theme-aware MUI scroller of real
+ * Landing "counsel storefront": a 3D layered center-showcase carousel of real
  * approved lawyers (fetched from `/db_api/lawyers`, enriched with Nostr kind-0
- * metadata — same source as `LawyersPreview`). Card layout matches the design
+ * metadata — same source as `LawyersPreview`). Card content matches the design
  * mockup (photo-left header, gradient top-bar, uppercase CTA) but shows only
  * backed data: photo, name, city. Fabricated mockup fields (availability pill,
  * practice tags, distance, category chips) are intentionally omitted until the
@@ -59,14 +68,15 @@ const CARD_W = 340;
  * logged-in client goes straight through instead of bouncing off `/login`'s
  * own guest-only redirect).
  *
- * Reusable: the upcoming authenticated client homepage reuses this scroller.
+ * Navigation is continuous/circular via modulo arithmetic over a single
+ * `activeIndex` — clicking either arrow endlessly advances/retreats without
+ * ever hitting an edge, and without duplicating any entry in `counsel`.
  */
 export default function CounselCarousel() {
   const navigate = useNavigate();
   const [counsel, setCounsel] = useState<Counsel[]>([]);
   const [phase, setPhase] = useState<Phase>("loading");
-  const [canScroll, setCanScroll] = useState(false);
-  const trackRef = useRef<HTMLDivElement>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
   const pausedRef = useRef(false);
 
   useEffect(() => {
@@ -157,192 +167,220 @@ export default function CounselCarousel() {
     return () => { cancelled = true; };
   }, []);
 
-  // Show arrows / auto-advance only when the row actually overflows (more than
-  // one card visible-worth). Re-checks on data change and container resize, so
-  // a single card (e.g. mobile) correctly hides the arrows.
+  // Reset to the front card whenever the roster itself changes (e.g. fallback
+  // → loaded), so the showcase never opens on a stale/out-of-range index.
   useEffect(() => {
-    const el = trackRef.current;
-    if (!el) return;
-    const update = () => setCanScroll(el.scrollWidth > el.clientWidth + 4);
-    update();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [counsel]);
+    setActiveIndex(0);
+  }, [phase]);
 
-  // Auto-advance one card at a time; loop back at the end. Pauses on hover and
-  // respects prefers-reduced-motion. Only runs when the row is scrollable.
+  const n = counsel.length;
+
+  const goPrev = useCallback(() => {
+    if (n === 0) return;
+    setActiveIndex((i) => ((i - 1) % n + n) % n);
+  }, [n]);
+
+  const goNext = useCallback(() => {
+    if (n === 0) return;
+    setActiveIndex((i) => (i + 1) % n);
+  }, [n]);
+
+  // Auto-advance one card at a time; wraps endlessly via the same modulo
+  // math as the arrows. Pauses on hover and respects prefers-reduced-motion.
   useEffect(() => {
-    if (!canScroll) return;
+    if (n <= 1) return;
     if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return;
     const id = setInterval(() => {
-      const el = trackRef.current;
-      if (!el || pausedRef.current) return;
-      if (el.scrollLeft + el.clientWidth >= el.scrollWidth - 4) {
-        el.scrollTo({ left: 0, behavior: "smooth" });
-      } else {
-        el.scrollBy({ left: CARD_W + 20, behavior: "smooth" });
-      }
+      if (pausedRef.current) return;
+      setActiveIndex((i) => (i + 1) % n);
     }, 4000);
     return () => clearInterval(id);
-  }, [canScroll]);
-
-  const scrollByCards = (dir: 1 | -1) => {
-    trackRef.current?.scrollBy({ left: dir * CARD_W * 2, behavior: "smooth" });
-  };
+  }, [n]);
 
   const arrowSx = {
     position: "absolute",
     top: "50%",
     transform: "translateY(-50%)",
-    zIndex: 2,
-    bgcolor: "background.paper",
-    border: "1px solid",
-    borderColor: "divider",
-    color: "text.primary",
-    boxShadow: 2,
-    "&:hover": { bgcolor: "background.paper", borderColor: "primary.main" },
+    zIndex: 200,
+    bgcolor: "rgba(255,255,255,0.08)",
+    border: "1px solid rgba(247,237,228,0.28)",
+    color: "background.default",
+    backdropFilter: "blur(6px)",
+    transition: "background-color 200ms ease, border-color 200ms ease, transform 200ms ease",
+    "&:hover": { bgcolor: "rgba(255,255,255,0.16)", borderColor: "rgba(247,237,228,0.5)" },
   } as const;
 
-  const trackSx = {
-    display: "flex",
-    gap: 2.5,
-    overflowX: "auto",
-    scrollSnapType: "x mandatory",
-    pb: 1,
-    scrollbarWidth: "none",
-    "&::-webkit-scrollbar": { display: "none" },
-  } as const;
-
-  const cardSx = {
-    scrollSnapAlign: "start",
-    flex: "0 0 auto",
-    width: CARD_W,
-    maxWidth: "88vw",
-    minHeight: 300,
-    bgcolor: "brand.card",
-    borderRadius: 4,
-    border: "1px solid",
-    borderColor: "divider",
-    overflow: "hidden",
+  const stageSx = {
     position: "relative",
-    display: "flex",
-    flexDirection: "column",
-    transition: "transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease",
-    "&::before": {
-      content: '""',
-      position: "absolute",
-      top: 0,
-      left: 0,
-      right: 0,
-      height: 5,
-      background: (t: import("@mui/material").Theme) =>
-        `linear-gradient(90deg, ${t.palette.primary.main}, ${t.palette.brand.goldBright})`,
-    },
-    "&:hover": {
-      transform: "translateY(-3px)",
-      borderColor: "primary.main",
-      boxShadow: 3,
-    },
+    width: "100%",
+    minHeight: CARD_H + 40,
   } as const;
+
+  const renderCardContent = (c: Counsel) => (
+    <CardContent sx={{ p: 3, pt: 3.5, display: "flex", flexDirection: "column", flexGrow: 1, height: "100%" }}>
+      <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
+        <Avatar
+          variant="rounded"
+          src={c.image || undefined}
+          alt={c.name}
+          sx={{
+            width: 56,
+            height: 56,
+            borderRadius: 2,
+            bgcolor: c.isPlaceholder ? "primary.main" : "brand.band",
+            color: c.isPlaceholder ? "common.white" : "primary.main",
+          }}
+        >
+          {c.isPlaceholder ? <AccountCircleIcon /> : c.name.charAt(0).toUpperCase()}
+        </Avatar>
+        <Typography variant="h6" sx={{ fontWeight: 600, lineHeight: 1.2, wordBreak: "break-word" }}>
+          {c.name}
+        </Typography>
+      </Box>
+
+      {c.location && (
+        <Typography
+          variant="body2"
+          color="text.secondary"
+          sx={{ display: "inline-flex", alignItems: "center", gap: 0.5, mt: 2 }}
+        >
+          <PlaceOutlinedIcon sx={{ fontSize: 16 }} /> {c.location}
+        </Typography>
+      )}
+
+      <Box sx={{ mt: "auto", pt: 2.5 }}>
+        <Button
+          variant="contained"
+          fullWidth
+          disabled={c.isPlaceholder}
+          onClick={() =>
+            navigate(`/book/${c.id}`, {
+              state: { lawyer: { id: c.id, name: c.name, npub: c.npub, address: c.location, image: c.image } },
+            })
+          }
+          sx={{ textTransform: "uppercase", fontWeight: 600, letterSpacing: "0.04em", borderRadius: 999 }}
+        >
+          Book consultation
+        </Button>
+      </Box>
+    </CardContent>
+  );
 
   return (
     <Box
-      sx={{ position: "relative" }}
+      sx={stageSx}
       onMouseEnter={() => { pausedRef.current = true; }}
       onMouseLeave={() => { pausedRef.current = false; }}
     >
-      {/* Side arrows — vertically centered on the card row, overlapping edges.
-          Hidden when the row doesn't overflow (e.g. a single card on mobile). */}
-      <IconButton
-        aria-label="Scroll counsel left"
-        sx={{ ...arrowSx, left: { xs: -6, md: -22 }, display: canScroll ? { xs: "none", sm: "flex" } : "none" }}
-        onClick={() => scrollByCards(-1)}
-      >
-        <ChevronLeftIcon />
-      </IconButton>
-      <IconButton
-        aria-label="Scroll counsel right"
-        sx={{ ...arrowSx, right: { xs: -6, md: -22 }, display: canScroll ? { xs: "none", sm: "flex" } : "none" }}
-        onClick={() => scrollByCards(1)}
-      >
-        <ChevronRightIcon />
-      </IconButton>
+      {n > 1 && (
+        <>
+          <IconButton
+            aria-label="Previous counsel"
+            sx={{ ...arrowSx, left: { xs: -6, md: -22 } }}
+            onClick={goPrev}
+          >
+            <ChevronLeftIcon />
+          </IconButton>
+          <IconButton
+            aria-label="Next counsel"
+            sx={{ ...arrowSx, right: { xs: -6, md: -22 } }}
+            onClick={goNext}
+          >
+            <ChevronRightIcon />
+          </IconButton>
+        </>
+      )}
 
-      <Box ref={trackRef} sx={trackSx}>
+      <Box sx={{ position: "relative", width: "100%", height: CARD_H }}>
         {phase === "loading"
-          ? Array.from({ length: 4 }).map((_, i) => (
-              <Card key={i} elevation={0} sx={cardSx}>
-                <CardContent sx={{ p: 3, pt: 3.5 }}>
-                  <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
-                    <Skeleton variant="rounded" width={56} height={56} />
-                    <Box sx={{ flex: 1 }}>
-                      <Skeleton variant="text" width="80%" height={26} />
-                      <Skeleton variant="text" width="50%" />
+          ? [0, 1, 2].map((offset) => {
+              // Static 3-slot fan (center + one each side) while data loads —
+              // same offset math as the real cards, just not index-driven yet.
+              const signed = offset === 0 ? 0 : offset === 1 ? -1 : 1;
+              const abs = Math.abs(signed);
+              return (
+                <Card
+                  key={offset}
+                  elevation={0}
+                  sx={{
+                    position: "absolute",
+                    top: "50%",
+                    left: "50%",
+                    width: CARD_W,
+                    height: CARD_H,
+                    bgcolor: "brand.card",
+                    borderRadius: 4,
+                    border: "1px solid",
+                    borderColor: "divider",
+                    transform: `translate(-50%, -50%) translateX(${signed * CARD_SPACING}px) scale(${1 - abs * SCALE_STEP})`,
+                    zIndex: 100 - abs,
+                    opacity: 1 - abs * 0.35,
+                  }}
+                >
+                  <CardContent sx={{ p: 3, pt: 3.5 }}>
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
+                      <Skeleton variant="rounded" width={56} height={56} />
+                      <Box sx={{ flex: 1 }}>
+                        <Skeleton variant="text" width="80%" height={26} />
+                        <Skeleton variant="text" width="50%" />
+                      </Box>
                     </Box>
-                  </Box>
-                  <Skeleton variant="text" width="45%" sx={{ mt: 2 }} />
-                  <Skeleton variant="rounded" width="100%" height={40} sx={{ mt: 2 }} />
-                </CardContent>
-              </Card>
-            ))
-          : counsel.map((c) => (
-              <Card key={c.id} elevation={0} sx={cardSx}>
-                <CardContent sx={{ p: 3, pt: 3.5, display: "flex", flexDirection: "column", flexGrow: 1 }}>
-                  {/* Photo-left header */}
-                  <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
-                    <Avatar
-                      variant="rounded"
-                      src={c.image || undefined}
-                      alt={c.name}
-                      sx={{
-                        width: 56,
-                        height: 56,
-                        borderRadius: 2,
-                        bgcolor: c.isPlaceholder ? "primary.main" : "brand.band",
-                        color: c.isPlaceholder ? "common.white" : "primary.main",
-                      }}
-                    >
-                      {c.isPlaceholder ? <AccountCircleIcon /> : c.name.charAt(0).toUpperCase()}
-                    </Avatar>
-                    <Typography
-                      variant="h6"
-                      sx={{ fontWeight: 600, lineHeight: 1.2, wordBreak: "break-word" }}
-                    >
-                      {c.name}
-                    </Typography>
-                  </Box>
+                    <Skeleton variant="text" width="45%" sx={{ mt: 2 }} />
+                    <Skeleton variant="rounded" width="100%" height={40} sx={{ mt: 2 }} />
+                  </CardContent>
+                </Card>
+              );
+            })
+          : counsel.map((c, i) => {
+              // Shortest signed circular distance from the active index —
+              // this is what makes navigation wrap endlessly with no dead
+              // end, using only index math, never a duplicated data array.
+              let offset = i - activeIndex;
+              offset = ((offset % n) + n) % n;
+              if (offset > n / 2) offset -= n;
 
-                  {/* Location (city only) */}
-                  {c.location && (
-                    <Typography
-                      variant="body2"
-                      color="text.secondary"
-                      sx={{ display: "inline-flex", alignItems: "center", gap: 0.5, mt: 2 }}
-                    >
-                      <PlaceOutlinedIcon sx={{ fontSize: 16 }} /> {c.location}
-                    </Typography>
-                  )}
+              const abs = Math.abs(offset);
+              const isActive = offset === 0;
+              const visible = abs <= VISIBLE_RANGE;
 
-                  <Box sx={{ mt: "auto", pt: 2.5 }}>
-                    <Button
-                      variant="contained"
-                      fullWidth
-                      disabled={c.isPlaceholder}
-                      onClick={() =>
-                        navigate(`/book/${c.id}`, {
-                          state: { lawyer: { id: c.id, name: c.name, npub: c.npub, address: c.location, image: c.image } },
-                        })
-                      }
-                      sx={{ textTransform: "uppercase", fontWeight: 600, letterSpacing: "0.04em", borderRadius: 999 }}
-                    >
-                      Book consultation
-                    </Button>
-                  </Box>
-                </CardContent>
-              </Card>
-            ))}
+              return (
+                <Card
+                  key={c.id}
+                  elevation={0}
+                  sx={{
+                    position: "absolute",
+                    top: "50%",
+                    left: "50%",
+                    width: CARD_W,
+                    height: CARD_H,
+                    bgcolor: "brand.card",
+                    borderRadius: 4,
+                    border: "1px solid",
+                    borderColor: isActive ? "primary.main" : "divider",
+                    boxShadow: isActive ? 6 : 1,
+                    overflow: "hidden",
+                    transition: TRANSITION,
+                    transform: `translate(-50%, -50%) translateX(${offset * CARD_SPACING}px) scale(${Math.max(0.55, 1 - abs * SCALE_STEP)})`,
+                    zIndex: 100 - abs,
+                    opacity: visible ? Math.max(0.25, 1 - abs * 0.35) : 0,
+                    pointerEvents: visible ? (isActive ? "auto" : "none") : "none",
+                    "&::before": {
+                      content: '""',
+                      position: "absolute",
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      height: 5,
+                      background: (t: import("@mui/material").Theme) =>
+                        `linear-gradient(90deg, ${t.palette.primary.main}, ${t.palette.brand.goldBright})`,
+                    },
+                  }}
+                  aria-hidden={!isActive}
+                >
+                  {renderCardContent(c)}
+                </Card>
+              );
+            })}
       </Box>
     </Box>
   );
