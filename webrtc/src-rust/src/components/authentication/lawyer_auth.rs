@@ -31,7 +31,7 @@ use crate::components::structs::auth::{
     UserInfo,
 };
 use crate::components::database::database_query::create_room_for_user;
-use crate::components::authentication::global_auth::{error_response, verify_challenge, get_or_create_user, issue_token, build_refresh_cookie, claims_from_req};
+use crate::components::authentication::global_auth::{error_response, verify_challenge, issue_token, build_refresh_cookie, claims_from_req};
 
 /// Single source of truth for "is this user id an approved lawyer?".
 ///
@@ -643,7 +643,7 @@ pub async fn sign_lawyer(
 /// Checks the signature against the AUTODRAFTER_SECRET's public key.
 pub async fn verify_attribute(
     _req: HttpRequest,
-    mut event: web::Json<NostrEventPayload>,
+    event: web::Json<NostrEventPayload>,
 ) -> Result<HttpResponse, ApiError> {
     let (metadata, signature_string) = event
         .to_custom_metadata_struct_with_sig()

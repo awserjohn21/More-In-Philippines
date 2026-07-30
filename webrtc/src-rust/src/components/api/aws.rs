@@ -1,5 +1,6 @@
 use actix_web::{web, HttpResponse};
 use aws_config::meta::region::RegionProviderChain;
+use aws_config::BehaviorVersion;
 use aws_sdk_s3::{Client, presigning::PresigningConfig};
 use std::time::Duration;
 use serde::{Deserialize, Serialize};
@@ -65,7 +66,10 @@ pub async fn get_upload_url(file: web::Json<File>) -> Result<HttpResponse, ApiEr
     };
 
     let region_provider = RegionProviderChain::default_provider().or_else("ap-southeast-1");
-    let config = aws_config::from_env().region(region_provider).load().await;
+    let config = aws_config::defaults(BehaviorVersion::latest())
+        .region(region_provider)
+        .load()
+        .await;
     let client = Client::new(&config);
 
     let bucket = "autodrafter";
@@ -105,7 +109,10 @@ pub async fn get_pro_bono_upload_url(file: web::Json<File>) -> Result<HttpRespon
     };
 
     let region_provider = RegionProviderChain::default_provider().or_else("ap-southeast-1");
-    let config = aws_config::from_env().region(region_provider).load().await;
+    let config = aws_config::defaults(BehaviorVersion::latest())
+        .region(region_provider)
+        .load()
+        .await;
     let client = Client::new(&config);
 
     let bucket = "autodrafter-document"; // Separate bucket for pro bono
@@ -138,7 +145,10 @@ pub async fn get_pro_bono_upload_url(file: web::Json<File>) -> Result<HttpRespon
 /// bucket (10 min expiry). Used by both the HTTP handler and the screening worker.
 pub async fn presign_document_key(key: &str) -> Result<String, String> {
     let region_provider = RegionProviderChain::default_provider().or_else("ap-southeast-1");
-    let config = aws_config::from_env().region(region_provider).load().await;
+    let config = aws_config::defaults(BehaviorVersion::latest())
+        .region(region_provider)
+        .load()
+        .await;
     let client = Client::new(&config);
     let presign_cfg = PresigningConfig::expires_in(Duration::from_secs(600))
         .map_err(|e| e.to_string())?;
