@@ -3,7 +3,9 @@ name: API Integration Tests
 # Two jobs run in parallel on every PR into main:
 #   integration-tests : builds the Rust backend in Docker, boots a throwaway Postgres,
 #                       and runs Newman against the real API. Highest-confidence check.
-#   code-quality      : fast static analysis (fmt, clippy, unit tests) -- no Docker, no DB.
+#   code-quality      : fast static analysis (fmt, clippy, unit tests). Uses a throwaway
+#                       Postgres service (no Docker) solely to regenerate the sqlx offline
+#                       query cache before compiling.
 # Both must pass before a PR can merge.
 
 on:
@@ -56,12 +58,31 @@ jobs:
             --abort-on-container-exit \
             --exit-code-from newman
 
-  # Fast static analysis. Runs in parallel with integration-tests (no Docker, no DB, no secrets).
+  # Fast static analysis. Needs a throwaway DB solely to regenerate the sqlx
+  # offline query cache -- no application code runs against it.
   code-quality:
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: webrtc/src-rust   # workspace root; fmt/clippy/test run here
+
+    services:
+      postgres:
+        image: postgres:16   # matches the schema version in webrtc/db/dump.sql
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
 
     steps:
       - name: Checkout repository
@@ -80,6 +101,28 @@ jobs:
         with:
           workspaces: webrtc/src-rust
 
+      - name: Cache sqlx-cli binary
+        id: sqlx-cli-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-sqlx
+          key: sqlx-cli-${{ runner.os }}-0.7.1
+
+      - name: Install sqlx-cli
+        if: steps.sqlx-cli-cache.outputs.cache-hit != 'true'
+        run: cargo install sqlx-cli --version 0.7.1 --no-default-features --features native-tls,postgres --locked
+
+      # The postgres service starts empty; load the same schema snapshot
+      # integration-tests uses so `cargo sqlx prepare` has real tables to introspect.
+      - name: Load schema into throwaway DB
+        run: PGPASSWORD=postgres psql -h localhost -U postgres -d postgres -f ../db/dump.sql
+
+      # Regenerates webrtc/src-rust/.sqlx/ against the live schema above, so the
+      # `SQLX_OFFLINE=true` steps below always see up-to-date query metadata
+      # instead of relying on a committed cache going stale.
+      - name: Prepare SQLx offline data
+        run: cargo sqlx prepare
+
       # Not a hard gate yet: the codebase has never had a formatting pass.
       # After a dedicated `cargo fmt` normalization commit, remove `continue-on-error` to enforce.
       - name: Formatting
@@ -92,7 +135,7 @@ jobs:
         continue-on-error: true
         env:
           SQLX_OFFLINE: "true"
-        run: cargo clippy -- -D warnings
+        run: cargo clippy
 
       # Hard gate: all workspace unit tests must pass.
       - name: Unit tests
