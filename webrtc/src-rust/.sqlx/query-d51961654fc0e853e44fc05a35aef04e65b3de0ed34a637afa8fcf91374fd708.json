@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, NULL::varchar AS event_type\n         FROM public.lawyer_time_slots\n         WHERE lawyer_id = $1 AND status = 'booked'\n         ORDER BY start_time ASC",
+  "query": "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, payment_tier, lightning_payment_hash, NULL::varchar AS event_type FROM public.lawyer_time_slots WHERE lawyer_id = $1 AND status = 'booked' ORDER BY start_time ASC",
   "describe": {
     "columns": [
       {
@@ -45,6 +45,16 @@
       },
       {
         "ordinal": 8,
+        "name": "payment_tier",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 9,
+        "name": "lightning_payment_hash",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 10,
         "name": "event_type",
         "type_info": "Varchar"
       }
@@ -63,8 +73,10 @@
       false,
       true,
       false,
+      true,
+      true,
       null
     ]
   },
-  "hash": "5f2cb8834adc8f196b9ebe7ae681b7d3e96cbe36a2543321b4c33ddc74f5ae70"
+  "hash": "d51961654fc0e853e44fc05a35aef04e65b3de0ed34a637afa8fcf91374fd708"
 }

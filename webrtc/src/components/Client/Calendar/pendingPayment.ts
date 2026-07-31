@@ -34,6 +34,11 @@ export interface PendingPayment {
   /** Set once add_booked_slot has succeeded, to guard against double-booking. */
   booked?: boolean;
 
+   /** Only set for the lud16_manual_confirm tier — threaded into add_booked_slot so the
+   * booking lands as pending until the lawyer reviews the payment hash and confirms. */
+  paymentTier?: string;
+  lightningPaymentHash?: string;
+
   /** When the record was written. Absent on legacy records, which count as stale. */
   createdAtISO?: string;
 }

@@ -33,6 +33,7 @@ interface LightningInvoiceResponse {
   // this is an on-chain invoice on that same store. Never the platform's, in any case.
   payment_method: string,
   address: string,
+  lightning_payment_hash: string;
 }
 
 
@@ -45,7 +46,7 @@ const PENDING_INVOICE_KEY_PREFIX = "autodrafter.pendingInvoice.";
 
 export interface Props {
   lawyerId: string;
-  onInvoiceCreated: (invoiceId: number) => void, // parent persists pendingPayment with this id
+  onInvoiceCreated: (invoiceId: number, paymentMethod: string, lightningPaymentHash: string) => void, // parent persists pendingPayment with this id
   onPaid: (invoiceId: number) => void;            // → parent switches to 'return' view
   onError: (msg: string) => void;
   onBack: () => void;
@@ -60,6 +61,9 @@ export default function LightningPaymentModal({
   const [inv, setInv] = useState<LightningInvoiceResponse | null>(null);
   const [copied, setCopied] = useState(false);
   const [checking, setChecking] = useState(false);
+  const [preimage, setPreimage] = useState("");
+  const [confirmError, setConfirmError] = useState<string | null>(null);
+
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const paidRef = useRef(false);
   // Caches the in-flight generate-invoice request so StrictMode's double-invoked
@@ -90,7 +94,7 @@ export default function LightningPaymentModal({
         const data = await invoiceReqRef.current;
         if (cancelled) return;
         setInv(data);
-        onInvoiceCreated(data.id);   // let parent persist booking context + this id
+        onInvoiceCreated(data.id, data.payment_method, data.lightning_payment_hash);   // let parent persist booking context + this id
         pollRef.current = setInterval(() => checkOnce(data.id).catch(() => {}), POLL_MS);
       } catch (e) {
         invoiceReqRef.current = null;   // genuine failure — allow a fresh retry next mount
@@ -111,14 +115,21 @@ export default function LightningPaymentModal({
   // having paid. Not cryptographically confirmed; the lawyer can still check their own
   // wallet's history and cancel the booking if the claim was false.
   const confirmManualPayment = async () => {
-    if (!inv) return;
+    if (!inv || !preimage.trim()) return;
     setChecking(true);
+    setConfirmError(null);
     try {
-      const res = await fetch(`${PAYWALL_SERVER_URL}/confirm-manual-payment?invoice_id=${inv.id}`);
+      const res = await fetch(
+        `${PAYWALL_SERVER_URL}/confirm-manual-payment?invoice_id=${inv.id}&preimage=${encodeURIComponent(preimage.trim())}`
+      );
       const data = await res.json();
-      if (data.paid === true && !paidRef.current) { paidRef.current = true; stopPoll(); onPaid(inv.id); }
+      if (res.ok && data.paid === true && !paidRef.current) {
+        paidRef.current = true; stopPoll(); onPaid(inv.id);
+      } else if (!res.ok) {
+        setConfirmError(data.error || "Could not confirm payment. Check your preimage and try again.");
+      }
     } catch {
-      /* transient — the periodic poll or a retry click will pick it back up */
+      setConfirmError("Network error — please try again.");
     } finally {
       setChecking(false);
     }
@@ -190,12 +201,14 @@ export default function LightningPaymentModal({
       <Stack spacing={2}>
       {isManualConfirm ? (
         <Alert severity="warning">
-          This lawyer's wallet can't be auto-confirmed. Pay the invoice below, then click "I've
-          paid" — this isn't independently verified, so only confirm once you've actually sent it.
+          Pay the invoice below, then paste the payment preimage from your wallet to confirm.
+          Most wallets show it after a payment completes (e.g. LND's "payment details" screen,
+          or an "advanced" view in Alby/Zeus).
         </Alert>
       ) : (
         <Alert severity="info">Scan with any Lightning wallet, or open the invoice in your wallet.</Alert>
       )}
+
       <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1, p: 2, textAlign: "center" }}>
         {inv.qr_svg
           ? <div dangerouslySetInnerHTML={{ __html: inv.qr_svg }} />
@@ -225,10 +238,20 @@ export default function LightningPaymentModal({
           Open in wallet
         </Button>
         {isManualConfirm ? (
-          <Button variant="contained" color="warning" onClick={confirmManualPayment} disabled={checking}
-            startIcon={checking ? <CircularProgress size={16} color="inherit" /> : <CheckCircleIcon />}>
-            {checking ? "Confirming…" : "I've paid — confirm"}
-          </Button>
+          <>
+            <TextField
+              label="Payment preimage (hex)" value={preimage} fullWidth size="small"
+              onChange={(e) => setPreimage(e.target.value)}
+              placeholder="64-character hex string from your wallet"
+              sx={{ "& input": { fontFamily: "monospace", fontSize: "0.8rem" } }}
+            />
+            {confirmError && <Alert severity="error">{confirmError}</Alert>}
+            <Button variant="contained" color="warning" onClick={confirmManualPayment}
+              disabled={checking || !preimage.trim()}
+              startIcon={checking ? <CircularProgress size={16} color="inherit" /> : <CheckCircleIcon />}>
+              {checking ? "Confirming…" : "I've paid — confirm"}
+            </Button>
+          </>
         ) : (
           <Button variant="contained" onClick={manualCheck} disabled={checking}
             startIcon={checking ? <CircularProgress size={16} color="inherit" /> : <RefreshIcon />}>

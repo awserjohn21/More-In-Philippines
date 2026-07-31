@@ -42,6 +42,8 @@ export default function PaymentReturnView({
                 start_time: new Date(pending.slotStartISO).toISOString(),
                 end_time: new Date(pending.slotEndISO).toISOString(),
                 lawyer_id: parseInt(pending.lawyerId, 10),
+                ...(pending.paymentTier ? { payment_tier: pending.paymentTier } : {}),
+                ...(pending.lightningPaymentHash ? { lightning_payment_hash: pending.lightningPaymentHash } : {}),
               }).then(() => "ok" as const),
               new Promise<typeof timedOut>((r) => setTimeout(() => r(timedOut), 8000)),
             ]);

@@ -6,6 +6,8 @@ use serde_json::json;
 use sqlx::Row;
 use std::time::Duration;
 
+use lightning_invoice::Bolt11Invoice;
+use std::str::FromStr;
 use crate::config::Config;
 use crate::database::Database;
 use crate::handlers::btcpay_onchain::lawyer_btcpay_client;
@@ -105,7 +107,7 @@ pub async fn generate_invoice(
     )
     .await;
 
-    let (bolt11, checkout_link, payment_method, address) = match direct {
+    let (bolt11, checkout_link, payment_method, address, lightning_payment_hash) = match direct {
         Ok(inv) if inv.verify.is_some() => {
             let verify_url = inv.verify.unwrap();
             // DIRECT: persist the lawyer's invoice + verify URL. Mark forwarded_to_lawyer
@@ -127,16 +129,26 @@ pub async fn generate_invoice(
             (inv.pr, String::new(), "lud21_direct".to_string(), String::new())
         }
         Ok(inv) => {
+
+
             // TIER 1.5 (still non-custodial, manually confirmed): the lawyer's own wallet
             // resolved and minted a real BOLT11, it just doesn't support LUD-21 `verify`.
-            // Hand the client that BOLT11 directly — it still pays straight into the
-            // lawyer's own wallet, no platform hop, and doesn't require the lawyer to have
-            // a BTCPay store configured at all. There's nothing to poll (no verify, no
-            // BTCPay invoice), so the client self-reports via /confirm-manual-payment; the
-            // lawyer can check their own wallet's history and cancel the booking if the
-            // claim turns out to be false. Leave user_payment_hash empty — that (together
-            // with verify_url IS NULL) is what tells check_payment there's no BTCPay
-            // invoice to poll here, same convention tier 1 already uses.
+            // Parse the BOLT11 to extract its real cryptographic payment_hash so
+            // confirm_manual_payment can later verify a submitted preimage against it,
+            // instead of trusting invoice_id alone. Stored in the previously-unused
+            // lawyer_payment_hash column (pairs naturally with lawyer_invoice, the
+            // BOLT11 string itself) — not user_payment_hash, which stays the existing
+            // tier-discriminator/BTCPay-ID field.
+            let lightning_payment_hash: Option<String> = match Bolt11Invoice::from_str(&inv.pr) {
+                Ok(parsed) => Some(parsed.payment_hash().to_string()),
+                Err(e) => {
+                    eprintln!(
+                        "⚠️  Failed to parse BOLT11 for invoice {} — manual confirm will be unavailable: {:?}",
+                        invoice_id, e
+                    );
+                    None
+                }
+            };
             println!(
                 "↩️  Lawyer wallet has no LUD-21 verify — falling back to manual self-report for invoice {}",
                 invoice_id
@@ -145,15 +157,17 @@ pub async fn generate_invoice(
             sqlx::query(
                 "UPDATE invoices
                  SET lawyer_invoice = $1, user_payment_hash = '',
-                     forwarded_to_lawyer = TRUE
-                 WHERE id = $2",
+                     forwarded_to_lawyer = TRUE, lawyer_payment_hash = $2
+                 WHERE id = $3",
             )
             .bind(&inv.pr)
+            .bind(&lightning_payment_hash)
             .bind(invoice_id)
             .execute(&db.pool)
             .await
             .ok();
 
+            let hash_for_response = lightning_payment_hash.clone().unwrap_or_default();
             (inv.pr, String::new(), "lud16_manual_confirm".to_string(), String::new())
         }
         Err(e) => {
@@ -276,6 +290,7 @@ pub async fn generate_invoice(
         total_amount_sats,
         payment_method,
         address,
+        lightning_payment_hash,
     })
 }
 
@@ -593,7 +608,7 @@ pub async fn confirm_manual_payment(
     query: web::Query<CheckQuery>,
 ) -> impl Responder {
     let row = sqlx::query(
-        "SELECT paid, verify_url, lawyer_invoice, user_payment_hash
+        "SELECT paid, verify_url, lawyer_invoice, user_payment_hash, lawyer_payment_hash
          FROM invoices WHERE id = $1",
     )
     .bind(query.invoice_id)
@@ -605,15 +620,52 @@ pub async fn confirm_manual_payment(
             let already_paid: bool = row.get("paid");
             let verify_url: Option<String> = row.get("verify_url");
             let lawyer_invoice: Option<String> = row.get("lawyer_invoice");
-            let payment_hash: String = row.get("user_payment_hash");
+            let payment_hash_discriminator: String = row.get("user_payment_hash");
+            let lightning_payment_hash: Option<String> = row.get("lawyer_payment_hash");
 
             let is_manual_confirm_tier =
-                verify_url.is_none() && lawyer_invoice.is_some() && payment_hash.is_empty();
+                verify_url.is_none() && lawyer_invoice.is_some() && payment_hash_discriminator.is_empty();
 
             if !is_manual_confirm_tier {
                 return HttpResponse::BadRequest().json(json!({
                     "error": "This invoice isn't awaiting manual confirmation.",
                     "code": "NOT_MANUAL_CONFIRM"
+                }));
+            }
+
+            let expected_hash = match lightning_payment_hash {
+                Some(h) if !h.is_empty() => h,
+                _ => {
+                    return HttpResponse::UnprocessableEntity().json(json!({
+                        "error": "This invoice cannot be confirmed automatically. Please contact support.",
+                        "code": "NO_PAYMENT_HASH_ON_RECORD"
+                    }));
+                }
+            };
+
+            let preimage_bytes = match hex::decode(query.preimage.trim()) {
+                Ok(b) if b.len() == 32 => b,
+                Ok(_) => {
+                    return HttpResponse::BadRequest().json(json!({
+                        "error": "Invalid preimage: must be 32 bytes (64 hex chars).",
+                        "code": "INVALID_PREIMAGE_LENGTH"
+                    }));
+                }
+                Err(_) => {
+                    return HttpResponse::BadRequest().json(json!({
+                        "error": "Invalid preimage: must be a hex string.",
+                        "code": "INVALID_PREIMAGE_ENCODING"
+                    }));
+                }
+            };
+
+            use sha2::{Digest, Sha256};
+            let computed_hash = hex::encode(Sha256::digest(&preimage_bytes));
+
+            if computed_hash != expected_hash {
+                return HttpResponse::Forbidden().json(json!({
+                    "error": "Preimage does not match this invoice's payment hash.",
+                    "code": "PREIMAGE_MISMATCH"
                 }));
             }
 

@@ -72,6 +72,8 @@ pub struct LawyerTimeSlot {
     pub attorney_confirmed: bool,
     /// Event type for calendar_events rows: 'unavailable' or 'note'. None for lawyer_time_slots rows.
     pub event_type: Option<String>,
+    pub payment_tier: Option<String>,
+    pub lightning_payment_hash: Option<String>,
 }
 
 /// Wrapper for a lawyer's Nostr public key.
@@ -144,6 +146,10 @@ pub struct NewBookedSlot {
     pub end_time: DateTime<Utc>,
     /// ID of the lawyer being booked.
     pub lawyer_id: i32,
+    #[serde(default)]
+    pub payment_tier: Option<String>,
+    #[serde(default)]
+    pub lightning_payment_hash: Option<String>,
 }
 
 /// Information about a request for lawyer approval.

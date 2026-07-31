@@ -141,6 +141,7 @@ export default function PaymentModal({
 	const [onchainForwardError, setOnchainForwardError] = useState<string | null>(null);
 	// Guards the one-time 0-conf booking + lawyer DM so repeated polls don't duplicate it.
 	const onchainBookedRef = useRef(false);
+    const lightningMetaRef = useRef<{ paymentTier?: string; lightningPaymentHash?: string }>({});
 
     // Once payment confirms we must NOT release the hold on close.
     const confirmedRef = useRef(false);
@@ -220,7 +221,9 @@ export default function PaymentModal({
 		slotStartISO: ctxStartISO,
 		slotEndISO: ctxEndISO,
 		createdAtISO: new Date().toISOString(),
+		...(method === 'lightning' ? lightningMetaRef.current : {}),
 	});
+
 
     const validateMonthlyProBonoCode = async () => {
         if (verifying) return;
@@ -389,10 +392,14 @@ export default function PaymentModal({
         };
 
     // LIGHTNING: persist for resume when the invoice id arrives, then on paid → return view
-    const onLightningInvoice = (invoiceId: number) => {
-        // no paymentStartedRef hold - all lightning invoices reset every time.
+    const onLightningInvoice = (invoiceId: number, paymentMethod: string, lightningPaymentHash: string) => {
+        lightningMetaRef.current = {
+            paymentTier: paymentMethod,
+            lightningPaymentHash: lightningPaymentHash || undefined,
+        };
         persistPendingPayment(buildCtx('lightning', invoiceId));
     };
+
     const onLightningPaid = (invoiceId: number) => { confirmedRef.current = true; setReturnCtx(buildCtx('lightning', invoiceId)); setStep('return'); };
 
     // ON-CHAIN: open BTCPay in a NEW tab, poll in THIS tab, and surface a staged
