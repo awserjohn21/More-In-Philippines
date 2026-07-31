@@ -664,10 +664,12 @@ export default function LawyerMessages() {
   // ─── main layout ─────────────────────────────────────────────────────────────
 
   return (
-    <Box sx={{ minHeight: "100vh", bgcolor: "background.paper", display: "flex", flexDirection: "column" }}>
+    <Box sx={{ minHeight: "100dvh", bgcolor: "background.paper", display: "flex", flexDirection: "column" }}>
       <LawyerTopBar activeTab="chat" />
 
-      <Box sx={{ flex: 1, display: "flex", overflow: "hidden", maxHeight: "calc(100vh - 74px)" }}>
+      {/* 100dvh (not 100vh) so mobile browser chrome showing/hiding the address
+          bar doesn't clip or overflow the fixed two-pane/push-nav layout. */}
+      <Box sx={{ flex: 1, display: "flex", overflow: "hidden", maxHeight: "calc(100dvh - 74px)" }}>
         {(!isMobile || mobileView === "list") && renderConversationList()}
         {(!isMobile || mobileView === "thread") && renderThread()}
       </Box>

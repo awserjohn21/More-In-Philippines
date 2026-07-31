@@ -173,6 +173,7 @@ export default function GainPage() {
                     key={p.payment_id}
                     sx={{
                       display: 'flex',
+                      flexWrap: 'wrap',
                       alignItems: 'center',
                       gap: 1.25,
                       p: '10px 12px',
@@ -181,15 +182,17 @@ export default function GainPage() {
                       borderRadius: 1,
                     }}
                   >
-                    <Chip label={p.status} size="small" color={STATUS_COLOR[p.status]} sx={{ flexShrink: 0, textTransform: 'capitalize' }} />
-                    <Typography variant="body2" sx={{ fontWeight: 600, flexShrink: 0 }}>
-                      {p.lawyer_amount_sats.toLocaleString()} sats
-                    </Typography>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, flexShrink: 0 }}>
+                      <Chip label={p.status} size="small" color={STATUS_COLOR[p.status]} sx={{ flexShrink: 0, textTransform: 'capitalize' }} />
+                      <Typography variant="body2" sx={{ fontWeight: 600, flexShrink: 0 }}>
+                        {p.lawyer_amount_sats.toLocaleString()} sats
+                      </Typography>
+                    </Box>
                     <Typography
                       variant="caption"
                       color="text.secondary"
                       noWrap
-                      sx={{ flex: 1, minWidth: 0, fontFamily: 'monospace' }}
+                      sx={{ flex: 1, minWidth: 120, fontFamily: 'monospace' }}
                     >
                       {p.forward_txid || p.txid || '—'}
                     </Typography>
