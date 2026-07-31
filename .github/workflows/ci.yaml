@@ -117,6 +117,19 @@ jobs:
       - name: Load schema into throwaway DB
         run: PGPASSWORD=postgres psql -h localhost -U postgres -d postgres -f ../db/dump.sql
 
+      # dump.sql is a point-in-time snapshot (see CLAUDE.md) -- tables/columns added by
+      # later migrations (user_invites, persona_tab_permissions, users.is_paralegal, etc.)
+      # aren't in it yet. Replay the root-level migrations on top so the schema matches
+      # what sqlx!/query_as! actually expect. Migrations are idempotent (IF NOT EXISTS /
+      # exception-guarded), and `|| true` per file tolerates 002_attorney_confirmed_bookings.sql,
+      # which references paywall-server's split_payment_sessions table -- out of scope here.
+      - name: Apply DB migrations on top of schema snapshot
+        run: |
+          for f in $(ls -1 ../../db/migrations/*.sql | sort -V); do
+            echo "Applying $f"
+            PGPASSWORD=postgres psql -h localhost -U postgres -d postgres -f "$f" || true
+          done
+
       # Regenerates webrtc/src-rust/.sqlx/ against the live schema above, so the
       # `SQLX_OFFLINE=true` steps below always see up-to-date query metadata
       # instead of relying on a committed cache going stale.
