@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Box,
@@ -20,6 +20,7 @@ import MyLocationIcon from '@mui/icons-material/MyLocation';
 import PlaceOutlinedIcon from '@mui/icons-material/PlaceOutlined';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
+import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutlined';
 import { SimplePool, nip19 } from 'nostr-tools';
 import * as geohash from 'ngeohash';
 import api from '../Utils/apiClient';
@@ -255,12 +256,17 @@ const CAROUSEL_CARD_WIDTH = 340;
 function LawyerCard({
   lawyer,
   onBook,
+  onInquire,
   onJoin,
   roomActive = false,
   variant = 'carousel',
 }: {
   lawyer: Lawyer;
   onBook: (lawyer: Lawyer) => void;
+  /** Opens the same real, pre-booking chat drawer BookingPage.tsx now carries
+   *  (no booking required on the backend) — lets a client ask a question
+   *  before committing to a slot. */
+  onInquire: (lawyer: Lawyer) => void;
   /** Real room-join handler — only rendered when roomActive is true. */
   onJoin?: (lawyer: Lawyer) => void;
   /** Whether this lawyer's real static room (/db_api/rooms) is currently active. */
@@ -410,18 +416,31 @@ function LawyerCard({
               Join conference
             </Button>
           )}
-          <Button
-            variant={roomActive ? 'outlined' : noHover ? 'contained' : 'outlined'}
-            fullWidth
-            className="lawyer-card-cta"
-            sx={{ transition: 'background-color 200ms ease, color 200ms ease, border-color 200ms ease' }}
-            onClick={(e) => {
-              e.stopPropagation();
-              onBook(lawyer);
-            }}
-          >
-            Book Consultation
-          </Button>
+          <Box sx={{ display: 'flex', gap: 1 }}>
+            <Button
+              variant="outlined"
+              startIcon={<ChatBubbleOutlineIcon fontSize="small" />}
+              sx={{ flexShrink: 0 }}
+              onClick={(e) => {
+                e.stopPropagation();
+                onInquire(lawyer);
+              }}
+            >
+              Inquiry
+            </Button>
+            <Button
+              variant={roomActive ? 'outlined' : noHover ? 'contained' : 'outlined'}
+              fullWidth
+              className="lawyer-card-cta"
+              sx={{ transition: 'background-color 200ms ease, color 200ms ease, border-color 200ms ease' }}
+              onClick={(e) => {
+                e.stopPropagation();
+                onBook(lawyer);
+              }}
+            >
+              Book Consultation
+            </Button>
+          </Box>
         </Box>
       </CardContent>
     </Card>
@@ -767,24 +786,27 @@ function CHome() {
     };
   }, []);
 
-  // Re-sort the roster by distance whenever geolocation resolves — nearest
-  // first. Falls back to fetch order if location is denied/unavailable.
-  useEffect(() => {
-    if (!clientGeohash) return;
-    setLawyers(prev => {
-      const sorted = [...prev]
-        .map(l => ({
-          ...l,
-          distance: l.geohash ? getDistanceBetweenGeohashes(clientGeohash, l.geohash) : Infinity,
-        }))
-        .sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity));
-      return sorted;
-    });
-  }, [clientGeohash]);
+  // Sort the roster by distance once geolocation resolves — nearest first.
+  // Derived (not written back into `lawyers` state) so it also reacts to
+  // Nostr profile events that arrive after geolocation resolves: geohashes
+  // trickle in per-lawyer over the relay subscription, so a sort effect keyed
+  // only on clientGeohash could run once while every lawyer's geohash was
+  // still unknown and never get a second chance — every distance would stay
+  // pinned at Infinity. Falls back to fetch order if location is
+  // denied/unavailable.
+  const sortedLawyers = useMemo(() => {
+    if (!clientGeohash) return lawyers;
+    return [...lawyers]
+      .map(l => ({
+        ...l,
+        distance: l.geohash ? getDistanceBetweenGeohashes(clientGeohash, l.geohash) : Infinity,
+      }))
+      .sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity));
+  }, [lawyers, clientGeohash]);
 
   // Practice-area filtering is UI-only (see FilterBar) — "all" is the only
   // functional value, so the distance sort above always governs the full list.
-  const filteredLawyers = selectedArea === 'all' ? lawyers : [];
+  const filteredLawyers = selectedArea === 'all' ? sortedLawyers : [];
 
   // Keep the carousel anchored at the first lawyer — re-sorting (geolocation)
   // or filtering shouldn't leave it scrolled to the middle of the previous set.
@@ -877,6 +899,7 @@ function CHome() {
                     roomActive={!!activeLawyerRooms[lawyer.id]}
                     onJoin={(l) => navigate(`/session/${l.id}`)}
                     onBook={(l) => navigate(`/book/${l.id}`, { state: { lawyer: l } })}
+                    onInquire={(l) => navigate(`/book/${l.id}`, { state: { lawyer: l, openChat: true } })}
                   />
                 ))}
               </Box>
@@ -947,6 +970,7 @@ function CHome() {
                           roomActive={!!activeLawyerRooms[lawyer.id]}
                           onJoin={(l) => navigate(`/session/${l.id}`)}
                           onBook={(l) => navigate(`/book/${l.id}`, { state: { lawyer: l } })}
+                    onInquire={(l) => navigate(`/book/${l.id}`, { state: { lawyer: l, openChat: true } })}
                         />
                       </Box>
                     );
