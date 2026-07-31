@@ -1,8 +1,9 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams, useLocation, useNavigate } from 'react-router-dom';
 import {
   Box,
   Card,
+  Paper,
   Typography,
   Button,
   TextField,
@@ -17,12 +18,15 @@ import CurrencyBitcoinIcon from '@mui/icons-material/CurrencyBitcoin';
 import BoltIcon from '@mui/icons-material/Bolt';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import HandshakeOutlinedIcon from '@mui/icons-material/HandshakeOutlined';
+import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutlined';
+import SendIcon from '@mui/icons-material/Send';
 import api from '../Utils/apiClient';
 import { getActiveAuthContext } from '../Utils/AuthContext';
-import { PAYWALL_SERVER_URL } from '../../config/api';
+import { PAYWALL_SERVER_URL, CHAT_TRANSPORT } from '../../config/api';
 import { DEFAULT_RELAYS } from '../Utils/NostrUtilsGlobal';
 import { useHolidays } from '../Calendar/useHolidays';
 import { detectUserCountry } from '../Calendar/timezone';
+import { useChat } from '../../hooks/useChat';
 import MiniCalendar from './Calendar/MiniCalendar';
 import type { UnavailableSlot, UnavailableSlotsWithNpub } from './Calendar/NostrCalendar';
 import { fetchLawyerNostrCalendarEvents } from './Calendar/NostrCalendar';
@@ -31,6 +35,15 @@ import {
   getAvailabilityIndicator,
   type TimeSlot,
 } from './Calendar/bookingAvailability';
+
+interface DisplayChatMessage {
+  id: string;
+  content: string;
+  timestamp: number;
+  isMe: boolean;
+  status?: 'sending' | 'sent' | 'failed';
+  clientId?: string;
+}
 
 interface BookingLawyer {
   id: string;
@@ -59,12 +72,20 @@ type Step = 'schedule' | 'method' | 'bitcoin-rail' | 'probono' | 'success';
  * payment rails (LNURL/BOLT12/BTCPayServer) are placeholders — no confirmed
  * backend contract yet for either, same treatment as the earlier payment-
  * redirect placeholder decision.
+ *
+ * Also carries a real, pre-booking chat drawer (same `useChat`/`/api/chat`
+ * backend and encrypted-at-rest WebSocket as Client/Calendar/calendar.tsx and
+ * the Lawyer View's Messages tab — conversations aren't tied to a booking on
+ * the backend, so this works before any slot is ever picked). Opens via the
+ * header's chat icon, or automatically when navigated here with
+ * `state: { lawyer, openChat: true }` (the Dashboard's "Inquiry" button).
  */
 export default function BookingPage() {
   const { lawyerId } = useParams<{ lawyerId: string }>();
   const location = useLocation();
   const navigate = useNavigate();
   const lawyer = (location.state as { lawyer?: BookingLawyer } | null)?.lawyer;
+  const openChatOnLoad = Boolean((location.state as { openChat?: boolean } | null)?.openChat);
   // A lawyer can also land here (booking a colleague via the Counsel tab) —
   // exit destinations must match whichever role is actually signed in, and
   // the "Pro Bono Code" option doesn't make sense lawyer-to-lawyer.
@@ -122,6 +143,74 @@ export default function BookingPage() {
   useEffect(() => {
     fetchAvailability();
   }, [fetchAvailability]);
+
+  // ---------------------- chat ----------------------
+  const [chatOpen, setChatOpen] = useState(openChatOnLoad);
+  const [customDM, setCustomDM] = useState('');
+  const [peerUserId, setPeerUserId] = useState<number | null>(null);
+  const chatMessagesRef = useRef<HTMLDivElement>(null);
+
+  const {
+    messages: liveMessages,
+    status: chatStatus,
+    sendMessage: sendChat,
+    retryMessage: retryChat,
+    resolvedPeerId,
+  } = useChat(chatOpen ? (lawyer?.npub ?? null) : null, peerUserId);
+  const loadingMessages = chatStatus === 'connecting';
+  const messages: DisplayChatMessage[] = useMemo(
+    () =>
+      liveMessages.map((m) => ({
+        id: String(m.id),
+        content: m.body,
+        timestamp: Math.floor(new Date(m.created_at).getTime() / 1000),
+        isMe: resolvedPeerId !== null ? m.sender_user_id !== resolvedPeerId : false,
+        status: m.status,
+        clientId: m.clientId,
+      })),
+    [liveMessages, resolvedPeerId]
+  );
+
+  useEffect(() => {
+    if (chatMessagesRef.current) {
+      chatMessagesRef.current.scrollTop = chatMessagesRef.current.scrollHeight;
+    }
+  }, [messages]);
+
+  // When the chat opens, resolve the lawyer's user id (to label messages) and
+  // mark the conversation read. Same pattern as Client/Calendar/calendar.tsx —
+  // history + realtime are handled by useChat itself.
+  useEffect(() => {
+    if (!chatOpen || !lawyer?.npub || CHAT_TRANSPORT === 'nostr') {
+      setPeerUserId(null);
+      return;
+    }
+    let isMounted = true;
+    (async () => {
+      try {
+        const resp = await api.get(`/api/chat/conversations/with/${lawyer.npub}`);
+        if (!isMounted) return;
+        const convId = resp.data?.conversation_id;
+        setPeerUserId(resp.data?.peer_user_id ?? null);
+        if (convId) {
+          api.post(`/api/chat/conversations/${convId}/read`, {}).catch(() => {});
+        }
+      } catch (err) {
+        console.error('Failed to open conversation:', err);
+      }
+    })();
+    return () => {
+      isMounted = false;
+    };
+  }, [chatOpen, lawyer?.npub]);
+
+  const handleSendCustomDM = () => {
+    if (!lawyer?.npub || !customDM.trim()) return;
+    if (chatStatus === 'unavailable') return;
+    if (sendChat(customDM.trim())) {
+      setCustomDM('');
+    }
+  };
 
   if (!lawyer) {
     return (
@@ -206,6 +295,11 @@ export default function BookingPage() {
           <Typography variant="body2" color="text.secondary">{lawyer.address}</Typography>
         )}
       </Box>
+      {lawyer.npub && (
+        <IconButton onClick={() => setChatOpen(true)} aria-label="Message this attorney">
+          <ChatBubbleOutlineIcon />
+        </IconButton>
+      )}
       <IconButton onClick={() => navigate(exitPath)} aria-label="Close">
         <CloseIcon />
       </IconButton>
@@ -475,6 +569,149 @@ export default function BookingPage() {
           </Box>
         )}
       </Card>
+
+      {/* ── CHAT DRAWER (slide-up, same real encrypted-at-rest backend as
+          Client/Calendar/calendar.tsx and the Lawyer View's Messages tab) ── */}
+      {lawyer.npub && (
+        <Paper
+          elevation={8}
+          sx={{
+            position: 'fixed',
+            bottom: chatOpen ? 0 : '-60vh',
+            left: { xs: '4%', md: '23%' },
+            width: { xs: '92%', md: 410 },
+            height: '54vh',
+            transition: 'bottom 0.35s ease',
+            display: 'flex',
+            flexDirection: 'column',
+            zIndex: 2000,
+            border: '1px solid',
+            borderColor: 'divider',
+            overflow: 'hidden',
+          }}
+        >
+          <Box
+            sx={{
+              px: 2,
+              py: 1.5,
+              borderBottom: '1px solid',
+              borderColor: 'divider',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+            }}
+          >
+            <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>{lawyer.name}</Typography>
+            <Button size="small" onClick={() => setChatOpen(false)}>Close</Button>
+          </Box>
+
+          <Box
+            ref={chatMessagesRef}
+            sx={{ flex: 1, overflowY: 'auto', px: 2, py: 1.5, display: 'flex', flexDirection: 'column', gap: 1 }}
+          >
+            {loadingMessages ? (
+              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
+                <CircularProgress size={24} />
+              </Box>
+            ) : (
+              <>
+                <Box
+                  sx={{
+                    alignSelf: 'flex-start',
+                    bgcolor: 'action.hover',
+                    color: 'text.primary',
+                    px: 2,
+                    py: 1.5,
+                    borderRadius: '20px 20px 20px 4px',
+                    maxWidth: '75%',
+                  }}
+                >
+                  <Typography variant="body2">
+                    Encrypted at rest — send a message to ask a question before you book.
+                  </Typography>
+                </Box>
+
+                {messages.map((msg) => (
+                  <Box
+                    key={msg.id}
+                    sx={{
+                      alignSelf: msg.isMe ? 'flex-end' : 'flex-start',
+                      bgcolor: msg.isMe ? 'primary.main' : 'action.hover',
+                      color: msg.isMe ? 'primary.contrastText' : 'text.primary',
+                      px: 2,
+                      py: 1.5,
+                      borderRadius: msg.isMe ? '20px 20px 4px 20px' : '20px 20px 20px 4px',
+                      maxWidth: '75%',
+                      wordBreak: 'break-word',
+                    }}
+                  >
+                    <Typography variant="body2">{msg.content}</Typography>
+                    <Typography
+                      variant="caption"
+                      sx={{ display: 'block', mt: 0.5, color: msg.isMe ? 'rgba(255,255,255,0.7)' : 'text.disabled' }}
+                    >
+                      {new Date(msg.timestamp * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+                    </Typography>
+                    {msg.status === 'sending' && (
+                      <Typography
+                        variant="caption"
+                        sx={{ display: 'block', mt: 0.25, fontStyle: 'italic', color: msg.isMe ? 'rgba(255,255,255,0.7)' : 'text.disabled' }}
+                      >
+                        Sending…
+                      </Typography>
+                    )}
+                    {msg.status === 'failed' && (
+                      <Typography
+                        variant="caption"
+                        onClick={() => msg.clientId && retryChat(msg.clientId)}
+                        sx={{ display: 'block', mt: 0.25, color: '#ffcdd2', cursor: 'pointer', textDecoration: 'underline' }}
+                      >
+                        Failed — tap to retry
+                      </Typography>
+                    )}
+                  </Box>
+                ))}
+              </>
+            )}
+          </Box>
+
+          {chatStatus === 'unavailable' && (
+            <Alert severity="info" sx={{ mx: 1.5, mt: 1 }}>
+              Encrypted chat isn't available here yet. It needs signing in with your private key
+              directly (extension / NIP-07 sign-in isn't supported), and — for the MLS transport —
+              a browser with WebAssembly support.
+            </Alert>
+          )}
+          <Box sx={{ px: 1.5, py: 1, borderTop: '1px solid', borderColor: 'divider', display: 'flex', alignItems: 'flex-end', gap: 1 }}>
+            <TextField
+              multiline
+              maxRows={3}
+              value={customDM}
+              onChange={(e) => setCustomDM(e.target.value)}
+              placeholder="Message this attorney…"
+              variant="outlined"
+              size="small"
+              fullWidth
+              disabled={chatStatus === 'unavailable'}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  handleSendCustomDM();
+                }
+              }}
+              sx={{ '& .MuiOutlinedInput-root': { borderRadius: 2, bgcolor: 'background.default' } }}
+            />
+            <IconButton
+              color="primary"
+              onClick={handleSendCustomDM}
+              disabled={!customDM.trim() || chatStatus === 'unavailable'}
+              sx={{ mb: 0.25 }}
+            >
+              <SendIcon />
+            </IconButton>
+          </Box>
+        </Paper>
+      )}
     </Box>
   );
 }
