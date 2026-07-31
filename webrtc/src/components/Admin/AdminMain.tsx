@@ -9,8 +9,6 @@ import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal"
 import { useTokenState } from "../States/AuthStates"
 import { clearNamespacedAccountInfo } from "../Utils/AuthContext"
 import { showAlert } from "../Utils/AlertContext"
-import { useHolidays } from "../Calendar/useHolidays"
-import { detectUserCountry } from "../Calendar/timezone"
 import LawyerTopBar from "./LawyerTopBar"
 import { AccentCard, StatusChip } from "../Utils/LawyerPrimitives"
 
@@ -52,7 +50,6 @@ const AdminMain = () => {
     const [requestsLoading, setRequestsLoading] = useState(true)
     const [clientNames, setClientNames] = useState<Record<number, string>>({})
     const [actingId, setActingId] = useState<number | null>(null)
-    const { holidays } = useHolidays(detectUserCountry() ?? 'PH')
     // Set by handleCriticalFetchError but not rendered: the Phase D Home-tab rebuild
     // replaced the inline error banner main used to show. Kept so the handler's
     // non-auth error path still has somewhere to go; surfacing it again is a follow-up.
@@ -413,26 +410,6 @@ const AdminMain = () => {
                             </Box>
                         </Box>
                     )}
-
-                    {/* Upcoming Holidays */}
-                    <Card sx={{ mt: 3.5 }}>
-                        <CardContent>
-                            <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.3rem", fontWeight: 500, mb: 2 }}>Upcoming Holidays</Typography>
-                            {holidays.filter(h => new Date(h.date) >= now).slice(0, 5).length > 0 ? (
-                                holidays
-                                    .filter(h => new Date(h.date) >= now)
-                                    .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
-                                    .slice(0, 5)
-                                    .map((holiday: any, idx: number) => (
-                                        <Typography key={idx} variant="body2" sx={{ mb: 1 }}>
-                                            {new Date(holiday.date).toLocaleDateString()} - {holiday.name}
-                                        </Typography>
-                                    ))
-                            ) : (
-                                <Typography variant="body2" color="text.secondary">No upcoming holidays in the next period</Typography>
-                            )}
-                        </CardContent>
-                    </Card>
 
                     {!roomLoading && !room && (
                         <Alert severity="info" sx={{ mt: 3.5 }}>No room assigned yet.</Alert>

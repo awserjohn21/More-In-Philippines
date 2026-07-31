@@ -1,16 +1,15 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect } from 'react';
+import { useTheme, alpha } from '@mui/material';
 import api from "../../Utils/apiClient";
 import { extractApiError } from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
 import { getNamespacedAccountInfo } from "../../Utils/AuthContext";
 import styles from './LawyerCalendar.module.css';
 import { type CalendarEvent, fetchNostrCalendarEvents, publishCalendarEvent } from './NostrCalendar';
-import AppCalendar from '../../Calendar/AppCalendar';
-import { calendarEventToEvent } from '../../Calendar/types';
-import { detectUserCountry, toRealUtcDate } from '../../Calendar/timezone';
+import { detectUserCountry } from '../../Calendar/timezone';
 import { useHolidays } from '../../Calendar/useHolidays';
-import type { AppCalendarEventClickInfo, AppCalendarEventDropInfo, AppCalendarEventResizeInfo } from '../../Calendar/calendarTypes';
 import LawyerTopBar from '../LawyerTopBar';
+import LawyerMonthGrid, { LawyerDayDetailRail } from './LawyerMonthGrid';
 
 interface BookingResponse {
   id: number;
@@ -45,6 +44,43 @@ function markBookingPublished(id: number): void {
 
 /** Admin calendar: unavailable slots from API + Nostr, add/delete slots via FullCalendar select. */
 const LawyerCalendar: React.FC = () => {
+  const theme = useTheme();
+  // Bridges the MUI theme into LawyerCalendar.module.css's plain CSS (no
+  // hardcoded hex there) — CSS Modules can't read theme.palette.* directly,
+  // so the values are set here as custom properties on the wrapper instead.
+  const calendarVars = {
+    '--cal-surface': theme.palette.background.paper,
+    '--cal-surface-2': theme.palette.action.hover,
+    '--cal-text': theme.palette.text.primary,
+    '--cal-text-secondary': theme.palette.text.secondary,
+    '--cal-border': theme.palette.divider,
+    '--cal-accent': theme.palette.primary.main,
+    '--cal-accent-hover': theme.palette.primary.dark,
+    '--cal-accent-contrast': theme.palette.primary.contrastText,
+    '--cal-accent-soft': alpha(theme.palette.primary.main, 0.12),
+    '--cal-danger': theme.palette.error.main,
+    '--cal-danger-soft': alpha(theme.palette.error.main, 0.14),
+  } as React.CSSProperties;
+
+  const timeInputStyle: React.CSSProperties = {
+    width: '60px',
+    padding: '8px',
+    fontSize: '14px',
+    border: `1px solid ${theme.palette.divider}`,
+    borderRadius: '4px',
+    textAlign: 'center',
+  };
+  const periodButtonStyle = (active: boolean): React.CSSProperties => ({
+    padding: '8px 16px',
+    fontSize: '14px',
+    border: `1px solid ${theme.palette.divider}`,
+    borderRadius: '4px',
+    backgroundColor: active ? theme.palette.primary.main : theme.palette.background.paper,
+    color: active ? theme.palette.primary.contrastText : theme.palette.text.primary,
+    cursor: 'pointer',
+    fontWeight: active ? 'bold' : 'normal',
+  });
+
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [showAddModal, setShowAddModal] = useState(false);
@@ -52,7 +88,27 @@ const LawyerCalendar: React.FC = () => {
   const [selectedEndDate, setSelectedEndDate] = useState<Date | null>(null);
   const [isWholeDay, setIsWholeDay] = useState(false);
   const [eventType, setEventType] = useState<'unavailable' | 'note'>('unavailable');
-  const { holidays, onVisibleRangeChange } = useHolidays(detectUserCountry() ?? 'PH');
+  const [viewSelectedDate, setViewSelectedDate] = useState<Date>(() => new Date());
+  const { holidays } = useHolidays(detectUserCountry() ?? 'PH');
+  // Real pending-request count, same /db_api/lawyer_bookings source and
+  // attorney_confirmed check the Home tab's Requests rail uses — shown here
+  // as a hint pointing back to Home, not duplicated as its own confirm flow.
+  const [pendingRequestCount, setPendingRequestCount] = useState(0);
+
+  useEffect(() => {
+    let mounted = true;
+    const fetchPendingCount = async () => {
+      try {
+        const { data } = await api.get<{ attorney_confirmed: boolean }[]>('/db_api/lawyer_bookings');
+        const count = Array.isArray(data) ? data.filter((b) => !b.attorney_confirmed).length : 0;
+        if (mounted) setPendingRequestCount(count);
+      } catch (err) {
+        console.warn('Could not fetch pending request count', err);
+      }
+    };
+    fetchPendingCount();
+    return () => { mounted = false; };
+  }, []);
 
   // Start time inputs
   const [startHour, setStartHour] = useState('09');
@@ -137,8 +193,6 @@ const LawyerCalendar: React.FC = () => {
     fetchAllCalendarEvents();
   }, []);
 
-  const appCalendarEvents = useMemo(() => events.map(calendarEventToEvent), [events]);
-
   // Convert 12-hour format to 24-hour format
   const convertTo24Hour = (hour: string, period: 'AM' | 'PM'): number => {
     let hourNum = parseInt(hour);
@@ -148,70 +202,6 @@ const LawyerCalendar: React.FC = () => {
       hourNum += 12;
     }
     return hourNum;
-  };
-
-  // Populate the 12-hour time-input fields from a Date using UTC methods (matches AppCalendar's UTC timezone).
-  const populateTimeFields = (date: Date, setHour: (h: string) => void, setMinute: (m: string) => void, setPeriod: (p: 'AM' | 'PM') => void) => {
-    const h = date.getUTCHours();
-    const period: 'AM' | 'PM' = h >= 12 ? 'PM' : 'AM';
-    const hour12 = h % 12 === 0 ? 12 : h % 12;
-    setHour(String(hour12).padStart(2, '0'));
-    setMinute(String(date.getUTCMinutes()).padStart(2, '0'));
-    setPeriod(period);
-  };
-
-  /** FullCalendar selection handler: prefills the modal's date/time fields from the dragged range. */
-  const handleSelectSlot = (start: Date, end: Date, allDay?: boolean) => {
-    // Convert from the library's fake-local Dates to real UTC Dates (boundary conversion)
-    const realStart = toRealUtcDate(start);
-    const realEnd = toRealUtcDate(end);
-
-    setSelectedStartDate(realStart);
-
-    if (allDay) {
-      // For all-day selections, end is exclusive (library convention: Jul 20-24 inclusive → end = Jul 25 00:00)
-      // Undo the offset so the end-date field represents the last inclusive day
-      const inclusiveEnd = new Date(realEnd.getTime() - 86400000);
-      setSelectedEndDate(inclusiveEnd);
-      setIsWholeDay(true);
-    } else {
-      // For timed selections, end is already the real end instant
-      setSelectedEndDate(realEnd);
-      setIsWholeDay(false);
-      populateTimeFields(realStart, setStartHour, setStartMinute, setStartPeriod);
-      populateTimeFields(realEnd, setEndHour, setEndMinute, setEndPeriod);
-    }
-
-    setShowAddModal(true);
-  };
-
-  /** Calendar date click handler: open modal with a 1-hour default duration. */
-  const handleDateClick = (date: Date, allDay?: boolean) => {
-    const realDate = toRealUtcDate(date);
-
-    setSelectedStartDate(realDate);
-    setSelectedEndDate(realDate);
-    setIsWholeDay(allDay ?? false);
-
-    if (allDay) {
-      // Whole day: reset times to defaults
-      setStartHour('09');
-      setStartMinute('00');
-      setStartPeriod('AM');
-      setEndHour('10');
-      setEndMinute('00');
-      setEndPeriod('AM');
-    } else {
-      // Timed click: populate with UTC time + 1 hour default
-      populateTimeFields(realDate, setStartHour, setStartMinute, setStartPeriod);
-
-      // End time = 1 hour later
-      const endDate = new Date(realDate);
-      endDate.setUTCHours(realDate.getUTCHours() + 1, realDate.getUTCMinutes(), 0, 0);
-      populateTimeFields(endDate, setEndHour, setEndMinute, setEndPeriod);
-    }
-
-    setShowAddModal(true);
   };
 
   // Handle add unavailable slot or personal note
@@ -298,15 +288,14 @@ const LawyerCalendar: React.FC = () => {
     setEndPeriod('AM');
   };
 
-  // Handle event click (for delete confirmation)
-  const handleEventClick = (info: AppCalendarEventClickInfo) => {
-    const status = info.extendedProps.status as string;
-    const source = info.extendedProps.source as string || 'api';
-
+  // Handle event chip/row click (for delete confirmation) — the brief's month
+  // grid and day rail are click-only (no drag-to-reschedule interaction, so
+  // the old handleEventDrop/handleEventResize FullCalendar handlers are gone
+  // too, not just this one adapted).
+  const handleEventClick = (event: CalendarEvent) => {
     // Only allow delete for unavailable events from the API (not booked, not Nostr-mirrored)
-    if (status === 'unavailable' && source === 'api') {
-      const eventId = info.extendedProps.eventId as number;
-      setDeleteTargetId(eventId);
+    if (event.status === 'unavailable' && (event.source ?? 'api') === 'api') {
+      setDeleteTargetId(event.id);
       setShowDeleteModal(true);
     }
   };
@@ -327,70 +316,19 @@ const LawyerCalendar: React.FC = () => {
     }
   };
 
-  // Handle event drag-drop (reschedule)
-  const handleEventDrop = async (info: AppCalendarEventDropInfo) => {
-    const status = info.extendedProps.status as string;
-    const source = info.extendedProps.source as string || 'api';
-
-    // Only allow drag for unavailable events from the API
-    if (status !== 'unavailable' || source !== 'api') {
-      info.revert();
-      return;
-    }
-
-    try {
-      // Convert from the library's fake-local Dates to real UTC Dates (boundary conversion)
-      const realStart = toRealUtcDate(info.start);
-      const realEnd = toRealUtcDate(info.end);
-
-      const eventId = info.extendedProps.eventId as number;
-      await api.patch(`/db_api/unavailable_slot/${eventId}`, {
-        start_time: realStart.toISOString(),
-        end_time: realEnd.toISOString(),
-      });
-      showAlert('Slot rescheduled successfully', 'success');
-    } catch (err) {
-      showAlert(extractApiError(err), 'danger');
-      console.error('[LawyerCalendar] Failed to reschedule slot:', err);
-      info.revert();
-    }
-  };
-
-  // Handle event resize (reschedule)
-  const handleEventResize = async (info: AppCalendarEventResizeInfo) => {
-    const status = info.extendedProps.status as string;
-    const source = info.extendedProps.source as string || 'api';
-
-    // Only allow resize for unavailable events from the API
-    if (status !== 'unavailable' || source !== 'api') {
-      info.revert();
-      return;
-    }
-
-    try {
-      // Convert from the library's fake-local Dates to real UTC Dates (boundary conversion)
-      const realStart = toRealUtcDate(info.start);
-      const realEnd = toRealUtcDate(info.end);
-
-      const eventId = info.extendedProps.eventId as number;
-      await api.patch(`/db_api/unavailable_slot/${eventId}`, {
-        start_time: realStart.toISOString(),
-        end_time: realEnd.toISOString(),
-      });
-      showAlert('Slot resized successfully', 'success');
-    } catch (err) {
-      showAlert(extractApiError(err), 'danger');
-      console.error('[LawyerCalendar] Failed to resize slot:', err);
-      info.revert();
-    }
-  };
-
   return (
-    <div className={styles.wrapper}>
+    <div className={styles.wrapper} style={calendarVars}>
       <LawyerTopBar activeTab="schedule" />
       <div className={styles.container}>
         <div className={styles.header}>
-          <h1 className={styles.title}>My Calendar</h1>
+          <div>
+            <p style={{ fontSize: '0.7rem', textTransform: 'uppercase', letterSpacing: '0.18em', color: 'var(--cal-text-secondary)', margin: '0 0 6px' }}>
+              My Calendar
+            </p>
+            <h1 className={styles.title} style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontSize: '2.3rem', letterSpacing: '0.03em' }}>
+              Schedule
+            </h1>
+          </div>
           <button
             className={styles.addButton}
             onClick={() => {
@@ -413,18 +351,73 @@ const LawyerCalendar: React.FC = () => {
             </div>
           </div>
         ) : (
-          <div className={styles.calendarCard}>
-            <AppCalendar
-              mode="manage"
-              events={appCalendarEvents}
+          // Two-column body — minmax(0,1fr) + 320px rail — per the Lawyer
+          // View brief's §4 Schedule tab spec. MonthGrid/DayDetailRail are
+          // purpose-built (not AppCalendar); see their own file for why.
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 22, alignItems: 'start' }} className={styles.scheduleBody}>
+            <LawyerMonthGrid
+              events={events}
               holidays={holidays}
-              onVisibleRangeChange={onVisibleRangeChange}
-              onSelectSlot={handleSelectSlot}
-              onDateClick={handleDateClick}
+              selectedDate={viewSelectedDate}
+              onSelectDate={setViewSelectedDate}
               onEventClick={handleEventClick}
-              onEventDrop={handleEventDrop}
-              onEventResize={handleEventResize}
             />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
+              <LawyerDayDetailRail
+                selectedDate={viewSelectedDate}
+                events={events}
+                onEventClick={handleEventClick}
+              />
+
+              {pendingRequestCount > 0 && (
+                <div
+                  style={{
+                    background: 'var(--cal-surface)',
+                    border: '1px dashed var(--cal-border)',
+                    borderRadius: 16,
+                    padding: '15px 16px',
+                    fontSize: '0.7rem',
+                    color: 'var(--cal-text-secondary)',
+                    lineHeight: 1.6,
+                  }}
+                >
+                  {pendingRequestCount} pending request{pendingRequestCount === 1 ? '' : 's'} — confirm{' '}
+                  {pendingRequestCount === 1 ? 'it' : 'them'} from Home to lock the slot.
+                </div>
+              )}
+
+              {/* Real upcoming holidays — moved here from the Home tab, next
+                  to the calendar they actually block, rather than a separate
+                  card on the dashboard. */}
+              <div
+                style={{
+                  background: 'var(--cal-surface)',
+                  border: '1px solid var(--cal-border)',
+                  borderRadius: 16,
+                  boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
+                  padding: '18px',
+                }}
+              >
+                <p style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: '1.2rem', margin: '0 0 12px' }}>
+                  Upcoming Holidays
+                </p>
+                {holidays.filter((h) => new Date(h.date) >= viewSelectedDate).slice(0, 5).length > 0 ? (
+                  holidays
+                    .filter((h) => new Date(h.date) >= new Date())
+                    .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
+                    .slice(0, 5)
+                    .map((holiday, idx) => (
+                      <p key={idx} style={{ fontSize: '0.8rem', color: 'var(--cal-text)', margin: '0 0 8px' }}>
+                        {new Date(holiday.date).toLocaleDateString()} - {holiday.localName}
+                      </p>
+                    ))
+                ) : (
+                  <p style={{ fontSize: '0.8rem', color: 'var(--cal-text-secondary)', margin: 0 }}>
+                    No upcoming holidays in the next period
+                  </p>
+                )}
+              </div>
+            </div>
           </div>
         )}
 
@@ -519,14 +512,7 @@ const LawyerCalendar: React.FC = () => {
                             setStartHour(startHour.padStart(2, '0'));
                           }
                         }}
-                        style={{
-                          width: '60px',
-                          padding: '8px',
-                          fontSize: '14px',
-                          border: '1px solid #ddd',
-                          borderRadius: '4px',
-                          textAlign: 'center'
-                        }}
+                        style={timeInputStyle}
                         placeholder="HH"
                       />
                       <span style={{ fontSize: '18px', fontWeight: 'bold' }}>:</span>
@@ -544,44 +530,19 @@ const LawyerCalendar: React.FC = () => {
                             setStartMinute(startMinute.padStart(2, '0'));
                           }
                         }}
-                        style={{
-                          width: '60px',
-                          padding: '8px',
-                          fontSize: '14px',
-                          border: '1px solid #ddd',
-                          borderRadius: '4px',
-                          textAlign: 'center'
-                        }}
+                        style={timeInputStyle}
                         placeholder="MM"
                       />
                       <div style={{ display: 'flex', gap: '4px' }}>
                         <button
                           onClick={() => setStartPeriod('AM')}
-                          style={{
-                            padding: '8px 16px',
-                            fontSize: '14px',
-                            border: '1px solid #ddd',
-                            borderRadius: '4px',
-                            backgroundColor: startPeriod === 'AM' ? '#007bff' : '#fff',
-                            color: startPeriod === 'AM' ? '#fff' : '#333',
-                            cursor: 'pointer',
-                            fontWeight: startPeriod === 'AM' ? 'bold' : 'normal'
-                          }}
+                          style={periodButtonStyle(startPeriod === 'AM')}
                         >
                           AM
                         </button>
                         <button
                           onClick={() => setStartPeriod('PM')}
-                          style={{
-                            padding: '8px 16px',
-                            fontSize: '14px',
-                            border: '1px solid #ddd',
-                            borderRadius: '4px',
-                            backgroundColor: startPeriod === 'PM' ? '#007bff' : '#fff',
-                            color: startPeriod === 'PM' ? '#fff' : '#333',
-                            cursor: 'pointer',
-                            fontWeight: startPeriod === 'PM' ? 'bold' : 'normal'
-                          }}
+                          style={periodButtonStyle(startPeriod === 'PM')}
                         >
                           PM
                         </button>
@@ -607,14 +568,7 @@ const LawyerCalendar: React.FC = () => {
                             setEndHour(endHour.padStart(2, '0'));
                           }
                         }}
-                        style={{
-                          width: '60px',
-                          padding: '8px',
-                          fontSize: '14px',
-                          border: '1px solid #ddd',
-                          borderRadius: '4px',
-                          textAlign: 'center'
-                        }}
+                        style={timeInputStyle}
                         placeholder="HH"
                       />
                       <span style={{ fontSize: '18px', fontWeight: 'bold' }}>:</span>
@@ -632,44 +586,19 @@ const LawyerCalendar: React.FC = () => {
                             setEndMinute(endMinute.padStart(2, '0'));
                           }
                         }}
-                        style={{
-                          width: '60px',
-                          padding: '8px',
-                          fontSize: '14px',
-                          border: '1px solid #ddd',
-                          borderRadius: '4px',
-                          textAlign: 'center'
-                        }}
+                        style={timeInputStyle}
                         placeholder="MM"
                       />
                       <div style={{ display: 'flex', gap: '4px' }}>
                         <button
                           onClick={() => setEndPeriod('AM')}
-                          style={{
-                            padding: '8px 16px',
-                            fontSize: '14px',
-                            border: '1px solid #ddd',
-                            borderRadius: '4px',
-                            backgroundColor: endPeriod === 'AM' ? '#007bff' : '#fff',
-                            color: endPeriod === 'AM' ? '#fff' : '#333',
-                            cursor: 'pointer',
-                            fontWeight: endPeriod === 'AM' ? 'bold' : 'normal'
-                          }}
+                          style={periodButtonStyle(endPeriod === 'AM')}
                         >
                           AM
                         </button>
                         <button
                           onClick={() => setEndPeriod('PM')}
-                          style={{
-                            padding: '8px 16px',
-                            fontSize: '14px',
-                            border: '1px solid #ddd',
-                            borderRadius: '4px',
-                            backgroundColor: endPeriod === 'PM' ? '#007bff' : '#fff',
-                            color: endPeriod === 'PM' ? '#fff' : '#333',
-                            cursor: 'pointer',
-                            fontWeight: endPeriod === 'PM' ? 'bold' : 'normal'
-                          }}
+                          style={periodButtonStyle(endPeriod === 'PM')}
                         >
                           PM
                         </button>
@@ -722,7 +651,7 @@ const LawyerCalendar: React.FC = () => {
                 <button
                   className={styles.submitButton}
                   onClick={handleConfirmDelete}
-                  style={{ backgroundColor: '#dc3545' }}
+                  style={{ backgroundColor: theme.palette.error.main }}
                 >
                   Cancel Slot
                 </button>
@@ -731,17 +660,6 @@ const LawyerCalendar: React.FC = () => {
           </div>
         )}
 
-        {/* Legend */}
-        <div className={styles.legend}>
-          <div className={styles.legendItem}>
-            <div className={`${styles.legendColor} ${styles.bookedColor}`}></div>
-            <span>Booked</span>
-          </div>
-          <div className={styles.legendItem}>
-            <div className={`${styles.legendColor} ${styles.unavailableColor}`}></div>
-            <span>Unavailable</span>
-          </div>
-        </div>
       </div>
     </div>
   );
