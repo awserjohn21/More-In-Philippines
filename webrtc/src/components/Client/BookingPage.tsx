@@ -23,12 +23,11 @@ import { PAYWALL_SERVER_URL } from '../../config/api';
 import { DEFAULT_RELAYS } from '../Utils/NostrUtilsGlobal';
 import { useHolidays } from '../Calendar/useHolidays';
 import { detectUserCountry } from '../Calendar/timezone';
-import AppCalendar from '../Calendar/AppCalendar';
-import { unavailableSlotToEvent } from '../Calendar/types';
+import MiniCalendar from './Calendar/MiniCalendar';
 import type { UnavailableSlot, UnavailableSlotsWithNpub } from './Calendar/NostrCalendar';
 import { fetchLawyerNostrCalendarEvents } from './Calendar/NostrCalendar';
 import {
-  getAvailableSlotsForDate,
+  getAllSlotsForDate,
   getAvailabilityIndicator,
   type TimeSlot,
 } from './Calendar/bookingAvailability';
@@ -80,7 +79,10 @@ export default function BookingPage() {
   const [slotsError, setSlotsError] = useState<string | null>(null);
   const { holidays } = useHolidays(detectUserCountry() ?? 'PH');
 
-  const [selectedDate, setSelectedDate] = useState<Date | null>(null);
+  // Defaults to today so the time-slot list is populated immediately
+  // alongside the calendar, rather than staying empty until a date is
+  // clicked — unavailable slots still show, just struck through.
+  const [selectedDate, setSelectedDate] = useState<Date | null>(() => new Date());
   const [selectedSlot, setSelectedSlot] = useState<TimeSlot | null>(null);
   const [notes, setNotes] = useState('');
 
@@ -131,9 +133,8 @@ export default function BookingPage() {
     );
   }
 
-  const dayEvents = unavailableSlots.map(unavailableSlotToEvent);
-  const availableSlotsForSelectedDate = selectedDate
-    ? getAvailableSlotsForDate(selectedDate, unavailableSlots, holidays)
+  const allSlotsForSelectedDate = selectedDate
+    ? getAllSlotsForDate(selectedDate, unavailableSlots, holidays)
     : [];
 
   const bookingSummary = selectedDate && selectedSlot
@@ -225,15 +226,22 @@ export default function BookingPage() {
             )}
             {!slotsLoading && slotsError && <Alert severity="error">{slotsError}</Alert>}
             {!slotsLoading && !slotsError && (
-              <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 4 }}>
+              <Box
+                sx={{
+                  display: 'grid',
+                  gridTemplateColumns: '1fr',
+                  gap: 4,
+                  // Exact ~720px stack breakpoint per the Client-View brief's
+                  // mobile spec — not one of MUI's default breakpoints.
+                  '@media (min-width:720px)': { gridTemplateColumns: '1fr 1fr' },
+                }}
+              >
                 <Box>
                   <Typography variant="overline" color="text.secondary">Select a date</Typography>
-                  <AppCalendar
-                    mode="book"
-                    initialView="dayGridMonth"
-                    events={dayEvents}
-                    getDayAvailability={(date) => getAvailabilityIndicator(date, unavailableSlots, holidays)}
-                    onDateClick={(date) => {
+                  <MiniCalendar
+                    selectedDate={selectedDate}
+                    getDayAvailability={(date: Date) => getAvailabilityIndicator(date, unavailableSlots, holidays)}
+                    onSelectDate={(date: Date) => {
                       setSelectedDate(date);
                       setSelectedSlot(null);
                     }}
@@ -241,16 +249,16 @@ export default function BookingPage() {
                 </Box>
                 <Box>
                   <Typography variant="overline" color="text.secondary">
-                    Select a time {!selectedDate && '— pick a date first'}
+                    Select a time
                   </Typography>
                   {selectedDate && (
                     <Box sx={{ mt: 1, mb: 2 }}>
-                      {availableSlotsForSelectedDate.length === 0 ? (
+                      {allSlotsForSelectedDate.length === 0 ? (
                         <Typography variant="body2" color="text.secondary">No open slots this day.</Typography>
                       ) : (
                         [
-                          { label: 'Morning', slots: availableSlotsForSelectedDate.filter((s) => s.startTime.getHours() < 12) },
-                          { label: 'Afternoon', slots: availableSlotsForSelectedDate.filter((s) => s.startTime.getHours() >= 12) },
+                          { label: 'Morning', slots: allSlotsForSelectedDate.filter((s: TimeSlot) => s.startTime.getHours() < 12) },
+                          { label: 'Afternoon', slots: allSlotsForSelectedDate.filter((s: TimeSlot) => s.startTime.getHours() >= 12) },
                         ]
                           .filter((group) => group.slots.length > 0)
                           .map((group) => (
@@ -263,17 +271,25 @@ export default function BookingPage() {
                                 {group.label}
                               </Typography>
                               <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1 }}>
-                                {group.slots.map((slot) => (
-                                  <Button
-                                    key={slot.id}
-                                    size="small"
-                                    variant={selectedSlot?.id === slot.id ? 'contained' : 'outlined'}
-                                    onClick={() => setSelectedSlot(slot)}
-                                    sx={{ justifyContent: 'flex-start' }}
-                                  >
-                                    {slot.display}
-                                  </Button>
-                                ))}
+                                {group.slots.map((slot: TimeSlot) => {
+                                  const isSelected = selectedSlot?.id === slot.id;
+                                  const isTaken = !slot.available;
+                                  return (
+                                    <Button
+                                      key={slot.id}
+                                      size="small"
+                                      disabled={isTaken}
+                                      variant={isSelected ? 'contained' : 'outlined'}
+                                      onClick={() => setSelectedSlot(slot)}
+                                      sx={{
+                                        justifyContent: 'flex-start',
+                                        textDecoration: isTaken ? 'line-through' : 'none',
+                                      }}
+                                    >
+                                      {slot.display}
+                                    </Button>
+                                  );
+                                })}
                               </Box>
                             </Box>
                           ))
@@ -294,7 +310,18 @@ export default function BookingPage() {
               </Box>
             )}
 
-            <Box sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 1.5, mt: 4, pt: 2, borderTop: '1px solid', borderColor: 'divider' }}>
+            <Box
+              sx={{
+                display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 1.5,
+                mt: 4, pt: 2, pb: 2, px: 2, mx: -2,
+                borderTop: '1px solid', borderColor: 'divider',
+                // Sticky footer on mobile (per the brief's mobile spec) so the
+                // Continue action stays reachable without scrolling past the
+                // calendar/slot list; reverts to a plain static bar at ~720px+.
+                position: 'sticky', bottom: 0, bgcolor: 'background.paper', zIndex: 1,
+                '@media (min-width:720px)': { position: 'static', bgcolor: 'transparent', px: 0, mx: 0, pb: 0 },
+              }}
+            >
               <Typography variant="body2" color="text.secondary" sx={{ flex: 1, minWidth: 0 }}>
                 {selectedDate && selectedSlot ? bookingSummary : 'Choose a date and time'}
               </Typography>

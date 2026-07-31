@@ -93,6 +93,27 @@ export function getAvailableSlotsForDate(
   return allSlots.filter((slot) => !isSlotUnavailable(slot.startTime, slot.endTime, unavailableSlots));
 }
 
+/**
+ * Same real slots as getAvailableSlotsForDate, but taken ones are marked
+ * (available: false) instead of filtered out — needed to render the
+ * available/selected/taken time-slot states from the Client View brief,
+ * which requires *showing* taken slots (struck through), not hiding them.
+ */
+export function getAllSlotsForDate(
+  date: Date,
+  unavailableSlots: UnavailableSlot[],
+  holidays: PublicHoliday[]
+): TimeSlot[] {
+  const allSlots = generateDayTimeSlots(date);
+  if (isDayCompletelyUnavailable(date, unavailableSlots, holidays)) {
+    return allSlots.map((slot) => ({ ...slot, available: false }));
+  }
+  return allSlots.map((slot) => ({
+    ...slot,
+    available: !isSlotUnavailable(slot.startTime, slot.endTime, unavailableSlots),
+  }));
+}
+
 export function getAvailabilityIndicator(
   date: Date,
   unavailableSlots: UnavailableSlot[],
