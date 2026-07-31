@@ -186,6 +186,28 @@ export default function LawyerMonthGrid({
                 </Box>
               </Box>
 
+              {holiday && (
+                <Box
+                  title={holiday.localName}
+                  sx={{
+                    fontSize: '0.68rem',
+                    fontWeight: 600,
+                    bgcolor: (t) => alpha(t.palette.warning.main, t.palette.mode === 'dark' ? 0.22 : 0.16),
+                    border: '1px solid',
+                    borderColor: 'warning.main',
+                    borderRadius: 1,
+                    px: 0.75,
+                    py: '4px',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    color: 'text.primary',
+                  }}
+                >
+                  {holiday.localName}
+                </Box>
+              )}
+
               {visibleEvents.map((e) => (
                 <Box
                   key={e.id}
@@ -252,15 +274,19 @@ export default function LawyerMonthGrid({
 export function LawyerDayDetailRail({
   selectedDate,
   events,
+  holidays,
   onEventClick,
 }: {
   selectedDate: Date;
   events: CalendarEvent[];
+  /** Real public-holiday data (useHolidays) — shown as an all-day entry, same source LawyerMonthGrid uses. */
+  holidays: PublicHoliday[];
   onEventClick: (event: CalendarEvent) => void;
 }) {
   const dayEvents = events
     .filter((e) => isSameDay(new Date(e.start_time), selectedDate))
     .sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime());
+  const holiday = holidayOn(selectedDate, holidays);
 
   return (
     <Box
@@ -283,6 +309,30 @@ export function LawyerDayDetailRail({
       </Typography>
 
       <Box sx={{ mt: 2, display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+        {holiday && (
+          <Box
+            sx={{
+              bgcolor: (t) => alpha(t.palette.warning.main, t.palette.mode === 'dark' ? 0.22 : 0.16),
+              borderLeft: '3px solid',
+              borderColor: 'warning.main',
+              borderRadius: 1,
+              p: '10px 12px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 1.25,
+            }}
+          >
+            <Typography variant="caption" color="text.secondary" sx={{ minWidth: 52 }}>
+              All day
+            </Typography>
+            <Box sx={{ flex: 1, minWidth: 0 }}>
+              <Typography variant="body2" noWrap sx={{ fontWeight: 500 }}>
+                {holiday.localName}
+              </Typography>
+            </Box>
+            <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: 'warning.main', flexShrink: 0 }} />
+          </Box>
+        )}
         {dayEvents.length === 0 ? (
           <Typography variant="body2" color="text.disabled" sx={{ py: 1.75 }}>
             No consultations this day.

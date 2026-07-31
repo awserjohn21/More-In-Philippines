@@ -370,6 +370,7 @@ const LawyerCalendar: React.FC = () => {
               <LawyerDayDetailRail
                 selectedDate={viewSelectedDate}
                 events={events}
+                holidays={holidays}
                 onEventClick={handleEventClick}
               />
 
