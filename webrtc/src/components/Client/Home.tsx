@@ -236,7 +236,7 @@ function UpcomingRibbon() {
         <JoinSessionPreview
           open={previewOpen}
           room={cons.room}
-          lawyerName={cons.lawyerName}
+          counterpartName={cons.lawyerName}
           date={cons.date}
           time={cons.time}
           onClose={() => setPreviewOpen(false)}
@@ -553,7 +553,7 @@ export function ConsultationCard({ consultation }: { consultation: Consultation 
         <JoinSessionPreview
           open={previewOpen}
           room={consultation.room}
-          lawyerName={consultation.lawyerName}
+          counterpartName={consultation.lawyerName}
           date={consultation.date}
           time={consultation.time}
           onClose={() => setPreviewOpen(false)}

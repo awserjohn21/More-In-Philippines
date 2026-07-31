@@ -11,6 +11,7 @@ import { clearNamespacedAccountInfo } from "../Utils/AuthContext"
 import { showAlert } from "../Utils/AlertContext"
 import LawyerTopBar from "./LawyerTopBar"
 import { AccentCard, StatusChip } from "../Utils/LawyerPrimitives"
+import JoinSessionPreview, { readAlwaysShowPreference } from "../Video/JoinSessionPreview"
 
 const MAX_USERS = 5;
 
@@ -55,7 +56,7 @@ const AdminMain = () => {
     // non-auth error path still has somewhere to go; surfacing it again is a follow-up.
     const [, setFetchError] = useState<string | null>(null)
     const redirectedRef = useRef(false)
-
+    const [previewOpen, setPreviewOpen] = useState(false)
 
     useEffect(() => {
         const tick = setInterval(() => setNow(new Date()), 1000)
@@ -306,13 +307,26 @@ const AdminMain = () => {
                                         <Button
                                             variant={room.user_count >= MAX_USERS ? "outlined" : "contained"}
                                             disabled={room.user_count >= MAX_USERS}
-                                            onClick={() => navigate(`/session/${room.room_id.toString()}?role=admin`)}
+                                            onClick={() => {
+                                                if (readAlwaysShowPreference()) setPreviewOpen(true);
+                                                else navigate(`/session/${room.room_id.toString()}?role=admin`);
+                                            }}
                                         >
                                             {room.user_count >= MAX_USERS ? "Full" : "Join Session"}
                                         </Button>
                                     </CardContent>
                                 </AccentCard>
-                            ) : (
+                            ) : null}
+                            {room && room.active && (
+                                <JoinSessionPreview
+                                    open={previewOpen}
+                                    room={room.room_id.toString()}
+                                    counterpartName={room.host}
+                                    viewerRole="lawyer"
+                                    onClose={() => setPreviewOpen(false)}
+                                />
+                            )}
+                            {!(room && room.active) && (
                                 <Typography variant="body2" color="text.disabled" sx={{ mb: 1.75 }}>
                                     No client is waiting right now.
                                 </Typography>

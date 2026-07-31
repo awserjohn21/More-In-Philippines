@@ -25,10 +25,19 @@ import { getNamespacedAccountInfo } from "../Utils/AuthContext";
 interface JoinSessionPreviewProps {
   open: boolean;
   room: string;
-  lawyerName?: string;
+  /** Display name of the OTHER party in the call (the lawyer, from a client's
+   *  view; the client, from a lawyer's view) — never the viewer's own name. */
+  counterpartName?: string;
   date?: string;
   time?: string;
   onClose: () => void;
+  /** Whose pre-join experience this is. Defaults to 'client' (original,
+   *  unchanged behavior: "Atty. {counterpartName}" title, client auth
+   *  namespace for own-name prefetch, plain /session/:room navigate).
+   *  'lawyer' drops the "Atty." prefix (the counterpart here is a client),
+   *  reads the lawyer auth namespace instead, and appends ?role=admin so
+   *  SessionPage.tsx takes its existing admin path. */
+  viewerRole?: 'client' | 'lawyer';
 }
 
 const ALWAYS_SHOW_KEY = "session.alwaysShowPreview";
@@ -55,7 +64,7 @@ const writeAlwaysShowPreference = (value: boolean) => {
  * the display name to the same sessionStorage key SessionPage.tsx reads, so the
  * real /session/:room page (unchanged) skips its own name dialog on arrival.
  */
-export default function JoinSessionPreview({ open, room, lawyerName, date, time, onClose }: JoinSessionPreviewProps) {
+export default function JoinSessionPreview({ open, room, counterpartName, date, time, onClose, viewerRole = 'client' }: JoinSessionPreviewProps) {
   const navigate = useNavigate();
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -201,7 +210,7 @@ export default function JoinSessionPreview({ open, room, lawyerName, date, time,
     if (!open) return;
     const stored = readStoredUserName(room);
     if (stored) return;
-    const accountInfo = getNamespacedAccountInfo("client");
+    const accountInfo = getNamespacedAccountInfo(viewerRole);
     const hexPubkey = accountInfo?.pubkey as string | undefined;
     if (!hexPubkey) return;
     fetchMetadata(hexPubkey)
@@ -210,12 +219,12 @@ export default function JoinSessionPreview({ open, room, lawyerName, date, time,
         if (name?.trim()) writeStoredUserName(room, name.trim());
       })
       .catch(() => { /* silent fallback — SessionPage's own dialog asks if this never resolves */ });
-  }, [open, room]);
+  }, [open, room, viewerRole]);
 
   const handleStart = () => {
     writeAlwaysShowPreference(alwaysShow);
     stopStream();
-    navigate(`/session/${room}`);
+    navigate(`/session/${room}${viewerRole === 'lawyer' ? '?role=admin' : ''}`);
   };
 
   return (
@@ -228,7 +237,7 @@ export default function JoinSessionPreview({ open, room, lawyerName, date, time,
     >
       <Box sx={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 1, px: 4, pt: 3 }}>
         <Typography variant="h6" sx={{ fontWeight: 600, flex: 1, minWidth: 0 }}>
-          Virtual Consultation{lawyerName ? ` · Atty. ${lawyerName}` : ""}
+          Virtual Consultation{counterpartName ? ` · ${viewerRole === 'lawyer' ? '' : 'Atty. '}${counterpartName}` : ""}
         </Typography>
         <IconButton onClick={onClose} sx={{ color: "rgba(251,243,234,0.7)", flexShrink: 0 }}>
           <CloseIcon />

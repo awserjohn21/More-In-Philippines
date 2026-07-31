@@ -74,7 +74,7 @@ function UpNextCard({ consultation }: { consultation: Consultation }) {
         <JoinSessionPreview
           open={previewOpen}
           room={consultation.room}
-          lawyerName={consultation.lawyerName}
+          counterpartName={consultation.lawyerName}
           date={consultation.date}
           time={consultation.time}
           onClose={() => setPreviewOpen(false)}
