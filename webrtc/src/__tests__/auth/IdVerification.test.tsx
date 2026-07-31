@@ -56,7 +56,7 @@ describe('IdVerification (IBP QR-scan step)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Verify' }));
 
     expect(mockedShowAlert).toHaveBeenCalledWith(
-      'Please select a close-up photo of the QR code first',
+      'Please take or upload a close-up photo of the QR code first',
       'warning'
     );
     expect(mockedApi.post).not.toHaveBeenCalled();
