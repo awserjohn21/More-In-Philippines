@@ -65,10 +65,10 @@ const TRANSITION = "transform 620ms cubic-bezier(0.22, 1, 0.36, 1), opacity 620m
  * mockup (photo-left header, gradient top-bar, uppercase CTA) but shows only
  * backed data: photo, name, city. Fabricated mockup fields (availability pill,
  * practice tags, distance, category chips) are intentionally omitted until the
- * backend supplies them. "Book consultation" routes to `/book/:lawyerId`
- * (`ProtectedRoute` gates unauthenticated visitors to `/login`; an already
- * logged-in client goes straight through instead of bouncing off `/login`'s
- * own guest-only redirect).
+ * backend supplies them. "Book consultation" routes to `/lawyers` — the same
+ * destination as the top nav's "Browse Attorneys" — rather than straight to
+ * `/book/:lawyerId`, so a landing-page visitor picks (and gets full details
+ * on) a real attorney from the directory before hitting the booking flow.
  *
  * Navigation is continuous/circular via modulo arithmetic over a single
  * `activeIndex` — clicking either arrow endlessly advances/retreats without
@@ -224,9 +224,6 @@ export default function CounselCarousel() {
     position: "relative",
     width: "100%",
     minHeight: CARD_H + 40,
-    // Clips peeking neighbor cards at the viewport edge instead of letting
-    // them push the page into horizontal scroll on narrow screens.
-    overflow: "hidden",
   } as const;
 
   const renderCardContent = (c: Counsel) => (
@@ -266,11 +263,7 @@ export default function CounselCarousel() {
           variant="contained"
           fullWidth
           disabled={c.isPlaceholder}
-          onClick={() =>
-            navigate(`/book/${c.id}`, {
-              state: { lawyer: { id: c.id, name: c.name, npub: c.npub, address: c.location, image: c.image } },
-            })
-          }
+          onClick={() => navigate("/lawyers")}
           sx={{ textTransform: "uppercase", fontWeight: 600, letterSpacing: "0.04em", borderRadius: 999 }}
         >
           Book consultation
@@ -304,7 +297,11 @@ export default function CounselCarousel() {
         </>
       )}
 
-      <Box sx={{ position: "relative", width: "100%", height: CARD_H }}>
+      {/* Clips peeking neighbor cards at the viewport edge instead of letting
+          them push the page into horizontal scroll on narrow screens — scoped
+          to just the card fan-out, not the whole stage, so the nav arrows
+          (siblings, positioned slightly outside this box) aren't clipped too. */}
+      <Box sx={{ position: "relative", width: "100%", height: CARD_H, overflow: "hidden" }}>
         {phase === "loading"
           ? [0, 1, 2].map((offset) => {
               // Static 3-slot fan (center + one each side) while data loads —
