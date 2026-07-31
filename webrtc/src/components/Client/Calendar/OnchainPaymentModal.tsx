@@ -1,7 +1,22 @@
 // OnchainPaymentModal.tsx
 import { useState, useEffect, useRef } from 'react';
 import confetti from 'canvas-confetti';
-import { Copy, Check, ExternalLink, Loader2, CheckCircle2, Clock, AlertCircle, Bitcoin, History, RefreshCw, ArrowLeft } from 'lucide-react';
+import {
+  Dialog, DialogTitle, DialogContent, IconButton, Box, Typography, Card, CardContent,
+  CardActionArea, Button, Stack, Alert, TextField, Checkbox, FormControlLabel,
+  CircularProgress, LinearProgress, Link, InputAdornment,
+} from '@mui/material';
+import CloseIcon from '@mui/icons-material/Close';
+import CurrencyBitcoinIcon from '@mui/icons-material/CurrencyBitcoin';
+import ContentCopyIcon from '@mui/icons-material/ContentCopy';
+import CheckIcon from '@mui/icons-material/Check';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
+import AccessTimeIcon from '@mui/icons-material/AccessTime';
+import HistoryIcon from '@mui/icons-material/History';
+import RefreshIcon from '@mui/icons-material/Refresh';
+import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import CheckCircleIcon from '@mui/icons-material/CheckCircle';
+import ErrorIcon from '@mui/icons-material/Error';
 import { PAYWALL_SERVER_URL } from '../../../config/api';
 import { showAlert } from '../../Utils/AlertContext';
 
@@ -318,68 +333,67 @@ export default function OnchainPaymentModal({
 
   if (!isOpen) return null;
 
-  const canClose = 
-    step === 'agreement' || 
-    step === 'history' || 
-    step === 'success' || 
+  const canClose =
+    step === 'agreement' ||
+    step === 'history' ||
+    step === 'success' ||
     step === 'expired' ||
     step === 'address-display' ||
     step === 'confirming';
 
-  // Simple two-state bar: detected → paid
+  // Two-state progress bar: detected → confirmed
   const renderProgressBar = () => {
     if (!status?.txid) return null;
     const hasForwardError = !!(status.forward_error && status.paid);
     const percentage = status.paid ? 100 : 33;
     const label = hasForwardError ? 'STUCK - Forward Failed' :
       status.paid ? 'Payment Confirmed!' : 'Transaction Detected';
+    const barColor: 'error' | 'success' | 'primary' = hasForwardError ? 'error' : status.paid ? 'success' : 'primary';
 
     return (
-      <div style={{ marginBottom: '1rem' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-          <span style={{ fontSize: '13px', fontWeight: 600, color: hasForwardError ? '#dc2626' : '#374151' }}>
+      <Box>
+        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 0.5 }}>
+          <Typography variant="caption" sx={{ fontWeight: 600 }} color={hasForwardError ? 'error' : 'text.primary'}>
             Status {hasForwardError && '⚠️'}
-          </span>
-          <span style={{ fontSize: '12px', color: hasForwardError ? '#dc2626' : '#6b7280' }}>{label}</span>
-        </div>
-        <div style={{ width: '100%', backgroundColor: '#e5e7eb', borderRadius: '9999px', height: '8px', overflow: 'hidden' }}>
-          <div style={{ 
-            height: '100%', 
-            background: hasForwardError 
-              ? 'linear-gradient(to right, #dc2626, #ef4444)' 
-              : status.paid
-                ? 'linear-gradient(to right, #3b82f6, #22c55e)'
-                : '#3b82f6',
-            transition: 'all 0.5s ease-out', 
-            width: `${percentage}%` 
-          }} />
-        </div>
-        <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '0.25rem', fontSize: '11px', color: '#6b7280' }}>
-          <span>Detected</span>
-          <span style={{ color: status.paid ? '#22c55e' : '#6b7280', fontWeight: status.paid ? 600 : 400 }}>Confirmed</span>
-        </div>
-      </div>
+          </Typography>
+          <Typography variant="caption" color={hasForwardError ? 'error' : 'text.secondary'}>{label}</Typography>
+        </Box>
+        <LinearProgress variant="determinate" value={percentage} color={barColor} sx={{ height: 8, borderRadius: 1 }} />
+        <Box sx={{ display: 'flex', justifyContent: 'space-between', mt: 0.5 }}>
+          <Typography variant="caption" color="text.secondary">Detected</Typography>
+          <Typography variant="caption" color={status.paid ? 'success.main' : 'text.secondary'} sx={{ fontWeight: status.paid ? 600 : 400 }}>Confirmed</Typography>
+        </Box>
+      </Box>
     );
   };
 
   const renderRefreshButton = () => (
-    <button
+    <Button
+      variant="contained"
+      fullWidth
       onClick={checkPaymentStatus}
       disabled={isRefreshing}
-      style={{
-        width: '100%', padding: '12px', background: '#2563eb', borderRadius: '0px',
-        color: 'white', fontWeight: 600, border: 'none',
-        cursor: isRefreshing ? 'not-allowed' : 'pointer',
-        fontSize: '13px', display: 'flex', alignItems: 'center', justifyContent: 'center',
-        gap: '8px', marginLeft: '0px', transition: 'background 0.2s',
-        opacity: isRefreshing ? 0.7 : 1,
-      }}
-      onMouseEnter={(e) => { if (!isRefreshing) (e.currentTarget as HTMLButtonElement).style.background = '#1e4ec9'; }}
-      onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = '#2563eb'; }}
+      startIcon={isRefreshing ? <CircularProgress size={16} color="inherit" /> : <RefreshIcon />}
     >
-      <RefreshCw style={{ width: '15px', height: '15px', animation: isRefreshing ? 'spin 1s linear infinite' : 'none' }} />
       {isRefreshing ? 'Refreshing…' : 'Refresh Status'}
-    </button>
+    </Button>
+  );
+
+  // Transaction-ID link, shared by confirming + success screens.
+  const renderTxidLink = (txid: string) => (
+    <Link
+      href={`https://mempool.space/testnet/tx/${txid}`}
+      target="_blank"
+      rel="noopener noreferrer"
+      sx={{
+        display: 'flex', alignItems: 'center', gap: 0.5, fontFamily: 'monospace',
+        fontSize: '0.72rem', wordBreak: 'break-all', border: 1, borderColor: 'divider',
+        borderRadius: 1, p: 1, textDecoration: 'none', bgcolor: 'background.paper',
+      }}
+    >
+      <Box component="span" sx={{ flex: 1 }}>{txid}</Box>
+      <OpenInNewIcon sx={{ fontSize: 14, flexShrink: 0 }} />
+    </Link>
   );
 
   // Show exactly 3 cards then scroll — 68px card + 8px gap each, plus half a 4th card as peek
@@ -389,493 +403,385 @@ export default function OnchainPaymentModal({
   const historyMaxHeight = CARD_HEIGHT * HISTORY_PREVIEW + CARD_GAP * (HISTORY_PREVIEW - 1) + CARD_HEIGHT * 0.5;
 
   return (
-    <>
-      <div 
-        style={{
-          position: 'fixed', inset: 0, background: 'rgba(0, 0, 0, 0.6)',
-          backdropFilter: 'blur(2px)', display: 'flex', alignItems: 'center',
-          justifyContent: 'center', zIndex: 10000, animation: 'fadeIn 0.3s ease-out'
-        }}
-        onClick={() => { if (canClose) handleClose(); }}
-      >
-        <div 
-          style={{
-            background: '#fff', width: '100%', maxWidth: '480px', maxHeight: '90vh',
-            overflowY: 'auto', padding: 0, boxShadow: '0 20px 50px rgba(0,0,0,0.3)',
-            position: 'relative', animation: 'slideUp 0.3s ease-out'
-          }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          {/* Header */}
-          <div style={{
-            position: 'sticky', top: 0, background: '#2563eb', padding: '16px 20px',
-            display: 'flex', justifyContent: 'space-between', alignItems: 'center', zIndex: 10
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <Bitcoin style={{ width: '24px', height: '24px', color: 'white' }} />
-              <h2 style={{ fontSize: '16px', fontWeight: 600, color: 'white', margin: 0 }}>Bitcoin Payment</h2>
-            </div>
-            <button
-              onClick={handleClose}
-              disabled={!canClose}
-              style={{
-                color: canClose ? 'white' : 'rgba(255, 255, 255, 0.5)',
-                backgroundColor: 'transparent', border: 'none',
-                cursor: canClose ? 'pointer' : 'not-allowed',
-                padding: '4px', fontSize: '20px', lineHeight: 1, opacity: canClose ? 1 : 0.5
-              }}
-              title={canClose ? 'Close' : 'Please wait...'}
-            >
-              ×
-            </button>
-          </div>
+    <Dialog open={isOpen} onClose={() => { if (canClose) handleClose(); }} maxWidth="sm" fullWidth>
+      <DialogTitle sx={{ fontWeight: 700, pr: 6 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+          <CurrencyBitcoinIcon color="warning" />
+          Bitcoin Payment
+        </Box>
+        <IconButton onClick={handleClose} disabled={!canClose} sx={{ position: 'absolute', right: 8, top: 8 }}>
+          <CloseIcon />
+        </IconButton>
+      </DialogTitle>
 
-          {/* Content */}
-          <div style={{ padding: '24px' }}>
+      <DialogContent dividers>
 
-            {/* HISTORY */}
-            {step === 'history' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                <button
-                  onClick={() => setStep('agreement')}
-                  style={{
-                    display: 'flex', alignItems: 'center', gap: '6px',
-                    background: 'none', border: 'none', cursor: 'pointer',
-                    color: '#2563eb', fontSize: '13px', fontWeight: 600,
-                    padding: '0', alignSelf: 'flex-start',
-                  }}
-                >
-                  <ArrowLeft style={{ width: '15px', height: '15px' }} />
-                  Back
-                </button>
+        {/* HISTORY */}
+        {step === 'history' && (
+          <Stack spacing={2}>
+            <Button startIcon={<ArrowBackIcon />} onClick={() => setStep('agreement')} sx={{ alignSelf: 'flex-start' }}>
+              Back
+            </Button>
+            <Box sx={{ textAlign: 'center' }}>
+              <HistoryIcon color="primary" sx={{ fontSize: 48, mb: 1 }} />
+              <Typography variant="h6">Payment History</Typography>
+              <Typography variant="body2" color="text.secondary">
+                {previousPayments.length > 0
+                  ? `${previousPayments.length} transaction${previousPayments.length !== 1 ? 's' : ''} found`
+                  : 'Your Bitcoin payments for this lawyer'}
+              </Typography>
+            </Box>
 
-                <div style={{ textAlign: 'center' }}>
-                  <History style={{ width: '48px', height: '48px', color: '#2563eb', margin: '0 auto 12px' }} />
-                  <h3 style={{ fontSize: '16px', fontWeight: 600, color: '#111827', margin: 0 }}>Payment History</h3>
-                  <p style={{ fontSize: '13px', color: '#6b7280', marginTop: '8px' }}>
-                    {previousPayments.length > 0
-                      ? `${previousPayments.length} transaction${previousPayments.length !== 1 ? 's' : ''} found`
-                      : 'Your Bitcoin payments for this lawyer'}
-                  </p>
-                </div>
-
-                {loadingHistory ? (
-                  <div style={{ textAlign: 'center', padding: '24px' }}>
-                    <Loader2 style={{ width: '32px', height: '32px', animation: 'spin 1s linear infinite', margin: '0 auto', color: '#2563eb' }} />
-                  </div>
-                ) : previousPayments.length === 0 ? (
-                  <div style={{ textAlign: 'center', padding: '24px', background: '#f9fafb', border: '1px solid #e5e7eb' }}>
-                    <p style={{ color: '#6b7280', fontSize: '13px', margin: 0 }}>No previous payments found</p>
-                  </div>
-                ) : (
-                  <div style={{
-                    display: 'flex', flexDirection: 'column', gap: `${CARD_GAP}px`,
-                    maxHeight: `${historyMaxHeight}px`,
-                    overflowY: 'auto',
-                    paddingRight: '2px',
-                  }}>
-                    {previousPayments.map((payment) => {
-                      const hasError = !!(payment.forward_error && payment.paid);
-                      const isPaid = payment.paid;
-                      return (
-                        <div
-                          key={payment.payment_id}
-                          onClick={() => loadPaymentById(payment.payment_id)}
-                          style={{
-                            minHeight: `${CARD_HEIGHT - 8}px`,
-                            padding: '12px', background: 'white', border: '1px solid #e5e7eb',
-                            cursor: 'pointer', transition: 'all 0.2s', flexShrink: 0,
-                            borderLeft: `4px solid ${
-                              hasError ? '#dc2626' :
-                              isPaid ? '#16a34a' :
-                              payment.txid ? '#3b82f6' : '#9ca3af'
-                            }`
-                          }}
-                          onMouseEnter={(e) => e.currentTarget.style.background = '#f9fafb'}
-                          onMouseLeave={(e) => e.currentTarget.style.background = 'white'}
-                        >
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                            <span style={{ fontSize: '12px', fontWeight: 600, color: '#111827' }}>Payment #{payment.payment_id}</span>
-                            <span style={{
-                              fontSize: '11px', fontWeight: 600,
-                              color: hasError ? '#dc2626' : isPaid ? '#16a34a' : payment.txid ? '#2563eb' : '#9ca3af'
-                            }}>
+            {loadingHistory ? (
+              <Box sx={{ textAlign: 'center', py: 3 }}><CircularProgress /></Box>
+            ) : previousPayments.length === 0 ? (
+              <Alert severity="info">No previous payments found</Alert>
+            ) : (
+              <Stack spacing={1} sx={{ maxHeight: historyMaxHeight, overflowY: 'auto', pr: 0.5 }}>
+                {previousPayments.map((payment) => {
+                  const hasError = !!(payment.forward_error && payment.paid);
+                  const isPaid = payment.paid;
+                  const accent = hasError ? 'error.main' : isPaid ? 'success.main' : payment.txid ? 'primary.main' : 'text.disabled';
+                  return (
+                    <Card key={payment.payment_id} variant="outlined" sx={{ borderLeft: 4, borderLeftColor: accent, flexShrink: 0 }}>
+                      <CardActionArea onClick={() => loadPaymentById(payment.payment_id)}>
+                        <CardContent sx={{ py: 1, px: 1.5, '&:last-child': { pb: 1 } }}>
+                          <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 0.5 }}>
+                            <Typography variant="caption" sx={{ fontWeight: 600 }}>Payment #{payment.payment_id}</Typography>
+                            <Typography
+                              variant="caption"
+                              sx={{ fontWeight: 600 }}
+                              color={hasError ? 'error' : isPaid ? 'success.main' : payment.txid ? 'primary' : 'text.secondary'}
+                            >
                               {hasError ? '⚠️ Failed' : isPaid ? '✓ Confirmed' : payment.txid ? 'Pending' : payment.status}
-                            </span>
-                          </div>
+                            </Typography>
+                          </Box>
                           {payment.amount_received_sats !== null && (
-                            <div style={{ fontSize: '11px', color: '#6b7280' }}>{payment.amount_received_sats.toLocaleString()} sats</div>
+                            <Typography variant="caption" sx={{color:"text.secondary", display:"block"}}>{payment.amount_received_sats.toLocaleString()} sats</Typography>
                           )}
-                          <div style={{ fontSize: '10px', color: '#9ca3af', marginTop: '4px' }}>
+                          <Typography variant="caption" sx={{color:"text.secondary", display:"block", fontSize: 10 }}>
                             {payment.txid
                               ? `${payment.txid.substring(0, 20)}...`
                               : payment.address.substring(0, 20) + '...'}
-                          </div>
+                          </Typography>
                           {hasError && (
-                            <div style={{ fontSize: '10px', color: '#dc2626', marginTop: '4px', fontWeight: 600 }}>⚠️ Forward failed - needs manual processing</div>
+                            <Typography variant="caption" sx={{ color:"error", display:"block", fontWeight: 600 }} >⚠️ Forward failed - needs manual processing</Typography>
                           )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+                        </CardContent>
+                      </CardActionArea>
+                    </Card>
+                  );
+                })}
+              </Stack>
+            )}
 
-                {previousPayments.length > HISTORY_PREVIEW && (
-                  <p style={{ fontSize: '11px', color: '#9ca3af', textAlign: 'center', margin: '-8px 0 0' }}>
-                    ↑ Scroll to see all {previousPayments.length} transactions
-                  </p>
-                )}
+            {previousPayments.length > HISTORY_PREVIEW && (
+              <Typography variant="caption" color="text.secondary" align="center">
+                ↑ Scroll to see all {previousPayments.length} transactions
+              </Typography>
+            )}
 
-                <button
-                  onClick={fetchPreviousPayments}
-                  disabled={loadingHistory}
-                  style={{
-                    width: '100%', padding: '10px', fontWeight: 600, borderRadius: '0px',
-                    border: '1px solid #2563eb', background: 'white', color: '#2563eb',
-                    cursor: loadingHistory ? 'not-allowed' : 'pointer', fontSize: '13px',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', marginLeft: 0,
-                    transition: 'background 0.2s',
+            <Stack spacing={1}>
+              <Button
+                variant="outlined"
+                onClick={fetchPreviousPayments}
+                disabled={loadingHistory}
+                startIcon={loadingHistory ? <CircularProgress size={14} color="inherit" /> : <RefreshIcon />}
+              >
+                {loadingHistory ? 'Reloading…' : 'Reload History'}
+              </Button>
+              <Button variant="contained" onClick={() => setStep('agreement')}>Create New Payment</Button>
+              <Button color="inherit" onClick={handleClose}>Close</Button>
+            </Stack>
+          </Stack>
+        )}
+
+        {/* AGREEMENT */}
+        {step === 'agreement' && (
+          <Stack spacing={2}>
+            {error && <Alert severity="error">{error}</Alert>}
+            <Typography variant="h6">User Agreement</Typography>
+            <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1, p: 1.5, maxHeight: 200, overflowY: 'auto' }}>
+              <Typography component="ul" variant="body2" color="text.secondary" sx={{ pl: 2, m: 0 }}>
+                <li>This is a Bitcoin on-chain payment</li>
+                <li>Transactions are irreversible</li>
+                <li>Network confirmation may take time</li>
+                <li>No refunds after payment is sent</li>
+                <li>This payment does not guarantee legal outcome</li>
+              </Typography>
+            </Box>
+            <FormControlLabel
+              control={<Checkbox checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />}
+              label="I have read and agree to the terms above"
+            />
+            <Stack spacing={1}>
+              <Button variant="contained" disabled={!agreed} onClick={() => createPayment()}>
+                Agree &amp; Generate Address
+              </Button>
+              <Button
+                variant="outlined"
+                onClick={fetchPreviousPayments}
+                disabled={loadingHistory}
+                startIcon={loadingHistory ? <CircularProgress size={16} color="inherit" /> : <HistoryIcon />}
+              >
+                {loadingHistory ? 'Loading...' : 'View Previous Payments'}
+              </Button>
+              <Button color="inherit" onClick={handleClose}>Cancel</Button>
+            </Stack>
+          </Stack>
+        )}
+
+        {/* LOADING */}
+        {step === 'loading' && (
+          <Box sx={{ textAlign: 'center', py: 5 }}>
+            <CircularProgress sx={{ mb: 2 }} />
+            <Typography color="text.secondary">Generating Bitcoin address...</Typography>
+          </Box>
+        )}
+
+        {/* ADDRESS DISPLAY */}
+        {step === 'address-display' && paymentData && (
+          <Stack spacing={2}>
+            <Alert severity="warning" icon={<AccessTimeIcon />} sx={{ '& .MuiAlert-message': { width: '100%' } }}>
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
+                <Typography variant="body2" sx={{ fontWeight: 600 }}>Expires in:</Typography>
+                <Typography variant="body2" sx={{ fontWeight: 700 }}>{timeRemaining}</Typography>
+              </Box>
+            </Alert>
+            <Alert severity="info">
+              <strong>💡 Tip:</strong> You can safely close this window after sending payment. Check your payment status anytime by clicking "View Previous Payments".
+            </Alert>
+            <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1, p: 2, textAlign: 'center' }}>
+              <div dangerouslySetInnerHTML={{ __html: paymentData.qr_svg }} />
+              <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>Scan with your Bitcoin wallet</Typography>
+            </Box>
+            <TextField
+              label="Bitcoin Address (Testnet)"
+              value={paymentData.address}
+              fullWidth
+              size="small"
+              slotProps={{
+                htmlInput: { 
+                  maxLength: 64, 
+                  readOnly: true, 
+                  style: { fontFamily: "monospace", fontSize: "0.75rem"},
+                  endAdornment: (
+                    <InputAdornment position="end">
+                      <IconButton onClick={copyAddress} edge="end">
+                        {copied ? <CheckIcon color="success" /> : <ContentCopyIcon />}
+                      </IconButton>
+                    </InputAdornment>
+                  ),
+                },
+              }}
+            />
+            {copied && <Typography variant="body2" color="success.main" sx={{ fontWeight: 500 }}>✓ Address copied!</Typography>}
+            <Button
+              variant="contained"
+              onClick={checkPaymentStatus}
+              disabled={isRefreshing}
+              startIcon={isRefreshing ? <CircularProgress size={16} color="inherit" /> : <RefreshIcon />}
+            >
+              {isRefreshing ? 'Checking…' : 'Check Payment Status'}
+            </Button>
+            {error && <Alert severity="error">{error}</Alert>}
+          </Stack>
+        )}
+
+        {/* CHECKING */}
+        {step === 'checking' && (
+          <Box sx={{ textAlign: 'center', py: 5 }}>
+            <CircularProgress sx={{ mb: 2 }} />
+            <Typography color="text.secondary">Checking BTCPay Server...</Typography>
+          </Box>
+        )}
+
+        {/* CONFIRMING — txid detected, waiting for BTCPay to settle */}
+        {step === 'confirming' && status && (
+          <Stack spacing={2}>
+            {cameFromHistory && (
+              <Button startIcon={<ArrowBackIcon />} onClick={() => { setCameFromHistory(false); setStep('history'); }} sx={{ alignSelf: 'flex-start' }}>
+                Back to History
+              </Button>
+            )}
+            <Box sx={{ textAlign: 'center' }}>
+              <Box sx={{
+                width: 64, height: 64, borderRadius: '50%', display: 'inline-flex',
+                alignItems: 'center', justifyContent: 'center', mb: 1,
+                bgcolor: error ? 'error.light' : 'primary.light',
+              }}>
+                {error
+                  ? <ErrorIcon color="error" sx={{ fontSize: 32 }} />
+                  : <AccessTimeIcon color="primary" sx={{ fontSize: 32 }} />}
+              </Box>
+              <Typography variant="h6" color={error ? 'error' : 'text.primary'}>
+                {error ? 'Payment Issue Detected' : 'Transaction Detected'}
+              </Typography>
+              <Typography variant="body2" color="text.secondary">
+                {error ? 'Payment stuck - manual intervention required' : 'Waiting for network confirmation…'}
+              </Typography>
+            </Box>
+            {!error && (
+              <Alert severity="info">
+                <strong>💡 You can close this window!</strong> Your payment is being processed. Check back anytime via "View Previous Payments".
+              </Alert>
+            )}
+            {renderProgressBar()}
+            <Card variant="outlined">
+              <CardContent>
+                <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1.5 }}>Payment Details</Typography>
+                {status.amount_received_sats !== null && (
+                  <Box sx={{ mb: 1.5 }}>
+                    <Typography variant="caption" sx={{color:"text.secondary", display:"block"}}>Amount Received:</Typography>
+                    <Typography variant="body2" color="primary" sx={{ fontWeight: 600 }}>{status.amount_received_sats.toLocaleString()} sats</Typography>
+                  </Box>
+                )}
+                {status.txid && (
+                  <Box>
+                    <Typography variant="caption" sx={{ color:"text.secondary", display:"block", mb: 0.5 }}>Transaction ID:</Typography>
+                    {renderTxidLink(status.txid)}
+                  </Box>
+                )}
+              </CardContent>
+            </Card>
+            {error && (
+              <Alert severity="error" icon={<ErrorIcon />}>
+                <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>FORWARD FAILED</Typography>
+                <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{error}</Typography>
+                <Button
+                  variant="contained"
+                  color="error"
+                  fullWidth
+                  size="small"
+                  sx={{ mt: 1.5 }}
+                  onClick={() => {
+                    const info = `Payment ID: ${paymentData?.id}\nTXID: ${status.txid}\nAmount: ${status.amount_received_sats?.toLocaleString()} sats\nError: ${status.forward_error}`;
+                    navigator.clipboard.writeText(info);
+                    showAlert('Support information copied to clipboard!', 'success');
                   }}
-                  onMouseEnter={(e) => { if (!loadingHistory) e.currentTarget.style.background = '#eff6ff'; }}
-                  onMouseLeave={(e) => { e.currentTarget.style.background = 'white'; }}
-                >
-                  <RefreshCw style={{ width: '14px', height: '14px', animation: loadingHistory ? 'spin 1s linear infinite' : 'none' }} />
-                  {loadingHistory ? 'Reloading…' : 'Reload History'}
-                </button>
-
-                <button onClick={() => setStep('agreement')} style={{ width: '100%', padding: '12px', background: '#2563eb', color: 'white', fontWeight: 600, border: 'none', cursor: 'pointer', fontSize: '13px', marginLeft: '0px', borderRadius: '0px', transition: 'background 0.2s' }}
-                  onMouseEnter={(e) => e.currentTarget.style.background = '#1e4ec9'}
-                  onMouseLeave={(e) => e.currentTarget.style.background = '#2563eb'}
-                >Create New Payment</button>
-                <button onClick={handleClose} style={{ width: '100%', padding: '10px', color: '#6b7280', backgroundColor: 'transparent', border: 'none', cursor: 'pointer', fontSize: '13px', marginLeft: '0px' }}>Close</button>
-              </div>
+                >Copy Support Info</Button>
+              </Alert>
             )}
+            {renderRefreshButton()}
+            <Button color="inherit" onClick={handleClose}>Close</Button>
+          </Stack>
+        )}
 
-            {/* AGREEMENT */}
-            {step === 'agreement' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                {error && (
-                  <div style={{ background: '#fef2f2', border: '1px solid #fecaca', padding: '12px', color: '#991b1b', fontSize: '13px', display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
-                    <AlertCircle style={{ width: '16px', height: '16px', flexShrink: 0, marginTop: '2px' }} />
-                    <div><strong>Error:</strong> {error}</div>
-                  </div>
-                )}
-                <h2 style={{ fontSize: '16px', fontWeight: 600, margin: 0, color: '#111827' }}>User Agreement</h2>
-                <div style={{ border: '1px solid #d1d5db', padding: '12px', fontSize: '13px', color: '#374151', maxHeight: '200px', overflowY: 'auto' }}>
-                  <ul style={{ listStyle: 'disc', paddingLeft: '20px', margin: 0 }}>
-                    <li style={{ marginBottom: '8px' }}>This is a Bitcoin on-chain payment</li>
-                    <li style={{ marginBottom: '8px' }}>Transactions are irreversible</li>
-                    <li style={{ marginBottom: '8px' }}>Network confirmation may take time</li>
-                    <li style={{ marginBottom: '8px' }}>No refunds after payment is sent</li>
-                    <li>This payment does not guarantee legal outcome</li>
-                  </ul>
-                </div>
-                <label style={{ display: 'flex', alignItems: 'flex-start', gap: '1px', fontSize: '13px', cursor: 'pointer' }}>
-                  <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} style={{ marginTop: '3.5px' }} />
-                  <span>I have read and agree to the terms above</span>
-                </label>
-                <button disabled={!agreed} onClick={() => createPayment()} style={{ width: '100%', padding: '12px', fontWeight: 600, border: 'none', borderRadius: '0px', cursor: agreed ? 'pointer' : 'not-allowed', backgroundColor: agreed ? '#2563eb' : '#d1d5db', color: agreed ? 'white' : '#6b7280', fontSize: '13px', marginLeft: '0px', transition: 'background 0.2s ease' }}
-                  onMouseEnter={(e) => { if (agreed) e.currentTarget.style.backgroundColor = '#1e4ec9'; }}
-                  onMouseLeave={(e) => { if (agreed) e.currentTarget.style.backgroundColor = '#2563eb'; }}
-                >Agree &amp; Generate Address</button>
-                <button onClick={fetchPreviousPayments} disabled={loadingHistory} style={{ width: '100%', padding: '12px', fontWeight: 600, borderRadius: '0px', border: '1px solid #2563eb', background: 'white', color: '#2563eb', cursor: loadingHistory ? 'not-allowed' : 'pointer', fontSize: '13px', transition: 'all 0.2s', display: 'flex', alignItems: 'center', justifyContent: 'center', marginLeft: '0px', gap: '8px' }}
-                  onMouseEnter={(e) => { if (!loadingHistory) e.currentTarget.style.background = '#eff6ff'; }}
-                  onMouseLeave={(e) => { e.currentTarget.style.background = 'white'; }}
-                >
-                  {loadingHistory ? <><Loader2 style={{ width: '16px', height: '16px', animation: 'spin 1s linear infinite' }} />Loading...</> : <><History style={{ width: '16px', height: '16px' }} />View Previous Payments</>}
-                </button>
-                <button onClick={handleClose} style={{ width: '100%', padding: '10px', color: '#6b7280', backgroundColor: 'transparent', border: 'none', cursor: 'pointer', fontSize: '13px', marginLeft: '0px' }}>Cancel</button>
-              </div>
+        {/* SUCCESS — paid=true from BTCPay, forwarding happens silently in background */}
+        {step === 'success' && status && (
+          <Box sx={{ textAlign: 'center' }}>
+            {cameFromHistory && (
+              <Box sx={{ textAlign: 'left', mb: 1 }}>
+                <Button startIcon={<ArrowBackIcon />} onClick={() => { setCameFromHistory(false); setStep('history'); }}>
+                  Back to History
+                </Button>
+              </Box>
             )}
+            <CheckCircleIcon color="success" sx={{ fontSize: 64, mb: 1 }} />
+            <Typography variant="h5" color="success.main" sx={{ fontWeight: 700, mb: 0.5 }}>Payment Successful!</Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>Your payment has been confirmed</Typography>
+            {renderProgressBar()}
+            <Alert severity="success" sx={{ textAlign: 'left', mt: 2, mb: 2 }}>
+              <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1 }}>Payment Confirmed</Typography>
+              {status.amount_received_sats !== null && (
+                <Box sx={{ mb: 1 }}>
+                  <Typography variant="caption" sx={{ color:"text.secondary", display:"block" }}>Amount Received:</Typography>
+                  <Typography variant="body2"  sx={{ color:"primary", fontWeight: 700 }}>{status.amount_received_sats.toLocaleString()} sats</Typography>
+                </Box>
+              )}
+              {status.txid && (
+                <Box>
+                  <Typography variant="caption" sx={{ color:"text.secondary", display:"block", mb: 0.5 }}>Your Payment TXID:</Typography>
+                  {renderTxidLink(status.txid)}
+                </Box>
+              )}
+            </Alert>
+            <Stack spacing={1}>
+              <Button variant="contained" onClick={() => { handleClose(); onOpenChat?.(); }}>💬 Message Lawyer</Button>
+              <Button variant="outlined" onClick={handleClose}>📅 Pick a Booking Slot</Button>
+            </Stack>
+          </Box>
+        )}
 
-            {/* LOADING */}
-            {step === 'loading' && (
-              <div style={{ textAlign: 'center', padding: '48px 0' }}>
-                <Loader2 style={{ width: '48px', height: '48px', animation: 'spin 1s linear infinite', margin: '0 auto 16px', color: '#2563eb' }} />
-                <p style={{ color: '#6b7280', fontWeight: 500, margin: 0, fontSize: '14px' }}>Generating Bitcoin address...</p>
-              </div>
+        {/* EXPIRED */}
+        {step === 'expired' && (
+          <Box sx={{ textAlign: 'center' }}>
+            {cameFromHistory && (
+              <Box sx={{ textAlign: 'left', mb: 1 }}>
+                <Button startIcon={<ArrowBackIcon />} onClick={() => { setCameFromHistory(false); setStep('history'); }}>
+                  Back to History
+                </Button>
+              </Box>
             )}
-
-            {/* ADDRESS DISPLAY */}
-            {step === 'address-display' && paymentData && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-                <div style={{ background: '#fef3c7', padding: '12px', border: '1px solid #fbbf24' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <span style={{ fontWeight: 600, fontSize: '13px', color: '#1f2937' }}>Expires in:</span>
-                    <span style={{ fontSize: '13px', fontWeight: 'bold', color: '#ea580c' }}>{timeRemaining}</span>
-                  </div>
-                </div>
-                <div style={{ background: '#eff6ff', border: '1px solid #bfdbfe', padding: '12px' }}>
-                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
-                    <AlertCircle style={{ width: '16px', height: '16px', color: '#2563eb', flexShrink: 0, marginTop: '2px' }} />
-                    <div style={{ fontSize: '12px', color: '#1e40af', lineHeight: '1.5' }}>
-                      <strong>💡 Tip:</strong> You can safely close this window after sending payment. Check your payment status anytime by clicking "View Previous Payments".
-                    </div>
-                  </div>
-                </div>
-                <div style={{ background: 'white', border: '1px solid #e5e7eb', padding: '20px', textAlign: 'center' }}>
-                  <div dangerouslySetInnerHTML={{ __html: paymentData.qr_svg }} />
-                  <p style={{ fontSize: '13px', color: '#6b7280', marginTop: '12px', marginBottom: 0 }}>Scan with your Bitcoin wallet</p>
-                </div>
-                <div>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#374151', marginBottom: '8px' }}>Bitcoin Address (Testnet)</label>
-                  <div style={{ display: 'flex', gap: '8px' }}>
-                    <input type="text" value={paymentData.address} readOnly style={{ flex: 1, padding: '10px', border: '1px solid #d1d5db', borderRadius: '0px', fontFamily: 'monospace', fontSize: '12px', background: '#f9fafb' }} />
-                    <button onClick={copyAddress} style={{ padding: '10px 12px', background: '#2563eb', color: 'white', border: 'none', borderRadius: '0px', cursor: 'pointer' }}>
-                      {copied ? <Check style={{ width: '18px', height: '18px' }} /> : <Copy style={{ width: '18px', height: '18px' }} />}
-                    </button>
-                  </div>
-                  {copied && <p style={{ fontSize: '13px', color: '#16a34a', marginTop: '4px', fontWeight: 500, marginBottom: 0 }}>✓ Address copied!</p>}
-                </div>
-                <button onClick={checkPaymentStatus} disabled={isRefreshing} style={{ width: '100%', padding: '12px', background: '#2563eb', borderRadius: '0px', color: 'white', fontWeight: 600, border: 'none', cursor: isRefreshing ? 'not-allowed' : 'pointer', fontSize: '13px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', marginLeft: '0px', transition: 'background 0.2s', opacity: isRefreshing ? 0.7 : 1 }}
-                  onMouseEnter={(e) => { if (!isRefreshing) e.currentTarget.style.background = '#1e4ec9'; }}
-                  onMouseLeave={(e) => { e.currentTarget.style.background = '#2563eb'; }}
-                >
-                  <RefreshCw style={{ width: '15px', height: '15px', animation: isRefreshing ? 'spin 1s linear infinite' : 'none' }} />
-                  {isRefreshing ? 'Checking…' : 'Check Payment Status'}
-                </button>
-                {error && (
-                  <div style={{ background: '#fef2f2', border: '1px solid #fecaca', padding: '12px', color: '#991b1b', fontSize: '13px', display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
-                    <AlertCircle style={{ width: '18px', height: '18px', flexShrink: 0, marginTop: '2px' }} />
-                    <div><strong>Error:</strong> {error}</div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* CHECKING */}
-            {step === 'checking' && (
-              <div style={{ textAlign: 'center', padding: '48px 0' }}>
-                <Loader2 style={{ width: '48px', height: '48px', animation: 'spin 1s linear infinite', margin: '0 auto 16px', color: '#2563eb' }} />
-                <p style={{ color: '#6b7280', fontWeight: 500, margin: 0, fontSize: '14px' }}>Checking BTCPay Server...</p>
-              </div>
-            )}
-
-            {/* CONFIRMING — txid detected, waiting for BTCPay to settle */}
-            {step === 'confirming' && status && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-                {cameFromHistory && (
-                  <button
-                    onClick={() => { setCameFromHistory(false); setStep('history'); }}
-                    style={{ display: 'flex', alignItems: 'center', gap: '6px', background: 'none', border: 'none', cursor: 'pointer', color: '#2563eb', fontSize: '13px', fontWeight: 600, padding: '0', alignSelf: 'flex-start' }}
-                  >
-                    <ArrowLeft style={{ width: '15px', height: '15px' }} />
-                    Back to History
-                  </button>
-                )}
-                <div style={{ textAlign: 'center' }}>
-                  <div style={{ width: '64px', height: '64px', background: error ? '#fee2e2' : '#dbeafe', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 12px' }}>
-                    {error ? <AlertCircle style={{ width: '32px', height: '32px', color: '#dc2626' }} /> : <Clock style={{ width: '32px', height: '32px', color: '#2563eb', animation: 'pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite' }} />}
-                  </div>
-                  <h3 style={{ fontSize: '16px', fontWeight: 600, color: error ? '#dc2626' : '#1f2937', marginBottom: '8px', margin: 0 }}>
-                    {error ? 'Payment Issue Detected' : 'Transaction Detected'}
-                  </h3>
-                  <p style={{ color: '#6b7280', margin: '8px 0 0 0', fontSize: '13px' }}>
-                    {error ? 'Payment stuck - manual intervention required' : 'Waiting for network confirmation…'}
-                  </p>
-                </div>
-                {!error && (
-                  <div style={{ background: '#eff6ff', border: '1px solid #bfdbfe', padding: '12px' }}>
-                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
-                      <AlertCircle style={{ width: '16px', height: '16px', color: '#2563eb', flexShrink: 0, marginTop: '2px' }} />
-                      <div style={{ fontSize: '12px', color: '#1e40af', lineHeight: '1.5' }}>
-                        <strong>💡 You can close this window!</strong> Your payment is being processed. Check back anytime via "View Previous Payments".
-                      </div>
-                    </div>
-                  </div>
-                )}
-                {renderProgressBar()}
-                <div style={{ background: '#f9fafb', border: '1px solid #e5e7eb', padding: '16px' }}>
-                  <h4 style={{ fontSize: '12px', fontWeight: 600, color: '#111827', margin: '0 0 12px 0' }}>Payment Details</h4>
-                  {status.amount_received_sats !== null && (
-                    <div style={{ marginBottom: '12px' }}>
-                      <div style={{ fontSize: '10px', color: '#6b7280', marginBottom: '4px' }}>Amount Received:</div>
-                      <div style={{ fontSize: '12px', fontWeight: 600, color: '#2563eb' }}>{status.amount_received_sats.toLocaleString()} sats</div>
-                    </div>
+            <ErrorIcon color="error" sx={{ fontSize: 64, mb: 1 }} />
+            <Typography variant="h5" color="error" sx={{ fontWeight: 700, mb: 0.5 }}>Payment Expired</Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+              {status?.txid && status?.paid
+                ? 'Payment received but forwarding expired'
+                : 'This payment address has expired without receiving funds'}
+            </Typography>
+            {status?.txid && status?.paid && (
+              <Alert severity="error" sx={{ textAlign: 'left', mb: 2 }}>
+                <Typography variant="body2" sx={{ mb: 1.5 }}>
+                  Your payment was confirmed on the blockchain, but automatic forwarding failed. <strong>Please contact support with the information below.</strong>
+                </Typography>
+                <Box sx={{ bgcolor: 'background.paper', border: 1, borderColor: 'divider', borderRadius: 1, p: 1.5, mb: 1.5 }}>
+                  <Typography variant="caption" sx={{ color: "error.main", display: "block", fontWeight: 600 }}>PAYMENT INFORMATION:</Typography>
+                  <Box sx={{ mt: 1 }}>
+                    <Typography variant="caption" sx={{ color: "text.secondary", display: "block" }}>Payment ID:</Typography>
+                    <Typography variant="caption" sx={{ fontFamily: 'monospace', wordBreak: 'break-all', display:"block"}}>{paymentData?.id || 'N/A'}</Typography>
+                  </Box>
+                  <Box sx={{ mt: 1 }}>
+                    <Typography variant="caption" sx={{ color: "text.secondary", display: "block" }}>Transaction ID:</Typography>
+                    <Typography variant="caption" sx={{ fontFamily: 'monospace', wordBreak: 'break-all', display:"block" }}>{status.txid}</Typography>
+                  </Box>
+                  <Box sx={{ mt: 1 }}>
+                    <Typography variant="caption" sx={{ color: "text.secondary", display: "block" }}>Amount Sent:</Typography>
+                    <Typography variant="body2" color="error" sx={{ fontWeight: 600 }}>{status.amount_received_sats?.toLocaleString() || 'N/A'} sats</Typography>
+                  </Box>
+                  <Box sx={{ mt: 1 }}>
+                    <Typography variant="caption" sx={{ color: "text.secondary", display: "block" }}>Lawyer ID:</Typography>
+                    <Typography variant="caption" sx={{ display:"block" }}>{lawyerId}</Typography>
+                  </Box>
+                  {status.forward_error && (
+                    <Box sx={{ mt: 1 }}>
+                      <Typography variant="caption" sx={{ color: "text.secondary", display: "block" }}>Error:</Typography>
+                      <Typography variant="caption" sx={{ color: "error.main", display: "block", fontStyle: 'italic' }}>{status.forward_error}</Typography>
+                    </Box>
                   )}
-                  {status.txid && (
-                    <div>
-                      <div style={{ fontSize: '10px', color: '#6b7280', marginBottom: '4px' }}>Transaction ID:</div>
-                      <a href={`https://mempool.space/testnet/tx/${status.txid}`} target="_blank" rel="noopener noreferrer"
-                        style={{ display: 'flex', alignItems: 'center', gap: '6px', fontFamily: 'monospace', fontSize: '12px', color: '#2563eb', textDecoration: 'none', background: 'white', padding: '8px', border: '1px solid #e5e7eb', wordBreak: 'break-all', transition: 'background 0.2s' }}
-                        onMouseEnter={(e) => e.currentTarget.style.background = '#f3f4f6'}
-                        onMouseLeave={(e) => e.currentTarget.style.background = 'white'}
-                      >
-                        <span style={{ flex: 1 }}>{status.txid}</span>
-                        <ExternalLink style={{ width: '14px', height: '14px', flexShrink: 0 }} />
-                      </a>
-                    </div>
-                  )}
-                </div>
-                {error && (
-                  <div style={{ background: '#fef2f2', border: '2px solid #dc2626', padding: '16px', color: '#991b1b', fontSize: '13px' }}>
-                    <div style={{ fontWeight: 700, marginBottom: '8px', fontSize: '14px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <AlertCircle style={{ width: '20px', height: '20px' }} />FORWARD FAILED
-                    </div>
-                    <div style={{ whiteSpace: 'pre-wrap', lineHeight: '1.6' }}>{error}</div>
-                    <button onClick={() => { const info = `Payment ID: ${paymentData?.id}\nTXID: ${status.txid}\nAmount: ${status.amount_received_sats?.toLocaleString()} sats\nError: ${status.forward_error}`; navigator.clipboard.writeText(info); showAlert('Support information copied to clipboard!', 'success'); }}
-                      style={{ marginTop: '12px', width: '100%', padding: '10px', background: '#dc2626', color: 'white', border: 'none', fontWeight: 600, cursor: 'pointer', marginLeft: '0px', borderRadius: '0px', fontSize: '12px' }}
-                    >Copy Support Info</button>
-                  </div>
-                )}
-                {renderRefreshButton()}
-                <button onClick={handleClose} style={{ width: '100%', padding: '10px', background: 'transparent', color: '#6b7280', fontWeight: 600, border: 'none', cursor: 'pointer', fontSize: '13px', display: 'flex', alignItems: 'center', justifyContent: 'center', marginLeft: '0px', gap: '6px' }}>Close</button>
-              </div>
+                </Box>
+                <Button
+                  variant="contained"
+                  color="error"
+                  fullWidth
+                  onClick={() => {
+                    const supportInfo =
+                      `MANUAL PROCESSING REQUEST\n\n` +
+                      `Payment ID: ${paymentData?.id || 'N/A'}\n` +
+                      `Transaction ID: ${status.txid}\n` +
+                      `Amount Sent: ${status.amount_received_sats?.toLocaleString() || 'N/A'} sats\n` +
+                      `Lawyer ID: ${lawyerId}\n` +
+                      `Lawyer Amount: ${status.lawyer_amount_sats?.toLocaleString() || 'N/A'} sats\n` +
+                      `Platform Fee: ${status.platform_fee_sats?.toLocaleString() || 'N/A'} sats\n` +
+                      `${status.forward_error ? `Error: ${status.forward_error}\n` : ''}\n` +
+                      `Date: ${new Date().toISOString()}`;
+                    navigator.clipboard.writeText(supportInfo);
+                    showAlert('Payment information copied to clipboard!\n\nPlease send this to support for manual processing.', 'success');
+                  }}
+                >Copy Support Information</Button>
+                <Typography variant="caption" sx={{ color: "error.main", display: "block", fontStyle: 'italic', mt: 1 }}>💡 Click above to copy all details, then contact support for manual forwarding.</Typography>
+              </Alert>
             )}
-
-            {/* SUCCESS — paid=true from BTCPay, forwarding happens silently in background */}
-            {step === 'success' && status && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', textAlign: 'center' }}>
-                {cameFromHistory && (
-                  <button
-                    onClick={() => { setCameFromHistory(false); setStep('history'); }}
-                    style={{ display: 'flex', alignItems: 'center', gap: '6px', background: 'none', border: 'none', cursor: 'pointer', color: '#2563eb', fontSize: '13px', fontWeight: 600, padding: '0', alignSelf: 'flex-start' }}
-                  >
-                    <ArrowLeft style={{ width: '15px', height: '15px' }} />
-                    Back to History
-                  </button>
-                )}
-                <div style={{ width: '80px', height: '80px', background: '#dcfce7', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 12px', animation: 'bounce 1s' }}>
-                  <CheckCircle2 style={{ width: '48px', height: '48px', color: '#16a34a' }} />
-                </div>
-                <div>
-                  <h3 style={{ fontSize: '18px', fontWeight: 600, color: '#16a34a', marginBottom: '8px', margin: 0 }}>Payment Successful!</h3>
-                  <p style={{ color: '#6b7280', margin: '8px 0 0 0', fontSize: '13px' }}>Your payment has been confirmed</p>
-                </div>
-                {renderProgressBar()}
-                <div style={{ background: '#f0fdf4', border: '2px solid #bbf7d0', padding: '16px', textAlign: 'left' }}>
-                  <h4 style={{ fontSize: '12px', fontWeight: 600, color: '#166534', margin: '0 0 12px 0' }}>Payment Confirmed</h4>
-                  {status.amount_received_sats !== null && (
-                    <div style={{ marginBottom: '12px' }}>
-                      <div style={{ fontSize: '10px', color: '#6b7280', marginBottom: '4px' }}>Amount Received:</div>
-                      <div style={{ fontSize: '12px', fontWeight: 700, color: '#2563eb' }}>{status.amount_received_sats.toLocaleString()} sats</div>
-                    </div>
-                  )}
-                  {status.txid && (
-                    <div>
-                      <div style={{ fontSize: '10px', color: '#6b7280', marginBottom: '4px' }}>Your Payment TXID:</div>
-                      <a href={`https://mempool.space/testnet/tx/${status.txid}`} target="_blank" rel="noopener noreferrer"
-                        style={{ display: 'flex', alignItems: 'center', gap: '6px', fontFamily: 'monospace', fontSize: '11px', color: '#2563eb', textDecoration: 'none', background: 'white', padding: '8px', border: '1px solid #bbf7d0', wordBreak: 'break-all', transition: 'background 0.2s' }}
-                        onMouseEnter={(e) => e.currentTarget.style.background = '#f3f4f6'}
-                        onMouseLeave={(e) => e.currentTarget.style.background = 'white'}
-                      >
-                        <span style={{ flex: 1 }}>{status.txid}</span>
-                        <ExternalLink style={{ width: '14px', height: '14px', flexShrink: 0 }} />
-                      </a>
-                    </div>
-                  )}
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  <button
-                    onClick={() => { handleClose(); onOpenChat?.(); }}
-                    style={{ width: '100%', padding: '12px', background: '#2563eb', color: 'white', fontWeight: 600, border: 'none', borderRadius: '0px', cursor: 'pointer', fontSize: '13px', transition: 'background 0.2s' }}
-                    onMouseEnter={(e) => e.currentTarget.style.background = '#1e4ec9'}
-                    onMouseLeave={(e) => e.currentTarget.style.background = '#2563eb'}
-                  >💬 Message Lawyer</button>
-                  <button
-                    onClick={handleClose}
-                    style={{ width: '100%', padding: '12px', background: 'transparent', color: '#2563eb', fontWeight: 600, border: '1px solid #2563eb', borderRadius: '0px', cursor: 'pointer', fontSize: '13px', transition: 'background 0.2s' }}
-                    onMouseEnter={(e) => e.currentTarget.style.background = '#eff6ff'}
-                    onMouseLeave={(e) => e.currentTarget.style.background = 'transparent'}
-                  >📅 Pick a Booking Slot</button>
-                </div>
-              </div>
-            )}
-
-            {/* EXPIRED */}
-            {step === 'expired' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', textAlign: 'center' }}>
-                {cameFromHistory && (
-                  <button
-                    onClick={() => { setCameFromHistory(false); setStep('history'); }}
-                    style={{ display: 'flex', alignItems: 'center', gap: '6px', background: 'none', border: 'none', cursor: 'pointer', color: '#2563eb', fontSize: '13px', fontWeight: 600, padding: '0', alignSelf: 'flex-start' }}
-                  >
-                    <ArrowLeft style={{ width: '15px', height: '15px' }} />
-                    Back to History
-                  </button>
-                )}
-                <div style={{ width: '64px', height: '64px', background: '#fee2e2', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 12px' }}>
-                  <AlertCircle style={{ width: '32px', height: '32px', color: '#dc2626' }} />
-                </div>
-                <div>
-                  <h3 style={{ fontSize: '18px', fontWeight: 600, color: '#dc2626', marginBottom: '8px', margin: 0 }}>Payment Expired</h3>
-                  <p style={{ color: '#6b7280', margin: '8px 0 0 0', fontSize: '13px' }}>
-                    {status?.txid && status?.paid
-                      ? 'Payment received but forwarding expired'
-                      : 'This payment address has expired without receiving funds'}
-                  </p>
-                </div>
-                {status?.txid && status?.paid && (
-                  <div style={{ background: '#fef2f2', border: '2px solid #dc2626', padding: '16px', textAlign: 'left' }}>
-                    <div style={{ fontSize: '12px', color: '#7f1d1d', lineHeight: '1.6', marginBottom: '12px' }}>
-                      Your payment was confirmed on the blockchain, but automatic forwarding failed. <strong>Please contact support with the information below.</strong>
-                    </div>
-                    <div style={{ background: 'white', padding: '12px', border: '1px solid #fecaca', marginBottom: '12px' }}>
-                      <div style={{ fontSize: '10px', fontWeight: 600, color: '#991b1b', marginBottom: '8px' }}>PAYMENT INFORMATION:</div>
-                      <div style={{ marginBottom: '8px' }}>
-                        <div style={{ fontSize: '10px', color: '#6b7280', marginBottom: '2px' }}>Payment ID:</div>
-                        <div style={{ fontFamily: 'monospace', fontSize: '11px', color: '#111827', wordBreak: 'break-all' }}>{paymentData?.id || 'N/A'}</div>
-                      </div>
-                      <div style={{ marginBottom: '8px' }}>
-                        <div style={{ fontSize: '10px', color: '#6b7280', marginBottom: '2px' }}>Transaction ID:</div>
-                        <div style={{ fontFamily: 'monospace', fontSize: '11px', color: '#111827', wordBreak: 'break-all' }}>{status.txid}</div>
-                      </div>
-                      <div style={{ marginBottom: '8px' }}>
-                        <div style={{ fontSize: '10px', color: '#6b7280', marginBottom: '2px' }}>Amount Sent:</div>
-                        <div style={{ fontSize: '12px', fontWeight: 600, color: '#dc2626' }}>{status.amount_received_sats?.toLocaleString() || 'N/A'} sats</div>
-                      </div>
-                      <div style={{ marginBottom: '8px' }}>
-                        <div style={{ fontSize: '10px', color: '#6b7280', marginBottom: '2px' }}>Lawyer ID:</div>
-                        <div style={{ fontSize: '11px', color: '#111827' }}>{lawyerId}</div>
-                      </div>
-                      {status.forward_error && (
-                        <div>
-                          <div style={{ fontSize: '10px', color: '#6b7280', marginBottom: '2px' }}>Error:</div>
-                          <div style={{ fontSize: '11px', color: '#991b1b', fontStyle: 'italic' }}>{status.forward_error}</div>
-                        </div>
-                      )}
-                    </div>
-                    <button
-                      onClick={() => {
-                        const supportInfo = 
-                          `MANUAL PROCESSING REQUEST\n\n` +
-                          `Payment ID: ${paymentData?.id || 'N/A'}\n` +
-                          `Transaction ID: ${status.txid}\n` +
-                          `Amount Sent: ${status.amount_received_sats?.toLocaleString() || 'N/A'} sats\n` +
-                          `Lawyer ID: ${lawyerId}\n` +
-                          `Lawyer Amount: ${status.lawyer_amount_sats?.toLocaleString() || 'N/A'} sats\n` +
-                          `Platform Fee: ${status.platform_fee_sats?.toLocaleString() || 'N/A'} sats\n` +
-                          `${status.forward_error ? `Error: ${status.forward_error}\n` : ''}\n` +
-                          `Date: ${new Date().toISOString()}`;
-                        navigator.clipboard.writeText(supportInfo);
-                        showAlert('Payment information copied to clipboard!\n\nPlease send this to support for manual processing.', 'success');
-                      }}
-                      style={{ width: '100%', padding: '12px', background: '#dc2626', color: 'white', border: 'none', fontWeight: 600, cursor: 'pointer', fontSize: '13px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', marginLeft: '0px', borderRadius: '0px', transition: 'background 0.2s' }}
-                      onMouseEnter={(e) => e.currentTarget.style.background = '#b91c1c'}
-                      onMouseLeave={(e) => e.currentTarget.style.background = '#dc2626'}
-                    >Copy Support Information</button>
-                    <div style={{ fontSize: '11px', color: '#7f1d1d', marginTop: '8px', fontStyle: 'italic' }}>💡 Click above to copy all details, then contact support for manual forwarding.</div>
-                  </div>
-                )}
-                <button onClick={() => { setAgreed(false); setPaymentDataSynced(null); setStatus(null); setError(null); setStep('agreement'); }}
-                  style={{ width: '100%', padding: '12px', background: '#2563eb', color: 'white', fontWeight: 600, border: 'none', cursor: 'pointer', fontSize: '13px', marginLeft: '0px', borderRadius: '0px', transition: 'background 0.2s' }}
-                  onMouseEnter={(e) => e.currentTarget.style.background = '#1e4ec9'}
-                  onMouseLeave={(e) => e.currentTarget.style.background = '#2563eb'}
-                >Create New Payment</button>
-                <button onClick={handleClose} style={{ width: '100%', padding: '10px', background: 'transparent', color: '#6b7280', fontWeight: 600, border: 'none', cursor: 'pointer', marginLeft: '0px', fontSize: '13px' }}>Cancel</button>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      <style>{`
-        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
-        @keyframes slideUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
-        @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-        @keyframes bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-10px); } }
-        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
-      `}</style>
-    </>
+            <Stack spacing={1}>
+              <Button
+                variant="contained"
+                onClick={() => { setAgreed(false); setPaymentDataSynced(null); setStatus(null); setError(null); setStep('agreement'); }}
+              >Create New Payment</Button>
+              <Button color="inherit" onClick={handleClose}>Cancel</Button>
+            </Stack>
+          </Box>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }
