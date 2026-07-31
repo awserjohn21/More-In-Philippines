@@ -49,10 +49,10 @@ import { InitialsAvatar } from '../Utils/LawyerPrimitives';
 export type LawyerTab = 'home' | 'schedule' | 'clients' | 'chat' | 'counsel' | 'gain';
 
 /**
- * Route for tabs with a real page already; `null` for tabs not built yet
- * (Clients/Counsel/Gain — Stage 4 phases D/F/G). Clicking a null-route tab
- * shows a toast instead of navigating, matching the brief's own "inert tabs
- * fire a toast" spec — an honest placeholder, not a dead link.
+ * Route for tabs with a real page already; `null` for tabs not built yet.
+ * Clicking a null-route tab shows a toast instead of navigating, matching
+ * the brief's own "inert tabs fire a toast" spec — an honest placeholder,
+ * not a dead link.
  */
 const TAB_ROUTES: Record<LawyerTab, string | null> = {
   home: '/admin/dashboard',
@@ -60,7 +60,7 @@ const TAB_ROUTES: Record<LawyerTab, string | null> = {
   clients: '/admin/clients',
   chat: '/admin/messages',
   counsel: '/admin/counsel',
-  gain: null,
+  gain: '/admin/gain',
 };
 
 const TAB_ITEMS: { tab: LawyerTab; label: string; icon: React.ReactNode }[] = [
