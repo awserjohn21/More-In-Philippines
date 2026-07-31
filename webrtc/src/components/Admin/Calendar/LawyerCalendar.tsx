@@ -49,6 +49,10 @@ const LawyerCalendar: React.FC = () => {
   // hardcoded hex there) — CSS Modules can't read theme.palette.* directly,
   // so the values are set here as custom properties on the wrapper instead.
   const calendarVars = {
+    // Page background — matches every other tab (Home/Counsel use
+    // background.default directly); the wrapper previously used the paper
+    // (card) color here, which read as flat white regardless of theme.
+    '--cal-page-bg': theme.palette.background.default,
     '--cal-surface': theme.palette.background.paper,
     '--cal-surface-2': theme.palette.action.hover,
     '--cal-text': theme.palette.text.primary,

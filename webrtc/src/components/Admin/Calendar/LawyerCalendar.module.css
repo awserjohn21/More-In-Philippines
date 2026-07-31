@@ -10,13 +10,13 @@
  */
 
 .wrapper {
-  background: var(--cal-surface);
+  background: var(--cal-page-bg);
   min-height: 100vh;
   color-scheme: light dark;
 }
 
 .container {
-  max-width: 72rem; /* Larger for calendar view */
+  max-width: 80rem; /* Wider for a bigger, more readable calendar */
   margin: 0 auto;
   padding: 2rem 1rem;
 }

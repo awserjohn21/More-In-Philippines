@@ -101,32 +101,32 @@ export default function LawyerMonthGrid({
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2 }}>
         <IconButton
           onClick={() => setViewMonth((m) => new Date(m.getFullYear(), m.getMonth() - 1, 1))}
-          sx={{ width: 40, height: 40, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}
+          sx={{ width: 44, height: 44, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}
         >
           <ChevronLeftIcon fontSize="small" />
         </IconButton>
-        <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: '1.7rem', letterSpacing: '0.04em' }}>
+        <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: '1.95rem', letterSpacing: '0.04em' }}>
           {viewMonth.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
         </Typography>
         <IconButton
           onClick={() => setViewMonth((m) => new Date(m.getFullYear(), m.getMonth() + 1, 1))}
-          sx={{ width: 40, height: 40, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}
+          sx={{ width: 44, height: 44, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}
         >
           <ChevronRightIcon fontSize="small" />
         </IconButton>
       </Box>
 
-      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 0.75, mb: 1 }}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 1, mb: 1 }}>
         {WEEKDAY_LABELS.map((wd) => (
-          <Typography key={wd} align="center" variant="caption" color="text.disabled" sx={{ textTransform: 'uppercase', letterSpacing: '0.1em', fontSize: '0.6rem' }}>
+          <Typography key={wd} align="center" variant="caption" color="text.disabled" sx={{ textTransform: 'uppercase', letterSpacing: '0.1em', fontSize: '0.7rem' }}>
             {wd}
           </Typography>
         ))}
       </Box>
 
-      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 0.75 }}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 1 }}>
         {cells.map((date, i) => {
-          if (!date) return <Box key={i} sx={{ minHeight: 78 }} />;
+          if (!date) return <Box key={i} sx={{ minHeight: 96 }} />;
 
           const isWeekend = date.getDay() === 0 || date.getDay() === 6;
           const isToday = isSameDay(date, today);
@@ -143,14 +143,21 @@ export default function LawyerMonthGrid({
               onClick={() => onSelectDate(date)}
               title={holiday?.localName}
               sx={{
-                minHeight: 78,
+                minHeight: 96,
                 borderRadius: 2,
-                p: '6px 7px',
+                p: '8px 9px',
                 display: 'flex',
                 flexDirection: 'column',
                 gap: 0.5,
                 cursor: 'pointer',
-                bgcolor: isSelected ? (t) => alpha(t.palette.primary.main, 0.12) : isWeekend ? 'transparent' : 'action.hover',
+                // Real, mode-aware color instead of the near-invisible default
+                // `action.hover` (~4% black in light mode) — `brand.band` is a
+                // warm parchment tint in light mode and only a touch lighter
+                // than the card in dark mode, so it adds color without
+                // making dark mode any more saturated.
+                bgcolor: isSelected
+                  ? (t) => alpha(t.palette.primary.main, t.palette.mode === 'dark' ? 0.08 : 0.14)
+                  : isWeekend ? 'transparent' : 'brand.band',
                 border: '1px solid',
                 borderColor: isSelected ? 'primary.main' : holiday ? 'warning.main' : 'divider',
                 opacity: isWeekend ? 0.55 : 1,
@@ -163,13 +170,13 @@ export default function LawyerMonthGrid({
                 <Box
                   sx={{
                     ml: 'auto',
-                    width: 22,
-                    height: 22,
+                    width: 26,
+                    height: 26,
                     borderRadius: '50%',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    fontSize: '0.7rem',
+                    fontSize: '0.85rem',
                     fontWeight: isToday ? 600 : 400,
                     bgcolor: isToday ? 'primary.main' : 'transparent',
                     color: isToday ? 'primary.contrastText' : 'text.secondary',
@@ -185,7 +192,7 @@ export default function LawyerMonthGrid({
                   title={`${eventLabel(e)} · ${new Date(e.start_time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`}
                   onClick={(ev) => { ev.stopPropagation(); onEventClick(e); }}
                   sx={{
-                    fontSize: '0.58rem',
+                    fontSize: '0.68rem',
                     bgcolor: 'background.paper',
                     border: '1px solid',
                     borderLeftWidth: 3,
@@ -193,7 +200,7 @@ export default function LawyerMonthGrid({
                     borderLeftColor: toneColor(eventTone(e)),
                     borderRadius: 1,
                     px: 0.75,
-                    py: '3px',
+                    py: '4px',
                     whiteSpace: 'nowrap',
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
@@ -205,7 +212,7 @@ export default function LawyerMonthGrid({
                 </Box>
               ))}
               {overflowCount > 0 && (
-                <Typography variant="caption" color="text.disabled" sx={{ fontSize: '0.56rem', pl: 0.5 }}>
+                <Typography variant="caption" color="text.disabled" sx={{ fontSize: '0.64rem', pl: 0.5 }}>
                   +{overflowCount} more
                 </Typography>
               )}
@@ -222,7 +229,7 @@ export default function LawyerMonthGrid({
         ]).map(({ label, tone }) => (
           <Box key={label} sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
             <Box sx={{ width: 8, height: 8, borderRadius: 0.5, bgcolor: toneColor(tone) }} />
-            <Typography variant="caption" color="text.disabled" sx={{ fontSize: '0.6rem' }}>{label}</Typography>
+            <Typography variant="caption" color="text.disabled" sx={{ fontSize: '0.68rem' }}>{label}</Typography>
           </Box>
         ))}
       </Box>
@@ -286,7 +293,7 @@ export function LawyerDayDetailRail({
               key={e.id}
               onClick={() => onEventClick(e)}
               sx={{
-                bgcolor: 'action.hover',
+                bgcolor: 'brand.band',
                 borderLeft: '3px solid',
                 borderColor: toneColor(eventTone(e)),
                 borderRadius: 1,
