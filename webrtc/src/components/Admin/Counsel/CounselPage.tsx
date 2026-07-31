@@ -1,18 +1,21 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Box, Container, Typography, CardContent, Button, TextField, InputAdornment, Skeleton } from "@mui/material";
+import { Avatar, Box, Container, Typography, CardContent, Button, TextField, InputAdornment, Skeleton } from "@mui/material";
 import SearchIcon from "@mui/icons-material/Search";
 import CheckIcon from "@mui/icons-material/Check";
+import PlaceOutlinedIcon from "@mui/icons-material/PlaceOutlined";
 import api from "../../Utils/apiClient";
 import { convertToHex, fetchMetadata } from "../../Utils/NostrUtilsGlobal";
 import { showAlert } from "../../Utils/AlertContext";
 import LawyerTopBar from "../LawyerTopBar";
-import { AccentCard, InitialsAvatar } from "../../Utils/LawyerPrimitives";
+import { AccentCard } from "../../Utils/LawyerPrimitives";
 
 interface Colleague {
   id: number;
   npub: string;
   name: string;
+  image?: string;
+  location?: string;
 }
 
 /**
@@ -46,8 +49,14 @@ export default function CounselPage() {
         const resolved = await Promise.all(
           others.map(async (l) => {
             const meta = await fetchMetadata(convertToHex(l.npub) as string).catch(() => null) as
-              { display_name?: string; name?: string } | null;
-            return { id: l.id, npub: l.npub, name: meta?.display_name || meta?.name || l.npub };
+              { display_name?: string; name?: string; picture?: string; address?: string } | null;
+            return {
+              id: l.id,
+              npub: l.npub,
+              name: meta?.display_name || meta?.name || l.npub,
+              image: meta?.picture || undefined,
+              location: meta?.address || undefined,
+            };
           })
         );
         if (mounted) setColleagues(resolved);
@@ -106,7 +115,7 @@ export default function CounselPage() {
 
           {loading ? (
             <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(330px,1fr))", gap: 2.25 }}>
-              {[0, 1, 2].map((i) => <Skeleton key={i} variant="rectangular" height={180} sx={{ borderRadius: 1 }} />)}
+              {[0, 1, 2].map((i) => <Skeleton key={i} variant="rectangular" height={312} sx={{ borderRadius: 1 }} />)}
             </Box>
           ) : filtered.length === 0 ? (
             <Typography variant="body2" color="text.disabled" sx={{ py: 5, textAlign: "center" }}>
@@ -115,16 +124,41 @@ export default function CounselPage() {
           ) : (
             <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(330px,1fr))", gap: 2.25 }}>
               {filtered.map((c) => (
-                <AccentCard key={c.id}>
+                <AccentCard key={c.id} hoverLift sx={{ minHeight: 312 }}>
                   <CardContent sx={{ display: "flex", flexDirection: "column", gap: 1.75, flex: 1 }}>
-                    <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-                      <InitialsAvatar name={c.name} size={48} />
-                      <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.22rem", fontWeight: 500 }}>
-                        {c.name}
+                    <Box
+                      sx={{
+                        width: 64,
+                        height: 64,
+                        borderRadius: 2,
+                        overflow: "hidden",
+                        border: "1px solid",
+                        borderColor: "divider",
+                      }}
+                    >
+                      <Avatar
+                        src={c.image || undefined}
+                        variant="square"
+                        sx={{ width: "100%", height: "100%", bgcolor: "primary.main", color: "primary.contrastText", fontSize: "1.5rem" }}
+                      >
+                        {c.name.charAt(0).toUpperCase()}
+                      </Avatar>
+                    </Box>
+                    <Typography noWrap sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.22rem", fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis" }}>
+                      {c.name}
+                    </Typography>
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, minHeight: 20, minWidth: 0 }}>
+                      <PlaceOutlinedIcon sx={{ fontSize: 16, color: "text.secondary", flexShrink: 0 }} />
+                      <Typography
+                        variant="caption"
+                        color="text.secondary"
+                        sx={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
+                      >
+                        {c.location || "Location not listed"}
                       </Typography>
                     </Box>
 
-                    <Box sx={{ display: "flex", gap: 1, mt: "auto" }}>
+                    <Box sx={{ display: "flex", gap: 1, mt: "auto", flexWrap: "wrap" }}>
                       {sentState[c.id] === "consult" ? (
                         <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, color: "success.main", flex: 1 }}>
                           <CheckIcon fontSize="small" />
