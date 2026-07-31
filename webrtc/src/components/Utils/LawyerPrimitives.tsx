@@ -184,7 +184,7 @@ export function CollapsibleSection({
           py: 1,
         }}
       >
-        <Box>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
           <Typography variant="caption" sx={{ textTransform: 'uppercase', letterSpacing: '0.14em', color: 'text.secondary', fontWeight: 600 }}>
             {label}
           </Typography>
