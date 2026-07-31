@@ -5,7 +5,8 @@ use tracing::{error, warn};
 use crate::components::authentication::global_auth::check_auth_bearer;
 use crate::components::errors::ApiError;
 use crate::components::structs::affidavit::{
-    AffidavitScreeningSubmission, CreateAffidavitSubmissionRequest, AffidavitStatusView, ListAffidavitQuery,
+    AffidavitScreeningSubmission, AffidavitStatusView, CreateAffidavitSubmissionRequest,
+    ListAffidavitQuery,
 };
 use crate::components::structs::auth::SelfieKeyRequest;
 
@@ -73,7 +74,6 @@ where
         .fetch_one(executor)
         .await
 }
-
 
 /// POST /affidavit_screening/submissions
 /// Lawyer submits a signed/notarized affidavit scan for AI screening.

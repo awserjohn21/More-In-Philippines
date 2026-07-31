@@ -25,14 +25,22 @@ pub async fn require_super_admin_role(
     let claims = match maybe_claims {
         Some(c) => c,
         None => {
-            let resp = error_response(StatusCode::UNAUTHORIZED, "Authentication required", "UNAUTHORIZED");
+            let resp = error_response(
+                StatusCode::UNAUTHORIZED,
+                "Authentication required",
+                "UNAUTHORIZED",
+            );
             return Ok(req.into_response(resp).map_into_boxed_body());
         }
     };
 
     if claims.role != "super_admin" {
         warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] super admin access denied");
-        let resp = error_response(StatusCode::FORBIDDEN, "Super admin access required", "FORBIDDEN");
+        let resp = error_response(
+            StatusCode::FORBIDDEN,
+            "Super admin access required",
+            "FORBIDDEN",
+        );
         return Ok(req.into_response(resp).map_into_boxed_body());
     }
 

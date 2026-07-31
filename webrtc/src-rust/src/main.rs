@@ -56,8 +56,7 @@ use crate::components::api::user_invites::{
 use crate::components::authentication::chat_auth::require_chat_participant;
 use crate::components::authentication::client_auth::verify_login;
 use crate::components::authentication::global_auth::{
-    bearer_auth_middleware, get_challenge, logout_user, refresh_token, register_user,
-    verify_bearer,
+    bearer_auth_middleware, get_challenge, logout_user, refresh_token, register_user, verify_bearer,
 };
 use crate::components::authentication::lawyer_auth::{
     promote_user, require_approved_lawyer_role, verify_id, verify_lawyer_login,
@@ -183,15 +182,25 @@ async fn main() -> std::io::Result<()> {
     })?);
 
     // Initialize database pool
-    let db_url = std::env::var("DATABASE_URL").map_err(|e| std::io::Error::new(std::io::ErrorKind::NotConnected, format!("DATABASE_URL not set: {}", e)))?;
-    
+    let db_url = std::env::var("DATABASE_URL").map_err(|e| {
+        std::io::Error::new(
+            std::io::ErrorKind::NotConnected,
+            format!("DATABASE_URL not set: {}", e),
+        )
+    })?;
+
     let pool = PgPoolOptions::new()
         // 15 connections: two inference workers each hold a connection briefly during
         // mark_running/write_success, plus the HTTP layer and frontend polling.
         .max_connections(15)
         .connect(&db_url)
         .await
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::NotConnected, format!("DB connection failed: {e}")))?;
+        .map_err(|e| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotConnected,
+                format!("DB connection failed: {e}"),
+            )
+        })?;
 
     if let Err(err) = reconcile_room_presence_on_startup(&pool).await {
         tracing::error!(error = %err, "[presence] startup reconciliation failed");
@@ -767,10 +776,20 @@ async fn main() -> std::io::Result<()> {
         })?;
         builder
             .set_private_key_file("localhost+2-key.pem", SslFiletype::PEM)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::NotFound, format!("Failed to load SSL private key: {}", e)))?;
+            .map_err(|e| {
+                std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    format!("Failed to load SSL private key: {}", e),
+                )
+            })?;
         builder
             .set_certificate_chain_file("localhost+2.pem")
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::NotFound, format!("Failed to load SSL  certificate chain: {}", e)))?;
+            .map_err(|e| {
+                std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    format!("Failed to load SSL  certificate chain: {}", e),
+                )
+            })?;
 
         HttpServer::new(app_factory)
             .bind_openssl(("0.0.0.0", 6969), builder)?

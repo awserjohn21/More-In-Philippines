@@ -578,7 +578,9 @@ pub async fn update_unavailable_slot(
 
     // Validate time range before hitting the database
     if body.end_time <= body.start_time {
-        return Err(ApiError::BadRequest("end_time must be after start_time".into()));
+        return Err(ApiError::BadRequest(
+            "end_time must be after start_time".into(),
+        ));
     }
 
     let result = sqlx::query!(
@@ -690,7 +692,9 @@ pub async fn confirm_booking(
 
     if query_result.rows_affected() == 0 {
         warn!(lawyer_id = %lawyer_id, slot_id = %id, "confirm_booking: booking not found");
-        return Err(ApiError::NotFound("Booking not found or already declined".into()));
+        return Err(ApiError::NotFound(
+            "Booking not found or already declined".into(),
+        ));
     }
 
     Ok(HttpResponse::Ok().json(serde_json::json!({"message": "Booking confirmed"})))
@@ -720,7 +724,9 @@ pub async fn decline_booking(
 
     if query_result.rows_affected() == 0 {
         warn!(lawyer_id = %lawyer_id, slot_id = %id, "decline_booking: booking not found");
-        return Err(ApiError::NotFound("Booking not found or already declined".into()));
+        return Err(ApiError::NotFound(
+            "Booking not found or already declined".into(),
+        ));
     }
 
     Ok(HttpResponse::Ok().json(serde_json::json!({"message": "Booking declined"})))

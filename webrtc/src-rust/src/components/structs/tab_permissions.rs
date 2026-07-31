@@ -53,11 +53,17 @@ pub const VALID_TAB_ROLES: &[&str] = &["super_admin", "tech_admin", "paralegal"]
 /// use, not the "Host" product/UI term -- see `webrtc/docs/Change-Code-docs.md`.
 pub const TAB_ELIGIBILITY: &[(&str, &[&str])] = &[
     (TAB_LAWYERS, &["super_admin", "tech_admin", "paralegal"]),
-    (TAB_CERTIFICATIONS, &["super_admin", "tech_admin", "paralegal"]),
+    (
+        TAB_CERTIFICATIONS,
+        &["super_admin", "tech_admin", "paralegal"],
+    ),
     (TAB_TICKETS, &["super_admin", "tech_admin", "paralegal"]),
     (TAB_LOGS, &["super_admin", "tech_admin", "paralegal"]),
     (TAB_SCHEDULE, &["super_admin", "tech_admin", "paralegal"]),
-    (TAB_TECHADMIN_CALENDAR, &["super_admin", "tech_admin", "paralegal"]),
+    (
+        TAB_TECHADMIN_CALENDAR,
+        &["super_admin", "tech_admin", "paralegal"],
+    ),
     (TAB_BADGE, &["super_admin", "tech_admin", "paralegal"]),
     (TAB_ACCOUNTS, &["super_admin"]),
     (TAB_TAB_PERMISSIONS, &["super_admin"]),
@@ -107,10 +113,17 @@ mod tests {
         let mut valid_keys: Vec<&str> = VALID_TAB_KEYS.to_vec();
         eligibility_keys.sort_unstable();
         valid_keys.sort_unstable();
-        assert_eq!(eligibility_keys, valid_keys, "TAB_ELIGIBILITY must cover exactly VALID_TAB_KEYS, no more, no less");
+        assert_eq!(
+            eligibility_keys, valid_keys,
+            "TAB_ELIGIBILITY must cover exactly VALID_TAB_KEYS, no more, no less"
+        );
 
         let unique: std::collections::HashSet<&str> = eligibility_keys.iter().copied().collect();
-        assert_eq!(unique.len(), eligibility_keys.len(), "TAB_ELIGIBILITY has a duplicate tab_key");
+        assert_eq!(
+            unique.len(),
+            eligibility_keys.len(),
+            "TAB_ELIGIBILITY has a duplicate tab_key"
+        );
     }
 
     #[test]
@@ -139,7 +152,10 @@ mod tests {
     fn client_and_lawyer_never_eligible() {
         for tab in VALID_TAB_KEYS {
             for role in ["client", "lawyer"] {
-                assert!(!tab_eligible(tab, role), "{role} must never be eligible for {tab}");
+                assert!(
+                    !tab_eligible(tab, role),
+                    "{role} must never be eligible for {tab}"
+                );
             }
         }
     }
@@ -148,7 +164,10 @@ mod tests {
     fn accounts_and_tab_permissions_are_super_admin_only() {
         for tab in [TAB_ACCOUNTS, TAB_TAB_PERMISSIONS] {
             for role in ["tech_admin", "paralegal"] {
-                assert!(!tab_eligible(tab, role), "{tab} must stay super_admin-only, {role} is ineligible");
+                assert!(
+                    !tab_eligible(tab, role),
+                    "{tab} must stay super_admin-only, {role} is ineligible"
+                );
             }
         }
     }

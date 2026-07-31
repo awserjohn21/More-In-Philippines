@@ -49,11 +49,11 @@ fn denied_response(role: &str, tab_key: &str) -> HttpResponse {
 /// keep using `claims.user_id` / `claims.is_head` unchanged.
 pub fn require_tab_access(req: &HttpRequest, tab_key: &'static str) -> Result<Claims, ApiError> {
     let claims = check_auth_bearer(req)?;
-    let cache = req.app_data::<web::Data<TabAccessCache>>().map(|d| d.get_ref());
+    let cache = req
+        .app_data::<web::Data<TabAccessCache>>()
+        .map(|d| d.get_ref());
     if !tab_decision(cache, &claims.role, tab_key) {
-        return Err(ApiError::Forbidden(
-            denied_message(&claims.role, tab_key),
-        ));
+        return Err(ApiError::Forbidden(denied_message(&claims.role, tab_key)));
     }
     Ok(claims)
 }
@@ -66,7 +66,9 @@ pub fn require_any_tab_access(
     tab_keys: &[&'static str],
 ) -> Result<Claims, ApiError> {
     let claims = check_auth_bearer(req)?;
-    let cache = req.app_data::<web::Data<TabAccessCache>>().map(|d| d.get_ref());
+    let cache = req
+        .app_data::<web::Data<TabAccessCache>>()
+        .map(|d| d.get_ref());
     if !tab_keys
         .iter()
         .any(|tab_key| tab_decision(cache, &claims.role, tab_key))
@@ -97,7 +99,9 @@ async fn require_tab_mw<B: MessageBody + 'static>(
     };
 
     let allowed = {
-        let cache = req.app_data::<web::Data<TabAccessCache>>().map(|d| d.get_ref());
+        let cache = req
+            .app_data::<web::Data<TabAccessCache>>()
+            .map(|d| d.get_ref());
         tab_decision(cache, &claims.role, tab_key)
     };
 
@@ -116,7 +120,12 @@ pub async fn require_tab_lawyers<B: MessageBody + 'static>(
     req: ServiceRequest,
     next: Next<B>,
 ) -> Result<ServiceResponse<BoxBody>, actix_web::Error> {
-    require_tab_mw(req, next, crate::components::structs::tab_permissions::TAB_LAWYERS).await
+    require_tab_mw(
+        req,
+        next,
+        crate::components::structs::tab_permissions::TAB_LAWYERS,
+    )
+    .await
 }
 
 /// `middleware::from_fn` guard for `/api/superadmin/screenings`.
@@ -137,7 +146,12 @@ pub async fn require_tab_schedule<B: MessageBody + 'static>(
     req: ServiceRequest,
     next: Next<B>,
 ) -> Result<ServiceResponse<BoxBody>, actix_web::Error> {
-    require_tab_mw(req, next, crate::components::structs::tab_permissions::TAB_SCHEDULE).await
+    require_tab_mw(
+        req,
+        next,
+        crate::components::structs::tab_permissions::TAB_SCHEDULE,
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -207,7 +221,10 @@ mod tests {
             ("tech_admin", TAB_SCHEDULE),
             ("paralegal", TAB_TECHADMIN_CALENDAR),
         ] {
-            assert!(tab_eligible(tab, role), "{role} should be eligible for {tab}");
+            assert!(
+                tab_eligible(tab, role),
+                "{role} should be eligible for {tab}"
+            );
             // No cache populated -- matrix says disabled/missing -- still denied.
             assert!(!tab_decision(None, role, tab));
         }

@@ -55,7 +55,11 @@ pub async fn require_chat_participant(
         Some(c) => c,
         None => {
             error!("[AUTH] chat guard ran without Claims — is bearer_auth_middleware registered after it?");
-            let resp = error_response(StatusCode::UNAUTHORIZED, "Authentication required", "UNAUTHORIZED");
+            let resp = error_response(
+                StatusCode::UNAUTHORIZED,
+                "Authentication required",
+                "UNAUTHORIZED",
+            );
             return Ok(req.into_response(resp).map_into_boxed_body());
         }
     };
@@ -63,8 +67,15 @@ pub async fn require_chat_participant(
     let pool = match req.app_data::<web::Data<sqlx::PgPool>>().cloned() {
         Some(pool) => pool,
         None => {
-            error!(user_id = claims.user_id, "[AUTH] missing PgPool app_data for chat guard");
-            let resp = error_response(StatusCode::INTERNAL_SERVER_ERROR, "Server misconfiguration", "SERVER_ERROR");
+            error!(
+                user_id = claims.user_id,
+                "[AUTH] missing PgPool app_data for chat guard"
+            );
+            let resp = error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Server misconfiguration",
+                "SERVER_ERROR",
+            );
             return Ok(req.into_response(resp).map_into_boxed_body());
         }
     };
@@ -73,12 +84,20 @@ pub async fn require_chat_participant(
         Ok(true) => {}
         Ok(false) => {
             warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] chat access denied");
-            let resp = error_response(StatusCode::FORBIDDEN, "You are not authorized to use chat", "CHAT_ACCESS_DENIED");
+            let resp = error_response(
+                StatusCode::FORBIDDEN,
+                "You are not authorized to use chat",
+                "CHAT_ACCESS_DENIED",
+            );
             return Ok(req.into_response(resp).map_into_boxed_body());
         }
         Err(e) => {
             error!(error = ?e, user_id = claims.user_id, "[AUTH] db error while checking chat access");
-            let resp = error_response(StatusCode::INTERNAL_SERVER_ERROR, "Failed to verify chat access", "SERVER_ERROR");
+            let resp = error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to verify chat access",
+                "SERVER_ERROR",
+            );
             return Ok(req.into_response(resp).map_into_boxed_body());
         }
     }

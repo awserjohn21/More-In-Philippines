@@ -49,10 +49,7 @@ pub async fn get_account_badge(
 /// (a lawyer's active badge is their `lawyer` badge). Route is gated by
 /// `require_approved_lawyer_role` + `bearer_auth_middleware`.
 /// Returns 404 if the badge has not been issued yet (approval pending or gen failed).
-pub async fn get_lawyer_badge(
-    req: HttpRequest,
-    pool: web::Data<PgPool>,
-) -> impl Responder {
+pub async fn get_lawyer_badge(req: HttpRequest, pool: web::Data<PgPool>) -> impl Responder {
     let claims = match claims_from_req(&req) {
         Ok(c) => c,
         Err(e) => return Err(ApiError::Unauthorized(e.to_string())),

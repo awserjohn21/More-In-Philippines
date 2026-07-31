@@ -92,8 +92,15 @@ pub async fn require_approved_lawyer_role(
     let pool = match req.app_data::<web::Data<sqlx::PgPool>>().cloned() {
         Some(pool) => pool,
         None => {
-            error!(user_id = claims.user_id, "[AUTH] missing PgPool app_data for approved-lawyer guard");
-            let resp = error_response(StatusCode::INTERNAL_SERVER_ERROR, "Server misconfiguration", "SERVER_ERROR");
+            error!(
+                user_id = claims.user_id,
+                "[AUTH] missing PgPool app_data for approved-lawyer guard"
+            );
+            let resp = error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Server misconfiguration",
+                "SERVER_ERROR",
+            );
             return Ok(req.into_response(resp).map_into_boxed_body());
         }
     };
@@ -101,13 +108,24 @@ pub async fn require_approved_lawyer_role(
     match is_approved_lawyer(pool.get_ref(), claims.user_id).await {
         Ok(true) => {}
         Ok(false) => {
-            warn!(user_id = claims.user_id, "[AUTH] lawyer access denied (not approved)");
-            let resp = error_response(StatusCode::FORBIDDEN, "Lawyer account not yet approved", "LAWYER_NOT_APPROVED");
+            warn!(
+                user_id = claims.user_id,
+                "[AUTH] lawyer access denied (not approved)"
+            );
+            let resp = error_response(
+                StatusCode::FORBIDDEN,
+                "Lawyer account not yet approved",
+                "LAWYER_NOT_APPROVED",
+            );
             return Ok(req.into_response(resp).map_into_boxed_body());
         }
         Err(e) => {
             error!(error = ?e, user_id = claims.user_id, "[AUTH] db error while checking lawyer approval status");
-            let resp = error_response(StatusCode::INTERNAL_SERVER_ERROR, "Failed to verify approval status", "SERVER_ERROR");
+            let resp = error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to verify approval status",
+                "SERVER_ERROR",
+            );
             return Ok(req.into_response(resp).map_into_boxed_body());
         }
     }
@@ -152,7 +170,7 @@ pub async fn verify_lawyer_login(
             })));
     }
 
-    // ✅ Issue the token FIRST. Pending and rejected lawyers MUST receive a session 
+    // ✅ Issue the token FIRST. Pending and rejected lawyers MUST receive a session
     // so they can pass ProtectedRoute, reach /profile, and check their status or resubmit.
     // The `require_approved_lawyer_role` middleware protects the actual sensitive endpoints.
     let (access_token_str, refresh_token_str) = issue_token(&pool, &user, "lawyer").await?;
@@ -163,22 +181,22 @@ pub async fn verify_lawyer_login(
             return Ok(HttpResponse::Ok()
                 .cookie(refresh_cookie)
                 .json(serde_json::json!({
-                "status": "pending_approval",
-                "message": "Your account is pending Super Admin approval",
-                "npub": user.npub,
-                "token": access_token_str
-            })));
+                    "status": "pending_approval",
+                    "message": "Your account is pending Super Admin approval",
+                    "npub": user.npub,
+                    "token": access_token_str
+                })));
         }
         "rejected" => {
             return Ok(HttpResponse::Ok()
                 .cookie(refresh_cookie)
                 .json(serde_json::json!({
-                "status": "rejected",
-                "message": "Your application was rejected",
-                "feedback": user.rejection_feedback,
-                "npub": user.npub,
-                "token": access_token_str
-            })));
+                    "status": "rejected",
+                    "message": "Your application was rejected",
+                    "feedback": user.rejection_feedback,
+                    "npub": user.npub,
+                    "token": access_token_str
+                })));
         }
         _ => {} // "approved" — fall through to dashboard
     }
@@ -202,7 +220,6 @@ pub async fn verify_lawyer_login(
             "token": access_token_str
         })))
 }
-
 
 /// Promotes a user to lawyer status by their npub.
 ///
@@ -264,7 +281,6 @@ pub async fn promote_user(
         "message": "User promoted to lawyer"
     })))
 }
-
 
 /// Decodes a base64 image string and extracts QR code content.
 ///
@@ -479,13 +495,10 @@ pub async fn verify_id(req: web::Json<Base64Request>) -> Result<HttpResponse, Ap
         ApiError::BadRequest("Invalid QR code format".into())
     })?;
 
-    let key = request_api()
-        .await
-        .map_err(|e| {
-            error!(err = %e, "API key error");
-            ApiError::Upstream("Failed to obtain verification token".into())
-        })?;
-    
+    let key = request_api().await.map_err(|e| {
+        error!(err = %e, "API key error");
+        ApiError::Upstream("Failed to obtain verification token".into())
+    })?;
 
     let client = Client::new();
     let response = client
