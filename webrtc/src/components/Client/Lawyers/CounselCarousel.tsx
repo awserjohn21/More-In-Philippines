@@ -9,6 +9,8 @@ import {
   Button,
   IconButton,
   Skeleton,
+  useMediaQuery,
+  useTheme,
 } from "@mui/material";
 import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
@@ -74,6 +76,14 @@ const TRANSITION = "transform 620ms cubic-bezier(0.22, 1, 0.36, 1), opacity 620m
  */
 export default function CounselCarousel() {
   const navigate = useNavigate();
+  const theme = useTheme();
+  // Mobile pass: narrower card + tighter spacing so neighbor cards don't
+  // overflow the viewport width on phones (the fixed 340px desktop card is
+  // wider than most phone screens on its own, before any peek offset).
+  const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
+  const cardW = isMobile ? 260 : CARD_W;
+  const cardSpacing = isMobile ? 170 : CARD_SPACING;
+  const visibleRange = isMobile ? 1 : VISIBLE_RANGE;
   const [counsel, setCounsel] = useState<Counsel[]>([]);
   const [phase, setPhase] = useState<Phase>("loading");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -214,6 +224,9 @@ export default function CounselCarousel() {
     position: "relative",
     width: "100%",
     minHeight: CARD_H + 40,
+    // Clips peeking neighbor cards at the viewport edge instead of letting
+    // them push the page into horizontal scroll on narrow screens.
+    overflow: "hidden",
   } as const;
 
   const renderCardContent = (c: Counsel) => (
@@ -306,13 +319,14 @@ export default function CounselCarousel() {
                     position: "absolute",
                     top: "50%",
                     left: "50%",
-                    width: CARD_W,
+                    width: cardW,
+                    maxWidth: "88vw",
                     height: CARD_H,
                     bgcolor: "brand.card",
                     borderRadius: 4,
                     border: "1px solid",
                     borderColor: "divider",
-                    transform: `translate(-50%, -50%) translateX(${signed * CARD_SPACING}px) scale(${1 - abs * SCALE_STEP})`,
+                    transform: `translate(-50%, -50%) translateX(${signed * cardSpacing}px) scale(${1 - abs * SCALE_STEP})`,
                     zIndex: 100 - abs,
                     opacity: 1 - abs * 0.35,
                   }}
@@ -341,7 +355,7 @@ export default function CounselCarousel() {
 
               const abs = Math.abs(offset);
               const isActive = offset === 0;
-              const visible = abs <= VISIBLE_RANGE;
+              const visible = abs <= visibleRange;
 
               return (
                 <Card
@@ -351,7 +365,8 @@ export default function CounselCarousel() {
                     position: "absolute",
                     top: "50%",
                     left: "50%",
-                    width: CARD_W,
+                    width: cardW,
+                    maxWidth: "88vw",
                     height: CARD_H,
                     bgcolor: "brand.card",
                     borderRadius: 4,
@@ -360,7 +375,7 @@ export default function CounselCarousel() {
                     boxShadow: isActive ? 6 : 1,
                     overflow: "hidden",
                     transition: TRANSITION,
-                    transform: `translate(-50%, -50%) translateX(${offset * CARD_SPACING}px) scale(${Math.max(0.55, 1 - abs * SCALE_STEP)})`,
+                    transform: `translate(-50%, -50%) translateX(${offset * cardSpacing}px) scale(${Math.max(0.55, 1 - abs * SCALE_STEP)})`,
                     zIndex: 100 - abs,
                     opacity: visible ? Math.max(0.25, 1 - abs * 0.35) : 0,
                     pointerEvents: visible ? (isActive ? "auto" : "none") : "none",

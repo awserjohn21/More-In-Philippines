@@ -6,8 +6,6 @@ import {
   Button,
   Avatar,
   Stack,
-  FormControlLabel,
-  Switch,
 } from "@mui/material";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import CheckIcon from "@mui/icons-material/Check";
@@ -19,7 +17,6 @@ import { publishMetadataExtension } from "../../Utils/NostrUtilsExt";
 import { uploadMedia } from "../../Utils/mediaUpload";
 import { useNostrState } from "../../States/NostrStates";
 import { showAlert } from "../../Utils/AlertContext";
-import { useThemeState } from "../../States/ThemeState";
 
 interface Props {
   name: string;
@@ -66,7 +63,6 @@ export default function AccountSettings({
   const { serverType } = useNostrState();
   const [file, setFile] = useState<File | null>(null);
   const [bannerFile, setBannerFile] = useState<File | null>(null);
-  const { mode, toggleMode } = useThemeState((state) => state);
 
   const profileInputRef = useRef<HTMLInputElement>(null);
   const bannerInputRef = useRef<HTMLInputElement>(null);
@@ -242,13 +238,6 @@ export default function AccountSettings({
           onChange={(e) => setLnUrl(e.target.value)}
           fullWidth
           size="small"
-        />
-
-        {/* TEMPORARY test toggle — remove/relocate once a design drop
-            specifies where dark mode should actually be surfaced. */}
-        <FormControlLabel
-          control={<Switch checked={mode === "dark"} onChange={toggleMode} />}
-          label="Dark mode (test)"
         />
 
         <Button

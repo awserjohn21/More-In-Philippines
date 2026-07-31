@@ -15,7 +15,7 @@ import {
   IconButton,
   useMediaQuery,
 } from '@mui/material';
-import { alpha } from '@mui/material/styles';
+import { alpha, useTheme } from '@mui/material/styles';
 import MyLocationIcon from '@mui/icons-material/MyLocation';
 import PlaceOutlinedIcon from '@mui/icons-material/PlaceOutlined';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
@@ -297,7 +297,10 @@ function LawyerCard({
           },
         },
         ...(variant === 'carousel'
-          ? { width: CAROUSEL_CARD_WIDTH, flex: '0 0 auto', scrollSnapAlign: 'center' }
+          // maxWidth caps it below the fixed width on phones narrower than
+          // ~386px — this stopped being a native scroll-snap item once the
+          // carousel became transform-driven, so scrollSnapAlign is gone too.
+          ? { width: CAROUSEL_CARD_WIDTH, maxWidth: '88vw', flex: '0 0 auto' }
           : { width: '100%' }),
       }}
     >
@@ -593,6 +596,13 @@ function FilterBar({ selectedArea, onAreaChange }: { selectedArea: PracticeArea;
  */
 function CHome() {
   const navigate = useNavigate();
+  const theme = useTheme();
+  // Mobile pass: tighter spacing + fewer visible neighbors so peeking cards
+  // don't overflow a phone-width viewport (the stage now clips via
+  // overflow: hidden below, but the offsets themselves should shrink too).
+  const isMobileCarousel = useMediaQuery(theme.breakpoints.down('sm'));
+  const carouselSpacing = isMobileCarousel ? 160 : 220;
+  const carouselVisibleRange = isMobileCarousel ? 1 : 2;
   const [activeCardIndex, setActiveCardIndex] = useState(0);
   // Index-driven, transform-based carousel (same mechanism as the landing
   // page's CounselCarousel) — no real DOM scrolling, so there's no native
@@ -896,7 +906,7 @@ function CHome() {
                     </IconButton>
                   </>
                 )}
-                <Box sx={{ position: 'relative', width: '100%', minHeight: 340 }}>
+                <Box sx={{ position: 'relative', width: '100%', minHeight: 340, overflow: 'hidden' }}>
                   {filteredLawyers.map((lawyer, i) => {
                     const n = filteredLawyers.length;
                     // Shortest signed circular distance from the active index
@@ -910,10 +920,10 @@ function CHome() {
 
                     const distance = Math.abs(offset);
                     const isActive = offset === 0;
-                    const visible = distance <= 2;
+                    const visible = distance <= carouselVisibleRange;
                     const restScale = Math.max(0.86, 1.05 - distance * 0.08);
                     const restOpacity = visible ? Math.max(0.45, 1 - distance * 0.18) : 0;
-                    const baseTransform = `translate(-50%, -50%) translateX(${offset * 220}px) scale(${restScale})`;
+                    const baseTransform = `translate(-50%, -50%) translateX(${offset * carouselSpacing}px) scale(${restScale})`;
 
                     return (
                       <Box
@@ -928,7 +938,7 @@ function CHome() {
                           pointerEvents: visible ? (isActive ? 'auto' : 'none') : 'none',
                           transition: 'transform 500ms cubic-bezier(0.22, 1, 0.36, 1), opacity 500ms cubic-bezier(0.22, 1, 0.36, 1)',
                           '&:hover': isActive ? {
-                            transform: `translate(-50%, -50%) translateX(${offset * 220}px) translateY(-8px) scale(${restScale})`,
+                            transform: `translate(-50%, -50%) translateX(${offset * carouselSpacing}px) translateY(-8px) scale(${restScale})`,
                           } : undefined,
                         }}
                       >

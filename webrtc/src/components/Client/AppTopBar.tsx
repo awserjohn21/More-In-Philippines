@@ -19,12 +19,15 @@ import {
 import MenuIcon from '@mui/icons-material/Menu';
 import NotificationsIcon from '@mui/icons-material/Notifications';
 import BalanceIcon from '@mui/icons-material/Balance';
+import LightModeOutlinedIcon from '@mui/icons-material/LightModeOutlined';
+import DarkModeOutlinedIcon from '@mui/icons-material/DarkModeOutlined';
 import api from '../Utils/apiClient';
 import { useTokenState } from '../States/AuthStates';
 import { clearNamespacedAccountInfo } from '../Utils/AuthContext';
 import { clearChatCache } from '../Utils/chatCache';
 import { clearMlsStateCache } from '../Utils/mlsStateCache';
 import { resetSharedMlsEngine } from '../Utils/mlsEngineShared';
+import { useThemeState } from '../States/ThemeState';
 
 export type ClientTab = 'home' | 'consultations' | 'profile';
 
@@ -46,6 +49,8 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [displayName, setDisplayName] = useState('');
+  const mode = useThemeState((s) => s.mode);
+  const toggleMode = useThemeState((s) => s.toggleMode);
 
   useEffect(() => {
     const fetchUser = async () => {
@@ -156,6 +161,33 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
           </ListItemButton>
         </List>
       </Drawer>
+
+      {/* Theme toggle FAB — same persisted mode/toggleMode store the Lawyer
+          View shell and Account.tsx's settings switch both already drive,
+          not a second theme mechanism. Bottom-right is clear here since the
+          global "Report an issue" FAB (EscalationWidget) lives bottom-left. */}
+      <IconButton
+        onClick={toggleMode}
+        aria-label={mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+        sx={{
+          position: 'fixed',
+          bottom: 24,
+          right: 24,
+          zIndex: (t) => t.zIndex.speedDial,
+          bgcolor: 'background.paper',
+          border: '1px solid',
+          borderColor: 'divider',
+          boxShadow: (t) => t.shadows[6],
+          px: 2,
+          py: 1,
+          borderRadius: 999,
+          gap: 1,
+          '&:hover': { borderColor: 'primary.main', color: 'primary.dark' },
+        }}
+      >
+        {mode === 'dark' ? <LightModeOutlinedIcon sx={{ fontSize: 18 }} /> : <DarkModeOutlinedIcon sx={{ fontSize: 18 }} />}
+        <Typography variant="caption" sx={{ fontWeight: 600 }}>{mode === 'dark' ? 'Light' : 'Dark'}</Typography>
+      </IconButton>
     </>
   );
 }
