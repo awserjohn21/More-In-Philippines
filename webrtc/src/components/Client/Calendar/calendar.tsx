@@ -1165,12 +1165,14 @@ export default function Calendar() {
                       secondaryAction={
                         <Chip
                           size="small"
-                          label={booking.status}
+                          label={
+                            booking.status === "cancelled" ? "cancelled"
+                              : booking.attorney_confirmed ? "booked"
+                              : "pending"
+                          }
                           color={
-                            booking.status === "booked"
-                              ? "success"
-                              : booking.status === "cancelled"
-                              ? "error"
+                            booking.status === "cancelled" ? "error"
+                              : booking.attorney_confirmed ? "success"
                               : "warning"
                           }
                         />

@@ -15,6 +15,12 @@ pub struct CheckQuery {
     pub invoice_id: i32,
 }
 
+#[derive(Deserialize)]
+pub struct ConfirmManualPaymentQuery {
+    pub invoice_id: i32,
+    pub preimage: String, // hex-encoded, 32 bytes
+}
+
 #[derive(Serialize)]
 pub struct InvoiceResponse {
     pub id: i32,
@@ -32,7 +38,8 @@ pub struct InvoiceResponse {
     //specify if lightning or onchain, especially on on-chain fallback
     pub payment_method: String,
     //specific row if lightning goes to on-chain fallback
-    pub address: String
+    pub address: String,
+    pub lightning_payment_hash: String, // from invoices.lawyer_payment_hash
 }
 
 // ==================== Monthly Pro Bono Models ====================

@@ -12,6 +12,8 @@ interface LawyerBooking {
   status: string;
   reason: string | null;
   attorney_confirmed: boolean;
+  payment_tier: string | null;
+  lightning_payment_hash: string | null;
 }
 
 function fmt(dt: string): string {
@@ -120,6 +122,17 @@ export default function BookingRequests({ standalone = false }: { standalone?: b
                 {b.reason && <div className="small text-muted mt-1">{b.reason}</div>}
               </div>
             </div>
+            {b.payment_tier === "lud16_manual_confirm" && b.lightning_payment_hash && (
+              <div className="alert alert-warning small mb-2 py-2">
+                <div className="fw-semibold mb-1">⚠️ Self-reported payment — verify before confirming</div>
+                <div>
+                  Check this payment hash against your own wallet's paid-invoices history:
+                </div>
+                <code style={{ wordBreak: "break-all", fontSize: "0.75rem" }}>
+                  {b.lightning_payment_hash}
+                </code>
+              </div>
+            )}
             <div className="d-flex gap-2">
               <button
                 className="btn btn-sm btn-success"
@@ -138,6 +151,7 @@ export default function BookingRequests({ standalone = false }: { standalone?: b
             </div>
           </div>
         ))}
+
 
         {confirmed.length > 0 && (
           <>

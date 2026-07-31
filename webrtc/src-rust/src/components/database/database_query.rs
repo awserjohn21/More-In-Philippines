@@ -399,7 +399,7 @@ pub async fn get_lawyer_unavailable_slots(
     // Fetch booked slots from lawyer_time_slots
     let booked = sqlx::query_as!(
         LawyerTimeSlot,
-        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, NULL::varchar AS event_type FROM public.lawyer_time_slots WHERE lawyer_id = $1 AND (status = 'booked' OR status = 'pending' AND reserved_until > now()) ORDER BY start_time ASC",
+        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, payment_tier, lightning_payment_hash, NULL::varchar AS event_type FROM public.lawyer_time_slots WHERE lawyer_id = $1 AND (status = 'booked' OR status = 'pending' AND reserved_until > now()) ORDER BY start_time ASC",
         lawyer_id_i64
     )
     .fetch_all(pool.get_ref())
@@ -422,6 +422,8 @@ pub async fn get_lawyer_unavailable_slots(
             reason: row.reason,
             attorney_confirmed: false,
             event_type: Some(row.event_type),
+            payment_tier: None,
+            lightning_payment_hash: None,
         })
         .collect();
     slots.extend(booked);
@@ -496,7 +498,7 @@ pub async fn get_my_unavailable_slots(
     // Fetch booked slots from lawyer_time_slots
     let booked = sqlx::query_as!(
         LawyerTimeSlot,
-        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, NULL::varchar AS event_type FROM public.lawyer_time_slots WHERE lawyer_id = $1 AND status = 'booked' ORDER BY start_time ASC",
+        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, payment_tier, lightning_payment_hash, NULL::varchar AS event_type FROM public.lawyer_time_slots WHERE lawyer_id = $1 AND status = 'booked' ORDER BY start_time ASC",
         lawyer_id_i64
     )
     .fetch_all(pool.get_ref())
@@ -519,6 +521,8 @@ pub async fn get_my_unavailable_slots(
             reason: row.reason,
             attorney_confirmed: false,
             event_type: Some(row.event_type),
+            payment_tier: None,
+            lightning_payment_hash: None,
         })
         .collect();
     slots.extend(booked);
@@ -600,19 +604,28 @@ pub async fn add_booked_slot(
         }
     }
 
+    // Only the lud16_manual_confirm tier's proof is a client-submitted preimage rather
+    // than something the server independently verified (LUD-21/BTCPay are already
+    // server-polled) — so only that tier lands as attorney_confirmed = false, requiring
+    // the lawyer to explicitly review and accept before it counts as booked.
+    let auto_confirmed = slot.payment_tier.as_deref() != Some("lud16_manual_confirm");
+
+
     let mut tx = pool.begin().await.map_err(|e| {
         error!(error = ?e, "failed to begin booking tx"); ApiError::Db(e)
     })?;
 
     // Preferred path: promote this client's own pending hold to a confirmed booking.
     // (Matches even an expired-but-not-yet-swept hold — the slot is still theirs.)
-    let promoted = sqlx::query!(
+        let promoted = sqlx::query!(
         "UPDATE public.lawyer_time_slots
-         SET status = 'booked', reserved_until = NULL, updated_at = now()
+         SET status = 'booked', reserved_until = NULL, updated_at = now(),
+             attorney_confirmed = $5, payment_tier = $6, lightning_payment_hash = $7
          WHERE lawyer_id = $1 AND start_time = $2 AND end_time = $3
            AND client_id = $4 AND status = 'pending'
          RETURNING id",
-        slot.lawyer_id as i64, slot.start_time, slot.end_time, client_id
+        slot.lawyer_id as i64, slot.start_time, slot.end_time, client_id,
+        auto_confirmed, slot.payment_tier, slot.lightning_payment_hash
     )
     .fetch_optional(&mut *tx)
     .await
@@ -654,12 +667,14 @@ pub async fn add_booked_slot(
 
     let inserted = sqlx::query!(
         "INSERT INTO public.lawyer_time_slots
-            (lawyer_id, client_id, start_time, end_time, status, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, 'booked', now(), now())
+            (lawyer_id, client_id, start_time, end_time, status, attorney_confirmed,
+             payment_tier, lightning_payment_hash, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, 'booked', $5, $6, $7, now(), now())
          ON CONFLICT (lawyer_id, start_time, end_time) WHERE status IN ('booked', 'pending')
          DO NOTHING
          RETURNING id",
-        slot.lawyer_id as i64, client_id, slot.start_time, slot.end_time
+        slot.lawyer_id as i64, client_id, slot.start_time, slot.end_time,
+        auto_confirmed, slot.payment_tier, slot.lightning_payment_hash
     )
     .fetch_optional(&mut *tx)
     .await
@@ -691,7 +706,7 @@ pub async fn get_user_bookings_from_a_lawyer(
 
     let result = sqlx::query_as!(
         LawyerTimeSlot,
-        r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, NULL::varchar AS event_type
+        r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, payment_tier, lightning_payment_hash, NULL::varchar AS event_type
          FROM lawyer_time_slots
          WHERE lawyer_id = $1 AND client_id = $2 AND status = 'booked'
          ORDER BY start_time ASC"#,
@@ -795,7 +810,7 @@ pub async fn get_my_bookings(
 
     let slots = sqlx::query_as!(
         LawyerTimeSlot,
-        r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, NULL::varchar AS event_type
+        r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, payment_tier, lightning_payment_hash, NULL::varchar AS event_type
          FROM public.lawyer_time_slots
          WHERE lawyer_id = $1 AND status = 'booked'
          ORDER BY start_time ASC"#,
@@ -962,7 +977,7 @@ pub async fn get_all_unavailable_slots(
     // Fetch booked slots from lawyer_time_slots
     let booked_slots = sqlx::query_as!(
         LawyerTimeSlot,
-        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, NULL::varchar as event_type FROM public.lawyer_time_slots WHERE status = 'booked' ORDER BY start_time ASC"
+        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, payment_tier, lightning_payment_hash, NULL::varchar as event_type FROM public.lawyer_time_slots WHERE status = 'booked' ORDER BY start_time ASC"
     )
     .fetch_all(pool.get_ref())
     .await
@@ -984,6 +999,8 @@ pub async fn get_all_unavailable_slots(
             reason: row.reason,
             attorney_confirmed: false,
             event_type: Some(row.event_type),
+            payment_tier: None,
+            lightning_payment_hash: None,
         })
         .collect();
     all_slots.extend(booked_slots);
