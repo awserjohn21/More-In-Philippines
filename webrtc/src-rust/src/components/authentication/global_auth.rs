@@ -898,6 +898,19 @@ pub async fn issue_token(
     .execute(pool)
     .await?;
 
+    // Login-activity stamp, used by the inactive-account cleanup tool. Best-effort:
+    // a failure here must not fail an otherwise successful login (§7.1) -- matches
+    // lawyer_auth.rs::promote_user's log-and-continue on create_room_for_user.
+    if let Err(e) = sqlx::query!(
+        "UPDATE users SET last_login_at = NOW() WHERE id = $1",
+        user.id
+    )
+    .execute(pool)
+    .await
+    {
+        tracing::warn!(user_id = user.id, error = %e, "failed to stamp last_login_at");
+    }
+
     Ok((access_token, refresh_token))
 }
 

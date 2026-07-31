@@ -1,3 +1,5 @@
+import DeleteSweepIcon from '@mui/icons-material/DeleteSweep';
+import { InactiveLawyersList } from './LawyerCleanup/InactiveLawyersList';
 import { useEffect, useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import {
@@ -81,6 +83,12 @@ const TAB_CONFIG: Record<
     icon: <TuneIcon />,
     path: "/superadmin/permissions",
     render: () => <TabPermissionsEditor />,
+  },
+  lawyer_cleanup: {
+    label: "Inactive Accounts",
+    icon: <DeleteSweepIcon />,
+    path: "/superadmin/cleanup",
+    render: () => <InactiveLawyersList />,
   },
 };
 

@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT u.id, u.npub FROM users u\n         WHERE u.npub = ANY($2)\n           AND u.is_lawyer = true\n           AND u.approval_status IN ('pending', 'rejected')\n           AND GREATEST(u.created_at, COALESCE(u.last_login_at, u.created_at)) \n                 < NOW() - make_interval(days => $1::int)\n         FOR UPDATE\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 1,
+        "name": "npub",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "22983432faa9a3f62cf38205e074a8b44775940300d9760cf602dadc98447005"
+}

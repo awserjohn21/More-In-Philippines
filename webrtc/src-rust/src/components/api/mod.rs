@@ -14,3 +14,5 @@ pub mod support_tickets;
 pub mod user_invites;
 pub mod tab_permissions;
 pub mod audit_logs;
+pub mod user_deletion;
+pub mod lawyer_cleanup;
