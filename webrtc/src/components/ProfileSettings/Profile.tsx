@@ -108,7 +108,7 @@ function Profile() {
                         bgcolor: "background.paper",
                         borderRadius: 3,
                         overflow: "hidden",
-                        boxShadow: "0 2px 12px rgba(0,0,0,0.06)",
+                        boxShadow: 3,
                         mb: 2,
                     }}
                 >
@@ -131,10 +131,10 @@ function Profile() {
                                 border: "4px solid",
                                 borderColor: "background.paper",
                                 mx: "auto",
-                                boxShadow: "0 2px 12px rgba(0,0,0,0.12)",
+                                boxShadow: 8,
                             }}
                         />
-                        <Typography variant="h6" sx={{ fontWeight: 700, mt: 1 }}>
+                        <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: "1.5rem", mt: 1 }}>
                             {name || "Loading…"}
                         </Typography>
                         {truncatedNpub && (
@@ -154,7 +154,7 @@ function Profile() {
                     sx={{
                         bgcolor: "background.paper",
                         borderRadius: 3,
-                        boxShadow: "0 2px 12px rgba(0,0,0,0.06)",
+                        boxShadow: 3,
                     }}
                 >
                     <Tabs
