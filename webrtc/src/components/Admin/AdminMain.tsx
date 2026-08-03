@@ -235,9 +235,6 @@ const AdminMain = () => {
                     <Button color="inherit" onClick={() => navigate("/profile")} sx={{ mr: 1 }}>
                         Profile
                     </Button>
-                    <Button color="inherit" onClick={() => navigate("/admin/bug-report")} sx={{ mr: 1 }}>
-                        Report a Bug
-                    </Button>
                     <Button color="inherit" onClick={onLogout}>
                         Logout
                     </Button>

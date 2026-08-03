@@ -12,10 +12,12 @@ use crate::components::authentication::tab_guard::{require_any_tab_access, requi
 use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::services::escalation_deliverer::{deliver_escalation, EscalationContext};
+use crate::components::services::log_ring_buffer;
 use crate::components::structs::support_ticket::{
-    CreateTicketRequest, EscalateTicketRequest, ReassignTicketRequest, ResolveTicketRequest,
-    TicketEscalationHistoryItem, TicketItem, UpdateTicketDueDateRequest, URGENT_SEVERITIES,
-    VALID_SEVERITIES,
+    ClientLogEntry, CreateTicketRequest, EscalateTicketRequest, LogCaptureMode,
+    ReassignTicketRequest, ResolveTicketRequest, TicketEscalationHistoryItem, TicketItem,
+    TicketListItem, UpdateTicketDueDateRequest, URGENT_SEVERITIES, VALID_LOG_CAPTURE_MODES,
+    VALID_SEVERITIES, VALID_URGENCIES,
 };
 use crate::components::structs::tab_permissions::{TAB_TECHADMIN_CALENDAR, TAB_TICKETS};
 
@@ -25,6 +27,18 @@ const MAX_SCREENSHOT_BYTES: usize = 3 * 1024 * 1024; // ~3 MB, consistent with t
 /// `diagnostic_context` is free-form JSONB from any authenticated caller -- capped to
 /// prevent a JSONB-bloat DoS via the universal escalation widget.
 const MAX_DIAGNOSTIC_CONTEXT_BYTES: usize = 16 * 1024;
+/// Absolute cap on client-sent log entries, independent of the declared mode -- a
+/// `latest_error` label must not be usable to smuggle an unbounded array past the
+/// mode-relative trim.
+const MAX_CLIENT_LOG_ENTRIES: usize = 20;
+/// Serialized cap on the client half of `attached_logs`.
+const MAX_CLIENT_LOG_BYTES: usize = 32 * 1024;
+/// Per-entry cap, matching `log_ring_buffer::MAX_ENTRY_CHARS` so both halves read alike.
+const MAX_CLIENT_LOG_MESSAGE_CHARS: usize = 1_000;
+/// Appended to any client log message this module shortens.
+const CLIENT_LOG_TRUNCATION_MARKER: &str = "…[truncated]";
+/// Maximum escalation title length. GitHub rejects issue titles longer than this.
+const MAX_ESCALATION_TITLE_CHARS: usize = 256;
 
 fn default_urgent_age_secs() -> i64 {
     std::env::var("SLA_URGENT_AGE_SECS")
@@ -102,11 +116,118 @@ fn validate_log_text(log_text: &Option<String>) -> Result<(), ApiError> {
     }
 }
 
+/// Validates the reporter's chosen log-collection mode, defaulting to the smallest payload
+/// (`latest_error`) when logs are attached without naming one explicitly.
+fn validate_log_capture_mode(mode: &Option<String>) -> Result<LogCaptureMode, ApiError> {
+    match mode.as_deref() {
+        None => Ok(LogCaptureMode::LatestError),
+        Some("latest_error") => Ok(LogCaptureMode::LatestError),
+        Some("last_20") => Ok(LogCaptureMode::Last20),
+        Some(_) => Err(ApiError::BadRequest(format!(
+            "log_capture_mode must be one of: {}",
+            VALID_LOG_CAPTURE_MODES.join(", ")
+        ))),
+    }
+}
+
+/// Truncates a client-supplied log message to a char-boundary-safe cap. Mirrors
+/// `log_ring_buffer::truncate_chars` but stays local to this module — the two sides are
+/// validated independently and needn't share code to agree on behaviour.
+fn truncate_client_log_message(s: &str, max: usize) -> String {
+    match s.char_indices().nth(max) {
+        None => s.to_string(),
+        Some((idx, _)) => format!("{}{}", &s[..idx], CLIENT_LOG_TRUNCATION_MARKER),
+    }
+}
+
+/// Rejects an oversized submission outright (a clear 400 beats silently discarding a
+/// reporter's evidence), then trims each surviving message to a char-boundary-safe cap and
+/// keeps only the newest `mode.entry_limit()` entries.
+fn sanitize_client_logs(
+    entries: Vec<ClientLogEntry>,
+    mode: LogCaptureMode,
+) -> Result<Vec<ClientLogEntry>, ApiError> {
+    if entries.len() > MAX_CLIENT_LOG_ENTRIES {
+        return Err(ApiError::BadRequest(format!(
+            "client_logs exceeds {} entries",
+            MAX_CLIENT_LOG_ENTRIES
+        )));
+    }
+
+    let truncated: Vec<ClientLogEntry> = entries
+        .into_iter()
+        .map(|mut e| {
+            e.message = truncate_client_log_message(&e.message, MAX_CLIENT_LOG_MESSAGE_CHARS);
+            e
+        })
+        .collect();
+
+    let size = serde_json::to_vec(&truncated).map(|b| b.len()).unwrap_or(0);
+    if size > MAX_CLIENT_LOG_BYTES {
+        return Err(ApiError::BadRequest(
+            "client_logs exceeds the size limit".into(),
+        ));
+    }
+
+    // Keep the newest entries for the chosen mode (entries arrive oldest-first from the
+    // client buffer, same convention as the server ring).
+    let limit = mode.entry_limit();
+    let skip = truncated.len().saturating_sub(limit);
+    Ok(truncated.into_iter().skip(skip).collect())
+}
+
+/// Validates an escalation request before it ever reaches the DB or GitHub. `urgency` is
+/// interpolated into a GitHub label sent to a third party and stored in a `VARCHAR(20)`
+/// column — `deliver_escalation` runs before the DB transaction, so an invalid value caught
+/// only at the UPDATE would file the GitHub issue and then roll back the escalation, orphaning
+/// the issue. Catching it here avoids that entirely.
+fn validate_escalation_request(body: &EscalateTicketRequest) -> Result<(), ApiError> {
+    if !VALID_URGENCIES.contains(&body.urgency.as_str()) {
+        return Err(ApiError::BadRequest(format!(
+            "urgency must be one of: {}",
+            VALID_URGENCIES.join(", ")
+        )));
+    }
+    if body.title.trim().is_empty() {
+        return Err(ApiError::BadRequest(
+            "escalation title must not be empty".into(),
+        ));
+    }
+    if body.title.chars().count() > MAX_ESCALATION_TITLE_CHARS {
+        return Err(ApiError::BadRequest(format!(
+            "escalation title exceeds {} characters",
+            MAX_ESCALATION_TITLE_CHARS
+        )));
+    }
+    if body.body.trim().is_empty() {
+        return Err(ApiError::BadRequest(
+            "escalation body must not be empty".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Full ticket row, used by `create_ticket` + `get_ticket`. Includes the two heavy JSONB
+/// payloads — see `TICKET_LIST_COLUMNS` for the lean board/calendar listing variant.
 const TICKET_COLUMNS: &str = "id, title, body, reporter_user_id, reporter_role, is_urgent, status,
     assignee_tech_admin_id, screenshot_key, log_text, resolution_notes, resolved_at,
     escalated_at, escalated_by_tech_admin_id, escalation_title, escalation_body,
     escalation_urgency, escalation_delivery_status, escalation_reference_url,
-    needs_attention, severity, due_date, diagnostic_context, created_at, updated_at";
+    needs_attention, severity, due_date, diagnostic_context, attached_logs, created_at, updated_at";
+
+/// Board/calendar listing columns. Deliberately omits `diagnostic_context` and `attached_logs`
+/// themselves — appending either to every row of a bucket listing could put tens of MB on the
+/// wire — and exposes presence flags instead. `log_text` is kept: `TechAdminDashboard.tsx`
+/// still renders it inline from the list response.
+const TICKET_LIST_COLUMNS: &str =
+    "id, title, body, reporter_user_id, reporter_role, is_urgent, status,
+    assignee_tech_admin_id, screenshot_key, log_text, resolution_notes, resolved_at,
+    escalated_at, escalated_by_tech_admin_id, escalation_title, escalation_body,
+    escalation_urgency, escalation_delivery_status, escalation_reference_url,
+    needs_attention, severity, due_date,
+    (diagnostic_context IS NOT NULL) AS has_diagnostic_context,
+    (attached_logs IS NOT NULL) AS has_attached_logs,
+    created_at, updated_at";
 
 /// POST /api/tickets — file a new ticket. Any authenticated role may call this (universal
 /// escalation, Debian reportbug-style, widened by `014_universal_escalation.sql`) — still
@@ -129,6 +250,27 @@ pub async fn create_ticket(
     validate_log_text(&body.log_text)?;
     validate_diagnostic_context(&body.diagnostic_context)?;
 
+    // Backward compatibility: a request mentioning neither field is a legacy caller
+    // (pre-revamp client) — take no server snapshot and leave attached_logs NULL. The revamp
+    // must be strictly opt-in for existing POST bodies.
+    let attached_logs: Option<serde_json::Value> = match (&body.log_capture_mode, &body.client_logs)
+    {
+        (None, None) => None,
+        _ => {
+            let mode = validate_log_capture_mode(&body.log_capture_mode)?;
+            let client = sanitize_client_logs(body.client_logs.clone().unwrap_or_default(), mode)?;
+            // Snapshot taken after validation, not before: a request that 400s shouldn't
+            // pay for a ring-buffer lock acquisition.
+            let server = log_ring_buffer::snapshot_for_mode(mode);
+            Some(serde_json::json!({
+                "mode": mode.as_str(),
+                "collected_at": Utc::now(),
+                "client": client,
+                "server": server,
+            }))
+        }
+    };
+
     let is_urgent = URGENT_SEVERITIES.contains(&severity.as_str());
     let due_date = if is_urgent {
         Utc::now() + chrono::Duration::seconds(default_urgent_age_secs())
@@ -139,8 +281,8 @@ pub async fn create_ticket(
     let query = format!(
         "INSERT INTO support_tickets
             (title, body, reporter_user_id, reporter_role, is_urgent, screenshot_key, log_text,
-             severity, due_date, diagnostic_context)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+             severity, due_date, diagnostic_context, attached_logs)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
          RETURNING {}",
         TICKET_COLUMNS
     );
@@ -156,6 +298,7 @@ pub async fn create_ticket(
         .bind(&severity)
         .bind(due_date)
         .bind(&body.diagnostic_context)
+        .bind(&attached_logs)
         .fetch_one(pool.get_ref())
         .await;
 
@@ -193,14 +336,14 @@ pub async fn list_tickets(
         format!(
             "SELECT {} FROM support_tickets WHERE status = 'ongoing' AND assignee_tech_admin_id = $1
              {} ORDER BY created_at DESC",
-            TICKET_COLUMNS,
+            TICKET_LIST_COLUMNS,
             if urgent_only { "AND is_urgent = true" } else { "" }
         )
     } else {
         format!(
             "SELECT {} FROM support_tickets WHERE status = $1::text
              {} ORDER BY created_at DESC",
-            TICKET_COLUMNS,
+            TICKET_LIST_COLUMNS,
             if urgent_only {
                 "AND is_urgent = true"
             } else {
@@ -210,12 +353,12 @@ pub async fn list_tickets(
     };
 
     let result = if bucket == "ongoing" {
-        sqlx::query_as::<_, TicketItem>(&sql)
+        sqlx::query_as::<_, TicketListItem>(&sql)
             .bind(claims.user_id)
             .fetch_all(pool.get_ref())
             .await
     } else {
-        sqlx::query_as::<_, TicketItem>(&sql)
+        sqlx::query_as::<_, TicketListItem>(&sql)
             .bind(bucket)
             .fetch_all(pool.get_ref())
             .await
@@ -227,6 +370,39 @@ pub async fn list_tickets(
     })?;
 
     Ok(HttpResponse::Ok().json(items))
+}
+
+/// GET /api/tickets/{id} — single-ticket detail, backing the tech-admin detail modal. This is
+/// the only endpoint that returns the full `attached_logs` / `diagnostic_context` payloads;
+/// `list_tickets` returns presence booleans instead (see `TICKET_LIST_COLUMNS`).
+///
+/// Guarded the same way as `list_tickets` (OR across TAB_TICKETS / TAB_TECHADMIN_CALENDAR): the
+/// modal is opened from both the ticket board and the deadline calendar, and gating on
+/// TAB_TICKETS alone would 403 anyone holding only the calendar grant.
+pub async fn get_ticket(
+    req: HttpRequest,
+    pool: web::Data<PgPool>,
+    path: web::Path<i64>,
+) -> Result<HttpResponse, ApiError> {
+    require_any_tab_access(&req, &[TAB_TICKETS, TAB_TECHADMIN_CALENDAR])?;
+    let ticket_id = path.into_inner();
+
+    let sql = format!(
+        "SELECT {} FROM support_tickets WHERE id = $1",
+        TICKET_COLUMNS
+    );
+
+    let ticket = sqlx::query_as::<_, TicketItem>(&sql)
+        .bind(ticket_id)
+        .fetch_optional(pool.get_ref())
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "[TICKETS] failed to fetch ticket detail");
+            ApiError::Db(e)
+        })?
+        .ok_or_else(|| ApiError::NotFound("Ticket not found".into()))?;
+
+    Ok(HttpResponse::Ok().json(ticket))
 }
 
 /// POST /api/tickets/{id}/claim — conditional claim; zero rows affected means someone else
@@ -453,6 +629,66 @@ pub async fn reassign_ticket(
     Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))
 }
 
+/// Flattens an `attached_logs` envelope (`{ mode, collected_at, client: [...], server: [...] }`)
+/// into rendered, GitHub-ready lines. Returns `(mode, client_lines, server_lines)`.
+///
+/// Tolerant of `None` and of malformed/legacy shapes -- anything that doesn't parse as expected
+/// yields empty vectors rather than an error. A broken log payload must never block an
+/// escalation; `escalation_deliverer` stays free of this envelope's shape entirely.
+fn render_attached_logs(
+    value: Option<&serde_json::Value>,
+) -> (Option<String>, Vec<String>, Vec<String>) {
+    let Some(value) = value else {
+        return (None, Vec::new(), Vec::new());
+    };
+
+    let mode = value.get("mode").and_then(|v| v.as_str()).map(String::from);
+
+    let render_client = |entries: &serde_json::Value| -> Vec<String> {
+        entries
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|e| {
+                        let ts = e.get("ts").and_then(|v| v.as_str()).unwrap_or("?");
+                        let level = e.get("level").and_then(|v| v.as_str()).unwrap_or("log");
+                        let source = e.get("source").and_then(|v| v.as_str());
+                        let message = e.get("message").and_then(|v| v.as_str())?;
+                        Some(match source {
+                            Some(src) => {
+                                format!("[{}] {} ({}) {}", ts, level.to_uppercase(), src, message)
+                            }
+                            None => format!("[{}] {} {}", ts, level.to_uppercase(), message),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+
+    let render_server = |entries: &serde_json::Value| -> Vec<String> {
+        entries
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|e| {
+                        let ts = e.get("ts").and_then(|v| v.as_str()).unwrap_or("?");
+                        let level = e.get("level").and_then(|v| v.as_str()).unwrap_or("?");
+                        let target = e.get("target").and_then(|v| v.as_str()).unwrap_or("?");
+                        let message = e.get("message").and_then(|v| v.as_str())?;
+                        Some(format!("[{}] {} {}: {}", ts, level, target, message))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+
+    let client_lines = value.get("client").map(render_client).unwrap_or_default();
+    let server_lines = value.get("server").map(render_server).unwrap_or_default();
+
+    (mode, client_lines, server_lines)
+}
+
 /// POST /api/tickets/{id}/escalate — assignee-only. Marks the ticket escalated first, then
 /// attempts delivery; a GitHub API failure never blocks or rolls back the escalation itself
 /// (surfaced via `escalation_delivery_status = 'failed'` instead), per the repo's
@@ -465,9 +701,11 @@ pub async fn escalate_ticket(
 ) -> Result<HttpResponse, ApiError> {
     let claims = require_tab_access(&req, TAB_TICKETS)?;
     let ticket_id = path.into_inner();
+    validate_escalation_request(&body)?;
 
     let ticket = sqlx::query!(
-        "SELECT title, body, log_text, screenshot_key, assignee_tech_admin_id
+        "SELECT title, body, log_text, attached_logs, diagnostic_context, screenshot_key,
+                assignee_tech_admin_id
          FROM support_tickets WHERE id = $1",
         ticket_id
     )
@@ -487,6 +725,8 @@ pub async fn escalate_ticket(
         return Err(ApiError::Forbidden("Ticket is not assigned to you".into()));
     }
 
+    let (log_mode, client_logs, server_logs) = render_attached_logs(ticket.attached_logs.as_ref());
+
     let ctx = EscalationContext {
         ticket_id,
         title: &ticket.title,
@@ -495,6 +735,10 @@ pub async fn escalate_ticket(
         escalation_body: &body.body,
         urgency: &body.urgency,
         log_text: ticket.log_text.as_deref(),
+        log_mode: log_mode.as_deref(),
+        client_logs: &client_logs,
+        server_logs: &server_logs,
+        diagnostic_context: ticket.diagnostic_context.as_ref(),
         has_screenshot: ticket.screenshot_key.is_some(),
         dashboard_url: dashboard_ticket_url(ticket_id),
     };

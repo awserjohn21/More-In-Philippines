@@ -17,7 +17,6 @@ import LawyersPage from '../Client/Lawyers/lawyers';
 import LawyerCalendar from '../Admin/Calendar/LawyerCalendar';
 import BookingRequestsPage from '../Admin/Calendar/BookingRequestsPage';
 import ApprovalRequests from '../Admin/Approvals/ApprovalRequestsPage';
-import BugReportPage from '../Admin/BugReporting/BugReportPage';
 import Profile from '../ProfileSettings/Profile';
 import AccountBadgePage from '../Badge/AccountBadgePage';
 import CertificateScreeningPage from '../Screening/CertificateScreeningPage';
@@ -28,7 +27,6 @@ import SuperAdminMain from '../SuperAdmin/SuperAdminMain';
 import SuperAdminIndexRedirect from '../SuperAdmin/SuperAdminIndexRedirect';
 import LawyerReviewDetail from '../SuperAdmin/LawyerOnboarding/LawyerReviewDetail';
 import ScreeningReviewDetail from '../SuperAdmin/IndigencyScreening/ScreeningReviewDetail';
-import DebugCreateTicket from '../SuperAdmin/DebugTools/DebugCreateTicket';
 import TabGuard from './TabGuard';
 import { HOST_ROUTES, TAB_ELIGIBILITY } from '../SuperAdmin/tabCatalog';
 import TechAdminLogin from '../TechAdmin/Auth/TechAdminLogin';
@@ -139,15 +137,6 @@ function Main() {
           }
         />
 
-        <Route
-          path="/admin/bug-report"
-          element={
-            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
-              <BugReportPage />
-            </ProtectedRoute>
-          }
-        />
-
         {/* <Route path='/signup/credsverification' element={<Step1 />} />
           <Route path='/signup/idverification' element={<Step2 />} />
           <Route path='/signup/faceverification' element={<Step3 />} /> */}
@@ -254,16 +243,6 @@ function Main() {
             </ProtectedRoute>
           }
         />
-        {/* Not tab-scoped -- a debug tool for filing test tickets, super_admin only. */}
-        <Route
-          path='/superadmin/debug-create-ticket'
-          element={
-            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin"]}>
-              <DebugCreateTicket />
-            </ProtectedRoute>
-          }
-        />
-
         {/* Tech Admin -- login only; the dashboard itself is the shared Host Dashboard shell
             (see HOST_ROUTES above), not a standalone route. */}
         <Route path='/techadmin/login' element={<TechAdminLogin />} />

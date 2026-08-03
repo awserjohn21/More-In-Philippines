@@ -12,6 +12,8 @@ use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 use std::vec;
 use tracing::{error, info};
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{fmt, EnvFilter};
 
 mod components;
@@ -40,7 +42,7 @@ use crate::components::api::superadmin_screening::{
     approve_screening, get_screening, list_screenings, reject_screening,
 };
 use crate::components::api::support_tickets::{
-    claim_ticket, create_ticket, escalate_ticket, get_escalation_history, list_tickets,
+    claim_ticket, create_ticket, escalate_ticket, get_escalation_history, get_ticket, list_tickets,
     reassign_ticket, resolve_ticket, unclaim_ticket, update_ticket_due_date,
 };
 use crate::components::api::tab_permissions::{
@@ -92,6 +94,7 @@ use crate::components::api::aws::{
     get_geocode_address, get_pro_bono_upload_url, get_upload_url, sign_url,
 };
 use crate::components::services::affidavit_processor::start_affidavit_worker;
+use crate::components::services::log_ring_buffer;
 use crate::components::services::screening_inference::GemmaOnnxClient;
 use crate::components::services::screening_processor::start_screening_worker;
 use crate::components::services::tab_access_cache::{start_tab_access_refresher, TabAccessCache};
@@ -120,29 +123,35 @@ fn json_error_handler(
     actix_web::error::InternalError::from_response(err, resp).into()
 }
 
+/// Installs the stdout formatter (unchanged: `LOG_FORMAT=json` for JSON lines, anything else
+/// for the compact human format) plus the in-process log ring buffer that `create_ticket`
+/// snapshots when a support ticket is filed.
+///
+/// Composed via `registry()` rather than the `fmt()` builder because the builder owns the whole
+/// subscriber and can't have a second layer added to it. Stdout behaviour must stay identical —
+/// the ring layer never writes anywhere and never emits events of its own.
 fn init_logging() {
     let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
 
-    let log_format = std::env::var("LOG_FORMAT")
+    let use_json = std::env::var("LOG_FORMAT")
         .unwrap_or_else(|_| "pretty".to_string())
-        .to_lowercase();
+        .to_lowercase()
+        == "json";
 
-    match log_format.as_str() {
-        "json" => {
-            fmt()
-                .with_env_filter(env_filter)
-                .with_target(false)
-                .json()
-                .init();
-        }
-        _ => {
-            fmt()
-                .with_env_filter(env_filter)
-                .with_target(false)
-                .compact()
-                .init();
-        }
-    }
+    // Exactly one of these is `Some`. `Option<L>` implements `Layer` as a no-op when `None`,
+    // which keeps both stdout formats on one subscriber without boxing trait objects.
+    let json_layer = use_json.then(|| fmt::layer().with_target(false).json());
+    let compact_layer = (!use_json).then(|| fmt::layer().with_target(false).compact());
+
+    tracing_subscriber::registry()
+        .with(json_layer)
+        .with(compact_layer)
+        // Bounded WARN+ ring read only by create_ticket — see services::log_ring_buffer.
+        .with(log_ring_buffer::layer())
+        // Applied as a global (non-per-layer) filter, so `RUST_LOG` gates every layer above it
+        // exactly as it did with the builder's `.with_env_filter(...)`.
+        .with(env_filter)
+        .init();
 }
 
 /// Entry point: loads env, initializes WebSocket manager, DB pool, challenge store; mounts routes; starts HTTP or HTTPS server on 6969.
@@ -583,6 +592,11 @@ async fn main() -> std::io::Result<()> {
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("", web::post().to(create_ticket))
                             .route("", web::get().to(list_tickets))
+                            // `\d+` constraint: actix path segments never match across `/`, so
+                            // this cannot shadow "/{id}/claim" et al. regardless of registration
+                            // order — the constraint just keeps a non-numeric id a clean JSON
+                            // 404 instead of actix's plain-text Path-extractor 400.
+                            .route("/{id:\\d+}", web::get().to(get_ticket))
                             .route("/{id}/claim", web::post().to(claim_ticket))
                             .route("/{id}/unclaim", web::post().to(unclaim_ticket))
                             .route("/{id}/resolve", web::post().to(resolve_ticket))

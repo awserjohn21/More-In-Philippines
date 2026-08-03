@@ -1,38 +1,13 @@
 import { useEffect, useState, useCallback } from "react";
 import {
-  Box, Typography, Tabs, Tab, Card, Stack, Chip, Button, TextField,
-  ToggleButton, ToggleButtonGroup, Divider, Alert, CircularProgress,
+  Box, Typography, Tabs, Tab, Card, Stack, Chip, Button,
+  ToggleButton, ToggleButtonGroup, Divider, CircularProgress,
 } from "@mui/material";
 import api, { extractApiError } from "../Utils/apiClient";
 import { showAlert } from "../Utils/AlertContext";
 import { getActiveAuthContext, getNamespacedAccountInfo } from "../Utils/AuthContext";
-
-type Bucket = "free" | "ongoing" | "resolved" | "escalated";
-
-interface TicketItem {
-  id: number;
-  title: string;
-  body: string;
-  is_urgent: boolean;
-  status: string;
-  assignee_tech_admin_id: number | null;
-  needs_attention: boolean;
-  escalation_delivery_status: string | null;
-  escalation_reference_url: string | null;
-  log_text: string | null;
-  screenshot_key: string | null;
-  reporter_role: string;
-  severity: string;
-}
-
-const SEVERITY_COLOR: Record<string, "error" | "warning" | "info" | "default"> = {
-  critical: "error",
-  grave: "error",
-  serious: "warning",
-  normal: "info",
-  minor: "default",
-  wishlist: "default",
-};
+import TicketDetailModal from "./TicketDetailModal";
+import { SEVERITY_COLOR, TicketBucket, TicketListItem } from "./ticketTypes";
 
 interface PendingTechAdmin {
   user_id: number;
@@ -45,8 +20,9 @@ interface PendingTechAdmin {
 }
 
 /**
- * PROOF OF CONCEPT — a single-page throwaway dashboard for exercising the Tech Admin
- * backend (ticket board + approvals) before the real TechAdmin/* frontend lands.
+ * Tech Admin / Super Admin / Paralegal ticket board: buckets tickets by status, and opens a
+ * TicketDetailModal for the full description, logs, resolution notes, and escalation history.
+ * Also surfaces the Head Tech Admin approval queue for new Tech Admin accounts.
  */
 function TechAdminDashboard() {
   const activeRole = getActiveAuthContext();
@@ -54,24 +30,23 @@ function TechAdminDashboard() {
   // Super admin already has Head-Tech-Admin-equivalent power on the backend
   // (see require_head_tech_admin), so treat it as Head here too.
   const isHead = activeRole === "super_admin" || Boolean(accountInfo?.isHeadTechAdmin);
+  // Not available from accountInfo today (see TicketDetailModalProps) — the modal falls back
+  // to permissive gating and lets the backend's 403/409 responses do the real enforcement.
+  const currentUserId: number | null = null;
 
-  const [bucket, setBucket] = useState<Bucket>("free");
+  const [bucket, setBucket] = useState<TicketBucket>("free");
   const [urgentOnly, setUrgentOnly] = useState(false);
-  const [tickets, setTickets] = useState<TicketItem[]>([]);
+  const [tickets, setTickets] = useState<TicketListItem[]>([]);
   const [loadingTickets, setLoadingTickets] = useState(false);
+  const [selectedTicketId, setSelectedTicketId] = useState<number | null>(null);
 
   const [pending, setPending] = useState<PendingTechAdmin[]>([]);
   const [loadingPending, setLoadingPending] = useState(false);
 
-  const [escalatingId, setEscalatingId] = useState<number | null>(null);
-  const [escalationTitle, setEscalationTitle] = useState("");
-  const [escalationBody, setEscalationBody] = useState("");
-  const [escalationUrgency, setEscalationUrgency] = useState("high");
-
   const fetchTickets = useCallback(async () => {
     setLoadingTickets(true);
     try {
-      const resp = await api.get("/api/tickets", { params: { bucket, urgent_only: urgentOnly } });
+      const resp = await api.get<TicketListItem[]>("/api/tickets", { params: { bucket, urgent_only: urgentOnly } });
       setTickets(resp.data ?? []);
     } catch (err) {
       showAlert(extractApiError(err), "danger");
@@ -114,34 +89,21 @@ function TechAdminDashboard() {
     }
   };
 
-  const act = async (action: string, ticketId: number, body?: unknown) => {
+  const claimFromCard = async (ticketId: number) => {
     try {
-      await api.post(`/api/tickets/${ticketId}/${action}`, body ?? {});
-      showAlert(`Ticket ${action} succeeded`, "success");
+      await api.post(`/api/tickets/${ticketId}/claim`, {});
+      showAlert("Ticket claimed", "success");
       fetchTickets();
     } catch (err) {
       showAlert(extractApiError(err), "danger");
     }
   };
 
-  const submitEscalation = async (ticketId: number) => {
-    try {
-      const resp = await api.post(`/api/tickets/${ticketId}/escalate`, {
-        title: escalationTitle,
-        body: escalationBody,
-        urgency: escalationUrgency,
-      });
-      showAlert(
-        `Escalated — delivery: ${resp.data.escalation_delivery_status}${resp.data.escalation_reference_url ? ` (${resp.data.escalation_reference_url})` : ""}`,
-        "success"
-      );
-      setEscalatingId(null);
-      setEscalationTitle("");
-      setEscalationBody("");
-      fetchTickets();
-    } catch (err) {
-      showAlert(extractApiError(err), "danger");
-    }
+  // Fewer params than TicketDetailModalProps.onActionComplete declares is fine — a callback
+  // that ignores arguments its type offers is structurally assignable.
+  const handleActionComplete = () => {
+    setSelectedTicketId(null);
+    fetchTickets();
   };
 
   const approveTechAdmin = async (npub: string) => {
@@ -166,9 +128,9 @@ function TechAdminDashboard() {
 
   return (
     <Box sx={{ maxWidth: 900, mx: "auto", p: 3 }}>
-      <Typography variant="h4" sx={{ fontWeight: 700, mb: 0.5 }}>Tech Admin Dashboard (POC)</Typography>
+      <Typography variant="h4" sx={{ fontWeight: 700, mb: 0.5 }}>Ticket Board</Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-        Throwaway UI for testing the backend — {isHead ? "logged in as Head Tech Admin" : "logged in as Tech Admin"}.
+        {isHead ? "Logged in as Head Tech Admin" : "Logged in as Tech Admin"} — {bucket} bucket.
       </Typography>
 
       {isHead && (
@@ -218,58 +180,85 @@ function TechAdminDashboard() {
           <Typography variant="body2" color="text.secondary">No tickets in this bucket.</Typography>
         )}
 
-        <Stack spacing={2}>
+        <Stack spacing={1.5}>
           {tickets.map((t) => (
-            <Box key={t.id} sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1, p: 2 }}>
-              <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 0.5 }}>
-                <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>#{t.id} {t.title}</Typography>
+            <Box
+              key={t.id}
+              role="button"
+              tabIndex={0}
+              onClick={() => setSelectedTicketId(t.id)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") setSelectedTicketId(t.id);
+              }}
+              sx={{
+                border: "1px solid",
+                borderColor: "divider",
+                borderRadius: 1,
+                p: 1.5,
+                cursor: "pointer",
+                "&:hover": { bgcolor: "action.hover" },
+              }}
+            >
+              <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 0.5, flexWrap: "wrap" }}>
+                <Typography variant="subtitle1" sx={{ fontWeight: 600, whiteSpace: "nowrap" }}>
+                  #{t.id} {t.title}
+                </Typography>
                 <Chip size="small" color={SEVERITY_COLOR[t.severity] ?? "default"} label={t.severity} />
                 {t.needs_attention && <Chip size="small" color="warning" label="Overdue" />}
                 <Chip size="small" label={t.status} />
-                <Chip size="small" variant="outlined" label={`by ${t.reporter_role}`} />
+                {t.is_urgent && <Chip size="small" color="error" variant="outlined" label="Urgent" />}
               </Stack>
-              <Typography variant="body2" sx={{ mb: 1 }}>{t.body}</Typography>
-              {t.log_text && (
-                <Box component="pre" sx={{ bgcolor: "grey.100", p: 1, borderRadius: 1, fontSize: "0.75rem", overflowX: "auto", mb: 1 }}>
-                  {t.log_text}
-                </Box>
-              )}
-              {t.escalation_reference_url && (
-                <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1 }}>
-                  Escalation: {t.escalation_delivery_status} —{" "}
-                  <a href={t.escalation_reference_url} target="_blank" rel="noreferrer">{t.escalation_reference_url}</a>
+
+              <Typography
+                variant="body2"
+                color="text.secondary"
+                sx={{
+                  display: "-webkit-box",
+                  WebkitLineClamp: 2,
+                  WebkitBoxOrient: "vertical",
+                  overflow: "hidden",
+                  mb: 0.5,
+                }}
+              >
+                {t.body}
+              </Typography>
+
+              <Stack direction="row" spacing={1} sx={{ alignItems: "center", flexWrap: "wrap" }}>
+                <Typography variant="caption" color="text.secondary">
+                  by {t.reporter_role} · filed {new Date(t.created_at).toLocaleDateString()}
+                  {t.due_date ? ` · due ${new Date(t.due_date).toLocaleDateString()}` : ""}
                 </Typography>
-              )}
-
-              <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap" }}>
-                {bucket === "free" && <Button size="small" variant="contained" onClick={() => act("claim", t.id)}>Claim</Button>}
-                {bucket === "ongoing" && (
-                  <>
-                    <Button size="small" onClick={() => act("unclaim", t.id)}>Unclaim</Button>
-                    <Button size="small" variant="contained" onClick={() => act("resolve", t.id, { resolution_notes: "Resolved via POC UI" })}>Resolve</Button>
-                    <Button size="small" color="warning" onClick={() => setEscalatingId(t.id)}>Escalate</Button>
-                  </>
-                )}
+                {t.has_attached_logs && <Chip size="small" variant="outlined" label="Logs" />}
+                {t.screenshot_key && <Chip size="small" variant="outlined" label="Screenshot" />}
               </Stack>
 
-              {escalatingId === t.id && (
-                <Stack spacing={1} sx={{ mt: 2, p: 1.5, bgcolor: "grey.50", borderRadius: 1 }}>
-                  <TextField size="small" label="Escalation title" value={escalationTitle} onChange={(e) => setEscalationTitle(e.target.value)} />
-                  <TextField size="small" label="Escalation notes" multiline rows={2} value={escalationBody} onChange={(e) => setEscalationBody(e.target.value)} />
-                  <TextField size="small" label="Urgency" value={escalationUrgency} onChange={(e) => setEscalationUrgency(e.target.value)} />
-                  <Stack direction="row" spacing={1}>
-                    <Button size="small" variant="contained" onClick={() => submitEscalation(t.id)}>Submit Escalation</Button>
-                    <Button size="small" onClick={() => setEscalatingId(null)}>Cancel</Button>
-                  </Stack>
-                  <Alert severity="info" sx={{ fontSize: "0.75rem" }}>
-                    If MAINTAINER_GITHUB_TOKEN/MAINTAINER_ESCALATION_REPO aren't set on the backend, this logs instead of filing a real GitHub issue.
-                  </Alert>
-                </Stack>
+              {bucket === "free" && (
+                <Box sx={{ mt: 1 }}>
+                  <Button
+                    size="small"
+                    variant="contained"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      claimFromCard(t.id);
+                    }}
+                  >
+                    Claim
+                  </Button>
+                </Box>
               )}
             </Box>
           ))}
         </Stack>
       </Card>
+
+      <TicketDetailModal
+        open={selectedTicketId !== null}
+        ticketId={selectedTicketId}
+        currentUserId={currentUserId}
+        isHead={isHead}
+        onClose={() => setSelectedTicketId(null)}
+        onActionComplete={handleActionComplete}
+      />
     </Box>
   );
 }

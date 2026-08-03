@@ -5,6 +5,7 @@ pub mod audit_log;
 pub mod badge_generator;
 pub mod badge_issuance;
 pub mod escalation_deliverer;
+pub mod log_ring_buffer;
 pub mod message_crypto;
 pub mod nostr_badge;
 pub mod screening_inference;

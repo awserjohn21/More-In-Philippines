@@ -10,26 +10,7 @@ import type {
   AppCalendarEventClickInfo,
   AppCalendarEventDropInfo,
 } from "../Calendar/calendarTypes";
-
-interface TicketItem {
-  id: number;
-  title: string;
-  /** Already returned by GET /api/tickets (see TICKET_COLUMNS) — used as the modal's description. */
-  body: string;
-  severity: string;
-  needs_attention: boolean;
-  due_date: string | null;
-  status: string;
-}
-
-const SEVERITY_COLOR: Record<string, string> = {
-  critical: "#dc2626",
-  grave: "#ea580c",
-  serious: "#f59e0b",
-  normal: "#3b82f6",
-  minor: "#94a3b8",
-  wishlist: "#94a3b8",
-};
+import { SEVERITY_HEX, TicketListItem } from "./ticketTypes";
 
 const NON_RESOLVED_BUCKETS = ["free", "ongoing", "escalated"] as const;
 
@@ -84,7 +65,7 @@ const TicketDeadlineCalendar: React.FC = () => {
         setLoading(true);
         const results = await Promise.all(
           NON_RESOLVED_BUCKETS.map((bucket) =>
-            api.get<TicketItem[]>(`/api/tickets?bucket=${bucket}`).then((r) => r.data)
+            api.get<TicketListItem[]>(`/api/tickets?bucket=${bucket}`).then((r) => r.data)
           )
         );
         const tickets = results.flat().filter((t) => t.due_date);
@@ -98,7 +79,7 @@ const TicketDeadlineCalendar: React.FC = () => {
             allDay: false,
             // Drag is still allowed (inherited from mode="manage"); resize is explicitly off.
             durationEditable: false,
-            backgroundColor: t.needs_attention ? "#dc2626" : SEVERITY_COLOR[t.severity] ?? "#3b82f6",
+            backgroundColor: t.needs_attention ? "#dc2626" : SEVERITY_HEX[t.severity] ?? "#3b82f6",
             extendedProps: {
               ticketId: t.id,
               severity: t.severity,

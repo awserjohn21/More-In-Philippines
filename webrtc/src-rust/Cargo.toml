@@ -37,7 +37,11 @@ rand = "0.8"
 aes-gcm = "0.10"
 
 jsonwebtoken = "9"
-sqlx = { version = "0.7.1", features = ["postgres", "runtime-tokio-native-tls", "macros", "chrono"] }
+# `json` is required for JSONB <-> serde_json::Value (support_tickets.diagnostic_context,
+# support_tickets.attached_logs). It previously only resolved because the `paywall` workspace
+# member enables it and resolver-2 unifies features across the workspace build — declare it
+# here so `cargo build -p src-rust` alone still compiles.
+sqlx = { version = "0.7.1", features = ["postgres", "runtime-tokio-native-tls", "macros", "chrono", "json"] }
 bcrypt = "0.15"
 uuid = {version = "1.4", features = ["v4"] }
 chrono = { version = "0.4.19", features = ["serde"] }
