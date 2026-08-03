@@ -11,6 +11,8 @@ import {
 } from "date-fns";
 import axios from "axios";
 import api from "../../Utils/apiClient";
+import { useNostrState } from "../../States/NostrStates";
+import { uploadMedia } from "../../Utils/mediaUpload";
 import styles from "./Calendar.module.css";
 import type { UnavailableSlotsWithNpub, UnavailableSlot } from "./NostrCalendar";
 import { fetchLawyerNostrCalendarEvents } from "./NostrCalendar";
@@ -233,6 +235,51 @@ export default function Calendar() {
   // Settle a payment we can't resume interactively: ask the paywall once, finish the
   // booking if it was actually paid, and drop the record either way. Never opens the modal.
   const settleQuietly = useCallback(async (rec: PendingPayment) => {
+    const bookNow = async () => {
+      let taken = false;
+      if (!rec.booked && rec.slotStartISO && rec.slotEndISO) {
+        try {
+          await api.post("/db_api/add_booked_slot", {
+            lawyer_id: parseInt(rec.lawyerId, 10),
+            start_time: rec.slotStartISO,
+            end_time: rec.slotEndISO,
+            ...(rec.paymentTier ? { payment_tier: rec.paymentTier } : {}),
+            ...(rec.lightningPaymentHash ? { lightning_payment_hash: rec.lightningPaymentHash } : {}),
+            ...(rec.paymentProofKey ? { payment_proof_key: rec.paymentProofKey } : {}),
+          });
+        } catch (e) {
+          taken = axios.isAxiosError(e) && e.response?.status === 409;
+          if (!taken) console.error("add_booked_slot failed while settling:", e);
+        }
+      }
+      if (rec.lawyerNpub) {
+        void notifyLawyer(rec.lawyerNpub, bookingDmBody({
+          timeSlotDisplay: rec.timeSlotDisplay,
+          selectedDateISO: rec.selectedDateISO,
+        })).catch((e) => console.error("notifyLawyer failed while settling:", e));
+      }
+      return taken;
+    };
+
+    // Screenshot-proof sub-path: nothing ever sets invoices.paid for this (no preimage was
+    // submitted), so check-payment would never resolve true. Book directly instead of
+    // polling a dead end — the lawyer's own Confirm/Decline is the real gate here, and the
+    // client can watch that from their booking list (this quiet path never reopens the
+    // in-modal progress bar).
+    if (rec.method === "lightning" && rec.paymentTier === "lud16_manual_confirm" && rec.paymentProofKey) {
+      const taken = await bookNow();
+      showAlert(
+        taken
+          ? "That time slot was taken in the meantime. Please pick another time."
+          : "Your payment screenshot was submitted — waiting for the lawyer to review and confirm your booking.",
+        taken ? "warning" : "info",
+      );
+      fetchUnavailableSlots({silent: true});
+      fetchMyBookings();
+      clearPendingPayment(rec.lawyerId);
+      return;
+    }
+
     const url = rec.method === "lightning"
       ? `${PAYWALL_SERVER_URL}/check-payment?invoice_id=${rec.invoiceId}`
       : `${PAYWALL_SERVER_URL}/check-onchain-payment?payment_id=${rec.invoiceId}`;
@@ -240,25 +287,7 @@ export default function Calendar() {
       const res = await fetch(url);
       const data = await res.json();
       if (data.paid === true) {
-        let taken = false;
-        if (!rec.booked && rec.slotStartISO && rec.slotEndISO) {
-          try {
-            await api.post("/db_api/add_booked_slot", {
-              lawyer_id: parseInt(rec.lawyerId, 10),
-              start_time: rec.slotStartISO,
-              end_time: rec.slotEndISO,
-            });
-          } catch (e) {
-            taken = axios.isAxiosError(e) && e.response?.status === 409;
-            if (!taken) console.error("add_booked_slot failed while settling:", e);
-          }
-        }
-        if (rec.lawyerNpub) {
-          void notifyLawyer(rec.lawyerNpub, bookingDmBody({
-            timeSlotDisplay: rec.timeSlotDisplay,
-            selectedDateISO: rec.selectedDateISO,
-          })).catch((e) => console.error("notifyLawyer failed while settling:", e));
-        }
+        const taken = await bookNow();
         showAlert(
           taken
             ? "Your payment was confirmed, but that time slot was taken in the meantime. The lawyer has been notified — please pick another time."
@@ -542,6 +571,12 @@ export default function Calendar() {
     return file_key;
   };
 
+  /** Uploads a pro-bono document to the user's configured media server (Blossom by default). */
+  const uploadProBono = async (file: File) => {
+    const { serverType } = useNostrState.getState();
+    return serverType === "s3" ? uploadProBonoS3(file) : uploadMedia(file);
+  };
+
   const handleSubmitProBono = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!declarationFile || !indigencyFile) {
@@ -554,8 +589,8 @@ export default function Calendar() {
 
     try {
       const [declarationKey, indigencyKey] = await Promise.all([
-        uploadProBonoS3(declarationFile),
-        uploadProBonoS3(indigencyFile),
+        uploadProBono(declarationFile),
+        uploadProBono(indigencyFile),
       ]);
 
       storeProBonoDb(declarationKey, indigencyKey);

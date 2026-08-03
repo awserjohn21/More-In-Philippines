@@ -38,6 +38,11 @@ export interface PendingPayment {
    * booking lands as pending until the lawyer reviews the payment hash and confirms. */
   paymentTier?: string;
   lightningPaymentHash?: string;
+  /** Alternative to lightningPaymentHash for lud16_manual_confirm: an S3 key for a
+   * client-submitted payment screenshot, for wallets (e.g. Wallet of Satoshi) that never
+   * expose a preimage. Also threaded into add_booked_slot; the lawyer reviews the image
+   * instead of cross-checking a hash. */
+  paymentProofKey?: string;
 
   /** When the record was written. Absent on legacy records, which count as stale. */
   createdAtISO?: string;

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import api from '../../Utils/apiClient';
 import { extractApiError } from '../../Utils/apiClient';
+import { resolveDocumentUrl } from '../../Utils/documentViewer';
 import { showAlert } from '../../Utils/AlertContext';
 
 // A booking as returned by GET /db_api/lawyer_bookings.
@@ -14,6 +15,7 @@ interface LawyerBooking {
   attorney_confirmed: boolean;
   payment_tier: string | null;
   lightning_payment_hash: string | null;
+  payment_proof_key: string | null;
 }
 
 function fmt(dt: string): string {
@@ -31,6 +33,22 @@ export default function BookingRequests({ standalone = false }: { standalone?: b
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actingId, setActingId] = useState<number | null>(null);
+  const [openingId, setOpeningId] = useState<number | null>(null);
+
+  // Same presigned-view pattern as LawyerScreeningQueuePage's openDocument.
+  async function openProofScreenshot(bookingId: number, fileKey: string) {
+    setOpeningId(bookingId);
+    try {
+      const url = await resolveDocumentUrl(fileKey);
+      if (!url) { showAlert('Unable to fetch screenshot preview URL.', 'danger'); return; }
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } catch (e) {
+      showAlert(extractApiError(e), 'danger');
+      console.error('get_document failed:', e);
+    } finally {
+      setOpeningId(null);
+    }
+  }
 
   async function load() {
     setLoading(true);
@@ -131,6 +149,19 @@ export default function BookingRequests({ standalone = false }: { standalone?: b
                 <code style={{ wordBreak: "break-all", fontSize: "0.75rem" }}>
                   {b.lightning_payment_hash}
                 </code>
+              </div>
+            )}
+            {b.payment_tier === "lud16_manual_confirm" && b.payment_proof_key && (
+              <div className="alert alert-warning small mb-2 py-2">
+                <div className="fw-semibold mb-1">⚠️ Self-reported payment — review the screenshot before confirming</div>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-secondary mt-1"
+                  disabled={openingId === b.id}
+                  onClick={() => openProofScreenshot(b.id, b.payment_proof_key!)}
+                >
+                  {openingId === b.id ? 'Opening…' : 'View proof screenshot'}
+                </button>
               </div>
             )}
             <div className="d-flex gap-2">

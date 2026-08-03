@@ -58,7 +58,7 @@ export const useNostrState = create<
             localStorage.setItem("servers", JSON.stringify(servers)); // keep synced
         },
 
-        serverType: localStorage.getItem("serverType") || "s3",
+        serverType: localStorage.getItem("serverType") || "blossom",
 
         setServerType: (type: string) => {
             set({ serverType: type });

@@ -129,46 +129,96 @@ pub async fn generate_invoice(
             (inv.pr, String::new(), "lud21_direct".to_string(), String::new(), String::new())
         }
         Ok(inv) => {
-
-
-            // TIER 1.5 (still non-custodial, manually confirmed): the lawyer's own wallet
-            // resolved and minted a real BOLT11, it just doesn't support LUD-21 `verify`.
-            // Parse the BOLT11 to extract its real cryptographic payment_hash so
-            // confirm_manual_payment can later verify a submitted preimage against it,
-            // instead of trusting invoice_id alone. Stored in the previously-unused
-            // lawyer_payment_hash column (pairs naturally with lawyer_invoice, the
-            // BOLT11 string itself) — not user_payment_hash, which stays the existing
-            // tier-discriminator/BTCPay-ID field.
-            let lightning_payment_hash: Option<String> = match Invoice::from_str(&inv.pr) {
-                Ok(parsed) => Some(parsed.payment_hash().to_string()),
-                Err(e) => {
-                    eprintln!(
-                        "⚠️  Failed to parse BOLT11 for invoice {} — manual confirm will be unavailable: {:?}",
-                        invoice_id, e
-                    );
-                    None
-                }
+            // The lawyer's own wallet resolved and minted a real BOLT11, but it doesn't
+            // support LUD-21 `verify`. Before falling back to the client self-report
+            // manual-confirm tier (unreliable — many popular custodial wallets, e.g.
+            // Wallet of Satoshi, never expose a payment preimage to the payer's UI at
+            // all), try TIER 2 first: a Lightning invoice minted on the lawyer's OWN
+            // BTCPay store. That's still auto-confirmed via check-payment polling, no
+            // preimage or manual action needed from the client — strictly more reliable
+            // than manual confirm, so it's attempted first even though it was
+            // historically labeled "tier 2".
+            let tier2_lightning = match lawyer_btcpay_client(&db, lawyer_id).await {
+                Ok(btcpay) => btcpay
+                    .create_lightning_invoice(
+                        total_amount_sats,
+                        &format!("Consultation with lawyer ID {}", lawyer_id),
+                        300, //5 minutes
+                        query.return_url.as_deref(),
+                    )
+                    .await
+                    .ok(),
+                Err(_) => None,
             };
-            println!(
-                "↩️  Lawyer wallet has no LUD-21 verify — falling back to manual self-report for invoice {}",
-                invoice_id
-            );
 
-            sqlx::query(
-                "UPDATE invoices
-                 SET lawyer_invoice = $1, user_payment_hash = '',
-                     forwarded_to_lawyer = TRUE, lawyer_payment_hash = $2
-                 WHERE id = $3",
-            )
-            .bind(&inv.pr)
-            .bind(&lightning_payment_hash)
-            .bind(invoice_id)
-            .execute(&db.pool)
-            .await
-            .ok();
+            match tier2_lightning {
+                Some((btcpay_invoice_id, checkout_link, bolt11)) => {
+                    println!(
+                        "↩️  Lawyer wallet has no LUD-21 verify — falling back to lawyer's own BTCPay Lightning for invoice {}",
+                        invoice_id
+                    );
 
-            let hash_for_response = lightning_payment_hash.clone().unwrap_or_default();
-            (inv.pr, String::new(), "lud16_manual_confirm".to_string(), String::new(), hash_for_response)
+                    // Same reuse pattern as the "LNURL unreachable" tier 2 below: store
+                    // the BTCPay invoice id (the polling key) in user_payment_hash,
+                    // checkout link in user_invoice, and the BOLT11 in lawyer_invoice.
+                    sqlx::query(
+                        "UPDATE invoices
+                         SET user_payment_hash = $1, user_invoice = $2, lawyer_invoice = $3,
+                             forwarded_to_lawyer = TRUE
+                         WHERE id = $4",
+                    )
+                    .bind(&btcpay_invoice_id)
+                    .bind(&checkout_link)
+                    .bind(&bolt11)
+                    .bind(invoice_id)
+                    .execute(&db.pool)
+                    .await
+                    .ok();
+
+                    (bolt11, checkout_link, "lawyer_btcpay_lightning_fallback".to_string(), String::new(), String::new())
+                }
+                None => {
+                    // TIER 1.5 (still non-custodial, manually confirmed): the lawyer has
+                    // no BTCPay store either, so fall back to the LNURL-minted BOLT11 we
+                    // already have. Parse it to extract its real cryptographic
+                    // payment_hash so confirm_manual_payment can later verify a
+                    // submitted preimage against it, instead of trusting invoice_id
+                    // alone. Stored in the previously-unused lawyer_payment_hash column
+                    // (pairs naturally with lawyer_invoice, the BOLT11 string itself) —
+                    // not user_payment_hash, which stays the existing
+                    // tier-discriminator/BTCPay-ID field.
+                    let lightning_payment_hash: Option<String> = match Invoice::from_str(&inv.pr) {
+                        Ok(parsed) => Some(parsed.payment_hash().to_string()),
+                        Err(e) => {
+                            eprintln!(
+                                "⚠️  Failed to parse BOLT11 for invoice {} — manual confirm will be unavailable: {:?}",
+                                invoice_id, e
+                            );
+                            None
+                        }
+                    };
+                    println!(
+                        "↩️  Lawyer wallet has no LUD-21 verify and no BTCPay store — falling back to manual self-report for invoice {}",
+                        invoice_id
+                    );
+
+                    sqlx::query(
+                        "UPDATE invoices
+                         SET lawyer_invoice = $1, user_payment_hash = '',
+                             forwarded_to_lawyer = TRUE, lawyer_payment_hash = $2
+                         WHERE id = $3",
+                    )
+                    .bind(&inv.pr)
+                    .bind(&lightning_payment_hash)
+                    .bind(invoice_id)
+                    .execute(&db.pool)
+                    .await
+                    .ok();
+
+                    let hash_for_response = lightning_payment_hash.clone().unwrap_or_default();
+                    (inv.pr, String::new(), "lud16_manual_confirm".to_string(), String::new(), hash_for_response)
+                }
+            }
         }
         Err(e) => {
             // The lawyer's own wallet couldn't even mint an invoice (unreachable, node

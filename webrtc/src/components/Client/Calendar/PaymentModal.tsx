@@ -37,20 +37,20 @@ interface PaymentModalProps {
     resume?: PendingPayment | null;
 	onPaymentSuccess?: () => Promise<void>;
 }
- 
+
 interface GenerateResponse {
 	id: number;
 	checkout_url: string;
 }
 
 // REMOVED: InvoiceResponse - handled in BTCPay Server or the repurposed LightningPaymentModal
- 
-// REMOVED: Pending-invoice persistence 
 
- 
+// REMOVED: Pending-invoice persistence
+
+
 // REMOVED: VerifyResponse — no longer needed, BTCPay confirms automatically
 // REMOVED: ValidateProBonoResponse - redundant with ValidateMonthlyProbonoResponse
- 
+
 interface ValidateMonthlyProBonoResponse {
 	valid: boolean;
 	message: string;
@@ -62,7 +62,7 @@ interface ValidateMonthlyProBonoResponse {
 		can_use_now: boolean;
 	};
 }
- 
+
 // REMOVED: 'verification' and 'blocked' steps — BTCPay confirms automatically, no preimage needed
 export type PaymentStep =
 	| 'payment-choice'
@@ -77,16 +77,16 @@ export type PaymentStep =
     | 'slot-unavailable'
 	| 'success'
 	| 'error';
- 
-interface OnchainPaymentResponse {
+
+/*interface OnchainPaymentResponse {
 	id: number;
 	address: string;
 	qr_svg: string;
 	message: string;
 	platform_fee_percentage: number;
 	expires_at: string;
-}
- 
+}*/
+
 interface OnchainStatusResponse {
 	payment_id: number;
 	address: string;
@@ -98,7 +98,7 @@ interface OnchainStatusResponse {
 	expires_at: string;
 	expired: boolean;
 }
- 
+
 /** Modal for booking a slot: Lightning invoice (QR/verify) or Pro Bono code; fetches user, invoice, validates and books. */
 export default function PaymentModal({
 	isOpen,
@@ -141,7 +141,7 @@ export default function PaymentModal({
 	const [onchainForwardError, setOnchainForwardError] = useState<string | null>(null);
 	// Guards the one-time 0-conf booking + lawyer DM so repeated polls don't duplicate it.
 	const onchainBookedRef = useRef(false);
-    const lightningMetaRef = useRef<{ paymentTier?: string; lightningPaymentHash?: string }>({});
+    const lightningMetaRef = useRef<{ paymentTier?: string; lightningPaymentHash?: string; paymentProofKey?: string }>({});
 
     // Once payment confirms we must NOT release the hold on close.
     const confirmedRef = useRef(false);
@@ -168,7 +168,7 @@ export default function PaymentModal({
 
     useEffect(() => { onStepChange?.(step); }, [step, onStepChange]);
 
-  
+
     // Fetch the user ID when the modal opens (unchanged)
 	useEffect(() => {
 		const fetchUser = async () => {
@@ -181,7 +181,7 @@ export default function PaymentModal({
 				console.error("Failed to fetch user for pro bono booking:", err);
 			}
 		};
- 
+
 		if (isOpen) {
 			fetchUser();
 		}
@@ -211,7 +211,7 @@ export default function PaymentModal({
     // REMOVED: closeTimer cleanup effect
 
     // REMOVED: QR Code display logic and invoice fetching logic -> handled in BTCPay Server redirect
-    
+
     // Build the booking context once, from live props (single source of truth for the in-modal path).
     const buildCtx = (method: PaymentMethod, invoiceId: number, checkoutUrl?: string): PendingPayment => ({
 		lawyerId, method, invoiceId, isHire: false, lawyerNpub: lawyerNpub ?? null,
@@ -228,20 +228,20 @@ export default function PaymentModal({
     const validateMonthlyProBonoCode = async () => {
         if (verifying) return;
         const trimmedCode = proBonoCode.trim();
-        
+
         if (trimmedCode.length !== 64 || !trimmedCode.match(/^[0-9a-fA-F]+$/)) {
         setErrorMessage("Invalid code format (must be 64 hex characters)");
         return;
         }
-        
+
         if (!userId) {
         setErrorMessage("You must be logged in to use pro bono codes.");
         return;
         }
-        
+
         setVerifying(true);
         setErrorMessage("");
-        
+
         try {
         const response = await fetch(`${PAYWALL_SERVER_URL}/validate-monthly-probono-code`, {
             method: 'POST',
@@ -252,9 +252,9 @@ export default function PaymentModal({
             user_id: userId,
             }),
         });
-        
+
         const result: ValidateMonthlyProBonoResponse = await response.json();
-        
+
         if (result.valid && result.code_id) {
             setValidatedCodeId(result.code_id);
             await bookSlotWithMonthlyProBono(result.code_id);
@@ -280,7 +280,7 @@ export default function PaymentModal({
         try {
         await bookSlot();
         confirmedRef.current = true;
-        
+
         await fetch(`${PAYWALL_SERVER_URL}/use-monthly-probono-code`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -290,14 +290,14 @@ export default function PaymentModal({
             booking_id: null,
             }),
         });
-        
+
         setSuccessMessage("Pro bono booking confirmed! Your consultation is scheduled.");
         setStep('success');
-        
+
         if (onPaymentSuccess) {
             try { await onPaymentSuccess(); } catch (err) { console.error(err); }
         }
-        
+
         setTimeout(() => handleClose(), 10000);
         } catch (error) {
         setErrorMessage(error instanceof Error ? error.message : 'Failed to book slot');
@@ -402,6 +402,22 @@ export default function PaymentModal({
 
     const onLightningPaid = (invoiceId: number) => { confirmedRef.current = true; setReturnCtx(buildCtx('lightning', invoiceId)); setStep('return'); };
 
+    // Alternative to onLightningPaid for lud16_manual_confirm: a payment-proof screenshot
+    // was uploaded instead of a preimage. The booking still lands awaiting lawyer review
+    // (same as the preimage path), so this reuses the exact same 'return' transition.
+    const onLightningProofSubmitted = (invoiceId: number, proofKey: string) => {
+        lightningMetaRef.current = { ...lightningMetaRef.current, paymentProofKey: proofKey };
+        confirmedRef.current = true;
+        const ctx = buildCtx('lightning', invoiceId);
+        // Re-persist with the proof key included — onLightningInvoice's earlier persist
+        // predates the upload, so without this a reload before add_booked_slot fires would
+        // resume a record missing paymentProofKey and fall back into the dead-end
+        // check-payment poll (nothing ever sets invoices.paid for this sub-path).
+        persistPendingPayment(ctx);
+        setReturnCtx(ctx);
+        setStep('return');
+    };
+
     // ON-CHAIN: open BTCPay in a NEW tab, poll in THIS tab, and surface a staged
     // waiting → detected → confirmed progress view (no bare, endless spinner).
     const onchainPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -421,8 +437,8 @@ export default function PaymentModal({
                 });
                 confirmedRef.current = true;
                 updatePendingPayment(lawyerId, { booked: true });
-            } catch (e) { 
-                console.error('add_booked_slot failed (onchain 0-conf):', e); 
+            } catch (e) {
+                console.error('add_booked_slot failed (onchain 0-conf):', e);
                 // 409 → the hold lapsed and someone else took the slot. The payment is real,
                 // so keep polling it to settlement but tell the user their slot is gone.
                 const status = axios.isAxiosError(e) ? e.response?.status : undefined;
@@ -706,11 +722,12 @@ export default function PaymentModal({
                 lawyerId={lawyerId}
                 onInvoiceCreated={onLightningInvoice}
                 onPaid={onLightningPaid}
+                onProofSubmitted={onLightningProofSubmitted}
                 onError={(m) => { setErrorMessage(m); setStep("error"); }}
-                onBack={() => { 
+                onBack={() => {
                     paymentStartedRef.current = false;
                     void releaseHold(); // frees the slot
-                    clearPendingPayment(lawyerId); 
+                    clearPendingPayment(lawyerId);
                     setStep("btcpay-method");}}
             />
             )}
@@ -835,10 +852,10 @@ export default function PaymentModal({
                 <Typography color="text.secondary" sx={{ whiteSpace: "pre-line", mb: 3 }}>{errorMessage}</Typography>
                 <Divider sx={{ mb: 2 }} />
                 <Stack spacing={1}>
-                <Button variant="contained" 
-                onClick={() => { 
-                    if (isProBono) setStep("probono-entry"); 
-                    else if (isOnchain) startOnchainNewTab(); 
+                <Button variant="contained"
+                onClick={() => {
+                    if (isProBono) setStep("probono-entry");
+                    else if (isOnchain) startOnchainNewTab();
                     else setStep("lightning");
                 }}>
                     Try Again
@@ -873,4 +890,3 @@ export default function PaymentModal({
     </Dialog>
   );
 }
-

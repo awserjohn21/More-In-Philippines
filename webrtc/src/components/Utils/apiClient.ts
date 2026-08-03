@@ -30,6 +30,15 @@ export function extractApiError(err: unknown): string {
     if (data && typeof data === 'object' && 'error' in data) {
       return (data as ApiError).error ?? err.message ?? 'An unexpected error occurred.';
     }
+    if (!isOwnApi && typeof data === 'string' && data.trim().length > 0) {
+      // Third-party (e.g. direct-to-S3) error body — log the full detail for debugging,
+      // but never display it: we don't control its shape or safety (it can contain
+      // request internals like an access key ID). The UI only gets the HTTP status.
+      console.error('Non-API request failed:', { url: err.config?.url, status: err.response?.status, body: data });
+      return err.response?.status
+        ? `Request failed (HTTP ${err.response.status}). Please try again.`
+        : (err.message ?? 'An unexpected error occurred.');
+    }
     return err.message ?? 'An unexpected error occurred.';
   }
   if (err instanceof Error) {

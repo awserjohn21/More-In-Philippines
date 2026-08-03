@@ -1,20 +1,40 @@
 // LightningPaymentModal.tsx
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, type ChangeEvent } from "react";
+import axios from "axios";
 import {
-  Box, Typography, Card,
-  CardActionArea, CardContent, Button, Stack, Alert, TextField, Checkbox,
-  FormControlLabel, CircularProgress, Divider, List, ListItem, ListItemText, InputAdornment
+  Box, Typography, Button, Stack, Alert, TextField,
+  CircularProgress, Divider, InputAdornment
 } from "@mui/material";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import RefreshIcon from "@mui/icons-material/Refresh";
-import BoltIcon from "@mui/icons-material/Bolt";
-import CurrencyBitcoinIcon from "@mui/icons-material/CurrencyBitcoin";
+import UploadFileIcon from "@mui/icons-material/UploadFile";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
-import ErrorIcon from "@mui/icons-material/Error";
 import { PAYWALL_SERVER_URL } from "../../../config/api";
 import api from "../../Utils/apiClient";
-import { persistPendingPayment, type PaymentMethod } from "./pendingPayment";
+import { extractApiError } from "../../Utils/apiClient";
+import { useNostrState } from "../../States/NostrStates";
+import { uploadMedia } from "../../Utils/mediaUpload";
+
+interface PresignedUploadResponse {
+  upload_url: string;
+  file_key: string;
+}
+
+/** Uploads a payment-proof screenshot via the presigned S3 flow, same pattern as
+ * uploadScreeningImage in src/components/Screening/screeningApi.ts. */
+async function uploadPaymentProofS3(file: File): Promise<string> {
+  const fileType = file.type || "image/jpeg";
+  const uploadRes = await api.post<PresignedUploadResponse>("/api/pro_bono_upload", { file_type: fileType });
+  await axios.put(uploadRes.data.upload_url, file, { headers: { "Content-Type": fileType } });
+  return uploadRes.data.file_key;
+}
+
+/** Uploads a payment-proof screenshot to the user's configured media server (Blossom by default). */
+async function uploadPaymentProof(file: File): Promise<string> {
+  const { serverType } = useNostrState.getState();
+  return serverType === "s3" ? uploadPaymentProofS3(file) : uploadMedia(file);
+}
 
 
 interface LightningInvoiceResponse {
@@ -38,16 +58,14 @@ interface LightningInvoiceResponse {
 
 
 
-// --- Pending-invoice persistence ---
-// A reload/network blip while a Lightning QR is on screen must not orphan the invoice —
-// the client could pay it without the UI ever noticing. We persist just enough to
-// rehydrate and resume polling; the invoice itself isn't re-generated, only re-watched.
-const PENDING_INVOICE_KEY_PREFIX = "autodrafter.pendingInvoice.";
-
 export interface Props {
   lawyerId: string;
   onInvoiceCreated: (invoiceId: number, paymentMethod: string, lightningPaymentHash: string) => void, // parent persists pendingPayment with this id
   onPaid: (invoiceId: number) => void;            // → parent switches to 'return' view
+  // Alternative to onPaid for lud16_manual_confirm: fires once a payment-proof screenshot
+  // has uploaded successfully. Parent still switches to 'return' view, but the booking
+  // lands awaiting lawyer review instead of an auto-confirmed payment.
+  onProofSubmitted: (invoiceId: number, proofKey: string) => void;
   onError: (msg: string) => void;
   onBack: () => void;
 }
@@ -56,13 +74,15 @@ const POLL_MS = 4000;
 
 /** Modal for booking a slot: Lightning invoice (QR/verify) or Pro Bono code; fetches user, invoice, validates and books. */
 export default function LightningPaymentModal({
-  lawyerId, onInvoiceCreated, onPaid, onError, onBack,
+  lawyerId, onInvoiceCreated, onPaid, onProofSubmitted, onError, onBack,
 }: Props ) {
   const [inv, setInv] = useState<LightningInvoiceResponse | null>(null);
   const [copied, setCopied] = useState(false);
   const [checking, setChecking] = useState(false);
   const [preimage, setPreimage] = useState("");
   const [confirmError, setConfirmError] = useState<string | null>(null);
+  const [uploadingProof, setUploadingProof] = useState(false);
+  const [proofError, setProofError] = useState<string | null>(null);
 
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const paidRef = useRef(false);
@@ -78,7 +98,7 @@ export default function LightningPaymentModal({
     if (data.paid === true && !paidRef.current) { paidRef.current = true; stopPoll(); onPaid(invoiceId); }
     else if (data.expired === true) { stopPoll(); onError("This Lightning invoice expired. Please start again."); }
   }, [onPaid, onError]);
-  
+
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -132,6 +152,25 @@ export default function LightningPaymentModal({
       setConfirmError("Network error — please try again.");
     } finally {
       setChecking(false);
+    }
+  };
+
+  // Alternative to confirmManualPayment for wallets (e.g. Wallet of Satoshi) that never
+  // expose a preimage to the payer: upload a screenshot of the payment instead, and let
+  // the lawyer review it via their existing booking Confirm/Decline action.
+  const handleProofFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = ""; // allow re-selecting the same file later
+    if (!inv || !file) return;
+    setUploadingProof(true);
+    setProofError(null);
+    try {
+      const proofKey = await uploadPaymentProof(file);
+      onProofSubmitted(inv.id, proofKey);
+    } catch (err) {
+      setProofError(extractApiError(err));
+    } finally {
+      setUploadingProof(false);
     }
   };
 
@@ -251,6 +290,20 @@ export default function LightningPaymentModal({
               startIcon={checking ? <CircularProgress size={16} color="inherit" /> : <CheckCircleIcon />}>
               {checking ? "Confirming…" : "I've paid — confirm"}
             </Button>
+
+            <Divider>or</Divider>
+
+            <Alert severity="info" sx={{ fontSize: "0.85rem" }}>
+              No preimage in your wallet? (Wallet of Satoshi and similar apps never show
+              one.) Upload a screenshot of the payment instead — the lawyer will review it
+              and confirm your booking.
+            </Alert>
+            {proofError && <Alert severity="error">{proofError}</Alert>}
+            <Button variant="outlined" color="warning" component="label" disabled={uploadingProof}
+              startIcon={uploadingProof ? <CircularProgress size={16} color="inherit" /> : <UploadFileIcon />}>
+              {uploadingProof ? "Uploading…" : "Upload payment screenshot"}
+              <input type="file" accept="image/*" hidden onChange={handleProofFileChange} />
+            </Button>
           </>
         ) : (
           <Button variant="contained" onClick={manualCheck} disabled={checking}
@@ -263,4 +316,3 @@ export default function LightningPaymentModal({
     </Stack>
   );
 }
-

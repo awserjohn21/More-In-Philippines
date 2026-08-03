@@ -1,15 +1,24 @@
 // PaymentReturnView.tsx — confirmation UI + book/notify, no router. Reused in-modal and by the route.
 import { useEffect, useRef, useState } from "react";
-import { Typography, Button, CircularProgress, Alert, Stack } from "@mui/material";
+import { Typography, Button, CircularProgress, Alert, Stack, Box, LinearProgress } from "@mui/material";
 import CheckCircleOutlinedIcon from '@mui/icons-material/CheckCircleOutlined';
 import { PAYWALL_SERVER_URL } from "../../../config/api";
 import api from "../../Utils/apiClient";
 import { updatePendingPayment, clearPendingPayment, type PendingPayment } from "./pendingPayment";
 import { notifyLawyer, bookingDmBody, onchainHireDmBody } from "./notifyLawyer";
 
-type ReturnState = "checking" | "success" | "expired" | "pending" | "error";
+type ReturnState = "checking" | "success" | "expired" | "pending" | "error" | "awaiting_lawyer" | "declined";
 const POLL_INTERVAL_MS = 3000;
 const MAX_POLLS = 10;
+// Slower cadence for the lawyer-review wait — there's no urgency (the client already
+// submitted their proof), matching the on-chain confirmation poll's pace.
+const LAWYER_REVIEW_POLL_MS = 15000;
+
+interface LawyerBookingSlot {
+  start_time: string;
+  end_time: string;
+  attorney_confirmed: boolean;
+}
 
 export default function PaymentReturnView({
   pending, onDone, doneLabel,
@@ -19,37 +28,51 @@ export default function PaymentReturnView({
   const completedRef = useRef(false);
   const bookingRef = useRef(false);
 
+  // The screenshot-proof sub-path of lud16_manual_confirm has nothing for the paywall
+  // server to cryptographically confirm (no preimage was ever submitted), so check-payment
+  // would poll forever. Instead: claim the slot right away (attorney_confirmed lands false
+  // for this tier regardless, same as the preimage sub-path) and wait for the lawyer's own
+  // Confirm/Decline action instead of a payment confirmation.
+  const isProofReview = pending.method === "lightning"
+    && pending.paymentTier === "lud16_manual_confirm"
+    && !!pending.paymentProofKey;
+
   useEffect(() => {
     let cancelled = false; let polls = 0;
     const checkUrl = pending.method === "lightning"
       ? `${PAYWALL_SERVER_URL}/check-payment?invoice_id=${pending.invoiceId}`
       : `${PAYWALL_SERVER_URL}/check-onchain-payment?payment_id=${pending.invoiceId}`;
 
+    const bookSlot = async (): Promise<boolean> => {
+      if (pending.isHire || pending.booked || !pending.slotStartISO || !pending.slotEndISO || bookingRef.current) {
+        return true;
+      }
+      bookingRef.current = true;
+      try {
+        // Bound the booking POST: a hang here must not strand the user on a spinner.
+        const timedOut = Symbol("timeout");
+        const outcome = await Promise.race([
+          api.post("/db_api/add_booked_slot", {
+            start_time: new Date(pending.slotStartISO).toISOString(),
+            end_time: new Date(pending.slotEndISO).toISOString(),
+            lawyer_id: parseInt(pending.lawyerId, 10),
+            ...(pending.paymentTier ? { payment_tier: pending.paymentTier } : {}),
+            ...(pending.lightningPaymentHash ? { lightning_payment_hash: pending.lightningPaymentHash } : {}),
+            ...(pending.paymentProofKey ? { payment_proof_key: pending.paymentProofKey } : {}),
+          }).then(() => "ok" as const),
+          new Promise<typeof timedOut>((r) => setTimeout(() => r(timedOut), 8000)),
+        ]);
+        if (outcome === "ok") { updatePendingPayment(pending.lawyerId, { booked: true }); return true; }
+        return false;
+      } catch (e) { console.error("add_booked_slot failed on return:", e); return false; }
+    };
+
     const complete = async (data: { amount_received_sats?: number; txid?: string | null }) => {
       // Run the one-time side-effects (booking, DM, clear) once. completedRef persists
       // across React StrictMode's double effect-invoke; bookingRef guards the POST.
       if (!completedRef.current) {
         completedRef.current = true;
-        if (!pending.isHire && !pending.booked && pending.slotStartISO && pending.slotEndISO && !bookingRef.current) {
-          bookingRef.current = true;
-          try {
-            // Bound the booking POST: payment is already settled server-side, so the
-            // confirm screen MUST reach success even if the backend is slow/unauthorized.
-            // A hang here would drop the user back on the bookable page (→ double-book).
-            const timedOut = Symbol("timeout");
-            const outcome = await Promise.race([
-              api.post("/db_api/add_booked_slot", {
-                start_time: new Date(pending.slotStartISO).toISOString(),
-                end_time: new Date(pending.slotEndISO).toISOString(),
-                lawyer_id: parseInt(pending.lawyerId, 10),
-                ...(pending.paymentTier ? { payment_tier: pending.paymentTier } : {}),
-                ...(pending.lightningPaymentHash ? { lightning_payment_hash: pending.lightningPaymentHash } : {}),
-              }).then(() => "ok" as const),
-              new Promise<typeof timedOut>((r) => setTimeout(() => r(timedOut), 8000)),
-            ]);
-            if (outcome === "ok") updatePendingPayment(pending.lawyerId, { booked: true });
-          } catch (e) { console.error("add_booked_slot failed on return:", e); }
-        }
+        await bookSlot();
         if (pending.lawyerNpub) {
           const body = pending.isHire
             ? onchainHireDmBody({ amountSats: data?.amount_received_sats, txid: data?.txid })
@@ -66,6 +89,54 @@ export default function PaymentReturnView({
       setMessage(pending.isHire ? "Payment confirmed — you've hired this lawyer." : "Payment confirmed and your slot is booked.");
     };
 
+    const awaitLawyerReview = async () => {
+      if (!completedRef.current) {
+        completedRef.current = true;
+        await bookSlot();
+        if (pending.lawyerNpub) {
+          void notifyLawyer(pending.lawyerNpub, bookingDmBody({
+            timeSlotDisplay: pending.timeSlotDisplay, selectedDateISO: pending.selectedDateISO,
+          })).catch((e) => console.error("notifyLawyer failed on return:", e));
+        }
+      }
+      if (cancelled) return;
+      setState("awaiting_lawyer");
+      setMessage("Screenshot submitted — waiting for the lawyer to review and confirm your booking.");
+
+      let sawBooked = false;
+      const reviewPoll = async () => {
+        try {
+          const { data } = await api.get<LawyerBookingSlot[]>(`/db_api/get_my_bookings/${pending.lawyerId}`);
+          const mine = data.find((b) =>
+            pending.slotStartISO && pending.slotEndISO &&
+            new Date(b.start_time).getTime() === new Date(pending.slotStartISO).getTime() &&
+            new Date(b.end_time).getTime() === new Date(pending.slotEndISO).getTime()
+          );
+          if (mine) {
+            sawBooked = true;
+            if (mine.attorney_confirmed) {
+              if (cancelled) return;
+              clearPendingPayment(pending.lawyerId);
+              setState("success");
+              setMessage("The lawyer confirmed your booking — you're all set.");
+              return;
+            }
+          } else if (sawBooked) {
+            // It was booked, now it's gone — the lawyer declined and the slot was freed.
+            if (cancelled) return;
+            clearPendingPayment(pending.lawyerId);
+            setState("declined");
+            setMessage("The lawyer declined this booking. The slot has been released — please pick another time or contact them directly.");
+            return;
+          }
+        } catch (e) { console.error("PaymentReturn lawyer-review poll error:", e); }
+        if (!cancelled) setTimeout(reviewPoll, LAWYER_REVIEW_POLL_MS);
+      };
+      reviewPoll();
+    };
+
+    if (isProofReview) { awaitLawyerReview(); return () => { cancelled = true; }; }
+
     const poll = async () => {
       polls += 1;
       try {
@@ -81,11 +152,27 @@ export default function PaymentReturnView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pending.lawyerId]);
 
-  // …render the same 4 states as today (checking/success/pending/expired-error),
-  // but call onDone() from the buttons instead of navigate(). Use doneLabel for the primary button.
+  // …render the same states as today (checking/success/pending/expired-error), plus
+  // awaiting_lawyer (progress bar, mirrors OnchainPaymentModal's staged confirmation view)
+  // and declined for the screenshot-review sub-path — but call onDone() from the buttons
+  // instead of navigate(). Use doneLabel for the primary button.
   return (
     <Stack spacing={3} sx={{ alignItems: "center", width: "100%" }}>
       {state === "checking" && (<><CircularProgress /><Typography variant="h6">{message}</Typography></>)}
+      {state === "awaiting_lawyer" && (
+        <>
+          <Typography variant="h6" sx={{ fontWeight: 700 }}>Awaiting Lawyer Confirmation</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center" }}>{message}</Typography>
+          <Box sx={{ maxWidth: 360, width: "100%" }}>
+            <LinearProgress variant="determinate" value={33} color="primary" />
+            <Box sx={{ display: "flex", justifyContent: "space-between", mt: 0.5 }}>
+              <Typography variant="caption" color="text.secondary">Submitted</Typography>
+              <Typography variant="caption" color="text.secondary">Confirmed</Typography>
+            </Box>
+          </Box>
+          <Button variant="outlined" color="inherit" onClick={onDone}>Close — I'll check later</Button>
+        </>
+      )}
       {state === "success" && (<><CheckCircleOutlinedIcon sx={{fontSize: 150, color: "success.main"}}></CheckCircleOutlinedIcon><Typography variant="h5">{message}</Typography>
         <Button variant="contained" onClick={onDone}>{doneLabel ?? "Done"}</Button></>)}
       {state === "pending" && (<><Alert severity="info" sx={{ width: "100%" }}>{message}</Alert>
@@ -93,6 +180,8 @@ export default function PaymentReturnView({
           <Button variant="contained" onClick={() => window.location.reload()}>Re-check</Button>
           <Button variant="outlined" onClick={onDone}>Close</Button>
         </Stack></>)}
+      {state === "declined" && (<><Alert severity="warning" sx={{ width: "100%" }}>{message}</Alert>
+        <Button variant="contained" onClick={onDone}>Close</Button></>)}
       {(state === "expired" || state === "error") && (<><Alert severity={state === "expired" ? "warning" : "error"} sx={{ width: "100%" }}>{message}</Alert>
         <Button variant="contained" onClick={onDone}>Close</Button></>)}
     </Stack>

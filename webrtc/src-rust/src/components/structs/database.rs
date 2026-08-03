@@ -74,6 +74,9 @@ pub struct LawyerTimeSlot {
     pub event_type: Option<String>,
     pub payment_tier: Option<String>,
     pub lightning_payment_hash: Option<String>,
+    /// S3 key for a client-submitted payment-proof screenshot (lud16_manual_confirm
+    /// fallback for wallets that never expose a preimage, e.g. Wallet of Satoshi).
+    pub payment_proof_key: Option<String>,
 }
 
 /// Wrapper for a lawyer's Nostr public key.
@@ -150,6 +153,8 @@ pub struct NewBookedSlot {
     pub payment_tier: Option<String>,
     #[serde(default)]
     pub lightning_payment_hash: Option<String>,
+    #[serde(default)]
+    pub payment_proof_key: Option<String>,
 }
 
 /// Information about a request for lawyer approval.

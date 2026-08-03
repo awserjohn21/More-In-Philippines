@@ -13,8 +13,9 @@ import CheckIcon from "@mui/icons-material/Check";
 import axios from "axios";
 import api from "../../Utils/apiClient";
 import { API_URL } from "../../../config/api";
-import { publishMetadata, uploadBlossom } from "../../Utils/NostrUtilsMan";
-import { publishMetadataExtension, uploadBlossomExt } from "../../Utils/NostrUtilsExt";
+import { publishMetadata } from "../../Utils/NostrUtilsMan";
+import { publishMetadataExtension } from "../../Utils/NostrUtilsExt";
+import { uploadMedia } from "../../Utils/mediaUpload";
 import { useNostrState } from "../../States/NostrStates";
 import { showAlert } from "../../Utils/AlertContext";
 
@@ -108,15 +109,11 @@ export default function AccountSettings({
       const signerType = accountInfo.signerType;
 
       if (file) {
-        if (serverType === "blossom" && signerType === "nip-07") uploadedUrl = await uploadBlossomExt(file);
-        else if (serverType === "blossom" && signerType === "nsec") uploadedUrl = await uploadBlossom(file, accountInfo.nsec);
-        else if (serverType === "s3") uploadedUrl = await uploadS3(file);
+        uploadedUrl = serverType === "s3" ? await uploadS3(file) : await uploadMedia(file);
       }
 
       if (bannerFile) {
-        if (serverType === "blossom" && signerType === "nip-07") uploadedBanner = await uploadBlossomExt(bannerFile);
-        else if (serverType === "blossom" && signerType === "nsec") uploadedBanner = await uploadBlossom(bannerFile, accountInfo.nsec);
-        else if (serverType === "s3") uploadedBanner = await uploadS3(bannerFile);
+        uploadedBanner = serverType === "s3" ? await uploadS3(bannerFile) : await uploadMedia(bannerFile);
       }
 
       let geocode;
