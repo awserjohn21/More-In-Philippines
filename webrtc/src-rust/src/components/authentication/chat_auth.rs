@@ -7,8 +7,9 @@
 use actix_web::{web, HttpMessage, ResponseError};
 use tracing::{error, warn};
 
-use crate::components::authentication::lawyer_auth::is_approved_lawyer;
+use crate::components::authentication::lawyer_auth::is_approved_lawyer_cached;
 use crate::components::errors::ApiError;
+use crate::components::services::approval_cache::ApprovalCache;
 use crate::components::structs::auth::Claims;
 
 /// Shared chat access policy, in one place because two very different call sites need it:
@@ -17,7 +18,7 @@ use crate::components::structs::auth::Claims;
 ///
 /// - `client` — always allowed. The role is bound at login and never client-supplied,
 ///   the same trust level every other guard in this codebase places in `claims.role`.
-/// - `lawyer` — only when approved, via [`is_approved_lawyer`]. Pending and rejected
+/// - `lawyer` — only when approved, via [`is_approved_lawyer_cached`]. Pending and rejected
 ///   lawyers hold a full `lawyer`-role token by design (they need `/profile` to check
 ///   status and resubmit), so the role alone proves nothing here.
 /// - anything else — denied. No other persona has chat UI; `super_admin`, `paralegal` and
@@ -26,12 +27,13 @@ use crate::components::structs::auth::Claims;
 /// `Ok(false)` means "definitively not allowed"; `Err` means "couldn't determine". Callers
 /// must map those to 403 and 500 respectively — never treat a DB failure as a decision.
 pub async fn chat_access_allowed(
+    cache: &ApprovalCache,
     pool: &sqlx::PgPool,
     claims: &Claims,
 ) -> Result<bool, sqlx::Error> {
     match claims.role.as_str() {
         "client" => Ok(true),
-        "lawyer" => is_approved_lawyer(pool, claims.user_id).await,
+        "lawyer" => is_approved_lawyer_cached(cache, pool, claims.user_id).await,
         _ => Ok(false),
     }
 }
@@ -69,7 +71,16 @@ pub async fn require_chat_participant(
         }
     };
 
-    match chat_access_allowed(pool.get_ref(), &claims).await {
+    let cache = match req.app_data::<web::Data<ApprovalCache>>().cloned() {
+        Some(cache) => cache,
+        None => {
+            error!(user_id = claims.user_id, "[AUTH] missing ApprovalCache app_data for chat guard");
+            let resp = ApiError::Internal("Server misconfiguration".into()).error_response();
+            return Ok(req.into_response(resp).map_into_boxed_body());
+        }
+    };
+
+    match chat_access_allowed(cache.get_ref(), pool.get_ref(), &claims).await {
         Ok(true) => {}
         Ok(false) => {
             warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] chat access denied");

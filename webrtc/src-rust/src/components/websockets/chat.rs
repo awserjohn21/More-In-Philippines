@@ -33,6 +33,7 @@ use crate::components::api::chat::get_or_create_conversation;
 use crate::components::authentication::chat_auth::chat_access_allowed;
 use crate::components::authentication::global_auth::decode_access_token;
 use crate::components::errors::ApiError;
+use crate::components::services::approval_cache::ApprovalCache;
 use crate::components::services::message_crypto::{self, ChatKey, ENC_VERSION};
 
 /// Server-to-client ping cadence (browsers auto-respond to Ping frames).
@@ -438,6 +439,9 @@ pub struct TokenQuery {
 /// Authenticates via the access token, resolves the peer by npub, gets/creates
 /// the conversation, then upgrades to a `ChatSession`. A distinct `dm` path
 /// segment keeps this off the `/ws/{room_id}` video matcher.
+// Each param is a distinct actix extractor (request, path, query, and app_data handles) —
+// bundling them into a struct wouldn't reduce the actual argument count actix needs to inject.
+#[allow(clippy::too_many_arguments)]
 pub async fn ws_dm(
     req: HttpRequest,
     stream: web::Payload,
@@ -446,6 +450,7 @@ pub async fn ws_dm(
     manager: web::Data<Addr<ChatManager>>,
     pool: web::Data<PgPool>,
     key: web::Data<ChatKey>,
+    cache: web::Data<ApprovalCache>,
 ) -> Result<HttpResponse, ApiError> {
     let peer_npub = path.into_inner();
 
@@ -461,7 +466,7 @@ pub async fn ws_dm(
     // inline because this route is registered at the App root and upgrades the connection
     // itself. Gating only the REST paths would be theater — a rejected lawyer blocked from
     // POST /api/chat/send can otherwise just open this socket and send over it.
-    let allowed = chat_access_allowed(pool.get_ref(), &claims)
+    let allowed = chat_access_allowed(cache.get_ref(), pool.get_ref(), &claims)
         .await
         .map_err(|e| {
             error!(error = ?e, user_id = claims.user_id, "[chat-ws] chat access check failed");

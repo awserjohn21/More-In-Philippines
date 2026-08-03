@@ -1,0 +1,721 @@
+//PaymentModal.tsx
+import { useState, useEffect, useRef } from "react";
+import {
+	Dialog, DialogTitle, DialogContent, IconButton, Box, Typography, Card,
+	CardActionArea, CardContent, Button, Stack, Alert, TextField, Checkbox,
+	FormControlLabel, CircularProgress, LinearProgress, Divider, List, ListItem, ListItemText,
+} from "@mui/material";
+import CloseIcon from "@mui/icons-material/Close";
+import EventAvailableIcon from "@mui/icons-material/EventAvailable";
+import BoltIcon from "@mui/icons-material/Bolt";
+import CurrencyBitcoinIcon from "@mui/icons-material/CurrencyBitcoin";
+import VolunteerActivismIcon from "@mui/icons-material/VolunteerActivism";
+import btcpayLogo from "../../../assets/btcpay-server.png";
+import CheckCircleIcon from "@mui/icons-material/CheckCircle";
+import ErrorIcon from "@mui/icons-material/Error";
+import { PAYWALL_SERVER_URL } from "../../../config/api";
+import api from "../../Utils/apiClient";
+import { PendingPayment, persistPendingPayment, updatePendingPayment, type PaymentMethod } from "./pendingPayment";
+import { notifyLawyer, bookingDmBody } from "./notifyLawyer";
+import LightningPaymentModal from "./LightningPaymentModal";
+import PaymentReturnView from "./PaymentReturnView";
+
+interface PaymentModalProps {
+	isOpen: boolean;
+	onClose: () => void;
+	lawyerId: string;
+	lawyerNpub?: string | null; //NEW: persisted so the return page can message the lawyer
+	selectedDate: Date | null;
+	selectedTimeSlot: string;
+	timeSlotDisplay: string;
+	slotStartTime: Date | null;
+	slotEndTime: Date | null;
+	onPaymentSuccess?: () => Promise<void>;
+}
+ 
+interface GenerateResponse {
+	id: number;
+	checkout_url: string;
+}
+
+// REMOVED: InvoiceResponse - handled in BTCPay Server or the repurposed LightningPaymentModal
+ 
+// REMOVED: Pending-invoice persistence 
+
+ 
+// REMOVED: VerifyResponse — no longer needed, BTCPay confirms automatically
+// REMOVED: ValidateProBonoResponse - redundant with ValidateMonthlyProbonoResponse
+ 
+interface ValidateMonthlyProBonoResponse {
+	valid: boolean;
+	message: string;
+	code_id: number | null;
+	restrictions?: {
+		already_used_this_month: boolean;
+		code_valid_for_month: string;
+		current_month: string;
+		can_use_now: boolean;
+	};
+}
+ 
+// REMOVED: 'verification' and 'blocked' steps — BTCPay confirms automatically, no preimage needed
+type PaymentStep =
+	| 'payment-choice'
+	| 'btcpay-method' //new step: separates BTCPay choices (Lightning, On Chain) from Probono
+	| 'terms'
+	| 'lightning'
+	| 'onchain-wait'
+	//'redirecting'        // replaces qr-display
+	| 'probono-entry'
+	//'onchain-address'
+	| 'return'
+	| 'success'
+	| 'error';
+ 
+interface OnchainPaymentResponse {
+	id: number;
+	address: string;
+	qr_svg: string;
+	message: string;
+	platform_fee_percentage: number;
+	expires_at: string;
+}
+ 
+interface OnchainStatusResponse {
+	payment_id: number;
+	address: string;
+	amount_received_sats: number | null;
+	paid: boolean;
+	txid: string | null;
+	status: 'waiting' | 'confirming' | 'paid' | 'expired' | 'forwarded';
+	message: string;
+	expires_at: string;
+	expired: boolean;
+}
+ 
+/** Modal for booking a slot: Lightning invoice (QR/verify) or Pro Bono code; fetches user, invoice, validates and books. */
+export default function PaymentModal({
+	isOpen,
+	onClose,
+	lawyerId,
+	lawyerNpub,
+	selectedDate,
+	timeSlotDisplay,
+	slotStartTime,
+	slotEndTime,
+	onPaymentSuccess,
+}: PaymentModalProps) {
+	const [step, setStep] = useState<PaymentStep>('payment-choice');
+	//const [invoiceData, setInvoiceData] = useState<InvoiceResponse | null>(null);
+	// When a persisted invoice is rehydrated after a reload, its own display fields
+	// (recorded at generation time) take precedence over the live props, since the
+	// parent's selection state doesn't survive a reload.
+	//const [resumed, setResumed] = useState<PendingInvoice | null>(null);
+	// REMOVED: preimage state
+	const [proBonoCode, setProBonoCode] = useState("");
+	const [, setValidatedCodeId] = useState<number | null>(null);
+	const [verifying, setVerifying] = useState(false);
+	const [errorMessage, setErrorMessage] = useState("");
+	const [successMessage, setSuccessMessage] = useState("");
+	// REMOVED: isBlocked, closeTimer states
+	const [agreeToTerms, setAgreeToTerms] = useState(false);
+	const [isProBono, setIsProBono] = useState(false);
+	const [isOnchain, setIsOnchain] = useState(false);
+	const [userId, setUserId] = useState<number | null>(null);
+	const [returnCtx, setReturnCtx] = useState<PendingPayment | null>(null);
+	// On-chain staged progress (mirrors the previous OnchainPaymentModal's
+	// waiting → detected → confirmed feedback instead of a bare spinner).
+	const [onchainStatus, setOnchainStatus] = useState<'waiting' | 'confirming' | 'settled'>('waiting');
+	const [onchainTxid, setOnchainTxid] = useState<string | null>(null);
+	const [onchainAmountSats, setOnchainAmountSats] = useState<number | null>(null);
+	const [onchainForwardError, setOnchainForwardError] = useState<string | null>(null);
+	// Guards the one-time 0-conf booking + lawyer DM so repeated polls don't duplicate it.
+	const onchainBookedRef = useRef(false);
+  
+    // Fetch the user ID when the modal opens (unchanged)
+	useEffect(() => {
+		const fetchUser = async () => {
+			try {
+				const { data } = await api.get(`/db_api/user`);
+				if (data.user && data.user.id) {
+					setUserId(data.user.id);
+				}
+			} catch (err) {
+				console.error("Failed to fetch user for pro bono booking:", err);
+			}
+		};
+ 
+		if (isOpen) {
+			fetchUser();
+		}
+	}, [isOpen]);
+
+    // REMOVED: resumption QR code -> handled elsewhere
+
+    // REMOVED: isBlocked auto-close timer effect
+    // REMOVED: closeTimer cleanup effect
+
+    // REMOVED: QR Code display logic and invoice fetching logic -> handled in BTCPay Server redirect
+    
+    // Build the booking context once, from live props (single source of truth for the in-modal path).
+    const buildCtx = (method: PaymentMethod, invoiceId: number): PendingPayment => ({
+		lawyerId, method, invoiceId, isHire: false, lawyerNpub: lawyerNpub ?? null,
+		selectedDateISO: selectedDate ? selectedDate.toISOString() : null,
+		timeSlotDisplay,
+		slotStartISO: slotStartTime ? slotStartTime.toISOString() : null,
+		slotEndISO: slotEndTime ? slotEndTime.toISOString() : null,
+	});
+  
+
+    const validateMonthlyProBonoCode = async () => {
+        if (verifying) return;
+        const trimmedCode = proBonoCode.trim();
+        
+        if (trimmedCode.length !== 64 || !trimmedCode.match(/^[0-9a-fA-F]+$/)) {
+        setErrorMessage("Invalid code format (must be 64 hex characters)");
+        return;
+        }
+        
+        if (!userId) {
+        setErrorMessage("You must be logged in to use pro bono codes.");
+        return;
+        }
+        
+        setVerifying(true);
+        setErrorMessage("");
+        
+        try {
+        const response = await fetch(`${PAYWALL_SERVER_URL}/validate-monthly-probono-code`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+            code: trimmedCode,
+            lawyer_id: parseInt(lawyerId),
+            user_id: userId,
+            }),
+        });
+        
+        const result: ValidateMonthlyProBonoResponse = await response.json();
+        
+        if (result.valid && result.code_id) {
+            setValidatedCodeId(result.code_id);
+            await bookSlotWithMonthlyProBono(result.code_id);
+        } else {
+            let message = result.message;
+            if (result.restrictions) {
+            if (result.restrictions.already_used_this_month) {
+                message += "\n\n💡 Tip: You can book again next month!";
+            } else if (!result.restrictions.can_use_now) {
+                message += `\n\n💡 This code is for ${result.restrictions.code_valid_for_month}. Current month is ${result.restrictions.current_month}.`;
+            }
+            }
+            setErrorMessage(message);
+        }
+        } catch (error) {
+        setErrorMessage(error instanceof Error ? error.message : 'Failed to validate code');
+        } finally {
+        setVerifying(false);
+        }
+    };
+
+    const bookSlotWithMonthlyProBono = async (codeId: number) => {
+        try {
+        await bookSlot();
+        
+        await fetch(`${PAYWALL_SERVER_URL}/use-monthly-probono-code`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+            code_id: codeId,
+            user_id: userId,
+            booking_id: null,
+            }),
+        });
+        
+        setSuccessMessage("Pro bono booking confirmed! Your consultation is scheduled.");
+        setStep('success');
+        
+        if (onPaymentSuccess) {
+            try { await onPaymentSuccess(); } catch (err) { console.error(err); }
+        }
+        
+        setTimeout(() => handleClose(), 10000);
+        } catch (error) {
+        setErrorMessage(error instanceof Error ? error.message : 'Failed to book slot');
+        setStep('error');
+        }
+    };
+
+    // REMOVED: validateProBonoCode
+    // REMOVED: verifyPayment function — no preimage needed, BTCPay confirms server-side
+
+    // Book the slot (used only by the in-modal Pro Bono flow now; BTCPay booking
+    // happens on the /payment/return page after redirect).
+    const bookSlot = async () => {
+        //REMOVED: resume invoice -> now handled by the return page and calendar banner
+        
+        if (!slotStartTime || !slotEndTime) {
+        console.error('Missing slot start or end time');
+        return;
+        }
+        // UTC end-to-end: send proper UTC ISO strings (backend columns are now `timestamptz`).
+        await api.post('/db_api/add_booked_slot', {
+        start_time: slotStartTime.toISOString(),
+        end_time: slotEndTime.toISOString(),
+        lawyer_id: parseInt(lawyerId),
+        });
+        console.log('Slot booked successfully');
+    };
+
+
+
+    const handleClose = () => {
+
+        setStep('payment-choice');
+        //setInvoiceData(null);
+        setProBonoCode("");
+        setValidatedCodeId(null);
+        setErrorMessage("");
+        setSuccessMessage("");
+        setVerifying(false);
+        setAgreeToTerms(false);
+        setIsProBono(false);
+        setIsOnchain(false);
+        stopOnchainPoll();
+        setOnchainStatus('waiting');
+        setOnchainTxid(null);
+        setOnchainAmountSats(null);
+        setOnchainForwardError(null);
+        onchainBookedRef.current = false;
+        onClose();
+        //window.location.reload();
+    };
+
+    // Re-arranged payment checkout into two branches: Lightning payment and BTCPay invoice/payment redirect to the hosted checkout.
+
+    const handleProceedToPayment = () => {
+        if (!agreeToTerms) return;
+        if (isOnchain) startOnchainNewTab();
+        else setStep('lightning');            // LightningPaymentModal mounts + generates invoice
+        };
+
+    // LIGHTNING: persist for resume when the invoice id arrives, then on paid → return view
+    const onLightningInvoice = (invoiceId: number) => persistPendingPayment(buildCtx('lightning', invoiceId));
+    const onLightningPaid = (invoiceId: number) => { setReturnCtx(buildCtx('lightning', invoiceId)); setStep('return'); };
+
+    // ON-CHAIN: open BTCPay in a NEW tab, poll in THIS tab, and surface a staged
+    // waiting → detected → confirmed progress view (no bare, endless spinner).
+    const onchainPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+    // Fire the booking + lawyer DM exactly once, as soon as BTCPay first sees the
+    // transaction (0-conf). Full settlement still gates the lawyer payout on the
+    // backend, but the client's slot is secured the moment the tx is detected.
+    const completeOnchainBooking = async () => {
+        if (onchainBookedRef.current) return;
+        onchainBookedRef.current = true;
+        if (slotStartTime && slotEndTime) {
+            try {
+                await api.post('/db_api/add_booked_slot', {
+                    start_time: slotStartTime.toISOString(),
+                    end_time: slotEndTime.toISOString(),
+                    lawyer_id: parseInt(lawyerId),
+                });
+                updatePendingPayment(lawyerId, { booked: true });
+            } catch (e) { console.error('add_booked_slot failed (onchain 0-conf):', e); }
+        }
+        if (lawyerNpub) {
+            try {
+                await notifyLawyer(lawyerNpub, bookingDmBody({
+                    timeSlotDisplay,
+                    selectedDateISO: selectedDate ? selectedDate.toISOString() : null,
+                }));
+            } catch (e) { console.error('notifyLawyer failed (onchain):', e); }
+        }
+    };
+
+    const startOnchainNewTab = async () => {
+    setStep('onchain-wait'); setErrorMessage("");
+    setOnchainStatus('waiting'); setOnchainTxid(null); setOnchainAmountSats(null);
+    setOnchainForwardError(null); onchainBookedRef.current = false;
+    try {
+        // IMPORTANT: do NOT pass a /payment/return redirect for the new tab — the ORIGINAL
+        // tab is the single source of truth for booking, avoiding a cross-tab double-book.
+        const res = await fetch(`${PAYWALL_SERVER_URL}/generate-onchain-payment`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lawyer_id: parseInt(lawyerId) }),
+        });
+        if (!res.ok) throw new Error((await res.json()).error || "Failed to create payment");
+        const data: GenerateResponse = await res.json();
+        if (!data.checkout_url) throw new Error("BTCPay did not return a checkout URL");
+
+        persistPendingPayment(buildCtx('onchain', data.id));
+        window.open(data.checkout_url, "_blank", "noopener,noreferrer");
+
+        onchainPollRef.current = setInterval(async () => {
+        try {
+            const r = await fetch(`${PAYWALL_SERVER_URL}/check-onchain-payment?payment_id=${data.id}`);
+            const s = await r.json();
+            if (typeof s.forward_error === 'string') setOnchainForwardError(s.forward_error);
+            if (s.txid) {
+                // Transaction detected — BTCPay has seen it (may still be 0-conf).
+                setOnchainTxid(s.txid);
+                if (typeof s.amount_received_sats === 'number') setOnchainAmountSats(s.amount_received_sats);
+                await completeOnchainBooking();
+                if (s.paid === true) { setOnchainStatus('settled'); stopOnchainPoll(); }
+                else setOnchainStatus('confirming');
+            } else if (s.expired === true) {
+                stopOnchainPoll();
+                setErrorMessage("Payment expired before any transaction was detected.");
+                setStep('error');
+            } else {
+                setOnchainStatus('waiting');
+            }
+        } catch { /* transient */ }
+        }, 5000);
+    } catch (e) {
+        setErrorMessage(e instanceof Error ? e.message : "Failed to start checkout"); setStep('error');
+    }
+    };
+
+    const stopOnchainPoll = () => {
+        if (onchainPollRef.current) { clearInterval(onchainPollRef.current); onchainPollRef.current = null; }
+        };
+        useEffect(() => () => stopOnchainPoll(), []);   // clear on unmount
+
+
+
+    if (!isOpen) return null;
+
+    const bookingWhen = (selectedDate)?.toLocaleDateString("en-US", {
+        weekday: "long", year: "numeric", month: "long", day: "numeric",
+    });
+
+    const title =
+        step === "payment-choice" ? "Booking Payment"
+        : step === "btcpay-method" ? "Booking Payment — BTCPay"
+        : isProBono ? "🎁 Pro Bono Booking"
+        : isOnchain ? "₿ On-chain Bitcoin Payment"
+        : "⚡ Lightning Network Payment";
+
+    const maxWidth = step === "lightning" || step === "onchain-wait" || step === "return" ?
+        "sm" : "md";
+
+    return (
+    <Dialog open={isOpen} onClose={handleClose} maxWidth={maxWidth} fullWidth>
+        <DialogTitle sx={{ fontWeight: 700, pr: 6 }}>
+            {title}
+            <IconButton onClick={handleClose} sx={{ position: "absolute", right: 8, top: 8 }}>
+            <CloseIcon />
+            </IconButton>
+        </DialogTitle>
+
+        <DialogContent dividers>
+            {/* Booking details */}
+            <Alert icon={<EventAvailableIcon />} severity="info" sx={{ mb: 3 }}>
+            <Typography variant="subtitle2" sx={{ fontWeight:700 }}>Booking Details</Typography>
+            <Typography variant="body2" color="text.secondary">{bookingWhen}</Typography>
+            <Typography variant="body2" color="text.secondary">Time: {timeSlotDisplay}</Typography>
+            </Alert>
+
+            {/* payment-choice */}
+            {step === "payment-choice" && (
+            <>
+                <Typography align="center" sx={{ mb: 3, fontWeight:600 }}>Choose Booking Method</Typography>
+                <Stack direction={{ xs: "column", md: "row" }} spacing={2} sx={{ justifyContent:"center" }}>
+                <Card variant="outlined" sx={{ flex: 1, borderColor: "success.main" }}>
+                    <CardActionArea
+                    disabled={!userId}
+                    onClick={() => { setIsProBono(true); setStep("probono-entry"); }}
+                    sx={{ height: "100%" }}
+                    >
+                    <CardContent sx={{ textAlign: "center", p: 3 }}>
+                        <VolunteerActivismIcon color="success" sx={{ fontSize: 48, mb: 1 }} />
+                        <Typography variant="h6">🎁 Pro Bono Code</Typography>
+                        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+                        Book a free consultation with a pro bono code
+                        </Typography>
+                        <List dense sx={{ textAlign: "left" }}>
+                        <ListItem disableGutters><ListItemText primary="✓ No payment required" /></ListItem>
+                        <ListItem disableGutters><ListItemText primary="✓ Lawyer-provided code" /></ListItem>
+                        <ListItem disableGutters><ListItemText primary="✓ One-time use code" /></ListItem>
+                        </List>
+                        {!userId && <Alert severity="warning" sx={{ mt: 1 }}>Login required to use pro bono codes</Alert>}
+                    </CardContent>
+                    </CardActionArea>
+                </Card>
+
+                <Card variant="outlined" sx={{ flex: 1, borderColor: "warning.main" }}>
+                    <CardActionArea onClick={() => setStep("btcpay-method")} sx={{ height: "100%" }}>
+                    <CardContent sx={{ textAlign: "center", p: 3 }}>
+                        <CurrencyBitcoinIcon color="warning" sx={{ fontSize: 48, mb: 1 }} />
+                        <Typography variant="h6">₿ Pay in Bitcoin</Typography>
+                        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+                        through Lightning Network or Onchain BTCPay Server
+                        </Typography>
+                        <List dense sx={{ textAlign: "left" }}>
+                        <ListItem disableGutters><ListItemText primary="✓ Self-hosted, no middleman" /></ListItem>
+                        <ListItem disableGutters><ListItemText primary="✓ Secure hosted checkout" /></ListItem>
+                        <ListItem disableGutters><ListItemText primary="✓ No processing fees" /></ListItem>
+                        </List>
+                    </CardContent>
+                    </CardActionArea>
+                </Card>
+                </Stack>
+                <Box  sx={{ textAlign:"center", mt: 3 }}>
+                <Button variant="outlined" color="inherit" onClick={handleClose}>Cancel</Button>
+                </Box>
+            </>
+            )}
+
+            {/* btcpay-method */}
+            {step === "btcpay-method" && (
+            <>
+                <Typography align="center" sx={{ mb: 3, fontWeight: 600 }}>Choose BTCPay Method</Typography>
+                <Stack direction={{ xs: "column", md: "row" }} spacing={2} sx={{ justifyContent:"center" }}>
+                <Card variant="outlined" sx={{ flex: 1, borderColor: "primary.main" }}>
+                    <CardActionArea onClick={() => { setIsProBono(false); setIsOnchain(false); setStep("terms"); }} sx={{ height: "100%" }}>
+                    <CardContent sx={{ textAlign: "center", p: 3 }}>
+                        <BoltIcon color="warning" sx={{ fontSize: 48, mb: 1 }} />
+                        <Typography variant="h6">⚡ Off-Chain (Lightning)</Typography>
+                        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>Pay via the Lightning Network</Typography>
+                        <List dense sx={{ textAlign: "left" }}>
+                        <ListItem disableGutters><ListItemText primary="✓ Instant confirmation" /></ListItem>
+                        <ListItem disableGutters><ListItemText primary="✓ Low fees" /></ListItem>
+                        </List>
+                    </CardContent>
+                    </CardActionArea>
+                </Card>
+
+                <Card variant="outlined" sx={{ flex: 1, borderColor: "warning.main" }}>
+                    <CardActionArea onClick={() => { setIsProBono(false); setIsOnchain(true); setStep("terms"); }} sx={{ height: "100%" }}>
+                    <CardContent sx={{ textAlign: "center", p: 3 }}>
+                        <Box
+                            component="img"
+                            src={btcpayLogo}
+                            alt="BTCPay Server"
+                            sx={{ height: 48, width: "auto", mb: 1, objectFit: "contain" }}
+                        />
+                        <Typography variant="h6">₿ On-Chain</Typography>
+                        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>Pay to a unique Bitcoin address</Typography>
+                        <List dense sx={{ textAlign: "left" }}>
+                        <ListItem disableGutters><ListItemText primary="✓ Unique address per booking" /></ListItem>
+                        <ListItem disableGutters><ListItemText primary="✓ 24-hour payment window" /></ListItem>
+                        </List>
+                    </CardContent>
+                    </CardActionArea>
+                </Card>
+                </Stack>
+                <Box sx={{ textAlign:"center", mt: 3 }}>
+                <Button variant="outlined" color="inherit" onClick={() => setStep("payment-choice")}>Back to Options</Button>
+                </Box>
+            </>
+            )}
+
+            {/* terms (platform fee removed) */}
+            {step === "terms" && (
+            <>
+                <Alert severity="info" sx={{ mb: 2 }}>
+                <Typography variant="subtitle2" sx={{ fontWeight:700 }}>Consultation Agreement</Typography>
+                <Typography variant="body2">Please review before continuing to the secure checkout.</Typography>
+                </Alert>
+                <Card variant="outlined" sx={{ mb: 2 }}>
+                <CardContent>
+                    <List dense>
+                    <ListItem disableGutters><ListItemText primary="You'll be redirected to BTCPay's secure checkout to complete payment." /></ListItem>
+                    <ListItem disableGutters><ListItemText primary="The consultation fee is paid directly to the lawyer — no platform fee." /></ListItem>
+                    <ListItem disableGutters><ListItemText primary="Ensure you're available at the scheduled time; no-shows are not credited." /></ListItem>
+                    </List>
+                </CardContent>
+                </Card>
+                <FormControlLabel
+                control={<Checkbox checked={agreeToTerms} onChange={(e) => setAgreeToTerms(e.target.checked)} />}
+                label="I agree to the consultation terms and wish to proceed to payment."
+                sx={{ mb: 2 }}
+                />
+                <Stack spacing={1}>
+                <Button variant="contained" size="large" disabled={!agreeToTerms} onClick={handleProceedToPayment}>
+                    {agreeToTerms ? "✓ I Agree — Proceed to Payment" : "Please Accept Terms to Continue"}
+                </Button>
+                <Button variant="outlined" color="inherit" onClick={() => setStep("btcpay-method")}>
+                    Choose a different method
+                </Button>
+                </Stack>
+            </>
+            )}
+
+            {/* probono-entry */}
+            {step === "probono-entry" && (
+            <>
+                <Alert severity="success" sx={{ mb: 2 }}>
+                <Typography variant="subtitle2" sx={{ fontWeight:700 }}>🎁 Pro Bono Consultation</Typography>
+                <Typography variant="body2">
+                    Enter the 64-character code from your lawyer. Valid for the current month, one booking per month across all lawyers.
+                </Typography>
+                </Alert>
+                <TextField
+                fullWidth
+                label="Pro Bono Code"
+                placeholder="Enter 64-character code"
+                value={proBonoCode}
+                onChange={(e) => { setProBonoCode(e.target.value); setErrorMessage(""); }}
+                slotProps={{ htmlInput: { maxLength: 64, style: { fontFamily: "monospace", fontSize: "0.85rem" } } }}
+                disabled={verifying}
+                helperText="Must be exactly 64 hexadecimal characters (0-9, a-f)"
+                sx={{ mb: 2 }}
+                />
+                {errorMessage && <Alert severity="error" sx={{ mb: 2, whiteSpace: "pre-line" }}>{errorMessage}</Alert>}
+                <Stack spacing={1}>
+                <Button
+                    variant="contained" color="success"
+                    disabled={verifying || proBonoCode.trim().length !== 64}
+                    onClick={validateMonthlyProBonoCode}
+                    startIcon={verifying ? <CircularProgress size={18} color="inherit" /> : undefined}
+                >
+                    {verifying ? "Validating..." : "Validate & Book Appointment"}
+                </Button>
+                <Button variant="outlined" color="inherit" disabled={verifying} onClick={() => setStep("payment-choice")}>
+                    Back to Options
+                </Button>
+                </Stack>
+            </>
+            )}
+
+            {/* redirecting */}
+            {step === "lightning" && (
+            <LightningPaymentModal
+                lawyerId={lawyerId}
+                onInvoiceCreated={onLightningInvoice}
+                onPaid={onLightningPaid}
+                onError={(m) => { setErrorMessage(m); setStep("error"); }}
+                onBack={() => setStep("btcpay-method")}
+            />
+            )}
+
+            {step === "onchain-wait" && (
+            <Box sx={{ textAlign: "center", py: 4 }}>
+                {onchainStatus === "waiting" && (
+                <>
+                    <CircularProgress sx={{ mb: 2 }} />
+                    <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 2 }}>Waiting for your payment…</Typography>
+                    <Box sx={{ maxWidth: 360, mx: "auto", mb: 2 }}><LinearProgress /></Box>
+                    <Typography variant="body2" color="text.secondary">
+                    A BTCPay checkout opened in a new tab. Complete your payment there —
+                    we'll confirm it here automatically.
+                    </Typography>
+                </>
+                )}
+
+                {(onchainStatus === "confirming" || onchainStatus === "settled") && (
+                <>
+                    <Typography
+                    variant="h6"
+                    sx={{ fontWeight: 700, mb: 1, color: onchainStatus === "settled" ? "success.main" : "text.primary" }}
+                    >
+                    {onchainStatus === "settled" ? "✅ Payment Confirmed!" : "Transaction Detected"}
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
+                    {onchainStatus === "settled"
+                        ? "Your on-chain payment has fully confirmed."
+                        : "Your booking is confirmed. Waiting for network confirmation — you can safely close this window."}
+                    </Typography>
+
+                    {/* Two-stage progress bar: Detected → Confirmed */}
+                    <Box sx={{ maxWidth: 360, mx: "auto", mb: 1 }}>
+                    <LinearProgress
+                        variant="determinate"
+                        value={onchainStatus === "settled" ? 100 : 33}
+                        color={onchainStatus === "settled" ? "success" : "primary"}
+                    />
+                    <Box sx={{ display: "flex", justifyContent: "space-between", mt: 0.5 }}>
+                        <Typography variant="caption" color="text.secondary">Detected</Typography>
+                        <Typography
+                        variant="caption"
+                        sx={{ fontWeight: onchainStatus === "settled" ? 600 : 400 }}
+                        color={onchainStatus === "settled" ? "success.main" : "text.secondary"}
+                        >
+                        Confirmed
+                        </Typography>
+                    </Box>
+                    </Box>
+
+                    {onchainAmountSats != null && (
+                    <Typography variant="body2" sx={{ mt: 2 }}>
+                        Amount received: <strong>{onchainAmountSats.toLocaleString()} sats</strong>
+                    </Typography>
+                    )}
+                    {onchainTxid && (
+                    <Typography variant="caption" component="div" sx={{ mt: 1, wordBreak: "break-all" }}>
+                        TxID:{" "}
+                        <a href={`https://mempool.space/testnet/tx/${onchainTxid}`} target="_blank" rel="noopener noreferrer">
+                        {onchainTxid}
+                        </a>
+                    </Typography>
+                    )}
+                    {onchainForwardError && (
+                    <Alert severity="warning" sx={{ mt: 2, textAlign: "left" }}>
+                        Your payment is confirmed, but forwarding it to the lawyer is delayed.
+                        This is retried automatically — no action needed from you.
+                    </Alert>
+                    )}
+                </>
+                )}
+
+                <Box sx={{ mt: 3 }}>
+                {onchainStatus === "waiting" ? (
+                    <Button variant="text" color="inherit" onClick={() => { stopOnchainPoll(); setStep("btcpay-method"); }}>Cancel</Button>
+                ) : (
+                    <Button
+                    variant="contained"
+                    onClick={async () => { stopOnchainPoll(); if (onPaymentSuccess) { try { await onPaymentSuccess(); } catch (e) { console.error(e); } } handleClose(); }}
+                    >
+                    {onchainStatus === "settled" ? "View calendar" : "Done — view calendar"}
+                    </Button>
+                )}
+                </Box>
+            </Box>
+            )}
+
+            {step === "return" && returnCtx && (
+            <PaymentReturnView
+                pending={returnCtx}
+                doneLabel="View calendar"
+                onDone={async () => { if (onPaymentSuccess) { try { await onPaymentSuccess(); } catch (e) { console.error(e); } } handleClose(); }}
+            />
+            )}
+
+            {step === "success" && (
+            <Box sx={{ textAlign: "center", py: 4 }}>
+                <CheckCircleIcon color="success" sx={{ fontSize: 64, mb: 1 }} />
+                <Typography variant="h6" color="success.main" sx={{ mb: 2, fontWeight: 700 }}>
+                🎁 Pro Bono Booking Confirmed!
+                </Typography>
+                <Alert severity="success" sx={{ textAlign: "left" }}>{successMessage}</Alert>
+            </Box>
+            )}
+
+
+            {/* error */}
+            {step === "error" && (
+            <Box sx={{ textAlign: "center", py: 4 }}>
+                <ErrorIcon color="error" sx={{ fontSize: 64, mb: 1 }} />
+                <Typography variant="h6" color="error" sx={{ mb: 1 }}>Error</Typography>
+                <Typography color="text.secondary" sx={{ whiteSpace: "pre-line", mb: 3 }}>{errorMessage}</Typography>
+                <Divider sx={{ mb: 2 }} />
+                <Stack spacing={1}>
+                <Button variant="contained" 
+                onClick={() => { 
+                    if (isProBono) setStep("probono-entry"); 
+                    else if (isOnchain) startOnchainNewTab(); 
+                    else setStep("lightning");
+                }}>
+                    Try Again
+                </Button>
+                <Button variant="outlined" color="inherit" onClick={handleClose}>Close</Button>
+                </Stack>
+            </Box>
+            )}
+        </DialogContent>
+    </Dialog>
+  );
+}
+

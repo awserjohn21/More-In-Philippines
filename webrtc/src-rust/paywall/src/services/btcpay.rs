@@ -8,7 +8,7 @@ use std::time::Duration;
 
 // ==================== BTCPay API Response Types ====================
 
-#[derive(Deserialize, Debug)]
+/*#[derive(Deserialize, Debug)]
 pub struct BtcPayLightningInvoice {
     pub id: String,
     #[serde(rename = "BOLT11")]
@@ -17,7 +17,7 @@ pub struct BtcPayLightningInvoice {
     pub payment_hash: String,
     pub status: String,
     pub amount: String,
-}
+}*/
 
 #[derive(Deserialize, Debug)]
 pub struct BtcPayLightningStatus {
@@ -91,27 +91,66 @@ impl BtcPayClient {
 
     // ==================== Lightning Methods ====================
 
+    /// Fetch the BOLT11 for a created invoice, for inline QR display.
+    /// For the Lightning payment method BTCPay returns the bolt11 in `destination`.
+    pub async fn fetch_invoice_bolt11(&self, invoice_id: &str) -> Result<String, String> {
+        let url = format!(
+            "{}/api/v1/stores/{}/invoices/{}/payment-methods",
+            self.base_url, self.store_id, invoice_id
+        );
+        let response = self.http_client
+            .get(&url)
+            .header("Authorization", self.auth_header())
+            .send()
+            .await
+            .map_err(|e| format!("Failed to get payment methods: {}", e))?;
+        if !response.status().is_success() {
+            return Err(format!("BTCPay payment methods error {}", response.status()));
+        }
+        let methods: Vec<BtcPayPaymentMethod> = response.json().await
+            .map_err(|e| format!("Failed to parse payment methods: {}", e))?;
+        methods.into_iter()
+            .find(|m| m.payment_method_id == "BTC-LN" || m.payment_method_id == "BTC_LightningLike")
+            .map(|m| m.destination)
+            .ok_or_else(|| "No Lightning payment method found".to_string())
+    }
+
+
     pub async fn create_lightning_invoice(
         &self,
         amount_sats: i32,
         description: &str,
         expiry_seconds: u32,
-    ) -> Result<(String, String), String> {
+        redirect_url: Option <&str>
+    ) -> Result<(String, String, String), String> {
         let url = format!(
-            "{}/api/v1/stores/{}/lightning/BTC/invoices",
+            "{}/api/v1/stores/{}/invoices",
             self.base_url, self.store_id
         );
 
-        let amount_msats = (amount_sats as i64) * 1000;
+        let amount_btc = amount_sats as f64 / 100_000_000.0; //BTCPay redirect uses internal lightning API that needs BTC instead of milisats (bare Lightning uses milisats)
+
+        let mut checkout = json!({
+            // "BTC-LN" is the modern Lightning payment-method id; older BTCPay builds
+            // use "BTC_LightningLike". Verify against the target instance.
+            "paymentMethods": ["BTC-LN"],
+            "expirationMinutes": expiry_seconds / 60,
+            "redirectAutomatically": true
+        });
+        if let Some(r) = redirect_url {
+            checkout["redirectURL"] = json!(r);
+        }
 
         let response = self.http_client
             .post(&url)
             .header("Authorization", self.auth_header())
             .header("Content-Type", "application/json")
             .json(&json!({
-                "amount": amount_msats.to_string(),
-                "description": description,
-                "expiry": expiry_seconds
+                "amount": format!("{:8}", amount_btc),
+                "currency": "BTC",
+                "metadata": {"description": description },
+                "expiry": expiry_seconds,
+                "checkout": "checkout"
             }))
             .send()
             .await
@@ -123,23 +162,25 @@ impl BtcPayClient {
             return Err(format!("BTCPay Lightning invoice error {}: {}", status, body));
         }
 
-        let invoice: BtcPayLightningInvoice = response.json().await
+        let invoice: BtcPayInvoice = response.json().await
             .map_err(|e| format!("Failed to parse Lightning invoice: {}", e))?;
 
-        // FIX: guard slice to avoid panic if hash is short
-        let preview = &invoice.payment_hash[..invoice.payment_hash.len().min(16)];
-        println!("✅ BTCPay Lightning invoice created: {}...", preview);
+        let checkout_link = invoice.checkout_link.clone().unwrap_or_default();
+        println!("✅ BTCPay Lightning invoice created: {} {}...", invoice.id, checkout_link);
 
-        Ok((invoice.bolt11, invoice.payment_hash))
+        // NEW: fetch payment methods to get the BOLT11 for inline QR display
+        let bolt11 = self.fetch_invoice_bolt11(&invoice.id).await.unwrap_or_default();
+
+        Ok((invoice.id, checkout_link, bolt11))
     }
 
     pub async fn check_lightning_invoice(
         &self,
-        payment_hash: &str,
+        invoice_id: &str,
     ) -> Result<BtcPayLightningStatus, String> {
         let url = format!(
-            "{}/api/v1/stores/{}/lightning/BTC/invoices/{}",
-            self.base_url, self.store_id, payment_hash
+            "{}/api/v1/stores/{}/invoices/{}",
+            self.base_url, self.store_id, invoice_id
         );
 
         let response = self.http_client
@@ -155,8 +196,15 @@ impl BtcPayClient {
             return Err(format!("BTCPay status check error {}: {}", status, body));
         }
 
-        response.json::<BtcPayLightningStatus>().await
-            .map_err(|e| format!("Failed to parse Lightning status: {}", e))
+        let invoice: BtcPayInvoice = response.json().await
+            .map_err(|e| format!("Failed to parse Lightning status: {}", e))?;
+
+        Ok(BtcPayLightningStatus {
+            id: invoice.id,
+            status: invoice.status,
+            bolt11: None,
+            amount_received: None,
+        })
     }
 
     pub async fn pay_lightning_invoice(
@@ -199,23 +247,34 @@ impl BtcPayClient {
 
     // ==================== On-chain Methods ====================
 
-    pub async fn create_onchain_invoice(&self) -> Result<(String, String), String> {
+    pub async fn create_onchain_invoice(
+        &self,
+        amount_sats: i32,
+        redirect_url: Option<&str>
+    ) -> Result<(String, String, String), String> {
         let url = format!(
             "{}/api/v1/stores/{}/invoices",
             self.base_url, self.store_id
         );
+        let amount_btc = amount_sats as f64 / 100_000_000.0;
+
+        let mut checkout = json!({
+            "paymentMethods": ["BTC-CHAIN"],
+            "expirationMinutes": 1440, //24 hours
+            "redirectAutomatically": true
+        });
+        if let Some(r) = redirect_url {
+            checkout["redirectURL"] = json!(r);
+        }
 
         let response = self.http_client
             .post(&url)
             .header("Authorization", self.auth_header())
             .header("Content-Type", "application/json")
             .json(&json!({
-                "amount": 0.0001,
+                "amount": format!("{:.8}", amount_btc),
                 "currency": "BTC",
-                "checkout": {
-                    "paymentMethods": ["BTC"],
-                    "expirationMinutes": 1440
-                }
+                "checkout": checkout
             }))
             .send()
             .await
@@ -231,14 +290,15 @@ impl BtcPayClient {
             .map_err(|e| format!("Failed to parse invoice: {}", e))?;
 
         let invoice_id = invoice.id.clone();
+        let checkout_link = invoice.checkout_link.clone().unwrap_or_default();
 
         tokio::time::sleep(Duration::from_millis(500)).await;
 
         let address = self.get_onchain_address(&invoice_id).await?;
 
-        println!("✅ BTCPay on-chain invoice {} → address {}", invoice_id, address);
+        println!("✅ BTCPay on-chain invoice {} → address {} → {}", invoice_id, address, checkout_link);
 
-        Ok((invoice_id, address))
+        Ok((invoice_id, address,checkout_link))
     }
 
     pub async fn get_onchain_address(&self, invoice_id: &str) -> Result<String, String> {
@@ -622,7 +682,9 @@ pub async fn update_btcpay_onchain_received(
             amount_received_sats = $2,
             platform_fee_sats = $3,
             lawyer_amount_sats = $4,
-            paid = $5,
+            -- Never downgrade a settled payment: a transient "not settled yet"
+            -- read from BTCPay must not flip an already-paid row back to FALSE.
+            paid = (paid OR $5),
             paid_at = CASE WHEN $5 = TRUE AND paid_at IS NULL THEN CURRENT_TIMESTAMP ELSE paid_at END
         WHERE id = $6
         "#

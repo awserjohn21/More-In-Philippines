@@ -57,27 +57,11 @@ pub async fn generate_invoice(
         cooldown_map.insert(lawyer_wallet.clone(), std::time::Instant::now());
     }
 
-    let platform_fee_sats =
-        ((consultation_fee_sats as f64) * (config.platform_fee_percentage / 100.0)).ceil() as i32;
+    let platform_fee_sats = 0;
     let amount_forwarded_to_lawyer_sats = consultation_fee_sats;
-    let total_amount_sats = consultation_fee_sats + platform_fee_sats;
+    let total_amount_sats = consultation_fee_sats;
 
-    // Generate Lightning invoice via BTCPay (replaces Alby Hub call)
-    let btcpay = config.btcpay_client();
-    let (bolt11, payment_hash) = match btcpay.create_lightning_invoice(
-        total_amount_sats,
-        &format!(
-            "Consultation with lawyer ID {} (includes {}% platform fee)",
-            lawyer_id, config.platform_fee_percentage
-        ),
-        300, // 5 minute expiry
-    ).await {
-        Ok(result) => result,
-        Err(e) => return HttpResponse::InternalServerError().json(json!({
-            "error": format!("Failed to generate invoice: {}", e)
-        })),
-    };
-
+    //CHANGES: SQL Query inserts first before generating qr
     // Store invoice — same schema, no changes needed
     let row = sqlx::query(
         "INSERT INTO invoices (
@@ -85,14 +69,12 @@ pub async fn generate_invoice(
             consultation_fee_sats, platform_fee_sats, amount_forwarded_to_lawyer_sats,
             total_amount_sats, paid, forwarded_to_lawyer
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, FALSE, FALSE)
+        VALUES ($1, $2, $3, '', '', $4, $5, $6, $7, FALSE, FALSE)
         RETURNING id, created_at",
     )
     .bind(lawyer_id as i32)
     .bind(&lawyer_wallet)
     .bind(&config.platform_wallet)
-    .bind(&bolt11)
-    .bind(&payment_hash)
     .bind(consultation_fee_sats)
     .bind(platform_fee_sats)
     .bind(amount_forwarded_to_lawyer_sats)
@@ -111,23 +93,49 @@ pub async fn generate_invoice(
     };
 
     let invoice_id: i32 = row.get("id");
-    let created_at: chrono::DateTime<chrono::Utc> = row.get("created_at");
-    println!("📝 Generated invoice {} at {}", invoice_id, created_at.format("%H:%M:%S"));
 
-    let qr_svg = QrCode::new(bolt11.as_bytes())
-        .map(|c| c.render::<svg::Color>().min_dimensions(240, 240).build())
-        .unwrap_or_default();
+    // Create the hosted Lightning invoice with a redirect back to the SPA return page
+    let btcpay = config.btcpay_client();
+    let (btcpay_invoice_id, checkout_link, bolt11) = match btcpay.create_lightning_invoice(
+        total_amount_sats,
+        &format!(
+            "Consultation with lawyer ID {}",
+            lawyer_id,
+        ),
+        5, //minutes
+        query.return_url.as_deref(),
+    ).await {
+        Ok(result) => result,
+        Err(e) => {
+            sqlx::query("DELETE FROM invoices WHERE id = $1")
+                .bind(invoice_id).execute(&db.pool).await.ok();
+            return HttpResponse::InternalServerError().json(json!({
+            "error": format!("Failed to generate invoice: {}", e),
+            "code": "UPSTREAM_ERROR"
+        }))},
+    };
+
+    let qr_svg = if bolt11.is_empty() {
+        String::new()
+    } else {
+        QrCode::new(bolt11.as_bytes())
+            .map(|c| c.render::<svg::Color>().min_dimensions(220, 220).build())
+            .unwrap_or_default()
+    };
+
+    // Store the BTCPay invoice id (the polling key) in user_payment_hash; checkout link in user_invoice.
+    sqlx::query("UPDATE invoices SET user_payment_hash = $1, user_invoice = $2 WHERE id = $3")
+        .bind(&btcpay_invoice_id).bind(&checkout_link).bind(invoice_id)
+        .execute(&db.pool).await.ok();
 
     HttpResponse::Ok().json(InvoiceResponse {
         id: invoice_id,
-        invoice: bolt11,
+        checkout_url: checkout_link,
+        bolt11: bolt11,
+        qr_svg: qr_svg,
         wallet: lawyer_wallet,
-        qr_svg,
         message: "Invoice generated (expires in 5 minutes)".to_string(),
         consultation_fee_sats,
-        platform_fee_sats,
-        platform_fee_percentage: config.platform_fee_percentage,
-        amount_forwarded_to_lawyer_sats,
         total_amount_sats,
     })
 }

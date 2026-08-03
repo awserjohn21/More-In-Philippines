@@ -14,12 +14,12 @@ import api from "../../Utils/apiClient";
 import styles from "./Calendar.module.css";
 import type { UnavailableSlotsWithNpub, UnavailableSlot } from "./NostrCalendar";
 import { fetchLawyerNostrCalendarEvents } from "./NostrCalendar";
-import LightningPaymentModal, { readPendingInvoice } from "./LightningPaymentModal";
+import PaymentModal from "./PaymentModal";
+import { readPendingPayment } from "./pendingPayment"; //new readPayment, replaces readPendingInvoice
+import { notifyLawyer } from "./notifyLawyer";
 import { useChat } from "../../../hooks/useChat";
 import { nip19 } from "nostr-tools";
 import { CHAT_TRANSPORT } from "../../../config/api";
-import { sendNostrDm } from "../../Utils/nostrDmSocket";
-import { getNamespacedAccountInfo } from "../../Utils/AuthContext";
 import OnchainPaymentModal from "./OnchainPaymentModal";
 import { showAlert } from "../../Utils/AlertContext";
 import AppCalendar from "../../Calendar/AppCalendar";
@@ -93,25 +93,6 @@ interface OnchainPaymentSuccessData {
   confirmations: number;
 }
 
-/**
- * Sends a booking/payment notification to the lawyer over whichever chat
- * transport is active. Under the Nostr transport, the client already has
- * its own nsec in scope right here (right after a successful payment), so
- * this publishes directly instead of going through the backend's
- * `/api/chat/send` (which requires the caller's own auth and has no Nostr
- * key material to sign on anyone's behalf). Returns `false` for a NIP-07
- * signer, since NIP-17 sends aren't supported for that signer type (T5).
- */
-async function notifyLawyer(lawyerNpub: string, body: string): Promise<boolean> {
-  if (CHAT_TRANSPORT === "nostr") {
-    if (getNamespacedAccountInfo().signerType === "nip-07") {
-      return false;
-    }
-    return sendNostrDm(lawyerNpub, body);
-  }
-  await api.post("/api/chat/send", { peer_npub: lawyerNpub, body });
-  return true;
-}
 
 export default function Calendar() {
   const { state, pathname } = useLocation();
@@ -171,11 +152,11 @@ export default function Calendar() {
 
   // Resume an in-flight Lightning invoice after a reload/network blip: if a persisted
   // invoice for this lawyer exists, reopen the payment modal and let it rehydrate +
-  // resume polling (LightningPaymentModal's own resume effect does the rehydration;
+  // resume polling (PaymentModal's own resume effect does the rehydration;
   // this just needs to make the modal visible again).
   useEffect(() => {
     if (!isClientViewer || !lawyerId) return;
-    if (readPendingInvoice(lawyerId)) {
+    if (readPendingPayment(lawyerId)) {
       setShowPaymentModal(true);
     }
     // Run once on mount for this lawyer.
@@ -1582,10 +1563,11 @@ export default function Calendar() {
 
       {/* ── PAYMENT MODALS ── */}
       {lawyerId && (
-        <LightningPaymentModal
+        <PaymentModal
           isOpen={showPaymentModal}
           onClose={handleCloseModal}
           lawyerId={lawyerId}
+          lawyerNpub={lawyerNpub}
           selectedDate={selectedDate}
           selectedTimeSlot={selectedTimeSlot}
           timeSlotDisplay={getSelectedTimeSlotDisplay()}

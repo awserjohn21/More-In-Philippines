@@ -35,10 +35,13 @@ impl Config {
         let platform_wallet = env::var("PLATFORM_WALLET")
             .map_err(|_| "PLATFORM_WALLET must be set")?;
 
+        // Platform fee is being phased out: the fee is now forced to 0 in the payment
+        // handlers regardless of this value (see invoice.rs / btcpay_onchain.rs). The env
+        // var is optional and retained only for startup display / backward-compat.
         let platform_fee_percentage = env::var("PLATFORM_FEE_PERCENTAGE")
-            .map_err(|_| "PLATFORM_FEE_PERCENTAGE must be set")?
-            .parse::<f64>()
-            .map_err(|_| "PLATFORM_FEE_PERCENTAGE must be a valid number")?;
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(0.0);
 
         let btcpay_url = env::var("BTCPAY_URL")
             .map_err(|_| "BTCPAY_URL must be set")?;
