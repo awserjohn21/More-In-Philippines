@@ -911,7 +911,7 @@ function CHome() {
                       aria-label="Scroll lawyers left"
                       onClick={() => advanceCard(-1)}
                       sx={{
-                        position: 'absolute', left: -18, top: '40%', zIndex: 20,
+                        position: 'absolute', left: { xs: -8, sm: -18 }, top: '40%', transform: 'translateY(-50%)', zIndex: 20,
                         bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', boxShadow: 2,
                       }}
                     >
@@ -921,7 +921,7 @@ function CHome() {
                       aria-label="Scroll lawyers right"
                       onClick={() => advanceCard(1)}
                       sx={{
-                        position: 'absolute', right: -18, top: '40%', zIndex: 20,
+                        position: 'absolute', right: { xs: -8, sm: -18 }, top: '40%', transform: 'translateY(-50%)', zIndex: 20,
                         bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', boxShadow: 2,
                       }}
                     >
