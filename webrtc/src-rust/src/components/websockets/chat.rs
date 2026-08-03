@@ -439,6 +439,9 @@ pub struct TokenQuery {
 /// Authenticates via the access token, resolves the peer by npub, gets/creates
 /// the conversation, then upgrades to a `ChatSession`. A distinct `dm` path
 /// segment keeps this off the `/ws/{room_id}` video matcher.
+// Each param is a distinct actix extractor (request, path, query, and app_data handles) —
+// bundling them into a struct wouldn't reduce the actual argument count actix needs to inject.
+#[allow(clippy::too_many_arguments)]
 pub async fn ws_dm(
     req: HttpRequest,
     stream: web::Payload,
