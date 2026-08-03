@@ -32,9 +32,11 @@ use crate::components::structs::auth::{
 };
 use crate::components::database::database_query::create_room_for_user;
 use crate::components::authentication::global_auth::{verify_challenge, get_or_create_user, issue_token, build_refresh_cookie, claims_from_req};
+use crate::components::services::approval_cache::ApprovalCache;
 
-/// Whether the given user's account is Super-Admin-approved. No caching — every
-/// call hits the DB directly.
+/// Whether the given user's account is Super-Admin-approved. Always hits the DB
+/// directly — see [`is_approved_lawyer_cached`] for the cached fast path used by
+/// the actual guards.
 pub async fn is_approved_lawyer(pool: &sqlx::PgPool, user_id: i32) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar!(
         r#"SELECT (approval_status = 'approved') AS "approved!" FROM users WHERE id = $1"#,
@@ -42,6 +44,30 @@ pub async fn is_approved_lawyer(pool: &sqlx::PgPool, user_id: i32) -> Result<boo
     )
     .fetch_one(pool)
     .await
+}
+
+/// Same predicate as [`is_approved_lawyer`], fronted by a permanent, insert-only cache.
+///
+/// Safe to cache forever with no TTL/invalidation: `reject_lawyer` (see
+/// `api/lawyer_onboarding.rs`) refuses to reject a lawyer whose `approval_status` is
+/// already `'approved'`, so `approved` is a one-way, terminal state. A cached `true`
+/// can therefore never go stale. A pending/rejected lawyer isn't cached — only the
+/// moment they're approved (`approve_lawyer` calls `cache.mark_approved`) — so this
+/// still hits the DB on every check until that happens once.
+pub async fn is_approved_lawyer_cached(
+    cache: &ApprovalCache,
+    pool: &sqlx::PgPool,
+    user_id: i32,
+) -> Result<bool, sqlx::Error> {
+    if cache.is_approved(user_id) {
+        return Ok(true);
+    }
+
+    let approved = is_approved_lawyer(pool, user_id).await?;
+    if approved {
+        cache.mark_approved(user_id);
+    }
+    Ok(approved)
 }
 
 /// `middleware::from_fn` guard for scopes that require an *approved* lawyer.
@@ -85,7 +111,16 @@ pub async fn require_approved_lawyer_role(
         }
     };
 
-    match is_approved_lawyer(pool.get_ref(), claims.user_id).await {
+    let cache = match req.app_data::<web::Data<ApprovalCache>>() {
+        Some(c) => c.clone(),
+        None => {
+            error!(user_id = claims.user_id, "[AUTH] missing ApprovalCache app_data for approved-lawyer guard");
+            let resp = ApiError::Internal("Server misconfiguration".into()).error_response();
+            return Ok(req.into_response(resp).map_into_boxed_body());
+        }
+    };
+
+    match is_approved_lawyer_cached(cache.get_ref(), pool.get_ref(), claims.user_id).await {
         Ok(true) => {}
         Ok(false) => {
             warn!(user_id = claims.user_id, "[AUTH] lawyer access denied (not approved)");
