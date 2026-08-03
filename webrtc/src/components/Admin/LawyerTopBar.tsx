@@ -49,10 +49,11 @@ import { InitialsAvatar } from '../Utils/LawyerPrimitives';
 export type LawyerTab = 'home' | 'schedule' | 'clients' | 'chat' | 'counsel' | 'gain';
 
 /**
- * Route for tabs with a real page already; `null` for tabs not built yet.
- * Clicking a null-route tab shows a toast instead of navigating, matching
- * the brief's own "inert tabs fire a toast" spec — an honest placeholder,
- * not a dead link.
+ * Route for each tab. Every `LawyerTab` now has a real page (Gain was the
+ * last one wired up), so no entry is `null` today — the type stays
+ * `string | null` and `goToTab`'s toast fallback stays in place for any
+ * future tab added ahead of its page, matching the brief's "inert tabs fire
+ * a toast" spec rather than a dead link.
  */
 const TAB_ROUTES: Record<LawyerTab, string | null> = {
   home: '/admin/dashboard',

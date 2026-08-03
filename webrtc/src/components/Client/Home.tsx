@@ -970,7 +970,7 @@ function CHome() {
                           roomActive={!!activeLawyerRooms[lawyer.id]}
                           onJoin={(l) => navigate(`/session/${l.id}`)}
                           onBook={(l) => navigate(`/book/${l.id}`, { state: { lawyer: l } })}
-                    onInquire={(l) => navigate(`/book/${l.id}`, { state: { lawyer: l, openChat: true } })}
+                          onInquire={(l) => navigate(`/book/${l.id}`, { state: { lawyer: l, openChat: true } })}
                         />
                       </Box>
                     );
