@@ -406,7 +406,7 @@ const LawyerCalendar: React.FC = () => {
                 <p style={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: '1.2rem', margin: '0 0 12px' }}>
                   Upcoming Holidays
                 </p>
-                {holidays.filter((h) => new Date(h.date) >= viewSelectedDate).slice(0, 5).length > 0 ? (
+                {holidays.filter((h) => new Date(h.date) >= new Date()).slice(0, 5).length > 0 ? (
                   holidays
                     .filter((h) => new Date(h.date) >= new Date())
                     .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())

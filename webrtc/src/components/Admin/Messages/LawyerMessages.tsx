@@ -130,12 +130,25 @@ export default function LawyerMessages() {
 
   // ── fetch conversations ────────────────────────────────────────────────────
 
+  // Names resolved via Nostr kind-0 metadata (see the effect below) — read
+  // inside loadConversations too, so a background poll re-mapping fresh rows
+  // doesn't stomp an already-resolved name back to the shortNpub placeholder.
+  const resolvedNamesRef = useRef<Set<string>>(new Set());
+
   const loadConversations = useCallback(async (showSpinner: boolean) => {
     if (showSpinner) setLoadPhase("loading");
     try {
       const resp = await api.get<{ conversations: ConversationApiRow[] }>("/api/chat/conversations");
       const convs = resp.data.conversations.map(mapConversation);
-      setConversations(convs);
+      setConversations((prev) => {
+        const prevByNpub = new Map(prev.map((c) => [c.peerNpub, c]));
+        return convs.map((c) => {
+          const existing = prevByNpub.get(c.peerNpub);
+          return existing && resolvedNamesRef.current.has(c.peerNpub)
+            ? { ...c, displayName: existing.displayName }
+            : c;
+        });
+      });
       setLoadPhase(convs.length === 0 ? "empty" : "loaded");
 
       const totalUnread = convs.reduce((sum, c) => sum + c.unread, 0);
@@ -158,7 +171,6 @@ export default function LawyerMessages() {
   // Resolve real display names via Nostr kind-0 metadata (same pattern used
   // everywhere else in the app) — conversations start out showing a
   // shortened npub as a placeholder until this resolves.
-  const resolvedNamesRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     const unresolved = conversations.filter((c) => !resolvedNamesRef.current.has(c.peerNpub));
     if (unresolved.length === 0) return;
