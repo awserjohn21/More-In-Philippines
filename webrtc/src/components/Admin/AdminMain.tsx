@@ -326,7 +326,7 @@ const AdminMain = () => {
                                     onClose={() => setPreviewOpen(false)}
                                 />
                             )}
-                            {!(room && room.active) && (
+                            {!roomLoading && !(room && room.active) && (
                                 <Typography variant="body2" color="text.disabled" sx={{ mb: 1.75 }}>
                                     No client is waiting right now.
                                 </Typography>
