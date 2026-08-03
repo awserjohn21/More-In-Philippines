@@ -144,6 +144,15 @@ export default function LawyerMonthGrid({
               title={holiday?.localName}
               sx={{
                 minHeight: 96,
+                // Grid items default to min-width/min-height: auto, so an
+                // unbreakable child (white-space: nowrap holiday/event text)
+                // can force this cell — and the whole 7-column track it sits
+                // in — to grow past its intended 1fr share instead of
+                // respecting overflow/ellipsis. minWidth: 0 overrides that,
+                // so long holiday names truncate inside the cell instead of
+                // distorting the grid.
+                minWidth: 0,
+                overflow: 'hidden',
                 borderRadius: 2,
                 p: '8px 9px',
                 display: 'flex',
