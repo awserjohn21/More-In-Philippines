@@ -241,6 +241,14 @@ async fn main() -> std::io::Result<()> {
         .burst_size(20)
         .finish()
         .expect("failed to build ticket rate-limit config");
+    // /idp_verify is public (called pre-account from the lawyer signup wizard) and decodes
+    // an attacker-supplied image — rate-limited defense-in-depth alongside the dimension
+    // check in decode_qr, so a flood of otherwise-valid-sized requests can't still add up.
+    let idp_verify_governor_conf = GovernorConfigBuilder::default()
+        .per_second(2)
+        .burst_size(10)
+        .finish()
+        .expect("failed to build idp_verify rate-limit config");
 
     // App factory closure
     let app_factory = move || {
@@ -427,7 +435,11 @@ async fn main() -> std::io::Result<()> {
                             .wrap(from_fn(bearer_auth_middleware))
                             .route(web::post().to(promote_user))
                     )
-                    .route("/idp_verify", web::post().to(verify_id))
+                    .service(
+                        web::scope("/idp_verify")
+                            .wrap(Governor::new(&idp_verify_governor_conf))
+                            .route("", web::post().to(verify_id))
+                    )
                     .route("/badge", web::post().to(sign_lawyer))
 
                     // These 2 routes both require a valid bearer token.

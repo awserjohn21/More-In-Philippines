@@ -34,6 +34,12 @@ use crate::components::database::database_query::create_room_for_user;
 use crate::components::authentication::global_auth::{verify_challenge, get_or_create_user, issue_token, build_refresh_cookie, claims_from_req};
 use crate::components::services::approval_cache::ApprovalCache;
 
+/// Maximum width/height (in pixels) accepted for a decoded `/idp_verify` image, checked
+/// from the file's header before the full pixel decode — see [`decode_qr`]. Sized for any
+/// real phone camera photo (even a 108MP sensor tops out around 12,000×9,000), not just a
+/// tightly-cropped QR close-up, since the upload path applies no client-side resize/crop.
+const MAX_QR_IMAGE_DIMENSION: u32 = 12_000;
+
 /// Whether the given user's account is Super-Admin-approved. Always hits the DB
 /// directly — see [`is_approved_lawyer_cached`] for the cached fast path used by
 /// the actual guards.
@@ -297,6 +303,20 @@ fn decode_qr(base64_str: &str) -> Result<String, Box<dyn std::error::Error>> {
     let decoded_data = general_purpose::STANDARD
         .decode(base64_data)
         .map_err(|e| format!("Invalid base64 image data: {e}"))?;
+
+    // Peek the declared dimensions from the header before committing to a full decode —
+    // a small file can still claim an enormous width/height, forcing a huge in-memory
+    // allocation once decoded. Reject oversized claims here, before that allocation happens.
+    let (width, height) = ::image::io::Reader::new(std::io::Cursor::new(&decoded_data))
+        .with_guessed_format()?
+        .into_dimensions()?;
+    if width > MAX_QR_IMAGE_DIMENSION || height > MAX_QR_IMAGE_DIMENSION {
+        return Err(format!(
+            "Image dimensions {width}x{height} exceed the {MAX_QR_IMAGE_DIMENSION}px limit"
+        )
+        .into());
+    }
+
     let img = ::image::load_from_memory(&decoded_data)?.to_rgba8();
 
     let decoder = default_decoder();
@@ -851,6 +871,25 @@ mod decode_qr_tests {
         // test_verify_id.sh sends raw base64 with no "data:...;base64," prefix at all.
         let b64 = general_purpose::STANDARD.encode(QR_PNG_BYTES);
         assert!(decode_qr(&b64).is_ok());
+    }
+
+    #[test]
+    fn rejects_image_exceeding_dimension_limit() {
+        // A 1px-tall image is cheap to actually allocate/encode in the test itself, but
+        // still exceeds MAX_QR_IMAGE_DIMENSION on its width — enough to exercise the
+        // dimension guard without the test itself doing a large allocation.
+        let oversized = ::image::RgbaImage::new(MAX_QR_IMAGE_DIMENSION + 1, 1);
+        let mut png_bytes = Vec::new();
+        ::image::DynamicImage::ImageRgba8(oversized)
+            .write_to(&mut std::io::Cursor::new(&mut png_bytes), ::image::ImageOutputFormat::Png)
+            .expect("failed to encode test PNG");
+
+        let b64 = general_purpose::STANDARD.encode(&png_bytes);
+        let err = decode_qr(&b64).expect_err("oversized image should be rejected");
+        assert!(
+            err.to_string().contains("exceed"),
+            "expected a dimension-limit error, got: {err}"
+        );
     }
 }
 
