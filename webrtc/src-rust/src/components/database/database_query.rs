@@ -829,6 +829,37 @@ pub async fn get_my_bookings(
     Ok(HttpResponse::Ok().json(slots))
 }
 
+/// Fetches a single booking owned by the authenticated lawyer, for the "view submission" detail page.
+pub async fn get_booking_by_id(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+    slot_id: web::Path<i64>,
+) -> Result<HttpResponse, ApiError> {
+    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
+    let lawyer_id = i64::from(claims.user_id);
+    let id = slot_id.into_inner();
+
+    let slot = sqlx::query_as!(
+        LawyerTimeSlot,
+        r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, payment_tier, lightning_payment_hash, payment_proof_key, NULL::varchar AS event_type
+         FROM public.lawyer_time_slots
+         WHERE id = $1 AND lawyer_id = $2"#,
+        id,
+        lawyer_id
+    )
+    .fetch_optional(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(lawyer_id = %lawyer_id, slot_id = %id, error = %e, "get_booking_by_id failed");
+        ApiError::Db(e)
+    })?;
+
+    match slot {
+        Some(s) => Ok(HttpResponse::Ok().json(s)),
+        None => Err(ApiError::NotFound("Booking not found".into())),
+    }
+}
+
 /// Marks a booking as confirmed by the attorney.
 pub async fn confirm_booking(
     req: HttpRequest,

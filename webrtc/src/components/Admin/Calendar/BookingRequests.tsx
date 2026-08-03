@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import api from '../../Utils/apiClient';
 import { extractApiError } from '../../Utils/apiClient';
 import { resolveDocumentUrl } from '../../Utils/documentViewer';
 import { showAlert } from '../../Utils/AlertContext';
+import BookingActionButtons from './BookingActionButtons';
 
-// A booking as returned by GET /db_api/lawyer_bookings.
-interface LawyerBooking {
+// A booking as returned by GET /db_api/lawyer_bookings (and /db_api/lawyer_bookings/{id}).
+export interface LawyerBooking {
   id: number;
   client_id: number | null;
   start_time: string;
@@ -18,7 +20,7 @@ interface LawyerBooking {
   payment_proof_key: string | null;
 }
 
-function fmt(dt: string): string {
+export function fmt(dt: string): string {
   const d = new Date(dt);
   return isNaN(d.getTime()) ? dt : d.toLocaleString();
 }
@@ -29,10 +31,10 @@ function fmt(dt: string): string {
  * have already been paid for by the client.
  */
 export default function BookingRequests({ standalone = false }: { standalone?: boolean }) {
+  const navigate = useNavigate();
   const [bookings, setBookings] = useState<LawyerBooking[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [actingId, setActingId] = useState<number | null>(null);
   const [openingId, setOpeningId] = useState<number | null>(null);
 
   // Same presigned-view pattern as LawyerScreeningQueuePage's openDocument.
@@ -70,21 +72,6 @@ export default function BookingRequests({ standalone = false }: { standalone?: b
     const iv = setInterval(load, 30000);
     return () => clearInterval(iv);
   }, []);
-
-  async function act(id: number, action: 'confirm' | 'decline') {
-    setActingId(id);
-    try {
-      await api.post(`/db_api/${action}_booking/${id}`);
-      showAlert(`Booking ${action}ed successfully`, 'success');
-      await load();
-    } catch (e) {
-      const msg = extractApiError(e);
-      showAlert(`Could not ${action} the booking: ${msg}`, 'danger');
-      console.error(`${action}_booking failed:`, e);
-    } finally {
-      setActingId(null);
-    }
-  }
 
   // All returned bookings are paid, so separate by confirmation status
   const pending = bookings.filter((b) => !b.attorney_confirmed);
@@ -164,20 +151,13 @@ export default function BookingRequests({ standalone = false }: { standalone?: b
                 </button>
               </div>
             )}
-            <div className="d-flex gap-2">
+            <div className="d-flex gap-2 align-items-start">
+              <BookingActionButtons bookingId={b.id} onActed={load} />
               <button
-                className="btn btn-sm btn-success"
-                disabled={actingId === b.id}
-                onClick={() => act(b.id, 'confirm')}
+                className="btn btn-sm btn-outline-primary"
+                onClick={() => navigate(`/admin/bookings/${b.id}`)}
               >
-                {actingId === b.id ? 'Working…' : 'Confirm'}
-              </button>
-              <button
-                className="btn btn-sm btn-outline-danger"
-                disabled={actingId === b.id}
-                onClick={() => act(b.id, 'decline')}
-              >
-                Decline
+                View submission
               </button>
             </div>
           </div>

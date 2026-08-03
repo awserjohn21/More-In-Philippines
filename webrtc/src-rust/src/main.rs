@@ -50,7 +50,7 @@ use crate::components::api::tab_permissions::{
 };
 use crate::components::api::audit_logs::list_audit_logs;
 
-use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyers, log_location, get_lawyer_unavailable_slots, get_my_unavailable_slots, add_unavailable_slot, add_booked_slot, reserve_slot, release_slot, get_user_bookings_from_a_lawyer, update_unavailable_slot, cancel_unavailable_slot, get_my_bookings, confirm_booking, decline_booking, store_probono_docs, get_approved_lawyers_resources, get_all_unavailable_slots};
+use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyers, log_location, get_lawyer_unavailable_slots, get_my_unavailable_slots, add_unavailable_slot, add_booked_slot, reserve_slot, release_slot, get_user_bookings_from_a_lawyer, update_unavailable_slot, cancel_unavailable_slot, get_my_bookings, get_booking_by_id, confirm_booking, decline_booking, store_probono_docs, get_approved_lawyers_resources, get_all_unavailable_slots};
 use crate::components::database::database_admin::{get_user_room, get_user_info, get_data, fetch_approvals, approve_request, reject_request, update_payment_settings};
 use crate::components::api::screening::{create_screening_submission, list_screening_submissions, update_screening_decision};
 use crate::components::api::affidavit_screening::{create_affidavit_submission, list_affidavit_submissions, get_affidavit_submission, update_selfie_key};
@@ -529,6 +529,8 @@ async fn main() -> std::io::Result<()> {
                         //                                 guessing at intent, flagged for deletion.
                         //   lawyer_bookings              approved lawyer only — the lawyer's own
                         //                                 bookings list.
+                        //   lawyer_bookings/{id}         approved lawyer only — single booking,
+                        //                                 for the "view submission" detail page.
                         //   confirm_booking/{id}         approved lawyer only — accept a request.
                         //   decline_booking/{id}         approved lawyer only — decline a request.
                         //   get_my_bookings/{lawyer_id}  any authenticated user — CLIENT route:
@@ -544,6 +546,7 @@ async fn main() -> std::io::Result<()> {
                             web::scope("/lawyer_bookings")
                                 .wrap(from_fn(require_approved_lawyer_role))
                                 .route("", web::get().to(get_my_bookings))
+                                .route("/{id}", web::get().to(get_booking_by_id))
                         )
                         .service(
                             web::scope("/confirm_booking/{id}")
