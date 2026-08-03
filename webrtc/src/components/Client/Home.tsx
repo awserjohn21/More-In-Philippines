@@ -290,7 +290,13 @@ function LawyerCard({
         cursor: 'pointer',
         transition: 'transform 200ms ease, box-shadow 200ms ease, border-color 200ms ease',
         ...(variant === 'carousel'
-          ? { height: { xs: 'auto', sm: 312 }, minHeight: { xs: 312, sm: 'auto' } }
+          // 312 + ~44px reserved for the optional "Join conference" row (only
+          // rendered when roomActive) — without this, that extra button
+          // pushed the fixed-height card's content past its own boundary,
+          // clipping "Book Consultation" underneath it (Card has
+          // overflow: hidden). Fixed uniformly so every carousel card is
+          // still the same height regardless of any one lawyer's room state.
+          ? { height: { xs: 'auto', sm: 356 }, minHeight: { xs: 356, sm: 'auto' } }
           : { minHeight: 312 }),
         '&:hover': {
           transform: 'translateY(-4px)',
@@ -929,7 +935,7 @@ function CHome() {
                     </IconButton>
                   </>
                 )}
-                <Box sx={{ position: 'relative', width: '100%', minHeight: 340, overflow: 'hidden' }}>
+                <Box sx={{ position: 'relative', width: '100%', minHeight: 384, overflow: 'hidden' }}>
                   {filteredLawyers.map((lawyer, i) => {
                     const n = filteredLawyers.length;
                     // Shortest signed circular distance from the active index
