@@ -27,6 +27,7 @@ reachable over the LAN. Each is served over HTTPS/WSS with the mkcert dev certs.
 | Yjs sync       | 1234 | `VITE_WS_URL_QUILL`    | Collaborative document editing (WSS)    |
 | PeerJS signal  | 9000 | `VITE_WS_URL_PEER`     | WebRTC handshake for video (WSS)        |
 | Paywall/LN     | 8084 | `VITE_PAYWALL_SERVER_URL` | HTTP only — see caveats             |
+| Invite links   | 5173 | `FRONTEND_BASE_URL`    | Server-side only (not `VITE_`-prefixed) — see caveat below |
 
 ---
 
@@ -57,7 +58,14 @@ PeerJS certs in `webrtc/` were already up to date and included the LAN IP.)
    VITE_WS_URL_QUILL=https://192.168.1.76:1234
    VITE_WS_URL_PEER=https://192.168.1.76:9000/peerjs
    VITE_PAYWALL_SERVER_URL=http://192.168.1.76:8084
+   FRONTEND_BASE_URL=https://192.168.1.76:5173
    ```
+
+   `FRONTEND_BASE_URL` is easy to miss because it isn't `VITE_`-prefixed and doesn't
+   affect the page load itself — it's read server-side by the Rust backend to build
+   Tech Admin/Paralegal invite links (`POST /api/superadmin/invites`). If it's left at
+   `localhost`, invites generated on the PC still say `localhost` in the link even
+   though every other part of the site already works over LAN.
 
 2. **`webrtc/src-rust/src/main.rs`** — updated the CORS allow-list so the backend
    accepts requests whose `Origin` is the LAN IP (it previously whitelisted a stale
