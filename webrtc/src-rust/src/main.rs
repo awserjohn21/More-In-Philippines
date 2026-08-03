@@ -59,6 +59,7 @@ use crate::components::api::aws::{get_upload_url, get_pro_bono_upload_url, sign_
 use crate::components::services::screening_inference::GemmaOnnxClient;
 use crate::components::services::screening_processor::start_screening_worker;
 use crate::components::services::affidavit_processor::start_affidavit_worker;
+use crate::components::services::lawyer_verification_worker::start_lawyer_verification_worker;
 use crate::components::services::ticket_sla_worker::start_sla_worker;
 
 /// Health check endpoint. Returns 200 with body "ok".
@@ -181,6 +182,7 @@ async fn main() -> std::io::Result<()> {
     // Ticket SLA flagging worker — visual-only, no external client to load, so it's
     // unconditional unlike the ML workers above.
     start_sla_worker(pool.clone());
+    start_lawyer_verification_worker(pool.clone());
 
     // Initialize WebSocket server
     let server = WebSocketManager::new(pool.clone()).start();

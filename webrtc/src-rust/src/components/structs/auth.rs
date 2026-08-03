@@ -251,6 +251,11 @@ pub struct AffidavitSubmissionHistoryItem {
     pub affidavit_key: Option<String>,
     pub id_card_key: Option<String>,
     pub selfie_key: Option<String>,
+    pub generic_verification_state: Option<String>,
+    pub generic_verification_matched: Option<bool>,
+    pub generic_verification_confidence: Option<f64>,
+    pub generic_verification_source_url: Option<String>,
+    pub generic_verification_checked_at: Option<DateTime<Utc>>,
 }
 
 /// Detailed information about a signed-up lawyer.

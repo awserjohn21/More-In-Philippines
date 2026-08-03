@@ -46,4 +46,9 @@ pub struct AffidavitScreeningSubmission {
     pub classification_confidence: Option<f64>,
     pub compliance_fields: Option<serde_json::Value>,
     pub processing_state: Option<String>,
+    pub generic_verification_state: Option<String>,
+    pub generic_verification_matched: Option<bool>,
+    pub generic_verification_confidence: Option<f64>,
+    pub generic_verification_source_url: Option<String>,
+    pub generic_verification_checked_at: Option<DateTime<Utc>>,
 }

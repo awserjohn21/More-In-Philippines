@@ -108,7 +108,9 @@ pub async fn get_detail(
     let submissions_result = sqlx::query_as::<_, AffidavitSubmissionHistoryItem>(
         "SELECT id, status, reviewer_notes, full_name, country, lawyer_registry_website,
                 classification_label, classification_confidence,
-                created_at, affidavit_key, id_card_key, selfie_key
+                created_at, affidavit_key, id_card_key, selfie_key,
+                generic_verification_state, generic_verification_matched, generic_verification_confidence,
+                generic_verification_source_url, generic_verification_checked_at
          FROM affidavit_screening_submissions
          WHERE lawyer_id = $1
          ORDER BY created_at DESC",
@@ -163,6 +165,11 @@ pub async fn get_detail(
         "created_at": latest_submission.map(|s| s.created_at),
         "submission_id": latest_submission.map(|s| s.id),
         "submission_status": latest_submission.map(|s| s.status.clone()),
+        "generic_verification_state": latest_submission.map(|s| s.generic_verification_state.clone()),
+        "generic_verification_matched": latest_submission.and_then(|s| s.generic_verification_matched),
+        "generic_verification_confidence": latest_submission.and_then(|s| s.generic_verification_confidence),
+        "generic_verification_source_url": latest_submission.and_then(|s| s.generic_verification_source_url.clone()),
+        "generic_verification_checked_at": latest_submission.and_then(|s| s.generic_verification_checked_at),
         "profile_pic_url": user.profile_pic_url,
         "id_card_url": id_card_url,
         "affidavit_url": affidavit_url,

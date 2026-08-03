@@ -7,3 +7,5 @@ pub mod screening_processor;
 pub mod escalation_deliverer;
 pub mod ticket_sla_worker;
 pub mod audit_log;
+pub mod lawyer_scraper;
+pub mod lawyer_verification_worker;
