@@ -11,11 +11,20 @@ export interface ApiError {
 
 /**
  * Safely extracts a user-facing error message from Axios and unknown errors.
+ *
+ * Only trusts a raw string response body when the request was made against our own
+ * API (base URL === API_URL) — that's the one place the string-body fallback is safe,
+ * since our backend's JSON error contract can still be preceded by a plain-text response
+ * from Actix's own default error pages. Requests to other origins (e.g. direct-to-S3
+ * presigned PUT/GET calls) never get their response body surfaced verbatim: a third-party
+ * error body (S3's XML error responses, which can include the access key ID) is not
+ * something we control the shape or safety of, so it must never be displayed as-is.
  */
 export function extractApiError(err: unknown): string {
   if (axios.isAxiosError(err)) {
     const data = err.response?.data;
-    if (typeof data === 'string' && data.trim().length > 0) {
+    const isOwnApi = err.config?.baseURL === API_URL;
+    if (isOwnApi && typeof data === 'string' && data.trim().length > 0) {
       return data.trim();
     }
     if (data && typeof data === 'object' && 'error' in data) {
