@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Quill from "quill";
 import { QuillBinding } from "y-quill";
 import * as Y from "yjs";
@@ -22,6 +22,11 @@ const QuillEditor: React.FC = () => {
   const isQuillReady = useRef(false);
 
   const selectedQuill = useQuillState((state) => state.selectedQuill);
+  // y-websocket retries with backoff on its own — this only surfaces that state to
+  // the user. Without it, a dropped Yjs connection (mobile page suspend, backend
+  // restart) is invisible: both sides keep typing into their own private document
+  // and never find out they've stopped syncing.
+  const [syncStatus, setSyncStatus] = useState<"connecting" | "connected" | "disconnected">("connecting");
 
   /** Creates Yjs doc, WebSocket provider, Quill instance, QuillBinding; registers clearYjsContent; cleanup on unmount. */
   useEffect(() => {
@@ -32,6 +37,15 @@ const QuillEditor: React.FC = () => {
     const provider = new WebsocketProvider(`${WS_URL_YJS}`, room || "default", ydoc);
     const ytext = ydoc.getText("quill");
     ytextRef.current = ytext;
+
+    setSyncStatus("connecting");
+    provider.on("status", ({ status }: { status: "connecting" | "connected" | "disconnected" }) => {
+      setSyncStatus(status);
+    });
+    provider.on("connection-error", (event: unknown) => {
+      console.error("🛑 Yjs connection error", event);
+      setSyncStatus("disconnected");
+    });
 
     registerClearYjsContent(ytext);
     useQuillState.getState().clearYjsContent(); // also clear local state
@@ -129,6 +143,21 @@ const QuillEditor: React.FC = () => {
 
   return (
     <div style={{ width: "100%" }}>
+      {syncStatus === "disconnected" && (
+        <div
+          style={{
+            padding: "6px 12px",
+            marginBottom: 6,
+            borderRadius: 4,
+            background: "#fff3cd",
+            color: "#664d03",
+            fontSize: "0.85rem",
+            fontWeight: 600,
+          }}
+        >
+          Document not syncing — reconnecting…
+        </div>
+      )}
       <div className="d-flex justify-content-end">
         <button onClick={handleDownload}>Download</button>
       </div>
