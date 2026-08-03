@@ -33,7 +33,7 @@ UPDATE public.users u
 COMMIT;
 
 CREATE INDEX IF NOT EXISTS idx_users_lawyer_cleanup_scan
-  ON public.users (is_lawyer, approval_status, last_login_at, created_at);
+  ON public.users (is_lawyer, approval_status, GREATEST(created_at, COALESCE(last_login_at, created_at)));
 
 -- New dashboard tab. Super Admin only: this is a destructive tool, and unlike
 -- /superadmin/lawyers it is NOT widened to paralegal.

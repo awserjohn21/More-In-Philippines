@@ -16,8 +16,9 @@
 //!   chat_messages.sender_user_id/recipient_user_id.
 //! SET NULL by CASCADE: pro_bono_codes.used_by_user_id.
 //!
-//! `split_payment_sessions.lawyer_id` (integer NOT NULL, no CREATE TABLE tracked in this repo --
-//! confirmed directly against the live dev DB) is also class 3, no FK at all, handled below.
+//! Class 3 tables (no FK at all, handled manually below):
+//!   lawyer_time_slots (lawyer_id, client_id), invoices (lawyer_id),
+//!   btcpay_onchain_payments (lawyer_id), tickets (lawyer_id), split_payment_sessions (lawyer_id).
 
 use crate::components::errors::ApiError;
 use tracing::error;
