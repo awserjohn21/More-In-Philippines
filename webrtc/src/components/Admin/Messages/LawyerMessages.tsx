@@ -18,7 +18,6 @@ import api, { extractApiError } from "../../Utils/apiClient";
 import { convertToHex, fetchMetadata } from "../../Utils/NostrUtilsGlobal";
 import { showAlert } from "../../Utils/AlertContext";
 import { useChat } from "../../../hooks/useChat";
-import LawyerTopBar from "../LawyerTopBar";
 
 /** Background poll cadence so unread counts / new conversations stay fresh. */
 const CONVERSATIONS_POLL_MS = 15_000;
@@ -677,8 +676,6 @@ export default function LawyerMessages() {
 
   return (
     <Box sx={{ minHeight: "100dvh", bgcolor: "background.paper", display: "flex", flexDirection: "column" }}>
-      <LawyerTopBar activeTab="chat" />
-
       {/* 100dvh (not 100vh) so mobile browser chrome showing/hiding the address
           bar doesn't clip or overflow the fixed two-pane/push-nav layout. */}
       <Box sx={{ flex: 1, display: "flex", overflow: "hidden", maxHeight: "calc(100dvh - 74px)" }}>

@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 
 import AdminMain from '../../components/Admin/AdminMain';
+import LawyerTopBar from '../../components/Admin/LawyerTopBar';
 import api from '../../components/Utils/apiClient';
 import { useLoginState, useTokenState } from '../../components/States/AuthStates';
 
@@ -64,6 +65,10 @@ describe('Admin logout', () => {
 
     render(
       <MemoryRouter>
+        {/* LawyerTopBar now lives in a persistent layout route (LawyerLayout,
+            Routes.tsx) rather than being self-rendered by AdminMain — render
+            them together to match. */}
+        <LawyerTopBar activeTab="home" />
         <AdminMain />
       </MemoryRouter>
     );
@@ -92,6 +97,10 @@ describe('Admin logout', () => {
 
     render(
       <MemoryRouter>
+        {/* LawyerTopBar now lives in a persistent layout route (LawyerLayout,
+            Routes.tsx) rather than being self-rendered by AdminMain — render
+            them together to match. */}
+        <LawyerTopBar activeTab="home" />
         <AdminMain />
       </MemoryRouter>
     );

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AppBar,
@@ -78,6 +78,25 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
   const mode = useThemeState((s) => s.mode);
   const toggleMode = useThemeState((s) => s.toggleMode);
 
+  // Sliding active-tab indicator — measures the active button's real position/
+  // width (tabs vary in width, e.g. "My Consultations" vs "Profile", so a
+  // fixed-fraction slide wouldn't line up) and animates a pill behind the
+  // tabs to it via a plain CSS transition. This only visibly slides because
+  // AppTopBar now persists across navigation (Routes.tsx's ClientLayout) —
+  // recomputed on every activeTab change and on resize.
+  const tabRefs = useRef<Partial<Record<ClientTab, HTMLButtonElement | null>>>({});
+  const [indicator, setIndicator] = useState<{ left: number; width: number } | null>(null);
+
+  useLayoutEffect(() => {
+    const measure = () => {
+      const el = tabRefs.current[activeTab];
+      if (el) setIndicator({ left: el.offsetLeft, width: el.offsetWidth });
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [activeTab]);
+
   useEffect(() => {
     const fetchUser = async () => {
       try {
@@ -132,14 +151,37 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
           </Box>
 
           {!isMobile && (
-            <Box sx={{ flex: 1, display: 'flex', alignItems: 'flex-end', gap: 0.5, height: '100%', overflowX: 'auto', ml: 2 }}>
+            <Box sx={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'flex-end', gap: 0.5, height: '100%', overflowX: 'auto', ml: 2 }}>
+              {/* Sliding active-tab pill — a real element behind the tab
+                  buttons rather than each button toggling its own bgcolor,
+                  so switching tabs animates a smooth slide instead of an
+                  instant snap. Rendered only once measured, so it doesn't
+                  flash at (0,0) before the first layout pass. */}
+              {indicator && (
+                <Box
+                  sx={{
+                    position: 'absolute',
+                    bottom: 0,
+                    left: indicator.left,
+                    width: indicator.width,
+                    height: '100%',
+                    bgcolor: 'background.default',
+                    borderRadius: '14px 14px 0 0',
+                    transition: 'left 260ms cubic-bezier(0.4,0,0.2,1), width 260ms cubic-bezier(0.4,0,0.2,1)',
+                    zIndex: 0,
+                  }}
+                />
+              )}
               {TAB_ITEMS.map(({ tab, label, icon }) => {
                 const isActive = activeTab === tab;
                 return (
                   <Button
                     key={tab}
+                    ref={(el: HTMLButtonElement | null) => { tabRefs.current[tab] = el; }}
                     onClick={() => navigate(TAB_ROUTES[tab])}
                     sx={{
+                      position: 'relative',
+                      zIndex: 1,
                       flexDirection: 'column',
                       gap: 0.5,
                       minWidth: 0,
@@ -150,9 +192,14 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
                       letterSpacing: '0.05em',
                       textTransform: 'none',
                       whiteSpace: 'nowrap',
+                      // Text color transitions with a short delay so it
+                      // flips right as the sliding pill arrives underneath
+                      // it, instead of cross-fading through a low-contrast
+                      // color for the whole 260ms slide.
                       color: isActive ? 'text.primary' : 'rgba(247,237,228,0.72)',
-                      bgcolor: isActive ? 'background.default' : 'transparent',
-                      '&:hover': { color: '#F7EDE4', bgcolor: isActive ? 'background.default' : 'rgba(255,255,255,0.06)' },
+                      transition: 'color 160ms ease 100ms',
+                      bgcolor: 'transparent',
+                      '&:hover': { color: '#F7EDE4', bgcolor: isActive ? 'transparent' : 'rgba(255,255,255,0.06)' },
                     }}
                   >
                     {icon}

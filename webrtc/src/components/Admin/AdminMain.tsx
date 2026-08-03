@@ -9,7 +9,6 @@ import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal"
 import { useTokenState } from "../States/AuthStates"
 import { clearNamespacedAccountInfo } from "../Utils/AuthContext"
 import { showAlert } from "../Utils/AlertContext"
-import LawyerTopBar from "./LawyerTopBar"
 import { AccentCard, StatusChip } from "../Utils/LawyerPrimitives"
 import JoinSessionPreview, { readAlwaysShowPreference } from "../Video/JoinSessionPreview"
 
@@ -211,8 +210,6 @@ const AdminMain = () => {
 
     return (
         <Box sx={{ minHeight: "100vh", bgcolor: "background.default", display: "flex", flexDirection: "column" }}>
-            <LawyerTopBar activeTab="home" />
-
             <Box sx={{ flex: 1, overflowY: "auto" }}>
                 <Container maxWidth={false} sx={{ maxWidth: 1180, py: { xs: 3, md: 4.25 } }}>
 

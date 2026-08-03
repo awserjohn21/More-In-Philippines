@@ -1,14 +1,12 @@
 import { useEffect, useState } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 import {
     Box,
     Typography,
     Avatar,
     Tabs,
     Tab,
-    IconButton,
 } from "@mui/material";
-import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import ManageAccountsIcon from "@mui/icons-material/ManageAccounts";
 import RouterIcon from "@mui/icons-material/Router";
 import WalletIcon from "@mui/icons-material/Wallet";
@@ -31,7 +29,6 @@ const tabSx = { textTransform: "none", fontWeight: 600, minHeight: 56 };
 
 /** Profile page: hero identity card + tabbed settings panels. */
 function Profile() {
-    const navigate = useNavigate();
     const location = useLocation();
     const needsVerification = Boolean((location.state as any)?.openVerificationTab);
     const [activeTab, setActiveTab] = useState(needsVerification ? 4 : 0);
@@ -94,14 +91,6 @@ function Profile() {
     return (
         <Box sx={{ minHeight: "100vh", bgcolor: "background.default", py: 5 }}>
             <Box sx={{ maxWidth: 800, mx: "auto", px: { xs: 2, sm: 3 } }}>
-                <IconButton
-                    aria-label="Back"
-                    onClick={() => navigate(-1)}
-                    sx={{ mb: 1 }}
-                >
-                    <ArrowBackIcon />
-                </IconButton>
-
                 {/* Hero card */}
                 <Box
                     sx={{

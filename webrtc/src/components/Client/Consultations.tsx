@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Box, Container, Typography, Button, Card, CardContent } from '@mui/material';
-import AppTopBar from './AppTopBar';
 import { SEED_CONSULTATIONS, ConsultationCard, type Consultation } from './Home';
 import JoinSessionPreview, { readAlwaysShowPreference } from '../Video/JoinSessionPreview';
 
@@ -110,8 +109,6 @@ export default function ConsultationsPage() {
 
   return (
     <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
-      <AppTopBar activeTab="consultations" />
-
       <Container maxWidth="lg" sx={{ py: 4, flex: 1 }}>
         <Typography variant="h4" sx={{ fontWeight: 700, mb: 3 }}>Your Consultations.</Typography>
 

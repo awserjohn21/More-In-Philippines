@@ -26,7 +26,6 @@ import * as geohash from 'ngeohash';
 import api from '../Utils/apiClient';
 import { useGeolocation } from '../Utils/useGeolocation';
 import { DEFAULT_RELAYS } from '../Utils/NostrUtilsGlobal';
-import AppTopBar from './AppTopBar';
 import JoinSessionPreview, { readAlwaysShowPreference } from '../Video/JoinSessionPreview';
 
 // ── Types (Client View data contracts) ────────────────────────────────────
@@ -822,8 +821,6 @@ function CHome() {
 
   return (
     <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
-      <AppTopBar activeTab="home" />
-
       {/* Main Content */}
       <Container maxWidth="lg" sx={{ py: 4, flex: 1 }}>
         {/* Upcoming Consultation Ribbon */}

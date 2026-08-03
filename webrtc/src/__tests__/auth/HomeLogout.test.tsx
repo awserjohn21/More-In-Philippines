@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { ThemeProvider } from '@mui/material';
 
 import CHome from '../../components/Client/Home';
+import AppTopBar from '../../components/Client/AppTopBar';
 import api from '../../components/Utils/apiClient';
 import { useTokenState } from '../../components/States/AuthStates';
 import { lightTheme } from '../../theme';
@@ -12,10 +13,15 @@ import { lightTheme } from '../../theme';
 // theme.ts's buildTheme, not part of MUI's default theme) — render under the
 // real app theme so that extension is present, matching how App/ProtectedRoute
 // wrap the app in production.
+//
+// AppTopBar now lives in a persistent layout route (ClientLayout, Routes.tsx)
+// rather than being self-rendered by CHome (which is what owns Logout) —
+// render them together to match.
 const renderHome = () =>
   render(
     <ThemeProvider theme={lightTheme}>
       <MemoryRouter>
+        <AppTopBar activeTab="home" />
         <CHome />
       </MemoryRouter>
     </ThemeProvider>

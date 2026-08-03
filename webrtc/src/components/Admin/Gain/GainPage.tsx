@@ -4,7 +4,6 @@ import BoltIcon from '@mui/icons-material/Bolt';
 import api from '../../Utils/apiClient';
 import { convertToHex, fetchMetadata } from '../../Utils/NostrUtilsGlobal';
 import { PAYWALL_SERVER_URL } from '../../../config/api';
-import LawyerTopBar from '../LawyerTopBar';
 import { CollapsibleSection } from '../../Utils/LawyerPrimitives';
 import MonthlyProBonoCodeManager from '../../ProfileSettings/components/ProBonoCodeManager';
 
@@ -100,7 +99,6 @@ export default function GainPage() {
 
   return (
     <Box sx={{ minHeight: '100vh', bgcolor: 'background.default', display: 'flex', flexDirection: 'column' }}>
-      <LawyerTopBar activeTab="gain" />
       <Box sx={{ flex: 1, overflowY: 'auto' }}>
         <Container maxWidth={false} sx={{ maxWidth: 1100, py: { xs: 3, md: 4 } }}>
           <Typography variant="caption" color="text.secondary" sx={{ textTransform: 'uppercase', letterSpacing: '0.18em' }}>

@@ -8,7 +8,6 @@ import styles from './LawyerCalendar.module.css';
 import { type CalendarEvent, fetchNostrCalendarEvents, publishCalendarEvent } from './NostrCalendar';
 import { detectUserCountry } from '../../Calendar/timezone';
 import { useHolidays } from '../../Calendar/useHolidays';
-import LawyerTopBar from '../LawyerTopBar';
 import LawyerMonthGrid, { LawyerDayDetailRail } from './LawyerMonthGrid';
 
 interface BookingResponse {
@@ -421,7 +420,6 @@ const LawyerCalendar: React.FC = () => {
 
   return (
     <div className={styles.wrapper} style={calendarVars}>
-      <LawyerTopBar activeTab="schedule" />
       <div className={styles.container}>
         <div className={styles.header}>
           <div>

@@ -3,7 +3,6 @@ import { Box, Container, Typography, CardContent, Button, Skeleton } from "@mui/
 import api from "../../Utils/apiClient";
 import { convertToHex, fetchMetadata } from "../../Utils/NostrUtilsGlobal";
 import { showAlert } from "../../Utils/AlertContext";
-import LawyerTopBar from "../LawyerTopBar";
 import { AccentCard, InitialsAvatar } from "../../Utils/LawyerPrimitives";
 
 interface LawyerBooking {
@@ -61,7 +60,6 @@ export default function ClientsPage() {
 
   return (
     <Box sx={{ minHeight: "100vh", bgcolor: "background.default", display: "flex", flexDirection: "column" }}>
-      <LawyerTopBar activeTab="clients" />
       <Box sx={{ flex: 1, overflowY: "auto" }}>
         <Container maxWidth={false} sx={{ maxWidth: 1100, py: { xs: 3, md: 4 } }}>
           <Typography variant="caption" color="text.secondary" sx={{ textTransform: "uppercase", letterSpacing: "0.18em" }}>

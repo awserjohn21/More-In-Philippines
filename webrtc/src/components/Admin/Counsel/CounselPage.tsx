@@ -7,7 +7,6 @@ import PlaceOutlinedIcon from "@mui/icons-material/PlaceOutlined";
 import api from "../../Utils/apiClient";
 import { convertToHex, fetchMetadata } from "../../Utils/NostrUtilsGlobal";
 import { showAlert } from "../../Utils/AlertContext";
-import LawyerTopBar from "../LawyerTopBar";
 import { AccentCard } from "../../Utils/LawyerPrimitives";
 
 interface Colleague {
@@ -82,7 +81,6 @@ export default function CounselPage() {
 
   return (
     <Box sx={{ minHeight: "100vh", bgcolor: "background.default", display: "flex", flexDirection: "column" }}>
-      <LawyerTopBar activeTab="counsel" />
       <Box sx={{ flex: 1, overflowY: "auto" }}>
         <Container maxWidth={false} sx={{ maxWidth: 1100, py: { xs: 3, md: 4 } }}>
           <Box sx={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 2, flexWrap: "wrap" }}>

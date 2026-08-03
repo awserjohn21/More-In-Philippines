@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AppBar,
@@ -108,7 +108,7 @@ export const LAWYER_PAGE_THEME: Record<LawyerTab, 'background.default' | 'backgr
  * pill is intentionally omitted rather than shipped non-functional — no
  * confirmed client-search endpoint to wire it to yet.
  */
-export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab }) {
+export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | null }) {
   const navigate = useNavigate();
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
@@ -122,6 +122,22 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab }) {
   );
   const mode = useThemeState((s) => s.mode);
   const toggleMode = useThemeState((s) => s.toggleMode);
+
+  // Sliding active-tab indicator — same approach as Client/AppTopBar.tsx.
+  // activeTab can be null (Profile isn't one of the folder tabs), in which
+  // case no button is measured and the indicator simply doesn't render.
+  const tabRefs = useRef<Partial<Record<LawyerTab, HTMLButtonElement | null>>>({});
+  const [indicator, setIndicator] = useState<{ left: number; width: number } | null>(null);
+
+  useLayoutEffect(() => {
+    const measure = () => {
+      const el = activeTab ? tabRefs.current[activeTab] : null;
+      setIndicator(el ? { left: el.offsetLeft, width: el.offsetWidth } : null);
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [activeTab]);
 
   useEffect(() => {
     let mounted = true;
@@ -208,14 +224,36 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab }) {
           </Box>
 
           {!isMobile && (
-            <Box sx={{ flex: 1, display: 'flex', alignItems: 'flex-end', gap: 0.5, height: '100%', overflowX: 'auto', ml: 2 }}>
+            <Box sx={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'flex-end', gap: 0.5, height: '100%', overflowX: 'auto', ml: 2 }}>
+              {/* Sliding active-tab pill — see Client/AppTopBar.tsx for the
+                  rationale. Background matches the destination tab's own
+                  page ground (LAWYER_PAGE_THEME) so the slide visually
+                  "arrives" at the same color the page will be. */}
+              {indicator && activeTab && (
+                <Box
+                  sx={{
+                    position: 'absolute',
+                    bottom: 0,
+                    left: indicator.left,
+                    width: indicator.width,
+                    height: '100%',
+                    bgcolor: LAWYER_PAGE_THEME[activeTab],
+                    borderRadius: '14px 14px 0 0',
+                    transition: 'left 260ms cubic-bezier(0.4,0,0.2,1), width 260ms cubic-bezier(0.4,0,0.2,1)',
+                    zIndex: 0,
+                  }}
+                />
+              )}
               {TAB_ITEMS.map(({ tab, label, icon }) => {
                 const isActive = activeTab === tab;
                 return (
                   <Button
                     key={tab}
+                    ref={(el: HTMLButtonElement | null) => { tabRefs.current[tab] = el; }}
                     onClick={() => goToTab(tab)}
                     sx={{
+                      position: 'relative',
+                      zIndex: 1,
                       flexDirection: 'column',
                       gap: 0.5,
                       minWidth: 0,
@@ -227,8 +265,9 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab }) {
                       textTransform: 'none',
                       whiteSpace: 'nowrap',
                       color: isActive ? 'text.primary' : 'rgba(247,237,228,0.72)',
-                      bgcolor: isActive ? LAWYER_PAGE_THEME[tab] : 'transparent',
-                      '&:hover': { color: '#F7EDE4', bgcolor: isActive ? LAWYER_PAGE_THEME[tab] : 'rgba(255,255,255,0.06)' },
+                      transition: 'color 160ms ease 100ms',
+                      bgcolor: 'transparent',
+                      '&:hover': { color: '#F7EDE4', bgcolor: isActive ? 'transparent' : 'rgba(255,255,255,0.06)' },
                     }}
                   >
                     {tab === 'chat' && unreadMessages > 0 ? (
@@ -289,7 +328,7 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab }) {
           </IconButton>
 
           <Menu anchorEl={avatarAnchor} open={Boolean(avatarAnchor)} onClose={() => setAvatarAnchor(null)}>
-            <MenuItem onClick={() => { setAvatarAnchor(null); navigate('/profile'); }}>
+            <MenuItem onClick={() => { setAvatarAnchor(null); navigate('/admin/profile'); }}>
               <ListItemIcon><PersonOutlineIcon fontSize="small" /></ListItemIcon>
               Profile
             </MenuItem>

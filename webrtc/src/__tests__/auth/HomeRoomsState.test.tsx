@@ -3,16 +3,21 @@ import { MemoryRouter } from 'react-router-dom';
 import { ThemeProvider } from '@mui/material';
 
 import CHome from '../../components/Client/Home';
+import AppTopBar from '../../components/Client/AppTopBar';
 import api from '../../components/Utils/apiClient';
 import { lightTheme } from '../../theme';
 
 // LawyerCard renders under MUI's theme; no custom palette extension is needed
 // here (unlike Stage 3 Phase B's earlier practice-area-accent attempt), but
 // keep the real theme so styling doesn't diverge from production.
+//
+// AppTopBar now lives in a persistent layout route (ClientLayout, Routes.tsx)
+// rather than being self-rendered by CHome — render them together to match.
 const renderHome = () =>
   render(
     <ThemeProvider theme={lightTheme}>
       <MemoryRouter>
+        <AppTopBar activeTab="home" />
         <CHome />
       </MemoryRouter>
     </ThemeProvider>
