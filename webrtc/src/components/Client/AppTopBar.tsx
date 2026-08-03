@@ -93,8 +93,12 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
       if (el) setIndicator({ left: el.offsetLeft, width: el.offsetWidth });
     };
     measure();
+    const rafId = requestAnimationFrame(measure);
     window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', measure);
+    };
   }, [activeTab]);
 
   useEffect(() => {
@@ -192,12 +196,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
                       letterSpacing: '0.05em',
                       textTransform: 'none',
                       whiteSpace: 'nowrap',
-                      // Text color transitions with a short delay so it
-                      // flips right as the sliding pill arrives underneath
-                      // it, instead of cross-fading through a low-contrast
-                      // color for the whole 260ms slide.
                       color: isActive ? 'text.primary' : 'rgba(247,237,228,0.72)',
-                      transition: 'color 160ms ease 100ms',
                       bgcolor: 'transparent',
                       '&:hover': { color: '#F7EDE4', bgcolor: isActive ? 'transparent' : 'rgba(255,255,255,0.06)' },
                     }}

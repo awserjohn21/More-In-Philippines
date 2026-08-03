@@ -135,8 +135,12 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
       setIndicator(el ? { left: el.offsetLeft, width: el.offsetWidth } : null);
     };
     measure();
+    const rafId = requestAnimationFrame(measure);
     window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', measure);
+    };
   }, [activeTab]);
 
   useEffect(() => {
@@ -265,7 +269,6 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
                       textTransform: 'none',
                       whiteSpace: 'nowrap',
                       color: isActive ? 'text.primary' : 'rgba(247,237,228,0.72)',
-                      transition: 'color 160ms ease 100ms',
                       bgcolor: 'transparent',
                       '&:hover': { color: '#F7EDE4', bgcolor: isActive ? 'transparent' : 'rgba(255,255,255,0.06)' },
                     }}
