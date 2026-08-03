@@ -3,24 +3,34 @@ import { useNavigate } from 'react-router-dom';
 import {
   AppBar,
   Toolbar,
+  Box,
   Typography,
   Button,
   Avatar,
   IconButton,
+  Badge,
+  Popover,
   Drawer,
   List,
   ListItem,
   ListItemButton,
   ListItemText,
+  ListItemIcon,
   Divider,
+  Menu,
+  MenuItem,
   useTheme,
   useMediaQuery,
 } from '@mui/material';
 import MenuIcon from '@mui/icons-material/Menu';
-import NotificationsIcon from '@mui/icons-material/Notifications';
 import BalanceIcon from '@mui/icons-material/Balance';
+import HomeOutlinedIcon from '@mui/icons-material/HomeOutlined';
+import EventAvailableOutlinedIcon from '@mui/icons-material/EventAvailableOutlined';
+import PersonOutlineIcon from '@mui/icons-material/PersonOutlined';
+import NotificationsOutlinedIcon from '@mui/icons-material/NotificationsOutlined';
 import LightModeOutlinedIcon from '@mui/icons-material/LightModeOutlined';
 import DarkModeOutlinedIcon from '@mui/icons-material/DarkModeOutlined';
+import LogoutIcon from '@mui/icons-material/Logout';
 import api from '../Utils/apiClient';
 import { useTokenState } from '../States/AuthStates';
 import { clearNamespacedAccountInfo } from '../Utils/AuthContext';
@@ -37,17 +47,33 @@ const TAB_ROUTES: Record<ClientTab, string> = {
   profile: '/profile',
 };
 
+const TAB_ITEMS: { tab: ClientTab; label: string; icon: React.ReactNode }[] = [
+  { tab: 'home', label: 'Dashboard', icon: <HomeOutlinedIcon sx={{ fontSize: 20 }} /> },
+  { tab: 'consultations', label: 'My Consultations', icon: <EventAvailableOutlinedIcon sx={{ fontSize: 20 }} /> },
+  { tab: 'profile', label: 'Profile', icon: <PersonOutlineIcon sx={{ fontSize: 20 }} /> },
+];
+
 /**
  * Persistent top bar shared by every logged-in Client View screen (Dashboard,
- * Bookings, Profile) — fixed teal brand color, doesn't invert in dark mode,
- * per the Client-View-Lawyer-List-Handoff design brief. Owns display-name
- * fetch and logout so pages using it don't duplicate that logic.
+ * Bookings, Profile) — same 74px fixed-teal bar, folder-style tabs,
+ * notifications popover, and avatar menu as the Lawyer View's `LawyerTopBar`,
+ * so switching between roles (e.g. a client-turned-lawyer, or just visually
+ * moving between the two portals) reads as one consistent app rather than
+ * two different ones. Kept as its own component rather than importing
+ * `LawyerTopBar` directly: the tab sets, page-theme mapping, and display-name
+ * fetch are genuinely different, and this component's exact `Hi, {name}`
+ * text is asserted by existing tests (`HomeRoomsState.test.tsx`) — that text
+ * stays directly visible (not hidden behind a menu open) so those tests
+ * keep working unmodified. Owns display-name fetch and logout so pages using
+ * it don't duplicate that logic.
  */
 export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
   const navigate = useNavigate();
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [notifAnchor, setNotifAnchor] = useState<HTMLElement | null>(null);
+  const [avatarAnchor, setAvatarAnchor] = useState<HTMLElement | null>(null);
   const [displayName, setDisplayName] = useState('');
   const mode = useThemeState((s) => s.mode);
   const toggleMode = useThemeState((s) => s.toggleMode);
@@ -88,55 +114,117 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
     }
   };
 
-  const navItems: { label: string; tab: ClientTab }[] = [
-    { label: 'Dashboard', tab: 'home' },
-    { label: 'My Consultations', tab: 'consultations' },
-    { label: 'Profile', tab: 'profile' },
-  ];
-
   return (
     <>
-      <AppBar position="static" sx={{ bgcolor: '#102D37', color: '#FBF3EA' }}>
-        <Toolbar>
-          <BalanceIcon sx={{ mr: 2 }} />
-          <Typography variant="h6" sx={{ flex: 1 }}>main-dev Law</Typography>
+      <AppBar
+        position="sticky"
+        sx={{ bgcolor: '#102D37', color: '#F7EDE4', height: 74, justifyContent: 'center', zIndex: (t) => t.zIndex.drawer + 1 }}
+      >
+        <Toolbar sx={{ height: 74, minHeight: '74px !important', gap: 1.5 }}>
+          <BalanceIcon sx={{ fontSize: 22, flexShrink: 0 }} />
+          <Box sx={{ flexShrink: 0, lineHeight: 1 }}>
+            <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: '1.05rem', letterSpacing: '0.12em' }}>
+              main-dev LAW
+            </Typography>
+            <Typography sx={{ fontSize: '0.58rem', letterSpacing: '0.22em', color: 'rgba(247,237,228,0.55)', mt: 0.3 }}>
+              CLIENT PORTAL
+            </Typography>
+          </Box>
+
+          {!isMobile && (
+            <Box sx={{ flex: 1, display: 'flex', alignItems: 'flex-end', gap: 0.5, height: '100%', overflowX: 'auto', ml: 2 }}>
+              {TAB_ITEMS.map(({ tab, label, icon }) => {
+                const isActive = activeTab === tab;
+                return (
+                  <Button
+                    key={tab}
+                    onClick={() => navigate(TAB_ROUTES[tab])}
+                    sx={{
+                      flexDirection: 'column',
+                      gap: 0.5,
+                      minWidth: 0,
+                      px: 1.5,
+                      py: 1.4,
+                      borderRadius: '14px 14px 0 0',
+                      fontSize: '0.72rem',
+                      letterSpacing: '0.05em',
+                      textTransform: 'none',
+                      whiteSpace: 'nowrap',
+                      color: isActive ? 'text.primary' : 'rgba(247,237,228,0.72)',
+                      bgcolor: isActive ? 'background.default' : 'transparent',
+                      '&:hover': { color: '#F7EDE4', bgcolor: isActive ? 'background.default' : 'rgba(255,255,255,0.06)' },
+                    }}
+                  >
+                    {icon}
+                    {label}
+                  </Button>
+                );
+              })}
+            </Box>
+          )}
+          {isMobile && <Box sx={{ flex: 1 }} />}
+
           {isMobile && (
-            <IconButton color="inherit" onClick={() => setDrawerOpen(true)}>
+            <IconButton sx={{ color: '#F7EDE4' }} onClick={() => setDrawerOpen(true)}>
               <MenuIcon />
             </IconButton>
           )}
+
+          <IconButton
+            sx={{ color: '#F7EDE4', border: '1px solid rgba(255,255,255,0.2)', borderRadius: '10px' }}
+            onClick={(e) => setNotifAnchor(e.currentTarget)}
+          >
+            <Badge badgeContent={0} color="primary" invisible>
+              <NotificationsOutlinedIcon sx={{ fontSize: 20 }} />
+            </Badge>
+          </IconButton>
+
           {!isMobile && (
-            <>
-              {navItems.map(({ label, tab }) => (
-                <Button
-                  key={tab}
-                  color="inherit"
-                  onClick={() => navigate(TAB_ROUTES[tab])}
-                  sx={{
-                    textTransform: 'none',
-                    fontWeight: activeTab === tab ? 700 : 500,
-                    borderBottom: activeTab === tab ? '2px solid' : '2px solid transparent',
-                    borderRadius: 0,
-                    mx: 0.5,
-                  }}
+            <Button
+              onClick={(e) => setAvatarAnchor(e.currentTarget)}
+              sx={{ ml: 1, textTransform: 'none', color: '#F7EDE4' }}
+              startIcon={
+                <Avatar
+                  data-testid="user-avatar"
+                  sx={{ width: 32, height: 32, fontSize: '0.9rem', border: '1px solid rgba(255,255,255,0.2)' }}
                 >
-                  {label}
-                </Button>
-              ))}
-              <IconButton color="inherit"><NotificationsIcon /></IconButton>
-              <Button
-                color="inherit"
-                onClick={() => navigate('/profile')}
-                sx={{ ml: 2, mr: 2, textTransform: 'none' }}
-                startIcon={<Avatar data-testid="user-avatar" sx={{ width: 32, height: 32 }}>{displayName[0]}</Avatar>}
-              >
-                Hi, {displayName}
-              </Button>
-              <Button color="inherit" onClick={handleLogout}>Logout</Button>
-            </>
+                  {displayName[0]}
+                </Avatar>
+              }
+            >
+              Hi, {displayName}
+            </Button>
           )}
+
+          <Menu anchorEl={avatarAnchor} open={Boolean(avatarAnchor)} onClose={() => setAvatarAnchor(null)}>
+            <MenuItem onClick={() => { setAvatarAnchor(null); navigate('/profile'); }}>
+              <ListItemIcon><PersonOutlineIcon fontSize="small" /></ListItemIcon>
+              Profile
+            </MenuItem>
+            <MenuItem onClick={() => { setAvatarAnchor(null); handleLogout(); }}>
+              <ListItemIcon><LogoutIcon fontSize="small" /></ListItemIcon>
+              Logout
+            </MenuItem>
+          </Menu>
         </Toolbar>
       </AppBar>
+
+      <Popover
+        open={Boolean(notifAnchor)}
+        anchorEl={notifAnchor}
+        onClose={() => setNotifAnchor(null)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+        transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+      >
+        <Box sx={{ width: 340, maxHeight: 420, overflowY: 'auto' }}>
+          <Box sx={{ px: 2, py: 1.75, borderBottom: '1px solid', borderColor: 'divider' }}>
+            <Typography variant="h6" sx={{ fontWeight: 500 }}>Activity</Typography>
+          </Box>
+          <Box sx={{ p: 4, textAlign: 'center' }}>
+            <Typography variant="caption" color="text.secondary">No activity yet.</Typography>
+          </Box>
+        </Box>
+      </Popover>
 
       <Drawer anchor="left" open={drawerOpen} onClose={() => setDrawerOpen(false)}>
         <List sx={{ width: 250 }}>
@@ -144,7 +232,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
             <ListItemText primary={`Hi, ${displayName}`} />
           </ListItem>
           <Divider />
-          {navItems.map(({ label, tab }) => (
+          {TAB_ITEMS.map(({ tab, label }) => (
             <ListItemButton
               key={tab}
               selected={activeTab === tab}

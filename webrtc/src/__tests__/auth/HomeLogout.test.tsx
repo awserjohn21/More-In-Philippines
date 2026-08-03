@@ -106,8 +106,11 @@ describe('Client logout', () => {
 
     renderHome();
 
-    // Click logout the same way a real user would.
-    await userEvent.click(await screen.findByRole('button', { name: 'Logout' }));
+    // Click logout the same way a real user would — Logout lives in the
+    // avatar menu (matching the Lawyer View top bar's pattern), so open it
+    // first rather than expecting a bare visible Logout button.
+    await userEvent.click(await screen.findByRole('button', { name: /Hi, /i }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Logout' }));
 
     // Confirm the component calls the backend logout endpoint.
     await waitFor(() => {
@@ -129,7 +132,10 @@ describe('Client logout', () => {
     renderHome();
 
     // The user can still click logout even if the backend request fails.
-    await userEvent.click(await screen.findByRole('button', { name: 'Logout' }));
+    // Logout now lives in the avatar menu (matching the Lawyer View top
+    // bar's pattern) rather than a bare visible button — open it first.
+    await userEvent.click(await screen.findByRole('button', { name: /Hi, /i }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Logout' }));
 
     // We still expect a redirect so the UI does not leave the user stuck in a bad auth state.
     await waitFor(() => {
