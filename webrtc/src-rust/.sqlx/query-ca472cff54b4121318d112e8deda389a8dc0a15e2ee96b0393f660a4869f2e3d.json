@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE public.calendar_events\n         SET start_time = $1,\n             end_time = $2,\n             title = COALESCE($3, title),\n             description = COALESCE($4, description),\n             event_type = COALESCE($5, event_type),\n             updated_at = now()\n         WHERE id = $6 AND owner_user_id = $7 AND status = 'active'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Timestamptz",
+        "Text",
+        "Text",
+        "Varchar",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ca472cff54b4121318d112e8deda389a8dc0a15e2ee96b0393f660a4869f2e3d"
+}

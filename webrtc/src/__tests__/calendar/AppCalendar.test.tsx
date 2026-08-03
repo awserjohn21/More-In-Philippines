@@ -12,7 +12,20 @@ interface FakeCalendarOptions {
   dayCellContent: (arg: { date: Date; allDay: boolean; isToday: boolean; resource: unknown }) => { html?: string };
   selectAllow?: unknown;
   selectConstraint?: (arg: { start: Date; end: Date }) => boolean;
-  eventClick: (info: { event: { id: string | number; extendedProps: Record<string, unknown> } }) => void;
+  editable: boolean;
+  eventStartEditable: boolean;
+  eventDurationEditable: boolean;
+  eventContent: (info: { event: { title?: unknown; extendedProps?: Record<string, unknown> } }) => { html?: string };
+  eventClick: (info: {
+    event: {
+      id: string | number;
+      title?: unknown;
+      start: Date;
+      end: Date;
+      allDay?: boolean;
+      extendedProps: Record<string, unknown>;
+    };
+  }) => void;
   eventDrop: (info: {
     event: { id: string | number; start: Date; end: Date; extendedProps: Record<string, unknown> };
     revert: () => void;
@@ -125,18 +138,73 @@ describe('AppCalendar', () => {
     expect(typeof options.selectConstraint).toBe('function');
   });
 
-  it('translates eventClick into onEventClick with a string eventId + extendedProps', async () => {
+  it('translates eventClick into onEventClick with the title and time range a detail modal needs', async () => {
     const onEventClick = jest.fn();
     render(<AppCalendar mode="manage" events={[]} initialView="timeGridWeek" onEventClick={onEventClick} />);
     await waitFor(() => expect(createCalendarMock).toHaveBeenCalled());
 
     const options = getOptions();
-    options.eventClick({ event: { id: 42, extendedProps: { status: 'unavailable' } } });
+    const start = new Date('2026-07-20T09:00:00.000Z');
+    const end = new Date('2026-07-20T10:00:00.000Z');
+    options.eventClick({
+      event: { id: 42, title: 'Court hearing', start, end, allDay: false, extendedProps: { status: 'unavailable' } },
+    });
 
     expect(onEventClick).toHaveBeenCalledWith({
       eventId: '42',
+      title: 'Court hearing',
+      start,
+      end,
+      allDay: false,
       extendedProps: { status: 'unavailable' },
     });
+  });
+
+  // Regression test for the phantom-drag bug: eventStartEditable/eventDurationEditable default
+  // to TRUE in @event-calendar/core and are resolved BEFORE `editable`, so leaving them unset
+  // made every event draggable even in read-only modes — where the drop was silently discarded.
+  it.each([
+    ['view', false],
+    ['book', false],
+    ['manage', true],
+  ] as const)('sets all three editable flags together for mode="%s"', async (mode, expected) => {
+    render(<AppCalendar mode={mode} events={[]} initialView="dayGridMonth" />);
+    await waitFor(() => expect(createCalendarMock).toHaveBeenCalled());
+
+    const options = getOptions();
+    expect(options.editable).toBe(expected);
+    expect(options.eventStartEditable).toBe(expected);
+    expect(options.eventDurationEditable).toBe(expected);
+  });
+
+  it('escapes user-entered titles in eventContent instead of interpolating raw HTML', async () => {
+    render(<AppCalendar mode="view" events={[]} initialView="dayGridMonth" />);
+    await waitFor(() => expect(createCalendarMock).toHaveBeenCalled());
+
+    const options = getOptions();
+    const content = options.eventContent({
+      event: { title: '<img src=x onerror="alert(1)">', extendedProps: {} },
+    });
+
+    expect(content.html).not.toContain('<img');
+    expect(content.html).toContain('&lt;img');
+  });
+
+  it('calls the latest onEventClick after a re-render, not the one frozen at mount', async () => {
+    const first = jest.fn();
+    const second = jest.fn();
+    const { rerender } = render(
+      <AppCalendar mode="manage" events={[]} initialView="timeGridWeek" onEventClick={first} />
+    );
+    await waitFor(() => expect(createCalendarMock).toHaveBeenCalled());
+
+    rerender(<AppCalendar mode="manage" events={[]} initialView="timeGridWeek" onEventClick={second} />);
+
+    const start = new Date('2026-07-20T09:00:00.000Z');
+    getOptions().eventClick({ event: { id: 1, title: 't', start, end: start, extendedProps: {} } });
+
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledTimes(1);
   });
 
   it('translates eventDrop into onEventDrop with a callable revert', async () => {

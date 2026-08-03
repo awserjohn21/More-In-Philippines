@@ -6,7 +6,7 @@ use crate::components::errors::ApiError;
 use crate::components::structs::auth::{LawyerInfo, UserInfo};
 use crate::components::structs::database::{
     CalendarSlot, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithNpub, NewBookedSlot,
-    NewUnavailableSlot, ProBonoDocs, RescheduleSlotRequest, RoomInfo,
+    NewUnavailableSlot, ProBonoDocs, RoomInfo, UpdateSlotRequest,
 };
 // use crate::components::authentication::global_auth::check_auth;
 
@@ -285,7 +285,7 @@ pub async fn get_lawyer_unavailable_slots(
 
     // Fetch unavailable slots from calendar_events (only 'unavailable' type, not 'note')
     let unavailable = sqlx::query!(
-        "SELECT id, owner_user_id, start_time, end_time, reason, event_type FROM public.calendar_events WHERE owner_user_id = $1 AND status = 'active' AND event_type = 'unavailable'",
+        "SELECT id, owner_user_id, start_time, end_time, reason, event_type, title, description FROM public.calendar_events WHERE owner_user_id = $1 AND status = 'active' AND event_type = 'unavailable'",
         lawyer_id_i64
     )
     .fetch_all(pool.get_ref())
@@ -295,10 +295,11 @@ pub async fn get_lawyer_unavailable_slots(
         ApiError::Db(e)
     })?;
 
-    // Fetch booked slots from lawyer_time_slots
+    // Fetch booked slots from lawyer_time_slots. That table has no title/description columns
+    // (they belong to calendar_events only), so the booking branch emits NULLs for them.
     let booked = sqlx::query_as!(
         LawyerTimeSlot,
-        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, NULL::varchar AS event_type FROM public.lawyer_time_slots WHERE lawyer_id = $1 AND status = 'booked' ORDER BY start_time ASC",
+        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, NULL::varchar AS event_type, NULL::text AS title, NULL::text AS description FROM public.lawyer_time_slots WHERE lawyer_id = $1 AND status = 'booked' ORDER BY start_time ASC",
         lawyer_id_i64
     )
     .fetch_all(pool.get_ref())
@@ -321,6 +322,8 @@ pub async fn get_lawyer_unavailable_slots(
             reason: row.reason,
             attorney_confirmed: false,
             event_type: Some(row.event_type),
+            title: row.title,
+            description: row.description,
         })
         .collect();
     slots.extend(booked);
@@ -382,7 +385,7 @@ pub async fn get_my_unavailable_slots(
 
     // Fetch unavailable slots from calendar_events (both 'unavailable' and 'note' types)
     let unavailable = sqlx::query!(
-        "SELECT id, owner_user_id, start_time, end_time, reason, event_type FROM public.calendar_events WHERE owner_user_id = $1 AND status = 'active'",
+        "SELECT id, owner_user_id, start_time, end_time, reason, event_type, title, description FROM public.calendar_events WHERE owner_user_id = $1 AND status = 'active'",
         lawyer_id_i64
     )
     .fetch_all(pool.get_ref())
@@ -392,10 +395,10 @@ pub async fn get_my_unavailable_slots(
         ApiError::Db(e)
     })?;
 
-    // Fetch booked slots from lawyer_time_slots
+    // Fetch booked slots from lawyer_time_slots (no title/description columns there — see above).
     let booked = sqlx::query_as!(
         LawyerTimeSlot,
-        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, NULL::varchar AS event_type FROM public.lawyer_time_slots WHERE lawyer_id = $1 AND status = 'booked' ORDER BY start_time ASC",
+        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, NULL::varchar AS event_type, NULL::text AS title, NULL::text AS description FROM public.lawyer_time_slots WHERE lawyer_id = $1 AND status = 'booked' ORDER BY start_time ASC",
         lawyer_id_i64
     )
     .fetch_all(pool.get_ref())
@@ -418,6 +421,8 @@ pub async fn get_my_unavailable_slots(
             reason: row.reason,
             attorney_confirmed: false,
             event_type: Some(row.event_type),
+            title: row.title,
+            description: row.description,
         })
         .collect();
     slots.extend(booked);
@@ -453,14 +458,16 @@ pub async fn add_unavailable_slot(
     // Insert the unavailable slot into calendar_events, returning its id so the frontend
     // can derive a stable Nostr `d` tag (NIP-33 replaceable event) for this slot.
     let result = sqlx::query!(
-        "INSERT INTO public.calendar_events (owner_user_id, start_time, end_time, reason, event_type)
-         VALUES ($1, $2, $3, $4, $5)
+        "INSERT INTO public.calendar_events (owner_user_id, start_time, end_time, reason, event_type, title, description)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
          RETURNING id",
         owner_user_id,
         slot.start_time,
         slot.end_time,
         slot.reason,
-        event_type
+        event_type,
+        slot.title,
+        slot.description
     )
     .fetch_one(pool.get_ref())
     .await
@@ -546,7 +553,7 @@ pub async fn get_user_bookings_from_a_lawyer(
 
     let result = sqlx::query_as!(
         LawyerTimeSlot,
-        r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, NULL::varchar AS event_type
+        r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, NULL::varchar AS event_type, NULL::text AS title, NULL::text AS description
          FROM lawyer_time_slots
          WHERE lawyer_id = $1 AND client_id = $2 AND status = 'booked'
          ORDER BY start_time ASC"#,
@@ -564,46 +571,108 @@ pub async fn get_user_bookings_from_a_lawyer(
     Ok(HttpResponse::Ok().json(slots))
 }
 
-/// Updates an unavailable slot's start and end time (reschedule).
+/// Updates an unavailable slot (reschedule and/or edit its title, description, event type).
 ///
-/// Requires Bearer authentication and lawyer role. Validates that end_time > start_time before querying the database.
+/// Requires Bearer authentication and lawyer role. Every field on `UpdateSlotRequest` is optional:
+/// a drag/resize sends times only, the event-detail modal's Edit may send text only, or both.
+///
+/// Times are validated against the row's *effective* values (request field if present, current
+/// column otherwise), not just against each other — otherwise moving only `start_time` past an
+/// untouched `end_time` would slip past the check and hit the table's
+/// `calendar_events_valid_time_range` constraint as an opaque 500. The read and the write run in
+/// one transaction with `FOR UPDATE` so a concurrent edit can't invalidate the range between them.
+///
+/// "Not yours" and "doesn't exist" both collapse to 404 — the ownership predicate is deliberately
+/// part of the lookup so this endpoint can't be used to probe for other lawyers' slot IDs.
 pub async fn update_unavailable_slot(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     slot_id: web::Path<i64>,
-    body: web::Json<RescheduleSlotRequest>,
+    body: web::Json<UpdateSlotRequest>,
 ) -> Result<HttpResponse, ApiError> {
     let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
     let owner_user_id = i64::from(claims.user_id);
 
-    // Validate time range before hitting the database
-    if body.end_time <= body.start_time {
+    // Reject a body that would issue a no-op UPDATE rather than silently reporting success.
+    if body.start_time.is_none()
+        && body.end_time.is_none()
+        && body.title.is_none()
+        && body.description.is_none()
+        && body.event_type.is_none()
+    {
+        return Err(ApiError::BadRequest(
+            "No fields to update. Provide at least one of start_time, end_time, title, description, event_type.".into(),
+        ));
+    }
+
+    // Validate event_type up front, matching add_unavailable_slot's contract.
+    if let Some(event_type) = body.event_type.as_deref() {
+        if !matches!(event_type, "unavailable" | "note") {
+            return Err(ApiError::BadRequest(
+                "Invalid event_type. Must be 'unavailable' or 'note'.".into(),
+            ));
+        }
+    }
+
+    let mut tx = pool.begin().await.map_err(|e| {
+        error!(error = ?e, "failed to begin transaction for slot update");
+        ApiError::Db(e)
+    })?;
+
+    let current = sqlx::query!(
+        "SELECT start_time, end_time FROM public.calendar_events
+         WHERE id = $1 AND owner_user_id = $2 AND status = 'active'
+         FOR UPDATE",
+        *slot_id,
+        owner_user_id
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to load unavailable slot for update");
+        ApiError::Db(e)
+    })?
+    .ok_or_else(|| ApiError::NotFound("Unavailable slot not found".into()))?;
+
+    let effective_start = body.start_time.unwrap_or(current.start_time);
+    let effective_end = body.end_time.unwrap_or(current.end_time);
+    if effective_end <= effective_start {
         return Err(ApiError::BadRequest(
             "end_time must be after start_time".into(),
         ));
     }
 
-    let result = sqlx::query!(
+    // COALESCE leaves any column whose request field was omitted untouched.
+    sqlx::query!(
         "UPDATE public.calendar_events
-         SET start_time = $1, end_time = $2, updated_at = now()
-         WHERE id = $3 AND owner_user_id = $4 AND status = 'active'
-         RETURNING id",
-        body.start_time,
-        body.end_time,
+         SET start_time = $1,
+             end_time = $2,
+             title = COALESCE($3, title),
+             description = COALESCE($4, description),
+             event_type = COALESCE($5, event_type),
+             updated_at = now()
+         WHERE id = $6 AND owner_user_id = $7 AND status = 'active'",
+        effective_start,
+        effective_end,
+        body.title,
+        body.description,
+        body.event_type,
         *slot_id,
         owner_user_id
     )
-    .fetch_optional(pool.get_ref())
+    .execute(&mut *tx)
     .await
     .map_err(|e| {
         error!(error = ?e, "failed to update unavailable slot");
         ApiError::Db(e)
     })?;
 
-    match result {
-        Some(_) => Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" }))),
-        None => Err(ApiError::NotFound("Unavailable slot not found".into())),
-    }
+    tx.commit().await.map_err(|e| {
+        error!(error = ?e, "failed to commit unavailable slot update");
+        ApiError::Db(e)
+    })?;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))
 }
 
 /// Cancels (soft-deletes) an unavailable slot.
@@ -652,7 +721,7 @@ pub async fn get_my_bookings(
 
     let slots = sqlx::query_as!(
         LawyerTimeSlot,
-        r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, NULL::varchar AS event_type
+        r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, NULL::varchar AS event_type, NULL::text AS title, NULL::text AS description
          FROM public.lawyer_time_slots
          WHERE lawyer_id = $1 AND status = 'booked'
          ORDER BY start_time ASC"#,
@@ -814,7 +883,7 @@ pub async fn get_all_unavailable_slots(
 ) -> Result<HttpResponse, ApiError> {
     // Fetch unavailable slots from calendar_events (only 'unavailable' type, not 'note')
     let calendar_rows = sqlx::query!(
-        "SELECT id, owner_user_id, start_time, end_time, reason, event_type FROM public.calendar_events WHERE status = 'active' AND event_type = 'unavailable'"
+        "SELECT id, owner_user_id, start_time, end_time, reason, event_type, title, description FROM public.calendar_events WHERE status = 'active' AND event_type = 'unavailable'"
     )
     .fetch_all(pool.get_ref())
     .await
@@ -823,10 +892,11 @@ pub async fn get_all_unavailable_slots(
         ApiError::Db(e)
     })?;
 
-    // Fetch booked slots from lawyer_time_slots
+    // Fetch booked slots from lawyer_time_slots (no title/description columns there — see
+    // get_lawyer_unavailable_slots).
     let booked_slots = sqlx::query_as!(
         LawyerTimeSlot,
-        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, NULL::varchar as event_type FROM public.lawyer_time_slots WHERE status = 'booked' ORDER BY start_time ASC"
+        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, NULL::varchar as event_type, NULL::text AS title, NULL::text AS description FROM public.lawyer_time_slots WHERE status = 'booked' ORDER BY start_time ASC"
     )
     .fetch_all(pool.get_ref())
     .await
@@ -848,6 +918,8 @@ pub async fn get_all_unavailable_slots(
             reason: row.reason,
             attorney_confirmed: false,
             event_type: Some(row.event_type),
+            title: row.title,
+            description: row.description,
         })
         .collect();
     all_slots.extend(booked_slots);

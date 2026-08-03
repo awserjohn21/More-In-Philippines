@@ -137,6 +137,21 @@ Renumbering was pure file/reference churn, not a data migration: every migration
 idempotent, and per `db/migrations/SHARED_DB_CATCHUP.md` there is no migration-tracking table, so
 no database state depends on these filenames.
 
+### Later allocation: `025_calendar_event_title_description.sql`
+
+Issue #253 (opened for the `ann-dev`/`teammate-a-dev` `015` collision above) evolved into the
+project's live cross-branch migration-number registry — comments there are the source of truth
+for the next free number, not `ls db/migrations/`. As of this write-up its comment thread shows:
+
+| Number | Claimed by | File |
+|---|---|---|
+| `023` | teammate-a-dev | `023_slot_reservation_holds.sql` |
+| `024` | ann-dev | `024_user_activity_timestamps.sql` |
+| `025` | teammate-d-dev (calendar audit) | `025_calendar_event_title_description.sql` — adds `title`/`description` to `calendar_events` |
+
+Anyone adding a migration should check #253's comments first and post their own claim in the
+established format before creating the file.
+
 ## Super Admin vs Host
 
 The product and UI call this role "Host" (see `CLAUDE.md`'s Host Dashboard section, the

@@ -14,7 +14,8 @@ use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::services::escalation_deliverer::{deliver_escalation, EscalationContext};
 use crate::components::structs::support_ticket::{
     CreateTicketRequest, EscalateTicketRequest, ReassignTicketRequest, ResolveTicketRequest,
-    TicketEscalationHistoryItem, TicketItem, URGENT_SEVERITIES, VALID_SEVERITIES,
+    TicketEscalationHistoryItem, TicketItem, UpdateTicketDueDateRequest, URGENT_SEVERITIES,
+    VALID_SEVERITIES,
 };
 use crate::components::structs::tab_permissions::{TAB_TECHADMIN_CALENDAR, TAB_TICKETS};
 
@@ -317,6 +318,76 @@ pub async fn resolve_ticket(
     if result.rows_affected() == 0 {
         return Err(ApiError::Conflict("Ticket is not assigned to you".into()));
     }
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))
+}
+
+/// PATCH /api/tickets/{id}/due-date — manually reschedule a ticket's SLA deadline.
+///
+/// Backs drag-to-reschedule on the Tech Admin ticket deadline calendar. Guarded by
+/// `require_any_tab_access` over the same pair as `list_tickets`, so anyone who can *see* the
+/// deadline calendar can move a deadline on it, and revoking either tab revokes this too.
+///
+/// Blocked on resolved tickets: `due_date` is what `ticket_sla_worker` reads to flag
+/// `needs_attention`, and pushing a fresh deadline onto a closed ticket would resurrect it in
+/// the SLA sweep without reopening it. Logged to `audit_logs` because this is the only way a
+/// human can override a server-derived SLA value.
+pub async fn update_ticket_due_date(
+    req: HttpRequest,
+    pool: web::Data<PgPool>,
+    path: web::Path<i64>,
+    body: web::Json<UpdateTicketDueDateRequest>,
+) -> Result<HttpResponse, ApiError> {
+    let claims = require_any_tab_access(&req, &[TAB_TICKETS, TAB_TECHADMIN_CALENDAR])?;
+    let ticket_id = path.into_inner();
+
+    let current = sqlx::query!(
+        "SELECT status FROM support_tickets WHERE id = $1",
+        ticket_id
+    )
+    .fetch_optional(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "[TICKETS] failed to load ticket for due-date update");
+        ApiError::Db(e)
+    })?
+    .ok_or_else(|| ApiError::NotFound("Ticket not found".into()))?;
+
+    if current.status == "resolved" {
+        return Err(ApiError::Conflict(
+            "Cannot change the due date of a resolved ticket".into(),
+        ));
+    }
+
+    sqlx::query!(
+        "UPDATE support_tickets SET due_date = $1, updated_at = NOW() WHERE id = $2",
+        body.due_date,
+        ticket_id
+    )
+    .execute(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "[TICKETS] failed to update ticket due date");
+        ApiError::Db(e)
+    })?;
+
+    log_event(
+        pool.get_ref(),
+        LogEventParams {
+            category: "ticket",
+            event_type: "ticket.due_date_updated",
+            severity: "info",
+            actor_user_id: Some(claims.user_id),
+            actor_npub: Some(&claims.sub),
+            actor_role: Some(&claims.role),
+            message: "Ticket due date rescheduled manually",
+            details: Some(serde_json::json!({
+                "ticket_id": ticket_id,
+                "due_date": body.due_date,
+            })),
+        },
+    )
+    .await;
 
     Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))
 }

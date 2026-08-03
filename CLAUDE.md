@@ -296,7 +296,7 @@ The Yjs server is a separate Node.js process (launched with `npm run yjs` or emb
 
 ### Error Handling Contract (mandatory)
 
-`.github/instructions/error-handling.instructions.md` defines required, codebase-specific error patterns for all Rust backend (`src-rust`, `paywall-server`) and frontend (`src/**/*.ts(x)`) code. **Read it before editing those files.** Key rules:
+`.github/instructions/error-handling.md` defines required, codebase-specific error patterns for all Rust backend (`src-rust`, `paywall-server`) and frontend (`src/**/*.ts(x)`) code. **Read it before editing those files.** Key rules:
 
 - **Single JSON error shape** for every error response: `{ "error": "<human message>", "code": "<MACHINE_CODE>", "details": {} }`. `error` is always present and safe to display; `code` is an optional slug for frontend branching (e.g. `CHALLENGE_NOT_FOUND`, `INVALID_SIGNATURE`); `details` must never contain stack traces or raw SQL. `ApiError::ConflictWithCode(msg, code)` (409) is the pattern for a conflict with a custom machine code (e.g. `RESUBMIT_LIMIT_REACHED`) — reach for it instead of adding a bespoke one-off variant. Malformed/missing JSON request bodies are normalized to this same shape via `web::JsonConfig`'s `json_error_handler` in `main.rs` (not Actix's default plain-text response).
 - **Frontend** narrows Axios errors via `extractApiError(err)` (in `src/components/Utils/apiClient.ts`) rather than reading `err.message` directly.

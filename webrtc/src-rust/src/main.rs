@@ -41,7 +41,7 @@ use crate::components::api::superadmin_screening::{
 };
 use crate::components::api::support_tickets::{
     claim_ticket, create_ticket, escalate_ticket, get_escalation_history, list_tickets,
-    reassign_ticket, resolve_ticket, unclaim_ticket,
+    reassign_ticket, resolve_ticket, unclaim_ticket, update_ticket_due_date,
 };
 use crate::components::api::tab_permissions::{
     get_my_tab_permissions, get_tab_permissions, update_tab_permissions,
@@ -588,6 +588,7 @@ async fn main() -> std::io::Result<()> {
                             .route("/{id}/resolve", web::post().to(resolve_ticket))
                             .route("/{id}/reassign", web::post().to(reassign_ticket))
                             .route("/{id}/escalate", web::post().to(escalate_ticket))
+                            .route("/{id}/due-date", web::patch().to(update_ticket_due_date))
                             .route(
                                 "/{id}/escalation-history",
                                 web::get().to(get_escalation_history),

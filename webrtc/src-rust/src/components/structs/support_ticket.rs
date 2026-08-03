@@ -82,6 +82,17 @@ pub struct ReassignTicketRequest {
     pub tech_admin_npub: String,
 }
 
+/// Request payload for manually rescheduling a ticket's SLA deadline.
+///
+/// This is the one path where `due_date` is client-supplied — `create_ticket` and
+/// `escalate_ticket` both derive it server-side from severity, and deliberately reject it in
+/// their bodies. Manual edits come from dragging a ticket on the Tech Admin deadline calendar,
+/// are gated by the tab matrix, and are recorded in `audit_logs`.
+#[derive(Deserialize)]
+pub struct UpdateTicketDueDateRequest {
+    pub due_date: DateTime<Utc>,
+}
+
 /// Request payload for escalating a ticket to the maintainer team.
 #[derive(Deserialize)]
 pub struct EscalateTicketRequest {

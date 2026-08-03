@@ -12,9 +12,11 @@ import { clearChatCache } from "../Utils/chatCache"
 import { clearMlsStateCache } from "../Utils/mlsStateCache"
 import { resetSharedMlsEngine } from "../Utils/mlsEngineShared"
 import AppCalendar from "../Calendar/AppCalendar"
+import EventDetailModal from "../Calendar/EventDetailModal"
 import { calendarEventToEvent } from "../Calendar/types"
 import { useHolidays } from "../Calendar/useHolidays"
-import { detectUserCountry } from "../Calendar/timezone"
+import { detectUserCountry, toRealUtcDate } from "../Calendar/timezone"
+import type { AppCalendarEventClickInfo } from "../Calendar/calendarTypes"
 
 const MAX_USERS = 5;
 
@@ -33,6 +35,33 @@ const AdminMain = () => {
     )
     const [weekEvents, setWeekEvents] = useState<any[]>([])
     const { holidays, onVisibleRangeChange } = useHolidays(detectUserCountry() ?? 'PH')
+    /** Read-only detail view for a clicked event on the "This Week" card. Null when closed. */
+    const [selectedWeekEvent, setSelectedWeekEvent] = useState<{
+        title: string
+        description: string | null
+        start: Date
+        end: Date
+        status: string
+        eventType: 'unavailable' | 'note'
+    } | null>(null)
+
+    /** "This Week" is a dashboard summary — events open read-only; editing lives on /lawyer/calendar. */
+    const handleWeekEventClick = (info: AppCalendarEventClickInfo) => {
+        const status = (info.extendedProps.status as string) || 'unavailable'
+        const eventType = (info.extendedProps.event_type as 'unavailable' | 'note') || 'unavailable'
+        setSelectedWeekEvent({
+            title: info.title || 'Event',
+            description:
+                (info.extendedProps.description as string | null) ||
+                (info.extendedProps.reason as string | null) ||
+                null,
+            // Fake-local → real UTC, the same boundary conversion the rest of the calendar does.
+            start: toRealUtcDate(info.start),
+            end: toRealUtcDate(info.end),
+            status: status === 'booked' ? 'Booked' : 'Unavailable',
+            eventType,
+        })
+    }
 
     /** Fetches user, user room, data; polls pending approvals every 30s; redirects to /admin on auth error. */
     useEffect(() => {
@@ -373,8 +402,43 @@ const AdminMain = () => {
                                     events={weekEvents.map(calendarEventToEvent)}
                                     holidays={holidays}
                                     onVisibleRangeChange={onVisibleRangeChange}
+                                    onEventClick={handleWeekEventClick}
                                 />
                             </Box>
+                            {selectedWeekEvent && (
+                                <EventDetailModal
+                                    open
+                                    title={selectedWeekEvent.title}
+                                    description={selectedWeekEvent.description}
+                                    start={selectedWeekEvent.start}
+                                    end={selectedWeekEvent.end}
+                                    meta={[
+                                        {
+                                            label: "Type",
+                                            value:
+                                                selectedWeekEvent.status === "Booked"
+                                                    ? "Booked"
+                                                    : selectedWeekEvent.eventType === "note"
+                                                        ? "Personal Note"
+                                                        : "Unavailable",
+                                        },
+                                        {
+                                            // Same fix as the lawyer calendar's own detail modal: `status`
+                                            // is booking-machinery ("unavailable" covers both blocking
+                                            // slots and non-blocking personal notes), not a user-facing
+                                            // label — derive booking impact from event_type instead.
+                                            label: "Blocks booking",
+                                            value:
+                                                selectedWeekEvent.status === "Booked"
+                                                    ? "Yes"
+                                                    : selectedWeekEvent.eventType === "note"
+                                                        ? "No — visible to you only"
+                                                        : "Yes",
+                                        },
+                                    ]}
+                                    onClose={() => setSelectedWeekEvent(null)}
+                                />
+                            )}
                         </CardContent>
                     </Card>
 
