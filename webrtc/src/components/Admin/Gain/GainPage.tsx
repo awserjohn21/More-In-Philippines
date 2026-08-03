@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Box, Container, Typography, Chip, CircularProgress, Alert } from '@mui/material';
+import { Box, Container, Typography, Chip, CircularProgress, Alert, Skeleton } from '@mui/material';
 import BoltIcon from '@mui/icons-material/Bolt';
 import api from '../../Utils/apiClient';
 import { convertToHex, fetchMetadata } from '../../Utils/NostrUtilsGlobal';
@@ -102,8 +102,11 @@ export default function GainPage() {
     <Box sx={{ minHeight: '100vh', bgcolor: 'background.default', display: 'flex', flexDirection: 'column' }}>
       <LawyerTopBar activeTab="gain" />
       <Box sx={{ flex: 1, overflowY: 'auto' }}>
-        <Container maxWidth={false} sx={{ maxWidth: 900, py: { xs: 3, md: 4 } }}>
-          <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: '2rem', fontWeight: 500, mb: 3 }}>
+        <Container maxWidth={false} sx={{ maxWidth: 1100, py: { xs: 3, md: 4 } }}>
+          <Typography variant="caption" color="text.secondary" sx={{ textTransform: 'uppercase', letterSpacing: '0.18em' }}>
+            Payout &amp; Pro Bono
+          </Typography>
+          <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: '2.3rem', mt: 0.5, mb: 3 }}>
             Gain
           </Typography>
 
@@ -160,7 +163,11 @@ export default function GainPage() {
             description="Your 5 most recent on-chain payments."
             countLabel={paymentsLoading ? '…' : `${payments.length} payment${payments.length === 1 ? '' : 's'}`}
           >
-            {paymentsError ? (
+            {paymentsLoading ? (
+              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                {[0, 1].map((i) => <Skeleton key={i} variant="rectangular" height={46} sx={{ borderRadius: 1 }} />)}
+              </Box>
+            ) : paymentsError ? (
               <Alert severity="error">{paymentsError}</Alert>
             ) : payments.length === 0 ? (
               <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>

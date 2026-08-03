@@ -154,7 +154,7 @@ export default function MonthlyProBonoCodeManager({ lawyerId }: ProBonoManagerPr
           borderColor: "primary.light",
           pl: 1.5,
           py: 0.75,
-          bgcolor: "grey.50",
+          bgcolor: "action.hover",
           borderRadius: "0 4px 4px 0",
         }}
       >
