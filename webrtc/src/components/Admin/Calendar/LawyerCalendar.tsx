@@ -128,6 +128,12 @@ const LawyerCalendar: React.FC = () => {
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleteTargetId, setDeleteTargetId] = useState<number | null>(null);
 
+  // Edit mode for the Create/Edit Event modal — null means "creating a new
+  // event"; a real id means "editing that event" (only ever set for
+  // lawyer-created unavailable/note events, never booked or holidays — see
+  // handleEventClick). Reuses the same modal/fields rather than a second one.
+  const [editTargetId, setEditTargetId] = useState<number | null>(null);
+
   /** Fetches unavailable slots from API and Nostr, merges and sets events. */
   useEffect(() => {
     const fetchAllCalendarEvents = async () => {
@@ -208,9 +214,19 @@ const LawyerCalendar: React.FC = () => {
     return hourNum;
   };
 
-  // Handle add unavailable slot or personal note
-  const handleAddUnavailable = async () => {
-    if (!selectedStartDate || !selectedEndDate) return;
+  // Convert 24-hour to the modal's 12-hour + AM/PM fields (for pre-filling
+  // the Edit form from an existing event's real start/end time).
+  const convertTo12Hour = (hour24: number): { hour: string; period: 'AM' | 'PM' } => {
+    const period: 'AM' | 'PM' = hour24 >= 12 ? 'PM' : 'AM';
+    const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
+    return { hour: String(hour12).padStart(2, '0'), period };
+  };
+
+  // Derives the same startTime/endTime the API expects from the modal's
+  // current fields — shared by both create and update, so the two never
+  // drift out of sync with each other.
+  const computeModalTimeRange = (): { startTime: Date; endTime: Date } | null => {
+    if (!selectedStartDate || !selectedEndDate) return null;
 
     let startTime: Date;
     let endTime: Date;
@@ -233,6 +249,15 @@ const LawyerCalendar: React.FC = () => {
       endTime = new Date(selectedEndDate);
       endTime.setUTCHours(endHour24, parseInt(endMinute), 0, 0);
     }
+
+    return { startTime, endTime };
+  };
+
+  // Handle add unavailable slot or personal note
+  const handleAddUnavailable = async () => {
+    const range = computeModalTimeRange();
+    if (!range) return;
+    const { startTime, endTime } = range;
 
     // Client-side validation: ensure end time is after start time
     if (endTime <= startTime) {
@@ -278,7 +303,75 @@ const LawyerCalendar: React.FC = () => {
     }
   };
 
-  // Reset modal state
+  // Reschedule an existing lawyer-created event (unavailable/note) — real
+  // backend support already existed (PATCH /db_api/unavailable_slot/{id},
+  // its own doc comment says "(reschedule)") but had no frontend caller
+  // until now. Only start/end time can change; type/reason are fixed once
+  // created, same as the endpoint itself supports.
+  const handleUpdateUnavailable = async () => {
+    if (editTargetId === null) return;
+    const range = computeModalTimeRange();
+    if (!range) return;
+    const { startTime, endTime } = range;
+
+    if (endTime <= startTime) {
+      showAlert('End time must be after start time', 'danger');
+      return;
+    }
+
+    try {
+      await api.patch(`/db_api/unavailable_slot/${editTargetId}`, {
+        start_time: startTime.toISOString(),
+        end_time: endTime.toISOString(),
+      });
+
+      setEvents(events.map(e =>
+        e.id === editTargetId
+          ? { ...e, start_time: startTime.toISOString(), end_time: endTime.toISOString() }
+          : e
+      ));
+      setShowAddModal(false);
+
+      // Same reflection channel new/cancelled slots already use — republish
+      // under the same slot id so relays treat it as a NIP-33 replace, not a
+      // second event.
+      if (eventType === 'unavailable') {
+        void publishCalendarEvent({ id: editTargetId, startTime, endTime });
+      }
+      showAlert('Event updated successfully', 'success');
+      resetModalState();
+    } catch (err) {
+      showAlert(extractApiError(err), 'danger');
+      console.error('[LawyerCalendar] Failed to update event:', err);
+    }
+  };
+
+  // Pre-fills the Create/Edit modal's fields from a real existing event, so
+  // Edit opens on its actual current start/end/type instead of blank/"today".
+  const populateModalFromEvent = (event: CalendarEvent) => {
+    const start = new Date(event.start_time);
+    const end = new Date(event.end_time);
+    const wholeDay = start.getUTCHours() === 0 && start.getUTCMinutes() === 0
+      && end.getUTCHours() === 23 && end.getUTCMinutes() === 59;
+
+    setSelectedStartDate(new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate())));
+    setSelectedEndDate(new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate())));
+    setIsWholeDay(wholeDay);
+    setEventType(event.event_type === 'note' ? 'note' : 'unavailable');
+
+    const startParts = convertTo12Hour(start.getUTCHours());
+    setStartHour(startParts.hour);
+    setStartMinute(String(start.getUTCMinutes()).padStart(2, '0'));
+    setStartPeriod(startParts.period);
+
+    const endParts = convertTo12Hour(end.getUTCHours());
+    setEndHour(endParts.hour);
+    setEndMinute(String(end.getUTCMinutes()).padStart(2, '0'));
+    setEndPeriod(endParts.period);
+  };
+
+  // Reset modal state (also clears edit mode, so every close/cancel path
+  // returns to "create" by default without needing to repeat this elsewhere).
   const resetModalState = () => {
     setSelectedStartDate(null);
     setSelectedEndDate(null);
@@ -290,17 +383,23 @@ const LawyerCalendar: React.FC = () => {
     setEndHour('10');
     setEndMinute('00');
     setEndPeriod('AM');
+    setEditTargetId(null);
   };
 
-  // Handle event chip/row click (for delete confirmation) — the brief's month
-  // grid and day rail are click-only (no drag-to-reschedule interaction, so
-  // the old handleEventDrop/handleEventResize FullCalendar handlers are gone
-  // too, not just this one adapted).
+  // Handle event chip/row click — opens the Create/Edit modal in edit mode
+  // (pre-filled from the real event), with both Save and Cancel Event
+  // actions available from there. The brief's month grid and day rail are
+  // click-only (no drag-to-reschedule interaction, so the old
+  // handleEventDrop/handleEventResize FullCalendar handlers are gone too,
+  // not just this one adapted).
   const handleEventClick = (event: CalendarEvent) => {
-    // Only allow delete for unavailable events from the API (not booked, not Nostr-mirrored)
+    // Only lawyer-created events are editable/cancelable here — never a real
+    // client booking (a different operation, not built yet) and never a
+    // Nostr-mirrored entry (no real id on this side to PATCH/cancel).
     if (event.status === 'unavailable' && (event.source ?? 'api') === 'api') {
-      setDeleteTargetId(event.id);
-      setShowDeleteModal(true);
+      populateModalFromEvent(event);
+      setEditTargetId(event.id);
+      setShowAddModal(true);
     }
   };
 
@@ -338,6 +437,7 @@ const LawyerCalendar: React.FC = () => {
             onClick={() => {
               const now = new Date();
               const utcDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+              setEditTargetId(null);
               setSelectedStartDate(utcDate);
               setSelectedEndDate(utcDate);
               setEventType('unavailable');
@@ -433,7 +533,7 @@ const LawyerCalendar: React.FC = () => {
             resetModalState();
           }}>
             <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
-              <h3 className={styles.modalTitle}>Create Event</h3>
+              <h3 className={styles.modalTitle}>{editTargetId !== null ? 'Edit Event' : 'Create Event'}</h3>
 
               <div className={styles.formGroup}>
                 <label className={styles.label}>Event Type</label>
@@ -441,6 +541,8 @@ const LawyerCalendar: React.FC = () => {
                   className={styles.input}
                   value={eventType}
                   onChange={(e) => setEventType(e.target.value as 'unavailable' | 'note')}
+                  disabled={editTargetId !== null}
+                  title={editTargetId !== null ? "Type can't be changed after creation" : undefined}
                 >
                   <option value="unavailable">Mark Unavailable</option>
                   <option value="note">Personal Note</option>
@@ -614,6 +716,20 @@ const LawyerCalendar: React.FC = () => {
               )}
 
               <div className={styles.modalActions}>
+                {editTargetId !== null && (
+                  <button
+                    className={styles.submitButton}
+                    style={{ backgroundColor: theme.palette.error.main }}
+                    onClick={() => {
+                      setDeleteTargetId(editTargetId);
+                      setShowDeleteModal(true);
+                      setShowAddModal(false);
+                      resetModalState();
+                    }}
+                  >
+                    Cancel Event
+                  </button>
+                )}
                 <button
                   className={styles.cancelButton}
                   onClick={() => {
@@ -621,14 +737,14 @@ const LawyerCalendar: React.FC = () => {
                     resetModalState();
                   }}
                 >
-                  Cancel
+                  Close
                 </button>
                 <button
                   className={styles.submitButton}
-                  onClick={handleAddUnavailable}
+                  onClick={editTargetId !== null ? handleUpdateUnavailable : handleAddUnavailable}
                   disabled={!selectedStartDate || !selectedEndDate}
                 >
-                  Create Event
+                  {editTargetId !== null ? 'Save Changes' : 'Create Event'}
                 </button>
               </div>
             </div>
