@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id FROM public.lawyer_time_slots\n         WHERE lawyer_id = $1 AND start_time = $2 AND end_time = $3\n           AND client_id = $4 AND status = 'booked' LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Timestamptz",
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ff0c78e84752c743680e55a1d31377dfc8fb169ab6fc112a33206fe141014f5d"
+}

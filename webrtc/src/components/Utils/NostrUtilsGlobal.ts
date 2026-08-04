@@ -14,12 +14,17 @@ export const DEFAULT_RELAYS = [
   "ws://192.168.1.216:7777",
 ];
 
-/** Fetches the list of media servers from the Nostr state or localStorage. */
+/** Fallback Blossom server used when a user hasn't configured one yet (e.g. during signup). */
+export const DEFAULT_SERVERS = ["https://blossom.primal.net"];
+
+/** Fetches the list of media servers from the Nostr state, localStorage, or the default. */
 export function getServers(): string[] {
   const state = useNostrState.getState();
   const backup = JSON.parse(localStorage.getItem("servers") || "[]");
 
-  return state.servers.length > 0 ? state.servers : backup;
+  if (state.servers.length > 0) return state.servers;
+  if (backup.length > 0) return backup;
+  return DEFAULT_SERVERS;
 }
 
 /** Fetches the list of relays from the Nostr state or localStorage. */

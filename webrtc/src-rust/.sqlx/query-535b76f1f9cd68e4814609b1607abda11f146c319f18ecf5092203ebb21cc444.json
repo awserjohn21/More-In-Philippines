@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT btcpay_url,\n                  btcpay_store_id,\n                  (btcpay_api_key_enc IS NOT NULL) AS \"btcpay_configured!\"\n           FROM users WHERE npub = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "btcpay_url",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "btcpay_store_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "btcpay_configured!",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      null
+    ]
+  },
+  "hash": "535b76f1f9cd68e4814609b1607abda11f146c319f18ecf5092203ebb21cc444"
+}

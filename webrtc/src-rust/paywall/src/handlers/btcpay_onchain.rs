@@ -4,18 +4,88 @@ use actix_web::{get, post, web, HttpResponse, Responder};
 use serde_json::json;
 use sqlx::Row;
 
-use crate::config::Config;
 use crate::database::Database;
+use crate::encrypt;
 use crate::services::btcpay::{
+    BtcPayClient,
     BtcPayOnchainPayment,
     create_btcpay_onchain_payment,
     get_btcpay_onchain_payment,
     update_btcpay_onchain_received,
 };
 
+/// Build a BTCPay client for a lawyer's OWN store from their stored credentials.
+///
+/// On-chain booking invoices are now created directly on the lawyer's BTCPay instance
+/// (URL + store ID + encrypted API key on the `users` row), so funds settle straight to
+/// the lawyer — the platform never custodies or forwards them. This replaces the old
+/// shared `config.btcpay_client()` for the on-chain flow.
+///
+/// Returns a ready-to-use client, or an `HttpResponse` the caller can return verbatim if
+/// the lawyer hasn't configured on-chain payments or the key can't be decrypted.
+pub(crate) async fn lawyer_btcpay_client(db: &Database, lawyer_id: i64) -> Result<BtcPayClient, HttpResponse> {
+    let row = match sqlx::query(
+        "SELECT btcpay_url, btcpay_store_id, btcpay_api_key_enc FROM users WHERE id = $1",
+    )
+    .bind(lawyer_id)
+    .fetch_optional(&db.pool)
+    .await
+    {
+        Ok(Some(r)) => r,
+        Ok(None) => {
+            return Err(HttpResponse::NotFound()
+                .json(json!({"error": "Lawyer not found", "code": "NOT_FOUND"})));
+        }
+        Err(e) => {
+            eprintln!("DB error loading BTCPay credentials: {}", e);
+            return Err(HttpResponse::InternalServerError()
+                .json(json!({"error": "Database error", "code": "DB_ERROR"})));
+        }
+    };
+
+    let url: Option<String> = row.try_get("btcpay_url").ok().flatten();
+    let store_id: Option<String> = row.try_get("btcpay_store_id").ok().flatten();
+    let key_enc: Option<Vec<u8>> = row.try_get("btcpay_api_key_enc").ok().flatten();
+
+    let (url, store_id, key_enc) = match (url, store_id, key_enc) {
+        (Some(u), Some(s), Some(k)) if !u.trim().is_empty() && !s.trim().is_empty() && !k.is_empty() => {
+            (u.trim().to_string(), s.trim().to_string(), k)
+        }
+        _ => {
+            return Err(HttpResponse::BadRequest().json(json!({
+                "error": "This lawyer hasn't set up on-chain payments yet (their BTCPay store isn't configured).",
+                "code": "BTCPAY_NOT_CONFIGURED"
+            })));
+        }
+    };
+
+    let enc_key = match encrypt::load_key() {
+        Ok(k) => k,
+        Err(e) => {
+            eprintln!("BTCPay key load failed: {}", e);
+            return Err(HttpResponse::InternalServerError().json(json!({
+                "error": "Server is misconfigured for reading stored secrets.",
+                "code": "CRYPTO_KEY_UNAVAILABLE"
+            })));
+        }
+    };
+
+    let api_key = match encrypt::decrypt_api_key(&enc_key, &key_enc) {
+        Ok(k) => k,
+        Err(e) => {
+            eprintln!("BTCPay key decrypt failed: {}", e);
+            return Err(HttpResponse::InternalServerError().json(json!({
+                "error": "Could not read the lawyer's BTCPay credentials.",
+                "code": "CRYPTO_DECRYPT_FAILED"
+            })));
+        }
+    };
+
+    Ok(BtcPayClient::new(url, api_key, store_id))
+}
+
 #[post("/generate-onchain-payment")]
 pub async fn generate_onchain_payment(
-    config: web::Data<Config>,
     db: web::Data<Database>,
     query: web::Json<serde_json::Value>,
 ) -> impl Responder {
@@ -24,9 +94,11 @@ pub async fn generate_onchain_payment(
         _ => return HttpResponse::BadRequest().json(json!({"error": "Invalid lawyer_id"})),
     };
 
-    // Verify lawyer exists, has an onchain_address, and grab the fee.
+    // Verify lawyer exists and grab the consultation fee. On-chain readiness is no longer
+    // gated on onchain_address (dormant) — it's the lawyer's BTCPay store config, checked
+    // when we build the per-lawyer client below.
     let row = match sqlx::query(
-        "SELECT id, onchain_address, consultation_fee_sats FROM users WHERE id = $1",
+        "SELECT id, consultation_fee_sats FROM users WHERE id = $1",
     )
     .bind(lawyer_id)
     .fetch_optional(&db.pool)
@@ -40,15 +112,14 @@ pub async fn generate_onchain_payment(
         }
     };
 
-    let addr: Option<String> = row.try_get("onchain_address").ok();
-    if addr.map(|a| a.is_empty()).unwrap_or(true) {
-        return HttpResponse::BadRequest()
-            .json(json!({"error": "Lawyer has no on-chain address configured", "code": "INVALID_INPUT"}));
-    }
     let consultation_fee_sats: i32 = row.try_get("consultation_fee_sats").unwrap_or(1000);
     let return_url = query.get("return_url").and_then(|v| v.as_str()).map(|s| s.to_string());
 
-    let btcpay = config.btcpay_client();
+    // Invoice is created on the LAWYER'S OWN store — funds go directly to them.
+    let btcpay = match lawyer_btcpay_client(&db, lawyer_id).await {
+        Ok(client) => client,
+        Err(resp) => return resp,
+    };
 
     // BTCPay creates invoice + returns address in one flow
     let (btcpay_invoice_id, address, checkout_link) = match btcpay
@@ -94,7 +165,6 @@ pub async fn generate_onchain_payment(
 
 #[get("/check-onchain-payment")]
 pub async fn check_onchain_payment(
-    config: web::Data<Config>,
     db: web::Data<Database>,
     query: web::Query<std::collections::HashMap<String, String>>,
 ) -> impl Responder {
@@ -115,8 +185,12 @@ pub async fn check_onchain_payment(
     let now = chrono::Utc::now();
     let expired = now > payment.expires_at;
 
-    // Poll BTCPay for current status
-    let btcpay = config.btcpay_client();
+    // The invoice lives on the LAWYER'S OWN store, so poll their instance (not the
+    // platform's) using their stored credentials.
+    let btcpay = match lawyer_btcpay_client(&db, payment.lawyer_id as i64).await {
+        Ok(client) => client,
+        Err(resp) => return resp,
+    };
 
     match btcpay.check_onchain_invoice(&payment.btcpay_invoice_id).await {
         Ok(status) => {
@@ -251,5 +325,37 @@ pub async fn get_user_onchain_payments(
             eprintln!("DB error: {:?}", e);
             HttpResponse::InternalServerError().json(json!({"error": "Failed to fetch payments"}))
         }
+    }
+}
+
+/// Save-time connectivity probe for a lawyer's BTCPay store, called from Profile → Wallet.
+///
+/// Takes the credentials the lawyer just typed (the API key is only available client-side
+/// at entry time, since it's write-only once stored) and test-calls their BTCPay store.
+/// Always responds 200 with `{ reachable: bool, reason? }` — like `/probe-lnurl`, it warns
+/// non-blockingly so a save is never blocked by a probe failure.
+#[post("/probe-btcpay")]
+pub async fn probe_btcpay(body: web::Json<serde_json::Value>) -> impl Responder {
+    let url = body.get("btcpay_url").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let store_id = body.get("btcpay_store_id").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let api_key = body.get("btcpay_api_key").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+
+    if url.is_empty() || store_id.is_empty() || api_key.is_empty() {
+        return HttpResponse::Ok().json(json!({
+            "reachable": false,
+            "reason": "BTCPay URL, store ID, and API key are all required."
+        }));
+    }
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return HttpResponse::Ok().json(json!({
+            "reachable": false,
+            "reason": "BTCPay URL must start with http:// or https://."
+        }));
+    }
+
+    let client = BtcPayClient::new(url, api_key, store_id);
+    match client.test_connection().await {
+        Ok(()) => HttpResponse::Ok().json(json!({ "reachable": true })),
+        Err(reason) => HttpResponse::Ok().json(json!({ "reachable": false, "reason": reason })),
     }
 }
