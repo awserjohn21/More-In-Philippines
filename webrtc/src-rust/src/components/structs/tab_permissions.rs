@@ -15,7 +15,6 @@ pub const VALID_TAB_KEYS: &[&str] = &[
     "techadmin_calendar",
     "accounts",
     "logs",
-    "lawyer_cleanup",
     "tab_permissions",
 ];
 

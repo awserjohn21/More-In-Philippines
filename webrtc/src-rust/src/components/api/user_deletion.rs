@@ -19,6 +19,12 @@
 //! Class 3 tables (no FK at all, handled manually below):
 //!   lawyer_time_slots (lawyer_id, client_id), invoices (lawyer_id),
 //!   btcpay_onchain_payments (lawyer_id), tickets (lawyer_id), split_payment_sessions (lawyer_id).
+//!
+//! `split_payment_sessions` is not defined in `webrtc/db/dump.sql` or any tracked migration --
+//! it predates this repo's schema tracking and only still exists on some deployed DBs (see
+//! `db/migrations/SHARED_DB_CATCHUP.md`). Its cleanup is therefore existence-checked at
+//! runtime rather than assumed, so this cascade (and every caller of it) doesn't hard-fail on
+//! environments built fresh from the tracked schema (CI, disaster recovery, fresh dev DBs).
 
 use crate::components::errors::ApiError;
 use tracing::error;
@@ -156,13 +162,25 @@ pub async fn delete_user_cascade(
         ApiError::Db(e)
     })?;
 
-    sqlx::query!("DELETE FROM split_payment_sessions WHERE lawyer_id = $1", user_id)
-    .execute(&mut **tx)
+    let split_payment_sessions_exists: bool = sqlx::query_scalar(
+        "SELECT to_regclass('public.split_payment_sessions') IS NOT NULL",
+    )
+    .fetch_one(&mut **tx)
     .await
     .map_err(|e| {
-        error!(error = ?e, user_id, "Failed to delete split_payment_sessions");
+        error!(error = ?e, user_id, "Failed to check split_payment_sessions existence");
         ApiError::Db(e)
     })?;
+
+    if split_payment_sessions_exists {
+        sqlx::query!("DELETE FROM split_payment_sessions WHERE lawyer_id = $1", user_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(|e| {
+            error!(error = ?e, user_id, "Failed to delete split_payment_sessions");
+            ApiError::Db(e)
+        })?;
+    }
 
     sqlx::query!("DELETE FROM users WHERE id = $1", user_id)
     .execute(&mut **tx)

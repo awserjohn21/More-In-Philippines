@@ -10,4 +10,3 @@ pub mod support_ticket;
 pub mod user_invites;
 pub mod tab_permissions;
 pub mod audit_log;
-pub mod lawyer_cleanup;

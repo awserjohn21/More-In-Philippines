@@ -252,14 +252,6 @@ function Main() {
             </ProtectedRoute>
           }
         />
-        <Route 
-        path='/superadmin/cleanup' 
-        element={
-          <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin"]}>
-            <SuperAdminMain />
-          </ProtectedRoute>
-          } 
-        />
         <Route
           path='/superadmin/logs'
           element={

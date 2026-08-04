@@ -31,7 +31,6 @@ use crate::components::authentication::super_admin_auth::{verify_super_admin_log
 use crate::components::authentication::tech_admin_auth::verify_tech_admin_login;
 use crate::components::authentication::paralegal_auth::verify_paralegal_login;
 use crate::components::api::lawyer_onboarding::{list_pending, get_detail, approve_lawyer, reject_lawyer, delete_lawyer};
-use crate::components::api::lawyer_cleanup::{bulk_delete_inactive_lawyers, list_inactive_unapproved_lawyers};
 use crate::components::api::tech_admin_onboarding::{
     list_pending_tech_admins, get_tech_admin_detail, approve_tech_admin, reject_tech_admin,
     delete_tech_admin, list_tech_admins, set_head_tech_admin,
@@ -61,6 +60,7 @@ use crate::components::services::screening_inference::GemmaOnnxClient;
 use crate::components::services::screening_processor::start_screening_worker;
 use crate::components::services::affidavit_processor::start_affidavit_worker;
 use crate::components::services::ticket_sla_worker::start_sla_worker;
+use crate::components::services::lawyer_cleanup_worker::start_lawyer_cleanup_worker;
 
 /// Health check endpoint. Returns 200 with body "ok".
 /// Used by the docker-compose backend healthcheck (`curl /health`) to gate startup.
@@ -182,6 +182,10 @@ async fn main() -> std::io::Result<()> {
     // Ticket SLA flagging worker — visual-only, no external client to load, so it's
     // unconditional unlike the ML workers above.
     start_sla_worker(pool.clone());
+
+    // Automated inactive-lawyer cleanup — destructive and unattended, so unlike the SLA
+    // worker it stays off unless explicitly enabled (see AUTO_LAWYER_CLEANUP_ENABLED).
+    start_lawyer_cleanup_worker(pool.clone());
 
     // Initialize WebSocket server
     let server = WebSocketManager::new(pool.clone()).start();
@@ -340,17 +344,6 @@ async fn main() -> std::io::Result<()> {
                             .route("", web::post().to(create_invite))
                             .route("", web::get().to(list_invites))
                             .route("/{id}/revoke", web::post().to(revoke_invite))
-                    )
-
-                    // Super Admin — cleanup of long-inactive, never-approved lawyer accounts.
-                    // Deliberately NOT widened to paralegal like /superadmin/lawyers is: this is
-                    // a destructive bulk tool and the AC scopes it to Super Admin only.
-                    .service(
-                        web::scope("/superadmin/lawyer_cleanup")
-                            .wrap(from_fn(require_super_admin_role))
-                            .wrap(from_fn(bearer_auth_middleware))
-                            .route("", web::get().to(list_inactive_unapproved_lawyers))
-                            .route("/bulk_delete", web::post().to(bulk_delete_inactive_lawyers))
                     )
 
                     // Public invite lookup/redemption -- rate-limited (token-guessing/replay
