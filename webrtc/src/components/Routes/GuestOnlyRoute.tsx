@@ -15,12 +15,14 @@ const GuestOnlyRoute: React.FC<GuestOnlyRouteProps> = ({
   const location = useLocation();
   const [isGuest, setIsGuest] = useState<boolean | null>(null);
   const [role, setRole] = useState<string | null>(null);
+  const [approvalStatus, setApprovalStatus] = useState<string | null>(null);
 
   useEffect(() => {
     api
       .get(`/api/verify_bearer`)
       .then((resp) => {
         setRole(resp?.data?.role ?? null);
+        setApprovalStatus(resp?.data?.approval_status ?? null);
         setIsGuest(false);
       })
       .catch(() => setIsGuest(true));
@@ -31,7 +33,15 @@ const GuestOnlyRoute: React.FC<GuestOnlyRouteProps> = ({
   }
 
   if (!isGuest) {
-    const resolvedFallback = role === "lawyer" ? "/admin/dashboard" : fallbackPath;
+    // An approved lawyer goes to their dashboard; a lawyer who isn't approved yet
+    // (pending/rejected) goes to /profile instead — sending them to /admin/dashboard
+    // would just bounce back here via ProtectedRoute's own approval check, looping.
+    const isApprovedLawyer = role === "lawyer" && approvalStatus === "approved";
+    const resolvedFallback = isApprovedLawyer
+      ? "/admin/dashboard"
+      : role === "lawyer"
+      ? "/profile"
+      : fallbackPath;
     return (
       <Navigate
         to={resolvedFallback}

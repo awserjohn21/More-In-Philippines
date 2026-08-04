@@ -7,6 +7,7 @@ import {
     Tabs,
     Tab,
     Button,
+    Alert,
 } from "@mui/material";
 import ManageAccountsIcon from "@mui/icons-material/ManageAccounts";
 import RouterIcon from "@mui/icons-material/Router";
@@ -46,6 +47,8 @@ function Profile() {
     const [bio, setBio] = useState("");
     const [lawyerId, setLawyerId] = useState<number | null>(null);
     const [isLawyer, setIsLawyer] = useState(false);
+    const [approvalStatus, setApprovalStatus] = useState<string | null>(null);
+    const [rejectionFeedback, setRejectionFeedback] = useState<string | null>(null);
     const [banner, setBanner] = useState<string | null>(null);
     const [bannerPreview, setBannerPreview] = useState<string | null>(null);
     const [address, setAddress] = useState<string>("");
@@ -59,6 +62,8 @@ function Profile() {
                 const user = db_result.data.user;
                 setLawyerId(user.id);
                 setIsLawyer(Boolean(user.is_lawyer));
+                setApprovalStatus(user.approval_status ?? null);
+                setRejectionFeedback(user.rejection_feedback ?? null);
                 setConsultationFee(user.consultation_fee_sats ?? null);
                 setBtcpayUrl(user.btcpay_url ?? "");
                 setBtcpayStoreId(user.btcpay_store_id ?? "");
@@ -91,16 +96,34 @@ function Profile() {
         ? `${npub.slice(0, 12)}…${npub.slice(-8)}`
         : "";
 
+    // Covers all three non-approved lawyer states login.tsx can land here: needs_verification
+    // (via openVerificationTab state), and pending/rejected (via is_lawyer + approval_status,
+    // since those land on /profile with no location.state at all).
+    const isPendingLawyer = isLawyer && approvalStatus === "pending";
+    const isRejectedLawyer = isLawyer && approvalStatus === "rejected";
+    const isRestrictedLawyer = needsVerification || isPendingLawyer || isRejectedLawyer;
+
     return (
         <Box sx={{ minHeight: "100vh", bgcolor: "grey.50", py: 5 }}>
             <Box sx={{ maxWidth: 800, mx: "auto", px: { xs: 2, sm: 3 } }}>
-                <Button
-                    startIcon={<ArrowBackIcon />}
-                    onClick={() => navigate("/home")}
-                    sx={{ mb: 2, textTransform: "none", fontWeight: 600 }}
-                >
-                    Back to Home
-                </Button>
+                {isRestrictedLawyer ? (
+                    <Alert severity={isRejectedLawyer ? "error" : "warning"} sx={{ mb: 2 }}>
+                        {needsVerification &&
+                            "Verification required to access lawyer features. Complete verification below to continue."}
+                        {isPendingLawyer &&
+                            "Your account is pending Super Admin approval. Full access will be available once approved."}
+                        {isRejectedLawyer &&
+                            `Your lawyer application was rejected.${rejectionFeedback ? ` Reason: ${rejectionFeedback}` : ""}`}
+                    </Alert>
+                ) : (
+                    <Button
+                        startIcon={<ArrowBackIcon />}
+                        onClick={() => navigate("/home")}
+                        sx={{ mb: 2, textTransform: "none", fontWeight: 600 }}
+                    >
+                        Back to Home
+                    </Button>
+                )}
 
                 {/* Hero card */}
                 <Box

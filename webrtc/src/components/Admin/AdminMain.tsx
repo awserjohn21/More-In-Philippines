@@ -35,6 +35,10 @@ const AdminMain = () => {
     const [weekEvents, setWeekEvents] = useState<any[]>([])
     const { holidays, onVisibleRangeChange } = useHolidays(detectUserCountry() ?? 'PH')
     const [fetchError, setFetchError] = useState<string | null>(null)
+    // null while /db_api/user is loading; false blocks dashboard content below with a notice
+    // instead — covers an unverified lawyer (is_lawyer=false) who reaches this route directly,
+    // since ProtectedRoute's approval check alone can't tell them apart from an approved one.
+    const [isLawyer, setIsLawyer] = useState<boolean | null>(null)
     const redirectedRef = useRef(false)
 
 
@@ -90,6 +94,9 @@ const AdminMain = () => {
         const fetchUser = async () => {
             try {
                 const db_result = await api.get(`/db_api/user`)
+                // Fail open (undefined/null -> treated as verified) so a data hiccup doesn't
+                // lock out a real approved lawyer; explicit `false` is what blocks the dashboard.
+                if (mounted) setIsLawyer(db_result.data.user.is_lawyer !== false)
                 const npub = db_result.data.user.npub
                 const pubkey = convertToHex(npub)
                 const metadata = await fetchMetadata(pubkey as string)
@@ -240,6 +247,24 @@ const AdminMain = () => {
                 </Toolbar>
             </AppBar>
 
+            {isLawyer === false ? (
+                <Box sx={{ flex: 1, overflowY: "auto", py: 4 }}>
+                    <Container maxWidth="sm">
+                        <Alert severity="warning" sx={{ mb: 3 }}>
+                            Your account isn't verified as a lawyer yet, so the dashboard isn't available.
+                            Complete verification to get access.
+                        </Alert>
+                        <Button
+                            variant="contained"
+                            fullWidth
+                            onClick={() => navigate("/profile", { state: { openVerificationTab: true } })}
+                        >
+                            Go to Verification
+                        </Button>
+                    </Container>
+                </Box>
+            ) : (
+                <>
             {/* Data tickets — horizontal scroll row */}
             {!dataLoading && data && data.length > 0 && (
                 <Box
@@ -463,6 +488,8 @@ const AdminMain = () => {
                     </Card>
                 </Container>
             </Box>
+                </>
+            )}
         </Box>
     )
 }
