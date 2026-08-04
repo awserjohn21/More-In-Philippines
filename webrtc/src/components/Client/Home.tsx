@@ -26,7 +26,7 @@ import * as geohash from 'ngeohash';
 import api from '../Utils/apiClient';
 import { useGeolocation } from '../Utils/useGeolocation';
 import { DEFAULT_RELAYS } from '../Utils/NostrUtilsGlobal';
-import JoinSessionPreview, { readAlwaysShowPreference } from '../Video/JoinSessionPreview';
+import JoinSessionPreview from '../Video/JoinSessionPreview';
 
 // ── Types (Client View data contracts) ────────────────────────────────────
 // Practice-area filtering is UI-only for now — the backend has no per-lawyer
@@ -224,8 +224,7 @@ function UpcomingRibbon() {
         sx={{ fontWeight: 600, px: 3, borderRadius: 999 }}
         onClick={() => {
           if (!cons.room) return;
-          if (readAlwaysShowPreference()) setPreviewOpen(true);
-          else navigate(`/session/${cons.room}`);
+          setPreviewOpen(true);
         }}
         disabled={!cons.room}
       >
@@ -540,8 +539,7 @@ export function ConsultationCard({ consultation }: { consultation: Consultation 
             sx={{ textTransform: 'none', fontWeight: 600 }}
             onClick={() => {
               if (consultation.status === 'ready' && consultation.room) {
-                if (readAlwaysShowPreference()) setPreviewOpen(true);
-                else navigate(`/session/${consultation.room}`);
+                setPreviewOpen(true);
               }
             }}
           >

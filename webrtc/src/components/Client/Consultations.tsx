@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Box, Container, Typography, Button, Card, CardContent, Chip, Skeleton, Alert } from '@mui/material';
 import { SEED_CONSULTATIONS, ConsultationCard, type Consultation } from './Home';
 import { CollapsibleSection } from '../Utils/LawyerPrimitives';
-import JoinSessionPreview, { readAlwaysShowPreference } from '../Video/JoinSessionPreview';
+import JoinSessionPreview from '../Video/JoinSessionPreview';
 
 /** Stat tile — accent top-bar, number, label. Matches the design brief's 4-tile Bookings header row. */
 function StatTile({
@@ -63,8 +63,7 @@ function UpNextCard({ consultation }: { consultation: Consultation }) {
           disabled={!consultation.room}
           onClick={() => {
             if (!consultation.room) return;
-            if (readAlwaysShowPreference()) setPreviewOpen(true);
-            else navigate(`/session/${consultation.room}`);
+            setPreviewOpen(true);
           }}
         >
           Join now
