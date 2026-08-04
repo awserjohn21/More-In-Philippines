@@ -819,11 +819,10 @@ pub async fn get_my_bookings(
 
 /// Fetches a single booking owned by the authenticated lawyer, for the "view submission" detail page.
 pub async fn get_booking_by_id(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>,
     slot_id: web::Path<i64>,
 ) -> Result<HttpResponse, ApiError> {
-    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
     let lawyer_id = i64::from(claims.user_id);
     let id = slot_id.into_inner();
 

@@ -331,7 +331,7 @@ fn refresh_cookie_name_for_role(role: &str) -> &'static str {
 /// ever called for a route not wrapped with `bearer_auth_middleware`. Shared
 /// by the `Claims` `FromRequest` impl below and the `middleware::from_fn`
 /// role guards, which run before extraction and can't use the extractor.
-pub fn claims_from_req(req: &HttpRequest) -> Result<Claims, ApiError> {
+pub(crate) fn claims_from_req(req: &HttpRequest) -> Result<Claims, ApiError> {
     req.extensions().get::<Claims>().cloned().ok_or_else(|| {
         ApiError::Unauthorized(
             "Claims missing from request extensions — is this route wrapped with bearer_auth_middleware?".into(),

@@ -31,7 +31,7 @@ use crate::components::structs::auth::{
     UserInfo,
 };
 use crate::components::database::database_query::create_room_for_user;
-use crate::components::authentication::global_auth::{verify_challenge, get_or_create_user, issue_token, build_refresh_cookie, claims_from_req};
+use crate::components::authentication::global_auth::{verify_challenge, issue_token, build_refresh_cookie, claims_from_req};
 use crate::components::services::approval_cache::ApprovalCache;
 
 /// Whether the given user's account is Super-Admin-approved. Always hits the DB

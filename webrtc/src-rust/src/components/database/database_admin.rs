@@ -1,8 +1,7 @@
-use actix_web::{web, HttpResponse, HttpRequest, Responder};
+use actix_web::{web, HttpResponse, Responder};
 use tracing::error;
 use crate::components::errors::ApiError;
 use crate::components::structs::auth::{Claims, UserInfo};
-use crate::components::structs::auth::UserInfo;
 use crate::components::structs::database::{RoomInfo, DataInfo, RequestApproval, UpdatePaymentSettingsRequest};
 use crate::components::services::message_crypto;
 
@@ -10,12 +9,7 @@ use crate::components::services::message_crypto;
 ///
 /// Returns a JSON response containing the user's ID, npub, and lawyer status.
 /// Requires a valid Bearer token.
-pub async fn get_user_info(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
-    let claims = match claims_from_req(&req) {
-        Ok(c) => c,
-        Err(e) => return Err(ApiError::Unauthorized(e.to_string())),
-    };
-
+pub async fn get_user_info(claims: Claims, pool: web::Data<sqlx::PgPool>) -> impl Responder {
     // Select directly (not via the shared UserInfo struct) so we can include the
     // payment columns the Lightning tab prefills without touching UserInfo's other callers.
         let result = sqlx::query_as!(UserInfo,
@@ -68,15 +62,10 @@ pub async fn get_user_info(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
 /// The paywall reads these columns when generating a booking invoice. Lawyer-gated at the
 /// route level (`require_approved_lawyer_role`). Requires a valid Bearer token.
 pub async fn update_payment_settings(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>,
     body: web::Json<UpdatePaymentSettingsRequest>,
 ) -> impl Responder {
-    let claims = match claims_from_req(&req) {
-        Ok(c) => c,
-        Err(e) => return e.error_response(),
-    };
-
     // Normalise wallet: trim, and treat an empty string as "clear it" (NULL).
     let lightning_contact = body
         .lightning_contact
