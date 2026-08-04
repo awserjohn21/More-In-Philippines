@@ -171,6 +171,7 @@ export default function CounselPage() {
                           <Button
                             size="small"
                             variant="contained"
+                            color="warning"
                             sx={{ flex: 1 }}
                             onClick={() => {
                               setSentState((prev) => ({ ...prev, [c.id]: "consult" }));
