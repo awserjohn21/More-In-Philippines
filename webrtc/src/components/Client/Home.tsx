@@ -112,7 +112,11 @@ function persistCachedLawyers(lawyers: Lawyer[]) {
     // Strip the computed 'distance' field — it's location-specific and must
     // recalculate on every mount based on the current user's geohash. Caching
     // stale distances breaks sorting for users who travel or reload the page.
-    const safe = lawyers.map(({ distance, ...l }) => l);
+    const safe = lawyers.map(l => {
+      const copy = { ...l };
+      delete copy.distance;
+      return copy;
+    });
     sessionStorage.setItem(LAWYERS_CACHE_KEY, JSON.stringify(safe));
   } catch {
     // sessionStorage unavailable/full — cache is a pure optimization, safe to skip
@@ -163,7 +167,6 @@ export const SEED_CONSULTATIONS: Consultation[] = [
 
 /** Upcoming consultation ribbon — fixed teal brand bar, doesn't invert in dark mode (matches the top bar). */
 function UpcomingRibbon() {
-  const navigate = useNavigate();
   const [previewOpen, setPreviewOpen] = useState(false);
   if (!SEED_CONSULTATIONS.length || SEED_CONSULTATIONS[0].status !== 'ready') {
     return null;
@@ -455,7 +458,6 @@ export const STATUS_META: Record<Consultation['status'], { label: string; color:
 
 /** Consultation card — solid accent top-bar keyed to status, status chip, avatar medallion. */
 export function ConsultationCard({ consultation }: { consultation: Consultation }) {
-  const navigate = useNavigate();
   const [previewOpen, setPreviewOpen] = useState(false);
   const meta = STATUS_META[consultation.status];
   const accentSx = meta.color === 'default'

@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Box, Container, Typography, Button, Card, CardContent, Chip, Skeleton, Alert } from '@mui/material';
+import { Box, Container, Typography, Button, Card, CardContent, Chip } from '@mui/material';
 import { SEED_CONSULTATIONS, ConsultationCard, type Consultation } from './Home';
 import { CollapsibleSection } from '../Utils/LawyerPrimitives';
 import JoinSessionPreview from '../Video/JoinSessionPreview';
@@ -28,7 +27,6 @@ function StatTile({
 /** Wide highlight card for the next ready-to-join session — distinct from the Dashboard's ribbon
  *  per the design brief: a left-accent-bordered card rather than a full-width teal bar. */
 function UpNextCard({ consultation }: { consultation: Consultation }) {
-  const navigate = useNavigate();
   const [previewOpen, setPreviewOpen] = useState(false);
   return (
     <Card data-testid="upnext-card" sx={{ mb: 4, borderLeft: '4px solid', borderLeftColor: 'primary.main' }}>
