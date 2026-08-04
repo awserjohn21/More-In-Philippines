@@ -437,13 +437,45 @@ function SessionPage() {
       {!showModal && !isCheckingCapacity && clientAuthStatus !== "unauthenticated" && (
         <Box
           className={`session-shell ${isChatOpen ? "session-shell--chat-open" : ""}`}
-          sx={{ minHeight: "100vh", bgcolor: "grey.50" }}
+          // Fixed 3-band room shell (header / body / controls) — the room never
+          // scrolls as a page; overflow is owned by the body band below.
+          sx={{ position: "fixed", inset: 0, display: "flex", flexDirection: "column", overflow: "hidden", bgcolor: "grey.50" }}
         >
           <ChatSidebar userName={username} onOpenChange={setIsChatOpen} forceOpen={chatForceOpen} />
           {role === "admin" && <AdminSidebar />}
 
+          {/* ── Band 1: header (52px) ─────────────────────────────── */}
           <Box
             sx={{
+              height: 52,
+              flexShrink: 0,
+              display: "flex",
+              alignItems: "center",
+              gap: 1,
+              px: { xs: 2, sm: 3 },
+              bgcolor: "background.paper",
+              borderBottom: "1px solid",
+              borderColor: "divider",
+            }}
+          >
+            <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+              Session
+            </Typography>
+            <Chip label={`Room ${room}`} size="small" />
+            {isInCall && (
+              <Chip label={formatElapsed(elapsedSeconds)} size="small" color="primary" variant="outlined" />
+            )}
+            <Typography variant="caption" color="text.secondary" sx={{ ml: "auto" }}>
+              You: {username}
+            </Typography>
+          </Box>
+
+          {/* ── Band 2: body — stage + right panel ────────────────── */}
+          <Box
+            sx={{
+              flex: 1,
+              minHeight: 0,
+              overflow: "auto",
               display: "flex",
               flexDirection: { xs: "column", lg: "row" },
               gap: 2,
@@ -452,19 +484,6 @@ function SessionPage() {
           >
             {/* Editor column */}
             <Box sx={{ flexGrow: isScreenSharing ? 1 : 2, flexShrink: 1, flexBasis: 0, minWidth: 0, transition: "flex-grow 0.35s ease" }}>
-              {/* Session header */}
-              <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 2, flexWrap: "wrap" }}>
-                <Typography variant="h6" sx={{ fontWeight: 700 }}>
-                  Session
-                </Typography>
-                <Chip label={`Room ${room}`} size="small" />
-                {isInCall && (
-                  <Chip label={formatElapsed(elapsedSeconds)} size="small" color="primary" variant="outlined" />
-                )}
-                <Typography variant="caption" color="text.secondary">
-                  You: {username}
-                </Typography>
-              </Box>
               <QuillEditor />
             </Box>
 
@@ -486,6 +505,27 @@ function SessionPage() {
                 }
                 onScreenShareChange={(sharing) => { setChatForceOpen(sharing); setIsScreenSharing(sharing); }}
               />
+            </Box>
+
+            {/* Right panel (320px) — reserved slot for the Chat/People/Documents
+                tabs. Empty this phase: ChatSidebar and QuillEditor stay where
+                they are until those tabs are built, so layout and sync bugs
+                remain distinguishable. Desktop-only; mobile gets a bottom sheet. */}
+            <Box
+              sx={{
+                display: { xs: "none", lg: "flex" },
+                width: 320,
+                flexShrink: 0,
+                alignItems: "flex-start",
+                justifyContent: "center",
+                pt: 1,
+                borderLeft: "1px solid",
+                borderColor: "divider",
+              }}
+            >
+              <Typography variant="caption" color="text.disabled">
+                Chat · People · Documents
+              </Typography>
             </Box>
           </Box>
         </Box>
