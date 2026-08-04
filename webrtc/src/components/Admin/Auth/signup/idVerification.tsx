@@ -6,6 +6,7 @@ import api, { extractApiError } from "../../../Utils/apiClient";
 import { SignupProps } from "../../../Props/SignupProps";
 import {useIdState, useAffidavitState} from "../../../States/AuthStates"
 import { showAlert } from "../../../Utils/AlertContext";
+import { validateAndCompress } from "../../../Utils/imageUtils";
 
 
 /**
@@ -30,15 +31,17 @@ const IdVerification = ({onNext, onPrev}: SignupProps) => {
     const [qrImage, setQrImage] = useState("");
     const [submitting, setSubmitting] = useState(false);
 
-    /** Reads selected file as data URL and holds it locally (does not touch formData.id). */
-    const handleImageUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
+    /** Validates + compresses the selected file and holds it locally (does not touch formData.id). */
+    const handleImageUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
         const file = event.target.files?.[0];
-        if (file) {
-            const reader = new FileReader();
-            reader.onload = () => {
-                setQrImage(reader.result as string);
-            };
-            reader.readAsDataURL(file);
+        if (!file) return;
+        try {
+            const dataUrl = await validateAndCompress(file, "idCard");
+            setQrImage(dataUrl);
+        } catch (err) {
+            showAlert(err instanceof Error ? err.message : "Failed to process image", "danger");
+        } finally {
+            event.target.value = "";
         }
     };
 
@@ -86,15 +89,17 @@ const IdVerification = ({onNext, onPrev}: SignupProps) => {
 
     /** Uploads the ID card photo directly as the face-match reference photo — for
      * lawyers without an IBP QR code to scan (non-PH lawyers, or IBP unavailable). */
-    const handleSelfUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const handleSelfUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
         const file = event.target.files?.[0];
-        if (file) {
-            const reader = new FileReader();
-            reader.onload = () => {
-                setFormData('id', reader.result as string);
-                onNext();
-            };
-            reader.readAsDataURL(file);
+        if (!file) return;
+        try {
+            const dataUrl = await validateAndCompress(file, "idCard");
+            setFormData('id', dataUrl);
+            onNext();
+        } catch (err) {
+            showAlert(err instanceof Error ? err.message : "Failed to process image", "danger");
+        } finally {
+            event.target.value = "";
         }
     };
 
@@ -134,7 +139,7 @@ const IdVerification = ({onNext, onPrev}: SignupProps) => {
                             <>
                                 <QrCodeScannerIcon sx={{ fontSize: 36, color: "text.disabled" }} />
                                 <Typography variant="body2" color="text.secondary">Click to upload</Typography>
-                                <Typography variant="caption" color="text.disabled">JPEG or PNG</Typography>
+                                <Typography variant="caption" color="text.disabled">JPEG or PNG, max 10MB</Typography>
                             </>
                         )}
                         <input id="ibp_qr" type="file" accept="image/*" hidden onChange={handleImageUpload} />
