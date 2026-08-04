@@ -109,15 +109,10 @@ function loadCachedLawyers(): Lawyer[] {
 
 function persistCachedLawyers(lawyers: Lawyer[]) {
   try {
-    // JSON has no representation for Infinity — it silently serializes to
-    // null, which would later pass a naive `!== undefined` check and crash
-    // `.toFixed()` on read. Strip non-finite distances before caching so a
-    // lawyer with no geohash round-trips as "no distance" (undefined), not null.
-    const safe = lawyers.map(l =>
-      typeof l.distance === 'number' && !isFinite(l.distance)
-        ? { ...l, distance: undefined }
-        : l
-    );
+    // Strip the computed 'distance' field — it's location-specific and must
+    // recalculate on every mount based on the current user's geohash. Caching
+    // stale distances breaks sorting for users who travel or reload the page.
+    const safe = lawyers.map(({ distance, ...l }) => l);
     sessionStorage.setItem(LAWYERS_CACHE_KEY, JSON.stringify(safe));
   } catch {
     // sessionStorage unavailable/full — cache is a pure optimization, safe to skip
