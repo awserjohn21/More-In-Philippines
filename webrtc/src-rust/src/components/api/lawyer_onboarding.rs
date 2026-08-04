@@ -6,6 +6,7 @@ use base64::{engine::general_purpose, Engine as _};
 use chrono::Utc;
 
 use crate::components::api::aws::presign_document_key;
+use crate::components::api::user_deletion::delete_user_cascade;
 use crate::components::errors::ApiError;
 use crate::components::services::badge_generator::generate_badge_image;
 use crate::components::structs::auth::{
@@ -325,8 +326,9 @@ pub async fn approve_lawyer(
 
 /// DELETE /api/superadmin/lawyers/{npub}/delete
 ///
-/// rooms.room_id references users.id without CASCADE, so we must delete the
-/// rooms row first inside a transaction before removing the user.
+/// Deletion order for dependent data is centralized in `user_deletion::delete_user_cascade`
+/// (many tables reference `users` with no ON DELETE action, or with no FK at all) so this
+/// path and the bulk-cleanup path can never drift.
 pub async fn delete_lawyer(
     _req: HttpRequest,
     pool: web::Data<PgPool>,
@@ -356,23 +358,7 @@ pub async fn delete_lawyer(
         }
     };
 
-    // Remove the rooms row (no CASCADE on rooms_users_fk)
-    sqlx::query!("DELETE FROM rooms WHERE room_id = $1", user_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| {
-            error!(error = ?e, user_id, "DB error deleting room for lawyer");
-            ApiError::Db(e)
-        })?;
-
-    // Delete the user (all other FK constraints on users.id have CASCADE or SET NULL)
-    sqlx::query!("DELETE FROM users WHERE id = $1", user_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| {
-            error!(error = ?e, user_id, "DB error deleting lawyer");
-            ApiError::Db(e)
-        })?;
+    delete_user_cascade(&mut tx, user_id).await?;
 
     tx.commit().await.map_err(|e| {
         error!(error = ?e, "DB error committing delete");

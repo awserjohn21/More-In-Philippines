@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE support_tickets SET escalated_by_tech_admin_id = NULL WHERE escalated_by_tech_admin_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8c0b85fec19aed73343573d7f26668b9b7e07cce4ce4028e58ba810f7ddcf912"
+}

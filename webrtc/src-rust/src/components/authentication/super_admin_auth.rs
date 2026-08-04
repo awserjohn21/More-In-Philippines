@@ -76,7 +76,7 @@ pub async fn verify_super_admin_login(
 
     let user = sqlx::query_as!(
         UserInfo,
-        "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url FROM users WHERE npub = $1",
+        "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats, onchain_address FROM users WHERE npub = $1",
         form.npub
     )
     .fetch_optional(pool.get_ref())

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE persona_tab_permissions SET updated_by_user_id = NULL WHERE updated_by_user_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "cd20f4d5378fa4026eee6fd350668b1bf1603fbffa7504f4d0c129dbeb9e4190"
+}

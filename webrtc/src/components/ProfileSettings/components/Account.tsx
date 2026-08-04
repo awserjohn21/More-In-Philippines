@@ -6,12 +6,16 @@ import {
   Button,
   Avatar,
   Stack,
+  IconButton,
 } from "@mui/material";
+import ContentCopyIcon from "@mui/icons-material/ContentCopy";
+import CheckIcon from "@mui/icons-material/Check";
 import axios from "axios";
 import api from "../../Utils/apiClient";
 import { API_URL } from "../../../config/api";
-import { publishMetadata, uploadBlossom } from "../../Utils/NostrUtilsMan";
-import { publishMetadataExtension, uploadBlossomExt } from "../../Utils/NostrUtilsExt";
+import { publishMetadata } from "../../Utils/NostrUtilsMan";
+import { publishMetadataExtension } from "../../Utils/NostrUtilsExt";
+import { uploadMedia } from "../../Utils/mediaUpload";
 import { useNostrState } from "../../States/NostrStates";
 import { showAlert } from "../../Utils/AlertContext";
 
@@ -26,12 +30,13 @@ interface Props {
   setBanner: (v: string | null) => void;
   bannerPreview: string | null;
   setBannerPreview: (v: string | null) => void;
+  /** Read-only here: kept so saving the profile doesn't wipe lud16 (edited in the Lightning tab). */
   lnUrl: string;
-  setLnUrl: (v: string) => void;
   bio: string;
   setBio: (v: string) => void;
   address: string;
   setAddress: (v: string) => void;
+  npub: string;
 }
 
 const defaultProfilePic = "https://i.pinimg.com/736x/90/05/ef/9005ef6f70bb2a49db4c7c60e0185d3e.jpg";
@@ -52,13 +57,20 @@ export default function AccountSettings({
   bio,
   setBio,
   lnUrl,
-  setLnUrl,
   address,
   setAddress,
+  npub,
 }: Props) {
   const { serverType } = useNostrState();
   const [file, setFile] = useState<File | null>(null);
   const [bannerFile, setBannerFile] = useState<File | null>(null);
+  const [npubCopied, setNpubCopied] = useState(false);
+
+  const copyNpub = () => {
+    navigator.clipboard.writeText(npub);
+    setNpubCopied(true);
+    setTimeout(() => setNpubCopied(false), 1500);
+  };
 
   const profileInputRef = useRef<HTMLInputElement>(null);
   const bannerInputRef = useRef<HTMLInputElement>(null);
@@ -97,15 +109,11 @@ export default function AccountSettings({
       const signerType = accountInfo.signerType;
 
       if (file) {
-        if (serverType === "blossom" && signerType === "nip-07") uploadedUrl = await uploadBlossomExt(file);
-        else if (serverType === "blossom" && signerType === "nsec") uploadedUrl = await uploadBlossom(file, accountInfo.nsec);
-        else if (serverType === "s3") uploadedUrl = await uploadS3(file);
+        uploadedUrl = serverType === "s3" ? await uploadS3(file) : await uploadMedia(file);
       }
 
       if (bannerFile) {
-        if (serverType === "blossom" && signerType === "nip-07") uploadedBanner = await uploadBlossomExt(bannerFile);
-        else if (serverType === "blossom" && signerType === "nsec") uploadedBanner = await uploadBlossom(bannerFile, accountInfo.nsec);
-        else if (serverType === "s3") uploadedBanner = await uploadS3(bannerFile);
+        uploadedBanner = serverType === "s3" ? await uploadS3(bannerFile) : await uploadMedia(bannerFile);
       }
 
       let geocode;
@@ -232,13 +240,50 @@ export default function AccountSettings({
           fullWidth
           size="small"
         />
-        <TextField
-          label="Lightning URL"
-          value={lnUrl}
-          onChange={(e) => setLnUrl(e.target.value)}
-          fullWidth
-          size="small"
-        />
+        {/* Public key (npub) — read-only identity, copyable */}
+        <Box>
+          <Typography
+            variant="caption"
+            sx={{
+              fontWeight: 600,
+              textTransform: "uppercase",
+              letterSpacing: 0.5,
+              color: "text.secondary",
+              display: "block",
+              mb: 1,
+            }}
+          >
+            Public Key (npub)
+          </Typography>
+          <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
+            <TextField
+              value={npub}
+              fullWidth
+              size="small"
+              slotProps={{
+                input: {
+                  readOnly: true,
+                  style: { fontFamily: "monospace", fontSize: "0.78rem" },
+                },
+              }}
+            />
+            <IconButton
+              onClick={copyNpub}
+              size="small"
+              sx={{
+                border: "1px solid",
+                borderColor: npubCopied ? "success.main" : "divider",
+                borderRadius: 1,
+                px: 1.5,
+                flexShrink: 0,
+                color: npubCopied ? "success.main" : "text.secondary",
+                transition: "color 200ms, border-color 200ms",
+              }}
+            >
+              {npubCopied ? <CheckIcon fontSize="small" /> : <ContentCopyIcon fontSize="small" />}
+            </IconButton>
+          </Box>
+        </Box>
 
         <Button
           type="submit"

@@ -5,6 +5,7 @@ import { showAlert } from "./AlertContext";
 
 
 import { useNostrState } from "../States/NostrStates";
+import { DEFAULT_SERVERS } from "./NostrUtilsGlobal";
 
 const pool = new SimplePool();
 /** Default Nostr relays for manual connection. */
@@ -23,7 +24,9 @@ const BACKUP_SERVERS = JSON.parse(localStorage.getItem("servers") || "[]");
 const serversToUse: string[] =
   PRIMARY_SERVERS && PRIMARY_SERVERS.length > 0
     ? PRIMARY_SERVERS
-    : BACKUP_SERVERS;
+    : BACKUP_SERVERS.length > 0
+      ? BACKUP_SERVERS
+      : DEFAULT_SERVERS;
 
 const PRIMARY_RELAYS = useNostrState.getState().relays;
 const BACKUP_RELAYS = JSON.parse(localStorage.getItem("relays") || "[]");

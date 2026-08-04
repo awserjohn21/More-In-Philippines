@@ -8,7 +8,7 @@ use std::time::Duration;
 
 // ==================== BTCPay API Response Types ====================
 
-#[derive(Deserialize, Debug)]
+/*#[derive(Deserialize, Debug)]
 pub struct BtcPayLightningInvoice {
     pub id: String,
     #[serde(rename = "BOLT11")]
@@ -17,7 +17,7 @@ pub struct BtcPayLightningInvoice {
     pub payment_hash: String,
     pub status: String,
     pub amount: String,
-}
+}*/
 
 #[derive(Deserialize, Debug)]
 pub struct BtcPayLightningStatus {
@@ -89,29 +89,88 @@ impl BtcPayClient {
         format!("token {}", self.api_key)
     }
 
+    /// Lightweight credential/connectivity check for the Wallet settings probe: GET the
+    /// store via the Greenfield API. Success means the URL, store ID, and API key line up.
+    /// Returns a user-facing reason on failure (never leaks the key).
+    pub async fn test_connection(&self) -> Result<(), String> {
+        let url = format!("{}/api/v1/stores/{}", self.base_url, self.store_id);
+        let response = self.http_client
+            .get(&url)
+            .header("Authorization", self.auth_header())
+            .send()
+            .await
+            .map_err(|e| format!("Could not reach BTCPay at {}: {}", self.base_url, e))?;
+
+        match response.status().as_u16() {
+            200..=299 => Ok(()),
+            401 | 403 => Err("BTCPay rejected the API key (check the key and its store permissions).".to_string()),
+            404 => Err("Store not found on this BTCPay instance (check the store ID and URL).".to_string()),
+            other => Err(format!("BTCPay returned HTTP {}.", other)),
+        }
+    }
+
     // ==================== Lightning Methods ====================
+
+    /// Fetch the BOLT11 for a created invoice, for inline QR display.
+    /// For the Lightning payment method BTCPay returns the bolt11 in `destination`.
+    pub async fn fetch_invoice_bolt11(&self, invoice_id: &str) -> Result<String, String> {
+        let url = format!(
+            "{}/api/v1/stores/{}/invoices/{}/payment-methods",
+            self.base_url, self.store_id, invoice_id
+        );
+        let response = self.http_client
+            .get(&url)
+            .header("Authorization", self.auth_header())
+            .send()
+            .await
+            .map_err(|e| format!("Failed to get payment methods: {}", e))?;
+        if !response.status().is_success() {
+            return Err(format!("BTCPay payment methods error {}", response.status()));
+        }
+        let methods: Vec<BtcPayPaymentMethod> = response.json().await
+            .map_err(|e| format!("Failed to parse payment methods: {}", e))?;
+        methods.into_iter()
+            .find(|m| m.payment_method_id == "BTC-LN" || m.payment_method_id == "BTC_LightningLike")
+            .map(|m| m.destination)
+            .ok_or_else(|| "No Lightning payment method found".to_string())
+    }
+
 
     pub async fn create_lightning_invoice(
         &self,
         amount_sats: i32,
         description: &str,
         expiry_seconds: u32,
-    ) -> Result<(String, String), String> {
+        redirect_url: Option <&str>
+    ) -> Result<(String, String, String), String> {
         let url = format!(
-            "{}/api/v1/stores/{}/lightning/BTC/invoices",
+            "{}/api/v1/stores/{}/invoices",
             self.base_url, self.store_id
         );
 
-        let amount_msats = (amount_sats as i64) * 1000;
+        let amount_btc = amount_sats as f64 / 100_000_000.0; //BTCPay redirect uses internal lightning API that needs BTC instead of milisats (bare Lightning uses milisats)
+
+        let mut checkout = json!({
+            // "BTC-LN" is the modern Lightning payment-method id; older BTCPay builds
+            // use "BTC_LightningLike". Verify against the target instance.
+            "paymentMethods": ["BTC-LN"],
+            "expirationMinutes": (expiry_seconds / 60).max(1),
+            "redirectAutomatically": true
+        });
+        if let Some(r) = redirect_url {
+            checkout["redirectURL"] = json!(r);
+        }
 
         let response = self.http_client
             .post(&url)
             .header("Authorization", self.auth_header())
             .header("Content-Type", "application/json")
             .json(&json!({
-                "amount": amount_msats.to_string(),
-                "description": description,
-                "expiry": expiry_seconds
+                "amount": format!("{:.8}", amount_btc),
+                "currency": "BTC",
+                "metadata": {"description": description },
+                "expiry": expiry_seconds,
+                "checkout": checkout
             }))
             .send()
             .await
@@ -123,23 +182,25 @@ impl BtcPayClient {
             return Err(format!("BTCPay Lightning invoice error {}: {}", status, body));
         }
 
-        let invoice: BtcPayLightningInvoice = response.json().await
+        let invoice: BtcPayInvoice = response.json().await
             .map_err(|e| format!("Failed to parse Lightning invoice: {}", e))?;
 
-        // FIX: guard slice to avoid panic if hash is short
-        let preview = &invoice.payment_hash[..invoice.payment_hash.len().min(16)];
-        println!("✅ BTCPay Lightning invoice created: {}...", preview);
+        let checkout_link = invoice.checkout_link.clone().unwrap_or_default();
+        println!("✅ BTCPay Lightning invoice created: {} {}...", invoice.id, checkout_link);
 
-        Ok((invoice.bolt11, invoice.payment_hash))
+        // NEW: fetch payment methods to get the BOLT11 for inline QR display
+        let bolt11 = self.fetch_invoice_bolt11(&invoice.id).await.unwrap_or_default();
+
+        Ok((invoice.id, checkout_link, bolt11))
     }
 
     pub async fn check_lightning_invoice(
         &self,
-        payment_hash: &str,
+        invoice_id: &str,
     ) -> Result<BtcPayLightningStatus, String> {
         let url = format!(
-            "{}/api/v1/stores/{}/lightning/BTC/invoices/{}",
-            self.base_url, self.store_id, payment_hash
+            "{}/api/v1/stores/{}/invoices/{}",
+            self.base_url, self.store_id, invoice_id
         );
 
         let response = self.http_client
@@ -155,8 +216,15 @@ impl BtcPayClient {
             return Err(format!("BTCPay status check error {}: {}", status, body));
         }
 
-        response.json::<BtcPayLightningStatus>().await
-            .map_err(|e| format!("Failed to parse Lightning status: {}", e))
+        let invoice: BtcPayInvoice = response.json().await
+            .map_err(|e| format!("Failed to parse Lightning status: {}", e))?;
+
+        Ok(BtcPayLightningStatus {
+            id: invoice.id,
+            status: invoice.status,
+            bolt11: None,
+            amount_received: None,
+        })
     }
 
     pub async fn pay_lightning_invoice(
@@ -199,23 +267,34 @@ impl BtcPayClient {
 
     // ==================== On-chain Methods ====================
 
-    pub async fn create_onchain_invoice(&self) -> Result<(String, String), String> {
+    pub async fn create_onchain_invoice(
+        &self,
+        amount_sats: i32,
+        redirect_url: Option<&str>
+    ) -> Result<(String, String, String), String> {
         let url = format!(
             "{}/api/v1/stores/{}/invoices",
             self.base_url, self.store_id
         );
+        let amount_btc = amount_sats as f64 / 100_000_000.0;
+
+        let mut checkout = json!({
+            "paymentMethods": ["BTC-CHAIN"],
+            "expirationMinutes": 1440, //24 hours
+            "redirectAutomatically": true
+        });
+        if let Some(r) = redirect_url {
+            checkout["redirectURL"] = json!(r);
+        }
 
         let response = self.http_client
             .post(&url)
             .header("Authorization", self.auth_header())
             .header("Content-Type", "application/json")
             .json(&json!({
-                "amount": 0.0001,
+                "amount": format!("{:.8}", amount_btc),
                 "currency": "BTC",
-                "checkout": {
-                    "paymentMethods": ["BTC"],
-                    "expirationMinutes": 1440
-                }
+                "checkout": checkout
             }))
             .send()
             .await
@@ -231,14 +310,15 @@ impl BtcPayClient {
             .map_err(|e| format!("Failed to parse invoice: {}", e))?;
 
         let invoice_id = invoice.id.clone();
+        let checkout_link = invoice.checkout_link.clone().unwrap_or_default();
 
         tokio::time::sleep(Duration::from_millis(500)).await;
 
         let address = self.get_onchain_address(&invoice_id).await?;
 
-        println!("✅ BTCPay on-chain invoice {} → address {}", invoice_id, address);
+        println!("✅ BTCPay on-chain invoice {} → address {} → {}", invoice_id, address, checkout_link);
 
-        Ok((invoice_id, address))
+        Ok((invoice_id, address,checkout_link))
     }
 
     pub async fn get_onchain_address(&self, invoice_id: &str) -> Result<String, String> {
@@ -588,11 +668,17 @@ pub async fn create_btcpay_onchain_payment(
     address: String,
     expires_at: chrono::DateTime<chrono::Utc>,
 ) -> Result<i32, sqlx::Error> {
+    // NOTE: `forwarded = TRUE` at creation is intentional. On-chain payments now land
+    // directly in the lawyer's OWN BTCPay store (the invoice is created there), so there
+    // is nothing for the platform to forward. Marking the row forwarded keeps the
+    // custodial `onchain_payment_forwarder` loop from ever picking it up and paying the
+    // lawyer a second time out of the platform wallet. Legacy platform-store rows (if any)
+    // predate this and remain forwarded = FALSE so they still forward correctly.
     let result = sqlx::query(
         r#"
-        INSERT INTO btcpay_onchain_payments 
+        INSERT INTO btcpay_onchain_payments
         (lawyer_id, btcpay_invoice_id, address, paid, forwarded, created_at, expires_at)
-        VALUES ($1, $2, $3, FALSE, FALSE, CURRENT_TIMESTAMP, $4)
+        VALUES ($1, $2, $3, FALSE, TRUE, CURRENT_TIMESTAMP, $4)
         RETURNING id
         "#
     )
@@ -622,7 +708,9 @@ pub async fn update_btcpay_onchain_received(
             amount_received_sats = $2,
             platform_fee_sats = $3,
             lawyer_amount_sats = $4,
-            paid = $5,
+            -- Never downgrade a settled payment: a transient "not settled yet"
+            -- read from BTCPay must not flip an already-paid row back to FALSE.
+            paid = (paid OR $5),
             paid_at = CASE WHEN $5 = TRUE AND paid_at IS NULL THEN CURRENT_TIMESTAMP ELSE paid_at END
         WHERE id = $6
         "#
@@ -821,6 +909,7 @@ pub async fn select_forwardable_lightning_invoices(
         FROM invoices
         WHERE paid = TRUE
           AND forwarded_to_lawyer = FALSE
+          AND verify_url IS NULL
           AND COALESCE(forward_attempts, 0) < 5
         ORDER BY created_at ASC
         LIMIT 10
@@ -842,37 +931,26 @@ pub async fn select_forwardable_lightning_invoices(
         .collect())
 }
 
-/// Forward Lightning payment to lawyer.
+/// A BOLT11 invoice minted by an external LNURL / Lightning-Address wallet, plus its
+/// optional LUD-21 `verify` URL (present only when the wallet supports LUD-21).
+pub struct LnurlInvoice {
+    pub pr: String,
+    pub verify: Option<String>,
+}
+
+/// Resolve a lawyer's lud16 / LNURL / raw-URL wallet, fetch its LNURL-pay metadata,
+/// and request a BOLT11 for `amount_sats`. Reads both `pr` (the invoice) and the
+/// LUD-21 `verify` URL from the callback response.
 ///
-/// FIX: no longer uses crate::utils::to_lnurl_endpoint (Lightning Address only).
-/// Now uses resolve_lnurl_endpoint which handles all three wallet formats:
-///   - Lightning Address:  user@domain.com
-///   - LNURL bech32:       lnurl1dp68...
-///   - Raw HTTPS URL:      https://domain/lnurlp/user
-pub async fn forward_lightning_to_lawyer(
-    btcpay: &BtcPayClient,
+/// Shared LNURL client for both flows:
+///   - direct non-custodial: the client pays the returned `pr`, confirmed via `verify`
+///   - custodial forwarder (`forward_lightning_to_lawyer`): ignores `verify`
+pub async fn lnurl_request_invoice(
     http_client: &reqwest::Client,
-    db: &Pool<Postgres>,
-    invoice_id: i32,
     lawyer_wallet: &str,
     amount_sats: i32,
-) -> Result<(), String> {
-    println!("🔄 Forwarding {} sats to lawyer wallet: {}", amount_sats, lawyer_wallet);
-
-    // Claim the invoice before doing any network work. This increments the
-    // attempt counter (so every failure path counts toward the retry cap) and
-    // skips the forward if the row was already forwarded — no double-pay.
-    if !claim_lightning_forward(db, invoice_id)
-        .await
-        .map_err(|e| format!("Failed to claim invoice {} for forwarding: {}", invoice_id, e))?
-    {
-        println!("↩️  Invoice {} already forwarded — skipping", invoice_id);
-        return Ok(());
-    }
-
+) -> Result<LnurlInvoice, String> {
     let endpoint = resolve_lnurl_endpoint(lawyer_wallet)?;
-    println!("🌐 Resolved LNURL endpoint: {}", endpoint);
-
     let msats = amount_sats as i64 * 1000;
 
     // Step 1: Fetch LNURL pay metadata
@@ -948,10 +1026,83 @@ pub async fn forward_lightning_to_lawyer(
             &inv_body[..inv_body.len().min(120)])
     })?;
 
-    let lawyer_bolt11 = inv_json.get("pr")
+    let pr = inv_json.get("pr")
         .and_then(|v| v.as_str())
         .ok_or_else(|| format!("LNURL callback missing 'pr' field. Got: {}", inv_json))?
         .to_string();
+
+    // LUD-21: the callback response carries a `verify` URL when the wallet supports it.
+    let verify = inv_json.get("verify")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
+    Ok(LnurlInvoice { pr, verify })
+}
+
+/// Poll a LUD-21 `verify` URL to learn whether the lawyer's invoice has settled.
+/// Non-custodial confirmation: we never hold the funds, we just ask the lawyer's
+/// wallet whether it was paid. Returns Ok(true) once the response reports `settled`.
+pub async fn check_lnurl_verify(
+    http_client: &reqwest::Client,
+    verify_url: &str,
+) -> Result<bool, String> {
+    let resp = http_client
+        .get(verify_url)
+        .send()
+        .await
+        .map_err(|e| format!("Failed to reach verify URL '{}': {}", verify_url, e))?;
+
+    let status = resp.status();
+    let body = resp.text().await.unwrap_or_default();
+
+    if !status.is_success() {
+        return Err(format!(
+            "verify URL returned HTTP {}: {}",
+            status,
+            &body[..body.len().min(200)]
+        ));
+    }
+
+    let json: serde_json::Value = serde_json::from_str(&body).map_err(|_| {
+        format!("verify URL did not return JSON: '{}'", &body[..body.len().min(120)])
+    })?;
+
+    Ok(json.get("settled").and_then(|v| v.as_bool()).unwrap_or(false))
+}
+
+/// Forward Lightning payment to lawyer.
+///
+/// FIX: no longer uses crate::utils::to_lnurl_endpoint (Lightning Address only).
+/// Now uses resolve_lnurl_endpoint which handles all three wallet formats:
+///   - Lightning Address:  user@domain.com
+///   - LNURL bech32:       lnurl1dp68...
+///   - Raw HTTPS URL:      https://domain/lnurlp/user
+pub async fn forward_lightning_to_lawyer(
+    btcpay: &BtcPayClient,
+    http_client: &reqwest::Client,
+    db: &Pool<Postgres>,
+    invoice_id: i32,
+    lawyer_wallet: &str,
+    amount_sats: i32,
+) -> Result<(), String> {
+    println!("🔄 Forwarding {} sats to lawyer wallet: {}", amount_sats, lawyer_wallet);
+
+    // Claim the invoice before doing any network work. This increments the
+    // attempt counter (so every failure path counts toward the retry cap) and
+    // skips the forward if the row was already forwarded — no double-pay.
+    if !claim_lightning_forward(db, invoice_id)
+        .await
+        .map_err(|e| format!("Failed to claim invoice {} for forwarding: {}", invoice_id, e))?
+    {
+        println!("↩️  Invoice {} already forwarded — skipping", invoice_id);
+        return Ok(());
+    }
+
+    // Resolve the wallet, fetch LNURL metadata, and mint the lawyer's BOLT11.
+    // (Shared with the direct non-custodial flow; the forwarder ignores `verify`.)
+    let lawyer_bolt11 = lnurl_request_invoice(http_client, lawyer_wallet, amount_sats)
+        .await?
+        .pr;
 
     println!("📄 Got lawyer invoice: {}...", &lawyer_bolt11[..lawyer_bolt11.len().min(30)]);
 

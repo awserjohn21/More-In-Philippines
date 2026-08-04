@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT u.id FROM users u\n         WHERE u.is_lawyer = true\n           AND u.approval_status IN ('pending', 'rejected')\n           AND GREATEST(u.created_at, COALESCE(u.last_login_at, u.created_at))\n                 < NOW() - make_interval(days => $1::int)\n         ORDER BY GREATEST(u.created_at, COALESCE(u.last_login_at, u.created_at)) ASC\n         LIMIT $2\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "75072f4689b46d57e37eaf6de86c3d7eb69bf531e194dc2b4e813b4cb958ea8d"
+}
