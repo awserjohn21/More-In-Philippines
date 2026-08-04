@@ -5,6 +5,7 @@ use std::env;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use crate::services::btcpay::BtcPayClient;
+use nostr_sdk::Keys;
 
 #[derive(Clone)]
 pub struct Config {
@@ -25,6 +26,13 @@ pub struct Config {
 
     // http_client for LNURL fetching (no danger_accept_invalid_certs needed now)
     pub http_client: Client,
+
+    // Ephemeral "zapper" identity used to sign NIP-57 zap requests (kind 9734) when
+    // minting an invoice on a wallet that advertises `allowsNostr`. Regenerated on every
+    // process boot — verification checks the zap RECEIPT's signer (the wallet's own
+    // advertised nostrPubkey, stored per-invoice), never this key, so it doesn't need to
+    // be stable across restarts or tied to any real identity.
+    pub nostr_zapper_keys: Keys,
 }
 
 impl Config {
@@ -68,6 +76,7 @@ impl Config {
             wallet_cooldown: Arc::new(Mutex::new(HashMap::new())),
             verify_rate_limit: Arc::new(Mutex::new(HashMap::new())),
             http_client,
+            nostr_zapper_keys: Keys::generate(),
         })
     }
 

@@ -41,7 +41,7 @@ pub async fn cleanup_expired_invoices(db: Pool<Postgres>) {
             "DELETE FROM invoices
              WHERE paid = FALSE
              AND lawyer_invoice IS NOT NULL
-             AND verify_url IS NULL
+             AND direct_verification_method IS NULL
              AND created_at < CURRENT_TIMESTAMP - INTERVAL '24 hours'
              RETURNING id",
         )
@@ -72,7 +72,7 @@ pub async fn check_expiration(
         "SELECT
          CAST(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - created_at))/60 AS DOUBLE PRECISION) as age_minutes,
          CAST(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - created_at)) AS BIGINT) as age_seconds,
-         (lawyer_invoice IS NOT NULL AND verify_url IS NULL) as is_onchain_fallback
+         (lawyer_invoice IS NOT NULL AND direct_verification_method IS NULL) as is_onchain_fallback
          FROM invoices
          WHERE id = $1"
     )

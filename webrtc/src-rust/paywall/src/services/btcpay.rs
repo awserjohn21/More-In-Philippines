@@ -909,7 +909,7 @@ pub async fn select_forwardable_lightning_invoices(
         FROM invoices
         WHERE paid = TRUE
           AND forwarded_to_lawyer = FALSE
-          AND verify_url IS NULL
+          AND direct_verification_method IS NULL
           AND COALESCE(forward_attempts, 0) < 5
         ORDER BY created_at ASC
         LIMIT 10
@@ -932,23 +932,33 @@ pub async fn select_forwardable_lightning_invoices(
 }
 
 /// A BOLT11 invoice minted by an external LNURL / Lightning-Address wallet, plus its
-/// optional LUD-21 `verify` URL (present only when the wallet supports LUD-21).
+/// optional LUD-21 `verify` URL (present only when the wallet supports LUD-21) and its
+/// NIP-57 zap capability (present only when the wallet advertised `allowsNostr`).
 pub struct LnurlInvoice {
     pub pr: String,
     pub verify: Option<String>,
+    pub nip57: crate::services::nip57::Nip57Support,
 }
 
 /// Resolve a lawyer's lud16 / LNURL / raw-URL wallet, fetch its LNURL-pay metadata,
-/// and request a BOLT11 for `amount_sats`. Reads both `pr` (the invoice) and the
-/// LUD-21 `verify` URL from the callback response.
+/// and request a BOLT11 for `amount_sats`. Reads `pr` (the invoice), the LUD-21
+/// `verify` URL, and NIP-57 `allowsNostr`/`nostrPubkey` from the responses.
+///
+/// When `zap_recipient` is `Some((platform_keys, lawyer_pubkey_hex))` and the wallet
+/// advertises `allowsNostr`, a signed zap request (kind 9734, see `services::nip57`) is
+/// built for the (now-known) msats amount and attached to the callback via `nostr=`.
+/// Passing `None` (as the custodial forwarder does) skips this entirely, since a zap
+/// request only matters to the direct non-custodial paths.
 ///
 /// Shared LNURL client for both flows:
 ///   - direct non-custodial: the client pays the returned `pr`, confirmed via `verify`
-///   - custodial forwarder (`forward_lightning_to_lawyer`): ignores `verify`
+///     or (if attached) the resulting NIP-57 zap receipt
+///   - custodial forwarder (`forward_lightning_to_lawyer`): ignores `verify` and `nip57`
 pub async fn lnurl_request_invoice(
     http_client: &reqwest::Client,
     lawyer_wallet: &str,
     amount_sats: i32,
+    zap_recipient: Option<(&nostr_sdk::Keys, &str)>,
 ) -> Result<LnurlInvoice, String> {
     let endpoint = resolve_lnurl_endpoint(lawyer_wallet)?;
     let msats = amount_sats as i64 * 1000;
@@ -1004,9 +1014,50 @@ pub async fn lnurl_request_invoice(
         }
     }
 
+    // NIP-57: check whether this wallet advertises zap support, and — if the caller
+    // asked for a zap (i.e. this is a direct non-custodial path, not the custodial
+    // forwarder) — build a signed zap request for this exact msats amount to attach to
+    // the callback below.
+    let mut nip57 = crate::services::nip57::Nip57Support::from_lnurl_metadata(&info);
+    let zap_request_param: Option<String> = if nip57.allows_nostr {
+        match zap_recipient {
+            Some((platform_keys, lawyer_pubkey_hex)) => {
+                let relays: Vec<String> = crate::services::nip57::DEFAULT_RELAYS
+                    .iter()
+                    .map(|r| r.to_string())
+                    .collect();
+                match crate::services::nip57::build_zap_request(
+                    platform_keys,
+                    lawyer_pubkey_hex,
+                    &relays,
+                    msats as u64,
+                ) {
+                    Ok(encoded) => Some(encoded),
+                    Err(e) => {
+                        eprintln!("⚠️  Failed to build NIP-57 zap request — continuing without it: {}", e);
+                        None
+                    }
+                }
+            }
+            None => None,
+        }
+    } else {
+        None
+    };
+
+    // A zap request was only actually embedded when `zap_request_param` built
+    // successfully above — reflect that in `nip57.allows_nostr` so callers only see a
+    // "zap available" signal when a receipt can genuinely arrive for THIS invoice (the
+    // wallet might support NIP-57 in general but we still skip it when the caller didn't
+    // ask, e.g. the custodial forwarder, or when signing failed).
+    nip57.allows_nostr = zap_request_param.is_some();
+
     // Step 2: Request BOLT11 from callback
     let sep = if callback.contains('?') { "&" } else { "?" };
-    let cb_url = format!("{}{}amount={}", callback, sep, msats);
+    let mut cb_url = format!("{}{}amount={}", callback, sep, msats);
+    if let Some(zap) = &zap_request_param {
+        cb_url.push_str(&format!("&nostr={}", zap));
+    }
 
     let inv_resp = http_client
         .get(&cb_url)
@@ -1036,7 +1087,7 @@ pub async fn lnurl_request_invoice(
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
 
-    Ok(LnurlInvoice { pr, verify })
+    Ok(LnurlInvoice { pr, verify, nip57 })
 }
 
 /// Poll a LUD-21 `verify` URL to learn whether the lawyer's invoice has settled.
@@ -1100,7 +1151,7 @@ pub async fn forward_lightning_to_lawyer(
 
     // Resolve the wallet, fetch LNURL metadata, and mint the lawyer's BOLT11.
     // (Shared with the direct non-custodial flow; the forwarder ignores `verify`.)
-    let lawyer_bolt11 = lnurl_request_invoice(http_client, lawyer_wallet, amount_sats)
+    let lawyer_bolt11 = lnurl_request_invoice(http_client, lawyer_wallet, amount_sats, None)
         .await?
         .pr;
 

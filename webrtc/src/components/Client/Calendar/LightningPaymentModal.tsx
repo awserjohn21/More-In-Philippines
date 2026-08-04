@@ -54,6 +54,9 @@ interface LightningInvoiceResponse {
   payment_method: string,
   address: string,
   lightning_payment_hash: string;
+  // Reusable BOLT12 offer, if the lawyer has one configured — a supplementary way to
+  // pay, decoupled from payment_method's verification tier above.
+  bolt12_offer: string | null;
 }
 
 
@@ -66,6 +69,11 @@ export interface Props {
   // has uploaded successfully. Parent still switches to 'return' view, but the booking
   // lands awaiting lawyer review instead of an auto-confirmed payment.
   onProofSubmitted: (invoiceId: number, proofKey: string) => void;
+  // Alternative to onPaid for a client who paid via the BOLT12 offer instead of the
+  // invoice's own BOLT11. Parent must record this distinctly (payment_tier:
+  // "nwc_offer_match") rather than reusing whatever tier the original invoice had —
+  // it's a weaker, heuristic match that must not bypass lawyer review.
+  onOfferPaid: (invoiceId: number) => void;
   onError: (msg: string) => void;
   onBack: () => void;
 }
@@ -74,7 +82,7 @@ const POLL_MS = 4000;
 
 /** Modal for booking a slot: Lightning invoice (QR/verify) or Pro Bono code; fetches user, invoice, validates and books. */
 export default function LightningPaymentModal({
-  lawyerId, onInvoiceCreated, onPaid, onProofSubmitted, onError, onBack,
+  lawyerId, onInvoiceCreated, onPaid, onProofSubmitted, onOfferPaid, onError, onBack,
 }: Props ) {
   const [inv, setInv] = useState<LightningInvoiceResponse | null>(null);
   const [copied, setCopied] = useState(false);
@@ -83,6 +91,9 @@ export default function LightningPaymentModal({
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const [uploadingProof, setUploadingProof] = useState(false);
   const [proofError, setProofError] = useState<string | null>(null);
+  const [offerCopied, setOfferCopied] = useState(false);
+  const [checkingOffer, setCheckingOffer] = useState(false);
+  const [offerError, setOfferError] = useState<string | null>(null);
 
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const paidRef = useRef(false);
@@ -152,6 +163,29 @@ export default function LightningPaymentModal({
       setConfirmError("Network error — please try again.");
     } finally {
       setChecking(false);
+    }
+  };
+
+  // BOLT12 offer: best-effort confirmation via the lawyer's NWC connection (amount +
+  // time-window heuristic match — see /confirm-offer-payment). Only works when the
+  // lawyer has NWC configured; the caller falls back to the manual/screenshot UX
+  // (already rendered below) if this reports no match.
+  const confirmOfferPayment = async () => {
+    if (!inv) return;
+    setCheckingOffer(true);
+    setOfferError(null);
+    try {
+      const res = await fetch(`${PAYWALL_SERVER_URL}/confirm-offer-payment?invoice_id=${inv.id}`);
+      const data = await res.json();
+      if (data.paid === true && !paidRef.current) {
+        paidRef.current = true; stopPoll(); onOfferPaid(inv.id);
+      } else {
+        setOfferError(data.reason || "No matching payment found yet. Try again in a moment, or use the invoice above instead.");
+      }
+    } catch {
+      setOfferError("Network error — please try again.");
+    } finally {
+      setCheckingOffer(false);
     }
   };
 
@@ -311,6 +345,37 @@ export default function LightningPaymentModal({
             {checking ? "Checking…" : "I've paid — check now"}
           </Button>
         )}
+
+        {inv.bolt12_offer && (
+          <>
+            <Divider>or pay via BOLT12 offer</Divider>
+            <TextField
+              label="BOLT12 offer — click to copy" value={inv.bolt12_offer} fullWidth size="small"
+              onClick={() => { navigator.clipboard.writeText(inv.bolt12_offer!); setOfferCopied(true); setTimeout(() => setOfferCopied(false), 1500); }}
+              title="Click to copy"
+              sx={{ cursor: "pointer", "& .MuiInputBase-root, & input": { cursor: "pointer" } }}
+              slotProps={{
+                htmlInput: {
+                  readOnly: true, style: { fontFamily: "monospace", fontSize: "0.72rem", cursor: "pointer" },
+                },
+                input: {
+                  readOnly: true,
+                  endAdornment: (
+                    <InputAdornment position="end">
+                      {offerCopied ? <CheckCircleIcon color="success" /> : <ContentCopyIcon fontSize="small" color="action" />}
+                    </InputAdornment>
+                  ),
+                },
+              }}
+            />
+            {offerError && <Alert severity="warning" sx={{ fontSize: "0.85rem" }}>{offerError}</Alert>}
+            <Button variant="outlined" color="warning" onClick={confirmOfferPayment} disabled={checkingOffer}
+              startIcon={checkingOffer ? <CircularProgress size={16} color="inherit" /> : <RefreshIcon />}>
+              {checkingOffer ? "Checking…" : "I've paid via the offer — check now"}
+            </Button>
+          </>
+        )}
+
         <Button variant="text" color="inherit" onClick={() => { stopPoll(); onBack(); }}>Back</Button>
       </Stack>
     </Stack>

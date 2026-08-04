@@ -402,6 +402,17 @@ export default function PaymentModal({
 
     const onLightningPaid = (invoiceId: number) => { confirmedRef.current = true; setReturnCtx(buildCtx('lightning', invoiceId)); setStep('return'); };
 
+    // Alternative to onLightningPaid for a client who paid via the lawyer's BOLT12
+    // offer instead of the invoice's own BOLT11. This is a heuristic (amount + time
+    // window) match, not an exact payment_hash one, so it must be recorded as its own
+    // tier — overriding whatever tier the original invoice had — rather than reusing
+    // lightningMetaRef.current.paymentTier as-is, which would misreport the weaker
+    // guarantee as the original (possibly auto-confirming) tier.
+    const onLightningOfferPaid = (invoiceId: number) => {
+        lightningMetaRef.current = { ...lightningMetaRef.current, paymentTier: "nwc_offer_match" };
+        onLightningPaid(invoiceId);
+    };
+
     // Alternative to onLightningPaid for lud16_manual_confirm: a payment-proof screenshot
     // was uploaded instead of a preimage. The booking still lands awaiting lawyer review
     // (same as the preimage path), so this reuses the exact same 'return' transition.
@@ -723,6 +734,7 @@ export default function PaymentModal({
                 onInvoiceCreated={onLightningInvoice}
                 onPaid={onLightningPaid}
                 onProofSubmitted={onLightningProofSubmitted}
+                onOfferPaid={onLightningOfferPaid}
                 onError={(m) => { setErrorMessage(m); setStep("error"); }}
                 onBack={() => {
                     paymentStartedRef.current = false;

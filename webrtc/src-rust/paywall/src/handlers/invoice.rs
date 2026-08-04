@@ -1,6 +1,6 @@
 // src/handlers/invoice.rs
 
-use actix_web::{get, web, HttpResponse, Responder};
+use actix_web::{get, post, web, HttpResponse, Responder};
 use qrcode::{render::svg, QrCode};
 use serde_json::json;
 use sqlx::Row;
@@ -12,7 +12,7 @@ use crate::config::Config;
 use crate::database::Database;
 use crate::handlers::btcpay_onchain::lawyer_btcpay_client;
 use crate::models::*;
-use crate::services::{btcpay as btcpay_service, invoice as invoice_service};
+use crate::services::{btcpay as btcpay_service, invoice as invoice_service, nwc as nwc_service, nip57 as nip57_service};
 
 #[get("/generate-invoice")]
 pub async fn generate_invoice(
@@ -23,17 +23,20 @@ pub async fn generate_invoice(
     let lawyer_id = query.lawyer_id;
 
     let lawyer_result =
-        sqlx::query("SELECT lightning_contact, consultation_fee_sats FROM users WHERE id = $1")
+        sqlx::query("SELECT lightning_contact, consultation_fee_sats, nwc_connection_enc, bolt12_offer, npub FROM users WHERE id = $1")
             .bind(lawyer_id)
             .fetch_one(&db.pool)
             .await;
 
-    let (lawyer_wallet, consultation_fee_sats) = match lawyer_result {
+    let (lawyer_wallet, consultation_fee_sats, nwc_connection_enc, bolt12_offer, lawyer_npub) = match lawyer_result {
         Ok(row) => {
             let wallet: Option<String> = row.try_get("lightning_contact").unwrap_or(None);
             let fee: i32 = row.try_get("consultation_fee_sats").unwrap_or(1000);
+            let nwc_enc: Option<Vec<u8>> = row.try_get("nwc_connection_enc").unwrap_or(None);
+            let offer: Option<String> = row.try_get("bolt12_offer").unwrap_or(None);
+            let npub: Option<String> = row.try_get("npub").unwrap_or(None);
             match wallet.map(|w| w.trim().to_string()).filter(|w| !w.is_empty()) {
-                Some(w) => (w, fee),
+                Some(w) => (w, fee, nwc_enc, offer, npub),
                 None => return HttpResponse::UnprocessableEntity().json(json!({
                     "error": "This lawyer hasn't set up Lightning payments yet.",
                     "code": "LAWYER_NO_LIGHTNING_CONTACT"
@@ -42,6 +45,14 @@ pub async fn generate_invoice(
         }
         Err(_) => return HttpResponse::NotFound().json(json!({"error": "Lawyer not found", "code": "LAWYER_NOT_FOUND"})),
     };
+
+    // NIP-57 zap tier: resolve the lawyer's hex pubkey once up front (used only to build
+    // the zap request below — a failure here just means the zap tier is unavailable for
+    // this invoice, not a hard error).
+    let lawyer_pubkey_hex: Option<String> = lawyer_npub
+        .as_deref()
+        .filter(|n| !n.trim().is_empty())
+        .and_then(|n| nip57_service::npub_to_hex(n).ok());
 
     // Rate limiting (unchanged)
     let cooldown = Duration::from_secs(30);
@@ -100,10 +111,15 @@ pub async fn generate_invoice(
     // Try DIRECT (non-custodial) first: mint the BOLT11 on the LAWYER's own wallet via
     // LNURL and, if it supports LUD-21 `verify`, let the client pay it directly. Money
     // settles straight to the lawyer — no platform hop, no forwarding.
+    let zap_recipient = lawyer_pubkey_hex
+        .as_deref()
+        .map(|hex| (&config.nostr_zapper_keys, hex));
+
     let direct = btcpay_service::lnurl_request_invoice(
         &config.http_client,
         &lawyer_wallet,
         total_amount_sats,
+        zap_recipient,
     )
     .await;
 
@@ -128,95 +144,174 @@ pub async fn generate_invoice(
 
             (inv.pr, String::new(), "lud21_direct".to_string(), String::new(), String::new())
         }
+        // NIP-57 zap tier: the wallet doesn't support LUD-21, but it advertised
+        // `allowsNostr` and we successfully embedded a signed zap request (kind 9734)
+        // into this exact invoice — see services::btcpay::lnurl_request_invoice and
+        // services::nip57. Tried BEFORE NWC since it needs zero lawyer setup beyond the
+        // `npub` every lawyer already has, unlike NWC's connection-string requirement.
+        // Guarded on a successful payment_hash parse too, so an (extremely unlikely)
+        // unparseable BOLT11 here falls straight through to the next arm's identical
+        // NWC/BTCPay/manual chain instead of duplicating it.
+        Ok(inv) if inv.nip57.allows_nostr && Invoice::from_str(&inv.pr).is_ok() => {
+            let zapper_pubkey = inv.nip57.nostr_pubkey.clone().unwrap_or_default();
+            let payment_hash = Invoice::from_str(&inv.pr).unwrap().payment_hash().to_string();
+
+            println!(
+                "⚡ Lawyer wallet has no LUD-21 verify but supports NIP-57 zaps — using zap receipt to verify invoice {}",
+                invoice_id
+            );
+
+            sqlx::query(
+                "UPDATE invoices
+                 SET lawyer_invoice = $1, user_payment_hash = '',
+                     forwarded_to_lawyer = TRUE, lawyer_payment_hash = $2,
+                     direct_verification_method = 'nip57_zap', nip57_zapper_pubkey = $3
+                 WHERE id = $4",
+            )
+            .bind(&inv.pr)
+            .bind(&payment_hash)
+            .bind(&zapper_pubkey)
+            .bind(invoice_id)
+            .execute(&db.pool)
+            .await
+            .ok();
+
+            (inv.pr, String::new(), "nip57_zap_verify".to_string(), String::new(), payment_hash)
+        }
         Ok(inv) => {
-            // The lawyer's own wallet resolved and minted a real BOLT11, but it doesn't
-            // support LUD-21 `verify`. Before falling back to the client self-report
-            // manual-confirm tier (unreliable — many popular custodial wallets, e.g.
-            // Wallet of Satoshi, never expose a payment preimage to the payer's UI at
-            // all), try TIER 2 first: a Lightning invoice minted on the lawyer's OWN
-            // BTCPay store. That's still auto-confirmed via check-payment polling, no
-            // preimage or manual action needed from the client — strictly more reliable
-            // than manual confirm, so it's attempted first even though it was
-            // historically labeled "tier 2".
-            let tier2_lightning = match lawyer_btcpay_client(&db, lawyer_id).await {
-                Ok(btcpay) => btcpay
-                    .create_lightning_invoice(
-                        total_amount_sats,
-                        &format!("Consultation with lawyer ID {}", lawyer_id),
-                        300, //5 minutes
-                        query.return_url.as_deref(),
-                    )
-                    .await
-                    .ok(),
-                Err(_) => None,
+            // NWC tier: if the lawyer has a read-only Nostr Wallet Connect connection
+            // configured, prefer verifying the SAME already-minted BOLT11 (by its
+            // cryptographic payment_hash, via lookup_invoice) over jumping to a whole
+            // separate BTCPay store. This stays non-custodial — the client still pays
+            // the lawyer's own wallet directly — and needs nothing beyond a parseable
+            // payment_hash, so it's tried before TIER 2 (lawyer's own BTCPay).
+            let nwc_hash: Option<String> = if nwc_connection_enc.is_some() {
+                match Invoice::from_str(&inv.pr) {
+                    Ok(parsed) => Some(parsed.payment_hash().to_string()),
+                    Err(e) => {
+                        eprintln!(
+                            "⚠️  Failed to parse BOLT11 for NWC tier on invoice {} — falling back: {:?}",
+                            invoice_id, e
+                        );
+                        None
+                    }
+                }
+            } else {
+                None
             };
 
-            match tier2_lightning {
-                Some((btcpay_invoice_id, checkout_link, bolt11)) => {
-                    println!(
-                        "↩️  Lawyer wallet has no LUD-21 verify — falling back to lawyer's own BTCPay Lightning for invoice {}",
-                        invoice_id
-                    );
+            if let Some(payment_hash) = nwc_hash {
+                println!(
+                    "↩️  Lawyer wallet has no LUD-21 verify — using lawyer's NWC connection to verify invoice {}",
+                    invoice_id
+                );
 
-                    // Same reuse pattern as the "LNURL unreachable" tier 2 below: store
-                    // the BTCPay invoice id (the polling key) in user_payment_hash,
-                    // checkout link in user_invoice, and the BOLT11 in lawyer_invoice.
-                    sqlx::query(
-                        "UPDATE invoices
-                         SET user_payment_hash = $1, user_invoice = $2, lawyer_invoice = $3,
-                             forwarded_to_lawyer = TRUE
-                         WHERE id = $4",
-                    )
-                    .bind(&btcpay_invoice_id)
-                    .bind(&checkout_link)
-                    .bind(&bolt11)
-                    .bind(invoice_id)
-                    .execute(&db.pool)
-                    .await
-                    .ok();
+                sqlx::query(
+                    "UPDATE invoices
+                     SET lawyer_invoice = $1, user_payment_hash = '',
+                         forwarded_to_lawyer = TRUE, lawyer_payment_hash = $2,
+                         direct_verification_method = 'nwc'
+                     WHERE id = $3",
+                )
+                .bind(&inv.pr)
+                .bind(&payment_hash)
+                .bind(invoice_id)
+                .execute(&db.pool)
+                .await
+                .ok();
 
-                    (bolt11, checkout_link, "lawyer_btcpay_lightning_fallback".to_string(), String::new(), String::new())
-                }
-                None => {
-                    // TIER 1.5 (still non-custodial, manually confirmed): the lawyer has
-                    // no BTCPay store either, so fall back to the LNURL-minted BOLT11 we
-                    // already have. Parse it to extract its real cryptographic
-                    // payment_hash so confirm_manual_payment can later verify a
-                    // submitted preimage against it, instead of trusting invoice_id
-                    // alone. Stored in the previously-unused lawyer_payment_hash column
-                    // (pairs naturally with lawyer_invoice, the BOLT11 string itself) —
-                    // not user_payment_hash, which stays the existing
-                    // tier-discriminator/BTCPay-ID field.
-                    let lightning_payment_hash: Option<String> = match Invoice::from_str(&inv.pr) {
-                        Ok(parsed) => Some(parsed.payment_hash().to_string()),
-                        Err(e) => {
-                            eprintln!(
-                                "⚠️  Failed to parse BOLT11 for invoice {} — manual confirm will be unavailable: {:?}",
-                                invoice_id, e
-                            );
-                            None
-                        }
-                    };
-                    println!(
-                        "↩️  Lawyer wallet has no LUD-21 verify and no BTCPay store — falling back to manual self-report for invoice {}",
-                        invoice_id
-                    );
+                (inv.pr, String::new(), "nwc_verify".to_string(), String::new(), payment_hash)
+            } else {
+                // The lawyer's own wallet resolved and minted a real BOLT11, but it
+                // doesn't support LUD-21 `verify` and has no usable NWC connection
+                // either. Before falling back to the client self-report manual-confirm
+                // tier (unreliable — many popular custodial wallets, e.g. Wallet of
+                // Satoshi, never expose a payment preimage to the payer's UI at all),
+                // try TIER 2 first: a Lightning invoice minted on the lawyer's OWN
+                // BTCPay store. That's still auto-confirmed via check-payment polling,
+                // no preimage or manual action needed from the client — strictly more
+                // reliable than manual confirm, so it's attempted first even though it
+                // was historically labeled "tier 2".
+                let tier2_lightning = match lawyer_btcpay_client(&db, lawyer_id).await {
+                    Ok(btcpay) => btcpay
+                        .create_lightning_invoice(
+                            total_amount_sats,
+                            &format!("Consultation with lawyer ID {}", lawyer_id),
+                            300, //5 minutes
+                            query.return_url.as_deref(),
+                        )
+                        .await
+                        .ok(),
+                    Err(_) => None,
+                };
 
-                    sqlx::query(
-                        "UPDATE invoices
-                         SET lawyer_invoice = $1, user_payment_hash = '',
-                             forwarded_to_lawyer = TRUE, lawyer_payment_hash = $2
-                         WHERE id = $3",
-                    )
-                    .bind(&inv.pr)
-                    .bind(&lightning_payment_hash)
-                    .bind(invoice_id)
-                    .execute(&db.pool)
-                    .await
-                    .ok();
+                match tier2_lightning {
+                    Some((btcpay_invoice_id, checkout_link, bolt11)) => {
+                        println!(
+                            "↩️  Lawyer wallet has no LUD-21 verify — falling back to lawyer's own BTCPay Lightning for invoice {}",
+                            invoice_id
+                        );
 
-                    let hash_for_response = lightning_payment_hash.clone().unwrap_or_default();
-                    (inv.pr, String::new(), "lud16_manual_confirm".to_string(), String::new(), hash_for_response)
+                        // Same reuse pattern as the "LNURL unreachable" tier 2 below: store
+                        // the BTCPay invoice id (the polling key) in user_payment_hash,
+                        // checkout link in user_invoice, and the BOLT11 in lawyer_invoice.
+                        sqlx::query(
+                            "UPDATE invoices
+                             SET user_payment_hash = $1, user_invoice = $2, lawyer_invoice = $3,
+                                 forwarded_to_lawyer = TRUE
+                             WHERE id = $4",
+                        )
+                        .bind(&btcpay_invoice_id)
+                        .bind(&checkout_link)
+                        .bind(&bolt11)
+                        .bind(invoice_id)
+                        .execute(&db.pool)
+                        .await
+                        .ok();
+
+                        (bolt11, checkout_link, "lawyer_btcpay_lightning_fallback".to_string(), String::new(), String::new())
+                    }
+                    None => {
+                        // TIER 1.5 (still non-custodial, manually confirmed): the lawyer has
+                        // no BTCPay store either, so fall back to the LNURL-minted BOLT11 we
+                        // already have. Parse it to extract its real cryptographic
+                        // payment_hash so confirm_manual_payment can later verify a
+                        // submitted preimage against it, instead of trusting invoice_id
+                        // alone. Stored in the previously-unused lawyer_payment_hash column
+                        // (pairs naturally with lawyer_invoice, the BOLT11 string itself) —
+                        // not user_payment_hash, which stays the existing
+                        // tier-discriminator/BTCPay-ID field.
+                        let lightning_payment_hash: Option<String> = match Invoice::from_str(&inv.pr) {
+                            Ok(parsed) => Some(parsed.payment_hash().to_string()),
+                            Err(e) => {
+                                eprintln!(
+                                    "⚠️  Failed to parse BOLT11 for invoice {} — manual confirm will be unavailable: {:?}",
+                                    invoice_id, e
+                                );
+                                None
+                            }
+                        };
+                        println!(
+                            "↩️  Lawyer wallet has no LUD-21 verify and no BTCPay store — falling back to manual self-report for invoice {}",
+                            invoice_id
+                        );
+
+                        sqlx::query(
+                            "UPDATE invoices
+                             SET lawyer_invoice = $1, user_payment_hash = '',
+                                 forwarded_to_lawyer = TRUE, lawyer_payment_hash = $2
+                             WHERE id = $3",
+                        )
+                        .bind(&inv.pr)
+                        .bind(&lightning_payment_hash)
+                        .bind(invoice_id)
+                        .execute(&db.pool)
+                        .await
+                        .ok();
+
+                        let hash_for_response = lightning_payment_hash.clone().unwrap_or_default();
+                        (inv.pr, String::new(), "lud16_manual_confirm".to_string(), String::new(), hash_for_response)
+                    }
                 }
             }
         }
@@ -341,6 +436,7 @@ pub async fn generate_invoice(
         payment_method,
         address,
         lightning_payment_hash,
+        bolt12_offer,
     })
 }
 
@@ -375,7 +471,8 @@ pub async fn check_payment(
             let row = sqlx::query(
                 "SELECT paid, forwarded_to_lawyer, lawyer_wallet, forward_error,
                         user_payment_hash, amount_forwarded_to_lawyer_sats, verify_url,
-                        lawyer_id, lawyer_invoice
+                        lawyer_id, lawyer_invoice, direct_verification_method, lawyer_payment_hash,
+                        nip57_zapper_pubkey, created_at
                  FROM invoices WHERE id = $1",
             )
             .bind(query.invoice_id)
@@ -432,6 +529,147 @@ pub async fn check_payment(
                                 "message": "Waiting for payment..."
                             }))
                         }
+                    };
+                }
+
+                // NWC tier: verification via the lawyer's own wallet ledger
+                // (lookup_invoice by payment_hash), for invoices where the lawyer's
+                // lud16 wallet lacked LUD-21 verify but a read-only NWC connection was
+                // configured. Same exact-hash guarantee as LUD-21 verify above, just
+                // sourced from NIP-47 instead of an HTTP verify URL. Must be checked
+                // BEFORE the TIER 1.5 manual-confirm block below, since an nwc_verify
+                // row also has lawyer_invoice set and user_payment_hash empty — the
+                // same shape TIER 1.5 matches on — and direct_verification_method is
+                // the only field that tells the two apart.
+                let direct_verification_method: Option<String> = row.get("direct_verification_method");
+                if direct_verification_method.as_deref() == Some("nwc") {
+                    if already_paid {
+                        return HttpResponse::Ok().json(json!({ "paid": true, "expired": false }));
+                    }
+
+                    let waiting = || HttpResponse::Ok().json(json!({
+                        "paid": false,
+                        "expired": false,
+                        "remaining_seconds": remaining_seconds,
+                        "message": "Waiting for payment..."
+                    }));
+
+                    let lawyer_payment_hash: Option<String> = row.get("lawyer_payment_hash");
+                    let payment_hash = match lawyer_payment_hash.filter(|h| !h.is_empty()) {
+                        Some(h) => h,
+                        None => return waiting(),
+                    };
+
+                    let nwc_lawyer_id: i32 = row.get("lawyer_id");
+                    let nwc_enc: Option<Vec<u8>> = sqlx::query(
+                        "SELECT nwc_connection_enc FROM users WHERE id = $1",
+                    )
+                    .bind(nwc_lawyer_id)
+                    .fetch_optional(&db.pool)
+                    .await
+                    .ok()
+                    .flatten()
+                    .and_then(|r| r.try_get("nwc_connection_enc").unwrap_or(None));
+
+                    let connection = match nwc_enc.and_then(|enc| nwc_service::decrypt_connection(&enc).ok()) {
+                        Some(c) => c,
+                        None => return waiting(),
+                    };
+
+                    return match nwc_service::nwc_lookup_invoice(&connection, &payment_hash).await {
+                        Ok(true) => {
+                            sqlx::query(
+                                "UPDATE invoices SET paid = TRUE, paid_at = CURRENT_TIMESTAMP
+                                 WHERE id = $1 AND paid = FALSE",
+                            )
+                            .bind(query.invoice_id)
+                            .execute(&db.pool)
+                            .await
+                            .ok();
+                            HttpResponse::Ok().json(json!({ "paid": true, "expired": false }))
+                        }
+                        Ok(false) => waiting(),
+                        Err(e) => {
+                            eprintln!("NWC lookup_invoice error: {}", e);
+                            waiting()
+                        }
+                    };
+                }
+
+                // NIP-57 zap tier: verification via a relay-published kind 9735 zap
+                // receipt, for invoices where the lawyer's lud16 wallet lacked LUD-21
+                // verify but advertised NIP-57 zap support (see services::nip57). Same
+                // exact-hash guarantee as LUD-21/NWC above, just sourced from a signed
+                // relay event instead of an HTTP verify URL or wallet RPC call. Must be
+                // checked before TIER 1.5 below for the same reason the "nwc" branch
+                // is — both share the lawyer_invoice-set + user_payment_hash-empty shape.
+                if direct_verification_method.as_deref() == Some("nip57_zap") {
+                    if already_paid {
+                        return HttpResponse::Ok().json(json!({ "paid": true, "expired": false }));
+                    }
+
+                    let waiting = || HttpResponse::Ok().json(json!({
+                        "paid": false,
+                        "expired": false,
+                        "remaining_seconds": remaining_seconds,
+                        "message": "Waiting for payment..."
+                    }));
+
+                    let lawyer_payment_hash: Option<String> = row.get("lawyer_payment_hash");
+                    let payment_hash = match lawyer_payment_hash.filter(|h| !h.is_empty()) {
+                        Some(h) => h,
+                        None => return waiting(),
+                    };
+
+                    let zapper_pubkey: Option<String> = row.get("nip57_zapper_pubkey");
+                    let zapper_pubkey = match zapper_pubkey.filter(|p| !p.is_empty()) {
+                        Some(p) => p,
+                        None => return waiting(),
+                    };
+
+                    let nip57_lawyer_id: i32 = row.get("lawyer_id");
+                    let lawyer_npub: Option<String> = sqlx::query("SELECT npub FROM users WHERE id = $1")
+                        .bind(nip57_lawyer_id)
+                        .fetch_optional(&db.pool)
+                        .await
+                        .ok()
+                        .flatten()
+                        .and_then(|r| r.try_get("npub").unwrap_or(None));
+
+                    let lawyer_pubkey_hex = match lawyer_npub.and_then(|n| nip57_service::npub_to_hex(&n).ok()) {
+                        Some(hex) => hex,
+                        None => return waiting(),
+                    };
+
+                    let created_at: chrono::DateTime<chrono::Utc> = row.get("created_at");
+                    let since_unix = (created_at.timestamp() - 120).max(0) as u64;
+
+                    let relays: Vec<String> = nip57_service::DEFAULT_RELAYS.iter().map(|r| r.to_string()).collect();
+
+                    let receipts = match nip57_service::find_zap_receipt(&relays, &lawyer_pubkey_hex, since_unix).await {
+                        Ok(r) => r,
+                        Err(e) => {
+                            eprintln!("NIP-57 zap receipt fetch error: {}", e);
+                            return waiting();
+                        }
+                    };
+
+                    let paid = receipts
+                        .iter()
+                        .any(|r| nip57_service::verify_zap_receipt(r, &zapper_pubkey, &payment_hash));
+
+                    return if paid {
+                        sqlx::query(
+                            "UPDATE invoices SET paid = TRUE, paid_at = CURRENT_TIMESTAMP
+                             WHERE id = $1 AND paid = FALSE",
+                        )
+                        .bind(query.invoice_id)
+                        .execute(&db.pool)
+                        .await
+                        .ok();
+                        HttpResponse::Ok().json(json!({ "paid": true, "expired": false }))
+                    } else {
+                        waiting()
                     };
                 }
 
@@ -778,7 +1016,7 @@ pub async fn probe_lnurl(
         .filter(|a| *a > 0)
         .unwrap_or(1000);
 
-    match btcpay_service::lnurl_request_invoice(&config.http_client, &address, amount_sats).await {
+    match btcpay_service::lnurl_request_invoice(&config.http_client, &address, amount_sats, None).await {
         Ok(inv) => HttpResponse::Ok().json(json!({
             "resolves": true,
             "reachable": true,
@@ -810,6 +1048,149 @@ pub async fn probe_lnurl(
                 "reason": reason,
                 // Raw upstream error, for logs/debugging — not meant for end users.
                 "detail": e,
+            }))
+        }
+    }
+}
+
+/// PROBE NWC — save-time connectivity + capability check for a lawyer's Nostr Wallet
+/// Connect string, called from Profile → Wallet. Mirrors `/probe-btcpay`: takes the raw
+/// connection string the lawyer just typed (write-only once stored, so this is the only
+/// time the plaintext is available server-side for a live check) and always responds
+/// 200 with a non-blocking warning shape — a probe failure never blocks the save.
+#[post("/probe-nwc")]
+pub async fn probe_nwc(body: web::Json<serde_json::Value>) -> impl Responder {
+    let connection = body
+        .get("nwc_connection")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+
+    if connection.is_empty() {
+        return HttpResponse::Ok().json(json!({
+            "reachable": false,
+            "reason": "NWC connection string is required."
+        }));
+    }
+    if !connection.starts_with("nostr+walletconnect://") {
+        return HttpResponse::Ok().json(json!({
+            "reachable": false,
+            "reason": "NWC connection strings start with nostr+walletconnect://."
+        }));
+    }
+
+    match nwc_service::nwc_capabilities(&connection).await {
+        Ok(info) => {
+            let supports_lookup_invoice = info.supports_lookup_invoice();
+            HttpResponse::Ok().json(json!({
+                "reachable": true,
+                "supports_lookup_invoice": supports_lookup_invoice,
+                "methods": info.methods,
+                "reason": if supports_lookup_invoice {
+                    None
+                } else {
+                    Some("This connection can't call lookup_invoice, so MIL - Online can't use it to confirm payments. Grant a connection scoped to at least lookup_invoice.")
+                },
+            }))
+        }
+        Err(reason) => HttpResponse::Ok().json(json!({ "reachable": false, "reason": reason })),
+    }
+}
+
+/// CONFIRM OFFER PAYMENT — best-effort confirmation for a client who paid via the
+/// lawyer's BOLT12 offer instead of the invoice's own BOLT11. Unlike every other tier,
+/// there is no payment_hash to key on here: paying a BOLT12 offer makes the CLIENT's
+/// wallet fetch its own fresh invoice from the lawyer's node via `invoice_request` —
+/// MIL - Online never sees that exchange, so it has nothing to poll or exact-match
+/// against. This only works at all when the lawyer has an NWC connection configured;
+/// it then does a HEURISTIC match (amount + a time window since the invoice/offer was
+/// shown) against the lawyer's own incoming transactions via `list_transactions`.
+///
+/// This is intentionally weaker than `nwc_verify` — an unrelated incoming payment of the
+/// same amount in the same window would also match — so a successful match here is
+/// recorded as its own distinct tier (`direct_verification_method = 'nwc_offer_match'`)
+/// and the frontend must report it as `payment_tier: "nwc_offer_match"` when booking, so
+/// the auto-confirm allowlist (see database_query.rs) routes it to lawyer review instead
+/// of bypassing it the way an exact-hash match would.
+#[get("/confirm-offer-payment")]
+pub async fn confirm_offer_payment(
+    db: web::Data<Database>,
+    query: web::Query<CheckQuery>,
+) -> impl Responder {
+    let row = sqlx::query(
+        "SELECT paid, lawyer_id, total_amount_sats, created_at FROM invoices WHERE id = $1",
+    )
+    .bind(query.invoice_id)
+    .fetch_optional(&db.pool)
+    .await;
+
+    let row = match row {
+        Ok(Some(r)) => r,
+        Ok(None) => return HttpResponse::NotFound().json(json!({
+            "error": "Invoice not found", "code": "INVOICE_NOT_FOUND"
+        })),
+        Err(e) => {
+            eprintln!("DB error confirming offer payment: {}", e);
+            return HttpResponse::InternalServerError().json(json!({"error": "Database error"}));
+        }
+    };
+
+    let already_paid: bool = row.get("paid");
+    if already_paid {
+        return HttpResponse::Ok().json(json!({ "paid": true }));
+    }
+
+    let lawyer_id: i32 = row.get("lawyer_id");
+    let amount_sats: i32 = row.get("total_amount_sats");
+    let created_at: chrono::DateTime<chrono::Utc> = row.get("created_at");
+
+    let nwc_enc: Option<Vec<u8>> = sqlx::query("SELECT nwc_connection_enc FROM users WHERE id = $1")
+        .bind(lawyer_id)
+        .fetch_optional(&db.pool)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|r| r.try_get("nwc_connection_enc").unwrap_or(None));
+
+    let connection = match nwc_enc.and_then(|enc| nwc_service::decrypt_connection(&enc).ok()) {
+        Some(c) => c,
+        // No NWC configured: nothing to match against. The frontend falls back to the
+        // existing lud16_manual_confirm UX (preimage paste / screenshot upload) unchanged.
+        None => return HttpResponse::Ok().json(json!({
+            "paid": false,
+            "reason": "This lawyer hasn't configured automatic offer-payment confirmation."
+        })),
+    };
+
+    // Window: from just before the invoice/offer was shown (small buffer for clock
+    // skew) to just after now — the client could have paid any time in between.
+    let since_unix = (created_at.timestamp() - 120).max(0) as u64;
+    let until_unix = (chrono::Utc::now().timestamp() + 60) as u64;
+
+    match nwc_service::nwc_find_offer_payment(&connection, amount_sats as i64, since_unix, until_unix).await {
+        Ok(true) => {
+            sqlx::query(
+                "UPDATE invoices
+                 SET paid = TRUE, paid_at = CURRENT_TIMESTAMP,
+                     forwarded_to_lawyer = TRUE, direct_verification_method = 'nwc_offer_match'
+                 WHERE id = $1 AND paid = FALSE",
+            )
+            .bind(query.invoice_id)
+            .execute(&db.pool)
+            .await
+            .ok();
+            HttpResponse::Ok().json(json!({ "paid": true, "payment_tier": "nwc_offer_match" }))
+        }
+        Ok(false) => HttpResponse::Ok().json(json!({
+            "paid": false,
+            "reason": "No matching payment found yet in the lawyer's wallet."
+        })),
+        Err(e) => {
+            eprintln!("NWC offer-payment match error: {}", e);
+            HttpResponse::Ok().json(json!({
+                "paid": false,
+                "reason": "Could not check the lawyer's wallet right now."
             }))
         }
     }

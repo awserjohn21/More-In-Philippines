@@ -606,11 +606,16 @@ pub async fn add_booked_slot(
         }
     }
 
-    // Only the lud16_manual_confirm tier's proof is a client-submitted preimage rather
-    // than something the server independently verified (LUD-21/BTCPay are already
-    // server-polled) — so only that tier lands as attorney_confirmed = false, requiring
-    // the lawyer to explicitly review and accept before it counts as booked.
-    let auto_confirmed = slot.payment_tier.as_deref() != Some("lud16_manual_confirm");
+    // Allowlist, not a blocklist: only tiers the server independently verified itself
+    // (LUD-21 verify poll, NWC lookup_invoice, or a lawyer's-own-BTCPay poll) land as
+    // attorney_confirmed = true. Everything else — the client-submitted-preimage
+    // lud16_manual_confirm tier, the heuristic nwc_offer_match tier, and any future
+    // unverified tier — defaults to requiring the lawyer's explicit review, so a new
+    // tier can never silently bypass review just by not being named in a blocklist.
+    let auto_confirmed = matches!(
+        slot.payment_tier.as_deref(),
+        Some("lud21_direct") | Some("nwc_verify") | Some("lawyer_btcpay_lightning_fallback") | Some("lawyer_onchain_fallback")
+    );
 
 
     let mut tx = pool.begin().await.map_err(|e| {

@@ -40,6 +40,9 @@ pub struct InvoiceResponse {
     //specific row if lightning goes to on-chain fallback
     pub address: String,
     pub lightning_payment_hash: String, // from invoices.lawyer_payment_hash
+    // Reusable BOLT12 offer, if the lawyer has one configured — a supplementary way to
+    // pay, decoupled from the verification tiers above (see users.bolt12_offer).
+    pub bolt12_offer: Option<String>,
 }
 
 // ==================== Monthly Pro Bono Models ====================

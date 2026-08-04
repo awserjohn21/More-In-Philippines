@@ -28,3 +28,5 @@ sqlx = { version = "0.7", features = ["runtime-tokio-native-tls", "postgres", "m
 thiserror = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
+nwc = "0.30"
+nostr-sdk = { version = "0.30", default-features = false, features = ["nip57"] }
