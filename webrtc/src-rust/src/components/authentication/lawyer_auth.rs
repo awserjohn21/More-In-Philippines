@@ -34,11 +34,16 @@ use crate::components::database::database_query::create_room_for_user;
 use crate::components::authentication::global_auth::{verify_challenge, get_or_create_user, issue_token, build_refresh_cookie, claims_from_req};
 use crate::components::services::approval_cache::ApprovalCache;
 
-/// Maximum width/height (in pixels) accepted for a decoded `/idp_verify` image, checked
-/// from the file's header before the full pixel decode — see [`decode_qr`]. Sized for any
-/// real phone camera photo (even a 108MP sensor tops out around 12,000×9,000), not just a
-/// tightly-cropped QR close-up, since the upload path applies no client-side resize/crop.
-const MAX_QR_IMAGE_DIMENSION: u32 = 12_000;
+/// Maximum total pixel count accepted for a decoded `/idp_verify` image, checked from the
+/// file's header before the full pixel decode — see [`decode_qr`]. A per-side dimension
+/// check isn't the right guard here: nothing about QR scanning cares about a single side in
+/// isolation, and an image can stay under any such per-side limit while still being huge in
+/// total (e.g. 11,999x11,999 is ~144 megapixels) — a solid/low-entropy image that size still
+/// compresses to a small, ordinary-looking file. Total pixel count is what actually bounds
+/// the decoder's work regardless of aspect ratio. 25 megapixels comfortably covers a real
+/// phone photo (a 12MP sensor shooting 4:3 is ~12MP; generous headroom for cropping/higher-
+/// end sensors) while keeping the QR scanner's worst-case work to a fraction of a second.
+const MAX_QR_IMAGE_PIXELS: u64 = 25_000_000;
 
 /// Whether the given user's account is Super-Admin-approved. Always hits the DB
 /// directly — see [`is_approved_lawyer_cached`] for the cached fast path used by
@@ -310,9 +315,11 @@ fn decode_qr(base64_str: &str) -> Result<String, Box<dyn std::error::Error>> {
     let (width, height) = ::image::io::Reader::new(std::io::Cursor::new(&decoded_data))
         .with_guessed_format()?
         .into_dimensions()?;
-    if width > MAX_QR_IMAGE_DIMENSION || height > MAX_QR_IMAGE_DIMENSION {
+    let total_pixels = width as u64 * height as u64;
+    if total_pixels > MAX_QR_IMAGE_PIXELS {
         return Err(format!(
-            "Image dimensions {width}x{height} exceed the {MAX_QR_IMAGE_DIMENSION}px limit"
+            "Image dimensions {width}x{height} ({total_pixels} pixels) exceed the \
+             {MAX_QR_IMAGE_PIXELS}px total pixel limit"
         )
         .into());
     }
@@ -504,10 +511,23 @@ async fn request_api() -> Result<String, Box<dyn std::error::Error>> {
 pub async fn verify_id(req: web::Json<Base64Request>) -> Result<HttpResponse, ApiError> {
     debug!("verifying ID");
 
-    let base_url = decode_qr(&req.data).map_err(|e| {
-        error!(err = %e, "QR decode error");
-        ApiError::BadRequest("Invalid QR code format".into())
-    })?;
+    // decode_qr is CPU-bound (image decode + QR scan) and synchronous — run it on the
+    // blocking thread pool so a worst-case-but-under-the-cap image can't stall the async
+    // reactor thread this request is running on, which would also stall every other
+    // request multiplexed on that same worker.
+    let data = req.data.clone();
+    // decode_qr's error type (`Box<dyn Error>`) isn't `Send`, so it can't cross the
+    // web::block thread boundary directly — stringify it inside the closure instead.
+    let base_url = web::block(move || decode_qr(&data).map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| {
+            error!(err = %e, "QR decode task panicked");
+            ApiError::Internal("Image processing failed".into())
+        })?
+        .map_err(|e| {
+            error!(err = %e, "QR decode error");
+            ApiError::BadRequest("Invalid QR code format".into())
+        })?;
 
     let key = request_api()
         .await
@@ -874,11 +894,12 @@ mod decode_qr_tests {
     }
 
     #[test]
-    fn rejects_image_exceeding_dimension_limit() {
-        // A 1px-tall image is cheap to actually allocate/encode in the test itself, but
-        // still exceeds MAX_QR_IMAGE_DIMENSION on its width — enough to exercise the
-        // dimension guard without the test itself doing a large allocation.
-        let oversized = ::image::RgbaImage::new(MAX_QR_IMAGE_DIMENSION + 1, 1);
+    fn rejects_image_exceeding_pixel_limit() {
+        // A short, wide image is cheap to actually allocate/encode in the test itself
+        // (100 rows), but its total pixel count still exceeds MAX_QR_IMAGE_PIXELS — enough
+        // to exercise the pixel-count guard without the test itself doing a huge allocation.
+        let width = (MAX_QR_IMAGE_PIXELS / 100) as u32 + 1;
+        let oversized = ::image::RgbaImage::new(width, 100);
         let mut png_bytes = Vec::new();
         ::image::DynamicImage::ImageRgba8(oversized)
             .write_to(&mut std::io::Cursor::new(&mut png_bytes), ::image::ImageOutputFormat::Png)
@@ -888,7 +909,7 @@ mod decode_qr_tests {
         let err = decode_qr(&b64).expect_err("oversized image should be rejected");
         assert!(
             err.to_string().contains("exceed"),
-            "expected a dimension-limit error, got: {err}"
+            "expected a pixel-limit error, got: {err}"
         );
     }
 }
