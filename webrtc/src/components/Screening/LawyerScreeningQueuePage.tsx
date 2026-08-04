@@ -22,7 +22,8 @@ import {
   GridPaginationModel,
   GridRenderCellParams,
 } from "@mui/x-data-grid";
-import api, { extractApiError } from "../Utils/apiClient";
+import { extractApiError } from "../Utils/apiClient";
+import { resolveDocumentUrl } from "../Utils/documentViewer";
 import { showAlert, showConfirm } from "../Utils/AlertContext";
 import { listScreeningSubmissions, updateScreeningDecision } from "./screeningApi";
 import { getAiDisplay, getAiDisplayCompact } from "./aiClassificationDisplay";
@@ -154,8 +155,7 @@ export default function LawyerScreeningQueuePage() {
   const openDocument = async (submissionId: number, fileKey: string) => {
     setOpeningId(submissionId);
     try {
-      const result = await api.post<{ url?: string }>("/api/get_document", { key_file: fileKey });
-      const url = result.data?.url;
+      const url = await resolveDocumentUrl(fileKey);
       if (!url) {
         showAlert("Unable to fetch document preview URL.", "danger");
         return;

@@ -65,8 +65,8 @@ function ServerSettings() {
         }}
       >
         <Typography variant="body2" color="text.secondary">
-          Controls where your profile picture and banner are stored. Auto Drafter uses AWS S3
-          by default; no setup required.
+          Controls where your files are stored. Auto Drafter now uses Blossom servers by
+          default; AWS S3 is still available if you prefer it.
         </Typography>
       </Box>
 
@@ -77,11 +77,11 @@ function ServerSettings() {
           label="Media Server Type"
           onChange={(e) => setServerType(e.target.value as "s3" | "blossom")}
         >
-          <MenuItem value="s3">AWS S3</MenuItem>
           <MenuItem value="blossom">Blossom Server</MenuItem>
+          <MenuItem value="s3">AWS S3</MenuItem>
         </Select>
         <FormHelperText>
-          Switch to Blossom only if you operate your own media server.
+          Blossom is the default going forward. Switch to AWS S3 only if you need the legacy behavior.
         </FormHelperText>
       </FormControl>
 

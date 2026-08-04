@@ -13,9 +13,11 @@ import CGenerateKey from '../Client/Auth/CGenerateKey';
 import CHome from '../Client/Home';
 import Feed from '../Feed/feed';
 import Calendar from '../Client/Calendar/calendar';
+import PaymentReturn from '../Client/Calendar/PaymentReturn';
 import LawyersPage from '../Client/Lawyers/lawyers';
 import LawyerCalendar from '../Admin/Calendar/LawyerCalendar';
 import BookingRequestsPage from '../Admin/Calendar/BookingRequestsPage';
+import BookingDetailPage from '../Admin/Calendar/BookingDetailPage';
 import ApprovalRequests from '../Admin/Approvals/ApprovalRequestsPage';
 import BugReportPage from '../Admin/BugReporting/BugReportPage';
 import Profile from '../ProfileSettings/Profile';
@@ -61,6 +63,14 @@ function Main() {
           }
         />
         <Route
+          path="/admin/bookings/:id"
+          element={
+            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
+              <BookingDetailPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
           path="/admin"
           element={
             <GuestOnlyRoute fallbackPath='/admin/dashboard'>
@@ -75,6 +85,12 @@ function Main() {
         <Route path='/feed' element={<Feed />} />
         {/* <Route path='/admin' element={<AdminMain />} /> */}
         <Route path='/lawyers/:lawyerId/bookings' element={<Calendar />} />
+        <Route path='/payment/return' element={
+          <ProtectedRoute fallbackPath='/login' allowedRoles={["client"]}>
+            <PaymentReturn />
+          </ProtectedRoute>
+        }
+/>
         <Route path='/lawyers' element={<LawyersPage />} />
         {/* <Route path='/admin/dashboard' element={<AdminMain />} /> */}
         {/* <Route path='/admin/verification' element={<Verification />} /> */}

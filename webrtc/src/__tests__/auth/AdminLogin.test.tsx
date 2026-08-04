@@ -22,13 +22,24 @@ jest.mock('react-router-dom', () => {
   };
 });
 
-jest.mock('../../components/Utils/apiClient', () => ({
-  __esModule: true,
-  default: {
-    get: jest.fn(),
-    post: jest.fn(),
-  },
-}));
+// accountCreation.tsx/login.tsx import API_URL directly (not just via apiClient), and
+// config/api.ts reads import.meta.env — Vite-only syntax Jest's ts-jest transform can't
+// parse — so it needs its own lightweight mock, matching AccountCreation.test.tsx's pattern.
+jest.mock('../../config/api', () => ({
+  API_URL: 'http://localhost:6969',
+}), { virtual: true });
+
+jest.mock('../../components/Utils/apiClient', () => {
+  const actual = jest.requireActual('../../components/Utils/apiClient');
+  return {
+    __esModule: true,
+    default: {
+      get: jest.fn(),
+      post: jest.fn(),
+    },
+    extractApiError: actual.extractApiError,
+  };
+});
 
 jest.mock('nostr-tools', () => ({
   nip19: {
@@ -89,7 +100,7 @@ describe('Admin login', () => {
     );
 
     // Simulate the user entering an nsec and submitting the form.
-    await userEvent.type(screen.getByRole('textbox'), 'lawyer-secret');
+    await userEvent.type(screen.getByLabelText(/secret key/i), 'lawyer-secret');
     await userEvent.click(screen.getByRole('button', { name: 'Login' }));
 
     // Successful login stores the token, redirects, and clears the field.
@@ -98,7 +109,7 @@ describe('Admin login', () => {
     });
 
     expect(mockNavigate).toHaveBeenCalledWith('/admin/dashboard');
-    expect(screen.getByRole('textbox')).toHaveValue('');
+    expect(screen.getByLabelText(/secret key/i)).toHaveValue('');
   });
 
   it('routes a lawyer to verification when the backend requires it', async () => {
@@ -116,7 +127,6 @@ describe('Admin login', () => {
         token: 'access-token',
         status: 'needs_verification',
         message: 'Verification required',
-        redirect_to: '/admin/verification',
       },
     });
 
@@ -127,15 +137,15 @@ describe('Admin login', () => {
     );
 
     // Simulate a login attempt when verification is needed.
-    await userEvent.type(screen.getByRole('textbox'), 'lawyer-secret');
+    await userEvent.type(screen.getByLabelText(/secret key/i), 'lawyer-secret');
     await userEvent.click(screen.getByRole('button', { name: 'Login' }));
 
-    // The component should redirect to verification instead of dashboard.
+    // The component should redirect to the profile's verification tab instead of the dashboard.
     await waitFor(() => {
-      expect(mockNavigate).toHaveBeenCalledWith('/admin/verification');
+      expect(mockNavigate).toHaveBeenCalledWith('/profile', { state: { openVerificationTab: true } });
     });
 
-    expect(screen.getByRole('textbox')).toHaveValue('');
+    expect(screen.getByLabelText(/secret key/i)).toHaveValue('');
   });
 
   it('preserves the typed secret key when admin login fails', async () => {
@@ -148,7 +158,11 @@ describe('Admin login', () => {
     mockedBytesToHex.mockReturnValue('signature-hex');
     mockedSchnorrSign.mockResolvedValue(new Uint8Array([4, 5, 6]));
     mockedApi.get.mockResolvedValue({ data: { challenge: 'challenge-token' } });
-    mockedApi.post.mockRejectedValue({ response: { data: 'Bad credentials' } });
+    mockedApi.post.mockRejectedValue({
+      isAxiosError: true,
+      response: { status: 401, data: { error: 'Bad credentials' } },
+      config: {},
+    });
 
     render(
       <MemoryRouter>
@@ -157,15 +171,52 @@ describe('Admin login', () => {
     );
 
     // Simulate a failed login attempt.
-    await userEvent.type(screen.getByRole('textbox'), 'lawyer-secret');
+    await userEvent.type(screen.getByLabelText(/secret key/i), 'lawyer-secret');
     await userEvent.click(screen.getByRole('button', { name: 'Login' }));
 
-    // Failed login should show feedback and keep the typed value for retry.
-    await waitFor(() => {
-      expect(window.alert).toHaveBeenCalledWith('Login failed: Bad credentials');
+    // Failed login should show feedback inline and keep the typed value for retry.
+    expect(await screen.findByRole('alert')).toHaveTextContent('Bad credentials');
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(screen.getByLabelText(/secret key/i)).toHaveValue('lawyer-secret');
+  });
+
+  it('shows an inline alert instead of redirecting when the nsec is an unregistered lawyer', async () => {
+    // Arrange a valid signature but a backend rejection: no lawyer record for this npub.
+    mockedNip19.decode.mockReturnValue({ type: 'nsec', data: 'private-key' });
+    mockedNip19.npubEncode.mockReturnValue('npub1lawyer');
+    mockedGetPublicKey.mockReturnValue('pubkey-hex');
+    mockedGetEventHash.mockReturnValue('event-id');
+    mockedHexToBytes.mockReturnValue(new Uint8Array([1, 2, 3]));
+    mockedBytesToHex.mockReturnValue('signature-hex');
+    mockedSchnorrSign.mockResolvedValue(new Uint8Array([4, 5, 6]));
+    mockedApi.get.mockResolvedValue({ data: { challenge: 'challenge-token' } });
+    mockedApi.post.mockRejectedValue({
+      isAxiosError: true,
+      response: {
+        status: 403,
+        data: {
+          error: 'You are not a registered lawyer. Please sign up first.',
+          code: 'NOT_REGISTERED_LAWYER',
+          details: {},
+        },
+      },
+      config: {},
     });
 
+    render(
+      <MemoryRouter>
+        <Login />
+      </MemoryRouter>
+    );
+
+    // Simulate a login attempt with an unregistered lawyer nsec.
+    await userEvent.type(screen.getByLabelText(/secret key/i), 'lawyer-secret');
+    await userEvent.click(screen.getByRole('button', { name: 'Login' }));
+
+    // Should reject in place with an alert, never redirect to sign-up.
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'You are not a registered lawyer. Please sign up first.'
+    );
     expect(mockNavigate).not.toHaveBeenCalled();
-    expect(screen.getByRole('textbox')).toHaveValue('lawyer-secret');
   });
 });

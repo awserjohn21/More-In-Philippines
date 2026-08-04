@@ -3944,6 +3944,7 @@ dependencies = [
  "actix-cors",
  "actix-files",
  "actix-web",
+ "aes-gcm",
  "bech32 0.9.1",
  "chrono",
  "dotenv",
