@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { Container, Card, ListGroup, Button, Badge, Spinner, Alert, Nav } from "react-bootstrap";
 import { FaFileAlt, FaCheck, FaTimes } from "react-icons/fa";
 import api from "../../Utils/apiClient";
+import { resolveDocumentUrl } from "../../Utils/documentViewer";
 import { showAlert, showConfirm } from "../../Utils/AlertContext";
 
 interface ApprovalRequest {
@@ -113,13 +114,12 @@ export default function ApprovalRequests() {
     /** Fetches presigned URL for document key and opens in new tab. */
     const openDocument = async (fileKey: string) => {
         try {
-            const res = await api.post(`/api/get_document`, { key_file: fileKey });
-            const presignedUrl = res.data?.url;
-            if (!presignedUrl) {
+            const url = await resolveDocumentUrl(fileKey);
+            if (!url) {
                 showAlert("Failed to load PDF.", "danger");
                 return;
             }
-            window.open(presignedUrl, "_blank", "noopener, noreferrer");
+            window.open(url, "_blank", "noopener, noreferrer");
         } catch (error) {
             console.error("Error fetching presigned URL:", error);
             showAlert("Unable to open document.", "danger");

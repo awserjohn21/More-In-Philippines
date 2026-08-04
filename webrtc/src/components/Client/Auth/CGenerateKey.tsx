@@ -9,12 +9,14 @@ import { API_URL } from "../../../config/api";
 import { generateSecretKey, getPublicKey, nip19 } from "nostr-tools";
 import { useRegisterState, useProfileState } from '../../States/AuthStates';
 import { publishMetadata } from "../../Utils/NostrUtilsMan";
+import { uploadBlossom } from "../../Utils/NostrUtilsMan";
+import { useNostrState } from "../../States/NostrStates";
 import { showAlert } from "../../Utils/AlertContext";
-// import { uploadBlossomExt } from "../../Utils/NostrUtilsExt";
 
 function CGenerateKey() {
     const { formData: registerData, clearFormData } = useRegisterState((state) => state);
     const { formData: profileData } = useProfileState((state) => state);
+    const { serverType } = useNostrState();
 
     const [searchParams] = useSearchParams();
     const rawRedirect = searchParams.get("redirect");
@@ -47,19 +49,25 @@ function CGenerateKey() {
         try {
             // ⬇️ Only upload image if user actually selected one
             if (profileData.profilePic) {
-                const imageupload = await axios.post(`${API_URL}/api/upload`, {
-                    file_type: profileData.profilePic.type
-                });
-    
-                const uploadUrl = imageupload.data.upload_url;
-                fileUrl = imageupload.data.file_url;
-    
-                await axios.put(uploadUrl, profileData.profilePic, {
-                    headers: {
-                        "Content-Type": profileData.profilePic.type,
-                    }
-                });
-    
+                if (serverType === "s3") {
+                    const imageupload = await axios.post(`${API_URL}/api/upload`, {
+                        file_type: profileData.profilePic.type
+                    });
+
+                    const uploadUrl = imageupload.data.upload_url;
+                    fileUrl = imageupload.data.file_url;
+
+                    await axios.put(uploadUrl, profileData.profilePic, {
+                        headers: {
+                            "Content-Type": profileData.profilePic.type,
+                        }
+                    });
+                } else {
+                    // Blossom (default): the fresh nsec isn't persisted as accountInfo yet,
+                    // so sign the upload auth event with it directly.
+                    fileUrl = await uploadBlossom(profileData.profilePic, newNsec);
+                }
+
                 console.log("✅ Uploaded successfully! Public URL:", fileUrl);
             } else {
                 console.log("ℹ️ No profile pic uploaded — using default.");

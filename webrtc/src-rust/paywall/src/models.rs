@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Deserialize)]
 pub struct InvoiceQuery {
     pub lawyer_id: i64,
+    pub return_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -14,18 +15,31 @@ pub struct CheckQuery {
     pub invoice_id: i32,
 }
 
+#[derive(Deserialize)]
+pub struct ConfirmManualPaymentQuery {
+    pub invoice_id: i32,
+    pub preimage: String, // hex-encoded, 32 bytes
+}
+
 #[derive(Serialize)]
 pub struct InvoiceResponse {
     pub id: i32,
-    pub invoice: String,
+    //pub invoice: String,
     pub wallet: String,
+    pub checkout_url: String,
+    pub bolt11: String,
     pub qr_svg: String,
     pub message: String,
     pub consultation_fee_sats: i32,
-    pub platform_fee_sats: i32,
-    pub platform_fee_percentage: f64,
-    pub amount_forwarded_to_lawyer_sats: i32,
+    //pub platform_fee_sats: i32,
+    //pub platform_fee_percentage: f64,
+    //pub amount_forwarded_to_lawyer_sats: i32,
     pub total_amount_sats: i32,
+    //specify if lightning or onchain, especially on on-chain fallback
+    pub payment_method: String,
+    //specific row if lightning goes to on-chain fallback
+    pub address: String,
+    pub lightning_payment_hash: String, // from invoices.lawyer_payment_hash
 }
 
 // ==================== Monthly Pro Bono Models ====================

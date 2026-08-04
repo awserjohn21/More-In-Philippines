@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import api from '../../Utils/apiClient';
 import { extractApiError } from '../../Utils/apiClient';
+import { resolveDocumentUrl } from '../../Utils/documentViewer';
 import { showAlert } from '../../Utils/AlertContext';
+import BookingActionButtons from './BookingActionButtons';
 
-// A booking as returned by GET /db_api/lawyer_bookings.
-interface LawyerBooking {
+// A booking as returned by GET /db_api/lawyer_bookings (and /db_api/lawyer_bookings/{id}).
+export interface LawyerBooking {
   id: number;
   client_id: number | null;
   start_time: string;
@@ -12,9 +15,12 @@ interface LawyerBooking {
   status: string;
   reason: string | null;
   attorney_confirmed: boolean;
+  payment_tier: string | null;
+  lightning_payment_hash: string | null;
+  payment_proof_key: string | null;
 }
 
-function fmt(dt: string): string {
+export function fmt(dt: string): string {
   const d = new Date(dt);
   return isNaN(d.getTime()) ? dt : d.toLocaleString();
 }
@@ -25,10 +31,26 @@ function fmt(dt: string): string {
  * have already been paid for by the client.
  */
 export default function BookingRequests({ standalone = false }: { standalone?: boolean }) {
+  const navigate = useNavigate();
   const [bookings, setBookings] = useState<LawyerBooking[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [actingId, setActingId] = useState<number | null>(null);
+  const [openingId, setOpeningId] = useState<number | null>(null);
+
+  // Same presigned-view pattern as LawyerScreeningQueuePage's openDocument.
+  async function openProofScreenshot(bookingId: number, fileKey: string) {
+    setOpeningId(bookingId);
+    try {
+      const url = await resolveDocumentUrl(fileKey);
+      if (!url) { showAlert('Unable to fetch screenshot preview URL.', 'danger'); return; }
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } catch (e) {
+      showAlert(extractApiError(e), 'danger');
+      console.error('get_document failed:', e);
+    } finally {
+      setOpeningId(null);
+    }
+  }
 
   async function load() {
     setLoading(true);
@@ -50,21 +72,6 @@ export default function BookingRequests({ standalone = false }: { standalone?: b
     const iv = setInterval(load, 30000);
     return () => clearInterval(iv);
   }, []);
-
-  async function act(id: number, action: 'confirm' | 'decline') {
-    setActingId(id);
-    try {
-      await api.post(`/db_api/${action}_booking/${id}`);
-      showAlert(`Booking ${action}ed successfully`, 'success');
-      await load();
-    } catch (e) {
-      const msg = extractApiError(e);
-      showAlert(`Could not ${action} the booking: ${msg}`, 'danger');
-      console.error(`${action}_booking failed:`, e);
-    } finally {
-      setActingId(null);
-    }
-  }
 
   // All returned bookings are paid, so separate by confirmation status
   const pending = bookings.filter((b) => !b.attorney_confirmed);
@@ -120,24 +127,42 @@ export default function BookingRequests({ standalone = false }: { standalone?: b
                 {b.reason && <div className="small text-muted mt-1">{b.reason}</div>}
               </div>
             </div>
-            <div className="d-flex gap-2">
+            {b.payment_tier === "lud16_manual_confirm" && b.lightning_payment_hash && (
+              <div className="alert alert-warning small mb-2 py-2">
+                <div className="fw-semibold mb-1">⚠️ Self-reported payment — verify before confirming</div>
+                <div>
+                  Check this payment hash against your own wallet's paid-invoices history:
+                </div>
+                <code style={{ wordBreak: "break-all", fontSize: "0.75rem" }}>
+                  {b.lightning_payment_hash}
+                </code>
+              </div>
+            )}
+            {b.payment_tier === "lud16_manual_confirm" && b.payment_proof_key && (
+              <div className="alert alert-warning small mb-2 py-2">
+                <div className="fw-semibold mb-1">⚠️ Self-reported payment — review the screenshot before confirming</div>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-secondary mt-1"
+                  disabled={openingId === b.id}
+                  onClick={() => openProofScreenshot(b.id, b.payment_proof_key!)}
+                >
+                  {openingId === b.id ? 'Opening…' : 'View proof screenshot'}
+                </button>
+              </div>
+            )}
+            <div className="d-flex gap-2 align-items-start">
+              <BookingActionButtons bookingId={b.id} onActed={load} />
               <button
-                className="btn btn-sm btn-success"
-                disabled={actingId === b.id}
-                onClick={() => act(b.id, 'confirm')}
+                className="btn btn-sm btn-outline-primary"
+                onClick={() => navigate(`/admin/bookings/${b.id}`)}
               >
-                {actingId === b.id ? 'Working…' : 'Confirm'}
-              </button>
-              <button
-                className="btn btn-sm btn-outline-danger"
-                disabled={actingId === b.id}
-                onClick={() => act(b.id, 'decline')}
-              >
-                Decline
+                View submission
               </button>
             </div>
           </div>
         ))}
+
 
         {confirmed.length > 0 && (
           <>

@@ -19,6 +19,7 @@ import { CountryOption, COUNTRIES } from "../../../Utils/countries";
 import { publishBadge, publishMetadata } from "../../../Utils/NostrUtilsMan";
 import { showAlert } from "../../../Utils/AlertContext";
 import { extractApiError } from "../../../Utils/apiClient";
+import { getNamespacedAccountInfo, clearNamespacedAccountInfo } from "../../../Utils/AuthContext";
 
 type Phase = "intro" | "details" | "keys";
 type KeyPhase = "idle" | "generating" | "complete";
@@ -47,6 +48,16 @@ const requirements = [
 const AccountCreation = () => {
     const { formData, setFormData, clearFormData: clearAffidavitData } = useAffidavitState((state) => state);
     const { clearFormData: clearIdData } = useIdState((state) => state);
+
+    // Set by the lawyer login page when a signature already proved ownership of
+    // a Nostr key (manual nsec or NIP-07 extension) but the npub isn't a
+    // registered lawyer yet — reuse that key instead of minting a new one.
+    const existingAccountInfo = getNamespacedAccountInfo("lawyer") as {
+        pubkey?: string;
+        nsec?: string;
+        signerType?: string;
+    };
+    const hasExistingKey = Boolean(existingAccountInfo.pubkey);
 
     const [phase, setPhase] = useState<Phase>("intro");
     const [keyPhase, setKeyPhase] = useState<KeyPhase>("idle");
@@ -85,11 +96,24 @@ const AccountCreation = () => {
         setKeyPhase("generating");
         runGenStages();
 
-        const privateKey = generateSecretKey();
-        const publicKey = getPublicKey(privateKey);
-        const newNsec = nip19.nsecEncode(privateKey);
-        const newNpub = nip19.npubEncode(publicKey);
-        const pubkeyHex = getPublicKey(privateKey);
+        let pubkeyHex: string;
+        let newNsec: string;
+        let newNpub: string;
+
+        if (hasExistingKey && existingAccountInfo.pubkey) {
+            // Already proved ownership of this key during the failed lawyer
+            // login attempt — reuse it rather than generating a second, unrelated
+            // identity. nsec is only present if they logged in via manual nsec
+            // entry; extension (NIP-07) logins never expose it to us.
+            pubkeyHex = existingAccountInfo.pubkey;
+            newNpub = nip19.npubEncode(pubkeyHex);
+            newNsec = existingAccountInfo.nsec ?? "";
+        } else {
+            const privateKey = generateSecretKey();
+            pubkeyHex = getPublicKey(privateKey);
+            newNsec = nip19.nsecEncode(privateKey);
+            newNpub = nip19.npubEncode(pubkeyHex);
+        }
 
         try {
             // No live-check photo exists yet at this point (see file header) — profile
@@ -102,25 +126,36 @@ const AccountCreation = () => {
 
             setFormData("npub", newNpub);
 
-            try {
-                const badge = await axios.post(`${API_URL}/api/badge`, {
-                    content: "",
-                    kind: 10777,
-                    created_at: Math.floor(Date.now() / 1000),
-                    pubkey: pubkeyHex,
-                    tags: [],
-                });
-                await publishMetadata(newNsec, {
-                    displayName: formData.fullName,
-                    address: formData.address,
-                    country: formData.country,
-                });
-                await publishBadge(newNsec, badge.data);
-            } catch (postSignupErr) {
-                console.error("[AccountCreation] post-signup publishing failed:", postSignupErr);
+            if (newNsec) {
+                try {
+                    const badge = await axios.post(`${API_URL}/api/badge`, {
+                        content: "",
+                        kind: 10777,
+                        created_at: Math.floor(Date.now() / 1000),
+                        pubkey: pubkeyHex,
+                        tags: [],
+                    });
+                    await publishMetadata(newNsec, {
+                        displayName: formData.fullName,
+                        address: formData.address,
+                        country: formData.country,
+                    });
+                    await publishBadge(newNsec, badge.data);
+                } catch (postSignupErr) {
+                    console.error("[AccountCreation] post-signup publishing failed:", postSignupErr);
+                    showAlert(
+                        "Account created, but badge/profile publishing failed. You can still continue — this can be retried later from your profile.",
+                        "warning"
+                    );
+                }
+            } else {
+                // Existing key came from a NIP-07 extension login — we never have
+                // its nsec, so we can't sign the badge/metadata events locally.
+                // Same as the failure case above, this can be retried from profile.
+                console.warn("[AccountCreation] no nsec available for existing key; skipping badge/profile publish.");
                 showAlert(
-                    "Account created, but badge/profile publishing failed. You can still continue — this can be retried later from your profile.",
-                    "warning"
+                    "Account verified as a lawyer. Badge/profile publishing can be set up later from your profile.",
+                    "info"
                 );
             }
 
@@ -129,6 +164,7 @@ const AccountCreation = () => {
             // held in this component's own local state below).
             clearAffidavitData();
             clearIdData();
+            if (hasExistingKey) clearNamespacedAccountInfo("lawyer");
 
             setNpub(newNpub);
             setNsec(newNsec);
@@ -255,13 +291,17 @@ const AccountCreation = () => {
                             <VpnKeyIcon sx={{ fontSize: 36, color: "#1565c0" }} />
                         </Box>
                         <Box sx={{ textAlign: "center" }}>
-                            <Typography variant="h5" sx={{ fontWeight: 600, mb: 0.75 }}>Generate Your Keys</Typography>
+                            <Typography variant="h5" sx={{ fontWeight: 600, mb: 0.75 }}>
+                                {hasExistingKey ? "Verify as a Lawyer" : "Generate Your Keys"}
+                            </Typography>
                             <Typography variant="body2" color="text.secondary">
-                                MIL - Online uses Nostr — a decentralized protocol. Your keys are generated locally and never stored on our servers.
+                                {hasExistingKey
+                                    ? "You're already using a Nostr key — we'll verify your existing account as a lawyer, no new key needed."
+                                    : "MIL - Online uses Nostr — a decentralized protocol. Your keys are generated locally and never stored on our servers."}
                             </Typography>
                         </Box>
                         <Button fullWidth variant="contained" size="large" onClick={handleSignup} sx={{ textTransform: "none", fontWeight: 600, borderRadius: 2 }}>
-                            Generate Keys
+                            {hasExistingKey ? "Verify Account" : "Generate Keys"}
                         </Button>
                     </Stack>
                 )}
@@ -278,7 +318,9 @@ const AccountCreation = () => {
                     <Stack spacing={2.5}>
                         <Alert severity="success" icon={<CheckCircleIcon />}>
                             <AlertTitle>Account Created</AlertTitle>
-                            Save your keys above — you'll need them to log back in.
+                            {nsec
+                                ? "Save your keys above — you'll need them to log back in."
+                                : "Your account is now verified as a lawyer — log back in the same way you did before."}
                         </Alert>
 
                         <Box>
@@ -293,23 +335,25 @@ const AccountCreation = () => {
                             </Box>
                         </Box>
 
-                        <Box>
-                            <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5 }}>
-                                Your Private Key (nsec)
-                            </Typography>
-                            <Box sx={{ display: "flex", gap: 1 }}>
-                                <TextField value={nsec} type={showNsec ? "text" : "password"} size="small" fullWidth slotProps={{ input: { readOnly: true, style: { fontFamily: "monospace", fontSize: "0.78rem" } } }} />
-                                <IconButton onClick={() => setShowNsec(!showNsec)} size="small" sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1, px: 1.5, flexShrink: 0 }}>
-                                    {showNsec ? <VisibilityOffIcon fontSize="small" /> : <VisibilityIcon fontSize="small" />}
-                                </IconButton>
-                                <IconButton onClick={() => copyToClipboard(nsec)} size="small" sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1, px: 1.5, flexShrink: 0 }}>
-                                    <ContentCopyIcon fontSize="small" />
-                                </IconButton>
+                        {nsec && (
+                            <Box>
+                                <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5 }}>
+                                    Your Private Key (nsec)
+                                </Typography>
+                                <Box sx={{ display: "flex", gap: 1 }}>
+                                    <TextField value={nsec} type={showNsec ? "text" : "password"} size="small" fullWidth slotProps={{ input: { readOnly: true, style: { fontFamily: "monospace", fontSize: "0.78rem" } } }} />
+                                    <IconButton onClick={() => setShowNsec(!showNsec)} size="small" sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1, px: 1.5, flexShrink: 0 }}>
+                                        {showNsec ? <VisibilityOffIcon fontSize="small" /> : <VisibilityIcon fontSize="small" />}
+                                    </IconButton>
+                                    <IconButton onClick={() => copyToClipboard(nsec)} size="small" sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1, px: 1.5, flexShrink: 0 }}>
+                                        <ContentCopyIcon fontSize="small" />
+                                    </IconButton>
+                                </Box>
+                                <Alert severity="error" sx={{ mt: 1 }}>
+                                    Save your nsec somewhere safe. It cannot be recovered if lost.
+                                </Alert>
                             </Box>
-                            <Alert severity="error" sx={{ mt: 1 }}>
-                                Save your nsec somewhere safe. It cannot be recovered if lost.
-                            </Alert>
-                        </Box>
+                        )}
 
                         <Divider />
 

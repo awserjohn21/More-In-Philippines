@@ -1,27 +1,26 @@
 import { useEffect, useState } from "react";
+import { useNavigate, useLocation } from "react-router-dom";
 import {
     Box,
     Typography,
     Avatar,
     Tabs,
     Tab,
+    Button,
 } from "@mui/material";
 import ManageAccountsIcon from "@mui/icons-material/ManageAccounts";
-import KeyIcon from "@mui/icons-material/Key";
 import RouterIcon from "@mui/icons-material/Router";
-import StorageIcon from "@mui/icons-material/Storage";
-import BoltIcon from "@mui/icons-material/Bolt";
+import WalletIcon from "@mui/icons-material/Wallet";
 import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
 import DescriptionIcon from "@mui/icons-material/Description";
+import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 
 import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal";
 import api from "../Utils/apiClient";
 
 import AccountSettings from "./components/Account";
-import RelaySettings from "./components/Relays";
-import AccountKeys from "./components/Keys";
-import LightningSettings from "./components/Lightning";
-import ServerSettings from "./components/Servers";
+import NostrSettings from "./components/NostrSettings";
+import WalletSettings from "./components/Wallet";
 import ProBonoCodeManager from "./components/ProBonoCodeManager";
 import AffidavitStatus from "./components/AffidavitStatus";
 
@@ -32,18 +31,25 @@ const tabSx = { textTransform: "none", fontWeight: 600, minHeight: 56 };
 
 /** Profile page: hero identity card + tabbed settings panels. */
 function Profile() {
-    const [activeTab, setActiveTab] = useState(0);
+    const navigate = useNavigate();
+    const location = useLocation();
+    const needsVerification = Boolean((location.state as any)?.openVerificationTab);
+    const [activeTab, setActiveTab] = useState(needsVerification ? 4 : 0);
     const [npub, setNpub] = useState("");
     const [name, setName] = useState("");
     const [picture, setPicture] = useState<string | null>(null);
     const [preview, setPreview] = useState<string | null>(null);
     const [lnUrl, setLnUrl] = useState("");
+    const [btcpayUrl, setBtcpayUrl] = useState("");
+    const [btcpayStoreId, setBtcpayStoreId] = useState("");
+    const [btcpayConfigured, setBtcpayConfigured] = useState(false);
     const [bio, setBio] = useState("");
     const [lawyerId, setLawyerId] = useState<number | null>(null);
     const [isLawyer, setIsLawyer] = useState(false);
     const [banner, setBanner] = useState<string | null>(null);
     const [bannerPreview, setBannerPreview] = useState<string | null>(null);
     const [address, setAddress] = useState<string>("");
+    const [consultationFee, setConsultationFee] = useState<number | null>(null);
 
     /** Fetches current user from API and Nostr metadata (name, picture, bio, lud16, banner). */
     useEffect(() => {
@@ -53,6 +59,10 @@ function Profile() {
                 const user = db_result.data.user;
                 setLawyerId(user.id);
                 setIsLawyer(Boolean(user.is_lawyer));
+                setConsultationFee(user.consultation_fee_sats ?? null);
+                setBtcpayUrl(user.btcpay_url ?? "");
+                setBtcpayStoreId(user.btcpay_store_id ?? "");
+                setBtcpayConfigured(Boolean(user.btcpay_configured));
 
                 const userNpub = db_result.data.user.npub;
                 setNpub(userNpub);
@@ -84,6 +94,14 @@ function Profile() {
     return (
         <Box sx={{ minHeight: "100vh", bgcolor: "grey.50", py: 5 }}>
             <Box sx={{ maxWidth: 800, mx: "auto", px: { xs: 2, sm: 3 } }}>
+                <Button
+                    startIcon={<ArrowBackIcon />}
+                    onClick={() => navigate("/home")}
+                    sx={{ mb: 2, textTransform: "none", fontWeight: 600 }}
+                >
+                    Back to Home
+                </Button>
+
                 {/* Hero card */}
                 <Box
                     sx={{
@@ -147,14 +165,12 @@ function Profile() {
                         sx={{ borderBottom: 1, borderColor: "divider", px: 2 }}
                     >
                         <Tab icon={<ManageAccountsIcon />} iconPosition="start" label="Account" sx={tabSx} />
-                        <Tab icon={<KeyIcon />} iconPosition="start" label="Keys" sx={tabSx} />
-                        <Tab icon={<RouterIcon />} iconPosition="start" label="Relays" sx={tabSx} />
-                        <Tab icon={<StorageIcon />} iconPosition="start" label="Servers" sx={tabSx} />
-                        <Tab icon={<BoltIcon />} iconPosition="start" label="Lightning" sx={tabSx} />
+                        <Tab icon={<RouterIcon />} iconPosition="start" label="Nostr Settings" sx={tabSx} />
+                        <Tab icon={<WalletIcon />} iconPosition="start" label="Wallet" sx={tabSx} />
                         {isLawyer && (
                             <Tab icon={<CalendarMonthIcon />} iconPosition="start" label="Pro Bono" sx={tabSx} />
                         )}
-                        {isLawyer && (
+                        {(isLawyer || needsVerification) && (
                             <Tab icon={<DescriptionIcon />} iconPosition="start" label="Verification" sx={tabSx} />
                         )}
                     </Tabs>
@@ -169,7 +185,6 @@ function Profile() {
                                 preview={preview}
                                 setPreview={setPreview}
                                 lnUrl={lnUrl}
-                                setLnUrl={setLnUrl}
                                 bio={bio}
                                 setBio={setBio}
                                 banner={banner}
@@ -178,16 +193,30 @@ function Profile() {
                                 setBannerPreview={setBannerPreview}
                                 address={address}
                                 setAddress={setAddress}
+                                npub={npub}
                             />
                         )}
-                        {activeTab === 1 && <AccountKeys npub={npub} />}
-                        {activeTab === 2 && <RelaySettings />}
-                        {activeTab === 3 && <ServerSettings />}
-                        {activeTab === 4 && <LightningSettings />}
-                        {activeTab === 5 && isLawyer && lawyerId !== null && (
+                        {activeTab === 1 && <NostrSettings />}
+                        {activeTab === 2 && (
+                            <WalletSettings
+                                npub={npub}
+                                lnUrl={lnUrl}
+                                setLnUrl={setLnUrl}
+                                btcpayUrl={btcpayUrl}
+                                setBtcpayUrl={setBtcpayUrl}
+                                btcpayStoreId={btcpayStoreId}
+                                setBtcpayStoreId={setBtcpayStoreId}
+                                btcpayConfigured={btcpayConfigured}
+                                isLawyer={isLawyer}
+                                consultationFee={consultationFee}
+                                setConsultationFee={setConsultationFee}
+
+                            />
+                        )}
+                        {activeTab === 3 && isLawyer && lawyerId !== null && (
                             <ProBonoCodeManager lawyerId={lawyerId} />
                         )}
-                        {activeTab === 6 && isLawyer && (
+                        {activeTab === 4 && (isLawyer || needsVerification) && (
                             <AffidavitStatus npub={npub} />
                         )}
                     </Box>

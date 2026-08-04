@@ -1,6 +1,7 @@
 // src/main.rs
 mod config;
 mod database;
+mod encrypt;
 mod errors;
 mod handlers;
 mod models;
@@ -138,6 +139,8 @@ fn configure_routes(cfg: &mut web::ServiceConfig) {
         // Lightning invoice endpoints
         .service(invoice::generate_invoice)
         .service(invoice::check_payment)
+        .service(invoice::confirm_manual_payment)
+        .service(invoice::probe_lnurl)
         // Monthly pro bono endpoints
         .service(probono::generate_monthly_probono_code)
         .service(probono::get_lawyer_monthly_probono_codes)
@@ -147,5 +150,6 @@ fn configure_routes(cfg: &mut web::ServiceConfig) {
         // On-chain payment endpoints
         .service(btcpay_onchain::generate_onchain_payment)
         .service(btcpay_onchain::check_onchain_payment)
-        .service(btcpay_onchain::get_user_onchain_payments);
+        .service(btcpay_onchain::get_user_onchain_payments)
+        .service(btcpay_onchain::probe_btcpay);
 }
