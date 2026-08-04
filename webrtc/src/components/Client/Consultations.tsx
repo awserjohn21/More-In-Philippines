@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Box, Container, Typography, Button, Card, CardContent } from '@mui/material';
+import { Box, Container, Typography, Button, Card, CardContent, Chip, Skeleton, Alert } from '@mui/material';
 import { SEED_CONSULTATIONS, ConsultationCard, type Consultation } from './Home';
+import { CollapsibleSection } from '../Utils/LawyerPrimitives';
 import JoinSessionPreview, { readAlwaysShowPreference } from '../Video/JoinSessionPreview';
 
 /** Stat tile — accent top-bar, number, label. Matches the design brief's 4-tile Bookings header row. */
@@ -107,6 +108,19 @@ export default function ConsultationsPage() {
     [past]
   );
 
+  // Payment history will be derived from real bookings once the backend provides
+  // settlement/payment data. Currently empty placeholder ready for real data.
+  const paymentHistory = useMemo(
+    () => {
+      // TODO: When real booking/payment endpoints exist, derive from:
+      // - GET /db_api/client-payments (client's settled consultations)
+      // - Each completed consultation that has a corresponding payment record
+      // Format: { id, lawyerId, lawyerName, service, amountSats, status, date }
+      return [];
+    },
+    []
+  );
+
   return (
     <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
       <Container maxWidth="lg" sx={{ py: 4, flex: 1 }}>
@@ -149,6 +163,57 @@ export default function ConsultationsPage() {
             </Box>
           )}
         </Box>
+
+        {/* Payment history — hidden by default, expandable. Ready for real payment data. */}
+        <CollapsibleSection
+          label="Payment History"
+          description="Your consultation payments forwarded to your account."
+          countLabel={paymentHistory.length > 0 ? `${paymentHistory.length} transaction${paymentHistory.length === 1 ? '' : 's'}` : 'None yet'}
+        >
+          {paymentHistory.length === 0 ? (
+            <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>
+              No payments yet. Completed consultations will appear here once settled.
+            </Typography>
+          ) : (
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+              {paymentHistory.map((p: any) => (
+                <Box
+                  key={p.id}
+                  sx={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    gap: 1.25,
+                    p: '10px 12px',
+                    border: '1px solid',
+                    borderColor: 'divider',
+                    borderRadius: 1,
+                  }}
+                >
+                  <Box sx={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 140, gap: 0.25 }}>
+                    <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                      {p.lawyerName}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {p.service} · {p.date}
+                    </Typography>
+                  </Box>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, flexShrink: 0 }}>
+                    <Chip
+                      label={p.status}
+                      size="small"
+                      color="success"
+                      sx={{ flexShrink: 0, textTransform: 'capitalize' }}
+                    />
+                    <Typography variant="body2" sx={{ fontWeight: 600, minWidth: 80, textAlign: 'right' }}>
+                      {(p.amountSats || 0).toLocaleString()} sats
+                    </Typography>
+                  </Box>
+                </Box>
+              ))}
+            </Box>
+          )}
+        </CollapsibleSection>
       </Container>
     </Box>
   );
