@@ -649,6 +649,8 @@ function CHome() {
   // create_room_for_user convention). Powers the "Join conference" action on
   // each real LawyerCard — no fabricated room, only actual /db_api/rooms data.
   const [activeLawyerRooms, setActiveLawyerRooms] = useState<Record<string, boolean>>({});
+  // Track which lawyer room is being joined for preview dialog
+  const [previewLawyer, setPreviewLawyer] = useState<Lawyer | null>(null);
 
   // Only a location area hash is requested — raw coordinates never leave
   // useGeolocation's callback scope and are never stored/sent to the server.
@@ -898,7 +900,7 @@ function CHome() {
                     lawyer={lawyer}
                     variant="grid"
                     roomActive={!!activeLawyerRooms[lawyer.id]}
-                    onJoin={(l) => navigate(`/session/${l.id}`)}
+                    onJoin={(l) => setPreviewLawyer(l)}
                     onBook={(l) => navigate(`/book/${l.id}`, { state: { lawyer: l } })}
                     onInquire={(l) => navigate(`/book/${l.id}`, { state: { lawyer: l, openChat: true } })}
                   />
@@ -969,7 +971,7 @@ function CHome() {
                         <LawyerCard
                           lawyer={lawyer}
                           roomActive={!!activeLawyerRooms[lawyer.id]}
-                          onJoin={(l) => navigate(`/session/${l.id}`)}
+                          onJoin={(l) => setPreviewLawyer(l)}
                           onBook={(l) => navigate(`/book/${l.id}`, { state: { lawyer: l } })}
                           onInquire={(l) => navigate(`/book/${l.id}`, { state: { lawyer: l, openChat: true } })}
                         />
@@ -1027,6 +1029,16 @@ function CHome() {
             </Box>
           </Box>
         </Box>
+
+        {/* Preview dialog for joining available lawyer rooms */}
+        {previewLawyer && (
+          <JoinSessionPreview
+            open={!!previewLawyer}
+            room={String(previewLawyer.id)}
+            counterpartName={previewLawyer.name}
+            onClose={() => setPreviewLawyer(null)}
+          />
+        )}
       </Container>
     </Box>
   );
