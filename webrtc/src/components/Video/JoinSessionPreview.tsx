@@ -83,7 +83,6 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
   const [selectedCameraId, setSelectedCameraId] = useState("");
   const [alwaysShow, setAlwaysShow] = useState(readAlwaysShowPreference);
   const [permissionError, setPermissionError] = useState<string | null>(null);
-  const [joinState, setJoinState] = useState<'preview' | 'waiting'>('preview');
 
   const stopLevelMeter = () => {
     if (rafRef.current !== undefined) cancelAnimationFrame(rafRef.current);
@@ -225,10 +224,6 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
   const handleStart = () => {
     writeAlwaysShowPreference(alwaysShow);
     stopStream();
-    setJoinState('waiting');
-  };
-
-  const handleEnterSession = () => {
     navigate(`/session/${room}${viewerRole === 'lawyer' ? '?role=admin' : ''}`);
   };
 
@@ -240,31 +235,7 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
       onClose={onClose}
       slotProps={{ paper: { sx: { bgcolor: "#102D37", color: "#FBF3EA", borderRadius: 3 } } }}
     >
-      {joinState === 'waiting' ? (
-        // Waiting for admission screen
-        <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 3, p: 6, minHeight: 400 }}>
-          <CircularProgress sx={{ color: "#5FA97F" }} size={48} />
-          <Box sx={{ textAlign: "center" }}>
-            <Typography variant="h5" sx={{ fontWeight: 700, mb: 1 }}>
-              Waiting for admission
-            </Typography>
-            <Typography variant="body2" sx={{ color: "rgba(251,243,234,0.7)" }}>
-              The {viewerRole === 'lawyer' ? 'client' : 'lawyer'} will let you in shortly.
-            </Typography>
-          </Box>
-          <Chip label={`Room ${room}`} variant="outlined" sx={{ color: "rgba(251,243,234,0.6)", borderColor: "rgba(251,243,234,0.3)" }} />
-          <Button
-            variant="outlined"
-            size="small"
-            onClick={() => { setJoinState('preview'); onClose?.(); }}
-            sx={{ color: "rgba(251,243,234,0.7)", borderColor: "rgba(251,243,234,0.3)", mt: 2 }}
-          >
-            Cancel
-          </Button>
-        </Box>
-      ) : (
-        // Preview screen
-        <>
+      <>
           <Box sx={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 1, px: 4, pt: 3 }}>
         <Typography variant="h6" sx={{ fontWeight: 600, flex: 1, minWidth: 0 }}>
           Virtual Consultation{counterpartName ? ` · ${viewerRole === 'lawyer' ? '' : 'Atty. '}${counterpartName}` : ""}
@@ -418,8 +389,7 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
           Start
         </Button>
       </Box>
-        </>
-      )}
+      </>
     </Dialog>
   );
 }
