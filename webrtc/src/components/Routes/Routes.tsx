@@ -62,8 +62,6 @@ function ClientLayout() {
   const location = useLocation();
   const activeTab: ClientTab = location.pathname.startsWith('/consultations')
     ? 'consultations'
-    : location.pathname.startsWith('/profile')
-    ? 'profile'
     : 'home';
   return (
     <>
@@ -181,15 +179,18 @@ function Main() {
                 </ProtectedRoute>
               }
             />
-            <Route
-              path="/profile"
-              element={
-                <ProtectedRoute fallbackPath='/admin' allowedRoles={["client", "lawyer"]}>
-                  <Profile />
-                </ProtectedRoute>
-              }
-            />
           </Route>
+
+          {/* Profile route — accessible by both client and lawyer via avatar menu,
+              not a tab in the top bar. */}
+          <Route
+            path="/profile"
+            element={
+              <ProtectedRoute fallbackPath='/admin' allowedRoles={["client", "lawyer"]}>
+                <Profile />
+              </ProtectedRoute>
+            }
+          />
 
           {/* Lawyer View tab pages — persistent LawyerTopBar via LawyerLayout. */}
           <Route element={<LawyerLayout />}>

@@ -1,8 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Box, Container, Typography, Chip, CircularProgress, Alert, Skeleton } from '@mui/material';
-import BoltIcon from '@mui/icons-material/Bolt';
+import { Box, Container, Typography, Chip, Alert, Skeleton } from '@mui/material';
 import api from '../../Utils/apiClient';
-import { convertToHex, fetchMetadata } from '../../Utils/NostrUtilsGlobal';
 import { PAYWALL_SERVER_URL } from '../../../config/api';
 import { CollapsibleSection } from '../../Utils/LawyerPrimitives';
 import MonthlyProBonoCodeManager from '../../ProfileSettings/components/ProBonoCodeManager';
@@ -30,19 +28,12 @@ const STATUS_COLOR: Record<OnchainPayment['status'], 'success' | 'info' | 'warni
 };
 
 /**
- * Gain tab — pro-bono quota/generator, wallet pointer, and a discreet payment
- * log. Per the Lawyer View brief's non-negotiable rule: no total-earnings
- * figure anywhere, ever — this page never sums `lawyer_amount_sats`.
+ * Gain tab — pro-bono quota/generator and payment log. Per the Lawyer View
+ * brief's non-negotiable rule: no total-earnings figure anywhere, ever — this
+ * page never sums `lawyer_amount_sats`.
  *
  * The pro-bono generator reuses the real, already backend-wired
- * `MonthlyProBonoCodeManager` (also embedded in Profile settings) rather than
- * building a second, fake local-state-only version — the design brief assumed
- * no real implementation existed yet, but one already does.
- *
- * The wallet pointer reads the lawyer's own real Nostr kind-0 `lud16` field
- * (same source every other profile fetch in this app already uses) — no new
- * backend endpoint exists for a lawyer to *set* payout details from the app
- * yet (confirmed against src-rust/paywall), so this is read-only.
+ * `MonthlyProBonoCodeManager` (also embedded in Profile settings).
  *
  * The payment log is real data from `GET /user-onchain-payments` (paywall
  * server), capped server-side at the 5 most recent — no fabricated rows, no
@@ -50,9 +41,6 @@ const STATUS_COLOR: Record<OnchainPayment['status'], 'success' | 'info' | 'warni
  */
 export default function GainPage() {
   const [lawyerId, setLawyerId] = useState<number | null>(null);
-  const [lud16, setLud16] = useState('');
-  const [profileLoading, setProfileLoading] = useState(true);
-
   const [payments, setPayments] = useState<OnchainPayment[]>([]);
   const [paymentsLoading, setPaymentsLoading] = useState(true);
   const [paymentsError, setPaymentsError] = useState<string | null>(null);
@@ -65,13 +53,8 @@ export default function GainPage() {
         const user = data.user;
         if (!mounted) return;
         setLawyerId(user.id);
-        const pubkey = convertToHex(user.npub);
-        const meta = await fetchMetadata(pubkey as string).catch(() => null) as { lud16?: string } | null;
-        if (mounted) setLud16(meta?.lud16 || '');
       } catch (err) {
         console.warn('Could not load lawyer profile for Gain tab', err);
-      } finally {
-        if (mounted) setProfileLoading(false);
       }
     })();
     return () => { mounted = false; };
@@ -113,46 +96,13 @@ export default function GainPage() {
             <Typography variant="overline" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
               Pro Bono
             </Typography>
-            {profileLoading ? (
-              <Box sx={{ display: 'flex', justifyContent: 'center', py: 3 }}>
-                <CircularProgress size={24} />
-              </Box>
-            ) : lawyerId !== null ? (
+            {lawyerId !== null ? (
               <MonthlyProBonoCodeManager lawyerId={lawyerId} />
             ) : (
               <Alert severity="warning">Could not load your lawyer profile.</Alert>
             )}
           </Box>
 
-          {/* Wallet pointer strip — real lud16 from the lawyer's own Nostr
-              profile, read-only (no self-serve payout-editing endpoint exists
-              yet). */}
-          <Box sx={{ mb: 4 }}>
-            <Typography variant="overline" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
-              Payout Destination
-            </Typography>
-            <Box
-              sx={{
-                border: '1px solid',
-                borderColor: 'divider',
-                borderRadius: 2,
-                p: 2,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 1.5,
-              }}
-            >
-              <BoltIcon sx={{ color: lud16 ? 'warning.main' : 'text.disabled', flexShrink: 0 }} />
-              <Box sx={{ minWidth: 0, flex: 1 }}>
-                <Typography variant="body2" sx={{ fontFamily: lud16 ? 'monospace' : 'inherit', wordBreak: 'break-all' }}>
-                  {profileLoading ? 'Loading…' : lud16 || 'No Lightning address set on your profile yet.'}
-                </Typography>
-                <Typography variant="caption" color="text.secondary">
-                  Set from your Nostr profile — edit it from Profile settings.
-                </Typography>
-              </Box>
-            </Box>
-          </Box>
 
           {/* Discreet payment log — collapsed by default, no aggregate/total
               ever rendered, per the brief's non-negotiable rule. */}

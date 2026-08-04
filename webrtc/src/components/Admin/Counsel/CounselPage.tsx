@@ -76,7 +76,7 @@ export default function CounselPage() {
 
   const refer = (c: Colleague) => {
     setSentState((prev) => ({ ...prev, [c.id]: "refer" }));
-    showAlert(`Referral sent to ${c.name}`, "success");
+    showAlert(`Matter referred to ${c.name} — awaiting their response`, "success");
   };
 
   return (
@@ -89,9 +89,8 @@ export default function CounselPage() {
                 Counsel network
               </Typography>
               <Typography variant="body2" color="text.secondary" sx={{ mt: 1, maxWidth: 560 }}>
-                Consult a colleague outside your practice area, or hand off a matter. Referral fees are
-                split per your engagement letter — the platform does not take a cut on counsel-to-counsel
-                consults.
+                Hand off matters to specialists in other practice areas. Referral fees are split per your
+                engagement letter — the platform does not take a cut on attorney-to-attorney referrals.
               </Typography>
             </Box>
             {!loading && (
@@ -160,7 +159,7 @@ export default function CounselPage() {
                       {sentState[c.id] === "consult" ? (
                         <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, color: "success.main", flex: 1 }}>
                           <CheckIcon fontSize="small" />
-                          <Typography variant="caption" sx={{ fontWeight: 600 }}>Consult requested</Typography>
+                          <Typography variant="caption" sx={{ fontWeight: 600 }}>Payment scheduled</Typography>
                         </Box>
                       ) : sentState[c.id] === "refer" ? (
                         <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, color: "success.main", flex: 1 }}>
