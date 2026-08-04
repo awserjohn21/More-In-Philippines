@@ -38,17 +38,20 @@ import { clearChatCache } from '../Utils/chatCache';
 import { clearMlsStateCache } from '../Utils/mlsStateCache';
 import { resetSharedMlsEngine } from '../Utils/mlsEngineShared';
 import { useThemeState } from '../States/ThemeState';
+import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutlined';
 
-export type ClientTab = 'home' | 'consultations';
+export type ClientTab = 'home' | 'consultations' | 'messages';
 
 const TAB_ROUTES: Record<ClientTab, string> = {
   home: '/home',
   consultations: '/consultations',
+  messages: '/messages',
 };
 
 const TAB_ITEMS: { tab: ClientTab; label: string; icon: React.ReactNode }[] = [
   { tab: 'home', label: 'Dashboard', icon: <HomeOutlinedIcon sx={{ fontSize: 20 }} /> },
   { tab: 'consultations', label: 'My Consultations', icon: <EventAvailableOutlinedIcon sx={{ fontSize: 20 }} /> },
+  { tab: 'messages', label: 'Messages', icon: <ChatBubbleOutlineIcon sx={{ fontSize: 20 }} /> },
 ];
 
 /**

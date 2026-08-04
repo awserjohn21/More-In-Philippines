@@ -14,6 +14,7 @@ import CSignup from '../Client/Auth/CSignup';
 import CGenerateKey from '../Client/Auth/CGenerateKey';
 import CHome from '../Client/Home';
 import ConsultationsPage from '../Client/Consultations';
+import ClientMessages from '../Client/ClientMessages';
 import BookingPage from '../Client/BookingPage';
 import Feed from '../Feed/feed';
 import Calendar from '../Client/Calendar/calendar';
@@ -60,7 +61,9 @@ const Placeholder = lazy(() => import('../Misc/Placeholder'));
  */
 function ClientLayout() {
   const location = useLocation();
-  const activeTab: ClientTab = location.pathname.startsWith('/consultations')
+  const activeTab: ClientTab = location.pathname.startsWith('/messages')
+    ? 'messages'
+    : location.pathname.startsWith('/consultations')
     ? 'consultations'
     : 'home';
   return (
@@ -176,6 +179,14 @@ function Main() {
               element={
                 <ProtectedRoute fallbackPath='/login' allowedRoles={["client"]}>
                   <ConsultationsPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path='/messages'
+              element={
+                <ProtectedRoute fallbackPath='/login' allowedRoles={["client"]}>
+                  <ClientMessages />
                 </ProtectedRoute>
               }
             />
