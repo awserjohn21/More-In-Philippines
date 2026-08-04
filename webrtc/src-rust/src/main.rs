@@ -60,6 +60,7 @@ use crate::components::services::screening_inference::GemmaOnnxClient;
 use crate::components::services::screening_processor::start_screening_worker;
 use crate::components::services::affidavit_processor::start_affidavit_worker;
 use crate::components::services::ticket_sla_worker::start_sla_worker;
+use crate::components::services::challenge_sweeper::start_challenge_sweeper;
 
 /// Health check endpoint. Returns 200 with body "ok".
 /// Used by the docker-compose backend healthcheck (`curl /health`) to gate startup.
@@ -195,7 +196,12 @@ async fn main() -> std::io::Result<()> {
     // Initialize challenge store
     let store = web::Data::new(ChallengeStore {
         challenges: Mutex::new(HashMap::new()),
+        created_at: Mutex::new(HashMap::new()),
     });
+
+    // Purges challenges nobody ever came back to verify — see login-challenge DoS write-up.
+    // Unconditional, no external client to load, same category as the SLA worker above.
+    start_challenge_sweeper(store.clone());
 
     // Permanent, insert-only cache of approved-lawyer user ids (see
     // `services::approval_cache` for why no TTL/invalidation is needed).
@@ -249,6 +255,15 @@ async fn main() -> std::io::Result<()> {
         .burst_size(10)
         .finish()
         .expect("failed to build idp_verify rate-limit config");
+    // /login/challenge is public, unauthenticated, and requires no proof of identity — anyone
+    // can request one for any npub, real or made up. Rate-limited defense-in-depth alongside
+    // the created_at TTL sweep, so a flood of requests can't grow the store faster than the
+    // sweeper clears it (see login-challenge DoS write-up).
+    let challenge_governor_conf = GovernorConfigBuilder::default()
+        .per_second(2)
+        .burst_size(10)
+        .finish()
+        .expect("failed to build login-challenge rate-limit config");
 
     // App factory closure
     let app_factory = move || {
@@ -409,7 +424,11 @@ async fn main() -> std::io::Result<()> {
 
 
                     // Global Authentication
-                    .route("/login/challenge", web::get().to(get_challenge))
+                    .service(
+                        web::scope("/login/challenge")
+                            .wrap(Governor::new(&challenge_governor_conf))
+                            .route("", web::get().to(get_challenge))
+                    )
                     .route("/signup", web::post().to(register_user))
                     // GET /verify (cookie-based JWT check) was removed: it read a bare
                     // "refresh_token" cookie no login path has ever set (each role sets its

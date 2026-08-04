@@ -8,3 +8,4 @@ pub mod screening_processor;
 pub mod escalation_deliverer;
 pub mod ticket_sla_worker;
 pub mod audit_log;
+pub mod challenge_sweeper;
