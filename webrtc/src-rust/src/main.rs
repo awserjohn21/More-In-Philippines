@@ -19,11 +19,11 @@ mod components;
 use crate::components::api::ai_chat::handle_chat;
 use crate::components::api::chat::{list_conversations, list_messages, mark_read, conversation_with, send_message};
 use crate::components::structs::auth::ChallengeStore;
+use crate::components::services::approval_cache::ApprovalCache;
 use crate::components::services::message_crypto::{self, ChatKey};
 use crate::components::websockets::video_conference::{ws_index, get_room_occupancy, WebSocketManager, reconcile_room_presence_on_startup};
 use crate::components::websockets::chat::{ws_dm, ChatManager};
-
-use crate::components::authentication::global_auth::{get_challenge, logout_user, register_user, verify_bearer, refresh_token, bearer_auth_middleware};
+use crate::components::authentication::global_auth::{get_challenge, logout_user, register_user, verify_bearer, refresh_token, bearer_auth_middleware, jwt_secret};
 use crate::components::authentication::client_auth::verify_login;
 use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promote_user, verify_id, sign_lawyer, require_approved_lawyer_role};
 use crate::components::authentication::chat_auth::require_chat_participant;
@@ -145,6 +145,10 @@ async fn main() -> std::io::Result<()> {
     let use_https = std::env::var("USE_HTTPS")
         .unwrap_or_else(|_| "true".to_string()) == "true";
 
+    // Fails the boot loud and fast if unset, rather than only surfacing on the first
+    // authenticated request (see global_auth::jwt_secret's fail-loud-on-misconfig rule).
+    jwt_secret();
+
     let autodrafter_secret = std::env::var("AUTODRAFTER_SECRET")
         .map_err(|_| std::io::Error::new(std::io::ErrorKind::NotFound, "AUTODRAFTER_SECRET not set. Required for /api/badge lawyer attestation signing."))?;
 
@@ -218,6 +222,10 @@ async fn main() -> std::io::Result<()> {
         challenges: Mutex::new(HashMap::new()),
     });
 
+    // Permanent, insert-only cache of approved-lawyer user ids (see
+    // `services::approval_cache` for why no TTL/invalidation is needed).
+    let approval_cache = web::Data::new(ApprovalCache::new());
+
     // Frontend origins allowed to call this API. Overridable via CORS_ALLOWED_ORIGINS
     // (comma-separated) so a dev's LAN/WSL IP doesn't require editing source — just set it in
     // .env (see .env.example). Falls back to localhost-only when unset. Past developers' LAN
@@ -278,6 +286,7 @@ async fn main() -> std::io::Result<()> {
         App::new()
             .wrap(cors)
             .app_data(store.clone())
+            .app_data(approval_cache.clone())
             .app_data(web::Data::new(server.clone()))
             .app_data(web::Data::new(chat_server.clone()))
             .app_data(web::Data::new(chat_key.clone()))

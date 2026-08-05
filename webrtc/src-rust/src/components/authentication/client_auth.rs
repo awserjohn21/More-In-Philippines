@@ -1,17 +1,10 @@
-use actix_web::{http::StatusCode, web, HttpResponse, Responder};
-use actix_web::cookie::{Cookie, SameSite, time::{OffsetDateTime, Duration}};
-use chrono::{DateTime, Utc, Duration as ChronoDuration};
-
-
+use actix_web::{web, HttpResponse};
 use crate::components::errors::ApiError;
-use crate::components::structs::auth::{VerifyLoginRequest, ChallengeStore};
-use crate::components::authentication::global_auth::{
-    verify_challenge,
-    get_or_create_user,
-    issue_token,
-    build_refresh_cookie,
+use crate::components::structs::auth::{
+    VerifyLoginRequest,
+    ChallengeStore,
 };
-
+use crate::components::authentication::global_auth::{verify_challenge, get_or_create_user, issue_token, build_refresh_cookie,};
 /// Verifies a client login request.
 ///
 /// Validates the challenge and Nostr signature, upserts the user in the database,

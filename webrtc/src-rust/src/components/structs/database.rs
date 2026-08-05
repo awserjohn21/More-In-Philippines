@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
 use chrono::{NaiveDate, DateTime, Utc};
-use crate::components::structs::auth::LawyerInfo;
 
 /// Information about a chat or conference room.
 #[derive(Serialize, Deserialize)]

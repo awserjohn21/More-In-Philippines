@@ -665,14 +665,14 @@ act --version
 
 You can use Postman to manually test and explore the API endpoints. The project provides ready-to-use Postman files:
 
-- **Collection:** `webrtc/postman/collection.json`
+- **Collections:** `webrtc/postman/collections/*.json` (one file per route domain — auth, tickets, tech_admin, etc.)
 - **Environment:** `webrtc/postman/environment.json`
 
-#### Importing Collection & Environment
+#### Importing Collections & Environment
 
 1. **Open Postman** (desktop or web).
-2. **Import the Collection:**
-   - Click **Import** > **Upload Files** > select `collection.json`.
+2. **Import the Collections:**
+   - Click **Import** > **Upload Files** > select all files in `webrtc/postman/collections/`.
 3. **Import the Environment:**
    - Click **Environments** (gear icon) > **Import** > select `environment.json`.
 4. **Select the Environment** from the dropdown before sending requests.

@@ -1,5 +1,4 @@
 use actix_web::{web, HttpRequest, HttpResponse};
-use serde::Serialize;
 use tracing::{error, warn};
 
 use crate::components::authentication::global_auth::check_auth_bearer;

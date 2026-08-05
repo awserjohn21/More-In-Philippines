@@ -444,7 +444,7 @@ docker compose --env-file .env.test up --exit-code-from newman --abort-on-contai
 # Open Postman (https://www.postman.com/)
 # 
 # 1. Import collection:
-#    - Click Import > Upload webrtc/postman/collection.json
+#    - Click Import > Upload the files in webrtc/postman/collections/
 #
 # 2. Import environment:
 #    - Click Environments > Import webrtc/postman/environment.json

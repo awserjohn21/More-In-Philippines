@@ -3,13 +3,14 @@
 //! `POST /api/invites/redeem` (see `api::user_invites`), so there is no signup handler here
 //! and no "head" concept (mirrors Tech Admin login minus `create_jwt_with_head`).
 
-use actix_web::{http::StatusCode, web, HttpResponse, Responder};
-use tracing::{error, warn};
+use actix_web::{web, HttpResponse};
+use tracing::error;
 
 use crate::components::authentication::global_auth::{
-    create_jwt, error_response, extract_jti, verify_signature,
+    create_jwt, extract_jti, verify_signature,
 };
 use crate::components::enums::auth::TokenType;
+use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::structs::auth::{ChallengeStore, VerifyLoginRequest};
 
@@ -24,7 +25,7 @@ pub async fn verify_paralegal_login(
     pool: web::Data<sqlx::PgPool>,
     store: web::Data<ChallengeStore>,
     form: web::Json<VerifyLoginRequest>,
-) -> impl Responder {
+) -> Result<HttpResponse, ApiError> {
     let mut challenges = store
         .challenges
         .lock()
@@ -32,22 +33,12 @@ pub async fn verify_paralegal_login(
 
     let challenge = match challenges.remove(&form.npub) {
         Some(ch) => ch,
-        None => {
-            return error_response(
-                StatusCode::UNAUTHORIZED,
-                "No challenge found or expired",
-                "CHALLENGE_NOT_FOUND",
-            )
-        }
+        None => return Err(ApiError::ChallengeNotFound("No challenge found or expired".into())),
     };
     drop(challenges);
 
     if form.event.content != challenge {
-        return error_response(
-            StatusCode::UNAUTHORIZED,
-            "Challenge mismatch",
-            "CHALLENGE_MISMATCH",
-        );
+        return Err(ApiError::ChallengeMismatch("Challenge mismatch".into()));
     }
 
     if !verify_signature(&form.event, &form.signature) {
@@ -65,11 +56,7 @@ pub async fn verify_paralegal_login(
             },
         )
         .await;
-        return error_response(
-            StatusCode::UNAUTHORIZED,
-            "Invalid signature",
-            "INVALID_SIGNATURE",
-        );
+        return Err(ApiError::InvalidSignature("Invalid signature".into()));
     }
 
     let maybe_user = sqlx::query!(
@@ -78,11 +65,15 @@ pub async fn verify_paralegal_login(
         form.npub
     )
     .fetch_optional(pool.get_ref())
-    .await;
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "[PARALEGAL] DB error during login");
+        ApiError::Db(e)
+    })?;
 
     let user = match maybe_user {
-        Ok(Some(u)) if u.is_paralegal => u,
-        Ok(_) => {
+        Some(u) if u.is_paralegal => u,
+        _ => {
             log_event(
                 pool.get_ref(),
                 LogEventParams {
@@ -97,70 +88,43 @@ pub async fn verify_paralegal_login(
                 },
             )
             .await;
-            return error_response(StatusCode::FORBIDDEN, "Not a paralegal", "NOT_PARALEGAL");
-        }
-        Err(e) => {
-            error!(error = ?e, "[PARALEGAL] DB error during login");
-            return error_response(StatusCode::INTERNAL_SERVER_ERROR, "DB error", "DB_ERROR");
+            return Err(ApiError::Forbidden("Not a paralegal".into()));
         }
     };
 
     if user.approval_status == "pending" {
-        return HttpResponse::Ok().json(serde_json::json!({
+        return Ok(HttpResponse::Ok().json(serde_json::json!({
             "status": "pending_approval",
             "message": "Your account is pending approval.",
             "npub": user.npub,
-        }));
+        })));
     }
 
     if user.approval_status == "rejected" {
-        return error_response(StatusCode::FORBIDDEN, "Account rejected", "REJECTED");
+        return Err(ApiError::Forbidden("Account rejected".into()));
     }
 
-    let access_token = match create_jwt(
+    let access_token = create_jwt(
         user.npub.clone(),
         user.id,
         "paralegal".to_string(),
         TokenType::Access,
         user.approval_status.clone(),
-    ) {
-        Ok(t) => t,
-        Err(_) => {
-            return error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to create access token",
-                "TOKEN_CREATION_FAILED",
-            )
-        }
-    };
+    )
+    .map_err(|_| ApiError::Internal("Failed to create access token".into()))?;
 
-    let refresh_token = match create_jwt(
+    let refresh_token = create_jwt(
         user.npub.clone(),
         user.id,
         "paralegal".to_string(),
         TokenType::Refresh,
         user.approval_status.clone(),
-    ) {
-        Ok(t) => t,
-        Err(_) => {
-            return error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to create refresh token",
-                "REFRESH_TOKEN_CREATION_FAILED",
-            )
-        }
-    };
+    )
+    .map_err(|_| ApiError::Internal("Failed to create refresh token".into()))?;
 
-    let jti = match extract_jti(&refresh_token).await {
-        Some(j) => j,
-        None => {
-            return error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to extract JTI",
-                "REFRESH_TOKEN_JTI_FAILED",
-            )
-        }
-    };
+    let jti = extract_jti(&refresh_token)
+        .await
+        .ok_or_else(|| ApiError::Internal("Failed to extract JTI".into()))?;
 
     let refresh_cookie = Cookie::build("refresh_token_paralegal", refresh_token.clone())
         .path("/")
@@ -173,7 +137,7 @@ pub async fn verify_paralegal_login(
     let expiration = Utc::now() + chrono::Duration::days(30);
     let created_at = Utc::now();
 
-    if let Err(e) = sqlx::query!(
+    sqlx::query!(
         "INSERT INTO refresh_tokens (user_id, token_hash, created_at, expires_at)
          VALUES ($1, $2, $3, $4)
          ON CONFLICT (user_id)
@@ -185,12 +149,12 @@ pub async fn verify_paralegal_login(
     )
     .execute(pool.get_ref())
     .await
-    {
-        warn!(error = ?e, user_id = user.id, "[PARALEGAL] failed to store refresh token");
-        return error_response(StatusCode::INTERNAL_SERVER_ERROR, "Failed to store refresh token", "REFRESH_TOKEN_STORE_FAILED");
-    }
+    .map_err(|e| {
+        error!(error = ?e, user_id = user.id, "[PARALEGAL] failed to store refresh token");
+        ApiError::Db(e)
+    })?;
 
-    HttpResponse::Ok()
+    Ok(HttpResponse::Ok()
         .cookie(refresh_cookie)
         .json(serde_json::json!({
             "status": "ok",
@@ -198,5 +162,5 @@ pub async fn verify_paralegal_login(
             "npub": user.npub,
             "token": access_token,
             "approval_status": user.approval_status,
-        }))
+        })))
 }
