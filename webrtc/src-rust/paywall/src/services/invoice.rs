@@ -14,9 +14,11 @@ pub async fn cleanup_expired_invoices(db: Pool<Postgres>) {
         // Lightning invoices (LUD-21 direct or the — now removed for new rows —
         // custodial path): unpaid and unforwarded after 30 minutes.
         let result = sqlx::query(
+            //New: 30-minute sweep for all lawyer-direct Lightning tiers
             "DELETE FROM invoices
              WHERE paid = FALSE
-             AND forwarded_to_lawyer = FALSE
+             AND lawyer_invoice IS NOT NULL
+             AND lawyer_invoice ILIKE 'ln%'
              AND created_at < CURRENT_TIMESTAMP - INTERVAL '30 minutes'
              RETURNING id",
         )
@@ -38,10 +40,11 @@ pub async fn cleanup_expired_invoices(db: Pool<Postgres>) {
         // catches an abandoned one. Mirror BTCPay's own 24h on-chain checkout expiry here
         // so an unpaid address doesn't linger in the table forever.
         let onchain_result = sqlx::query(
+            //Fixed: 24h sweep, now only for genuine on-chain addresses
             "DELETE FROM invoices
              WHERE paid = FALSE
              AND lawyer_invoice IS NOT NULL
-             AND direct_verification_method IS NULL
+             AND lawyer_invoice NOT ILIKE 'ln%'
              AND created_at < CURRENT_TIMESTAMP - INTERVAL '24 hours'
              RETURNING id",
         )
@@ -52,7 +55,10 @@ pub async fn cleanup_expired_invoices(db: Pool<Postgres>) {
             Ok(deleted_rows) => {
                 let count = deleted_rows.len();
                 if count > 0 {
-                    println!("🗑️  Deleted {} expired lawyer on-chain fallback invoice(s)", count);
+                    println!(
+                        "🗑️  Deleted {} expired lawyer on-chain fallback invoice(s)",
+                        count
+                    );
                 }
             }
             Err(e) => eprintln!("❌ On-chain fallback cleanup error: {:?}", e),
@@ -74,7 +80,7 @@ pub async fn check_expiration(
         "SELECT
          CAST(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - created_at))/60 AS DOUBLE PRECISION) as age_minutes,
          CAST(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - created_at)) AS BIGINT) as age_seconds,
-         (lawyer_invoice IS NOT NULL AND direct_verification_method IS NULL) as is_onchain_fallback
+         (lawyer_invoice IS NOT NULL AND lawyer_invoice NOT ILIKE 'ln%') as is_onchain_fallback
          FROM invoices
          WHERE id = $1"
     )

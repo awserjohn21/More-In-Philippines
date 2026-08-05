@@ -1022,10 +1022,7 @@ pub async fn lnurl_request_invoice(
     let zap_request_param: Option<String> = if nip57.allows_nostr {
         match zap_recipient {
             Some((platform_keys, lawyer_pubkey_hex)) => {
-                let relays: Vec<String> = crate::services::nip57::DEFAULT_RELAYS
-                    .iter()
-                    .map(|r| r.to_string())
-                    .collect();
+                let relays: Vec<String> = crate::services::nip57::resolve_relays(lawyer_pubkey_hex).await;
                 match crate::services::nip57::build_zap_request(
                     platform_keys,
                     lawyer_pubkey_hex,

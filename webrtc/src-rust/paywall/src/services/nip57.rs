@@ -27,6 +27,75 @@ pub const DEFAULT_RELAYS: &[&str] = &[
     "wss://relay.nostr.band",
 ];
 
+/// Fetches a pubkey's NIP-65 (kind 10002, "Relay List Metadata") event and extracts its
+/// `r`-tag relay URLs. Mirrors the frontend's own discovery pattern
+/// (`fetchRTagsForKind` in `NostrUtilsGlobal.ts`), just via nostr-sdk instead of a browser
+/// Nostr client. Connects only to a single bootstrap relay (`DEFAULT_RELAYS[0]`) — kind
+/// 10002 events are widely mirrored, so one well-connected relay is normally enough to
+/// discover them without paying the cost of connecting to the whole set just to look one
+/// event up.
+pub async fn fetch_relay_list(pubkey_hex: &str) -> Result<Vec<String>, String> {
+    let pubkey = PublicKey::from_str(pubkey_hex)
+        .map_err(|e| format!("Invalid pubkey '{}': {}", pubkey_hex, e))?;
+
+    let opts = Options::new().connection_timeout(Some(Duration::from_secs(5)));
+    let client = Client::with_opts(Keys::generate(), opts);
+    client
+        .add_relay(DEFAULT_RELAYS[0])
+        .await
+        .map_err(|e| format!("Failed to add bootstrap relay: {}", e))?;
+    client.connect().await;
+
+    let filter = Filter::new().kind(Kind::RelayList).author(pubkey).limit(1);
+
+    let result = client
+        .get_events_of(vec![filter], Some(Duration::from_secs(5)))
+        .await
+        .map_err(|e| format!("Failed to fetch relay list: {}", e));
+
+    client.disconnect().await.ok();
+
+    let events = result?;
+    let relays: Vec<String> = events
+        .iter()
+        .flat_map(|e| e.tags().iter())
+        .filter_map(|t| match t {
+            Tag::RelayMetadata(url, _) => Some(url.to_string()),
+            _ => None,
+        })
+        .collect();
+
+    Ok(relays)
+}
+
+/// Resolves the relay set for a lawyer's zap request/receipt: `DEFAULT_RELAYS` unioned
+/// with their own NIP-65 relay list (if published). This hedges against a wallet's LNURL
+/// server ignoring the zap request's `relays` tag and publishing the receipt to whatever
+/// relays its owner (the lawyer) already uses instead. Falls back to `DEFAULT_RELAYS`
+/// alone if the lawyer hasn't published a relay list, or the fetch fails/times out — this
+/// is a best-effort hedge, never a hard requirement.
+pub async fn resolve_relays(lawyer_pubkey_hex: &str) -> Vec<String> {
+    let mut relays: Vec<String> = DEFAULT_RELAYS.iter().map(|r| r.to_string()).collect();
+
+    match fetch_relay_list(lawyer_pubkey_hex).await {
+        Ok(their_relays) => {
+            for r in their_relays {
+                if !relays.contains(&r) {
+                    relays.push(r);
+                }
+            }
+        }
+        Err(e) => {
+            eprintln!(
+                "⚠️  Failed to fetch lawyer {}'s NIP-65 relay list: {} — using defaults only",
+                lawyer_pubkey_hex, e
+            );
+        }
+    }
+
+    relays
+}
+
 /// NIP-57 capability advertised by a wallet's LNURL-pay metadata response.
 pub struct Nip57Support {
     pub allows_nostr: bool,
