@@ -2,9 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import api from "../Utils/apiClient";
 import { getActiveAuthContext } from "../Utils/AuthContext";
-import { silentSuperAdminLogin } from "../Utils/superAdminSilentAuth";
-import { silentTechAdminLogin } from "../Utils/techAdminSilentAuth";
-import { silentParalegalLogin } from "../Utils/paralegalSilentAuth";
+import { silentLogin } from "../Utils/silentReauth";
 import { useTokenState } from "../States/AuthStates";
 import { useTabPermissionState } from "../States/TabPermissionStates";
 
@@ -70,12 +68,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
           activeContext === "tech_admin" ||
           activeContext === "paralegal"
         ) {
-          const result =
-            activeContext === "super_admin"
-              ? await silentSuperAdminLogin()
-              : activeContext === "tech_admin"
-              ? await silentTechAdminLogin()
-              : await silentParalegalLogin();
+          const result = await silentLogin(activeContext);
           if (cancelled) return;
           if (result) {
             setAccessToken(result.token);

@@ -69,6 +69,20 @@ export type AffidavitType = {
     clearFormData: () => void
 }
 
+/**
+ * A key that failed login with `USER_NOT_FOUND`, carried from the unified login page into
+ * signup so the user doesn't lose the key they just typed by being handed a freshly generated
+ * one instead. Transient by design — not persisted to storage, cleared once a signup flow
+ * consumes it or the user navigates away.
+ */
+export type PendingKeyType = {
+    npub: string | null
+    nsec: string | null
+    signerType: "nsec" | "nip-07" | null
+    setPendingKey: (key: { npub: string; nsec?: string; signerType: "nsec" | "nip-07" }) => void
+    clearPendingKey: () => void
+}
+
 /** Authentication token state. */
 export type TokenType = {
     accessToken: string | null;

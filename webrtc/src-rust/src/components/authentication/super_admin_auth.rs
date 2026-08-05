@@ -1,13 +1,10 @@
 use actix_web::{http::StatusCode, web, HttpMessage, HttpResponse};
 use tracing::warn;
 
-use crate::components::authentication::global_auth::{
-    build_refresh_cookie, error_response, issue_token, verify_challenge,
-};
+use crate::components::authentication::global_auth::{error_response, verify_challenge};
+use crate::components::authentication::unified_auth::{fetch_login_user, gate_and_issue_session};
 use crate::components::errors::ApiError;
-use crate::components::services::account_lifecycle::ensure_account_active;
-use crate::components::services::badge_issuance::attempt_account_badge_if_absent;
-use crate::components::structs::auth::{ChallengeStore, Claims, UserInfo, VerifyLoginRequest};
+use crate::components::structs::auth::{ChallengeStore, Claims, VerifyLoginRequest};
 
 /// `middleware::from_fn` guard for scopes that require the `super_admin` role.
 ///
@@ -57,6 +54,12 @@ pub async fn require_super_admin_role(
 ///
 /// Same Nostr challenge flow as lawyer login, but checks `is_super_admin = true`.
 /// Super Admin accounts are seeded directly in the DB — no self-registration.
+///
+/// Thin wrapper over the shared login core (`unified_auth::gate_and_issue_session`); kept for
+/// compatibility rather than routing every Super Admin through `/verify_unified`. Response
+/// shape is byte-identical to the pre-refactor handler. A missing user and an existing
+/// non-super-admin both collapse to the same `NotSuperAdmin` error, preserving today's
+/// behavior of not distinguishing the two.
 pub async fn verify_super_admin_login(
     pool: web::Data<sqlx::PgPool>,
     store: web::Data<ChallengeStore>,
@@ -64,40 +67,23 @@ pub async fn verify_super_admin_login(
 ) -> Result<HttpResponse, ApiError> {
     verify_challenge(&store, &form).await?;
 
-    let user = sqlx::query_as!(
-        UserInfo,
-        "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url FROM users WHERE npub = $1",
-        form.npub
-    )
-    .fetch_optional(pool.get_ref())
-    .await?
-    .ok_or(ApiError::NotSuperAdmin)?;
+    let user = fetch_login_user(pool.get_ref(), &form.npub)
+        .await?
+        .filter(|u| u.is_super_admin)
+        .ok_or(ApiError::NotSuperAdmin)?;
 
-    if !user.is_super_admin {
-        return Err(ApiError::NotSuperAdmin);
+    let grant = gate_and_issue_session(pool.get_ref(), &user, "super_admin").await?;
+
+    let mut response = HttpResponse::Ok();
+    if let Some(cookie) = grant.refresh_cookie {
+        response.cookie(cookie);
     }
 
-    // A deactivated account keeps its row and its history but must not receive tokens.
-    ensure_account_active(pool.get_ref(), user.id).await?;
-
-    // Lazy badge issuance: seeded Super Admin accounts have no application-level
-    // creation event, so they are badged on first authenticated login. Issue-once
-    // (never re-issue on subsequent logins); best-effort and non-fatal.
-    attempt_account_badge_if_absent(pool.get_ref(), &user.npub, "super_admin").await;
-
-    // TOKENS
-    let (access_token_str, refresh_token_str) = issue_token(&pool, &user, "super_admin").await?;
-
-    // COOKIE
-    let refresh_cookie = build_refresh_cookie(refresh_token_str, "refresh_token_super_admin");
-
-    Ok(HttpResponse::Ok()
-        .cookie(refresh_cookie)
-        .json(serde_json::json!({
-            "status": "ok",
-            "message": "Super admin login successful",
-            "npub": user.npub,
-            "token": access_token_str,
-            "approval_status": user.approval_status
-        })))
+    Ok(response.json(serde_json::json!({
+        "status": "ok",
+        "message": "Super admin login successful",
+        "npub": user.npub,
+        "token": grant.access_token,
+        "approval_status": grant.approval_status
+    })))
 }

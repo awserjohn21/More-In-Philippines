@@ -1,0 +1,259 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
+
+import UnifiedLogin from "../../components/Auth/UnifiedLogin";
+import { applyLoginSideEffects } from "../../components/Auth/applyLoginSideEffects";
+import {
+  NoExtensionError,
+  performNostrLogin,
+  signerFromExtension,
+  signerFromNsec,
+} from "../../components/Utils/nostrLogin";
+
+const mockNavigate = jest.fn();
+
+jest.mock("react-router-dom", () => {
+  const actual = jest.requireActual("react-router-dom");
+  return { ...actual, useNavigate: () => mockNavigate };
+});
+
+jest.mock("../../components/Utils/nostrLogin", () => ({
+  ...jest.requireActual("../../components/Utils/nostrLogin"),
+  signerFromNsec: jest.fn(),
+  signerFromExtension: jest.fn(),
+  performNostrLogin: jest.fn(),
+}));
+
+jest.mock("../../components/Auth/applyLoginSideEffects", () => ({
+  applyLoginSideEffects: jest.fn(),
+}));
+
+const mockSignerFromNsec = signerFromNsec as jest.Mock;
+const mockSignerFromExtension = signerFromExtension as jest.Mock;
+const mockPerformNostrLogin = performNostrLogin as jest.Mock;
+const mockApplyLoginSideEffects = applyLoginSideEffects as jest.Mock;
+
+const NSEC_STUB = {
+  npub: "npub1abc",
+  pubkeyHex: "deadbeef",
+  signerType: "nsec",
+  nsec: "nsec1secret",
+  sign: jest.fn(),
+};
+
+function renderAt(path: string) {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <UnifiedLogin />
+    </MemoryRouter>
+  );
+}
+
+beforeEach(() => {
+  mockSignerFromNsec.mockReturnValue(NSEC_STUB);
+  mockApplyLoginSideEffects.mockImplementation((resp) => resp.role);
+});
+
+describe("UnifiedLogin", () => {
+  it("logs a client in and navigates to /home when there is no redirect", async () => {
+    const user = userEvent.setup();
+    mockPerformNostrLogin.mockResolvedValue({
+      status: "ok",
+      role: "client",
+      message: "Login successful",
+      npub: "npub1abc",
+      token: "tok",
+      approval_status: "approved",
+      is_head_tech_admin: false,
+      rejection_feedback: null,
+    });
+
+    renderAt("/login");
+
+    await user.type(screen.getByLabelText(/secret key/i, { selector: "input" }), "nsec1secret");
+    await user.click(screen.getByRole("button", { name: /sign in/i }));
+
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/home"));
+    expect(mockApplyLoginSideEffects).toHaveBeenCalledWith(
+      expect.objectContaining({ role: "client" }),
+      NSEC_STUB
+    );
+  });
+
+  it("logs a client in and honors a sanitized ?redirect= over /home", async () => {
+    const user = userEvent.setup();
+    mockPerformNostrLogin.mockResolvedValue({
+      status: "ok",
+      role: "client",
+      message: null,
+      npub: "npub1abc",
+      token: "tok",
+      approval_status: "approved",
+      is_head_tech_admin: false,
+      rejection_feedback: null,
+    });
+
+    renderAt("/login?redirect=/session/abc123");
+
+    await user.type(screen.getByLabelText(/secret key/i, { selector: "input" }), "nsec1secret");
+    await user.click(screen.getByRole("button", { name: /sign in/i }));
+
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/session/abc123"));
+  });
+
+  it("ignores a protocol-relative ?redirect= (open redirect) and falls back to /home", async () => {
+    const user = userEvent.setup();
+    mockPerformNostrLogin.mockResolvedValue({
+      status: "ok",
+      role: "client",
+      message: null,
+      npub: "npub1abc",
+      token: "tok",
+      approval_status: "approved",
+      is_head_tech_admin: false,
+      rejection_feedback: null,
+    });
+
+    renderAt("/login?redirect=//evil.com");
+
+    await user.type(screen.getByLabelText(/secret key/i, { selector: "input" }), "nsec1secret");
+    await user.click(screen.getByRole("button", { name: /sign in/i }));
+
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/home"));
+  });
+
+  it("logs a lawyer in and navigates to /admin/dashboard", async () => {
+    const user = userEvent.setup();
+    mockPerformNostrLogin.mockResolvedValue({
+      status: "ok",
+      role: "lawyer",
+      message: "Login successful",
+      npub: "npub1lawyer",
+      token: "tok",
+      approval_status: "approved",
+      is_head_tech_admin: false,
+      rejection_feedback: null,
+    });
+
+    renderAt("/login");
+
+    await user.type(screen.getByLabelText(/secret key/i, { selector: "input" }), "nsec1secret");
+    await user.click(screen.getByRole("button", { name: /sign in/i }));
+
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/admin/dashboard"));
+  });
+
+  it("a pending tech_admin sees an in-page panel instead of navigating", async () => {
+    const user = userEvent.setup();
+    mockPerformNostrLogin.mockResolvedValue({
+      status: "pending_approval",
+      role: "tech_admin",
+      message: "Your account is pending approval.",
+      npub: "npub1abc",
+      token: null,
+      approval_status: "pending",
+      is_head_tech_admin: false,
+      rejection_feedback: null,
+    });
+
+    renderAt("/login");
+
+    await user.type(screen.getByLabelText(/secret key/i, { selector: "input" }), "nsec1secret");
+    await user.click(screen.getByRole("button", { name: /sign in/i }));
+
+    expect(await screen.findByText(/your account is pending approval/i)).toBeInTheDocument();
+    expect(mockNavigate).not.toHaveBeenCalled();
+    // The form is gone; only the reset action remains.
+    expect(screen.queryByLabelText(/secret key/i, { selector: "input" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /use a different key/i })).toBeInTheDocument();
+  });
+
+  it("shows a signup hand-off, not an auto-navigation, on USER_NOT_FOUND", async () => {
+    const user = userEvent.setup();
+    mockPerformNostrLogin.mockRejectedValue({
+      isAxiosError: true,
+      response: { status: 404, data: { error: "This key isn't registered", code: "USER_NOT_FOUND" } },
+      message: "Request failed",
+    });
+
+    renderAt("/login");
+
+    await user.type(screen.getByLabelText(/secret key/i, { selector: "input" }), "nsec1secret");
+    await user.click(screen.getByRole("button", { name: /sign in/i }));
+
+    expect(await screen.findByText(/this key isn't registered/i)).toBeInTheDocument();
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /create an account/i })).toBeInTheDocument();
+    // Still on the login form — this is a fork in the road, not a terminal panel.
+    expect(screen.getByLabelText(/secret key/i, { selector: "input" })).toBeInTheDocument();
+  });
+
+  it("navigates to /signup only after the user clicks through, not automatically", async () => {
+    const user = userEvent.setup();
+    mockPerformNostrLogin.mockRejectedValue({
+      isAxiosError: true,
+      response: { status: 404, data: { error: "not registered", code: "USER_NOT_FOUND" } },
+    });
+
+    renderAt("/login");
+    await user.type(screen.getByLabelText(/secret key/i, { selector: "input" }), "nsec1secret");
+    await user.click(screen.getByRole("button", { name: /sign in/i }));
+    await screen.findByRole("button", { name: /create an account/i });
+
+    expect(mockNavigate).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: /create an account/i }));
+    expect(mockNavigate).toHaveBeenCalledWith("/signup");
+  });
+
+  it("shows an error for a generic (non-404) failure without a signup link", async () => {
+    const user = userEvent.setup();
+    mockPerformNostrLogin.mockRejectedValue({
+      isAxiosError: true,
+      response: { status: 401, data: { error: "Invalid signature", code: "INVALID_SIGNATURE" } },
+    });
+
+    renderAt("/login");
+    await user.type(screen.getByLabelText(/secret key/i, { selector: "input" }), "nsec1secret");
+    await user.click(screen.getByRole("button", { name: /sign in/i }));
+
+    expect(await screen.findByText(/invalid signature/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /create an account/i })).not.toBeInTheDocument();
+  });
+
+  it("warns and does not call the endpoint when no NIP-07 extension is present", async () => {
+    const user = userEvent.setup();
+    mockSignerFromExtension.mockRejectedValue(new NoExtensionError());
+
+    renderAt("/login");
+    await user.click(screen.getByRole("button", { name: /use extension/i }));
+
+    expect(await screen.findByText(/no nostr extension found/i)).toBeInTheDocument();
+    expect(mockPerformNostrLogin).not.toHaveBeenCalled();
+  });
+
+  it("logs in via a NIP-07 extension using the signer it returns", async () => {
+    const user = userEvent.setup();
+    const extensionSigner = { ...NSEC_STUB, signerType: "nip-07", nsec: undefined };
+    mockSignerFromExtension.mockResolvedValue(extensionSigner);
+    mockPerformNostrLogin.mockResolvedValue({
+      status: "ok",
+      role: "client",
+      message: null,
+      npub: "npub1abc",
+      token: "tok",
+      approval_status: "approved",
+      is_head_tech_admin: false,
+      rejection_feedback: null,
+    });
+
+    renderAt("/login");
+    await user.click(screen.getByRole("button", { name: /use extension/i }));
+
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/home"));
+    expect(mockApplyLoginSideEffects).toHaveBeenCalledWith(
+      expect.objectContaining({ role: "client" }),
+      extensionSigner
+    );
+  });
+});

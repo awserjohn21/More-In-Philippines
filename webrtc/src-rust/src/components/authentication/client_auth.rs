@@ -1,17 +1,18 @@
 use actix_web::web;
 use actix_web::HttpResponse;
 
-use crate::components::authentication::global_auth::{
-    build_refresh_cookie, get_or_create_user, issue_token, verify_challenge,
-};
+use crate::components::authentication::global_auth::{get_or_create_user, verify_challenge};
+use crate::components::authentication::unified_auth::{fetch_login_user, gate_and_issue_session};
 use crate::components::errors::ApiError;
-use crate::components::services::account_lifecycle::ensure_account_active;
 use crate::components::structs::auth::{ChallengeStore, VerifyLoginRequest};
 
 /// Verifies a client login request.
 ///
-/// Validates the challenge and Nostr signature, upserts the user in the database,
-/// activates their room, and issues access/refresh tokens.
+/// Thin wrapper over the shared login core (`unified_auth::gate_and_issue_session`); kept for
+/// compatibility rather than routing every client through `/verify_unified`. Response shape is
+/// byte-identical to the pre-refactor handler. `get_or_create_user` is kept here deliberately —
+/// auto-creating an unknown npub as a client is correct for this dedicated endpoint, unlike the
+/// unified one, which never auto-creates.
 pub async fn verify_login(
     pool: web::Data<sqlx::PgPool>,
     store: web::Data<ChallengeStore>,
@@ -20,27 +21,25 @@ pub async fn verify_login(
     println!("Verifying challenge for npub: {}", form.npub);
 
     verify_challenge(&store, &form).await?;
-    let user = get_or_create_user(&pool, &form.npub).await?;
+    get_or_create_user(&pool, &form.npub).await?;
 
-    // A deactivated account keeps its row and its history but must not receive tokens.
-    ensure_account_active(pool.get_ref(), user.id).await?;
+    // Re-fetch as a `LoginUserRow` — `get_or_create_user` returns the narrower `UserInfo`,
+    // which lacks the persona flags `gate_and_issue_session` needs. The row is guaranteed to
+    // exist: it was just inserted or found above.
+    let user = fetch_login_user(pool.get_ref(), &form.npub)
+        .await?
+        .ok_or_else(|| ApiError::Internal("user row vanished immediately after upsert".into()))?;
 
-    // Tokens
-    let (access_token_str, refresh_token_str) = issue_token(&pool, &user, "client").await?;
+    let grant = gate_and_issue_session(pool.get_ref(), &user, "client").await?;
 
-    // Cookie
-    let refresh_cookie = build_refresh_cookie(refresh_token_str, "refresh_token_client");
+    let mut response = HttpResponse::Ok();
+    if let Some(cookie) = grant.refresh_cookie {
+        response.cookie(cookie);
+    }
 
-    // Room Activation
-    sqlx::query!("UPDATE rooms SET active = TRUE WHERE room_id = $1", user.id)
-        .execute(pool.get_ref())
-        .await?;
-
-    Ok(HttpResponse::Ok()
-        .cookie(refresh_cookie)
-        .json(serde_json::json!({
-            "message": "Login Successful",
-            "npub": user.npub,
-            "token": access_token_str
-        })))
+    Ok(response.json(serde_json::json!({
+        "message": "Login Successful",
+        "npub": user.npub,
+        "token": grant.access_token
+    })))
 }

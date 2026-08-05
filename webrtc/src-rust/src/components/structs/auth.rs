@@ -187,6 +187,29 @@ pub struct Claims {
     pub exp: usize,
 }
 
+/// Everything the login gate needs, in one row.
+///
+/// Deliberately separate from [`UserInfo`]: this carries every persona flag, none of which
+/// belong in the profile-shaped struct that `database_query`/`database_admin` select into.
+/// `query_as!` requires an exact column↔field match, so widening `UserInfo` would force every
+/// one of its ~6 call sites to grow columns it has no use for.
+///
+/// Deliberately does NOT carry `deactivated_at`: deactivation is checked via a fresh
+/// `ensure_account_active` DB read at login time (see `unified_auth::gate_and_issue_session`)
+/// rather than off this row, so state can't go stale between the row being fetched and the
+/// gate running.
+pub struct LoginUserRow {
+    pub id: i32,
+    pub npub: String,
+    pub is_lawyer: bool,
+    pub is_super_admin: bool,
+    pub is_tech_admin: bool,
+    pub is_head_tech_admin: bool,
+    pub is_paralegal: bool,
+    pub approval_status: String,
+    pub rejection_feedback: Option<String>,
+}
+
 /// Essential user information for session state.
 #[derive(Serialize, Deserialize)]
 pub struct UserInfo {

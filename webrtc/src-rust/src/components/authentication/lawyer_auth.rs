@@ -15,6 +15,9 @@ use crate::components::authentication::global_auth::{
     build_refresh_cookie, claims_from_req, error_response, get_or_create_user, issue_token,
     verify_challenge,
 };
+use crate::components::authentication::unified_auth::{
+    fetch_login_user, gate_and_issue_session, LoginStatus,
+};
 use crate::components::database::database_query::create_room_for_user;
 use crate::components::services::account_lifecycle::ensure_account_active;
 use crate::components::structs::auth::{
@@ -137,6 +140,16 @@ pub async fn require_approved_lawyer_role(
 ///
 /// Similar to client login, but assigns the "lawyer" role. If the user is not
 /// already marked as a lawyer in the DB, it returns a `needs_verification` status.
+///
+/// Thin wrapper over the shared login core (`unified_auth::gate_and_issue_session`) for the
+/// `is_lawyer = true` path; kept for compatibility rather than routing every lawyer through
+/// `/verify_unified`. Response shape is byte-identical to the pre-refactor handler.
+/// `get_or_create_user` is kept here deliberately, same reasoning as `client_auth::verify_login`.
+///
+/// The `needs_verification` branch is handled entirely outside the shared core: it issues a
+/// lawyer token to an account that does *not* hold the lawyer flag, which
+/// `gate_and_issue_session`'s role check would otherwise reject. `/verify_unified` has no
+/// equivalent branch — see that module's docs for why.
 pub async fn verify_lawyer_login(
     pool: web::Data<sqlx::PgPool>,
     store: web::Data<ChallengeStore>,
@@ -148,15 +161,16 @@ pub async fn verify_lawyer_login(
     verify_challenge(&store, &form).await?;
 
     // Get/Create User
-    let user = get_or_create_user(&pool, &form.npub).await?;
+    let user_info = get_or_create_user(&pool, &form.npub).await?;
 
     // A deactivated account keeps its row and its history but must not receive tokens.
-    ensure_account_active(pool.get_ref(), user.id).await?;
+    ensure_account_active(pool.get_ref(), user_info.id).await?;
 
-    if !user.is_lawyer {
+    if !user_info.is_lawyer {
         // User exists but needs verification — this is the one non-approved case that
         // legitimately needs a token, to authenticate into /admin/verification.
-        let (access_token_str, refresh_token_str) = issue_token(&pool, &user, "lawyer").await?;
+        let (access_token_str, refresh_token_str) =
+            issue_token(&pool, &user_info, "lawyer").await?;
         let refresh_cookie = build_refresh_cookie(refresh_token_str, "refresh_token_lawyer");
 
         return Ok(HttpResponse::Ok()
@@ -165,60 +179,44 @@ pub async fn verify_lawyer_login(
                 "status": "needs_verification",
                 "message": "Lawyer verification required",
                 "redirect_to": "/admin/verification",
-                "npub": user.npub,
+                "npub": user_info.npub,
                 "token": access_token_str
             })));
     }
 
-    // ✅ Issue the token FIRST. Pending and rejected lawyers MUST receive a session
-    // so they can pass ProtectedRoute, reach /profile, and check their status or resubmit.
-    // The `require_approved_lawyer_role` middleware protects the actual sensitive endpoints.
-    let (access_token_str, refresh_token_str) = issue_token(&pool, &user, "lawyer").await?;
-    let refresh_cookie = build_refresh_cookie(refresh_token_str, "refresh_token_lawyer");
+    // Re-fetch as a `LoginUserRow` for the shared core below — `get_or_create_user` returns
+    // the narrower `UserInfo`, which lacks the persona flags `gate_and_issue_session` needs.
+    let user = fetch_login_user(pool.get_ref(), &form.npub)
+        .await?
+        .ok_or_else(|| ApiError::Internal("lawyer row vanished mid-request".into()))?;
 
-    match user.approval_status.as_str() {
-        "pending" => {
-            return Ok(HttpResponse::Ok()
-                .cookie(refresh_cookie)
-                .json(serde_json::json!({
-                    "status": "pending_approval",
-                    "message": "Your account is pending Super Admin approval",
-                    "npub": user.npub,
-                    "token": access_token_str
-                })));
-        }
-        "rejected" => {
-            return Ok(HttpResponse::Ok()
-                .cookie(refresh_cookie)
-                .json(serde_json::json!({
-                    "status": "rejected",
-                    "message": "Your application was rejected",
-                    "feedback": user.rejection_feedback,
-                    "npub": user.npub,
-                    "token": access_token_str
-                })));
-        }
-        _ => {} // "approved" — fall through to dashboard
+    let grant = gate_and_issue_session(pool.get_ref(), &user, "lawyer").await?;
+
+    let (status, message) = match grant.status {
+        LoginStatus::PendingApproval => (
+            "pending_approval",
+            "Your account is pending Super Admin approval",
+        ),
+        LoginStatus::Rejected => ("rejected", "Your application was rejected"),
+        LoginStatus::Ok => ("ok", "Lawyer login successful"),
+    };
+
+    let mut body = serde_json::json!({
+        "status": status,
+        "message": message,
+        "npub": user.npub,
+        "token": grant.access_token
+    });
+    if matches!(grant.status, LoginStatus::Rejected) {
+        body["feedback"] = serde_json::json!(grant.rejection_feedback);
     }
 
-    // Activate room for verified lawyers. Failure here must not turn an otherwise valid
-    // login into a 500 — log and continue, matching how promote_user treats a failed
-    // create_room_for_user call.
-    if let Err(e) = sqlx::query!("UPDATE rooms SET active = TRUE WHERE room_id = $1", user.id)
-        .execute(pool.get_ref())
-        .await
-    {
-        error!(error = ?e, user_id = user.id, "failed to activate room during lawyer login");
+    let mut response = HttpResponse::Ok();
+    if let Some(cookie) = grant.refresh_cookie {
+        response.cookie(cookie);
     }
 
-    Ok(HttpResponse::Ok()
-        .cookie(refresh_cookie)
-        .json(serde_json::json!({
-            "status": "ok",
-            "message": "Lawyer login successful",
-            "npub": user.npub,
-            "token": access_token_str
-        })))
+    Ok(response.json(body))
 }
 
 /// Promotes a user to lawyer status by their npub.

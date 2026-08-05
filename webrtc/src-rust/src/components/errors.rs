@@ -85,6 +85,31 @@ impl ApiError {
             message: message.into(),
         }
     }
+
+    /// 404 — the signature verified, but no account exists for this key. Unified login never
+    /// auto-creates; the frontend turns this code into a "create an account" hand-off that
+    /// carries the key the user already holds.
+    ///
+    /// 404 rather than 401 is safe here: the check runs *after* Schnorr verification, so the
+    /// caller has already proven ownership of the key and can only enumerate themselves.
+    pub fn user_not_found(message: impl Into<String>) -> Self {
+        ApiError::Coded {
+            status: StatusCode::NOT_FOUND,
+            code: "USER_NOT_FOUND",
+            message: message.into(),
+        }
+    }
+
+    /// 403 — the account exists but does not hold the role it tried to sign in as. `code` is
+    /// the role-specific slug the legacy endpoints already return (`NOT_TECH_ADMIN`,
+    /// `NOT_PARALEGAL`, `REJECTED`), kept so their response bodies stay byte-identical.
+    pub fn role_not_held(code: &'static str, message: impl Into<String>) -> Self {
+        ApiError::Coded {
+            status: StatusCode::FORBIDDEN,
+            code,
+            message: message.into(),
+        }
+    }
 }
 
 impl ResponseError for ApiError {

@@ -14,9 +14,10 @@ import BadgeIcon from "@mui/icons-material/Badge";
 import axios from "axios";
 import { API_URL } from "../../../../config/api";
 import { generateSecretKey, getPublicKey, nip19 } from "nostr-tools";
-import { useAffidavitState, useIdState } from "../../../States/AuthStates";
+import { useAffidavitState, useIdState, usePendingKeyState } from "../../../States/AuthStates";
 import { CountryOption, COUNTRIES } from "../../../Utils/countries";
 import { publishMetadata } from "../../../Utils/NostrUtilsMan";
+import { publishMetadataExtension } from "../../../Utils/NostrUtilsExt";
 import { showAlert } from "../../../Utils/AlertContext";
 import { extractApiError } from "../../../Utils/apiClient";
 
@@ -47,6 +48,12 @@ const requirements = [
 const AccountCreation = () => {
     const { formData, setFormData, clearFormData: clearAffidavitData } = useAffidavitState((state) => state);
     const { clearFormData: clearIdData } = useIdState((state) => state);
+    // A key handed off from the unified login page after a USER_NOT_FOUND — register *this*
+    // key instead of minting a new one out from under the user. `nsec` is absent for an
+    // extension-sourced key, so the profile-metadata publish below signs through the
+    // extension instead.
+    const pendingKey = usePendingKeyState((state) => state);
+    const hasPendingKey = pendingKey.npub !== null;
 
     const [phase, setPhase] = useState<Phase>("intro");
     const [keyPhase, setKeyPhase] = useState<KeyPhase>("idle");
@@ -85,10 +92,17 @@ const AccountCreation = () => {
         setKeyPhase("generating");
         runGenStages();
 
-        const privateKey = generateSecretKey();
-        const publicKey = getPublicKey(privateKey);
-        const newNsec = nip19.nsecEncode(privateKey);
-        const newNpub = nip19.npubEncode(publicKey);
+        let newNpub: string;
+        let newNsec: string; // "" for a pending nip-07 key — there is no private key to show
+        if (hasPendingKey) {
+            newNpub = pendingKey.npub!;
+            newNsec = pendingKey.nsec ?? "";
+        } else {
+            const privateKey = generateSecretKey();
+            const publicKey = getPublicKey(privateKey);
+            newNsec = nip19.nsecEncode(privateKey);
+            newNpub = nip19.npubEncode(publicKey);
+        }
 
         try {
             // No live-check photo exists yet at this point (see file header) — profile
@@ -109,17 +123,32 @@ const AccountCreation = () => {
             // MIL-Online-attested lawyer claim for an unvetted account.
             // Only the public profile metadata (kind 0) is published now.
             try {
-                await publishMetadata(newNsec, {
-                    displayName: formData.fullName,
-                    address: formData.address,
-                    country: formData.country,
-                });
+                // A pending nip-07 key has no private key here to sign with directly —
+                // sign through the same extension the user logged in with instead, same as
+                // every other extension-signed publish in the app.
+                if (newNsec) {
+                    await publishMetadata(newNsec, {
+                        displayName: formData.fullName,
+                        address: formData.address,
+                        country: formData.country,
+                    });
+                } else {
+                    await publishMetadataExtension({
+                        displayName: formData.fullName,
+                        address: formData.address,
+                        country: formData.country,
+                    });
+                }
             } catch (postSignupErr) {
                 console.error("[AccountCreation] profile publishing failed:", postSignupErr);
                 showAlert(
                     "Account created, but profile publishing failed. You can still continue — this can be retried later from your profile.",
                     "warning"
                 );
+            }
+
+            if (hasPendingKey) {
+                usePendingKeyState.getState().clearPendingKey();
             }
 
             // This is now the last step — nothing downstream needs the captured
@@ -253,13 +282,17 @@ const AccountCreation = () => {
                             <VpnKeyIcon sx={{ fontSize: 36, color: "#1565c0" }} />
                         </Box>
                         <Box sx={{ textAlign: "center" }}>
-                            <Typography variant="h5" sx={{ fontWeight: 600, mb: 0.75 }}>Generate Your Keys</Typography>
+                            <Typography variant="h5" sx={{ fontWeight: 600, mb: 0.75 }}>
+                                {hasPendingKey ? "Register Your Key" : "Generate Your Keys"}
+                            </Typography>
                             <Typography variant="body2" color="text.secondary">
-                                MIL - Online uses Nostr — a decentralized protocol. Your keys are generated locally and never stored on our servers.
+                                {hasPendingKey
+                                    ? "The key you signed in with isn't registered yet — we'll create your lawyer account with it."
+                                    : "MIL - Online uses Nostr — a decentralized protocol. Your keys are generated locally and never stored on our servers."}
                             </Typography>
                         </Box>
                         <Button fullWidth variant="contained" size="large" onClick={handleSignup} sx={{ textTransform: "none", fontWeight: 600, borderRadius: 2 }}>
-                            Generate Keys
+                            {hasPendingKey ? "Register" : "Generate Keys"}
                         </Button>
                     </Stack>
                 )}
@@ -291,23 +324,29 @@ const AccountCreation = () => {
                             </Box>
                         </Box>
 
-                        <Box>
-                            <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5 }}>
-                                Your Private Key (nsec)
-                            </Typography>
-                            <Box sx={{ display: "flex", gap: 1 }}>
-                                <TextField value={nsec} type={showNsec ? "text" : "password"} size="small" fullWidth slotProps={{ input: { readOnly: true, style: { fontFamily: "monospace", fontSize: "0.78rem" } } }} />
-                                <IconButton onClick={() => setShowNsec(!showNsec)} size="small" sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1, px: 1.5, flexShrink: 0 }}>
-                                    {showNsec ? <VisibilityOffIcon fontSize="small" /> : <VisibilityIcon fontSize="small" />}
-                                </IconButton>
-                                <IconButton onClick={() => copyToClipboard(nsec)} size="small" sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1, px: 1.5, flexShrink: 0 }}>
-                                    <ContentCopyIcon fontSize="small" />
-                                </IconButton>
+                        {nsec ? (
+                            <Box>
+                                <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5 }}>
+                                    Your Private Key (nsec)
+                                </Typography>
+                                <Box sx={{ display: "flex", gap: 1 }}>
+                                    <TextField value={nsec} type={showNsec ? "text" : "password"} size="small" fullWidth slotProps={{ input: { readOnly: true, style: { fontFamily: "monospace", fontSize: "0.78rem" } } }} />
+                                    <IconButton onClick={() => setShowNsec(!showNsec)} size="small" sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1, px: 1.5, flexShrink: 0 }}>
+                                        {showNsec ? <VisibilityOffIcon fontSize="small" /> : <VisibilityIcon fontSize="small" />}
+                                    </IconButton>
+                                    <IconButton onClick={() => copyToClipboard(nsec)} size="small" sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1, px: 1.5, flexShrink: 0 }}>
+                                        <ContentCopyIcon fontSize="small" />
+                                    </IconButton>
+                                </Box>
+                                <Alert severity="error" sx={{ mt: 1 }}>
+                                    Save your nsec somewhere safe. It cannot be recovered if lost.
+                                </Alert>
                             </Box>
-                            <Alert severity="error" sx={{ mt: 1 }}>
-                                Save your nsec somewhere safe. It cannot be recovered if lost.
-                            </Alert>
-                        </Box>
+                        ) : (
+                            <Typography variant="body2" color="text.secondary">
+                                Your private key stays in your Nostr extension — it was never shared with this page.
+                            </Typography>
+                        )}
 
                         <Divider />
 

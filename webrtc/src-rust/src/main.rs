@@ -71,6 +71,7 @@ use crate::components::authentication::tab_guard::{
     require_tab_certifications, require_tab_lawyers, require_tab_schedule,
 };
 use crate::components::authentication::tech_admin_auth::verify_tech_admin_login;
+use crate::components::authentication::unified_auth::verify_unified_login;
 
 use crate::components::api::affidavit_screening::{
     create_affidavit_submission, get_affidavit_submission, list_affidavit_submissions,
@@ -511,6 +512,15 @@ async fn main() -> std::io::Result<()> {
                     // own refresh_token_<role> cookie), so it could only ever 401. Its one
                     // frontend caller (VideoConference2.tsx) is itself unrouted dead code.
                     .route("/login/refresh", web::post().to(refresh_token))
+                    // Unified Authentication -- one endpoint for all five personas. Resolves
+                    // the role from the `users` row rather than from which URL was called, and
+                    // never auto-creates an account. The five role-specific verify_* routes
+                    // below are retained for compatibility (Postman, bookmarks, and the
+                    // frontend's silent re-auth, which already knows its own role).
+                    .route(
+                        "/login/verify_unified",
+                        web::post().to(verify_unified_login),
+                    )
                     // Client Authentication
                     .route("/login/verify", web::post().to(verify_login))
                     // Lawyer Authentication

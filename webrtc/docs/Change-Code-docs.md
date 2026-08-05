@@ -50,15 +50,16 @@ role-specific login handlers) and `refresh_token` — via
 JWT check with no DB round-trip, so an access token issued before deactivation survives until it
 expires.
 
-**Known gap, not fixed here:** `refresh_token`'s `X-Auth-Context` header match only recognizes
-`lawyer` and `client` (`global_auth.rs`, in the `match auth_context.as_deref()` block). Every
-other value — including `tech_admin`, `paralegal`, and `super_admin`, which the frontend does
-send — falls through to a 401 "Missing auth context". Concretely: tech admin, paralegal, and
-Host sessions cannot refresh at all today, access tokens for those roles simply expire after an
-hour with no renewal, and `ensure_account_active`'s refresh-path check is consequently
-unreachable for those three roles — for them, **login is the only place deactivation is actually
-enforced**. This predates the work in this document and was found (not fixed) while building
-Newman coverage for account deactivation.
+**Fixed as part of the unified-login work (see `webrtc/docs/feature-plan/unified-login.md`):**
+`refresh_token`'s `X-Auth-Context` header match used to only recognize `lawyer` and `client`
+(`global_auth.rs`, in the `match auth_context.as_deref()` block); every other value fell through
+to a 401 "Missing auth context", so tech admin, paralegal, and Host sessions could never refresh
+and `ensure_account_active`'s refresh-path check was unreachable for those three roles. The match
+now accepts all five roles via `refresh_cookie_name_for_role`, each reading its own
+`refresh_token_<role>` cookie. Landed together with a related fix: the rotation path used to call
+`create_jwt` unconditionally (always `is_head: false`), which would have silently demoted a Head
+Tech Admin on every refresh the moment staff could actually reach this path — it now re-reads
+`is_head_tech_admin` from the DB and uses `create_jwt_with_head`, same as login.
 
 ### Why `HISTORY_PROBES` excludes `audit_logs`
 

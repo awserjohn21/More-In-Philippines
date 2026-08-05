@@ -322,7 +322,7 @@ pub fn verify_signature(event: &NostrEventPayload, sig_hex: &str) -> bool {
 /// so a Super Admin logout cleared `refresh_token_client` (a no-op) and left
 /// `refresh_token_super_admin` behind. Fixed here with an explicit arm per role, covering
 /// the newly added Tech Admin role too.
-fn refresh_cookie_name_for_role(role: &str) -> &'static str {
+pub fn refresh_cookie_name_for_role(role: &str) -> &'static str {
     match role {
         "lawyer" => "refresh_token_lawyer",
         "super_admin" => "refresh_token_super_admin",
@@ -605,9 +605,19 @@ pub async fn refresh_token(
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_lowercase());
 
+    // `X-Auth-Context` only selects *which* cookie to read -- it carries no authority of its
+    // own. The role that actually gets minted below comes from `claims.role`, decoded out of
+    // whichever cookie this picks, and the *response* cookie name is re-derived from that same
+    // `claims.role` at the end of this function. Sending `X-Auth-Context: super_admin` with
+    // only a `client` cookie set fails at the "No refresh token cookie" check just below --
+    // there is no escalation surface here, only a lookup key. Kept as an explicit allowlist
+    // (rather than passing the header straight to `refresh_cookie_name_for_role`, whose `_ =>`
+    // fallback would otherwise map garbage silently to `refresh_token_client`) so this fails
+    // loud on an unrecognized role instead of guessing.
     let refresh_cookie_name = match auth_context.as_deref() {
-        Some("lawyer") => "refresh_token_lawyer",
-        Some("client") => "refresh_token_client",
+        Some(role @ ("lawyer" | "client" | "super_admin" | "tech_admin" | "paralegal")) => {
+            refresh_cookie_name_for_role(role)
+        }
         _ => {
             warn!("[AUTH] refresh request missing or invalid X-Auth-Context header");
             return Err(ApiError::Unauthorized("Missing auth context".into()));
@@ -730,25 +740,42 @@ pub async fn refresh_token(
     let npub = claims.sub.clone();
     let role = claims.role.clone();
 
-    // Re-read approval_status fresh from the DB (rather than carrying over the old
-    // token's value) so it doesn't stay stale for a full refresh-token lifetime (30 days)
-    // when it can instead be refreshed every access-token rotation.
-    let approval_status: String =
-        sqlx::query_scalar!("SELECT approval_status FROM users WHERE id = $1", user_id)
-            .fetch_optional(pool.get_ref())
-            .await
-            .map_err(|e| {
-                error!(error = ?e, user_id, "[AUTH] db error while refreshing approval status");
-                ApiError::Db(e)
-            })?
-            .unwrap_or_else(|| claims.approval_status.clone());
+    // Re-read approval_status AND is_head_tech_admin fresh from the DB (rather than carrying
+    // over the old token's values) so neither stays stale for a full refresh-token lifetime
+    // (30 days) when both can instead be refreshed every access-token rotation. Re-reading
+    // is_head_tech_admin also means a Head handoff takes effect within one access-token TTL
+    // instead of requiring the outgoing Head to log out.
+    //
+    // Prior to widening `X-Auth-Context` to accept staff roles above, this row only mattered
+    // for lawyer/client, neither of which has `is_head_tech_admin`, so it was safe for this
+    // query to fetch approval_status alone and for the two `create_jwt` calls below to always
+    // encode `is_head: false`. Now that tech_admin can refresh too, that default would
+    // silently downgrade a Head Tech Admin to a non-Head on every token rotation -- fixed by
+    // fetching both columns and using `create_jwt_with_head`.
+    let row = sqlx::query!(
+        "SELECT approval_status, is_head_tech_admin FROM users WHERE id = $1",
+        user_id
+    )
+    .fetch_optional(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, user_id, "[AUTH] db error while refreshing approval status");
+        ApiError::Db(e)
+    })?;
 
-    let new_access = create_jwt(
+    let approval_status = row
+        .as_ref()
+        .map(|r| r.approval_status.clone())
+        .unwrap_or_else(|| claims.approval_status.clone());
+    let is_head_tech_admin = row.map(|r| r.is_head_tech_admin).unwrap_or(false);
+
+    let new_access = create_jwt_with_head(
         npub.clone(),
         user_id,
         role.clone(),
         crate::components::enums::auth::TokenType::Access,
         approval_status.clone(),
+        is_head_tech_admin,
     )
     .map_err(|e| {
         error!(error = ?e, user_id, "[AUTH] failed to create access token");
@@ -756,12 +783,13 @@ pub async fn refresh_token(
     })?;
 
     // Rotate refresh token: create new refresh JWT with new JTI
-    let new_refresh = create_jwt(
+    let new_refresh = create_jwt_with_head(
         npub.clone(),
         user_id,
         role.clone(),
         crate::components::enums::auth::TokenType::Refresh,
         approval_status,
+        is_head_tech_admin,
     )
     .map_err(|e| {
         error!(error = ?e, user_id, "[AUTH] failed to create refresh token");

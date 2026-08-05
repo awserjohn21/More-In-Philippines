@@ -552,7 +552,9 @@ mod tests {
 
     #[test]
     fn snapshot_helpers_read_the_global_ring() {
-        let _guard = GLOBAL_RING_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = GLOBAL_RING_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
 
         clear();
         {
@@ -582,7 +584,9 @@ mod tests {
 
     #[test]
     fn snapshot_last_n_is_clamped_to_the_snapshot_cap() {
-        let _guard = GLOBAL_RING_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = GLOBAL_RING_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
 
         clear();
         {

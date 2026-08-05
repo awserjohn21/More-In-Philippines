@@ -8,3 +8,4 @@ pub mod paralegal_auth;
 pub mod super_admin_auth;
 pub mod tab_guard;
 pub mod tech_admin_auth;
+pub mod unified_auth;
