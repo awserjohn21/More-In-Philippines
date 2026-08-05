@@ -222,16 +222,25 @@ pub async fn reserve_slot(
     .await
     .map_err(|e| { error!(error = ?e, "failed to release stale holds"); ApiError::Db(e) })?;
 
-    // Claim the slot as a 15-minute hold. ON CONFLICT against the partial unique index
-    // makes this a no-op if someone already holds/booked it.
+    // Claim the slot as a hold sized to the payment method's own expiry window: on-chain
+    // BTCPay checkouts are valid for 24 hours, Lightning invoices for 30 minutes. ON
+    // CONFLICT against the partial unique index makes this a no-op if someone already
+    // holds/booked it.
+    let hold_duration = if slot.payment_method.as_deref() == Some("onchain") {
+        chrono::Duration::hours(24)
+    } else {
+        chrono::Duration::minutes(30)
+    };
+    let reserved_until = chrono::Utc::now() + hold_duration;
+
     let inserted = sqlx::query!(
         "INSERT INTO public.lawyer_time_slots
             (lawyer_id, client_id, start_time, end_time, status, reserved_until, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, 'pending', now() + interval '15 minutes', now(), now())
+         VALUES ($1, $2, $3, $4, 'pending', $5, now(), now())
          ON CONFLICT (lawyer_id, start_time, end_time) WHERE status IN ('booked', 'pending')
          DO NOTHING
          RETURNING id",
-        slot.lawyer_id as i64, client_id, slot.start_time, slot.end_time
+        slot.lawyer_id as i64, client_id, slot.start_time, slot.end_time, reserved_until
     )
     .fetch_optional(&mut *tx)
     .await

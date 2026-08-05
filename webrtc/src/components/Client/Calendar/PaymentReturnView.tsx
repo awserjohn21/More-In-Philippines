@@ -27,6 +27,7 @@ export default function PaymentReturnView({
   const [message, setMessage] = useState("Confirming your payment…");
   const completedRef = useRef(false);
   const bookingRef = useRef(false);
+  const bookOkRef = useRef<boolean | null>(null);
 
   // The screenshot-proof sub-path of lud16_manual_confirm has nothing for the paywall
   // server to cryptographically confirm (no preimage was ever submitted), so check-payment
@@ -72,34 +73,47 @@ export default function PaymentReturnView({
       // across React StrictMode's double effect-invoke; bookingRef guards the POST.
       if (!completedRef.current) {
         completedRef.current = true;
-        await bookSlot();
-        if (pending.lawyerNpub) {
-          const body = pending.isHire
-            ? onchainHireDmBody({ amountSats: data?.amount_received_sats, txid: data?.txid })
-            : bookingDmBody({ timeSlotDisplay: pending.timeSlotDisplay, selectedDateISO: pending.selectedDateISO });
-          void notifyLawyer(pending.lawyerNpub, body).catch((e) => console.error("notifyLawyer failed on return:", e));
+        bookOkRef.current = await bookSlot();
+        if (bookOkRef.current) {
+          if (pending.lawyerNpub) {
+            const body = pending.isHire
+              ? onchainHireDmBody({ amountSats: data?.amount_received_sats, txid: data?.txid })
+              : bookingDmBody({ timeSlotDisplay: pending.timeSlotDisplay, selectedDateISO: pending.selectedDateISO });
+            void notifyLawyer(pending.lawyerNpub, body).catch((e) => console.error("notifyLawyer failed on return:", e));
+          }
+          clearPendingPayment(pending.lawyerId);
         }
-        clearPendingPayment(pending.lawyerId);
       }
       // ALWAYS surface success — never gate on the per-run `cancelled` flag. Under
       // StrictMode the first (immediately-cancelled) run wins the completedRef race, so
       // gating here left the live run to early-return and success was never shown
       // (permanent spinner). setState after a real unmount is a safe no-op in React 18.
+      // pro-bono/hire paths never call bookSlot (it short-circuits to true), so treat null as booked.
+      const booked = bookOkRef.current ?? true;
       setState("success");
-      setMessage(pending.isHire ? "Payment confirmed — you've hired this lawyer." : "Payment confirmed and your slot is booked.");
+      setMessage(
+        booked
+          ? (pending.isHire ? "Payment confirmed — you've hired this lawyer." : "Payment confirmed and your slot is booked.")
+          : "Payment confirmed — finalizing your booking. If this doesn't resolve shortly, please contact support."
+      );
     };
 
     const awaitLawyerReview = async () => {
       if (!completedRef.current) {
         completedRef.current = true;
-        await bookSlot();
-        if (pending.lawyerNpub) {
+        bookOkRef.current = await bookSlot();
+        if (bookOkRef.current && pending.lawyerNpub) {
           void notifyLawyer(pending.lawyerNpub, bookingDmBody({
             timeSlotDisplay: pending.timeSlotDisplay, selectedDateISO: pending.selectedDateISO,
           })).catch((e) => console.error("notifyLawyer failed on return:", e));
         }
       }
       if (cancelled) return;
+      if (bookOkRef.current === false) {
+        setState("error");
+        setMessage("We couldn't confirm your booking after payment. Please contact support before trying again.");
+        return;
+      }
       setState("awaiting_lawyer");
       setMessage("Screenshot submitted — waiting for the lawyer to review and confirm your booking.");
 

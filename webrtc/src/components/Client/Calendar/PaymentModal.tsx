@@ -371,6 +371,7 @@ export default function PaymentModal({
                 lawyer_id: parseInt(lawyerId, 10),
                 start_time: ctxStartISO,
                 end_time: ctxEndISO,
+                payment_method: isOnchain ? "onchain" : "lightning",
             });
             if (res.data?.status === "already_booked") {
                 setErrorMessage("You've already booked this time slot.");

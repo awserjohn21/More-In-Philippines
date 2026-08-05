@@ -164,6 +164,10 @@ pub struct NewBookedSlot {
     pub lightning_payment_hash: Option<String>,
     #[serde(default)]
     pub payment_proof_key: Option<String>,
+    /// Payment method chosen before reserving ("lightning" | "onchain"), used only to size
+    /// the hold TTL in `reserve_slot`. Not persisted as its own column.
+    #[serde(default)]
+    pub payment_method: Option<String>,
 }
 
 /// Information about a request for lawyer approval.
