@@ -57,8 +57,8 @@ use crate::components::api::affidavit_screening::{create_affidavit_submission, l
 
 use crate::components::api::aws::{get_upload_url, get_pro_bono_upload_url, sign_url, get_geocode_address};
 use crate::components::services::screening_inference::GemmaOnnxClient;
-use crate::components::services::screening_processor::start_screening_worker;
-use crate::components::services::affidavit_processor::start_affidavit_worker;
+use crate::components::services::screening_processor::{start_screening_worker, reconcile_stuck_screening_submissions};
+use crate::components::services::affidavit_processor::{start_affidavit_worker, reconcile_stuck_affidavit_submissions};
 use crate::components::services::ticket_sla_worker::start_sla_worker;
 use crate::components::services::challenge_sweeper::start_challenge_sweeper;
 
@@ -166,6 +166,12 @@ async fn main() -> std::io::Result<()> {
 
     if let Err(err) = reconcile_room_presence_on_startup(&pool).await {
         tracing::error!(error = %err, "[presence] startup reconciliation failed");
+    }
+    if let Err(err) = reconcile_stuck_screening_submissions(&pool).await {
+        tracing::error!(error = %err, "[screening] startup reconciliation failed");
+    }
+    if let Err(err) = reconcile_stuck_affidavit_submissions(&pool).await {
+        tracing::error!(error = %err, "[affidavit] startup reconciliation failed");
     }
 
     // Load Gemma ONNX screening model (non-fatal if missing).
