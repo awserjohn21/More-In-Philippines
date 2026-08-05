@@ -269,6 +269,16 @@ export default function LightningPaymentModal({
   }
 
   const isManualConfirm = inv.payment_method === "lud16_manual_confirm";
+  // nip57_zap_verify auto-confirms via a relay-published zap receipt, but that receipt
+  // can be slow/flaky to arrive from a custodial wallet's backend. Some wallets (e.g.
+  // Wallet of Satoshi, under an "advanced" section) expose the payment preimage even
+  // without full manual-confirm-tier support, so offer it here as a supplementary
+  // alternative alongside the auto-check — not a replacement for it. Reuses the same
+  // /confirm-manual-payment endpoint and confirmManualPayment() as lud16_manual_confirm:
+  // that endpoint only checks verify_url/lawyer_invoice/user_payment_hash shape (which a
+  // nip57_zap row already satisfies) and validates against lawyer_payment_hash, which
+  // nip57_zap rows also set — no backend change needed.
+  const isNip57Zap = inv.payment_method === "nip57_zap_verify";
 
   return (
       <Stack spacing={2}>
@@ -340,10 +350,35 @@ export default function LightningPaymentModal({
             </Button>
           </>
         ) : (
-          <Button variant="contained" onClick={manualCheck} disabled={checking}
-            startIcon={checking ? <CircularProgress size={16} color="inherit" /> : <RefreshIcon />}>
-            {checking ? "Checking…" : "I've paid — check now"}
-          </Button>
+          <>
+            <Button variant="contained" onClick={manualCheck} disabled={checking}
+              startIcon={checking ? <CircularProgress size={16} color="inherit" /> : <RefreshIcon />}>
+              {checking ? "Checking…" : "I've paid — check now"}
+            </Button>
+
+            {isNip57Zap && (
+              <>
+                <Divider>or</Divider>
+                <Alert severity="info" sx={{ fontSize: "0.85rem" }}>
+                  Verification runs automatically in the background, but if it's slow to
+                  pick up your payment, some wallets (e.g. Wallet of Satoshi, under the
+                  payment's "advanced" details) show a preimage you can paste here instead.
+                </Alert>
+                <TextField
+                  label="Payment preimage (hex)" value={preimage} fullWidth size="small"
+                  onChange={(e) => setPreimage(e.target.value)}
+                  placeholder="64-character hex string from your wallet"
+                  sx={{ "& input": { fontFamily: "monospace", fontSize: "0.8rem" } }}
+                />
+                {confirmError && <Alert severity="error">{confirmError}</Alert>}
+                <Button variant="outlined" color="warning" onClick={confirmManualPayment}
+                  disabled={checking || !preimage.trim()}
+                  startIcon={checking ? <CircularProgress size={16} color="inherit" /> : <CheckCircleIcon />}>
+                  {checking ? "Confirming…" : "I've paid — confirm with preimage"}
+                </Button>
+              </>
+            )}
+          </>
         )}
 
         {inv.bolt12_offer && (

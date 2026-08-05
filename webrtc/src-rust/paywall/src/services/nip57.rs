@@ -130,6 +130,27 @@ pub async fn find_zap_receipt(
     result
 }
 
+/// Reason a candidate zap receipt was rejected — used only for logging/diagnostics at
+/// the `check_payment` call site, so "no receipts on the relays at all" (an empty result
+/// from `find_zap_receipt`) can be told apart from "a receipt showed up but didn't
+/// actually match this invoice."
+#[derive(Debug, PartialEq, Eq)]
+pub enum ZapRejectReason {
+    /// `expected_zapper_pubkey_hex` (the wallet's own `nostrPubkey`, stored per-invoice)
+    /// wasn't a valid hex pubkey — should never happen for a row we created ourselves.
+    InvalidExpectedPubkey,
+    /// The receipt was signed by someone other than the wallet's advertised zapper key.
+    WrongSigner,
+    /// The event's cryptographic signature doesn't check out.
+    InvalidSignature,
+    /// No `bolt11` tag present on the receipt at all.
+    MissingBolt11Tag,
+    /// The `bolt11` tag's value didn't parse as a BOLT11 invoice.
+    UnparseableBolt11,
+    /// Parsed fine, but its payment_hash doesn't match this invoice's.
+    PaymentHashMismatch,
+}
+
 /// Verifies a candidate zap receipt against the invoice it's claimed to settle:
 /// - the receipt's signer matches the wallet's own advertised `nostrPubkey` (stored per-
 ///   invoice in `invoices.nip57_zapper_pubkey` at creation time) — NOT the lawyer's pubkey,
@@ -138,38 +159,54 @@ pub async fn find_zap_receipt(
 /// - the receipt's `bolt11` tag parses to the same cryptographic payment_hash stored in
 ///   `invoices.lawyer_payment_hash` — the same exact-match guarantee `nwc_lookup_invoice`
 ///   gives, just sourced from a relay-published receipt instead of a wallet RPC call.
+///
+/// Returns `Ok(())` on a verified match, or `Err(reason)` — callers that only need the
+/// yes/no can match on `.is_ok()`; `check_payment` additionally logs the reason so a
+/// "receipt found but rejected" case is distinguishable from "no receipt found at all".
 pub fn verify_zap_receipt(
     receipt: &Event,
     expected_zapper_pubkey_hex: &str,
     expected_payment_hash: &str,
-) -> bool {
-    let expected_zapper_pubkey = match PublicKey::from_str(expected_zapper_pubkey_hex) {
-        Ok(pk) => pk,
-        Err(_) => return false,
-    };
+) -> Result<(), ZapRejectReason> {
+    let expected_zapper_pubkey = PublicKey::from_str(expected_zapper_pubkey_hex)
+        .map_err(|_| ZapRejectReason::InvalidExpectedPubkey)?;
 
     if receipt.author() != expected_zapper_pubkey {
-        return false;
+        return Err(ZapRejectReason::WrongSigner);
     }
 
     if receipt.verify().is_err() {
-        return false;
+        return Err(ZapRejectReason::InvalidSignature);
     }
 
-    let bolt11 = match receipt.tags().iter().find_map(|t| match t {
-        Tag::Bolt11(b) => Some(b.as_str()),
-        _ => None,
-    }) {
-        Some(b) => b,
-        None => return false,
-    };
+    let bolt11_tag = receipt
+        .tags()
+        .iter()
+        .find_map(|t| match t {
+            Tag::Bolt11(b) => Some(b.as_str()),
+            _ => None,
+        })
+        .ok_or(ZapRejectReason::MissingBolt11Tag)?;
 
-    let payment_hash = match Invoice::from_str(bolt11) {
-        Ok(invoice) => invoice.payment_hash().to_string(),
-        Err(_) => return false,
-    };
+    // Be lenient about how the bolt11 tag is formatted: strip surrounding whitespace and
+    // an optional case-insensitive `lightning:` URI prefix before parsing. NIP-57 says
+    // this should be a bare bolt11 string, but tolerating the URI form costs nothing and
+    // avoids a silent false-negative if some wallet includes it.
+    let bolt11_trimmed = bolt11_tag.trim();
+    let bolt11 = bolt11_trimmed
+        .strip_prefix("lightning:")
+        .or_else(|| bolt11_trimmed.strip_prefix("LIGHTNING:"))
+        .unwrap_or(bolt11_trimmed);
 
-    payment_hash == expected_payment_hash
+    let payment_hash = Invoice::from_str(bolt11)
+        .map(|invoice| invoice.payment_hash().to_string())
+        .map_err(|_| ZapRejectReason::UnparseableBolt11)?;
+
+    if payment_hash != expected_payment_hash {
+        return Err(ZapRejectReason::PaymentHashMismatch);
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]
@@ -229,7 +266,10 @@ mod tests {
             .to_event(&other_keys)
             .unwrap();
 
-        assert!(!verify_zap_receipt(&receipt, &wallet_keys.public_key().to_hex(), "deadbeef"));
+        assert_eq!(
+            verify_zap_receipt(&receipt, &wallet_keys.public_key().to_hex(), "deadbeef"),
+            Err(ZapRejectReason::WrongSigner)
+        );
     }
 
     #[test]
@@ -244,6 +284,31 @@ mod tests {
             .to_event(&wallet_keys)
             .unwrap();
 
-        assert!(!verify_zap_receipt(&receipt, &wallet_keys.public_key().to_hex(), "deadbeef"));
+        assert_eq!(
+            verify_zap_receipt(&receipt, &wallet_keys.public_key().to_hex(), "deadbeef"),
+            Err(ZapRejectReason::UnparseableBolt11)
+        );
+    }
+
+    #[test]
+    fn test_verify_zap_receipt_strips_lightning_uri_prefix_and_whitespace() {
+        // A real bolt11 invoice string (arbitrary valid testnet-style invoice) so
+        // Invoice::from_str succeeds — reused from lightning-invoice's own doc examples.
+        let bolt11 = "lnbc10u1p3unwfusp5t9r3yymhpfqculx78u027lxspgxcr2n2987mx2j55nnfs95nxnzqpp5jmrh92pfld78spqs78v9euf2385t83uvpwk9ldrlvf6ch7tpascqhp5zvkrmemgth3tufcvflmzjzfvjt023nazlhljz2n9hattj4f8jq8qxqyjw5qcqpjrzjqtc4fc44feggv7065fqe5m4ytjarg3repr5j9el35xhmtfexc42yczarjuqqfzqqqqqqqqlgqqqqqqgq9q9qxpqysgq079nkq507a5tw7xgttmj4u990j7wfggtrasah5gd4ywfr2pjcn29383tphp4t48gquelz9z78p4cq7ml3nrrphw5w6eckhjwmhezhnqpy6gyf0";
+        let expected_hash = Invoice::from_str(bolt11).unwrap().payment_hash().to_string();
+
+        let wallet_keys = test_keys();
+        let zap_request = EventBuilder::text_note("fake zap request", [])
+            .to_event(&wallet_keys)
+            .unwrap();
+        let wrapped = format!("  lightning:{}  ", bolt11);
+        let receipt = EventBuilder::zap_receipt(wrapped, None, zap_request)
+            .to_event(&wallet_keys)
+            .unwrap();
+
+        assert_eq!(
+            verify_zap_receipt(&receipt, &wallet_keys.public_key().to_hex(), &expected_hash),
+            Ok(())
+        );
     }
 }

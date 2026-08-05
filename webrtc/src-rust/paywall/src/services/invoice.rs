@@ -6,18 +6,18 @@ pub async fn cleanup_expired_invoices(db: Pool<Postgres>) {
     let mut interval = interval(Duration::from_secs(30));
 
     println!("🧹 Cleanup task started - checking every 30 seconds");
-    println!("⏱️  Lightning invoices expire after 5 minutes; lawyer on-chain fallback invoices after 24 hours\n");
+    println!("⏱️  Lightning invoices expire after 30 minutes; lawyer on-chain fallback invoices after 24 hours\n");
 
     loop {
         interval.tick().await;
 
         // Lightning invoices (LUD-21 direct or the — now removed for new rows —
-        // custodial path): unpaid and unforwarded after 5 minutes.
+        // custodial path): unpaid and unforwarded after 30 minutes.
         let result = sqlx::query(
             "DELETE FROM invoices
              WHERE paid = FALSE
              AND forwarded_to_lawyer = FALSE
-             AND created_at < CURRENT_TIMESTAMP - INTERVAL '5 minutes'
+             AND created_at < CURRENT_TIMESTAMP - INTERVAL '30 minutes'
              RETURNING id",
         )
         .fetch_all(&db)
@@ -60,8 +60,10 @@ pub async fn cleanup_expired_invoices(db: Pool<Postgres>) {
     }
 }
 
-/// Lightning invoices expire after 5 minutes; lawyer on-chain fallback invoices (no
-/// BOLT11 to retry — `lawyer_invoice` is repurposed to hold the on-chain address, and
+/// Lightning invoices expire after 30 minutes (enough time to open a wallet app and
+/// scan/paste, and — for the nip57_zap tier — enough time for a custodial zapper's
+/// relay-published receipt to propagate); lawyer on-chain fallback invoices (no BOLT11
+/// to retry — `lawyer_invoice` is repurposed to hold the on-chain address, and
 /// `verify_url` is absent since this isn't the LUD-21 direct path) get a 24h window to
 /// match BTCPay's own on-chain checkout expiry (see `create_onchain_invoice`).
 pub async fn check_expiration(
@@ -85,7 +87,7 @@ pub async fn check_expiration(
         let age_secs: i64 = row.get("age_seconds");
         let is_onchain_fallback: bool = row.get("is_onchain_fallback");
 
-        let window_minutes: i64 = if is_onchain_fallback { 24 * 60 } else { 5 };
+        let window_minutes: i64 = if is_onchain_fallback { 24 * 60 } else { 30 };
         let expired = age_mins >= window_minutes as f64;
         let remaining = (window_minutes * 60) - age_secs;
         Ok((expired, remaining.max(0)))

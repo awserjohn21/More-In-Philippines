@@ -607,14 +607,16 @@ pub async fn add_booked_slot(
     }
 
     // Allowlist, not a blocklist: only tiers the server independently verified itself
-    // (LUD-21 verify poll, NWC lookup_invoice, or a lawyer's-own-BTCPay poll) land as
-    // attorney_confirmed = true. Everything else — the client-submitted-preimage
-    // lud16_manual_confirm tier, the heuristic nwc_offer_match tier, and any future
-    // unverified tier — defaults to requiring the lawyer's explicit review, so a new
-    // tier can never silently bypass review just by not being named in a blocklist.
+    // (LUD-21 verify poll, NWC lookup_invoice, a NIP-57 zap receipt matched by exact
+    // payment_hash, or a lawyer's-own-BTCPay poll) land as attorney_confirmed = true.
+    // Everything else — the client-submitted-preimage lud16_manual_confirm tier, the
+    // heuristic nwc_offer_match tier, and any future unverified tier — defaults to
+    // requiring the lawyer's explicit review, so a new tier can never silently bypass
+    // review just by not being named in a blocklist.
     let auto_confirmed = matches!(
         slot.payment_tier.as_deref(),
-        Some("lud21_direct") | Some("nwc_verify") | Some("lawyer_btcpay_lightning_fallback") | Some("lawyer_onchain_fallback")
+        Some("lud21_direct") | Some("nwc_verify") | Some("nip57_zap_verify")
+            | Some("lawyer_btcpay_lightning_fallback") | Some("lawyer_onchain_fallback")
     );
 
 

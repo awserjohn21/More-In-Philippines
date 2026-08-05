@@ -237,7 +237,7 @@ pub async fn generate_invoice(
                         .create_lightning_invoice(
                             total_amount_sats,
                             &format!("Consultation with lawyer ID {}", lawyer_id),
-                            300, //5 minutes
+                            1800, //30 minutes
                             query.return_url.as_deref(),
                         )
                         .await
@@ -340,7 +340,7 @@ pub async fn generate_invoice(
             let lightning_result = btcpay.create_lightning_invoice(
                 total_amount_sats,
                 &format!("Consultation with lawyer ID {}", lawyer_id),
-                300, //5 minutes
+                1800, //30 minutes
                 query.return_url.as_deref(),
             ).await;
 
@@ -430,7 +430,7 @@ pub async fn generate_invoice(
         bolt11,
         qr_svg,
         wallet: lawyer_wallet,
-        message: "Invoice generated (expires in 5 minutes)".to_string(),
+        message: "Invoice generated (expires in 30 minutes)".to_string(),
         consultation_fee_sats,
         total_amount_sats,
         payment_method,
@@ -649,14 +649,35 @@ pub async fn check_payment(
                     let receipts = match nip57_service::find_zap_receipt(&relays, &lawyer_pubkey_hex, since_unix).await {
                         Ok(r) => r,
                         Err(e) => {
-                            eprintln!("NIP-57 zap receipt fetch error: {}", e);
+                            eprintln!("⚡ NIP-57 zap receipt fetch error for invoice {}: {}", query.invoice_id, e);
                             return waiting();
                         }
                     };
 
-                    let paid = receipts
-                        .iter()
-                        .any(|r| nip57_service::verify_zap_receipt(r, &zapper_pubkey, &payment_hash));
+                    // Logged unconditionally (not just on failure) so "0 receipts" —
+                    // a relay/timing problem — is distinguishable from "receipt(s) found
+                    // but rejected", whose specific reasons are logged below. Both cases
+                    // previously looked identical from the outside ("still waiting"),
+                    // which made the invoice-expiry bug that motivated this logging hard
+                    // to diagnose in the first place.
+                    println!(
+                        "⚡ NIP-57: {} candidate zap receipt(s) found for invoice {}",
+                        receipts.len(),
+                        query.invoice_id
+                    );
+
+                    let paid = receipts.iter().any(|r| {
+                        match nip57_service::verify_zap_receipt(r, &zapper_pubkey, &payment_hash) {
+                            Ok(()) => true,
+                            Err(reason) => {
+                                eprintln!(
+                                    "⚡ NIP-57: receipt {} rejected for invoice {}: {:?}",
+                                    r.id(), query.invoice_id, reason
+                                );
+                                false
+                            }
+                        }
+                    });
 
                     return if paid {
                         sqlx::query(
