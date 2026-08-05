@@ -62,10 +62,24 @@ use crate::components::services::affidavit_processor::start_affidavit_worker;
 use crate::components::services::ticket_sla_worker::start_sla_worker;
 use crate::components::services::challenge_sweeper::start_challenge_sweeper;
 
-/// Health check endpoint. Returns 200 with body "ok".
-/// Used by the docker-compose backend healthcheck (`curl /health`) to gate startup.
-async fn health() -> actix_web::HttpResponse {
-    actix_web::HttpResponse::Ok().body("ok")
+/// Health check endpoint. Probes the database with a cheap `SELECT 1` and returns 200
+/// with body "ok" only if it succeeds; returns 503 (via `ApiError::ServiceUnavailable`)
+/// otherwise. Used by the docker-compose backend healthcheck (`curl -f /health`), which
+/// treats any non-2xx as unhealthy — so an unreachable database now actually surfaces as
+/// a failing container instead of a silently-passing check.
+async fn health(
+    pool: web::Data<sqlx::PgPool>,
+) -> Result<actix_web::HttpResponse, crate::components::errors::ApiError> {
+    sqlx::query("SELECT 1")
+        .execute(pool.get_ref())
+        .await
+        .map_err(|e| {
+            error!(err = ?e, "[health] database check failed");
+            crate::components::errors::ApiError::ServiceUnavailable(
+                "Database unavailable".to_string(),
+            )
+        })?;
+    Ok(actix_web::HttpResponse::Ok().body("ok"))
 }
 
 /// Global `JsonConfig` error handler: without this, a malformed/missing JSON body returns
@@ -259,9 +273,22 @@ async fn main() -> std::io::Result<()> {
     // can request one for any npub, real or made up. Rate-limited defense-in-depth alongside
     // the created_at TTL sweep, so a flood of requests can't grow the store faster than the
     // sweeper clears it (see login-challenge DoS write-up).
+    //
+    // Env-overridable (unlike the other governors here) because the Postman auth suite calls
+    // this endpoint ~11 times back-to-back from a single Newman-container IP, which the
+    // production-tuned 2/sec-burst-10 default can't absorb — .env.test loosens it instead of
+    // weakening the real limit.
+    let challenge_rate_per_second = std::env::var("CHALLENGE_RATE_PER_SECOND")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(2);
+    let challenge_rate_burst = std::env::var("CHALLENGE_RATE_BURST")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(10);
     let challenge_governor_conf = GovernorConfigBuilder::default()
-        .per_second(2)
-        .burst_size(10)
+        .per_second(challenge_rate_per_second)
+        .burst_size(challenge_rate_burst)
         .finish()
         .expect("failed to build login-challenge rate-limit config");
 
