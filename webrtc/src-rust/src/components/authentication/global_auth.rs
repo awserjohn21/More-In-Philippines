@@ -208,6 +208,13 @@ pub async fn get_challenge(
     let challenge_keys: Vec<String> = challenges.keys().cloned().collect();
     drop(challenges);
 
+    // Tracked separately from `challenges` so the sweeper can purge abandoned entries
+    // (a npub that requests a challenge and never verifies) without verify-side code
+    // needing to know this map exists — see the login-challenge DoS write-up.
+    let mut created_at = store.created_at.lock().unwrap();
+    created_at.insert(query.npub.clone(), Utc::now());
+    drop(created_at);
+
     info!(
         npub = %query.npub,
         challenge_len = challenge.len(),

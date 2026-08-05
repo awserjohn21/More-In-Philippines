@@ -58,11 +58,24 @@ pub struct ChallengeQuery {
     pub npub: String
 }
 
+/// How long an issued challenge is allowed to sit unclaimed before the sweeper purges it.
+/// Bounds how long a `GET /login/challenge` request (which requires no proof of identity)
+/// can occupy memory if the caller never follows up with a verify call — see the
+/// login-challenge DoS write-up. Verification itself is untouched by this: a challenge is
+/// still consumed and checked exactly as before, this only governs cleanup of abandoned ones.
+pub const CHALLENGE_TTL_SECS: i64 = 300;
+
 /// Thread-safe in-memory store for login challenges.
 #[derive(Deserialize)]
 pub struct ChallengeStore {
-    /// Map of npub to their currently active challenge string.
-    pub challenges: Mutex<HashMap<String, String>>
+    /// Map of npub to their currently active challenge string. Read/written by
+    /// `get_challenge` and consumed by `verify_challenge` and friends — untouched by the
+    /// TTL/sweep mechanism below.
+    pub challenges: Mutex<HashMap<String, String>>,
+    /// Map of npub to when their current challenge was issued. Written alongside
+    /// `challenges` by `get_challenge`; read only by the periodic sweeper to decide what's
+    /// stale. Kept separate so nothing that reads `challenges` needs to change.
+    pub created_at: Mutex<HashMap<String, DateTime<Utc>>>,
 }
 
 
@@ -71,6 +84,7 @@ impl ChallengeStore {
     pub fn new() -> Self {
         Self {
             challenges: Mutex::new(HashMap::new()),
+            created_at: Mutex::new(HashMap::new()),
         }
     }
 }

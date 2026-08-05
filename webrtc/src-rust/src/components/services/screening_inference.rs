@@ -473,9 +473,34 @@ fn run_inference_sync(
 
 // ── Image preprocessing ───────────────────────────────────────────────────────
 
+/// Maximum width/height (in pixels) accepted from a submitted image, checked from the
+/// file's header before the full pixel decode — see [`decode_image_bounded`]. Same sizing
+/// rationale as the `/idp_verify` QR guard: generous enough for any real phone camera
+/// photo, while rejecting a small file that lies about its dimensions to force a huge
+/// in-memory allocation (a decompression bomb).
+const MAX_DECODE_IMAGE_DIMENSION: u32 = 12_000;
+
+/// Decodes an uploaded image, first rejecting anything whose declared dimensions exceed
+/// [`MAX_DECODE_IMAGE_DIMENSION`] — without that check, a tiny file can claim an enormous
+/// width/height and force the decoder to allocate an unbounded amount of memory.
+/// `context` is folded into the error message so callers keep their existing, distinct
+/// error wording (e.g. "enhance decode", "seal detect decode").
+fn decode_image_bounded(bytes: &[u8], context: &str) -> Result<image::DynamicImage, InferenceError> {
+    let (width, height) = image::io::Reader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|e| InferenceError::Preprocess(format!("{context}: {e}")))?
+        .into_dimensions()
+        .map_err(|e| InferenceError::Preprocess(format!("{context}: {e}")))?;
+    if width > MAX_DECODE_IMAGE_DIMENSION || height > MAX_DECODE_IMAGE_DIMENSION {
+        return Err(InferenceError::Preprocess(format!(
+            "{context}: image dimensions {width}x{height} exceed the {MAX_DECODE_IMAGE_DIMENSION}px limit"
+        )));
+    }
+    image::load_from_memory(bytes).map_err(|e| InferenceError::Preprocess(format!("{context}: {e}")))
+}
+
 fn preprocess_image(bytes: &[u8]) -> Result<(Array3<f32>, Array3<i64>), InferenceError> {
-    let img = image::load_from_memory(bytes)
-        .map_err(|e| InferenceError::Preprocess(format!("decode: {e}")))?
+    let img = decode_image_bounded(bytes, "decode")?
         .resize_exact(IMG_W, IMG_H, image::imageops::FilterType::Lanczos3)
         .to_rgb8();
 
@@ -522,9 +547,7 @@ fn preprocess_image(bytes: &[u8]) -> Result<(Array3<f32>, Array3<i64>), Inferenc
 ///      carved by the die into the visually salient range.
 ///   5. **Luma → RGB8 + PNG encode** — the vision encoder expects 3-channel input.
 pub(crate) fn enhance_for_dry_seal(bytes: &[u8]) -> Result<Vec<u8>, InferenceError> {
-    let gray = image::load_from_memory(bytes)
-        .map_err(|e| InferenceError::Preprocess(format!("enhance decode: {e}")))?
-        .to_luma8();
+    let gray = decode_image_bounded(bytes, "enhance decode")?.to_luma8();
     let (w, h) = gray.dimensions();
     let mut embossed: Vec<i32> = Vec::with_capacity((w * h) as usize);
 
@@ -583,9 +606,7 @@ pub(crate) fn enhance_for_dry_seal(bytes: &[u8]) -> Result<Vec<u8>, InferenceErr
 pub(crate) fn detect_notary_seal_in_embossed(
     bytes: &[u8],
 ) -> Result<SealDetectionResult, InferenceError> {
-    let gray = image::load_from_memory(bytes)
-        .map_err(|e| InferenceError::Preprocess(format!("seal detect decode: {e}")))?
-        .to_luma8();
+    let gray = decode_image_bounded(bytes, "seal detect decode")?.to_luma8();
     let (w, h) = gray.dimensions();
 
     if w < 120 || h < 120 {
@@ -707,9 +728,7 @@ pub(crate) fn detect_notary_seal_in_embossed(
 ///
 /// Applied to affidavit images only; cert-of-indigency screening is unaffected.
 pub(crate) fn enhance_for_text_ocr(bytes: &[u8]) -> Result<Vec<u8>, InferenceError> {
-    let gray = image::load_from_memory(bytes)
-        .map_err(|e| InferenceError::Preprocess(format!("text enhance decode: {e}")))?
-        .to_luma8();
+    let gray = decode_image_bounded(bytes, "text enhance decode")?.to_luma8();
     let (w, h) = gray.dimensions();
     let total  = (w * h) as usize;
 
@@ -1158,4 +1177,42 @@ fn parse_outcome(text: &str) -> Result<InferenceOutcome, InferenceError> {
 
 fn trunc(s: &str, max: usize) -> &str {
     s.char_indices().nth(max).map_or(s, |(i, _)| &s[..i])
+}
+
+#[cfg(test)]
+mod decode_image_bounded_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_image_exceeding_dimension_limit() {
+        // A 1px-tall image is cheap to actually allocate/encode in the test itself, but
+        // still exceeds MAX_DECODE_IMAGE_DIMENSION on its width — enough to exercise the
+        // guard without the test itself doing a large allocation.
+        let oversized = image::RgbaImage::new(MAX_DECODE_IMAGE_DIMENSION + 1, 1);
+        let mut png_bytes = Vec::new();
+        image::DynamicImage::ImageRgba8(oversized)
+            .write_to(&mut std::io::Cursor::new(&mut png_bytes), image::ImageOutputFormat::Png)
+            .expect("failed to encode test PNG");
+
+        let err = decode_image_bounded(&png_bytes, "test")
+            .expect_err("oversized image should be rejected");
+        match err {
+            InferenceError::Preprocess(msg) => assert!(
+                msg.contains("exceed"),
+                "expected a dimension-limit error, got: {msg}"
+            ),
+            other => panic!("expected InferenceError::Preprocess, got: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn accepts_normally_sized_image() {
+        let normal = image::RgbaImage::new(64, 64);
+        let mut png_bytes = Vec::new();
+        image::DynamicImage::ImageRgba8(normal)
+            .write_to(&mut std::io::Cursor::new(&mut png_bytes), image::ImageOutputFormat::Png)
+            .expect("failed to encode test PNG");
+
+        assert!(decode_image_bounded(&png_bytes, "test").is_ok());
+    }
 }

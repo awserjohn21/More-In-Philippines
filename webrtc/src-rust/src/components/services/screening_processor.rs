@@ -10,14 +10,60 @@ use tracing::{error, info, warn};
 use crate::components::api::aws::presign_document_key;
 use super::screening_inference::{InferenceClient, InferenceOutcome};
 
-const POLL_MS:         u64 = 2_000;
-const TIMEOUT_SECS:    u64 = 90;
-const MAX_CONCURRENCY: u32 = 1;
+const POLL_MS:             u64 = 2_000;
+const TIMEOUT_SECS:        u64 = 90;
+const MAX_CONCURRENCY:     u32 = 1;
+const MAX_REQUEUE_ATTEMPTS: i32 = 3;
 
 #[derive(sqlx::FromRow)]
 struct SubmissionRow {
     id:              i64,
     certificate_key: String,
+}
+
+#[derive(sqlx::FromRow)]
+struct RequeueRow {
+    gave_up: bool,
+}
+
+/// Resets any submission left at `running` by a previous process instance (crash, deploy,
+/// restart) back to `queued` so the current worker's next poll picks it back up. Safe to
+/// call unconditionally on boot: a fresh process, by definition, isn't currently running
+/// anything, so any `running` row at this point is necessarily orphaned, not in-flight.
+///
+/// Bounded by `requeue_count`: after `MAX_REQUEUE_ATTEMPTS` requeues without ever reaching
+/// `completed`, the row is marked `failed` instead — otherwise a submission that crashes
+/// the worker on every attempt (corrupt file, pathological input) would loop forever
+/// across every future restart rather than surfacing as a visible failure.
+pub async fn reconcile_stuck_screening_submissions(pool: &PgPool) -> Result<(u64, u64), sqlx::Error> {
+    let max_attempts = std::env::var("SCREENING_MAX_REQUEUE_ATTEMPTS")
+        .ok().and_then(|v| v.parse::<i32>().ok()).unwrap_or(MAX_REQUEUE_ATTEMPTS);
+
+    let rows: Vec<RequeueRow> = sqlx::query_as(
+        "UPDATE screening_submissions SET \
+            processing_state = CASE WHEN requeue_count >= $1 THEN 'failed' ELSE 'queued' END, \
+            processing_error  = CASE WHEN requeue_count >= $1 \
+                                     THEN 'Exceeded maximum restart-requeue attempts (worker crashed while processing this submission repeatedly)' \
+                                     ELSE processing_error END, \
+            requeue_count = requeue_count + 1, \
+            updated_at    = NOW() \
+         WHERE processing_state = 'running' \
+         RETURNING (requeue_count >= $1) AS gave_up",
+    )
+    .bind(max_attempts)
+    .fetch_all(pool)
+    .await?;
+
+    let gave_up = rows.iter().filter(|r| r.gave_up).count() as u64;
+    let requeued = rows.len() as u64 - gave_up;
+
+    if requeued > 0 {
+        info!(requeued, "[screening] requeued submissions stuck at 'running' from a previous process");
+    }
+    if gave_up > 0 {
+        warn!(gave_up, max_attempts, "[screening] gave up on submissions stuck at 'running' after exceeding requeue attempts");
+    }
+    Ok((requeued, gave_up))
 }
 
 /// Start the screening background worker.

@@ -57,14 +57,29 @@ use crate::components::api::affidavit_screening::{create_affidavit_submission, l
 
 use crate::components::api::aws::{get_upload_url, get_pro_bono_upload_url, sign_url, get_geocode_address};
 use crate::components::services::screening_inference::GemmaOnnxClient;
-use crate::components::services::screening_processor::start_screening_worker;
-use crate::components::services::affidavit_processor::start_affidavit_worker;
+use crate::components::services::screening_processor::{start_screening_worker, reconcile_stuck_screening_submissions};
+use crate::components::services::affidavit_processor::{start_affidavit_worker, reconcile_stuck_affidavit_submissions};
 use crate::components::services::ticket_sla_worker::start_sla_worker;
+use crate::components::services::challenge_sweeper::start_challenge_sweeper;
 
-/// Health check endpoint. Returns 200 with body "ok".
-/// Used by the docker-compose backend healthcheck (`curl /health`) to gate startup.
-async fn health() -> actix_web::HttpResponse {
-    actix_web::HttpResponse::Ok().body("ok")
+/// Health check endpoint. Probes the database with a cheap `SELECT 1` and returns 200
+/// with body "ok" only if it succeeds; returns 503 (via `ApiError::ServiceUnavailable`)
+/// otherwise. Used by the docker-compose backend healthcheck (`curl -f /health`), which
+/// treats any non-2xx as unhealthy — so an unreachable database now actually surfaces as
+/// a failing container instead of a silently-passing check.
+async fn health(
+    pool: web::Data<sqlx::PgPool>,
+) -> Result<actix_web::HttpResponse, crate::components::errors::ApiError> {
+    sqlx::query("SELECT 1")
+        .execute(pool.get_ref())
+        .await
+        .map_err(|e| {
+            error!(err = ?e, "[health] database check failed");
+            crate::components::errors::ApiError::ServiceUnavailable(
+                "Database unavailable".to_string(),
+            )
+        })?;
+    Ok(actix_web::HttpResponse::Ok().body("ok"))
 }
 
 /// Global `JsonConfig` error handler: without this, a malformed/missing JSON body returns
@@ -176,6 +191,12 @@ async fn main() -> std::io::Result<()> {
     if let Err(err) = reconcile_room_presence_on_startup(&pool).await {
         tracing::error!(error = %err, "[presence] startup reconciliation failed");
     }
+    if let Err(err) = reconcile_stuck_screening_submissions(&pool).await {
+        tracing::error!(error = %err, "[screening] startup reconciliation failed");
+    }
+    if let Err(err) = reconcile_stuck_affidavit_submissions(&pool).await {
+        tracing::error!(error = %err, "[affidavit] startup reconciliation failed");
+    }
 
     // Load Gemma ONNX screening model (non-fatal if missing).
     // Two separate client instances are created — one per worker — so their ONNX
@@ -220,7 +241,12 @@ async fn main() -> std::io::Result<()> {
     // Initialize challenge store
     let store = web::Data::new(ChallengeStore {
         challenges: Mutex::new(HashMap::new()),
+        created_at: Mutex::new(HashMap::new()),
     });
+
+    // Purges challenges nobody ever came back to verify — see login-challenge DoS write-up.
+    // Unconditional, no external client to load, same category as the SLA worker above.
+    start_challenge_sweeper(store.clone());
 
     // Permanent, insert-only cache of approved-lawyer user ids (see
     // `services::approval_cache` for why no TTL/invalidation is needed).
@@ -266,6 +292,36 @@ async fn main() -> std::io::Result<()> {
         .burst_size(20)
         .finish()
         .expect("failed to build ticket rate-limit config");
+    // /idp_verify is public (called pre-account from the lawyer signup wizard) and decodes
+    // an attacker-supplied image — rate-limited defense-in-depth alongside the dimension
+    // check in decode_qr, so a flood of otherwise-valid-sized requests can't still add up.
+    let idp_verify_governor_conf = GovernorConfigBuilder::default()
+        .per_second(2)
+        .burst_size(10)
+        .finish()
+        .expect("failed to build idp_verify rate-limit config");
+    // /login/challenge is public, unauthenticated, and requires no proof of identity — anyone
+    // can request one for any npub, real or made up. Rate-limited defense-in-depth alongside
+    // the created_at TTL sweep, so a flood of requests can't grow the store faster than the
+    // sweeper clears it (see login-challenge DoS write-up).
+    //
+    // Env-overridable (unlike the other governors here) because the Postman auth suite calls
+    // this endpoint ~11 times back-to-back from a single Newman-container IP, which the
+    // production-tuned 2/sec-burst-10 default can't absorb — .env.test loosens it instead of
+    // weakening the real limit.
+    let challenge_rate_per_second = std::env::var("CHALLENGE_RATE_PER_SECOND")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(2);
+    let challenge_rate_burst = std::env::var("CHALLENGE_RATE_BURST")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(10);
+    let challenge_governor_conf = GovernorConfigBuilder::default()
+        .per_second(challenge_rate_per_second)
+        .burst_size(challenge_rate_burst)
+        .finish()
+        .expect("failed to build login-challenge rate-limit config");
 
     // App factory closure
     let app_factory = move || {
@@ -426,7 +482,11 @@ async fn main() -> std::io::Result<()> {
 
 
                     // Global Authentication
-                    .route("/login/challenge", web::get().to(get_challenge))
+                    .service(
+                        web::scope("/login/challenge")
+                            .wrap(Governor::new(&challenge_governor_conf))
+                            .route("", web::get().to(get_challenge))
+                    )
                     .route("/signup", web::post().to(register_user))
                     // GET /verify (cookie-based JWT check) was removed: it read a bare
                     // "refresh_token" cookie no login path has ever set (each role sets its
@@ -452,7 +512,11 @@ async fn main() -> std::io::Result<()> {
                             .wrap(from_fn(bearer_auth_middleware))
                             .route(web::post().to(promote_user))
                     )
-                    .route("/idp_verify", web::post().to(verify_id))
+                    .service(
+                        web::scope("/idp_verify")
+                            .wrap(Governor::new(&idp_verify_governor_conf))
+                            .route("", web::post().to(verify_id))
+                    )
                     .route("/badge", web::post().to(sign_lawyer))
 
                     // These 2 routes both require a valid bearer token.
