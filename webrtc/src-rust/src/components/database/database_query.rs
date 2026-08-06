@@ -3,7 +3,7 @@ use serde::Deserialize;
 
 use crate::components::authentication::global_auth::{check_auth_bearer, claims_from_req};
 use crate::components::errors::ApiError;
-use crate::components::structs::auth::{LawyerInfo, UserInfo};
+use crate::components::structs::auth::{LawyerInfo, LawyerWithSpecialization, UserInfo};
 use crate::components::structs::database::{
     LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithNpub, NewUnavailableSlot, RescheduleSlotRequest, RoomInfo, NewBookedSlot, ProBonoDocs
 };
@@ -143,8 +143,13 @@ pub async fn get_lawyers(
     pool: web::Data<sqlx::PgPool>,
 ) -> Result<HttpResponse, ApiError> {
     let result = sqlx::query_as!(
-        LawyerInfo,
-        "SELECT id, npub FROM users WHERE is_lawyer = true AND approval_status = 'approved'"
+        LawyerWithSpecialization,
+        r#"SELECT u.id, u.npub,
+                  COALESCE(array_agg(pa.practice_area) FILTER (WHERE pa.practice_area IS NOT NULL), '{}') AS "specialization!"
+           FROM users u
+           LEFT JOIN lawyer_practice_areas pa ON pa.lawyer_id = u.id
+           WHERE u.is_lawyer = true AND u.approval_status = 'approved'
+           GROUP BY u.id, u.npub"#
     )
     .fetch_all(pool.get_ref())
     .await;

@@ -53,6 +53,7 @@ function Profile() {
     const [bannerPreview, setBannerPreview] = useState<string | null>(null);
     const [address, setAddress] = useState<string>("");
     const [consultationFee, setConsultationFee] = useState<number | null>(null);
+    const [practiceAreas, setPracticeAreas] = useState<string[]>([]);
 
     /** Fetches current user from API and Nostr metadata (name, picture, bio, lud16, banner). */
     useEffect(() => {
@@ -82,6 +83,7 @@ function Profile() {
                 setBio(metadata?.about || "");
                 setLnUrl(metadata?.lud16 || "");
                 setAddress(metadata?.address || "");
+                setPracticeAreas(Array.isArray(metadata?.specialization) ? metadata.specialization : []);
                 setName(username);
                 setPicture(profilePic);
                 setPreview(profilePic);
@@ -217,6 +219,9 @@ function Profile() {
                                 address={address}
                                 setAddress={setAddress}
                                 npub={npub}
+                                isLawyer={isLawyer}
+                                practiceAreas={practiceAreas}
+                                setPracticeAreas={setPracticeAreas}
                             />
                         )}
                         {activeTab === 1 && <NostrSettings />}

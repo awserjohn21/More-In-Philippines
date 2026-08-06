@@ -140,6 +140,14 @@ pub struct UpdatePaymentSettingsRequest {
     pub btcpay_api_key: Option<String>,
 }
 
+/// Data for a lawyer updating their selected practice areas.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct UpdatePracticeAreasRequest {
+    /// Practice areas the lawyer selected, must be a subset of the predefined vocabulary
+    /// (mirrors `src/constants/practiceAreas.ts` on the frontend).
+    pub practice_areas: Vec<String>,
+}
+
 /// Data for booking a new time slot with a lawyer.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct NewBookedSlot {

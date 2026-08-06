@@ -7,6 +7,8 @@ import {
   Avatar,
   Stack,
   IconButton,
+  Autocomplete,
+  Chip,
 } from "@mui/material";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import CheckIcon from "@mui/icons-material/Check";
@@ -18,6 +20,7 @@ import { publishMetadataExtension } from "../../Utils/NostrUtilsExt";
 import { uploadMedia } from "../../Utils/mediaUpload";
 import { useNostrState } from "../../States/NostrStates";
 import { showAlert } from "../../Utils/AlertContext";
+import { PRACTICE_AREAS } from "../../../constants/practiceAreas";
 
 interface Props {
   name: string;
@@ -37,6 +40,9 @@ interface Props {
   address: string;
   setAddress: (v: string) => void;
   npub: string;
+  isLawyer: boolean;
+  practiceAreas: string[];
+  setPracticeAreas: (v: string[]) => void;
 }
 
 const defaultProfilePic = "https://i.pinimg.com/736x/90/05/ef/9005ef6f70bb2a49db4c7c60e0185d3e.jpg";
@@ -60,6 +66,9 @@ export default function AccountSettings({
   address,
   setAddress,
   npub,
+  isLawyer,
+  practiceAreas,
+  setPracticeAreas,
 }: Props) {
   const { serverType } = useNostrState();
   const [file, setFile] = useState<File | null>(null);
@@ -133,6 +142,7 @@ export default function AccountSettings({
           address,
           geohash: geocode?.data.geohash,
           label: geocode?.data.label,
+          specialization: isLawyer ? practiceAreas : undefined,
         });
       } else {
         await publishMetadata(accountInfo.nsec, {
@@ -144,7 +154,15 @@ export default function AccountSettings({
           address,
           geohash: geocode?.data.geohash,
           label: geocode?.data.label,
+          specialization: isLawyer ? practiceAreas : undefined,
         });
+      }
+
+      // Lawyers additionally persist practice areas to the DB — GET /db_api/lawyers
+      // sources `specialization` from Postgres, not Nostr, so this is required (not
+      // just the kind-0 publish above).
+      if (isLawyer) {
+        await api.put("/db_api/user/practice_areas", { practice_areas: practiceAreas });
       }
 
       showAlert("Profile updated!", "success");
@@ -240,6 +258,22 @@ export default function AccountSettings({
           fullWidth
           size="small"
         />
+        {isLawyer && (
+          <Autocomplete
+            multiple
+            options={PRACTICE_AREAS}
+            value={practiceAreas}
+            onChange={(_, v) => setPracticeAreas(v)}
+            renderTags={(value, getTagProps) =>
+              value.map((option, index) => (
+                <Chip label={option} size="small" {...getTagProps({ index })} key={option} />
+              ))
+            }
+            renderInput={(params) => (
+              <TextField {...params} label="Practice Areas" size="small" />
+            )}
+          />
+        )}
         {/* Public key (npub) — read-only identity, copyable */}
         <Box>
           <Typography

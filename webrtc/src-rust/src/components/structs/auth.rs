@@ -265,6 +265,18 @@ pub struct LawyerInfo {
     pub npub: String,
 }
 
+/// Lawyer directory entry including their DB-stored practice areas.
+/// Used by `GET /db_api/lawyers` (see [`LawyerInfo`] for the thinner shape used elsewhere).
+#[derive(Serialize, Deserialize)]
+pub struct LawyerWithSpecialization {
+    /// Database ID of the lawyer.
+    pub id: i32,
+    /// Nostr public key of the lawyer.
+    pub npub: String,
+    /// Practice areas the lawyer has selected, from `lawyer_practice_areas`.
+    pub specialization: Vec<String>,
+}
+
 /// Request wrapper for base64 encoded data.
 #[derive(Deserialize)]
 pub struct Base64Request {

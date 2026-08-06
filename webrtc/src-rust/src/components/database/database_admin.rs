@@ -4,7 +4,7 @@ use tracing::error;
 use crate::components::authentication::global_auth::claims_from_req;
 use crate::components::errors::ApiError;
 use crate::components::structs::auth::UserInfo;
-use crate::components::structs::database::{RoomInfo, DataInfo, RequestApproval, UpdatePaymentSettingsRequest};
+use crate::components::structs::database::{RoomInfo, DataInfo, RequestApproval, UpdatePaymentSettingsRequest, UpdatePracticeAreasRequest};
 use crate::components::services::message_crypto;
 
 /// Fetches information for the currently authenticated user.
@@ -221,6 +221,103 @@ pub async fn update_payment_settings(
             }))
         }
     }
+}
+
+/// Predefined practice-area vocabulary, mirrors `src/constants/practiceAreas.ts`.
+const PRACTICE_AREAS: [&str; 8] = [
+    "Corporate & M&A",
+    "Litigation",
+    "Family & Estate",
+    "Real Estate",
+    "Labor & Employment",
+    "Immigration",
+    "Criminal Defense",
+    "Bankruptcy",
+];
+
+/// Replaces the authenticated lawyer's selected practice areas.
+///
+/// Owner-scoped: rows are keyed by `claims.user_id`, never a client-supplied id.
+/// Lawyer-gated at the route level (`require_approved_lawyer_role`). Requires a valid
+/// Bearer token. The frontend is responsible for also publishing the same list into the
+/// lawyer's Nostr kind-0 `specialization` field.
+pub async fn update_practice_areas(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+    body: web::Json<UpdatePracticeAreasRequest>,
+) -> impl Responder {
+    let claims = match claims_from_req(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
+
+    if let Some(bad) = body
+        .practice_areas
+        .iter()
+        .find(|area| !PRACTICE_AREAS.contains(&area.as_str()))
+    {
+        return HttpResponse::BadRequest().json(serde_json::json!({
+            "error": format!("Unknown practice area: {}", bad),
+            "code": "INVALID_PRACTICE_AREA",
+            "details": {}
+        }));
+    }
+
+    let mut tx = match pool.begin().await {
+        Ok(tx) => tx,
+        Err(e) => {
+            eprintln!("Failed to start transaction for practice areas update: {:?}", e);
+            return HttpResponse::InternalServerError().json(serde_json::json!({
+                "error": "Failed to update practice areas.",
+                "code": "DB_ERROR",
+                "details": {}
+            }));
+        }
+    };
+
+    if let Err(e) = sqlx::query!(
+        "DELETE FROM lawyer_practice_areas WHERE lawyer_id = $1",
+        claims.user_id
+    )
+    .execute(&mut *tx)
+    .await
+    {
+        eprintln!("Failed to clear practice areas: {:?}", e);
+        return HttpResponse::InternalServerError().json(serde_json::json!({
+            "error": "Failed to update practice areas.",
+            "code": "DB_ERROR",
+            "details": {}
+        }));
+    }
+
+    for area in &body.practice_areas {
+        if let Err(e) = sqlx::query!(
+            "INSERT INTO lawyer_practice_areas (lawyer_id, practice_area) VALUES ($1, $2)",
+            claims.user_id,
+            area
+        )
+        .execute(&mut *tx)
+        .await
+        {
+            eprintln!("Failed to insert practice area: {:?}", e);
+            return HttpResponse::InternalServerError().json(serde_json::json!({
+                "error": "Failed to update practice areas.",
+                "code": "DB_ERROR",
+                "details": {}
+            }));
+        }
+    }
+
+    if let Err(e) = tx.commit().await {
+        eprintln!("Failed to commit practice areas update: {:?}", e);
+        return HttpResponse::InternalServerError().json(serde_json::json!({
+            "error": "Failed to update practice areas.",
+            "code": "DB_ERROR",
+            "details": {}
+        }));
+    }
+
+    HttpResponse::Ok().json(serde_json::json!({ "message": "Practice areas updated" }))
 }
 
 /// Fetches the room associated with the authenticated user.
