@@ -70,12 +70,6 @@ type ConnectionQuality = "good" | "fair" | "poor" | "none";
 const getInitials = (name: string) =>
   name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? "").join("");
 
-const formatElapsed = (s: number) => {
-  const m = Math.floor(s / 60).toString().padStart(2, "0");
-  const sec = (s % 60).toString().padStart(2, "0");
-  return `${m}:${sec}`;
-};
-
 const NameBar = ({ children, small }: { children: React.ReactNode; small?: boolean }) => (
   <Box sx={{
     position: "absolute", bottom: 0, left: 0, right: 0,
@@ -280,8 +274,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
     onLobbyStateChange?.(lobbyState);
   }, [lobbyState, onLobbyStateChange]);
 
-  // Timer + quality
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  // Quality. (Elapsed time is owned by SessionPage's header band — this
+  // component deliberately keeps no timer of its own, so the two can't drift.)
   const [connQuality, setConnQuality] = useState<ConnectionQuality>("none");
 
   // Audio pipeline cleanup
@@ -344,12 +338,6 @@ const VideoChat: React.FC<VideoChatProps> = ({
     cameraPreviewRef.current.muted = true;
     cameraPreviewRef.current.play().catch(console.warn);
   }, [isSharingScreen, showSharePreview]);
-
-  // Session timer.
-  useEffect(() => {
-    const interval = window.setInterval(() => setElapsedSeconds((s) => s + 1), 1000);
-    return () => window.clearInterval(interval);
-  }, []);
 
   // Connection quality polling.
   useEffect(() => {
@@ -1274,12 +1262,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
         boxShadow: "0 2px 12px rgba(0,0,0,0.06)",
         "@media (prefers-reduced-motion: reduce)": { transition: "none" },
       }}>
-        <Typography variant="caption" sx={{ color: "text.secondary", fontWeight: 600, mr: { xs: 0, sm: "auto" }, fontVariantNumeric: "tabular-nums", minWidth: "3ch" }}>
-          {formatElapsed(elapsedSeconds)}
-        </Typography>
-
-        {/* Icon buttons + quality dot — flex:1 on mobile spreads them evenly (Fitts's Law) */}
-        <Box sx={{ display: "flex", gap: 1, alignItems: "center", flex: { xs: 1, sm: 0 }, justifyContent: { xs: "space-around", sm: "flex-start" } }}>
+        {/* Icon buttons + quality dot — flex:1 on mobile spreads them evenly (Fitts's Law).
+            ml:auto on sm+ preserves the right-alignment the removed elapsed-time
+            label used to provide via its own mr:auto. */}
+        <Box sx={{ display: "flex", gap: 1, alignItems: "center", flex: { xs: 1, sm: 0 }, ml: { xs: 0, sm: "auto" }, justifyContent: { xs: "space-around", sm: "flex-start" } }}>
           <Tooltip title={isMuted ? "Unmute" : "Mute"}>
             <IconButton onClick={toggleMute} size="medium" sx={{ color: isMuted ? "error.main" : "text.primary", bgcolor: isMuted ? "error.light" : "grey.100", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isMuted ? "error.light" : "grey.200" } }}>
               {isMuted ? <MicOffIcon /> : <MicIcon />}

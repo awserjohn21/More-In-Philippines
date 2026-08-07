@@ -506,27 +506,6 @@ function SessionPage() {
                 onScreenShareChange={(sharing) => { setChatForceOpen(sharing); setIsScreenSharing(sharing); }}
               />
             </Box>
-
-            {/* Right panel (320px) — reserved slot for the Chat/People/Documents
-                tabs. Empty this phase: ChatSidebar and QuillEditor stay where
-                they are until those tabs are built, so layout and sync bugs
-                remain distinguishable. Desktop-only; mobile gets a bottom sheet. */}
-            <Box
-              sx={{
-                display: { xs: "none", lg: "flex" },
-                width: 320,
-                flexShrink: 0,
-                alignItems: "flex-start",
-                justifyContent: "center",
-                pt: 1,
-                borderLeft: "1px solid",
-                borderColor: "divider",
-              }}
-            >
-              <Typography variant="caption" color="text.disabled">
-                Chat · People · Documents
-              </Typography>
-            </Box>
           </Box>
         </Box>
       )}
