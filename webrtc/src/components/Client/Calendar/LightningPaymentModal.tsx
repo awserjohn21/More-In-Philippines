@@ -13,27 +13,19 @@ import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import { PAYWALL_SERVER_URL } from "../../../config/api";
 import api from "../../Utils/apiClient";
 import { extractApiError } from "../../Utils/apiClient";
-import { useNostrState } from "../../States/NostrStates";
-import { uploadMedia } from "../../Utils/mediaUpload";
 
 interface PresignedUploadResponse {
   upload_url: string;
   file_key: string;
 }
 
-/** Uploads a payment-proof screenshot via the presigned S3 flow, same pattern as
- * uploadScreeningImage in src/components/Screening/screeningApi.ts. */
-async function uploadPaymentProofS3(file: File): Promise<string> {
+/** Uploads a payment-proof screenshot via the presigned upload flow — always goes to
+ * the platform's managed cloud storage, never a user-configurable Blossom server. */
+async function uploadPaymentProof(file: File): Promise<string> {
   const fileType = file.type || "image/jpeg";
   const uploadRes = await api.post<PresignedUploadResponse>("/api/pro_bono_upload", { file_type: fileType });
   await axios.put(uploadRes.data.upload_url, file, { headers: { "Content-Type": fileType } });
   return uploadRes.data.file_key;
-}
-
-/** Uploads a payment-proof screenshot to the user's configured media server (Blossom by default). */
-async function uploadPaymentProof(file: File): Promise<string> {
-  const { serverType } = useNostrState.getState();
-  return serverType === "s3" ? uploadPaymentProofS3(file) : uploadMedia(file);
 }
 
 

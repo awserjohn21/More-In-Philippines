@@ -1,12 +1,11 @@
 use actix_web::{web, HttpResponse};
-use aws_config::meta::region::RegionProviderChain;
-use aws_config::BehaviorVersion;
-use aws_sdk_s3::{Client, presigning::PresigningConfig};
+use aws_sdk_s3::presigning::PresigningConfig;
 use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tracing::{debug, error, info};
 
 use crate::components::errors::ApiError;
+use crate::components::services::storage;
 use crate::components::structs::auth::DocSigning;
 
 /// Request body for file upload: MIME type (e.g. image/png).
@@ -65,14 +64,9 @@ pub async fn get_upload_url(file: web::Json<File>) -> Result<HttpResponse, ApiEr
         _ => "bin", // fallback
     };
 
-    let region_provider = RegionProviderChain::default_provider().or_else("ap-southeast-1");
-    let config = aws_config::defaults(BehaviorVersion::latest())
-        .region(region_provider)
-        .load()
-        .await;
-    let client = Client::new(&config);
+    let client = storage::build_client().await;
 
-    let bucket = "autodrafter";
+    let bucket = storage::media_bucket();
     let key = format!("uploads/{}.{}", uuid::Uuid::new_v4(), ext);
     let expires = Duration::from_secs(300);
 
@@ -94,7 +88,7 @@ pub async fn get_upload_url(file: web::Json<File>) -> Result<HttpResponse, ApiEr
 
     Ok(HttpResponse::Ok().json(serde_json::json!({
         "upload_url": presigned_req.uri().to_string(),
-        "file_url": format!("https://{}.s3.amazonaws.com/{}", bucket, key)
+        "file_url": storage::public_url(bucket, &key)
     })))
 }
 
@@ -111,14 +105,9 @@ pub async fn get_pro_bono_upload_url(file: web::Json<File>) -> Result<HttpRespon
         _ => "bin", // fallback
     };
 
-    let region_provider = RegionProviderChain::default_provider().or_else("ap-southeast-1");
-    let config = aws_config::defaults(BehaviorVersion::latest())
-        .region(region_provider)
-        .load()
-        .await;
-    let client = Client::new(&config);
+    let client = storage::build_client().await;
 
-    let bucket = "autodrafter-document"; // Separate bucket for pro bono
+    let bucket = storage::document_bucket();
     let key = format!("pro-bono-uploads/{}.{}", uuid::Uuid::new_v4(), ext);
     let expires = Duration::from_secs(600); // 10 minutes
 
@@ -153,17 +142,12 @@ pub async fn presign_document_key(key: &str) -> Result<String, String> {
         return Ok(key.to_string());
     }
 
-    let region_provider = RegionProviderChain::default_provider().or_else("ap-southeast-1");
-    let config = aws_config::defaults(BehaviorVersion::latest())
-        .region(region_provider)
-        .load()
-        .await;
-    let client = Client::new(&config);
+    let client = storage::build_client().await;
     let presign_cfg = PresigningConfig::expires_in(Duration::from_secs(600))
         .map_err(|e| e.to_string())?;
     client
         .get_object()
-        .bucket("autodrafter-document")
+        .bucket(storage::document_bucket())
         .key(key)
         .presigned(presign_cfg)
         .await

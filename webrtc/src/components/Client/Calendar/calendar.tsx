@@ -11,8 +11,6 @@ import {
 } from "date-fns";
 import axios from "axios";
 import api from "../../Utils/apiClient";
-import { useNostrState } from "../../States/NostrStates";
-import { uploadMedia } from "../../Utils/mediaUpload";
 import styles from "./Calendar.module.css";
 import type { UnavailableSlotsWithNpub, UnavailableSlot } from "./NostrCalendar";
 import { fetchLawyerNostrCalendarEvents } from "./NostrCalendar";
@@ -563,18 +561,14 @@ export default function Calendar() {
     if (isClientViewer) fetchMyBookings();
   };
 
-  const uploadProBonoS3 = async (file: File) => {
+  /** Uploads a pro-bono document via the presigned upload flow — always goes to the
+   * platform's managed cloud storage, never a user-configurable Blossom server. */
+  const uploadProBono = async (file: File) => {
     const fileType = file.type || "application/pdf";
     const res = await api.post(`/api/pro_bono_upload`, { file_type: fileType });
     const { upload_url, file_key } = res.data;
     await axios.put(upload_url, file, { headers: { "Content-Type": fileType } });
     return file_key;
-  };
-
-  /** Uploads a pro-bono document to the user's configured media server (Blossom by default). */
-  const uploadProBono = async (file: File) => {
-    const { serverType } = useNostrState.getState();
-    return serverType === "s3" ? uploadProBonoS3(file) : uploadMedia(file);
   };
 
   const handleSubmitProBono = async (e: React.FormEvent) => {

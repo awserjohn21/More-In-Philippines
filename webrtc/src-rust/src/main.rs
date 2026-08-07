@@ -282,9 +282,12 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::new(chat_server.clone()))
             .app_data(web::Data::new(chat_key.clone()))
             .app_data(web::Data::new(pool.clone()))
-            // Raised from the 2 MB default to accommodate base64-encoded images stored
-            // directly in PostgreSQL while AWS S3 is disabled. Revert to a lower limit
-            // (e.g. 512 KB) once S3 is re-enabled and keys replace raw image data.
+            // Raised from the 2 MB default to accommodate base64-encoded ticket-escalation
+            // screenshots stored directly in PostgreSQL (support_tickets.rs, up to
+            // MAX_SCREENSHOT_BYTES ~3 MB raw + base64/JSON overhead) — a permanent design
+            // choice, not an AWS-outage workaround. Affidavit/pro-bono/screening/payment-proof
+            // uploads no longer send inline base64 (they use presigned S3-family uploads), so
+            // this limit exists solely for the ticket-escalation flow now.
             .app_data(
                 web::JsonConfig::default()
                     .limit(10 * 1024 * 1024)
