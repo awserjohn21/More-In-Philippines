@@ -53,6 +53,11 @@ interface VideoChatProps {
   onScreenShareChange?: (isSharing: boolean) => void;
   role?: string | null;
   onLobbyStateChange?: (state: LobbyState) => void;
+  /** Elapsed call time, owned by SessionPage. Passed in rather than counted here:
+   *  this component previously ran its own interval from mount, which drifted from
+   *  the header's (that one starts on isInCall and resets), so the room showed two
+   *  different times. One source, shown in both places. */
+  elapsedSeconds?: number;
 }
 
 interface PresenceMessage {
@@ -69,6 +74,14 @@ type ConnectionQuality = "good" | "fair" | "poor" | "none";
 
 const getInitials = (name: string) =>
   name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? "").join("");
+
+const formatElapsed = (s: number) => {
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return h > 0 ? `${pad(h)}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`;
+};
 
 const NameBar = ({ children, small }: { children: React.ReactNode; small?: boolean }) => (
   <Box sx={{
@@ -211,6 +224,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
   onScreenShareChange,
   role,
   onLobbyStateChange,
+  elapsedSeconds,
 }) => {
   const { room } = useParams();
 
@@ -1262,10 +1276,23 @@ const VideoChat: React.FC<VideoChatProps> = ({
         boxShadow: "0 2px 12px rgba(0,0,0,0.06)",
         "@media (prefers-reduced-motion: reduce)": { transition: "none" },
       }}>
-        {/* Icon buttons + quality dot — flex:1 on mobile spreads them evenly (Fitts's Law).
-            ml:auto on sm+ preserves the right-alignment the removed elapsed-time
-            label used to provide via its own mr:auto. */}
-        <Box sx={{ display: "flex", gap: 1, alignItems: "center", flex: { xs: 1, sm: 0 }, ml: { xs: 0, sm: "auto" }, justifyContent: { xs: "space-around", sm: "flex-start" } }}>
+        {/* Elapsed time, sitting with Leave Call / End Session. The value comes from
+            SessionPage so this and the header band can never disagree. */}
+        {elapsedSeconds !== undefined && (
+          <Typography
+            variant="caption"
+            sx={{
+              color: "text.secondary", fontWeight: 600,
+              mr: { xs: 0, sm: "auto" },
+              fontVariantNumeric: "tabular-nums", minWidth: "3ch",
+            }}
+          >
+            {formatElapsed(elapsedSeconds)}
+          </Typography>
+        )}
+
+        {/* Icon buttons + quality dot — flex:1 on mobile spreads them evenly (Fitts's Law). */}
+        <Box sx={{ display: "flex", gap: 1, alignItems: "center", flex: { xs: 1, sm: 0 }, justifyContent: { xs: "space-around", sm: "flex-start" } }}>
           <Tooltip title={isMuted ? "Unmute" : "Mute"}>
             <IconButton onClick={toggleMute} size="medium" sx={{ color: isMuted ? "error.main" : "text.primary", bgcolor: isMuted ? "error.light" : "grey.100", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isMuted ? "error.light" : "grey.200" } }}>
               {isMuted ? <MicOffIcon /> : <MicIcon />}

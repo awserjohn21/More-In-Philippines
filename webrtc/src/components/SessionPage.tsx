@@ -496,6 +496,7 @@ function SessionPage() {
                 noiseCancellation={noiseCancellation}
                 voiceEnhancement={voiceEnhancement}
                 role={role}
+                elapsedSeconds={elapsedSeconds}
                 onLobbyStateChange={role !== "admin" ? (state) => {
                   setClientLobbyState(state);
                   if (state === "full") setRoomUserCount(5);
