@@ -7,8 +7,6 @@ import {
   Avatar,
   Stack,
 } from "@mui/material";
-import ContentCopyIcon from "@mui/icons-material/ContentCopy";
-import CheckIcon from "@mui/icons-material/Check";
 import axios from "axios";
 import api from "../../Utils/apiClient";
 import { API_URL } from "../../../config/api";
@@ -35,7 +33,6 @@ interface Props {
   setBio: (v: string) => void;
   address: string;
   setAddress: (v: string) => void;
-  npub: string;
 }
 
 const defaultProfilePic = "https://i.pinimg.com/736x/90/05/ef/9005ef6f70bb2a49db4c7c60e0185d3e.jpg";
@@ -58,7 +55,6 @@ export default function AccountSettings({
   lnUrl,
   address,
   setAddress,
-  npub,
 }: Props) {
   const { serverType } = useNostrState();
   const [file, setFile] = useState<File | null>(null);
@@ -232,14 +228,6 @@ export default function AccountSettings({
           fullWidth
           size="small"
         />
-        <TextField
-          label="Lightning URL"
-          value={lnUrl}
-          onChange={(e) => setLnUrl(e.target.value)}
-          fullWidth
-          size="small"
-        />
-
         <Button
           type="submit"
           variant="contained"

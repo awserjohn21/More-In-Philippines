@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
     Box,
     Typography,
     Avatar,
     Tabs,
     Tab,
+    IconButton,
 } from "@mui/material";
+import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import ManageAccountsIcon from "@mui/icons-material/ManageAccounts";
 import RouterIcon from "@mui/icons-material/Router";
 import WalletIcon from "@mui/icons-material/Wallet";
@@ -29,8 +31,11 @@ const tabSx = { textTransform: "none", fontWeight: 600, minHeight: 56 };
 
 /** Profile page: hero identity card + tabbed settings panels. */
 function Profile() {
+    const navigate = useNavigate();
     const location = useLocation();
-    const needsVerification = Boolean((location.state as any)?.openVerificationTab);
+    const needsVerification = Boolean(
+        (location.state as { openVerificationTab?: boolean } | null)?.openVerificationTab,
+    );
     const [activeTab, setActiveTab] = useState(needsVerification ? 4 : 0);
     const [npub, setNpub] = useState("");
     const [name, setName] = useState("");
@@ -91,6 +96,13 @@ function Profile() {
     return (
         <Box sx={{ minHeight: "100vh", bgcolor: "background.default", py: 5 }}>
             <Box sx={{ maxWidth: 800, mx: "auto", px: { xs: 2, sm: 3 } }}>
+                {/* The persistent top bar handles tab navigation, but Profile is
+                    reachable from the avatar menu on any page — so it still needs a
+                    way back to wherever the user came from. */}
+                <IconButton onClick={() => navigate(-1)} aria-label="Back" sx={{ mb: 1 }}>
+                    <ArrowBackIcon />
+                </IconButton>
+
                 {/* Hero card */}
                 <Box
                     sx={{
@@ -182,7 +194,6 @@ function Profile() {
                                 setBannerPreview={setBannerPreview}
                                 address={address}
                                 setAddress={setAddress}
-                                npub={npub}
                             />
                         )}
                         {activeTab === 1 && <NostrSettings />}
