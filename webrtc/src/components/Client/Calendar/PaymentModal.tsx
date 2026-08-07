@@ -3,11 +3,10 @@ import { useState, useEffect, useRef } from "react";
 import axios from "axios";
 import {
 	Dialog, DialogTitle, DialogContent, IconButton, Box, Typography, Card,
-	CardActionArea, CardContent, Button, Stack, Alert, TextField, Checkbox,
-	FormControlLabel, CircularProgress, LinearProgress, Divider, List, ListItem, ListItemText,
+	Button, Stack, Alert, TextField, Checkbox,
+	FormControlLabel, CircularProgress, LinearProgress, Divider,
 } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
-import EventAvailableIcon from "@mui/icons-material/EventAvailable";
 import EventBusyIcon from "@mui/icons-material/EventBusy";
 import BoltIcon from "@mui/icons-material/Bolt";
 import CurrencyBitcoinIcon from "@mui/icons-material/CurrencyBitcoin";
@@ -36,6 +35,11 @@ interface PaymentModalProps {
 	slotEndTime: Date | null;
     resume?: PendingPayment | null;
 	onPaymentSuccess?: () => Promise<void>;
+	/** Render inline as page content instead of a Dialog. The booking page shows
+	 *  payment as its own steps (matching its schedule step) rather than an overlay;
+	 *  the legacy calendar keeps the dialog. Same flow either way — only the shell
+	 *  differs, so there is still one payment implementation. */
+	embedded?: boolean;
 }
 
 interface GenerateResponse {
@@ -113,6 +117,7 @@ export default function PaymentModal({
 	slotEndTime,
     resume,
 	onPaymentSuccess,
+	embedded = false,
 }: PaymentModalProps) {
 	const [step, setStep] = useState<PaymentStep>('payment-choice');
 	//const [invoiceData, setInvoiceData] = useState<InvoiceResponse | null>(null);
@@ -526,154 +531,170 @@ export default function PaymentModal({
     }): undefined;
 
     const title =
-        step === "payment-choice" ? "Booking Payment"
-        : step === "btcpay-method" ? "Booking Payment — BTCPay"
-        : step === "slot-unavailable" ?"Time Slot Unavailable"
-        : isProBono ? "🎁 Pro Bono Booking"
-        : isOnchain ? "₿ On-chain Bitcoin Payment"
-        : "⚡ Lightning Network Payment";
+        step === "payment-choice" ? "Choose booking method"
+        : step === "btcpay-method" ? "Pay in Bitcoin"
+        : step === "slot-unavailable" ? "Time slot unavailable"
+        : step === "terms" ? "Consultation agreement"
+        : isProBono ? "Pro bono booking"
+        : isOnchain ? "On-chain Bitcoin payment"
+        : "Lightning Network payment";
+
+    // Mirrors the booking page's step eyebrow so the handoff reads as one journey
+    // rather than a separate dialog appearing over it.
+    const stepEyebrow =
+        step === "payment-choice" ? "Step 2 of 2 · Choose booking method"
+        : step === "btcpay-method" ? "Pay in Bitcoin · Choose method"
+        : step === "terms" ? "Pay in Bitcoin · Review terms"
+        : step === "probono-entry" ? "Redeem Pro Bono Code"
+        : step === "lightning" ? "Pay in Bitcoin · Lightning"
+        : step === "onchain-wait" ? "Pay in Bitcoin · On-chain"
+        : step === "slot-unavailable" ? "Slot no longer available"
+        : step === "error" ? "Something went wrong"
+        : "Booking Confirmed";
 
     const maxWidth = step === "lightning" || step === "onchain-wait" || step === "return" ?
         "sm" : "md";
 
-    return (
-    <Dialog open={isOpen} onClose={handleClose} maxWidth={maxWidth} fullWidth>
-        <DialogTitle sx={{ fontWeight: 700, pr: 6 }}>
-            {title}
-            <IconButton onClick={handleClose} sx={{ position: "absolute", right: 8, top: 8 }}>
-            <CloseIcon />
-            </IconButton>
-        </DialogTitle>
-
-        <DialogContent dividers>
-            {/* Booking details */}
-            <Alert icon={<EventAvailableIcon />} severity="info" sx={{ mb: 3 }}>
-            <Typography variant="subtitle2" sx={{ fontWeight:700 }}>Booking Details</Typography>
-            <Typography variant="body2" color="text.secondary">{bookingWhen}</Typography>
-            <Typography variant="body2" color="text.secondary">Time: {timeSlotDisplay}</Typography>
-            </Alert>
+    const body = (
+        <>
+            {/* Booking summary — same quiet strip the booking page uses. */}
+            <Box sx={{ p: 2, bgcolor: "action.hover", borderRadius: 1, mb: 3 }}>
+            <Typography variant="body2">
+                {[bookingWhen, timeSlotDisplay].filter(Boolean).join(" · ")}
+            </Typography>
+            </Box>
 
             {/* payment-choice */}
             {step === "payment-choice" && (
             <>
-                <Typography align="center" sx={{ mb: 3, fontWeight:600 }}>Choose Booking Method</Typography>
-                <Stack direction={{ xs: "column", md: "row" }} spacing={2} sx={{ justifyContent:"center" }}>
-                <Card variant="outlined" sx={{ flex: 1, borderColor: "success.main" }}>
-                    <CardActionArea
-                    disabled={!userId}
-                    onClick={() => { setIsProBono(true); setStep("probono-entry"); }}
-                    sx={{ height: "100%" }}
-                    >
-                    <CardContent sx={{ textAlign: "center", p: 3 }}>
-                        <VolunteerActivismIcon color="success" sx={{ fontSize: 48, mb: 1 }} />
-                        <Typography variant="h6">🎁 Pro Bono Code</Typography>
-                        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-                        Book a free consultation with a pro bono code
-                        </Typography>
-                        <List dense sx={{ textAlign: "left" }}>
-                        <ListItem disableGutters><ListItemText primary="✓ No payment required" /></ListItem>
-                        <ListItem disableGutters><ListItemText primary="✓ Lawyer-provided code" /></ListItem>
-                        <ListItem disableGutters><ListItemText primary="✓ One-time use code" /></ListItem>
-                        </List>
-                        {!userId && <Alert severity="warning" sx={{ mt: 1 }}>Login required to use pro bono codes</Alert>}
-                    </CardContent>
-                    </CardActionArea>
+                <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
+                <Card
+                    variant="outlined"
+                    sx={{
+                    flex: 1, p: 3,
+                    cursor: userId ? "pointer" : "not-allowed",
+                    opacity: userId ? 1 : 0.6,
+                    "&:hover": userId ? { borderColor: "success.main" } : undefined,
+                    }}
+                    onClick={() => { if (!userId) return; setIsProBono(true); setStep("probono-entry"); }}
+                >
+                    <VolunteerActivismIcon color="success" sx={{ fontSize: 32, mb: 1 }} />
+                    <Typography variant="h6" sx={{ fontWeight: 600 }}>Pro Bono Code</Typography>
+                    <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+                    Book a free consultation with a lawyer-provided code.
+                    </Typography>
+                    <Typography variant="caption" sx={{ display: "block" }}>✓ No payment required</Typography>
+                    <Typography variant="caption" sx={{ display: "block" }}>✓ Lawyer-provided code</Typography>
+                    <Typography variant="caption" sx={{ display: "block" }}>✓ One-time use code</Typography>
+                    {!userId && (
+                    <Typography variant="caption" color="warning.main" sx={{ display: "block", mt: 1 }}>
+                        Log in to use a pro bono code.
+                    </Typography>
+                    )}
                 </Card>
 
-                <Card variant="outlined" sx={{ flex: 1, borderColor: "warning.main" }}>
-                    <CardActionArea onClick={() => setStep("btcpay-method")} sx={{ height: "100%" }}>
-                    <CardContent sx={{ textAlign: "center", p: 3 }}>
-                        <CurrencyBitcoinIcon color="warning" sx={{ fontSize: 48, mb: 1 }} />
-                        <Typography variant="h6">₿ Pay in Bitcoin</Typography>
-                        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-                        through Lightning Network or Onchain BTCPay Server
-                        </Typography>
-                        <List dense sx={{ textAlign: "left" }}>
-                        <ListItem disableGutters><ListItemText primary="✓ Self-hosted, no middleman" /></ListItem>
-                        <ListItem disableGutters><ListItemText primary="✓ Secure hosted checkout" /></ListItem>
-                        <ListItem disableGutters><ListItemText primary="✓ No processing fees" /></ListItem>
-                        </List>
-                    </CardContent>
-                    </CardActionArea>
+                <Card
+                    variant="outlined"
+                    sx={{ flex: 1, p: 3, cursor: "pointer", "&:hover": { borderColor: "primary.main" } }}
+                    onClick={() => setStep("btcpay-method")}
+                >
+                    <CurrencyBitcoinIcon color="warning" sx={{ fontSize: 32, mb: 1 }} />
+                    <Typography variant="h6" sx={{ fontWeight: 600 }}>Payment Mode in Bitcoin</Typography>
+                    <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+                    Pay in Bitcoin — settled securely on BTC Pay Server.
+                    </Typography>
+                    <Typography variant="caption" sx={{ display: "block" }}>✓ Self-hosted, no middleman</Typography>
+                    <Typography variant="caption" sx={{ display: "block" }}>✓ Secure hosted checkout</Typography>
+                    <Typography variant="caption" sx={{ display: "block" }}>✓ No processing fees</Typography>
                 </Card>
                 </Stack>
-                <Box  sx={{ textAlign:"center", mt: 3 }}>
-                <Button variant="outlined" color="inherit" onClick={handleClose}>Cancel</Button>
-                </Box>
+                <Button onClick={handleClose} sx={{ textTransform: "none", mt: 3 }}>← Cancel</Button>
             </>
             )}
 
             {/* btcpay-method */}
             {step === "btcpay-method" && (
             <>
-                <Typography align="center" sx={{ mb: 3, fontWeight: 600 }}>Choose BTCPay Method</Typography>
-                <Stack direction={{ xs: "column", md: "row" }} spacing={2} sx={{ justifyContent:"center" }}>
-                <Card variant="outlined" sx={{ flex: 1, borderColor: "primary.main" }}>
-                    <CardActionArea onClick={() => { setIsProBono(false); setIsOnchain(false); setStep("terms"); }} sx={{ height: "100%" }}>
-                    <CardContent sx={{ textAlign: "center", p: 3 }}>
-                        <BoltIcon color="warning" sx={{ fontSize: 48, mb: 1 }} />
-                        <Typography variant="h6">⚡ Off-Chain (Lightning)</Typography>
-                        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>Pay via the Lightning Network</Typography>
-                        <List dense sx={{ textAlign: "left" }}>
-                        <ListItem disableGutters><ListItemText primary="✓ Instant confirmation" /></ListItem>
-                        <ListItem disableGutters><ListItemText primary="✓ Low fees" /></ListItem>
-                        </List>
-                    </CardContent>
-                    </CardActionArea>
+                <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
+                <Card
+                    variant="outlined"
+                    sx={{ flex: 1, p: 3, cursor: "pointer", "&:hover": { borderColor: "primary.main" } }}
+                    onClick={() => { setIsProBono(false); setIsOnchain(false); setStep("terms"); }}
+                >
+                    <BoltIcon color="warning" sx={{ fontSize: 32, mb: 1 }} />
+                    <Typography variant="h6" sx={{ fontWeight: 600 }}>LNURL</Typography>
+                    <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+                    Lightning — instant, low fee.
+                    </Typography>
+                    <Typography variant="caption" sx={{ display: "block" }}>✓ Instant confirmation</Typography>
+                    <Typography variant="caption" sx={{ display: "block" }}>✓ Low fees</Typography>
                 </Card>
 
-                <Card variant="outlined" sx={{ flex: 1, borderColor: "warning.main" }}>
-                    <CardActionArea onClick={() => { setIsProBono(false); setIsOnchain(true); setStep("terms"); }} sx={{ height: "100%" }}>
-                    <CardContent sx={{ textAlign: "center", p: 3 }}>
-                        <Box
-                            component="img"
-                            src={btcpayLogo}
-                            alt="BTCPay Server"
-                            sx={{ height: 48, width: "auto", mb: 1, objectFit: "contain" }}
-                        />
-                        <Typography variant="h6">₿ On-Chain</Typography>
-                        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>Pay to a unique Bitcoin address</Typography>
-                        <List dense sx={{ textAlign: "left" }}>
-                        <ListItem disableGutters><ListItemText primary="✓ Unique address per booking" /></ListItem>
-                        <ListItem disableGutters><ListItemText primary="✓ 24-hour payment window" /></ListItem>
-                        </List>
-                    </CardContent>
-                    </CardActionArea>
+                <Card
+                    variant="outlined"
+                    sx={{ flex: 1, p: 3, cursor: "pointer", "&:hover": { borderColor: "primary.main" } }}
+                    onClick={() => { setIsProBono(false); setIsOnchain(true); setStep("terms"); }}
+                >
+                    <Box
+                        component="img"
+                        src={btcpayLogo}
+                        alt="BTCPay Server"
+                        sx={{ height: 32, width: "auto", mb: 1, objectFit: "contain", display: "block" }}
+                    />
+                    <Typography variant="h6" sx={{ fontWeight: 600 }}>BTC Pay Server</Typography>
+                    <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+                    Self-hosted checkout · on-chain.
+                    </Typography>
+                    <Typography variant="caption" sx={{ display: "block" }}>✓ Unique address per booking</Typography>
+                    <Typography variant="caption" sx={{ display: "block" }}>✓ 24-hour payment window</Typography>
                 </Card>
                 </Stack>
-                <Box sx={{ textAlign:"center", mt: 3 }}>
-                <Button variant="outlined" color="inherit" onClick={() => setStep("payment-choice")}>Back to Options</Button>
-                </Box>
+                <Button onClick={() => setStep("payment-choice")} sx={{ textTransform: "none", mt: 3 }}>
+                ← Back
+                </Button>
             </>
             )}
 
             {/* terms (platform fee removed) */}
             {step === "terms" && (
             <>
-                <Alert severity="info" sx={{ mb: 2 }}>
-                <Typography variant="subtitle2" sx={{ fontWeight:700 }}>Consultation Agreement</Typography>
-                <Typography variant="body2">Please review before continuing to the secure checkout.</Typography>
-                </Alert>
-                <Card variant="outlined" sx={{ mb: 2 }}>
-                <CardContent>
-                    <List dense>
-                    <ListItem disableGutters><ListItemText primary="You'll be redirected to BTCPay's secure checkout to complete payment." /></ListItem>
-                    <ListItem disableGutters><ListItemText primary="The consultation fee is paid directly to the lawyer — no platform fee." /></ListItem>
-                    <ListItem disableGutters><ListItemText primary="Ensure you're available at the scheduled time; no-shows are not credited." /></ListItem>
-                    </List>
-                </CardContent>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                Please review before continuing to the secure checkout.
+                </Typography>
+                <Card variant="outlined" sx={{ p: 3, mb: 2 }}>
+                <Typography variant="body2" sx={{ mb: 1.25 }}>
+                    · You&apos;ll be redirected to BTCPay&apos;s secure checkout to complete payment.
+                </Typography>
+                <Typography variant="body2" sx={{ mb: 1.25 }}>
+                    · The consultation fee is paid directly to the lawyer — no platform fee.
+                </Typography>
+                <Typography variant="body2">
+                    · Ensure you&apos;re available at the scheduled time; no-shows are not credited.
+                </Typography>
                 </Card>
+                <Box sx={{ display: "flex", justifyContent: "center", mb: 2 }}>
                 <FormControlLabel
-                control={<Checkbox checked={agreeToTerms} onChange={(e) => setAgreeToTerms(e.target.checked)} />}
-                label="I agree to the consultation terms and wish to proceed to payment."
-                sx={{ mb: 2 }}
+                    control={<Checkbox checked={agreeToTerms} onChange={(e) => setAgreeToTerms(e.target.checked)} />}
+                    label={
+                    <Typography variant="body2">
+                        I agree to the consultation terms and wish to proceed to payment.
+                    </Typography>
+                    }
+                    sx={{ mx: 0 }}
                 />
+                </Box>
                 <Stack spacing={1}>
-                <Button variant="contained" size="large" disabled={!agreeToTerms} onClick={handleProceedToPayment}>
-                    {agreeToTerms ? "✓ I Agree — Proceed to Payment" : "Please Accept Terms to Continue"}
+                {/* Label still states WHY it's disabled rather than just greying out. */}
+                <Button
+                    variant="contained" size="large"
+                    disabled={!agreeToTerms}
+                    onClick={handleProceedToPayment}
+                    sx={{ textTransform: "none", fontWeight: 600 }}
+                >
+                    {agreeToTerms ? "Proceed to payment" : "Accept the terms to continue"}
                 </Button>
-                <Button variant="outlined" color="inherit" onClick={() => setStep("btcpay-method")}>
-                    Choose a different method
+                <Button onClick={() => setStep("btcpay-method")} sx={{ textTransform: "none" }}>
+                    ← Choose a different method
                 </Button>
                 </Stack>
             </>
@@ -682,12 +703,10 @@ export default function PaymentModal({
             {/* probono-entry */}
             {step === "probono-entry" && (
             <>
-                <Alert severity="success" sx={{ mb: 2 }}>
-                <Typography variant="subtitle2" sx={{ fontWeight:700 }}>🎁 Pro Bono Consultation</Typography>
-                <Typography variant="body2">
-                    Enter the 64-character code from your lawyer. Valid for the current month, one booking per month across all lawyers.
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                Enter the 64-character code from your lawyer. Valid for the current month,
+                one booking per month across all lawyers.
                 </Typography>
-                </Alert>
                 <TextField
                 fullWidth
                 label="Pro Bono Code"
@@ -706,11 +725,12 @@ export default function PaymentModal({
                     disabled={verifying || proBonoCode.trim().length !== 64}
                     onClick={validateMonthlyProBonoCode}
                     startIcon={verifying ? <CircularProgress size={18} color="inherit" /> : undefined}
+                    sx={{ textTransform: "none", fontWeight: 600 }}
                 >
-                    {verifying ? "Validating..." : "Validate & Book Appointment"}
+                    {verifying ? "Validating…" : "Redeem & book"}
                 </Button>
-                <Button variant="outlined" color="inherit" disabled={verifying} onClick={() => setStep("payment-choice")}>
-                    Back to Options
+                <Button disabled={verifying} onClick={() => setStep("payment-choice")} sx={{ textTransform: "none" }}>
+                    ← Back
                 </Button>
                 </Stack>
             </>
@@ -812,13 +832,14 @@ export default function PaymentModal({
 
                 <Box sx={{ mt: 3 }}>
                 {onchainStatus === "waiting" ? (
-                    <Button variant="text" color="inherit" onClick={() => { stopOnchainPoll(); handleCancel(); setStep("btcpay-method"); }}>Cancel</Button>
+                    <Button onClick={() => { stopOnchainPoll(); handleCancel(); setStep("btcpay-method"); }} sx={{ textTransform: "none" }}>Cancel</Button>
                 ) : (
                     <Button
                     variant="contained"
                     onClick={async () => { stopOnchainPoll(); if (onPaymentSuccess) { try { await onPaymentSuccess(); } catch (e) { console.error(e); } } handleClose(); }}
+                    sx={{ textTransform: "none", fontWeight: 600 }}
                     >
-                    {onchainStatus === "settled" ? "View calendar" : "Done — view calendar"}
+                    {onchainStatus === "settled" ? "View my consultations" : "Done — view my consultations"}
                     </Button>
                 )}
                 </Box>
@@ -828,7 +849,7 @@ export default function PaymentModal({
             {step === "return" && returnCtx && (
             <PaymentReturnView
                 pending={returnCtx}
-                doneLabel="View calendar"
+                doneLabel="View my consultations"
                 onDone={async () => { if (onPaymentSuccess) { try { await onPaymentSuccess(); } catch (e) { console.error(e); } } handleClose(); }}
             />
             )}
@@ -852,15 +873,17 @@ export default function PaymentModal({
                 <Typography color="text.secondary" sx={{ whiteSpace: "pre-line", mb: 3 }}>{errorMessage}</Typography>
                 <Divider sx={{ mb: 2 }} />
                 <Stack spacing={1}>
+                {/* Retries into whichever rail the user actually chose. */}
                 <Button variant="contained"
+                sx={{ textTransform: "none", fontWeight: 600 }}
                 onClick={() => {
                     if (isProBono) setStep("probono-entry");
                     else if (isOnchain) startOnchainNewTab();
                     else setStep("lightning");
                 }}>
-                    Try Again
+                    Try again
                 </Button>
-                <Button variant="outlined" color="inherit" onClick={handleCancel}>Close</Button>
+                <Button onClick={handleCancel} sx={{ textTransform: "none" }}>Close</Button>
                 </Stack>
             </Box>
             )}
@@ -882,11 +905,39 @@ export default function PaymentModal({
                     Please choose another time.
                 </Typography>
                 )}
-                <Button variant="contained" onClick={handleCancel}>Pick another time</Button>
+                <Button variant="contained" onClick={handleCancel} sx={{ textTransform: "none", fontWeight: 600 }}>
+                Pick another time
+                </Button>
             </Box>
             )}
 
-        </DialogContent>
+        </>
+    );
+
+    // Embedded: render as page content so the booking page can show payment as its
+    // own steps rather than an overlay. The host page owns the header (it already
+    // renders the lawyer identity + step eyebrow, fed by onStepChange), so this
+    // deliberately contributes no title or close affordance.
+    if (embedded) return <Box>{body}</Box>;
+
+    return (
+    <Dialog
+        open={isOpen}
+        onClose={handleClose}
+        maxWidth={maxWidth}
+        fullWidth
+        slotProps={{ paper: { sx: { borderRadius: 3 } } }}
+    >
+        <DialogTitle sx={{ pr: 6, pb: 1 }}>
+            <Typography variant="overline" color="primary.main" sx={{ display: "block", lineHeight: 1.6 }}>
+                {stepEyebrow}
+            </Typography>
+            <Typography variant="h5" sx={{ fontWeight: 600 }}>{title}</Typography>
+            <IconButton onClick={handleClose} sx={{ position: "absolute", right: 8, top: 8 }}>
+            <CloseIcon />
+            </IconButton>
+        </DialogTitle>
+        <DialogContent>{body}</DialogContent>
     </Dialog>
   );
 }

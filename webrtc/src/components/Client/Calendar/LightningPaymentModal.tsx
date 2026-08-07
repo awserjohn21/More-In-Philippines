@@ -220,15 +220,16 @@ export default function LightningPaymentModal({
         />
         <Stack spacing={1}>
           {inv.checkout_url && (
-            <Button variant="outlined" startIcon={<OpenInNewIcon />} component="a" href={inv.checkout_url} target="_blank" rel="noopener noreferrer">
+            <Button variant="outlined" startIcon={<OpenInNewIcon />} component="a" href={inv.checkout_url} target="_blank" rel="noopener noreferrer" sx={{ textTransform: "none" }}>
               Open payment page
             </Button>
           )}
           <Button variant="contained" onClick={manualCheck} disabled={checking}
-            startIcon={checking ? <CircularProgress size={16} color="inherit" /> : <RefreshIcon />}>
+            startIcon={checking ? <CircularProgress size={16} color="inherit" /> : <RefreshIcon />}
+            sx={{ textTransform: "none", fontWeight: 600 }}>
             {checking ? "Checking…" : "I've paid — check now"}
           </Button>
-          <Button variant="text" color="inherit" onClick={() => { stopPoll(); onBack(); }}>Back</Button>
+          <Button onClick={() => { stopPoll(); onBack(); }} sx={{ textTransform: "none" }}>← Back</Button>
         </Stack>
       </Stack>
     );
@@ -273,7 +274,7 @@ export default function LightningPaymentModal({
         }}
       />
       <Stack spacing={1}>
-        <Button variant="outlined" startIcon={<OpenInNewIcon />} component="a" href={`lightning:${inv.bolt11}`}>
+        <Button variant="outlined" startIcon={<OpenInNewIcon />} component="a" href={`lightning:${inv.bolt11}`} sx={{ textTransform: "none" }}>
           Open in wallet
         </Button>
         {isManualConfirm ? (
@@ -307,11 +308,12 @@ export default function LightningPaymentModal({
           </>
         ) : (
           <Button variant="contained" onClick={manualCheck} disabled={checking}
-            startIcon={checking ? <CircularProgress size={16} color="inherit" /> : <RefreshIcon />}>
+            startIcon={checking ? <CircularProgress size={16} color="inherit" /> : <RefreshIcon />}
+            sx={{ textTransform: "none", fontWeight: 600 }}>
             {checking ? "Checking…" : "I've paid — check now"}
           </Button>
         )}
-        <Button variant="text" color="inherit" onClick={() => { stopPoll(); onBack(); }}>Back</Button>
+        <Button onClick={() => { stopPoll(); onBack(); }} sx={{ textTransform: "none" }}>← Back</Button>
       </Stack>
     </Stack>
   );

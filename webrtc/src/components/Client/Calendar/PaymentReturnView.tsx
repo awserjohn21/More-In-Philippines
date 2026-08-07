@@ -157,11 +157,16 @@ export default function PaymentReturnView({
   // and declined for the screenshot-review sub-path — but call onDone() from the buttons
   // instead of navigate(). Use doneLabel for the primary button.
   return (
-    <Stack spacing={3} sx={{ alignItems: "center", width: "100%" }}>
-      {state === "checking" && (<><CircularProgress /><Typography variant="h6">{message}</Typography></>)}
+    <Stack spacing={3} sx={{ alignItems: "center", width: "100%", py: 2 }}>
+      {state === "checking" && (
+        <>
+          <CircularProgress />
+          <Typography variant="h6" sx={{ fontWeight: 600, textAlign: "center" }}>{message}</Typography>
+        </>
+      )}
       {state === "awaiting_lawyer" && (
         <>
-          <Typography variant="h6" sx={{ fontWeight: 700 }}>Awaiting Lawyer Confirmation</Typography>
+          <Typography variant="h6" sx={{ fontWeight: 600 }}>Awaiting lawyer confirmation</Typography>
           <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center" }}>{message}</Typography>
           <Box sx={{ maxWidth: 360, width: "100%" }}>
             <LinearProgress variant="determinate" value={33} color="primary" />
@@ -170,20 +175,41 @@ export default function PaymentReturnView({
               <Typography variant="caption" color="text.secondary">Confirmed</Typography>
             </Box>
           </Box>
-          <Button variant="outlined" color="inherit" onClick={onDone}>Close — I'll check later</Button>
+          <Button onClick={onDone} sx={{ textTransform: "none" }}>Close — I&apos;ll check later</Button>
         </>
       )}
-      {state === "success" && (<><CheckCircleOutlinedIcon sx={{fontSize: 150, color: "success.main"}}></CheckCircleOutlinedIcon><Typography variant="h5">{message}</Typography>
-        <Button variant="contained" onClick={onDone}>{doneLabel ?? "Done"}</Button></>)}
-      {state === "pending" && (<><Alert severity="info" sx={{ width: "100%" }}>{message}</Alert>
-        <Stack direction="row" spacing={2}>
-          <Button variant="contained" onClick={() => window.location.reload()}>Re-check</Button>
-          <Button variant="outlined" onClick={onDone}>Close</Button>
-        </Stack></>)}
-      {state === "declined" && (<><Alert severity="warning" sx={{ width: "100%" }}>{message}</Alert>
-        <Button variant="contained" onClick={onDone}>Close</Button></>)}
-      {(state === "expired" || state === "error") && (<><Alert severity={state === "expired" ? "warning" : "error"} sx={{ width: "100%" }}>{message}</Alert>
-        <Button variant="contained" onClick={onDone}>Close</Button></>)}
+      {state === "success" && (
+        <>
+          <CheckCircleOutlinedIcon sx={{ fontSize: 64, color: "success.main" }} />
+          <Typography variant="h6" sx={{ fontWeight: 600, textAlign: "center" }}>{message}</Typography>
+          <Button variant="contained" onClick={onDone} sx={{ textTransform: "none", fontWeight: 600 }}>
+            {doneLabel ?? "Done"}
+          </Button>
+        </>
+      )}
+      {state === "pending" && (
+        <>
+          <Alert severity="info" sx={{ width: "100%" }}>{message}</Alert>
+          <Stack direction="row" spacing={1.5}>
+            <Button variant="contained" onClick={() => window.location.reload()} sx={{ textTransform: "none", fontWeight: 600 }}>
+              Re-check
+            </Button>
+            <Button onClick={onDone} sx={{ textTransform: "none" }}>Close</Button>
+          </Stack>
+        </>
+      )}
+      {state === "declined" && (
+        <>
+          <Alert severity="warning" sx={{ width: "100%" }}>{message}</Alert>
+          <Button variant="contained" onClick={onDone} sx={{ textTransform: "none", fontWeight: 600 }}>Close</Button>
+        </>
+      )}
+      {(state === "expired" || state === "error") && (
+        <>
+          <Alert severity={state === "expired" ? "warning" : "error"} sx={{ width: "100%" }}>{message}</Alert>
+          <Button variant="contained" onClick={onDone} sx={{ textTransform: "none", fontWeight: 600 }}>Close</Button>
+        </>
+      )}
     </Stack>
   );
 }

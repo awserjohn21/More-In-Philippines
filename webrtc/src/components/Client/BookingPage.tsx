@@ -13,16 +13,20 @@ import {
   Alert,
 } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
-import VolunteerActivismIcon from '@mui/icons-material/VolunteerActivism';
-import CurrencyBitcoinIcon from '@mui/icons-material/CurrencyBitcoin';
-import BoltIcon from '@mui/icons-material/Bolt';
+import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
-import HandshakeOutlinedIcon from '@mui/icons-material/HandshakeOutlined';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutlined';
 import SendIcon from '@mui/icons-material/Send';
 import api from '../Utils/apiClient';
 import { getActiveAuthContext } from '../Utils/AuthContext';
-import { PAYWALL_SERVER_URL, CHAT_TRANSPORT } from '../../config/api';
+import { CHAT_TRANSPORT } from '../../config/api';
+import PaymentModal from './Calendar/PaymentModal';
+import {
+  readPendingPayment,
+  clearPendingPayment,
+  isPendingPaymentStale,
+  type PendingPayment,
+} from './Calendar/pendingPayment';
 import { DEFAULT_RELAYS } from '../Utils/NostrUtilsGlobal';
 import { useHolidays } from '../Calendar/useHolidays';
 import { detectUserCountry } from '../Calendar/timezone';
@@ -53,25 +57,30 @@ interface BookingLawyer {
   image?: string;
 }
 
-interface InvoiceFees {
-  consultation_fee_sats: number;
-  platform_fee_sats: number;
-  total_amount_sats: number;
-}
-
-// method: null = the two top-level cards (Pro Bono / Bitcoin); 'bitcoin' = the
-// LNURL/BOLT12/BTCPayServer sub-choice; 'probono' = code entry.
-type Step = 'schedule' | 'method' | 'bitcoin-rail' | 'probono' | 'success';
+// Payment is not a step here: once a slot is chosen this page hands off to
+// PaymentModal, which owns every payment path (pro bono, Lightning, on-chain)
+// end to end. See the note on the component below for why.
+type Step = 'schedule' | 'payment' | 'success';
 
 /**
  * Booking page (`/book/:lawyerId`) — a dedicated route, not a modal, per the
  * reference design (centered card, no dashboard visible behind it) and the
  * explicit "redirect to another page, not a mini tab" instruction. Reuses the
  * same real availability data (bookingAvailability.ts, NostrCalendar) as
- * Client/Calendar/calendar.tsx. Pro Bono redemption and the three Bitcoin
- * payment rails (LNURL/BOLT12/BTCPayServer) are placeholders — no confirmed
- * backend contract yet for either, same treatment as the earlier payment-
- * redirect placeholder decision.
+ * Client/Calendar/calendar.tsx.
+ *
+ * PAYMENT: this page owns scheduling only. Once a slot is picked it hands off
+ * to `PaymentModal`, which owns pro bono, Lightning and on-chain end to end.
+ * It previously redrew that whole flow in this page's styling but replaced the
+ * logic with a bare `add_booked_slot` call — which created fully-confirmed
+ * bookings with nothing paid, on both the Bitcoin rails and the pro bono path
+ * (the code was collected but never validated). `add_booked_slot` performs no
+ * payment verification server-side; it is the record step, not the gate.
+ *
+ * Deliberately NOT re-styled into this page's design: the payment subsystem is
+ * actively developed upstream (17 commits in the last merge alone, spanning the
+ * paywall backend), so a second implementation here — however pretty — would
+ * drift from it and re-create exactly that class of bug. One engine, one owner.
  *
  * Also carries a real, pre-booking chat drawer (same `useChat`/`/api/chat`
  * backend and encrypted-at-rest WebSocket as Client/Calendar/calendar.tsx and
@@ -107,11 +116,27 @@ export default function BookingPage() {
   const [selectedSlot, setSelectedSlot] = useState<TimeSlot | null>(null);
   const [notes, setNotes] = useState('');
 
-  const [fees, setFees] = useState<InvoiceFees | null>(null);
-  const [feesLoading, setFeesLoading] = useState(false);
-  const [probonoCode, setProbonoCode] = useState('');
-  const [bookingSaving, setBookingSaving] = useState(false);
-  const [bookingError, setBookingError] = useState<string | null>(null);
+  const [paymentOpen, setPaymentOpen] = useState(false);
+  // PaymentModal runs inline as this page's step 2, so the page header — not the
+  // modal — shows which payment sub-step is open. Fed by its onStepChange.
+  const [paymentEyebrow, setPaymentEyebrow] = useState<string | null>(null);
+  // A BTCPay checkout is a full cross-origin redirect, so an in-flight payment is
+  // recovered from localStorage rather than React state. Stale records (past the
+  // invoice/payment TTL) are dropped instead of reopening a dead checkout.
+  const [resumePayment, setResumePayment] = useState<PendingPayment | null>(null);
+
+  useEffect(() => {
+    if (!lawyerId) return;
+    const rec = readPendingPayment(lawyerId);
+    if (!rec) return;
+    if (isPendingPaymentStale(rec)) {
+      clearPendingPayment(lawyerId);
+      return;
+    }
+    setResumePayment(rec);
+    setStep('payment');
+    setPaymentOpen(true);
+  }, [lawyerId]);
 
   // lawyerId (URL param) is the canonical id for API calls, matching the
   // existing Client/Calendar/calendar.tsx pattern — location.state.lawyer is
@@ -230,64 +255,30 @@ export default function BookingPage() {
     ? `${lawyer.name} · Virtual · ${selectedDate.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })} · ${selectedSlot.display}`
     : '';
 
-  const fetchFees = async () => {
-    setFeesLoading(true);
-    try {
-      const res = await fetch(`${PAYWALL_SERVER_URL}/generate-invoice?lawyer_id=${lawyer.id}`);
-      if (!res.ok) throw new Error('Failed to load fee breakdown');
-      const data = await res.json();
-      setFees({
-        consultation_fee_sats: data.consultation_fee_sats,
-        platform_fee_sats: data.platform_fee_sats,
-        total_amount_sats: data.total_amount_sats,
-      });
-    } catch {
-      setFees(null);
-    } finally {
-      setFeesLoading(false);
-    }
-  };
-
-  const goToMethod = () => {
-    setStep('method');
-    fetchFees();
-  };
-
-  // Real persistence: the same POST /db_api/add_booked_slot contract the old
-  // Client/Calendar/calendar.tsx booking flow uses (LightningPaymentModal.tsx's
-  // bookSlot()). No room/video-conference id is created here — the backend has
-  // no link between a booking and a session room yet (confirmed by reading the
-  // add_booked_slot handler), so "Join now" wiring to a real room is a
-  // follow-up, not something to fabricate now.
-  const finishBooking = async () => {
-    if (!lawyerId || !selectedSlot) return;
-    setBookingSaving(true);
-    setBookingError(null);
-    try {
-      await api.post('/db_api/add_booked_slot', {
-        start_time: selectedSlot.startTime.toISOString(),
-        end_time: selectedSlot.endTime.toISOString(),
-        lawyer_id: parseInt(lawyerId, 10),
-      });
-      setStep('success');
-    } catch (err) {
-      setBookingError(err instanceof Error ? err.message : 'Could not save your booking. Please try again.');
-    } finally {
-      setBookingSaving(false);
-    }
+  /** Hands the chosen slot to PaymentModal, which owns every payment path and is
+   *  the only thing allowed to call add_booked_slot. */
+  const goToPayment = () => {
+    if (!selectedSlot) return;
+    setStep('payment');
+    setPaymentOpen(true);
   };
 
   const Header = (
     <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 2, mb: 3 }}>
+      {/* Back leaves the booking flow entirely; the payment step has its own
+          in-flow back that returns to scheduling rather than exiting. */}
+      {step === 'schedule' && (
+        <IconButton onClick={() => navigate(exitPath)} aria-label="Back" sx={{ mt: 0.5 }}>
+          <ArrowBackIcon />
+        </IconButton>
+      )}
       <Avatar src={lawyer.image || undefined} variant="rounded" sx={{ width: 64, height: 64 }}>
         {lawyer.name.charAt(0).toUpperCase()}
       </Avatar>
       <Box sx={{ flex: 1 }}>
         <Typography variant="overline" color="primary.main">
           {step === 'schedule' && 'Step 1 of 2 · Schedule'}
-          {step === 'method' && 'Step 2 of 2 · Choose booking method'}
-          {step === 'bitcoin-rail' && 'Pay in Bitcoin · Choose method'}
-          {step === 'probono' && 'Redeem Pro Bono Code'}
+          {step === 'payment' && (paymentEyebrow ?? 'Step 2 of 2 · Payment')}
           {step === 'success' && 'Booking Confirmed'}
         </Typography>
         <Typography variant="h5" sx={{ fontWeight: 600 }}>{lawyer.name}</Typography>
@@ -423,135 +414,10 @@ export default function BookingPage() {
                 variant="contained"
                 disabled={!selectedDate || !selectedSlot}
                 endIcon={<ChevronRightIcon />}
-                onClick={goToMethod}
+                onClick={goToPayment}
                 sx={{ flexShrink: 0 }}
               >
                 Continue
-              </Button>
-            </Box>
-          </Box>
-        )}
-
-        {step === 'method' && (
-          <Box>
-            <Box sx={{ p: 2, bgcolor: 'action.hover', borderRadius: 1, mb: 3 }}>
-              <Typography variant="body2">{bookingSummary}</Typography>
-            </Box>
-
-            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2, mb: 3 }}>
-              {isLawyerCaller ? (
-                <Card variant="outlined" sx={{ p: 3, opacity: 0.6 }}>
-                  <HandshakeOutlinedIcon color="disabled" sx={{ fontSize: 32, mb: 1 }} />
-                  <Typography variant="h6" sx={{ fontWeight: 600 }}>Collegial Terms</Typography>
-                  <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-                    Coming soon — terms for lawyer-to-lawyer consults (referral split, professional
-                    courtesy, etc.) will live here.
-                  </Typography>
-                  <Typography variant="caption" sx={{ display: 'block' }}>Not yet available</Typography>
-                </Card>
-              ) : (
-                <Card
-                  variant="outlined"
-                  sx={{ p: 3, cursor: 'pointer', '&:hover': { borderColor: 'success.main' } }}
-                  onClick={() => setStep('probono')}
-                >
-                  <VolunteerActivismIcon color="success" sx={{ fontSize: 32, mb: 1 }} />
-                  <Typography variant="h6" sx={{ fontWeight: 600 }}>Pro Bono Code</Typography>
-                  <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-                    Book a free consultation with a lawyer-provided code.
-                  </Typography>
-                  <Typography variant="caption" sx={{ display: 'block' }}>✓ No payment required</Typography>
-                  <Typography variant="caption" sx={{ display: 'block' }}>✓ Rate-limited to prevent spam</Typography>
-                </Card>
-              )}
-
-              <Card
-                variant="outlined"
-                sx={{ p: 3, cursor: 'pointer', '&:hover': { borderColor: 'primary.main' } }}
-                onClick={() => setStep('bitcoin-rail')}
-              >
-                <CurrencyBitcoinIcon color="warning" sx={{ fontSize: 32, mb: 1 }} />
-                <Typography variant="h6" sx={{ fontWeight: 600 }}>Payment Mode in Bitcoin</Typography>
-                <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-                  {feesLoading
-                    ? 'Calculating fee…'
-                    : fees
-                    ? `Pay ${fees.total_amount_sats.toLocaleString()} sats in Bitcoin — settled securely on BTC Pay Server.`
-                    : 'Pay in Bitcoin — settled securely on BTC Pay Server.'}
-                </Typography>
-                <Typography variant="caption" sx={{ display: 'block' }}>✓ LNURL · BOLT 12 · BTC Pay Server</Typography>
-                <Typography variant="caption" sx={{ display: 'block' }}>✓ Handled off-platform — nothing to install</Typography>
-              </Card>
-            </Box>
-
-            <Button onClick={() => setStep('schedule')} sx={{ textTransform: 'none' }}>
-              ← Edit schedule
-            </Button>
-          </Box>
-        )}
-
-        {step === 'bitcoin-rail' && (
-          <Box>
-            <Box sx={{ p: 2, bgcolor: 'action.hover', borderRadius: 1, mb: 3 }}>
-              <Typography variant="body2">{bookingSummary}</Typography>
-            </Box>
-
-            {bookingError && <Alert severity="error" sx={{ mb: 2 }}>{bookingError}</Alert>}
-
-            {[
-              { icon: <BoltIcon color="warning" />, title: 'LNURL', desc: 'Lightning — instant, low fee' },
-              { icon: <CurrencyBitcoinIcon color="warning" />, title: 'BTC Pay Server', desc: 'Self-hosted checkout · on-chain or Lightning' },
-            ].map((rail) => (
-              <Card
-                key={rail.title}
-                variant="outlined"
-                sx={{
-                  p: 2, mb: 1.5, display: 'flex', alignItems: 'center', gap: 2,
-                  cursor: bookingSaving ? 'default' : 'pointer',
-                  opacity: bookingSaving ? 0.6 : 1,
-                  pointerEvents: bookingSaving ? 'none' : 'auto',
-                  '&:hover': { borderColor: 'primary.main' },
-                }}
-                onClick={finishBooking}
-              >
-                {rail.icon}
-                <Box sx={{ flex: 1 }}>
-                  <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>{rail.title}</Typography>
-                  <Typography variant="caption" color="text.secondary">{rail.desc}</Typography>
-                </Box>
-                {bookingSaving ? <CircularProgress size={18} /> : <ChevronRightIcon color="disabled" />}
-              </Card>
-            ))}
-            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 2 }}>
-              More payment options coming soon.
-            </Typography>
-
-            <Button onClick={() => setStep('method')} sx={{ textTransform: 'none' }}>← Back</Button>
-          </Box>
-        )}
-
-        {step === 'probono' && (
-          <Box>
-            <Box sx={{ p: 2, bgcolor: 'action.hover', borderRadius: 1, mb: 3 }}>
-              <Typography variant="body2">{bookingSummary}</Typography>
-            </Box>
-            {bookingError && <Alert severity="error" sx={{ mb: 2 }}>{bookingError}</Alert>}
-            <TextField
-              label="Pro bono code"
-              fullWidth
-              value={probonoCode}
-              onChange={(e) => setProbonoCode(e.target.value)}
-              sx={{ mb: 2 }}
-            />
-            <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
-              <Button onClick={() => setStep('method')} sx={{ textTransform: 'none' }}>← Back</Button>
-              <Button
-                variant="contained"
-                disabled={!probonoCode.trim() || bookingSaving}
-                onClick={finishBooking}
-                startIcon={bookingSaving ? <CircularProgress size={16} /> : undefined}
-              >
-                Redeem &amp; book
               </Button>
             </Box>
           </Box>
@@ -567,6 +433,53 @@ export default function BookingPage() {
               {doneCta}
             </Button>
           </Box>
+        )}
+
+        {/* ── PAYMENT — step 2, inline in this card rather than an overlay ───
+            Owned entirely by PaymentModal: pro bono validation, Lightning, and
+            the on-chain BTCPay checkout, plus the resume-after-redirect path.
+            This page contributes the slot and nothing else — notably it never
+            calls add_booked_slot itself, since that endpoint does no payment
+            verification and must only be reached once payment is confirmed. */}
+        {step === 'payment' && lawyerId && (
+          <PaymentModal
+            embedded
+            isOpen={paymentOpen}
+            onClose={() => {
+              // Inline: closing means backing out to the schedule step, not
+              // dismissing a dialog over the page.
+              setPaymentOpen(false);
+              setResumePayment(null);
+              setPaymentEyebrow(null);
+              setStep('schedule');
+            }}
+            onStepChange={(s) =>
+              setPaymentEyebrow(
+                s === 'payment-choice' ? 'Step 2 of 2 · Choose booking method'
+                : s === 'btcpay-method' ? 'Pay in Bitcoin · Choose method'
+                : s === 'terms' ? 'Pay in Bitcoin · Review terms'
+                : s === 'probono-entry' ? 'Redeem Pro Bono Code'
+                : s === 'lightning' ? 'Pay in Bitcoin · Lightning'
+                : s === 'onchain-wait' ? 'Pay in Bitcoin · On-chain'
+                : s === 'slot-unavailable' ? 'Slot no longer available'
+                : s === 'error' ? 'Something went wrong'
+                : 'Booking Confirmed'
+              )
+            }
+            lawyerId={lawyerId}
+            lawyerNpub={lawyer.npub ?? null}
+            selectedDate={selectedDate}
+            timeSlotDisplay={selectedSlot?.display ?? ''}
+            slotStartTime={selectedSlot?.startTime ?? null}
+            slotEndTime={selectedSlot?.endTime ?? null}
+            resume={resumePayment}
+            onPaymentSuccess={async () => {
+              setStep('success');
+              // The slot list is now stale — the slot we just took reads as free.
+              await fetchAvailability();
+            }}
+            onSlotReleased={() => { void fetchAvailability(); }}
+          />
         )}
       </Card>
 

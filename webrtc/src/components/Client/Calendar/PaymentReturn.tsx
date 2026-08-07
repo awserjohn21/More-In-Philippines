@@ -1,13 +1,13 @@
 // PaymentReturn.tsx
+//
+// Landing route after a BTCPay hosted checkout redirect. The polling/settle logic
+// lives entirely in PaymentReturnView (which deliberately calls onDone() rather
+// than navigating itself, so it can serve both this route and PaymentModal's
+// in-flow 'return' step). This file only supplies the destination.
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Dialog, DialogContent, Alert, Button, Stack } from "@mui/material";
 import { readPendingPayment } from "./pendingPayment";
 import PaymentReturnView from "./PaymentReturnView";
-
-type ReturnState = "checking" | "success" | "expired" | "pending" | "error";
-
-const POLL_INTERVAL_MS = 3000;
-const MAX_POLLS = 10; // ~30s bounded re-check on return
 
 export default function PaymentReturn() {
   const [params] = useSearchParams();
@@ -16,21 +16,35 @@ export default function PaymentReturn() {
   const lawyerId = params.get("lawyer_id") ?? "";
 
   const pending = lawyerId ? readPendingPayment(lawyerId) : null;
+
+  // A completed booking belongs on the client's Bookings page, not the legacy
+  // per-lawyer calendar. "Hire this lawyer" has no booking to show, so it still
+  // returns to that lawyer's page.
+  const isHire = pending?.isHire === true;
+  const doneLabel = isHire ? "Back to lawyer" : "View my consultations";
+  const donePath = isHire ? `/lawyers/${lawyerId}/bookings` : "/consultations";
+
   return (
-    <Dialog
-    open={true}
-    >
+    <Dialog open={true} slotProps={{ paper: { sx: { borderRadius: 3 } } }}>
       <DialogContent>
-      {pending ? (
+        {pending ? (
           <PaymentReturnView
             pending={pending}
-            doneLabel={pending.isHire ? "Back to lawyer" : "View calendar"}
-            onDone={() => navigate(`/lawyers/${lawyerId}/bookings`)}
+            doneLabel={doneLabel}
+            onDone={() => navigate(donePath)}
           />
         ) : (
           <Stack spacing={2} sx={{ alignItems: "center" }}>
-            <Alert severity="error">No payment in progress. If you already paid, check your bookings.</Alert>
-            <Button variant="contained" onClick={() => navigate(`/lawyers/${lawyerId}/bookings`)}>Back to calendar</Button>
+            <Alert severity="error">
+              No payment in progress. If you already paid, check your bookings.
+            </Alert>
+            <Button
+              variant="contained"
+              onClick={() => navigate("/consultations")}
+              sx={{ textTransform: "none", fontWeight: 600 }}
+            >
+              View my consultations
+            </Button>
           </Stack>
         )}
       </DialogContent>
