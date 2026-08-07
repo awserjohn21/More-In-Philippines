@@ -4,10 +4,12 @@ import {
   Box, Typography, Stack, Avatar, Chip, Button, IconButton,
   TextField, CircularProgress, Alert, Skeleton,
   useTheme, useMediaQuery,
+  Dialog, DialogTitle, DialogContent,
 } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import SendIcon from "@mui/icons-material/Send";
 import ForumOutlinedIcon from "@mui/icons-material/ForumOutlined";
+import AddCommentOutlinedIcon from "@mui/icons-material/AddCommentOutlined";
 import api, { extractApiError } from "../Utils/apiClient";
 import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal";
 import { useChat } from "../../hooks/useChat";
@@ -96,6 +98,13 @@ export default function ClientMessages() {
 
   const [replyText, setReplyText] = useState("");
 
+  // "New message" picker — lets a client open a thread with any approved lawyer
+  // instead of only replying to threads started from a booking page.
+  const [composeOpen, setComposeOpen] = useState(false);
+  const [lawyerOptions, setLawyerOptions] = useState<{ npub: string; name: string }[]>([]);
+  const [lawyersLoading, setLawyersLoading] = useState(false);
+  const [startingNpub, setStartingNpub] = useState<string | null>(null);
+
   const threadRef = useRef<HTMLDivElement>(null);
 
   const activeConv = conversations.find((c) => c.peerNpub === selectedNpub) ?? null;
@@ -162,6 +171,57 @@ export default function ClientMessages() {
     }
   }, [selectedNpub, messages]);
 
+  /** Approved-lawyer roster for the picker, with real Nostr display names. */
+  const loadLawyerOptions = useCallback(async () => {
+    setLawyersLoading(true);
+    try {
+      const { data } = await api.get<{ id: number; npub: string }[]>("/db_api/lawyers");
+      const rows = (data ?? []).filter((l) => l.npub);
+      // Show the roster immediately; names resolve in as Nostr answers.
+      setLawyerOptions(rows.map((l) => ({ npub: l.npub, name: l.npub })));
+      await Promise.all(
+        rows.map(async (l) => {
+          try {
+            const meta = await fetchMetadata(convertToHex(l.npub) as string);
+            const name = meta?.display_name || meta?.name;
+            if (name?.trim()) {
+              setLawyerOptions((prev) =>
+                prev.map((o) => (o.npub === l.npub ? { ...o, name: name.trim() } : o)),
+              );
+            }
+          } catch {
+            /* leave the npub as the label */
+          }
+        }),
+      );
+    } catch {
+      setLawyerOptions([]);
+    } finally {
+      setLawyersLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (composeOpen && lawyerOptions.length === 0) void loadLawyerOptions();
+  }, [composeOpen, lawyerOptions.length, loadLawyerOptions]);
+
+  /** Opens (or creates) the thread with a lawyer, then selects it. */
+  const startConversation = useCallback(async (npub: string) => {
+    setStartingNpub(npub);
+    try {
+      // Resolves or creates server-side, so this is safe for a first-ever thread.
+      await api.get(`/api/chat/conversations/with/${npub}`);
+      await loadConversations(false);
+      setSelectedNpub(npub);
+      setMobileView("thread");
+      setComposeOpen(false);
+    } catch (err) {
+      setErrorMsg(extractApiError(err));
+    } finally {
+      setStartingNpub(null);
+    }
+  }, [loadConversations]);
+
   const selectConversation = useCallback(async (conv: Conversation) => {
     setSelectedNpub(conv.peerNpub);
     setMobileView("thread");
@@ -204,13 +264,28 @@ export default function ClientMessages() {
         bgcolor: "background.paper",
       }}
     >
-      <Box sx={{ px: 2.5, py: 2, borderBottom: "1px solid", borderColor: "divider" }}>
+      <Box
+        sx={{
+          px: 2.5, py: 2, borderBottom: "1px solid", borderColor: "divider",
+          display: "flex", alignItems: "center", gap: 1,
+        }}
+      >
         <Typography
           variant="caption"
-          sx={{ fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5, color: "text.secondary" }}
+          sx={{ fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5, color: "text.secondary", flex: 1 }}
         >
           Lawyer Conversations
         </Typography>
+        {/* Without this the tab is read-only: a thread could only ever be started
+            from a lawyer's booking page, so a client with no history had no way in. */}
+        <Button
+          size="small"
+          startIcon={<AddCommentOutlinedIcon sx={{ fontSize: 18 }} />}
+          onClick={() => setComposeOpen(true)}
+          sx={{ textTransform: "none" }}
+        >
+          New
+        </Button>
       </Box>
 
       <Box sx={{ flex: 1, overflowY: "auto" }}>
@@ -244,8 +319,17 @@ export default function ClientMessages() {
           <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 1, py: 6, px: 3 }}>
             <ForumOutlinedIcon sx={{ fontSize: 40, color: "text.disabled" }} />
             <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center" }}>
-              No messages yet. Lawyers you consult with will appear here.
+              No messages yet. Start a conversation with a lawyer, or message one from
+              their booking page.
             </Typography>
+            <Button
+              variant="contained"
+              startIcon={<AddCommentOutlinedIcon />}
+              onClick={() => setComposeOpen(true)}
+              sx={{ textTransform: "none", fontWeight: 600, mt: 1 }}
+            >
+              New message
+            </Button>
           </Box>
         )}
 
@@ -420,7 +504,66 @@ export default function ClientMessages() {
 
   return (
     <Box sx={{ display: "flex", height: "calc(100vh - 74px)", bgcolor: "background.paper" }}>
-      {!isMobile || mobileView === "list" ? renderConversationList() : renderThread()}
+      {/* Two independent guards, matching the Lawyer View's Messages tab: on desktop
+          both panes mount side by side, on mobile only the active one. These were
+          previously fused into a single ternary — `!isMobile || mobileView === "list"
+          ? list : thread` — which short-circuits to the list on every desktop render,
+          so the thread pane could never appear and clicking a conversation did nothing. */}
+      {(!isMobile || mobileView === "list") && renderConversationList()}
+      {(!isMobile || mobileView === "thread") && renderThread()}
+
+      {/* New-message picker. The roster is the same approved-lawyer list the rest
+          of the client view uses; selecting one resolves-or-creates the thread. */}
+      <Dialog
+        open={composeOpen}
+        onClose={() => setComposeOpen(false)}
+        maxWidth="xs"
+        fullWidth
+        slotProps={{ paper: { sx: { borderRadius: 3 } } }}
+      >
+        <DialogTitle sx={{ pb: 1 }}>
+          <Typography variant="overline" color="primary.main" sx={{ display: "block", lineHeight: 1.6 }}>
+            New message
+          </Typography>
+          <Typography variant="h6" sx={{ fontWeight: 600 }}>Choose a lawyer</Typography>
+        </DialogTitle>
+        <DialogContent>
+          {lawyersLoading && lawyerOptions.length === 0 && (
+            <Box sx={{ display: "flex", justifyContent: "center", py: 4 }}>
+              <CircularProgress size={24} />
+            </Box>
+          )}
+          {!lawyersLoading && lawyerOptions.length === 0 && (
+            <Typography variant="body2" color="text.secondary" sx={{ py: 3, textAlign: "center" }}>
+              No lawyers are available to message right now.
+            </Typography>
+          )}
+          <Stack spacing={1} sx={{ py: 1 }}>
+            {lawyerOptions.map((opt) => (
+              <Box
+                key={opt.npub}
+                onClick={() => { if (!startingNpub) void startConversation(opt.npub); }}
+                sx={{
+                  display: "flex", alignItems: "center", gap: 1.5,
+                  px: 1.5, py: 1.25, borderRadius: 1,
+                  border: "1px solid", borderColor: "divider",
+                  cursor: startingNpub ? "default" : "pointer",
+                  opacity: startingNpub && startingNpub !== opt.npub ? 0.5 : 1,
+                  "&:hover": startingNpub ? undefined : { borderColor: "primary.main" },
+                }}
+              >
+                <Avatar sx={{ width: 36, height: 36 }}>
+                  {opt.name.charAt(0).toUpperCase()}
+                </Avatar>
+                <Typography variant="body2" sx={{ flex: 1, minWidth: 0, wordBreak: "break-all" }}>
+                  {opt.name}
+                </Typography>
+                {startingNpub === opt.npub && <CircularProgress size={18} />}
+              </Box>
+            ))}
+          </Stack>
+        </DialogContent>
+      </Dialog>
     </Box>
   );
 }
