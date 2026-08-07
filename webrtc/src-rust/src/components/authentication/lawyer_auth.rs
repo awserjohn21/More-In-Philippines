@@ -20,6 +20,7 @@ use crate::components::authentication::unified_auth::{
 };
 use crate::components::database::database_query::create_room_for_user;
 use crate::components::services::account_lifecycle::ensure_account_active;
+use crate::components::services::approval_cache::ApprovalCache;
 use crate::components::structs::auth::{
     Base64Request, ChallengeStore, Claims, InnerData, OuterResponse, Payload, UserInfo,
     VerificationResponse, VerifyLoginRequest,
@@ -50,6 +51,30 @@ pub async fn is_approved_lawyer(pool: &sqlx::PgPool, user_id: i32) -> Result<boo
     .await?;
 
     Ok(matches!(status, Some(s) if s == "approved"))
+}
+
+/// Same predicate as [`is_approved_lawyer`], fronted by a permanent, insert-only cache.
+///
+/// Safe to cache forever with no TTL/invalidation: `reject_lawyer` (see
+/// `api/lawyer_onboarding.rs`) refuses to reject a lawyer whose `approval_status` is
+/// already `'approved'`, so `approved` is a one-way, terminal state. A cached `true`
+/// can therefore never go stale. A pending/rejected lawyer isn't cached — only the
+/// moment they're approved (`approve_lawyer` calls `cache.mark_approved`) — so this
+/// still hits the DB on every check until that happens once.
+pub async fn is_approved_lawyer_cached(
+    cache: &ApprovalCache,
+    pool: &sqlx::PgPool,
+    user_id: i32,
+) -> Result<bool, sqlx::Error> {
+    if cache.is_approved(user_id) {
+        return Ok(true);
+    }
+
+    let approved = is_approved_lawyer(pool, user_id).await?;
+    if approved {
+        cache.mark_approved(user_id);
+    }
+    Ok(approved)
 }
 
 /// `middleware::from_fn` guard for scopes that require an *approved* lawyer.
@@ -108,7 +133,23 @@ pub async fn require_approved_lawyer_role(
         }
     };
 
-    match is_approved_lawyer(pool.get_ref(), claims.user_id).await {
+    let cache = match req.app_data::<web::Data<ApprovalCache>>().cloned() {
+        Some(cache) => cache,
+        None => {
+            error!(
+                user_id = claims.user_id,
+                "[AUTH] missing ApprovalCache app_data for approved-lawyer guard"
+            );
+            let resp = error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Server misconfiguration",
+                "SERVER_ERROR",
+            );
+            return Ok(req.into_response(resp).map_into_boxed_body());
+        }
+    };
+
+    match is_approved_lawyer_cached(cache.get_ref(), pool.get_ref(), claims.user_id).await {
         Ok(true) => {}
         Ok(false) => {
             warn!(
@@ -235,7 +276,7 @@ pub async fn promote_user(
     debug!(npub = %claims.sub, "promoting user");
     let maybe_user = sqlx::query_as!(
         UserInfo,
-        "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url FROM users WHERE npub = $1",
+        "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats, onchain_address FROM users WHERE npub = $1",
         claims.sub
     )
     .fetch_optional(pool.get_ref())

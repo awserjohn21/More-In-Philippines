@@ -86,15 +86,17 @@ use crate::components::database::database_admin::{
 use crate::components::database::database_query::{
     add_booked_slot, add_unavailable_slot, cancel_unavailable_slot, confirm_booking,
     decline_booking, get_all_unavailable_slots, get_approved_lawyers_resources,
-    get_lawyer_unavailable_slots, get_lawyers, get_my_bookings, get_my_unavailable_slots,
-    get_rooms, get_user_bookings_from_a_lawyer, get_users_table, join_room, leave_room,
-    log_location, store_probono_docs, update_unavailable_slot,
+    get_booking_by_id, get_lawyer_unavailable_slots, get_lawyers, get_my_bookings,
+    get_my_unavailable_slots, get_rooms, get_user_bookings_from_a_lawyer, get_users_table,
+    join_room, leave_room, log_location, release_slot, reserve_slot, store_probono_docs,
+    update_unavailable_slot,
 };
 
 use crate::components::api::aws::{
     get_geocode_address, get_pro_bono_upload_url, get_upload_url, sign_url,
 };
 use crate::components::services::affidavit_processor::start_affidavit_worker;
+use crate::components::services::approval_cache::ApprovalCache;
 use crate::components::services::log_ring_buffer;
 use crate::components::services::screening_inference::GemmaOnnxClient;
 use crate::components::services::screening_processor::start_screening_worker;
@@ -277,6 +279,10 @@ async fn main() -> std::io::Result<()> {
         challenges: Mutex::new(HashMap::new()),
     });
 
+    // Permanent, insert-only cache of approved-lawyer user ids (see
+    // `services::approval_cache` for why no TTL/invalidation is needed).
+    let approval_cache = web::Data::new(ApprovalCache::new());
+
     // Frontend origins allowed to call this API. Overridable via CORS_ALLOWED_ORIGINS (comma-separated)
     // so a new dev's LAN IP doesn't require editing source — just set it in .env. Falls back to the
     // historical hardcoded list (localhost + past developers' LAN IPs) when unset, so behavior is
@@ -342,6 +348,7 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::new(chat_key.clone()))
             .app_data(web::Data::new(pool.clone()))
             .app_data(tab_access_cache.clone())
+            .app_data(approval_cache.clone())
             // Raised from the 2 MB default to accommodate base64-encoded images stored
             // directly in PostgreSQL while AWS S3 is disabled. Revert to a lower limit
             // (e.g. 512 KB) once S3 is re-enabled and keys replace raw image data.
@@ -674,11 +681,14 @@ async fn main() -> std::io::Result<()> {
                             //                                 it must stay reachable by clients. Do
                             //                                 NOT add the lawyer-only guard here.
                             .route("/add_booked_slot", web::post().to(add_booked_slot))
+                            .route("/reserve_slot", web::post().to(reserve_slot))
+                            .route("/release_slot", web::post().to(release_slot))
                             .route("/my_bookings", web::get().to(get_my_bookings))
                             .service(
                                 web::scope("/lawyer_bookings")
                                     .wrap(from_fn(require_approved_lawyer_role))
-                                    .route("", web::get().to(get_my_bookings)),
+                                    .route("", web::get().to(get_my_bookings))
+                                    .route("/{id}", web::get().to(get_booking_by_id)),
                             )
                             .service(
                                 web::scope("/confirm_booking/{id}")

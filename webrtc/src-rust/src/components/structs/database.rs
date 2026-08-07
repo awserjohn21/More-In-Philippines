@@ -78,6 +78,15 @@ pub struct LawyerTimeSlot {
     pub title: Option<String>,
     /// User-entered free-text description for calendar_events rows. None for lawyer_time_slots rows.
     pub description: Option<String>,
+    /// Payment tier ('lightning' / 'onchain' / etc.) recorded at booking time. None for
+    /// calendar_events rows (bookings only).
+    pub payment_tier: Option<String>,
+    /// Lightning payment hash used to verify settlement. None for calendar_events rows.
+    pub lightning_payment_hash: Option<String>,
+    /// S3 key for a client-submitted payment-proof screenshot (lud16_manual_confirm
+    /// fallback for wallets that never expose a preimage, e.g. Wallet of Satoshi). None for
+    /// calendar_events rows.
+    pub payment_proof_key: Option<String>,
 }
 
 /// Wrapper for a lawyer's Nostr public key.
@@ -135,6 +144,27 @@ pub struct UpdateSlotRequest {
     pub event_type: Option<String>,
 }
 
+/// Data for a lawyer updating their own Lightning payment settings.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct UpdatePaymentSettingsRequest {
+    /// Lightning address / LNURL used as the payout destination (mirrors Nostr lud16).
+    pub lightning_contact: Option<String>,
+    /// DORMANT: legacy on-chain payout address. On-chain payments now redirect to the
+    /// lawyer's own BTCPay store (see the `btcpay_*` fields below), so this is no longer
+    /// used for forwarding. Kept for backward compatibility until a cleanup migration.
+    pub onchain_address: Option<String>,
+    /// Consultation fee in satoshis. When omitted, the existing fee is kept.
+    pub consultation_fee_sats: Option<i32>,
+    /// Lawyer's own BTCPay Server base URL (e.g. `https://btcpay.example.com`). On-chain
+    /// booking invoices are created directly on this instance. Empty string clears it.
+    pub btcpay_url: Option<String>,
+    /// Store ID on the lawyer's BTCPay instance. Empty string clears it.
+    pub btcpay_store_id: Option<String>,
+    /// BTCPay Greenfield API key (bearer secret). Write-only: encrypted at rest and never
+    /// returned by the API. Omit (or send empty) to leave the stored key unchanged.
+    pub btcpay_api_key: Option<String>,
+}
+
 /// Data for booking a new time slot with a lawyer.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct NewBookedSlot {
@@ -144,6 +174,12 @@ pub struct NewBookedSlot {
     pub end_time: DateTime<Utc>,
     /// ID of the lawyer being booked.
     pub lawyer_id: i32,
+    #[serde(default)]
+    pub payment_tier: Option<String>,
+    #[serde(default)]
+    pub lightning_payment_hash: Option<String>,
+    #[serde(default)]
+    pub payment_proof_key: Option<String>,
 }
 
 /// Information about a request for lawyer approval.

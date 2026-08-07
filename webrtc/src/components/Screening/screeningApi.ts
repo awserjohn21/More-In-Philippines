@@ -1,5 +1,7 @@
 import axios from "axios";
 import api from "../Utils/apiClient";
+import { useNostrState } from "../States/NostrStates";
+import { uploadMedia } from "../Utils/mediaUpload";
 import { CreateSubmissionRequest, LawyerOption, ScreeningSubmission, ScreeningStatus, UpdateDecisionRequest } from "./types";
 
 interface PresignedUploadResponse {
@@ -7,14 +9,20 @@ interface PresignedUploadResponse {
   file_key: string;
 }
 
-/** Uploads an image using the existing presigned S3 flow and returns the stored key. */
-export async function uploadScreeningImage(file: File): Promise<string> {
+/** Uploads an image via the presigned S3 flow and returns the stored key. */
+async function uploadScreeningImageS3(file: File): Promise<string> {
   const fileType = file.type || "image/jpeg";
   const uploadRes = await api.post<PresignedUploadResponse>("/api/pro_bono_upload", { file_type: fileType });
   await axios.put(uploadRes.data.upload_url, file, {
     headers: { "Content-Type": fileType },
   });
   return uploadRes.data.file_key;
+}
+
+/** Uploads an image to the user's configured media server (Blossom by default, S3 if selected). */
+export async function uploadScreeningImage(file: File): Promise<string> {
+  const { serverType } = useNostrState.getState();
+  return serverType === "s3" ? uploadScreeningImageS3(file) : uploadMedia(file);
 }
 
 /** Creates a new screening submission with pending status on the backend placeholder endpoint. */

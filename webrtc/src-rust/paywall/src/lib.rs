@@ -5,6 +5,7 @@
 
 pub mod config;
 pub mod database;
+pub mod encrypt;
 pub mod errors;
 pub mod handlers;
 pub mod models;

@@ -109,8 +109,12 @@ cargo clippy
 ### Integration & Container Testing
 
 ```bash
-# From /webrtc: Run full Docker Compose stack (DB + backend + Newman tests)
-docker compose --env-file .env.test up --exit-code-from newman --abort-on-container-exit
+# From /webrtc: Run the full Docker Compose stack (DB + backend + Newman) against
+# every postman/collections/*.json domain file, one after another
+./postman/run-all.sh
+
+# Or run just one domain's collection (matches what a single CI matrix leg runs):
+COLLECTION_FILE=tickets.json docker compose --env-file .env.test up --exit-code-from newman --abort-on-container-exit
 
 # Simulate GitHub Actions locally (requires 'act')
 act push --secret-file webrtc/.env.test
@@ -177,7 +181,8 @@ webrtc/
 ├── db/
 │   └── dump.sql                    # PostgreSQL schema & initial data
 ├── postman/
-│   ├── collection.json             # API endpoints for manual testing
+│   ├── collections/                # One collection file per route domain (auth, tickets, tech_admin, ...)
+│   ├── run-all.sh                  # Runs every domain collection locally, sequentially
 │   └── environment.json            # Base URL, JWT_SECRET, variables
 ├── docs/                           # Implementation guides
 ├── Dockerfile.backend              # Multi-stage Rust binary build
@@ -286,7 +291,7 @@ The Yjs server is a separate Node.js process (launched with `npm run yjs` or emb
 
 - **Base URL**: `VITE_API_URL` (typically `https://localhost:6969`)
 - **Client**: Axios instance in `src/components/Utils/apiClient.ts`
-- **Endpoints**: Documented in Postman collection (`postman/collection.json`)
+- **Endpoints**: Documented in Postman collections (`postman/collections/*.json`, one file per route domain)
 - **Auth**: JWT passed in `Authorization` header; Rust backend validates and extracts `user_id`, `role`
 - **Claims extraction**: `authentication::global_auth::claims_from_req(req: &HttpRequest) -> Result<Claims, actix_web::Error>` pulls the `Claims` inserted by `bearer_auth_middleware` from request extensions — the standard way to read the caller's identity inside a handler; prefer it over ad-hoc extraction.
 - **Role guards**: Several patterns exist in the codebase:
@@ -420,7 +425,7 @@ The frontend's `TAB_ORDER`/`TAB_META` (in `tabCatalog.tsx`) is the single place 
 ### Testing
 
 - **Frontend unit tests**: Jest + React Testing Library, run with `npm test`
-- **Integration tests**: Postman/Newman in Docker Compose (tests API endpoints, DB, auth flow)
+- **Integration tests**: Postman/Newman in Docker Compose (tests API endpoints, DB, auth flow). See `webrtc/postman/README.md` for the testing standards (naming convention, JWT-forging pattern, fixture requirements, CI wiring) — required reading before adding tests for a new handler.
 - **Test data**: Loaded from `db/dump.sql` on container startup
 
 ### Important Caveats
@@ -439,7 +444,7 @@ The frontend's `TAB_ORDER`/`TAB_META` (in `tabCatalog.tsx`) is the single place 
 
 7. **WebRTC NAT traversal**: STUN/TURN configuration is in `src/config/Peer.js`. On the same LAN, STUN usually works. For production or across WANs, ensure TURN servers are configured and reachable.
 
-8. **CI has two parallel jobs**: `.github/workflows/ci.yaml` triggers on push/PR to `main`. `integration-tests` synthesizes `webrtc/.env` from GitHub secrets and runs `docker compose up --abort-on-container-exit --exit-code-from newman` (the full Docker stack). `code-quality` runs `cargo fmt --check`, `cargo clippy`, and `cargo test` with no Docker or DB. Jest and ESLint are not run in CI yet -- run them locally before pushing.
+8. **CI has two parallel jobs**: `.github/workflows/ci.yaml` triggers on push/PR to `main`. `integration-tests` synthesizes `webrtc/.env` from GitHub secrets and runs one matrix leg per `postman/collections/*.json` domain file (`docker compose up --abort-on-container-exit --exit-code-from newman`, each leg with its own throwaway DB+backend, running in parallel). `code-quality` runs `cargo fmt --check`, `cargo clippy`, and `cargo test` with no Docker or DB. Jest and ESLint are not run in CI yet -- run them locally before pushing.
 
 9. **Migration + sqlx coordination**: When adding new migrations or changing existing `sqlx::query!`/`query_as!` macros, migrations must be applied to the database BEFORE running `cargo sqlx prepare`. The sequence is: (1) write migration files under `db/migrations/`, (2) apply them to your local dev DB, (3) write/change Rust code using `sqlx::query!`, (4) run `cargo sqlx prepare` to regenerate `.sqlx/`. If you try to prepare before applying migrations, the compile-time checks will fail because the tables/columns don't exist yet. This matters because `SQLX_OFFLINE=true` is used in Docker builds — `.sqlx/` is the source of truth for type-checking during CI builds.
 
@@ -465,7 +470,7 @@ Example: `feat(auth): add Nostr extension login support`
 - **WebRTC setup**: `src/components/Video/`, `src/config/Peer.js`
 - **Rust routes & middleware**: `webrtc/src-rust/src/main.rs`
 - **Database schema**: `webrtc/db/dump.sql`
-- **Postman tests**: `webrtc/postman/collection.json`
+- **Postman tests**: `webrtc/postman/collections/*.json` (split by route domain; CI runs each file as a parallel matrix leg)
 
 ## Useful Resources Within This Repo
 

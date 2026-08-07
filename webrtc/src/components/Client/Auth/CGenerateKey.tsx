@@ -8,13 +8,15 @@ import axios from "axios";
 import { API_URL } from "../../../config/api";
 import { generateSecretKey, getPublicKey, nip19 } from "nostr-tools";
 import { useRegisterState, useProfileState, usePendingKeyState } from '../../States/AuthStates';
-import { publishMetadata } from "../../Utils/NostrUtilsMan";
+import { publishMetadata, uploadBlossom } from "../../Utils/NostrUtilsMan";
 import { publishMetadataExtension } from "../../Utils/NostrUtilsExt";
+import { useNostrState } from "../../States/NostrStates";
 import { showAlert } from "../../Utils/AlertContext";
 
 function CGenerateKey() {
     const { formData: registerData, clearFormData } = useRegisterState((state) => state);
     const { formData: profileData } = useProfileState((state) => state);
+    const { serverType } = useNostrState();
     // A key handed off from the unified login page after a USER_NOT_FOUND — register *this*
     // key instead of minting a new one out from under the user. `nsec` is absent for an
     // extension-sourced key; `npub` alone is enough to register, just not to sign the
@@ -59,19 +61,28 @@ function CGenerateKey() {
         try {
             // ⬇️ Only upload image if user actually selected one
             if (profileData.profilePic) {
-                const imageupload = await axios.post(`${API_URL}/api/upload`, {
-                    file_type: profileData.profilePic.type
-                });
-    
-                const uploadUrl = imageupload.data.upload_url;
-                fileUrl = imageupload.data.file_url;
-    
-                await axios.put(uploadUrl, profileData.profilePic, {
-                    headers: {
-                        "Content-Type": profileData.profilePic.type,
+                if (serverType === "s3") {
+                    const imageupload = await axios.post(`${API_URL}/api/upload`, {
+                        file_type: profileData.profilePic.type
+                    });
+
+                    const uploadUrl = imageupload.data.upload_url;
+                    fileUrl = imageupload.data.file_url;
+
+                    await axios.put(uploadUrl, profileData.profilePic, {
+                        headers: {
+                            "Content-Type": profileData.profilePic.type,
+                        }
+                    });
+                } else {
+                    // Blossom (default): the fresh nsec isn't persisted as accountInfo yet,
+                    // so sign the upload auth event with it directly. Not available for a
+                    // pending nip-07 key (no nsec here) — falls back to the default pic.
+                    if (newNsec) {
+                        fileUrl = await uploadBlossom(profileData.profilePic, newNsec);
                     }
-                });
-    
+                }
+
                 console.log("✅ Uploaded successfully! Public URL:", fileUrl);
             } else {
                 console.log("ℹ️ No profile pic uploaded — using default.");

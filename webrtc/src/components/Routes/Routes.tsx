@@ -14,9 +14,11 @@ import CGenerateKey from '../Client/Auth/CGenerateKey';
 import CHome from '../Client/Home';
 import Feed from '../Feed/feed';
 import Calendar from '../Client/Calendar/calendar';
+import PaymentReturn from '../Client/Calendar/PaymentReturn';
 import LawyersPage from '../Client/Lawyers/lawyers';
 import LawyerCalendar from '../Admin/Calendar/LawyerCalendar';
 import BookingRequestsPage from '../Admin/Calendar/BookingRequestsPage';
+import BookingDetailPage from '../Admin/Calendar/BookingDetailPage';
 import ApprovalRequests from '../Admin/Approvals/ApprovalRequestsPage';
 import Profile from '../ProfileSettings/Profile';
 import AccountBadgePage from '../Badge/AccountBadgePage';
@@ -56,6 +58,22 @@ function Main() {
           element={
             <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
               <BookingRequestsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/admin/bookings/:id"
+          element={
+            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
+              <BookingDetailPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path='/payment/return'
+          element={
+            <ProtectedRoute fallbackPath='/login' allowedRoles={["client"]}>
+              <PaymentReturn />
             </ProtectedRoute>
           }
         />

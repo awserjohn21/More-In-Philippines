@@ -6,14 +6,16 @@ pub async fn cleanup_expired_invoices(db: Pool<Postgres>) {
     let mut interval = interval(Duration::from_secs(30));
 
     println!("🧹 Cleanup task started - checking every 30 seconds");
-    println!("⏱️  Invoices expire after 5 minutes of inactivity\n");
+    println!("⏱️  Lightning invoices expire after 5 minutes; lawyer on-chain fallback invoices after 24 hours\n");
 
     loop {
         interval.tick().await;
 
+        // Lightning invoices (LUD-21 direct or the — now removed for new rows —
+        // custodial path): unpaid and unforwarded after 5 minutes.
         let result = sqlx::query(
-            "DELETE FROM invoices 
-             WHERE paid = FALSE 
+            "DELETE FROM invoices
+             WHERE paid = FALSE
              AND forwarded_to_lawyer = FALSE
              AND created_at < CURRENT_TIMESTAMP - INTERVAL '5 minutes'
              RETURNING id",
@@ -30,18 +32,48 @@ pub async fn cleanup_expired_invoices(db: Pool<Postgres>) {
             }
             Err(e) => eprintln!("❌ Cleanup error: {:?}", e),
         }
+
+        // Lawyer on-chain fallback invoices: these are marked forwarded_to_lawyer = TRUE
+        // at creation (nothing for the platform to forward), so the query above never
+        // catches an abandoned one. Mirror BTCPay's own 24h on-chain checkout expiry here
+        // so an unpaid address doesn't linger in the table forever.
+        let onchain_result = sqlx::query(
+            "DELETE FROM invoices
+             WHERE paid = FALSE
+             AND lawyer_invoice IS NOT NULL
+             AND verify_url IS NULL
+             AND created_at < CURRENT_TIMESTAMP - INTERVAL '24 hours'
+             RETURNING id",
+        )
+        .fetch_all(&db)
+        .await;
+
+        match onchain_result {
+            Ok(deleted_rows) => {
+                let count = deleted_rows.len();
+                if count > 0 {
+                    println!("🗑️  Deleted {} expired lawyer on-chain fallback invoice(s)", count);
+                }
+            }
+            Err(e) => eprintln!("❌ On-chain fallback cleanup error: {:?}", e),
+        }
     }
 }
 
+/// Lightning invoices expire after 5 minutes; lawyer on-chain fallback invoices (no
+/// BOLT11 to retry — `lawyer_invoice` is repurposed to hold the on-chain address, and
+/// `verify_url` is absent since this isn't the LUD-21 direct path) get a 24h window to
+/// match BTCPay's own on-chain checkout expiry (see `create_onchain_invoice`).
 pub async fn check_expiration(
     db: &Pool<Postgres>,
     invoice_id: i32,
 ) -> Result<(bool, i64), sqlx::Error> {
     let result = sqlx::query(
-        "SELECT 
+        "SELECT
          CAST(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - created_at))/60 AS DOUBLE PRECISION) as age_minutes,
-         CAST(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - created_at)) AS BIGINT) as age_seconds
-         FROM invoices 
+         CAST(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - created_at)) AS BIGINT) as age_seconds,
+         (lawyer_invoice IS NOT NULL AND verify_url IS NULL) as is_onchain_fallback
+         FROM invoices
          WHERE id = $1"
     )
     .bind(invoice_id)
@@ -51,8 +83,11 @@ pub async fn check_expiration(
     if let Some(row) = result {
         let age_mins: f64 = row.get("age_minutes");
         let age_secs: i64 = row.get("age_seconds");
-        let expired = age_mins >= 5.0;
-        let remaining = (5 * 60) - age_secs;
+        let is_onchain_fallback: bool = row.get("is_onchain_fallback");
+
+        let window_minutes: i64 = if is_onchain_fallback { 24 * 60 } else { 5 };
+        let expired = age_mins >= window_minutes as f64;
+        let remaining = (window_minutes * 60) - age_secs;
         Ok((expired, remaining.max(0)))
     } else {
         Ok((true, 0))

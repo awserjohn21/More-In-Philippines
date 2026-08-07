@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE users\n         SET lightning_contact = $1,\n             consultation_fee_sats = COALESCE($2, consultation_fee_sats),\n             onchain_address = COALESCE($3, onchain_address),\n             btcpay_url = $4,\n             btcpay_store_id = $5,\n             btcpay_api_key_enc = COALESCE($6, btcpay_api_key_enc)\n         WHERE id = $7\n         RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int4",
+        "Text",
+        "Text",
+        "Text",
+        "Bytea",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e0cb61f4d456c279cfb29eeada05b0582a527168cd30efc3898b4e45e454c7ae"
+}

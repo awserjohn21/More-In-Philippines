@@ -43,7 +43,6 @@ pub async fn onchain_payment_forwarder(db: Pool<Postgres>) {
               AND forwarded = FALSE
               AND lawyer_amount_sats IS NOT NULL
               AND lawyer_amount_sats > 546
-              AND expires_at > CURRENT_TIMESTAMP
               AND COALESCE(forward_attempts, 0) < 5
             ORDER BY created_at ASC
             LIMIT 10

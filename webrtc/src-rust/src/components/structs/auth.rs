@@ -220,6 +220,9 @@ pub struct UserInfo {
     pub is_super_admin: bool,
     pub rejection_feedback: Option<String>,
     pub profile_pic_url: Option<String>,
+    pub lightning_contact: Option<String>,
+    pub consultation_fee_sats: Option<i32>,
+    pub onchain_address: Option<String>,
 }
 
 /// Request body for approve/reject endpoints. Both fields are optional in the

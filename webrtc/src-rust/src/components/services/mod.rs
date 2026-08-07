@@ -1,5 +1,6 @@
 pub mod account_lifecycle;
 pub mod affidavit_inference;
+pub mod approval_cache;
 pub mod affidavit_processor;
 pub mod audit_log;
 pub mod badge_generator;

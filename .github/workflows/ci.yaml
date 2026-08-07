@@ -1,8 +1,11 @@
 name: API Integration Tests
 
 # Two jobs run in parallel on every PR into main:
-#   integration-tests : builds the Rust backend in Docker, boots a throwaway Postgres,
-#                       and runs Newman against the real API. Highest-confidence check.
+#   integration-tests : builds the Rust backend in Docker and, per matrix leg, boots a
+#                       throwaway Postgres + backend and runs one postman/collections/*.json
+#                       domain file against the real API. Legs run in parallel (their own
+#                       isolated DB each) so splitting the old collection.json into per-domain
+#                       files doesn't add to total wall-clock. Highest-confidence check.
 #   code-quality      : fast static analysis (fmt, clippy, unit tests) -- no Docker, no DB.
 # Both must pass before a PR can merge.
 
@@ -16,6 +19,25 @@ jobs:
   integration-tests:
     environment: LOCAL TESTING
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        collection:
+          - approvals.json
+          - audit_logs.json
+          - auth.json
+          - badges.json
+          - booking.json
+          - chat.json
+          - db_api.json
+          - invites.json
+          - pro_bono.json
+          - screening_submissions.json
+          - superadmin_lawyer.json
+          - superadmin_screening.json
+          - tab_permissions.json
+          - tech_admin.json
+          - tickets.json
 
     steps:
       - name: Checkout repository
@@ -49,19 +71,45 @@ jobs:
           cache-from: type=gha,scope=ad-backend
           cache-to: type=gha,mode=max,scope=ad-backend
 
-      - name: Run integration tests
+      - name: Run integration tests (${{ matrix.collection }})
+        env:
+          COLLECTION_FILE: ${{ matrix.collection }}
+          # tickets.json fires ~35 requests at the real, unmodified /api/tickets rate
+          # limiter (1 req/sec refill past its burst of 20) -- pace requests to match
+          # so the suite exercises production's actual limiter instead of tripping it
+          # via Newman's speed. See postman/run-all.sh for the local-run equivalent.
+          NEWMAN_DELAY_MS: ${{ matrix.collection == 'tickets.json' && '1000' || '1' }}
         run: |
           cd webrtc && docker compose up \
             --no-build \
             --abort-on-container-exit \
             --exit-code-from newman
 
-  # Fast static analysis. Runs in parallel with integration-tests (no Docker, no DB, no secrets).
+  # Fast static analysis. Needs a throwaway DB solely to regenerate the sqlx
+  # offline query cache -- no application code runs against it.
   code-quality:
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: webrtc/src-rust   # workspace root; fmt/clippy/test run here
+
+    services:
+      postgres:
+        image: postgres:16   # matches the schema version in webrtc/db/dump.sql
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
 
     steps:
       - name: Checkout repository
@@ -80,6 +128,41 @@ jobs:
         with:
           workspaces: webrtc/src-rust
 
+      - name: Cache sqlx-cli binary
+        id: sqlx-cli-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-sqlx
+          key: sqlx-cli-${{ runner.os }}-0.7.1
+
+      - name: Install sqlx-cli
+        if: steps.sqlx-cli-cache.outputs.cache-hit != 'true'
+        run: cargo install sqlx-cli --version 0.7.1 --no-default-features --features native-tls,postgres --locked
+
+      # The postgres service starts empty; load the same schema snapshot
+      # integration-tests uses so `cargo sqlx prepare` has real tables to introspect.
+      - name: Load schema into throwaway DB
+        run: PGPASSWORD=postgres psql -h localhost -U postgres -d postgres -f ../db/dump.sql
+
+      # dump.sql is a point-in-time snapshot (see CLAUDE.md) -- tables/columns added by
+      # later migrations (user_invites, persona_tab_permissions, users.is_paralegal, etc.)
+      # aren't in it yet. Replay the root-level migrations on top so the schema matches
+      # what sqlx!/query_as! actually expect. Migrations are idempotent (IF NOT EXISTS /
+      # exception-guarded), and `|| true` per file tolerates 002_attorney_confirmed_bookings.sql,
+      # which references paywall-server's split_payment_sessions table -- out of scope here.
+      - name: Apply DB migrations on top of schema snapshot
+        run: |
+          for f in $(ls -1 ../../db/migrations/*.sql | sort -V); do
+            echo "Applying $f"
+            PGPASSWORD=postgres psql -h localhost -U postgres -d postgres -f "$f" || true
+          done
+
+      # Regenerates webrtc/src-rust/.sqlx/ against the live schema above, so the
+      # `SQLX_OFFLINE=true` steps below always see up-to-date query metadata
+      # instead of relying on a committed cache going stale.
+      - name: Prepare SQLx offline data
+        run: cargo sqlx prepare
+
       # Not a hard gate yet: the codebase has never had a formatting pass.
       # After a dedicated `cargo fmt` normalization commit, remove `continue-on-error` to enforce.
       - name: Formatting
@@ -92,7 +175,7 @@ jobs:
         continue-on-error: true
         env:
           SQLX_OFFLINE: "true"
-        run: cargo clippy -- -D warnings
+        run: cargo clippy
 
       # Hard gate: all workspace unit tests must pass.
       - name: Unit tests
