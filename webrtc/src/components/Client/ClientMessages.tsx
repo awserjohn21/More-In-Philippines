@@ -10,6 +10,7 @@ import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import SendIcon from "@mui/icons-material/Send";
 import ForumOutlinedIcon from "@mui/icons-material/ForumOutlined";
 import AddCommentOutlinedIcon from "@mui/icons-material/AddCommentOutlined";
+import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import api, { extractApiError } from "../Utils/apiClient";
 import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal";
 import { useChat } from "../../hooks/useChat";
@@ -434,12 +435,35 @@ export default function ClientMessages() {
           sx={{
             flex: 1,
             overflowY: "auto",
-            p: 2,
+            px: { xs: 2, sm: 3 },
+            py: 2,
             display: "flex",
             flexDirection: "column",
-            gap: 1.5,
+            gap: 1,
+            bgcolor: "background.default",
           }}
         >
+          <Box sx={{ display: "flex", justifyContent: "center", mb: 1 }}>
+            <Chip
+              icon={<LockOutlinedIcon sx={{ fontSize: "14px !important" }} />}
+              // Deliberately NOT "end-to-end": the server holds the key and can
+              // decrypt for compliance/audit export (message_crypto.rs). Claiming
+              // end-to-end here would misstate real confidentiality to a client
+              // discussing privileged matters. Same wording as the Lawyer View.
+              label="ENCRYPTED AT REST"
+              size="small"
+              sx={{
+                bgcolor: "background.paper",
+                border: "1px solid",
+                borderColor: "divider",
+                color: "text.disabled",
+                fontSize: "0.62rem",
+                letterSpacing: "0.06em",
+                fontWeight: 600,
+              }}
+            />
+          </Box>
+
           {isLoading && <CircularProgress size={24} sx={{ alignSelf: "center", mt: 2 }} />}
           {messages.map((msg) => {
             const isMine = resolvedPeerId ? msg.sender_user_id !== resolvedPeerId : true;
@@ -448,17 +472,29 @@ export default function ClientMessages() {
                 key={msg.id}
                 sx={{
                   alignSelf: isMine ? "flex-end" : "flex-start",
-                  maxWidth: "75%",
-                  p: 1.5,
-                  borderRadius: 1.5,
-                  bgcolor: isMine ? "primary.main" : "action.hover",
-                  color: isMine ? "primary.contrastText" : "text.primary",
+                  maxWidth: "72%",
+                  px: 2,
+                  py: 1.25,
+                  // Champagne bubble for own messages and a tail on the sender's
+                  // side — same treatment as the Lawyer View's Messages tab.
+                  borderRadius: isMine ? "18px 18px 4px 18px" : "18px 18px 18px 4px",
+                  bgcolor: isMine ? "brand.gold" : "background.paper",
+                  color: "text.primary",
+                  boxShadow: "0 1px 2px rgba(0,0,0,0.08)",
+                  wordBreak: "break-word",
                 }}
               >
-                <Typography variant="body2" sx={{ wordBreak: "break-word" }}>
-                  {msg.body}
-                </Typography>
-                <Typography variant="caption" sx={{ display: "block", mt: 0.5, opacity: 0.7 }}>
+                <Typography variant="body2">{msg.body}</Typography>
+                <Typography
+                  variant="caption"
+                  sx={{
+                    display: "block",
+                    mt: 0.5,
+                    textAlign: "right",
+                    color: "text.disabled",
+                    fontSize: "0.68rem",
+                  }}
+                >
                   {formatTimestamp(msg.created_at)}
                 </Typography>
               </Box>
@@ -474,6 +510,7 @@ export default function ClientMessages() {
               placeholder="Type a message..."
               value={replyText}
               onChange={(e) => setReplyText(e.target.value)}
+              sx={{ "& .MuiOutlinedInput-root": { borderRadius: 2, bgcolor: "action.hover" } }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
