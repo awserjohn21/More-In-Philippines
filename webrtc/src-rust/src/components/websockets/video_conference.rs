@@ -29,6 +29,10 @@ pub struct WebSocketManager {
     host_peers: Arc<Mutex<HashMap<String, String>>>,
     /// Active screen shares per room: room_id → raw screen-share-start JSON. Cleared on stop.
     screen_shares: Arc<Mutex<HashMap<String, String>>>,
+    /// When the host went absent, per room. Set on host departure (explicit Leave, tab
+    /// close, crash — all land in UnregisterSession), cleared when the host rejoins.
+    /// A room lingering here past HOST_ABSENCE_GRACE has its session ended by the sweep.
+    host_absent_since: Arc<Mutex<HashMap<String, Instant>>>,
     /// Shared database pool used to persist denormalized live occupancy.
     db_pool: PgPool,
 }
@@ -42,12 +46,28 @@ impl WebSocketManager {
             pending: Arc::new(Mutex::new(HashMap::new())),
             host_peers: Arc::new(Mutex::new(HashMap::new())),
             screen_shares: Arc::new(Mutex::new(HashMap::new())),
+            host_absent_since: Arc::new(Mutex::new(HashMap::new())),
             db_pool,
         }
     }
 }
 
 const MAX_ROOM_USERS: usize = 5;
+
+/// How long a session survives after the host leaves before the server ends it.
+///
+/// "Leave Call" is deliberately temporary: the lawyer can step out and rejoin, and
+/// clients stay in the room meanwhile to finish session business — notably downloading
+/// documents created during the call. Only an explicit "End Session", or this window
+/// elapsing, actually ends the session. Override with `SESSION_HOST_GRACE_SECS`.
+fn host_absence_grace() -> Duration {
+    Duration::from_secs(
+        std::env::var("SESSION_HOST_GRACE_SECS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(3600),
+    )
+}
 
 /// Server-to-client ping cadence. Browser WebSocket responds to Ping frames automatically.
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(20);
@@ -97,6 +117,99 @@ pub async fn reconcile_room_presence_on_startup(pool: &PgPool) -> Result<u64, sq
 }
 
 impl WebSocketManager {
+    /// Tears a session down: broadcasts `session-ended` to everyone still in the room,
+    /// drops the room and its host/absence bookkeeping, and reconciles the DB count.
+    ///
+    /// Shared by the host's explicit "End Session" and by the host-absence sweep, so the
+    /// two cannot drift into ending sessions differently. Authorization is the caller's
+    /// job — the `EndSession` handler checks the sender is the host; the sweep has no
+    /// sender to check, since it fires precisely because the host is gone.
+    fn end_session_for_room(&self, room_id: &str, source: &str) {
+        let peer_ids_in_room: Vec<String> = {
+            let mut rooms = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
+            let ids = rooms.get(room_id)
+                .map(|r| r.keys().cloned().collect())
+                .unwrap_or_default();
+            rooms.remove(room_id);
+            ids
+        };
+
+        {
+            let mut host_peers = self.host_peers.lock().unwrap_or_else(|p| p.into_inner());
+            host_peers.remove(room_id);
+        }
+
+        {
+            let mut absent = self
+                .host_absent_since
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            absent.remove(room_id);
+        }
+
+        let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+        let session_ended_content = json!({ "type": "session-ended" }).to_string();
+
+        for peer_id in &peer_ids_in_room {
+            if let Some(addr) = sessions.get(peer_id) {
+                let _ = addr.try_send(WebRTCMessage {
+                    from: "server".to_string(),
+                    to: Some(peer_id.clone()),
+                    room_id: room_id.to_string(),
+                    content: session_ended_content.clone(),
+                });
+            }
+        }
+
+        drop(sessions);
+
+        // Decrement DB count for each peer that was removed from the room.
+        let peer_count = peer_ids_in_room.len() as i32;
+        if peer_count > 0 {
+            let pool = self.db_pool.clone();
+            let room_id_for_sync = room_id.to_string();
+            let source = source.to_string();
+            actix_web::rt::spawn(async move {
+                adjust_room_presence(pool, &room_id_for_sync, -peer_count, &source).await;
+            });
+        }
+
+        info!(
+            room_id,
+            peer_count, source, "[session] session-ended broadcast complete"
+        );
+    }
+
+    /// Ends any session whose host has been absent longer than the grace window.
+    ///
+    /// "Leave Call" is temporary by design — the lawyer may step out and rejoin, and
+    /// clients stay meanwhile to finish session business such as downloading documents.
+    /// This is the backstop for the host who never returns, so clients get an end card
+    /// instead of waiting in the room indefinitely.
+    fn expire_absent_host_sessions(&self) {
+        let grace = host_absence_grace();
+        let expired: Vec<String> = {
+            let absent = self
+                .host_absent_since
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            absent
+                .iter()
+                .filter(|(_, since)| since.elapsed() >= grace)
+                .map(|(room_id, _)| room_id.clone())
+                .collect()
+        };
+
+        for room_id in expired {
+            info!(
+                room_id,
+                grace_secs = grace.as_secs(),
+                "[session] host absent past grace window — ending session"
+            );
+            self.end_session_for_room(&room_id, "host-absence-timeout");
+        }
+    }
+
     /// Zeroes out DB `user_count` for any room that has no active in-memory sessions.
     ///
     /// Called on startup and every 60 s to heal counts left behind by crashes,
@@ -138,6 +251,7 @@ impl Actor for WebSocketManager {
         self.reconcile_stale_counts();
         ctx.run_interval(Duration::from_secs(60), |act, _| {
             act.reconcile_stale_counts();
+            act.expire_absent_host_sessions();
         });
     }
 }
@@ -357,6 +471,13 @@ impl Handler<RegisterSession> for WebSocketManager {
         if is_admin {
             let mut host_peers = self.host_peers.lock().unwrap_or_else(|p| p.into_inner());
             host_peers.insert(msg.room_id.clone(), msg.id.clone());
+            drop(host_peers);
+            // Host is back inside the grace window — stop the expiry clock so the
+            // sweep leaves this session alone.
+            self.host_absent_since
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .remove(&msg.room_id);
         }
 
         if is_new_peer {
@@ -534,6 +655,13 @@ impl Handler<UnregisterSession> for WebSocketManager {
                 if host_peers.get(&msg.room_id).map(|h| h == &msg.id).unwrap_or(false) {
                     host_peers.remove(&msg.room_id);
                     was_host = true;
+                    // Start the grace clock. The session stays alive so clients can finish
+                    // session business (downloading documents) and the host can rejoin;
+                    // the sweep ends it if they never do.
+                    self.host_absent_since
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .insert(msg.room_id.clone(), Instant::now());
                 }
             }
 
@@ -716,47 +844,7 @@ impl Handler<EndSession> for WebSocketManager {
 
         info!(peer_id = from_id, room_id = msg.room_id, "[session] ending session for all participants");
 
-        let peer_ids_in_room: Vec<String> = {
-            let mut rooms = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
-            let ids = rooms.get(&msg.room_id)
-                .map(|r| r.keys().cloned().collect())
-                .unwrap_or_default();
-            rooms.remove(&msg.room_id);
-            ids
-        };
-
-        {
-            let mut host_peers = self.host_peers.lock().unwrap_or_else(|p| p.into_inner());
-            host_peers.remove(&msg.room_id);
-        }
-
-        let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
-        let session_ended_content = json!({ "type": "session-ended" }).to_string();
-
-        for peer_id in &peer_ids_in_room {
-            if let Some(addr) = sessions.get(peer_id) {
-                let _ = addr.try_send(WebRTCMessage {
-                    from: "server".to_string(),
-                    to: Some(peer_id.clone()),
-                    room_id: msg.room_id.clone(),
-                    content: session_ended_content.clone(),
-                });
-            }
-        }
-
-        drop(sessions);
-
-        // Decrement DB count for each peer that was removed from the room.
-        let peer_count = peer_ids_in_room.len() as i32;
-        if peer_count > 0 {
-            let pool = self.db_pool.clone();
-            let room_id_for_sync = msg.room_id.clone();
-            actix_web::rt::spawn(async move {
-                adjust_room_presence(pool, &room_id_for_sync, -peer_count, "ws-end-session").await;
-            });
-        }
-
-        info!(room_id = msg.room_id, peer_count, "[session] session-ended broadcast complete");
+        self.end_session_for_room(&msg.room_id, "ws-end-session");
     }
 }
 
