@@ -34,49 +34,9 @@ A quick note on BOLT12: base BOLT12 (offers / invoice_request / invoice) does **
 
 ---
 
-## Tier 2: NIP-57 zap receipts (`kind 9735`)
+## Tier 2: NWC (Nostr Wallet Connect / NIP-47)
 
-**Mechanism:** NIP-57 is a Nostr protocol for "zaps" — Lightning payments tied to a Nostr identity via signed events. Critically, the verification work here is done entirely by the **payee's own LNURL-pay backend**, not by anything the payer's wallet does. MIL - Online already stores every lawyer's Nostr identity (`users.npub`, used for profile/auth per the "Why Nostr?" section of the root `CLAUDE.md`), so this tier needs **zero extra lawyer setup** — unlike NWC below, which requires the lawyer to generate and paste a connection string.
-
-The flow, end to end:
-
-1. **Capability check.** When MIL - Online fetches LNURL-pay metadata for the lawyer's wallet (the same request that reveals a LUD-21 `verify` field), a NIP-57-capable wallet additionally advertises:
-   ```json
-   {
-     "callback": "https://walletofsatoshi.com/api/v1/lnurl/pay/callback/...",
-     "allowsNostr": true,
-     "nostrPubkey": "<hex pubkey the wallet signs receipts with>"
-   }
-   ```
-2. **Zap request (`kind 9734`).** MIL - Online builds and signs a small Nostr event addressed to the lawyer (`p` tag = lawyer's hex pubkey, plus an `amount` tag in msats and a `relays` tag listing where the receipt should be published), then appends it — URL-encoded — as `&nostr=<event>` on the LNURL callback request. The signing key doesn't need to be a real/stable identity: NIP-57 only requires *a* validly signed request event, since MIL - Online only relies on this tier for its receipt guarantee, not any "who zapped" social meaning. Because this is embedded in the callback, the resulting BOLT11's `description_hash` binds it to this specific zap request — the invoice is provably "the one this zap asked for."
-3. **Client pays normally.** The BOLT11 returned is a completely ordinary Lightning invoice from the payer's point of view — any wallet can pay it, no special zap support needed on the payer side.
-4. **Zap receipt (`kind 9735`).** On settlement, the **wallet's own backend** (WoS's, in this case) signs and publishes a kind 9735 event to the relays named in the zap request. Per NIP-57, this receipt carries:
-   - a `description` tag containing the original zap request's JSON (so it's traceable back to step 2),
-   - a `bolt11` tag containing the exact invoice that was paid,
-   - a `p` tag pointing at the lawyer (the zap's intended recipient),
-   - and is signed by the wallet's own key — the same `nostrPubkey` advertised in step 1, not the lawyer's own key and not MIL - Online's signing key from step 2.
-5. **Verification.** MIL - Online fetches kind 9735 events tagging the lawyer's pubkey from those relays and, for each candidate, checks: (a) the receipt's signer matches the `nostrPubkey` captured in step 1, (b) the event's signature is valid, and (c) the `bolt11` tag parses to the same cryptographic `payment_hash` as the invoice MIL - Online minted. This is the same **exact-hash match guarantee** LUD-21 `verify` and NWC's `lookup_invoice` both provide — just sourced from a signed, relay-published event instead of an HTTP call or a wallet RPC call.
-
-**Requirements:**
-- The payee's LNURL-pay backend must implement NIP-57 (`allowsNostr: true` + `nostrPubkey`) — a server-side feature, same as LUD-21.
-- The lawyer needs an `npub` on file — already true for every lawyer in MIL - Online today.
-- Requested-relay and read-relay sets must overlap, same relay-consistency caveat that already applies to publishing lawyer Nostr profiles elsewhere in this codebase.
-
-**Known implementers:**
-- **Wallet of Satoshi** — confirmed. This is the wallet that motivated adding this tier: WoS supports neither LUD-21 nor NWC (see Tier 4), but it *is* on every independent zap-compatible wallet list, alongside Alby and Stacker News.
-- **Alby / getalby.com addresses** — zap-compatible in addition to its LUD-21 support.
-- **Stacker News** — zap receipts are core to its tipping mechanic.
-- Any other lightning-address backend that advertises `allowsNostr` in its LNURL-pay metadata.
-
-**Trust boundary worth calling out explicitly:** the zap receipt's signature is only as trustworthy as the wallet issuing it. For a custodial, closed-source wallet like WoS, you're trusting that WoS's backend only ever publishes a 9735 on genuine invoice settlement — the standard trust model for every custodial NIP-57 wallet, but categorically different from BTCPay (Tier 1) where MIL - Online's own lawyer controls the whole settlement path end-to-end, or from a self-custodied node. This is the same class of trust MIL - Online already accepts for any custodial wallet's `verify` URL or NWC response; NIP-57 doesn't make it better or worse, just adds another path with the identical trust shape.
-
-**Gap:** Anyone whose wallet doesn't advertise `allowsNostr` at all gets nothing from this tier — same shape of gap as LUD-21, just a different capability flag.
-
-**Implementation gotcha (learned the hard way):** if you're polling relays yourself with `nostr-sdk`, watch out for `Client::connect()`'s default `connection_timeout: None` — its own docs say this makes the client "try to connect to relay without waiting," i.e. it kicks off a background reconnect loop and returns almost immediately, often *before* any relay connection is actually established. A `get_events_of` call right after can silently return zero events even though the receipt is genuinely sitting on the relay, because the fetch raced the WebSocket handshake. Building the client with an explicit `connection_timeout` (e.g. `Options::new().connection_timeout(Some(Duration::from_secs(8)))` + `Client::with_opts`) makes `connect()` actually block per-relay until connected (or that timeout elapses) before you query — worth checking for on any one-shot connect-fetch-disconnect polling pattern, since it fails silently rather than erroring.
-
----
-
-## Tier 3: NWC (Nostr Wallet Connect / NIP-47)
+**Why NWC now comes before NIP-57:** Both tiers can offer the same exact-hash confirmation guarantee, but they differ sharply in privacy. NIP-47 (NWC) requests and responses — kind `23194` (request) and kind `23195` (response) — are NIP-04/NIP-44 **encrypted end-to-end** between MIL - Online and the lawyer's wallet service; a relay operator or anyone else reading the relay sees only that two pubkeys exchanged an opaque encrypted payload, nothing about the invoice, amount, or payment status. NIP-57, by contrast, is **plaintext by protocol design**: the zap request (kind `9734`) and zap receipt (kind `9735`) are signed but *unencrypted* events, broadcast to whatever relays are named in the request — anyone with read access can see the full BOLT11 invoice, the derivable payment amount, the lawyer's pubkey, and any comment text (see "Problem A" in `docs/mil-online-storage-architecture.md`). Since both tiers require the same lawyer capability check and NWC is strictly more private when available, the cascade now tries NWC first and only falls to the necessarily-public NIP-57 tier when the lawyer has no NWC connection configured.
 
 **Mechanism:** The payee grants MIL - Online a scoped, revocable connection to their own wallet over an encrypted Nostr relay channel. MIL - Online can then directly call:
 
@@ -122,6 +82,50 @@ Zeus needing to "connect to" Alby Hub is structurally identical to a storefront 
 
 ---
 
+## Tier 3: NIP-57 zap receipts (`kind 9735`)
+
+**Tried only when NWC isn't configured for the lawyer** — see the privacy reasoning at the top of Tier 2 above for why NWC is preferred when both are available.
+
+**Mechanism:** NIP-57 is a Nostr protocol for "zaps" — Lightning payments tied to a Nostr identity via signed events. Critically, the verification work here is done entirely by the **payee's own LNURL-pay backend**, not by anything the payer's wallet does. MIL - Online already stores every lawyer's Nostr identity (`users.npub`, used for profile/auth per the "Why Nostr?" section of the root `CLAUDE.md`), so this tier needs **zero extra lawyer setup** — unlike NWC below, which requires the lawyer to generate and paste a connection string.
+
+The flow, end to end:
+
+1. **Capability check.** When MIL - Online fetches LNURL-pay metadata for the lawyer's wallet (the same request that reveals a LUD-21 `verify` field), a NIP-57-capable wallet additionally advertises:
+   ```json
+   {
+     "callback": "https://walletofsatoshi.com/api/v1/lnurl/pay/callback/...",
+     "allowsNostr": true,
+     "nostrPubkey": "<hex pubkey the wallet signs receipts with>"
+   }
+   ```
+2. **Zap request (`kind 9734`).** MIL - Online builds and signs a small Nostr event addressed to the lawyer (`p` tag = lawyer's hex pubkey, plus an `amount` tag in msats and a `relays` tag listing where the receipt should be published), then appends it — URL-encoded — as `&nostr=<event>` on the LNURL callback request. The signing key doesn't need to be a real/stable identity: NIP-57 only requires *a* validly signed request event, since MIL - Online only relies on this tier for its receipt guarantee, not any "who zapped" social meaning. Because this is embedded in the callback, the resulting BOLT11's `description_hash` binds it to this specific zap request — the invoice is provably "the one this zap asked for."
+3. **Client pays normally.** The BOLT11 returned is a completely ordinary Lightning invoice from the payer's point of view — any wallet can pay it, no special zap support needed on the payer side.
+4. **Zap receipt (`kind 9735`).** On settlement, the **wallet's own backend** (WoS's, in this case) signs and publishes a kind 9735 event to the relays named in the zap request. Per NIP-57, this receipt carries:
+   - a `description` tag containing the original zap request's JSON (so it's traceable back to step 2),
+   - a `bolt11` tag containing the exact invoice that was paid,
+   - a `p` tag pointing at the lawyer (the zap's intended recipient),
+   - and is signed by the wallet's own key — the same `nostrPubkey` advertised in step 1, not the lawyer's own key and not MIL - Online's signing key from step 2.
+5. **Verification.** MIL - Online fetches kind 9735 events tagging the lawyer's pubkey from those relays and, for each candidate, checks: (a) the receipt's signer matches the `nostrPubkey` captured in step 1, (b) the event's signature is valid, and (c) the `bolt11` tag parses to the same cryptographic `payment_hash` as the invoice MIL - Online minted. This is the same **exact-hash match guarantee** LUD-21 `verify` and NWC's `lookup_invoice` both provide — just sourced from a signed, relay-published event instead of an HTTP call or a wallet RPC call.
+
+**Requirements:**
+- The payee's LNURL-pay backend must implement NIP-57 (`allowsNostr: true` + `nostrPubkey`) — a server-side feature, same as LUD-21.
+- The lawyer needs an `npub` on file — already true for every lawyer in MIL - Online today.
+- Requested-relay and read-relay sets must overlap, same relay-consistency caveat that already applies to publishing lawyer Nostr profiles elsewhere in this codebase.
+
+**Known implementers:**
+- **Wallet of Satoshi** — confirmed. This is the wallet that motivated adding this tier: WoS supports neither LUD-21 nor NWC (see Tier 2), but it *is* on every independent zap-compatible wallet list, alongside Alby and Stacker News.
+- **Alby / getalby.com addresses** — zap-compatible in addition to its LUD-21 support.
+- **Stacker News** — zap receipts are core to its tipping mechanic.
+- Any other lightning-address backend that advertises `allowsNostr` in its LNURL-pay metadata.
+
+**Trust boundary worth calling out explicitly:** the zap receipt's signature is only as trustworthy as the wallet issuing it. For a custodial, closed-source wallet like WoS, you're trusting that WoS's backend only ever publishes a 9735 on genuine invoice settlement — the standard trust model for every custodial NIP-57 wallet, but categorically different from BTCPay (Tier 1) where MIL - Online's own lawyer controls the whole settlement path end-to-end, or from a self-custodied node. This is the same class of trust MIL - Online already accepts for any custodial wallet's `verify` URL or NWC response; NIP-57 doesn't make it better or worse, just adds another path with the identical trust shape.
+
+**Gap:** Anyone whose wallet doesn't advertise `allowsNostr` at all gets nothing from this tier — same shape of gap as LUD-21, just a different capability flag.
+
+**Implementation gotcha (learned the hard way):** if you're polling relays yourself with `nostr-sdk`, watch out for `Client::connect()`'s default `connection_timeout: None` — its own docs say this makes the client "try to connect to relay without waiting," i.e. it kicks off a background reconnect loop and returns almost immediately, often *before* any relay connection is actually established. A `get_events_of` call right after can silently return zero events even though the receipt is genuinely sitting on the relay, because the fetch raced the WebSocket handshake. Building the client with an explicit `connection_timeout` (e.g. `Options::new().connection_timeout(Some(Duration::from_secs(8)))` + `Client::with_opts`) makes `connect()` actually block per-relay until connected (or that timeout elapses) before you query — worth checking for on any one-shot connect-fetch-disconnect polling pattern, since it fails silently rather than erroring.
+
+---
+
 ## Tier 4: Manual fallback (preimage paste → screenshot)
 
 **Mechanism:** Nothing cryptographic or automatic. The payee copies the preimage shown in their wallet's payment history and pastes it for manual matching against the invoice's payment hash (SHA256(preimage) == payment_hash). If the wallet doesn't even expose the preimage clearly, it degrades further to a screenshot of the completed payment.
@@ -129,12 +133,33 @@ Zeus needing to "connect to" Alby Hub is structurally identical to a storefront 
 **Requirements:** None on the payee's backend — this is the tier you fall to when nothing else is available.
 
 **Applies to:**
-- **Wallet of Satoshi** — no LUD-21, no NWC, no BOLT12. WoS *does* qualify for Tier 2 (NIP-57 zaps, see above), which is why it's no longer the automatic floor case it once was — this manual tier now only applies if the wallet's NIP-57 support is ever unavailable (e.g. the wallet stops advertising `allowsNostr`, or a zap receipt never arrives within the invoice's expiry window).
+- **Wallet of Satoshi** — no LUD-21, no NWC, no BOLT12. WoS *does* qualify for Tier 3 (NIP-57 zaps, see above), which is why it's no longer the automatic floor case it once was — this manual tier now only applies if the wallet's NIP-57 support is ever unavailable (e.g. the wallet stops advertising `allowsNostr`, or a zap receipt never arrives within the invoice's expiry window).
 - **Strike** — historically had no LNURL implementation at all; worth re-confirming current state but assume manual until proven otherwise.
 - **Muun** — deprioritized project, minimal LNURL beyond basic send.
 - **BlueWallet (LN mode)** — basic LNURL-pay sending only.
 
 **Caveat:** Preimage-paste still requires the lawyer to do something after every payment. It's better than a screenshot (machine-checkable via hash comparison) but it's still manual and still trusts the lawyer to actually do it and do it honestly-ish (a lawyer could paste a fake string, though a wrong preimage fails the hash check trivially, so the failure mode is "didn't bother" more than "successfully lied").
+
+---
+
+## Privacy hardening: private relays for NIP-47 and NIP-57
+
+Even where content is encrypted (NIP-47) or the exact-hash guarantee holds (both tiers), relay choice still matters: public relays expose *metadata* (which pubkeys talked, when, how often) for NWC, and expose the *full plaintext payment* for NIP-57. Routing either protocol's traffic through a private, access-controlled relay closes that gap.
+
+**For NIP-47 (NWC):** the relay is chosen by the lawyer's own wallet service, encoded in the `relay=` parameter of the NWC connection string they generate and paste into MIL - Online's Wallet settings — MIL - Online cannot change this on their behalf. Recommend pointing their NWC-capable wallet (e.g. a self-hosted Alby Hub instance) at a private relay instead of a public default.
+
+**For NIP-57 (zaps):** MIL - Online constructs and signs the zap request itself (`nip57_service::build_zap_request`, `webrtc/src-rust/paywall/src/services/nip57.rs`), and currently hardcodes `DEFAULT_RELAYS` to public relays (`relay.damus.io`, `relay.snort.social`, `relay.primal.net`, `nos.lol`, `relay.nostr.band`). This is within MIL - Online's own control — the `relays` tag on the zap request could point at a private relay instead. **Known limitation:** not every wallet's LNURL backend honors the requested `relays` tag; some hardcode their own default relay set for publishing receipts, so this reduces exposure but doesn't eliminate it — LUD-21 and NWC should still be preferred over NIP-57 whenever available, which the tier order above now reflects.
+
+**How to obtain a private relay, cheaply:**
+
+| Option | Cost | Notes |
+|---|---|---|
+| Self-host `strfry` or `nostr-rs-relay` on a small VPS (Hetzner, DigitalOcean, Netcup) | ~$5/month | Full control; enable **NIP-42 auth** to require both MIL - Online's backend and the lawyer's wallet/LNURL service to authenticate before read *or* write, so no outside party can even subscribe. A 1GB RAM VPS is enough for this traffic volume. |
+| Self-host on hardware already owned (Raspberry Pi, home server, Umbrel/Start9 node) | ~$0 (electricity only) | Same software, no recurring hosting cost; requires port-forwarding/dynamic DNS or a tunnel for external reachability. |
+| Managed private-relay hosting (e.g. NostrRelay.com-style services) | Often free tier, low-cost paid tiers | Handles TLS/reverse-proxy/uptime; whitelists by pubkey without needing your own ops work. |
+| Serverless relay (e.g. a Cloudflare Workers–based relay) | Near-$0 at low request volume | Supports pubkey allowlisting; good fit for the low, bursty traffic pattern of per-invoice zap receipts and NWC lookups. |
+
+Whichever option is chosen, enable **NIP-42** (`AUTH`) so the relay only accepts connections from authenticated, whitelisted pubkeys — this is what actually prevents public read/write, not just relay obscurity. A single small private relay can serve both the NIP-47 and NIP-57 use cases at once, since both just need "a relay only trusted parties can read from and write to."
 
 ---
 
@@ -163,21 +188,21 @@ The tiers below reflect the corrected understanding that "BOLT12 support" alone 
 | **Zaprite** | Built specifically around LNURL-verify |
 | **LNbits** | Backend/extension-dependent — don't assume |
 
-### Tier 3: NIP-57 zap receipts (no BOLT12 or LUD-21 needed)
-
-| Wallet/Service | Notes |
-|---|---|
-| **Wallet of Satoshi** | Confirmed `allowsNostr` support — this is what lifts WoS out of the manual-only tier |
-| **Alby (getalby.com addresses)** | Zap-compatible in addition to its LUD-21 support above |
-| **Stacker News** | Zap receipts are core to its own tipping mechanic |
-
-### Tier 4: NWC only (no BOLT12 receive confirmed)
+### Tier 3: NWC only (no BOLT12 receive confirmed)
 
 | Wallet/Service | Notes |
 |---|---|
 | **Mutiny Wallet** | Native NWC, no BOLT12 confirmed |
 | **LNbits** | NWC extension available, separate from its LUD-21 status above |
 | **Zeus (LND backend)** | Gains NWC-equivalent access only via a paired service like Alby Hub — Zeus itself still has no independent ledger |
+
+### Tier 4: NIP-57 zap receipts (no BOLT12, LUD-21, or NWC needed)
+
+| Wallet/Service | Notes |
+|---|---|
+| **Wallet of Satoshi** | Confirmed `allowsNostr` support — this is what lifts WoS out of the manual-only tier |
+| **Alby (getalby.com addresses)** | Zap-compatible in addition to its LUD-21 support above |
+| **Stacker News** | Zap receipts are core to its own tipping mechanic |
 
 ### Tier 5: Manual verification only
 
@@ -197,7 +222,7 @@ At lawyer intake, determine which tier applies before deciding what your booking
 
 1. **Ask what they receive Lightning payments with.**
 2. **If BTCPay Server:** confirm version ≥ 2.3.9 → LUD-21 available; also check Greenfield API access, which is a superset of LUD-21 for your own integration purposes.
-3. **If the wallet's LNURL-pay metadata advertises `allowsNostr`** (e.g. Wallet of Satoshi, Alby, Stacker News): nothing further to ask — NIP-57 zap verification works automatically as long as the lawyer has an `npub` on file, which every lawyer already does.
-4. **If Alby Hub, Mutiny, Coinos, LNbits, or Zeus-connected-to-one-of-these:** request a read-only NWC connection string scoped to `lookup_invoice` + `list_transactions` only.
+3. **If Alby Hub, Mutiny, Coinos, LNbits, or Zeus-connected-to-one-of-these:** request a read-only NWC connection string scoped to `lookup_invoice` + `list_transactions` only — preferred over NIP-57 below since NWC traffic is encrypted end-to-end (see the privacy note in Tier 2 above), and recommend they point their wallet service at a private relay rather than a public default while you're at it (see "Privacy hardening" above).
+4. **If the wallet's LNURL-pay metadata advertises `allowsNostr`** (e.g. Wallet of Satoshi, Alby, Stacker News) and no NWC connection was set up in step 3: nothing further to ask — NIP-57 zap verification works automatically as long as the lawyer has an `npub` on file, which every lawyer already does.
 5. **If Strike, Muun, BlueWallet, or unknown:** fall back to preimage-paste as the working floor, with screenshot as the last resort only.
 6. **Re-check periodically** — wallet feature support changes fast (BTCPay only added LUD-21 in 2026; Alby Hub's BOLT12 support is version-gated; a wallet could add or drop `allowsNostr` at any time). Treat any hardcoded capability list as a snapshot, not a permanent fact.

@@ -37,9 +37,9 @@ impl NwcInfo {
 async fn connect(connection_uri: &str) -> Result<NWC, String> {
     let uri = NostrWalletConnectURI::from_str(connection_uri.trim())
         .map_err(|e| format!("Invalid NWC connection string: {}", e))?;
-    NWC::new(uri)
-        .await
-        .map_err(|e| format!("Could not connect to NWC wallet: {}", e))
+    // NWC::new is synchronous as of nwc 0.35 — it connects lazily on the first request
+    // instead of eagerly during construction (unlike the 0.30 API this replaced).
+    Ok(NWC::new(uri))
 }
 
 /// Connects and reads the wallet's advertised NIP-47 methods. Used by `/probe-nwc` to
@@ -92,8 +92,8 @@ pub async fn nwc_find_offer_payment(
 
     let txs = client
         .list_transactions(ListTransactionsRequestParams {
-            from: Some(since_unix),
-            until: Some(until_unix),
+            from: Some(since_unix.into()),
+            until: Some(until_unix.into()),
             limit: None,
             offset: None,
             unpaid: Some(false),
