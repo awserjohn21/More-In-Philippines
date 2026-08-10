@@ -52,12 +52,31 @@ pub async fn get_user_info(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
         ApiError::Db(e)
     })?;
 
-    // Merge the BTCPay fields onto the serialized UserInfo without changing its struct.
+    // Practice areas for the Account settings tab, which must treat the DB (not the lawyer's
+    // Nostr `specialization` field) as the source of truth. Fetched separately for the same
+    // reason as btcpay above — UserInfo is shared with other callers that don't need this.
+    let practice_areas = sqlx::query!(
+        "SELECT practice_area FROM lawyer_practice_areas WHERE lawyer_id = $1 ORDER BY practice_area",
+        user.id
+    )
+    .fetch_all(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to fetch user practice areas");
+        ApiError::Db(e)
+    })?
+    .into_iter()
+    .map(|row| row.practice_area)
+    .collect::<Vec<String>>();
+
+    // Merge the BTCPay fields and practice areas onto the serialized UserInfo without
+    // changing its struct.
     let mut user_json = serde_json::to_value(&user).unwrap_or_else(|_| serde_json::json!({}));
     if let Some(obj) = user_json.as_object_mut() {
         obj.insert("btcpay_url".into(), serde_json::json!(btcpay.btcpay_url));
         obj.insert("btcpay_store_id".into(), serde_json::json!(btcpay.btcpay_store_id));
         obj.insert("btcpay_configured".into(), serde_json::json!(btcpay.btcpay_configured));
+        obj.insert("practice_areas".into(), serde_json::json!(practice_areas));
     }
 
     Ok(HttpResponse::Ok().json(serde_json::json!({ "user": user_json })))

@@ -69,6 +69,7 @@ function Profile() {
                 setBtcpayUrl(user.btcpay_url ?? "");
                 setBtcpayStoreId(user.btcpay_store_id ?? "");
                 setBtcpayConfigured(Boolean(user.btcpay_configured));
+                setPracticeAreas(Array.isArray(user.practice_areas) ? user.practice_areas : []);
 
                 const userNpub = db_result.data.user.npub;
                 setNpub(userNpub);
@@ -83,7 +84,6 @@ function Profile() {
                 setBio(metadata?.about || "");
                 setLnUrl(metadata?.lud16 || "");
                 setAddress(metadata?.address || "");
-                setPracticeAreas(Array.isArray(metadata?.specialization) ? metadata.specialization : []);
                 setName(username);
                 setPicture(profilePic);
                 setPreview(profilePic);
