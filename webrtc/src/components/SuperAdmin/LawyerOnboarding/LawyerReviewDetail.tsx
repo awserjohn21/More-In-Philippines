@@ -18,6 +18,7 @@ import ZoomInIcon from "@mui/icons-material/ZoomIn";
 import ZoomOutIcon from "@mui/icons-material/ZoomOut";
 import api from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
+import { lastActiveLabel } from "./lastActive";
 
 interface SubmissionHistoryItem {
   id: number;
@@ -43,6 +44,8 @@ interface LawyerDetail {
   classification_label: string | null;
   classification_confidence: number | null;
   created_at: string | null;
+  account_created_at: string | null;
+  last_login_at: string | null;
   submission_id: number | null;
   submission_status: string | null;
   profile_pic_url: string | null;
@@ -327,7 +330,7 @@ function LawyerReviewDetail() {
               </Typography>
             </Box>
             <Divider />
-            <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 2 }}>
+            <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 2 }}>
               <Box>
                 <Typography variant="caption" color="text.secondary">Country</Typography>
                 <Typography variant="body2">{lawyer.country ?? "—"}</Typography>
@@ -336,6 +339,12 @@ function LawyerReviewDetail() {
                 <Typography variant="caption" color="text.secondary">Submitted</Typography>
                 <Typography variant="body2">
                   {lawyer.created_at ? new Date(lawyer.created_at).toLocaleDateString() : "—"}
+                </Typography>
+              </Box>
+              <Box>
+                <Typography variant="caption" color="text.secondary">Last Active</Typography>
+                <Typography variant="body2">
+                  {lastActiveLabel(lawyer.last_login_at, lawyer.account_created_at)}
                 </Typography>
               </Box>
             </Box>

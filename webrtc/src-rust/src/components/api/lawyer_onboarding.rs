@@ -44,6 +44,8 @@ pub async fn list_pending(
             u.rejection_feedback,
             u.reviewed_at,
             u.profile_pic_url,
+            u.created_at AS account_created_at,
+            u.last_login_at,
             s.full_name,
             s.country,
             s.lawyer_registry_website,
@@ -90,7 +92,8 @@ pub async fn get_detail(
     let npub = path.into_inner();
 
     let user_row = sqlx::query!(
-        "SELECT id, npub, approval_status, rejection_feedback, reviewed_at, profile_pic_url
+        "SELECT id, npub, approval_status, rejection_feedback, reviewed_at, profile_pic_url,
+                created_at AS account_created_at, last_login_at
          FROM users WHERE npub = $1",
         npub
     )
@@ -156,6 +159,8 @@ pub async fn get_detail(
         "approval_status": user.approval_status,
         "rejection_feedback": user.rejection_feedback,
         "reviewed_at": user.reviewed_at,
+        "account_created_at": user.account_created_at,
+        "last_login_at": user.last_login_at,
         "full_name": latest_submission.map(|s| s.full_name.clone()),
         "country": latest_submission.map(|s| s.country.clone()),
         "lawyer_registry_website": latest_submission.and_then(|s| s.lawyer_registry_website.clone()),
@@ -268,7 +273,7 @@ pub async fn approve_lawyer(
     })?;
 
     let updated_user = sqlx::query!(
-        "UPDATE users SET approval_status = 'approved', reviewed_at = NOW()
+        "UPDATE users SET approval_status = 'approved', previously_approved = true, reviewed_at = NOW()
          WHERE npub = $1 AND is_lawyer = true
          RETURNING id",
         npub

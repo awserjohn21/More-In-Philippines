@@ -45,6 +45,9 @@ use crate::components::api::badge::get_lawyer_badge;
 use crate::components::api::user_invites::{
     create_invite, list_invites, revoke_invite, get_invite, redeem_invite,
 };
+use crate::components::api::lawyer_cleanup_settings::{
+    get_lawyer_cleanup_status, toggle_lawyer_cleanup,
+};
 use crate::components::api::tab_permissions::{
     get_tab_permissions, update_tab_permissions, get_my_tab_permissions,
 };
@@ -209,7 +212,8 @@ async fn main() -> std::io::Result<()> {
     start_slot_hold_sweeper(pool.clone());
 
     // Automated inactive-lawyer cleanup — destructive and unattended, so unlike the SLA
-    // worker it stays off unless explicitly enabled (see AUTO_LAWYER_CLEANUP_ENABLED).
+    // worker its loop stays inert until Super Admin flips the runtime toggle on in the UI
+    // (lawyer_cleanup_worker_config, defaults disabled -- see lawyer_cleanup_worker.rs).
     start_lawyer_cleanup_worker(pool.clone());
 
     // Initialize WebSocket server
@@ -378,6 +382,15 @@ async fn main() -> std::io::Result<()> {
                             .wrap(Governor::new(&invite_governor_conf))
                             .route("/redeem", web::post().to(redeem_invite))
                             .route("/{token}", web::get().to(get_invite))
+                    )
+
+                    // Runtime on/off toggle for the automated lawyer-cleanup worker
+                    .service(
+                        web::scope("/superadmin/lawyer_cleanup")
+                            .wrap(from_fn(require_super_admin_role))
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("/status", web::get().to(get_lawyer_cleanup_status))
+                            .route("/toggle", web::post().to(toggle_lawyer_cleanup))
                     )
 
                     // Host-editable persona -> dashboard tab visibility matrix

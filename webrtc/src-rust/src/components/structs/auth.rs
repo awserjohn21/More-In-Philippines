@@ -231,6 +231,10 @@ pub struct PendingLawyerItem {
     pub affidavit_key: Option<String>,
     pub id_card_key: Option<String>,
     pub profile_pic_url: Option<String>,
+    /// Account creation time (distinct from `created_at` above, which is the latest
+    /// submission's). Mirrors the inactive-lawyer cleanup worker's eligibility clock.
+    pub account_created_at: Option<DateTime<Utc>>,
+    pub last_login_at: Option<DateTime<Utc>>,
 }
 
 /// Request body for updating a submission's selfie S3 key.

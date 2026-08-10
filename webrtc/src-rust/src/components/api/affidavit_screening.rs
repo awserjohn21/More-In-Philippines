@@ -194,7 +194,7 @@ pub async fn create_affidavit_submission(
             }
 
             sqlx::query!(
-                "UPDATE users SET approval_status = 'pending', reviewed_at = NULL WHERE id = $1 AND approval_status = 'rejected'",
+                "UPDATE users SET approval_status = 'pending', reviewed_at = NULL, last_login_at = NOW() WHERE id = $1 AND approval_status = 'rejected'",
                 id
             )
             .execute(&mut *tx)
