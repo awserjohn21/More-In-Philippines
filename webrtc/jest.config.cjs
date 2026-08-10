@@ -5,7 +5,20 @@ module.exports = {
   setupFilesAfterEnv: ['<rootDir>/src/setupTests.ts'],
   transform: {
     '^.+\\.(ts|tsx)$': ['ts-jest', { tsconfig: '<rootDir>/tsconfig.app.json' }],
+    // Needed for the ESM-only `.js` in node_modules that `transformIgnorePatterns` below
+    // un-ignores. Without a `.js` transformer those files reach the CommonJS runtime verbatim
+    // and throw "Cannot use import statement outside a module". `allowJs` lets ts-jest handle
+    // them without pulling in babel.
+    '^.+\\.(js|mjs)$': [
+      'ts-jest',
+      { tsconfig: '<rootDir>/tsconfig.app.json', diagnostics: false, allowJs: true },
+    ],
   },
+  // nostr-tools and its @noble/@scure dependencies ship untransformed ESM, which Jest can't
+  // parse under the default "ignore all of node_modules" rule. Any suite whose import graph
+  // reaches them dies at parse time -- that is why RouteGuards.test.tsx (via ProtectedRoute ->
+  // silentReauth) failed before this was added.
+  transformIgnorePatterns: ['/node_modules/(?!(nostr-tools|@noble|@scure)/)'],
   moduleNameMapper: {
     '\\.(css|less|scss|sass)$': '<rootDir>/src/test/styleMock.ts',
     // Vite `?url` asset imports and the generated wasm-pack glue can't load in
@@ -13,6 +26,9 @@ module.exports = {
     // mlsChatSocket -> mlsEngine, NoiseSuppression) stay loadable.
     '\\?url$': '<rootDir>/src/test/wasmUrlMock.ts',
     'mls-wasm-pkg/mls_wasm\\.js$': '<rootDir>/src/test/mlsWasmMock.ts',
+    // `config/api.ts` reads Vite's `import.meta.env`, which Jest's CommonJS runtime can't
+    // parse. Swap in static dev defaults.
+    '^.*/config/api$': '<rootDir>/src/test/apiConfigMock.ts',
   },
   testPathIgnorePatterns: ['/node_modules/', '/dist/'],
   clearMocks: true,

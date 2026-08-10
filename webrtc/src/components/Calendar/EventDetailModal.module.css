@@ -1,0 +1,159 @@
+/*
+ * Styles for the shared calendar event-detail modal.
+ *
+ * Deliberately lives under Calendar/ rather than reusing LawyerCalendar.module.css: the modal is
+ * consumed by TechAdmin/ and SuperAdmin-side calendars too, which shouldn't reach into an
+ * Admin/-scoped stylesheet. The overlay/modal/button rules mirror LawyerCalendar.module.css so
+ * the two look identical when both are open in the same view.
+ */
+
+.overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.5);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  z-index: 1000;
+}
+
+.modal {
+  background: white;
+  border-radius: 0.5rem;
+  padding: 2rem;
+  max-width: 28rem;
+  width: 90%;
+  max-height: 85vh;
+  overflow-y: auto;
+  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+}
+
+.title {
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: #111827;
+  margin: 0 0 1rem 0;
+  /* Titles are user-entered and unbounded — wrap instead of blowing out the modal width. */
+  overflow-wrap: anywhere;
+}
+
+.time {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #2563eb;
+  margin-bottom: 1.25rem;
+}
+
+.sectionLabel {
+  display: block;
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #6b7280;
+  margin-bottom: 0.375rem;
+}
+
+.description {
+  font-size: 0.875rem;
+  color: #374151;
+  line-height: 1.6;
+  margin-bottom: 1.25rem;
+  /* Preserve the line breaks the user typed without allowing raw HTML. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.descriptionEmpty {
+  font-size: 0.875rem;
+  color: #9ca3af;
+  font-style: italic;
+  margin-bottom: 1.25rem;
+}
+
+.metaList {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-top: 1rem;
+  border-top: 1px solid #e5e7eb;
+}
+
+.metaRow {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  font-size: 0.875rem;
+}
+
+.metaLabel {
+  color: #6b7280;
+  font-weight: 500;
+}
+
+.metaValue {
+  color: #111827;
+  font-weight: 600;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  gap: 0.75rem;
+  margin-top: 2rem;
+}
+
+.closeButton,
+.editButton,
+.deleteButton {
+  flex: 1;
+  padding: 0.75rem 1.5rem;
+  border-radius: 0.375rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  border: none;
+}
+
+.closeButton {
+  background: #f3f4f6;
+  color: #374151;
+  border: 1px solid #d1d5db;
+}
+
+.closeButton:hover {
+  background: #e5e7eb;
+}
+
+.editButton {
+  background: #2563eb;
+  color: white;
+}
+
+.editButton:hover {
+  background: #1e40af;
+}
+
+.deleteButton {
+  background: #dc2626;
+  color: white;
+}
+
+.deleteButton:hover {
+  background: #b91c1c;
+}
+
+@media (max-width: 768px) {
+  .modal {
+    padding: 1.5rem;
+  }
+
+  .actions {
+    flex-direction: column;
+  }
+}

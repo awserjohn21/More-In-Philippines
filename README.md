@@ -13,16 +13,22 @@
     * [🛠️ Tech Stack](#tech-stack)
 2. [💳 Paywall Service — Lightning & On-Chain Payments](#paywall-service)
 3. [🔮 Why Nostr?](#why-nostr)
-4. [🔒 Security Design](#security-design)
+4. [👥 Roles & Admin Personas](#roles-personas)
+5. [💬 MLS/Marmot Encrypted Chat](#mls-chat)
+6. [🏅 Account Badges](#account-badges)
+7. [🗂️ Tab-Based Authorization](#tab-authorization)
+8. [🎫 Support Tickets & Audit Logging](#tickets-audit)
+9. [🤖 AI Screening (On-Device)](#ai-screening)
+10. [🔒 Security Design](#security-design)
     * [🔑 Authentication](#authentication)
     * [🪪 Authorization](#authorization)
     * [🔁 Token Lifecycle & Rotation](#token-lifecycle-rotation)
     * [🗄️ Refresh Token Storage Strategy](#refresh-token-storage)
     * [🛡️ Security Principles Applied](#security-principles)
-5. [⚙️ Setup](#setup)
+11. [⚙️ Setup](#setup)
     * [✅ Prerequisites](#prerequisites)
     * [🚀 Installation](#installation)
-6. [🧪 Tests](#tests)
+12. [🧪 Tests](#tests)
     * [🔎 Overview](#tests-overview)
     * [🧪 Testing Prerequisites](#tests-prerequisites)
     * [👮 Postman](#postman-setup)
@@ -30,8 +36,8 @@
     * [🧪 Simulating CI with Act](#simulating-ci-with-act)
     * [🗄 Database Updates & SQLx Cache](#database-updates-sqlx-cache)
     * [📋 Testing Methods Summary](#testing-methods-summary)
-7. [🗂️ File Tree](#file-tree)
-8. [🧾 Version History](#version-history)
+13. [🗂️ File Tree](#file-tree)
+14. [🧾 Version History](#version-history)
 
 ---
 
@@ -45,12 +51,17 @@ Auto Drafter streamlines legal workflows by combining:
 
 - **Live video sessions** — WebRTC-based video calls per room
 - **Real-time document editing** — Collaborative Quill editor synced with Yjs
-- **Session management** — Join/leave rooms, name entry, admin vs participant roles
-- **Chat** — Sidebar chat during sessions
-- **Lawyer discovery & booking** — Public lawyer list, calendar, and booking (including Lightning payments)
-- **Admin features** — Calendar, unavailable slots, approvals, verification, profile settings
-- **Nostr integration** — Feed, DMs, and Nostr-related utilities
-- **Auth** — JWT-based login/signup, protected routes, optional face verification
+- **Session management** — Join/leave rooms, name entry, role-based access
+- **In-session chat** — Sidebar chat during video/document sessions (server-readable, AES-256-GCM at rest — for compliance/audit, not E2E)
+- **1:1 client↔lawyer chat** — End-to-end encrypted via MLS/Marmot over Nostr relays (the backend never sees plaintext or ciphertext)
+- **Lawyer discovery & booking** — Public lawyer list, calendar, and booking (Lightning + on-chain payments)
+- **Multi-persona admin dashboard** — Super Admin, Tech Admin, and Paralegal share one dashboard shell, gated by a runtime tab-permissions matrix
+- **Account lifecycle** — invite-only onboarding for staff roles, reversible deactivation, and hard deletion
+- **Support ticketing & audit logs** — universal issue escalation with SLA tracking, plus a structured audit trail for security/compliance events
+- **Account badges** — server-issued platform badges for all vouched-for roles; lawyers additionally get a portable, Nostr-signed badge
+- **AI-assisted screening** — on-device ONNX inference (no external AI API) for certificate-of-indigency and lawyer-affidavit review, advisory only — a human still approves/rejects
+- **Nostr integration** — identity, lawyer profile storage, feed, and the MLS chat transport
+- **Auth** — Nostr challenge-response login, JWT-based API authorization, protected routes
 
 The app is built for legal practitioners who need to draft letters, affidavits, pleadings, and other documents while collaborating in real time over video and text.
 
@@ -112,6 +123,14 @@ The database is running in the server.
 | **WebSocket** | ws |
 | **Testing**    | Newman (Postman) in Docker |
 | **Lint**       | ESLint, TypeScript ESLint |
+
+#### Encrypted chat & ML inference
+
+| Category        | Technology |
+|----------------|------------|
+| **MLS chat engine** | `mls-wasm` (standalone Rust crate → WASM via `wasm-pack`), built on `mdk-core` (Marmot Development Kit, MIT) + OpenMLS |
+| **Chat persistence** | IndexedDB snapshot export/restore (one engine per logged-in user) |
+| **On-device ML** | ONNX Runtime, Gemma-4-E2B-IT (quantized), 3-session inference (vision encoder / embed tokens / decoder) |
 
 
 ---
@@ -186,6 +205,92 @@ This means lawyers own and control their profile data. MIL - Online reads it fro
 ### Why relay consistency matters
 
 Because profile data flows through relays, the publishing relay list and the reading relay list must overlap. A trailing slash difference (`wss://nos.lol/` vs `wss://nos.lol`) or a missing relay (`relay.primal.net` absent from the reading list) means a published update is never seen by the page — which is exactly the bug that caused "Profile updated!" to appear on screen while the address failed to persist after a refresh.
+
+---
+
+<a id="roles-personas"></a>
+
+## 👥 Roles & Admin Personas
+
+MIL - Online has five roles. Three are staff/admin personas that share one dashboard shell (`SuperAdminMain.tsx`):
+
+| Role | Account Creation | Dashboard | Key Responsibilities |
+|------|------------------|-----------|---------------------|
+| **End-user** | Self-register | Client home | Book lawyers, submit certificates of indigency |
+| **Lawyer** | Self-register or client upgrade | Lawyer home | Accept cases, edit collaborative documents, screen indigency certificates assigned to them |
+| **Super Admin** | DB-seeded only | Host Dashboard (all tabs) | Approve/reject lawyers, manage staff accounts, configure tab permissions, view audit logs |
+| **Tech Admin** | Super Admin invite only | Host Dashboard (tickets, calendar, logs) | Claim/resolve support tickets, escalate to maintainers |
+| **Paralegal** | Super Admin invite only | Host Dashboard (lawyers, certifications, schedule) | Firm-wide vetting of lawyer applications, affidavits, and indigency certifications |
+
+**Staff onboarding is invite-only**: Super Admin generates an invite link from `/superadmin/accounts`; the new hire opens it, generates their own Nostr keypair client-side, and lands logged in. Invite tokens expire after a configurable TTL (default one week) or can be revoked manually.
+
+**Account lifecycle**: accounts support reversible **deactivation** (blocks login, preserves data) distinct from hard **deletion** — see `webrtc/src-rust/src/components/services/account_lifecycle.rs`.
+
+---
+
+<a id="mls-chat"></a>
+
+## 💬 MLS/Marmot Encrypted Chat
+
+1:1 async chat between a client and their lawyer is end-to-end encrypted using **MLS (Messaging Layer Security)** transported over Nostr relays — distinct from the in-session sidebar chat, which is server-readable.
+
+- The crypto layer (`webrtc/mls-wasm`) is a standalone Rust crate — **not** part of the `src-rust` Cargo workspace — compiled to WebAssembly via `wasm-pack`, built on `mdk-core` (MIT) + OpenMLS.
+- One MLS engine per logged-in user (not per conversation); state is persisted to IndexedDB via snapshot export/restore so history survives page reloads.
+- The backend only tracks *that* two accounts have a conversation — never message content, plaintext or ciphertext. Nostr relays are dumb pipes for encrypted blobs.
+- Known gaps (not yet hardened): no at-rest encryption of the local IndexedDB key material, no multi-device/multi-tab support.
+
+Rebuild the WASM package whenever `mls-wasm/src/**` changes:
+
+```bash
+npm run build:mls
+cd mls-wasm && cargo test        # Rust test suite (not covered by top-level cargo test)
+npm run verify:mls-relay         # round-trips a message over live Nostr relays
+```
+
+Full design write-up: `webrtc/docs/mls-chat-architecture.md`.
+
+---
+
+<a id="account-badges"></a>
+
+## 🏅 Account Badges
+
+Every vouched-for role (Contact Lawyer, Tech Admin, Paralegal, Super Admin) gets a server-authoritative **platform badge** — a DB record plus a generated JPEG. Contact Lawyers additionally get a **Nostr badge**: a Host-signed, relay-portable, addressable custom event, cryptographically verifiable against the issuing Host's key. Internal/staff roles are never broadcast to public relays. End-users do not get a badge.
+
+Badge issuance is tied to existing account-lifecycle events (lawyer approval, invite redemption, first Super Admin login) and is best-effort/non-fatal — a badge failure never blocks the underlying account action.
+
+Full spec: `lawyer-badge-architecture.md` (repo root).
+
+---
+
+<a id="tab-authorization"></a>
+
+## 🗂️ Tab-Based Authorization
+
+Super Admin, Tech Admin, and Paralegal share one dashboard shell (`SuperAdminMain.tsx`). Which tabs each role can use is governed by a runtime permissions matrix (`persona_tab_permissions`), editable from `/superadmin/permissions` — this is a **real backend authorization source**, not just sidebar visibility. The matrix can only *restrict* access, never grant beyond a hard, code-defined eligibility ceiling, and Super Admin is unconditionally granted every tab it's eligible for (anti-lockout, enforced in code and by a DB constraint).
+
+---
+
+<a id="tickets-audit"></a>
+
+## 🎫 Support Tickets & Audit Logging
+
+- **Universal escalation**: any authenticated role can file a support ticket (title, body, severity) via a floating "Report an Issue" widget, with auto-collected diagnostic context (browser/OS, route, recent console errors).
+- **SLA tracking**: urgent tickets are flagged if unresolved past a configurable age threshold (visual-only, no auto-escalation).
+- **Audit log**: a structured, fire-and-forget event log (`audit_logs`) tracks security/operational events (login failures, invite creation/redemption, permission changes, ticket escalations), queryable from `GET /api/audit_logs` (Tech Admin/Super Admin only).
+
+---
+
+<a id="ai-screening"></a>
+
+## 🤖 AI Screening (On-Device)
+
+The Rust backend runs **on-device ML inference** — no external AI API — to assist screening of legal-aid documents:
+
+- **Certificate-of-indigency screening**: a Gemma-4-E2B-IT ONNX classifier.
+- **Affidavit-of-lawyer screening**: the same inference client with an OCR-extraction prompt plus a rule-based compliance check.
+
+Both run as DB-polling background workers; the model directory is loaded once at startup and the backend **continues without workers** (rather than crashing) if it's missing. Inference results are advisory — a human reviewer still makes the approve/reject decision.
 
 ---
 
@@ -355,35 +460,52 @@ Create a `.env` file:
 
 ```env
 # Database (ask current developers or Ralph for connection details)
-DATABASE_URL=postgres://auto_admin:<password>@<host>:5432/auto_db
+DATABASE_URL=postgres://<db_user>:<db_password>@<host>:5432/<db_name>
 
 # Authentication & Encryption (required for backend)
 JWT_SECRET=<your-jwt-secret>
 AUTODRAFTER_SECRET=<32-byte-hex-secp256k1-private-key>
 CHAT_ENCRYPTION_KEY=<32-byte-hex-key>
 
-# Frontend URLs
+# Host operator identity (Nostr badge signing)
+HOST_OPERATOR_NSEC=<host-operator-nsec>
+HOST_DOMAIN=<your-instance-domain>
+HOST_BADGE_RELAYS=<comma-separated-relay-urls>
+
+# Frontend / CORS
 USE_HTTPS=true
+CORS_ALLOWED_ORIGINS=<comma-separated-allowed-origins>
+FRONTEND_BASE_URL=http://localhost:5173
 VITE_API_URL=https://localhost:6969
 VITE_WS_URL_QUILL=https://localhost:1234
 VITE_WS_URL_PEER=https://localhost:9000
 VITE_WS_URL_PRESENCE=https://localhost:6969  # optional, falls back to VITE_API_URL
 VITE_PAYWALL_SERVER_URL=http://localhost:8084
+VITE_CHAT_TRANSPORT=<chat-transport-flag>
 
-# AWS S3 (optional, for file uploads)
+# AWS S3 (optional, legacy — migrating to GCS)
 AWS_ACCESS_KEY_ID=<your-access-key>
 AWS_SECRET_ACCESS_KEY=<your-secret-key>
-AWS_REGION=ap-southeast-1
+AWS_REGION=<aws-region>
+
+# AI screening
+ORT_DYLIB_PATH=<path-to-onnxruntime-shared-lib>
+SCREENING_MODEL_DIR=<path-to-screening-model>
 
 # Paywall / Lightning (BTCPay integration)
 BTCPAY_URL=<https://btcpay-server-url>
 BTCPAY_API_KEY=<btcpay-api-key>
 BTCPAY_STORE_ID=<btcpay-store-id>
 PLATFORM_WALLET=<lawyer-lnurl-or-lightning-address>
+PLATFORM_FEE_PERCENTAGE=10
 
-# Logging & Screening (optional)
-LOG_FORMAT=<json-or-plain>
-SCREENING_MODEL_DIR=<path-to-screening-model>
+# Ticket escalation (optional — falls back to logging if unset)
+MAINTAINER_GITHUB_TOKEN=<github-token>
+MAINTAINER_ESCALATION_REPO=<owner/repo>
+
+# Optional tunables (defaults documented in CLAUDE.md / code)
+# INVITE_TOKEN_TTL_HOURS, TAB_ACCESS_REFRESH_SECS, SLA_WORKER_POLL_MS,
+# SLA_URGENT_AGE_SECS, SCREENING_*_WORKER_POLL_MS, AFFIDAVIT_*_WORKER_POLL_MS
 ```
 
 ---
@@ -889,8 +1011,10 @@ MIL-Online/
     │   │   ├── Client/            # Home, Lawyers, Calendar, Auth
     │   │   ├── Feed/              # Nostr feed integration
     │   │   ├── Screening/         # Lawyer screening / affidavit checks
-    │   │   ├── SuperAdmin/        # Super-admin tools
+    │   │   ├── SuperAdmin/        # Shared Host Dashboard shell (Super Admin/Tech Admin/Paralegal)
+    │   │   ├── Badge/             # AccountBadgePage.tsx
     │   │   ├── ProfileSettings/   # User profile configuration
+    │   │   ├── (mlsEngine.ts, mlsEngineShared.ts, mlsChatSocket.ts, mlsTransport.ts, mlsStateCache.ts — MLS chat)
     │   │   ├── States/            # Zustand (Global, Auth, Quill, Nostr, Feed)
     │   │   ├── Utils/              # RoomUtils, apiClient, MediaTrack, Nostr, etc.
     │   │   ├── Props/             # Shared prop-type definitions
@@ -900,6 +1024,8 @@ MIL-Online/
     ├── src-rust/                  # Rust backend workspace (2 crates)
     │   ├── src/                   # main backend (auth, lawyers, bookings, chat)
     │   └── paywall/               # Lightning/BTCPay payment microservice
+    ├── mls-wasm/                  # Standalone Rust crate (NOT in src-rust workspace) — MLS/Marmot engine → WASM
+    ├── src/mls-wasm-pkg/          # Generated wasm-pack output (built via `npm run build:mls`)
     ├── db/
     │   ├── dump.sql                # full Postgres schema, loaded on container startup
     │   └── INSTRUCTIONS.md
@@ -918,8 +1044,13 @@ MIL-Online/
 ## 🧾 Version History
 
 ### Unreleased
-- **Paywall System Reversion** — Lightning forwarding retry loop for missed payments
-- **Chat** — Nostr chat migrated to Marmot/MLS-based encrypted messaging
-- **Lawyer Onboarding** — IBP verification HTML parsing for Philippine bar verification
+- **Account lifecycle** — reversible deactivation and hard deletion, generalized from lawyers to Paralegals/Tech Admins
+- **Account badges** — platform badges (all vouched-for roles) + Nostr-signed badges (lawyers), superseding the lawyer-only `lawyer_badges`
+- **Tab-based authorization** — `persona_tab_permissions` promoted from sidebar visibility to a real backend authorization source, with a hard eligibility ceiling and anti-lockout guarantees for Super Admin
+- **Support ticketing & audit logs** — universal escalation widget, SLA flagging, structured audit trail
+- **AI screening** — on-device ONNX inference for indigency certificates and lawyer affidavits
+- **Chat** — 1:1 client↔lawyer chat migrated to end-to-end encrypted MLS/Marmot (superseding an earlier Nostr DM design)
+- **Paywall** — Lightning forwarding retry loop for missed payments
+- **Lawyer onboarding** — IBP HTML-parsing verification for Philippine bar credentials
 
 ---

@@ -6,6 +6,7 @@ import { getNamespacedAccountInfo } from "../../Utils/AuthContext";
 import styles from './LawyerCalendar.module.css';
 import { type CalendarEvent, fetchNostrCalendarEvents, publishCalendarEvent } from './NostrCalendar';
 import AppCalendar from '../../Calendar/AppCalendar';
+import EventDetailModal from '../../Calendar/EventDetailModal';
 import { calendarEventToEvent } from '../../Calendar/types';
 import { detectUserCountry, toRealUtcDate } from '../../Calendar/timezone';
 import { useHolidays } from '../../Calendar/useHolidays';
@@ -19,6 +20,21 @@ interface BookingResponse {
   status: 'booked' | 'unavailable';
   reason: string | null;
   event_type?: 'unavailable' | 'note' | null;
+  title?: string | null;
+  description?: string | null;
+}
+
+/** What the detail modal is currently showing. Null when closed. */
+interface SelectedEvent {
+  eventId: number;
+  title: string;
+  description: string | null;
+  start: Date;
+  end: Date;
+  /** True only for API-sourced 'unavailable'/'note' rows — the lawyer's own editable events. */
+  canModify: boolean;
+  status: string;
+  eventType: 'unavailable' | 'note';
 }
 
 const PUBLISHED_BOOKING_IDS_KEY = 'autodrafter.publishedBookingIds';
@@ -51,6 +67,10 @@ const LawyerCalendar: React.FC = () => {
   const [selectedEndDate, setSelectedEndDate] = useState<Date | null>(null);
   const [isWholeDay, setIsWholeDay] = useState(false);
   const [eventType, setEventType] = useState<'unavailable' | 'note'>('unavailable');
+  const [eventTitle, setEventTitle] = useState('');
+  const [eventDescription, setEventDescription] = useState('');
+  /** Non-null when the Create modal is being reused to edit an existing event. */
+  const [editingEventId, setEditingEventId] = useState<number | null>(null);
   const { holidays, onVisibleRangeChange } = useHolidays(detectUserCountry() ?? 'PH');
 
   // Start time inputs
@@ -62,6 +82,9 @@ const LawyerCalendar: React.FC = () => {
   const [endHour, setEndHour] = useState('10');
   const [endMinute, setEndMinute] = useState('00');
   const [endPeriod, setEndPeriod] = useState<'AM' | 'PM'>('AM');
+
+  // Event detail modal (what a click now opens, instead of jumping straight to delete)
+  const [selectedEvent, setSelectedEvent] = useState<SelectedEvent | null>(null);
 
   // Delete confirmation modal
   const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -93,7 +116,9 @@ const LawyerCalendar: React.FC = () => {
               end_time: booking.end_time,
               status: booking.status,
               reason: booking.reason,
-              event_type: booking.event_type
+              event_type: booking.event_type,
+              title: booking.title,
+              description: booking.description
             }));
           })(),
           // Nostr fetch (pass hex pubkey directly, no encode/decode needed)
@@ -165,6 +190,10 @@ const LawyerCalendar: React.FC = () => {
     const realStart = toRealUtcDate(start);
     const realEnd = toRealUtcDate(end);
 
+    // Selecting a range always means "create", never "keep editing the previous event".
+    setEditingEventId(null);
+    setEventTitle('');
+    setEventDescription('');
     setSelectedStartDate(realStart);
 
     if (allDay) {
@@ -188,6 +217,9 @@ const LawyerCalendar: React.FC = () => {
   const handleDateClick = (date: Date, allDay?: boolean) => {
     const realDate = toRealUtcDate(date);
 
+    setEditingEventId(null);
+    setEventTitle('');
+    setEventDescription('');
     setSelectedStartDate(realDate);
     setSelectedEndDate(realDate);
     setIsWholeDay(allDay ?? false);
@@ -213,7 +245,7 @@ const LawyerCalendar: React.FC = () => {
     setShowAddModal(true);
   };
 
-  // Handle add unavailable slot or personal note
+  // Handle add (or, when editingEventId is set, edit) of an unavailable slot / personal note
   const handleAddUnavailable = async () => {
     if (!selectedStartDate || !selectedEndDate) return;
 
@@ -245,11 +277,44 @@ const LawyerCalendar: React.FC = () => {
       return;
     }
 
+    // `reason` remains the legacy boilerplate label the Nostr mirror and pre-025 rows rely on;
+    // the lawyer's own text now lives in title/description.
     const reason = eventType === 'note'
       ? (isWholeDay ? 'Personal note - all day' : 'Personal note')
       : (isWholeDay ? 'All day unavailable' : 'Personal time off');
 
+    const trimmedTitle = eventTitle.trim();
+    const trimmedDescription = eventDescription.trim();
+
     try {
+      if (editingEventId !== null) {
+        // Edit path: PATCH the existing row rather than creating a second one.
+        await api.patch(`/db_api/unavailable_slot/${editingEventId}`, {
+          start_time: startTime.toISOString(),
+          end_time: endTime.toISOString(),
+          title: trimmedTitle,
+          description: trimmedDescription,
+          event_type: eventType,
+        });
+
+        setEvents(events.map(e =>
+          e.id === editingEventId
+            ? {
+                ...e,
+                start_time: startTime.toISOString(),
+                end_time: endTime.toISOString(),
+                title: trimmedTitle,
+                description: trimmedDescription,
+                event_type: eventType,
+              }
+            : e
+        ));
+        setShowAddModal(false);
+        resetModalState();
+        showAlert('Event updated successfully', 'success');
+        return;
+      }
+
       // UTC end-to-end: send proper UTC ISO strings, no naive-local stripping.
       const { data } = await api.post<{ id: number }>('/db_api/add_unavailable_slot', {
         start_time: startTime.toISOString(),
@@ -257,6 +322,8 @@ const LawyerCalendar: React.FC = () => {
         reason,
         status: 'unavailable',
         event_type: eventType,
+        title: trimmedTitle,
+        description: trimmedDescription,
       });
 
       const newEvent: CalendarEvent = {
@@ -267,6 +334,9 @@ const LawyerCalendar: React.FC = () => {
         status: 'unavailable',
         reason,
         event_type: eventType,
+        title: trimmedTitle,
+        description: trimmedDescription,
+        source: 'api',
       };
 
       setEvents([...events, newEvent]);
@@ -279,7 +349,7 @@ const LawyerCalendar: React.FC = () => {
       resetModalState();
     } catch (err) {
       showAlert(extractApiError(err), 'danger');
-      console.error('[LawyerCalendar] Failed to add event:', err);
+      console.error('[LawyerCalendar] Failed to save event:', err);
     }
   };
 
@@ -289,6 +359,9 @@ const LawyerCalendar: React.FC = () => {
     setSelectedEndDate(null);
     setIsWholeDay(false);
     setEventType('unavailable');
+    setEventTitle('');
+    setEventDescription('');
+    setEditingEventId(null);
     setStartHour('09');
     setStartMinute('00');
     setStartPeriod('AM');
@@ -297,17 +370,59 @@ const LawyerCalendar: React.FC = () => {
     setEndPeriod('AM');
   };
 
-  // Handle event click (for delete confirmation)
+  /**
+   * Opens the event-detail modal for ANY clicked event.
+   *
+   * Previously this jumped straight to the delete confirmation for editable events and did
+   * nothing at all for the rest. Now every event opens a detail view; Edit/Delete are offered
+   * only for the lawyer's own API-sourced rows (booked slots and Nostr mirrors are read-only).
+   */
   const handleEventClick = (info: AppCalendarEventClickInfo) => {
     const status = info.extendedProps.status as string;
-    const source = info.extendedProps.source as string || 'api';
+    const source = (info.extendedProps.source as string) || 'api';
+    const eventType_ = (info.extendedProps.event_type as 'unavailable' | 'note') || 'unavailable';
 
-    // Only allow delete for unavailable events from the API (not booked, not Nostr-mirrored)
-    if (status === 'unavailable' && source === 'api') {
-      const eventId = info.extendedProps.eventId as number;
-      setDeleteTargetId(eventId);
-      setShowDeleteModal(true);
-    }
+    setSelectedEvent({
+      eventId: info.extendedProps.eventId as number,
+      title: info.title || 'Event',
+      description:
+        (info.extendedProps.description as string | null) ||
+        (info.extendedProps.reason as string | null) ||
+        null,
+      // The library hands back fake-local Dates — convert at the boundary, as everywhere else.
+      start: toRealUtcDate(info.start),
+      end: toRealUtcDate(info.end),
+      canModify: status === 'unavailable' && source === 'api',
+      status,
+      eventType: eventType_,
+    });
+  };
+
+  /** Detail modal → Edit: reuse the Create modal, prefilled, in edit mode. */
+  const handleEditSelected = () => {
+    if (!selectedEvent) return;
+    const { start, end } = selectedEvent;
+
+    setEditingEventId(selectedEvent.eventId);
+    setEventTitle(selectedEvent.title);
+    setEventDescription(selectedEvent.description ?? '');
+    setEventType(selectedEvent.eventType);
+    setSelectedStartDate(start);
+    setSelectedEndDate(end);
+    setIsWholeDay(false);
+    populateTimeFields(start, setStartHour, setStartMinute, setStartPeriod);
+    populateTimeFields(end, setEndHour, setEndMinute, setEndPeriod);
+
+    setSelectedEvent(null);
+    setShowAddModal(true);
+  };
+
+  /** Detail modal → Delete: hand off to the existing confirmation step. */
+  const handleDeleteSelected = () => {
+    if (!selectedEvent) return;
+    setDeleteTargetId(selectedEvent.eventId);
+    setSelectedEvent(null);
+    setShowDeleteModal(true);
   };
 
   // Confirm delete handler
@@ -347,6 +462,14 @@ const LawyerCalendar: React.FC = () => {
         start_time: realStart.toISOString(),
         end_time: realEnd.toISOString(),
       });
+      // Mirror the new times into React state. Without this the PATCH persists but `events`
+      // keeps the old values, and the next setOption("events", …) push (any add/edit/delete)
+      // snaps the dragged event back to where it was until a refresh.
+      setEvents(prev => prev.map(e =>
+        e.id === eventId
+          ? { ...e, start_time: realStart.toISOString(), end_time: realEnd.toISOString() }
+          : e
+      ));
       showAlert('Slot rescheduled successfully', 'success');
     } catch (err) {
       showAlert(extractApiError(err), 'danger');
@@ -376,6 +499,12 @@ const LawyerCalendar: React.FC = () => {
         start_time: realStart.toISOString(),
         end_time: realEnd.toISOString(),
       });
+      // Keep React state in sync with the persisted times — see handleEventDrop.
+      setEvents(prev => prev.map(e =>
+        e.id === eventId
+          ? { ...e, start_time: realStart.toISOString(), end_time: realEnd.toISOString() }
+          : e
+      ));
       showAlert('Slot resized successfully', 'success');
     } catch (err) {
       showAlert(extractApiError(err), 'danger');
@@ -394,6 +523,9 @@ const LawyerCalendar: React.FC = () => {
             onClick={() => {
               const now = new Date();
               const utcDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+              setEditingEventId(null);
+              setEventTitle('');
+              setEventDescription('');
               setSelectedStartDate(utcDate);
               setSelectedEndDate(utcDate);
               setEventType('unavailable');
@@ -426,6 +558,45 @@ const LawyerCalendar: React.FC = () => {
           </div>
         )}
 
+        {/* Event Detail Modal — what clicking any event now opens */}
+        {selectedEvent && (
+          <EventDetailModal
+            open
+            title={selectedEvent.title}
+            description={selectedEvent.description}
+            start={selectedEvent.start}
+            end={selectedEvent.end}
+            meta={[
+              {
+                label: 'Type',
+                value:
+                  selectedEvent.status === 'booked'
+                    ? 'Booked'
+                    : selectedEvent.eventType === 'note'
+                      ? 'Personal Note'
+                      : 'Unavailable',
+              },
+              {
+                // The backend's `status` field is booking-machinery, not a user-facing label —
+                // both 'unavailable' and 'note' event_types report status: "unavailable" there,
+                // which previously rendered as a contradictory second "Status: Unavailable" row
+                // on personal notes (which don't block booking at all). Derive booking impact
+                // from event_type instead of echoing that raw field.
+                label: 'Blocks booking',
+                value:
+                  selectedEvent.status === 'booked'
+                    ? 'Yes'
+                    : selectedEvent.eventType === 'note'
+                      ? 'No — visible to you only'
+                      : 'Yes',
+              },
+            ]}
+            onEdit={selectedEvent.canModify ? handleEditSelected : undefined}
+            onDelete={selectedEvent.canModify ? handleDeleteSelected : undefined}
+            onClose={() => setSelectedEvent(null)}
+          />
+        )}
+
         {/* Add Availability Modal */}
         {showAddModal && (
           <div className={styles.modalOverlay} onClick={() => {
@@ -433,7 +604,31 @@ const LawyerCalendar: React.FC = () => {
             resetModalState();
           }}>
             <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
-              <h3 className={styles.modalTitle}>Create Event</h3>
+              <h3 className={styles.modalTitle}>{editingEventId !== null ? 'Edit Event' : 'Create Event'}</h3>
+
+              <div className={styles.formGroup}>
+                <label className={styles.label}>Title</label>
+                <input
+                  type="text"
+                  className={styles.input}
+                  value={eventTitle}
+                  maxLength={120}
+                  placeholder={eventType === 'note' ? 'Personal Note' : 'Unavailable'}
+                  onChange={(e) => setEventTitle(e.target.value)}
+                />
+              </div>
+
+              <div className={styles.formGroup}>
+                <label className={styles.label}>Description</label>
+                <textarea
+                  className={styles.input}
+                  value={eventDescription}
+                  rows={3}
+                  maxLength={2000}
+                  placeholder="Optional details shown when you open this event"
+                  onChange={(e) => setEventDescription(e.target.value)}
+                />
+              </div>
 
               <div className={styles.formGroup}>
                 <label className={styles.label}>Event Type</label>
@@ -692,7 +887,7 @@ const LawyerCalendar: React.FC = () => {
                   onClick={handleAddUnavailable}
                   disabled={!selectedStartDate || !selectedEndDate}
                 >
-                  Create Event
+                  {editingEventId !== null ? 'Save Changes' : 'Create Event'}
                 </button>
               </div>
             </div>

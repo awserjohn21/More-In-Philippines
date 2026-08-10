@@ -38,6 +38,13 @@ jest.mock('../../components/Utils/NostrUtilsMan', () => ({
   publishMetadata: jest.fn(),
 }));
 
+// accountCreation.tsx now also reaches NostrUtilsExt.ts for the pending-key (nip-07) signup
+// path; that module does `new SimplePool()` at import time, which the mocked `nostr-tools`
+// above doesn't export — mock it directly rather than widening the nostr-tools mock.
+jest.mock('../../components/Utils/NostrUtilsExt', () => ({
+  publishMetadataExtension: jest.fn(),
+}));
+
 const mockedAxiosPost = jest.fn();
 jest.mock('axios', () => ({
   __esModule: true,

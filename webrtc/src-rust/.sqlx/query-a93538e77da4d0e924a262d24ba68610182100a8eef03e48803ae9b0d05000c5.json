@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO account_badges (npub, badge_type, badge_image, submission_id, badge_version)\n        VALUES (\n            $1, $2, $3, $4,\n            COALESCE((SELECT MAX(badge_version) FROM account_badges WHERE npub = $1), 0) + 1\n        )\n        RETURNING badge_version\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "badge_version",
+        "type_info": "Int2"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a93538e77da4d0e924a262d24ba68610182100a8eef03e48803ae9b0d05000c5"
+}

@@ -4,10 +4,7 @@ import { compressImage, IMAGE_LIMITS } from '../../../Utils/imageUtils';
 import { verifyFaces } from '../../../Utils/FaceMatch';
 import { useIdState, useAffidavitState } from '../../../States/AuthStates';
 import api from '../../../Utils/apiClient';
-import axios from 'axios';
-import { API_URL } from '../../../../config/api';
 import { SignupFaceProps } from '../../../Props/SignupProps';
-import { publishBadge } from '../../../Utils/NostrUtilsMan';
 import { showAlert } from "../../../Utils/AlertContext";
 import {
     Box, Typography, Button, Avatar,
@@ -83,19 +80,13 @@ const Step3: React.FC<SignupFaceProps> = ({ isExisting, onPrev, onComplete }) =>
                 // and the default "submitted" screen entirely.
                 onComplete();
             } else if (isExisting) {
-                const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
-                const pubkeyHex = accountInfo.pubkey;
-
-                const badge = await axios.post(`${API_URL}/api/badge`, {
-                    content: "",
-                    kind: 10777,
-                    created_at: Math.floor(Date.now() / 1000),
-                    pubkey: pubkeyHex,
-                    tags: [],
-                });
-
+                // Promote the existing account to a (pending) lawyer. The
+                // verified-lawyer badge is NOT published here: `promote_user` leaves
+                // the account in 'pending' until a Super Admin / Paralegal approves
+                // it, and the badge (kind 10777) is issued server-side only from that
+                // approval chokepoint. Publishing at promotion would attest an
+                // unvetted account.
                 await api.post("/api/user_promote");
-                await publishBadge(accountInfo.seckey, badge.data);
                 navigate("/admin/dashboard");
             } else {
                 // Account already exists (created in Step 1) and there's no next wizard
