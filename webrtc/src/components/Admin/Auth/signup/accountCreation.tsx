@@ -19,7 +19,7 @@ import { CountryOption, COUNTRIES } from "../../../Utils/countries";
 import { publishBadge, publishMetadata } from "../../../Utils/NostrUtilsMan";
 import { showAlert } from "../../../Utils/AlertContext";
 import { extractApiError } from "../../../Utils/apiClient";
-import { getNamespacedAccountInfo, clearNamespacedAccountInfo } from "../../../Utils/AuthContext";
+import { getPendingLawyerSignupKey, clearPendingLawyerSignupKey } from "../../../Utils/AuthContext";
 
 type Phase = "intro" | "details" | "keys";
 type KeyPhase = "idle" | "generating" | "complete";
@@ -52,7 +52,10 @@ const AccountCreation = () => {
     // Set by the lawyer login page when a signature already proved ownership of
     // a Nostr key (manual nsec or NIP-07 extension) but the npub isn't a
     // registered lawyer yet — reuse that key instead of minting a new one.
-    const existingAccountInfo = getNamespacedAccountInfo("lawyer") as {
+    // Session-scoped and cleared on any other login outcome (AuthContext.ts), so
+    // an unrelated, already-registered session elsewhere in this browser can never
+    // be mistaken for "this key just failed to log in, safe to reuse for signup."
+    const existingAccountInfo = getPendingLawyerSignupKey() as {
         pubkey?: string;
         nsec?: string;
         signerType?: string;
@@ -180,7 +183,7 @@ const AccountCreation = () => {
             // held in this component's own local state below).
             clearAffidavitData();
             clearIdData();
-            if (hasExistingKey) clearNamespacedAccountInfo("lawyer");
+            if (hasExistingKey) clearPendingLawyerSignupKey();
 
             setNpub(newNpub);
             setNsec(newNsec);

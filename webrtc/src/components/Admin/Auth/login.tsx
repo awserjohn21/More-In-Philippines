@@ -25,7 +25,11 @@ import { showAlert } from "../../Utils/AlertContext";
 import { useLoginState, useTokenState, useAffidavitState } from "../../States/AuthStates";
 import { hexToBytes } from "nostr-tools/utils";
 import { extractApiError } from "../../Utils/apiClient";
-import { setNamespacedAccountInfo, clearNamespacedAccountInfo } from "../../Utils/AuthContext";
+import {
+  setNamespacedAccountInfo,
+  setPendingLawyerSignupKey,
+  clearPendingLawyerSignupKey,
+} from "../../Utils/AuthContext";
 
 /** Admin login page: extension (NIP-07) or manual nsec; verifies with backend and stores token, redirects to dashboard or verification. */
 function Login() {
@@ -38,12 +42,18 @@ function Login() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   /** Sends npub + signature + event to backend; stores token and redirects to dashboard or verification. */
-  const verifyLogin = async (npub: string, signature: string, eventToSign: any) => {
+  const verifyLogin = async (npub: string, signature: string, eventToSign: any, accountInfo: unknown) => {
     const verifyResp = await api.post(
       `/api/login/verify_lawyer`,
       { npub, signature: signature, event: eventToSign },
       { withCredentials: true }
     );
+    // npub is a confirmed, registered lawyer — persist real session credentials and
+    // drop the "unregistered key, ok to reuse for signup" bridge signal so a later,
+    // unrelated signup attempt in this browser can never pick it back up.
+    setNamespacedAccountInfo("lawyer", accountInfo);
+    clearPendingLawyerSignupKey();
+
     if (verifyResp?.data?.token) {
       setAccessToken(verifyResp.data.token);
     }
@@ -114,15 +124,15 @@ function Login() {
       const eventToSign = await eventBuilder(pubkeyHex, npub);
       const signedEvent = await window.nostr.signEvent(eventToSign);
       const accountInfo = { pubkey: pubkeyHex, signerType: "nip-07" };
-      setNamespacedAccountInfo("lawyer", accountInfo);
-      await verifyLogin(npub, signedEvent.sig, signedEvent);
+      setPendingLawyerSignupKey(accountInfo);
+      await verifyLogin(npub, signedEvent.sig, signedEvent, accountInfo);
     } catch (err: any) {
       const message = extractApiError(err);
       console.error("Extension login failed:", err);
       // Keep the stashed key around for the "not a registered lawyer" case so
       // accountCreation.tsx can reuse it if the user follows the sign-up link.
       if (err?.response?.data?.code !== "NOT_REGISTERED_LAWYER") {
-        clearNamespacedAccountInfo("lawyer");
+        clearPendingLawyerSignupKey();
       }
       setErrorMsg(message);
     } finally {
@@ -146,17 +156,22 @@ function Login() {
       const pubkeyHex = getPublicKey(privKeyRaw);
       const npub = nip19.npubEncode(pubkeyHex);
       const accountInfo = { pubkey: pubkeyHex, nsec: formData.nsec, signerType: "nsec" };
-      setNamespacedAccountInfo("lawyer", accountInfo);
+      setPendingLawyerSignupKey(accountInfo);
       const unsignedEvent = await eventBuilder(pubkeyHex, npub);
       const eventId = getEventHash(unsignedEvent);
       const eventIdBytes = hexToBytes(eventId);
       const signatureBytes = schnorr.sign(eventIdBytes, privKeyHex);
       const signatureHex = bytesToHex(signatureBytes);
       const SignedEvent = { ...unsignedEvent, id: eventId, sig: signatureHex };
-      await verifyLogin(npub, signatureHex, SignedEvent);
+      await verifyLogin(npub, signatureHex, SignedEvent, accountInfo);
     } catch (error: any) {
       const message = extractApiError(error);
       console.error(message, error);
+      // Keep the stashed key around for the "not a registered lawyer" case so
+      // accountCreation.tsx can reuse it if the user follows the sign-up link.
+      if (error?.response?.data?.code !== "NOT_REGISTERED_LAWYER") {
+        clearPendingLawyerSignupKey();
+      }
       setErrorMsg(message);
     } finally {
       setLoading(false);

@@ -44,7 +44,7 @@ pub async fn register_user(
         DO UPDATE SET
             is_lawyer = users.is_lawyer OR EXCLUDED.is_lawyer,
             approval_status = CASE
-                WHEN NOT users.is_lawyer AND EXCLUDED.is_lawyer THEN 'pending'
+                WHEN EXCLUDED.is_lawyer THEN 'pending'
                 ELSE users.approval_status
             END,
             profile_pic_url = COALESCE(EXCLUDED.profile_pic_url, users.profile_pic_url),
