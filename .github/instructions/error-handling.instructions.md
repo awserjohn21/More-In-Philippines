@@ -86,42 +86,46 @@ export function extractApiError(err: unknown): string {
 
 ## 3. Rust Backend (`webrtc/src-rust/`)
 
-### 3a. Use a central `AppError` type — never raw `.unwrap()` in handlers
+### 3a. Use a central `ApiError` type — never raw `.unwrap()` in handlers
 
-Define a single `AppError` enum (e.g. in `src/components/errors.rs`) using `thiserror`:
+A single `ApiError` enum lives in `src/components/errors.rs` (via `thiserror`), covering the full set of handler error cases (`Db`, `Unauthorized`, `ChallengeNotFound`, `ChallengeMismatch`, `InvalidSignature`, `Forbidden`, `LawyerNotApproved`, `NotFound`, `BadRequest`, `InvalidNpub`, `Conflict`, `ConflictWithCode`, `InviteNotPending`, `Upstream`, `Internal`, `NotSuperAdmin`, `TokenCreation`, etc.). Add new variants there rather than reaching for `HttpResponse::...().json(...)` inline in a handler:
 
 ```rust
 use actix_web::{HttpResponse, ResponseError};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
-pub enum AppError {
+pub enum ApiError {
     #[error("Database error")]
     Db(#[from] sqlx::Error),
 
-    #[error("Unauthorized: {0}")]
+    #[error("{0}")]
     Unauthorized(String),
 
-    #[error("Not found: {0}")]
+    #[error("{0}")]
     NotFound(String),
 
-    #[error("Bad request: {0}")]
+    #[error("{0}")]
     BadRequest(String),
 
-    #[error("Internal error: {0}")]
+    #[error("{0}")]
     Internal(String),
+
+    // ...additional domain-specific variants as needed
 }
 
-impl ResponseError for AppError {
+impl ResponseError for ApiError {
     fn error_response(&self) -> HttpResponse {
-        use AppError::*;
+        use ApiError::*;
         let (status, code) = match self {
             Db(_)       => (actix_web::http::StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR"),
             Unauthorized(_) => (actix_web::http::StatusCode::UNAUTHORIZED, "UNAUTHORIZED"),
             NotFound(_) => (actix_web::http::StatusCode::NOT_FOUND, "NOT_FOUND"),
             BadRequest(_) => (actix_web::http::StatusCode::BAD_REQUEST, "INVALID_INPUT"),
             Internal(_) => (actix_web::http::StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR"),
+            _ => (actix_web::http::StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR"),
         };
+        // Never leak raw DB/internal error text — log it, return a generic message for those variants.
         HttpResponse::build(status).json(serde_json::json!({
             "error": self.to_string(),
             "code": code
@@ -130,7 +134,7 @@ impl ResponseError for AppError {
 }
 ```
 
-Handler return type becomes `Result<HttpResponse, AppError>` and errors propagate with `?`.
+Handler return type becomes `Result<HttpResponse, ApiError>` and errors propagate with `?`. See `src/components/errors.rs` for the authoritative, current variant list — it is the source of truth, not this snippet.
 
 ### 3b. Logging — always use `tracing`, never `println!` / `eprintln!`
 
@@ -513,9 +517,11 @@ The following locations were identified during the initial codebase audit as nee
 
 ### Rust Backend (`src-rust`)
 
-- **`src/components/authentication/lawyer_auth.rs`** — previously flagged for `panic!()` in an error match arm, `.body("plain text")` error responses, and `eprintln!`/`println!` logging. All three have since been fixed: errors now return `ApiError`/`.json(...)`, and all logging goes through `tracing` with structured fields.
+- **`src/components/authentication/lawyer_auth.rs`** — the `panic!()` and `eprintln!`/`println!` calls previously here have been removed; this file is now clean. (Its `HttpResponse::Ok().body("OK")` at line ~717 is a success response, not an error, so it's not a contract violation.)
 - **`src/main.rs` (lines ~163–169)** — SSL certificate setup uses `.unwrap()`. These are startup-context calls where `.expect("SSL cert missing: check TLS_CERT_PATH env var")` is acceptable, but the error message should be descriptive enough to diagnose immediately.
-- **`src/components/authentication/client_auth.rs`** — `.lock().unwrap()` on the challenge `Mutex`. Replace with `.unwrap_or_else(|p| p.into_inner())`.
+- **`src/components/authentication/global_auth.rs` (line ~204)** — `.lock().unwrap()` on the challenge `Mutex` (this call moved here from `client_auth.rs`, which no longer holds any mutex code). Replace with `.unwrap_or_else(|p| p.into_inner())`.
+- **`src/components/services/screening_inference.rs`** (`.lock().unwrap()` on the `vision`/`embed`/`decoder` ONNX session mutexes) — same pattern, not yet fixed.
+- Remaining `println!` calls needing conversion to `tracing`: `src/components/authentication/client_auth.rs:17`, `src/components/authentication/global_auth.rs:846`, `src/components/structs/auth.rs:339,345`, `src/components/websockets/video_conference.rs:176`.
 
 ### Paywall Server (`paywall-server`)
 

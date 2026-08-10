@@ -7,13 +7,14 @@
 //! leaves the server. Error responses follow the `{error, code, details}` shape.
 
 use actix::Addr;
-use actix_web::{web, HttpRequest, HttpResponse, Responder};
+use actix_web::{web, HttpResponse};
 use serde::Deserialize;
 use serde_json::json;
 use sqlx::PgPool;
 use tracing::error;
 
-use crate::components::authentication::global_auth::claims_from_req;
+use crate::components::structs::auth::Claims;
+use crate::components::errors::ApiError;
 use crate::components::services::message_crypto::{self, ChatKey};
 use crate::components::websockets::chat::{ChatManager, DeliverMessage};
 
@@ -58,12 +59,11 @@ pub async fn get_or_create_conversation(
 }
 
 /// Confirms `user_id` is one of the two participants of `conversation_id`.
-/// Returns Ok(()) if so, or an error HttpResponse (404 missing / 403 not a member).
 async fn ensure_participant(
     pool: &PgPool,
     conversation_id: i64,
     user_id: i32,
-) -> Result<(), HttpResponse> {
+) -> Result<(), ApiError> {
     let row = sqlx::query!(
         "SELECT user_a_id, user_b_id FROM conversations WHERE id = $1",
         conversation_id
@@ -72,36 +72,26 @@ async fn ensure_participant(
     .await
     .map_err(|e| {
         error!(error = ?e, conversation_id, "[chat] conversation lookup failed");
-        HttpResponse::InternalServerError().json(json!({
-            "error": "Could not load conversation.", "code": "DB_ERROR"
-        }))
+        ApiError::Db(e)
     })?;
 
     match row {
         Some(r) if r.user_a_id == user_id || r.user_b_id == user_id => Ok(()),
-        Some(_) => Err(HttpResponse::Forbidden().json(json!({
-            "error": "You are not a participant of this conversation.",
-            "code": "NOT_A_PARTICIPANT"
-        }))),
-        None => Err(HttpResponse::NotFound().json(json!({
-            "error": "Conversation not found.", "code": "NOT_FOUND"
-        }))),
+        Some(_) => Err(ApiError::Forbidden(
+            "You are not a participant of this conversation.".to_string(),
+        )),
+        None => Err(ApiError::NotFound("Conversation not found.".to_string())),
     }
 }
 
 /// GET /api/chat/conversations — list the caller's conversations with peer info,
 /// last-activity timestamp, unread count, and a decrypted last-message preview.
 pub async fn list_conversations(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<PgPool>,
     key: web::Data<ChatKey>,
-) -> impl Responder {
-    let claims = match claims_from_req(&req) {
-        Ok(c) => c,
-        Err(e) => return e.error_response(),
-    };
+) -> Result<HttpResponse, ApiError> {
     let me = claims.user_id;
-
     let rows = sqlx::query!(
         r#"
         SELECT
@@ -136,40 +126,35 @@ pub async fn list_conversations(
     .fetch_all(pool.get_ref())
     .await;
 
-    match rows {
-        Ok(rows) => {
-            let conversations: Vec<_> = rows
-                .into_iter()
-                .map(|r| {
-                    // Decrypt the preview only when all ciphertext columns are present.
-                    let last_body = match (r.last_ciphertext, r.last_nonce, r.last_enc_version) {
-                        (Some(ct), Some(nonce), Some(ver)) => Some(
-                            message_crypto::decrypt_message(&key.0, &ct, &nonce, ver)
-                                .unwrap_or_else(|_| "[unable to decrypt message]".to_string()),
-                        ),
-                        _ => None,
-                    };
-                    json!({
-                        "conversation_id": r.conversation_id,
-                        "peer_user_id": r.peer_user_id,
-                        "peer_npub": r.peer_npub,
-                        "peer_profile_pic": r.peer_profile_pic,
-                        "last_message_at": r.last_message_at.map(|t| t.to_rfc3339()),
-                        "last_message_body": last_body,
-                        "last_message_sender_user_id": r.last_sender_user_id,
-                        "unread_count": r.unread_count,
-                    })
-                })
-                .collect();
-            HttpResponse::Ok().json(json!({ "conversations": conversations }))
-        }
-        Err(e) => {
-            error!(error = ?e, user_id = me, "[chat] failed to list conversations");
-            HttpResponse::InternalServerError().json(json!({
-                "error": "Could not load conversations.", "code": "DB_ERROR"
-            }))
-        }
-    }
+    let rows = rows.map_err(|e| {
+        error!(error = ?e, user_id = me, "[chat] failed to list conversations");
+        ApiError::Db(e)
+    })?;
+
+    let conversations: Vec<_> = rows
+        .into_iter()
+        .map(|r| {
+            // Decrypt the preview only when all ciphertext columns are present.
+            let last_body = match (r.last_ciphertext, r.last_nonce, r.last_enc_version) {
+                (Some(ct), Some(nonce), Some(ver)) => Some(
+                    message_crypto::decrypt_message(&key.0, &ct, &nonce, ver)
+                        .unwrap_or_else(|_| "[unable to decrypt message]".to_string()),
+                ),
+                _ => None,
+            };
+            json!({
+                "conversation_id": r.conversation_id,
+                "peer_user_id": r.peer_user_id,
+                "peer_npub": r.peer_npub,
+                "peer_profile_pic": r.peer_profile_pic,
+                "last_message_at": r.last_message_at.map(|t| t.to_rfc3339()),
+                "last_message_body": last_body,
+                "last_message_sender_user_id": r.last_sender_user_id,
+                "unread_count": r.unread_count,
+            })
+        })
+        .collect();
+    Ok(HttpResponse::Ok().json(json!({ "conversations": conversations })))
 }
 
 #[derive(Deserialize)]
@@ -183,21 +168,15 @@ pub struct HistoryQuery {
 /// GET /api/chat/conversations/{id}/messages — paginated, decrypted history.
 /// Newest-first keyset pagination; response messages are oldest-first.
 pub async fn list_messages(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<PgPool>,
     key: web::Data<ChatKey>,
     path: web::Path<i64>,
     query: web::Query<HistoryQuery>,
-) -> impl Responder {
-    let claims = match claims_from_req(&req) {
-        Ok(c) => c,
-        Err(e) => return e.error_response(),
-    };
+) -> Result<HttpResponse, ApiError> {
     let conversation_id = path.into_inner();
 
-    if let Err(resp) = ensure_participant(pool.get_ref(), conversation_id, claims.user_id).await {
-        return resp;
-    }
+    ensure_participant(pool.get_ref(), conversation_id, claims.user_id).await?;
 
     let limit = query
         .limit
@@ -220,17 +199,11 @@ pub async fn list_messages(
         limit
     )
     .fetch_all(pool.get_ref())
-    .await;
-
-    let rows = match rows {
-        Ok(r) => r,
-        Err(e) => {
-            error!(error = ?e, conversation_id, "[chat] failed to load history");
-            return HttpResponse::InternalServerError().json(json!({
-                "error": "Could not load messages.", "code": "DB_ERROR"
-            }));
-        }
-    };
+    .await
+    .map_err(|e| {
+        error!(error = ?e, conversation_id, "[chat] failed to load history");
+        ApiError::Db(e)
+    })?;
 
     let has_more = rows.len() as i64 == limit;
 
@@ -259,7 +232,7 @@ pub async fn list_messages(
         .collect();
     messages.reverse();
 
-    HttpResponse::Ok().json(json!({ "messages": messages, "has_more": has_more }))
+    Ok(HttpResponse::Ok().json(json!({ "messages": messages, "has_more": has_more })))
 }
 
 #[derive(Deserialize)]
@@ -270,21 +243,15 @@ pub struct MarkReadBody {
 
 /// POST /api/chat/conversations/{id}/read — mark messages addressed to the caller as read.
 pub async fn mark_read(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<PgPool>,
     path: web::Path<i64>,
     body: Option<web::Json<MarkReadBody>>,
-) -> impl Responder {
-    let claims = match claims_from_req(&req) {
-        Ok(c) => c,
-        Err(e) => return e.error_response(),
-    };
+) -> Result<HttpResponse, ApiError> {
     let conversation_id = path.into_inner();
     let up_to = body.and_then(|b| b.up_to_message_id);
 
-    if let Err(resp) = ensure_participant(pool.get_ref(), conversation_id, claims.user_id).await {
-        return resp;
-    }
+    ensure_participant(pool.get_ref(), conversation_id, claims.user_id).await?;
 
     let result = sqlx::query!(
         r#"
@@ -300,17 +267,13 @@ pub async fn mark_read(
         up_to
     )
     .execute(pool.get_ref())
-    .await;
+    .await
+    .map_err(|e| {
+        error!(error = ?e, conversation_id, "[chat] mark-read failed");
+        ApiError::Db(e)
+    })?;
 
-    match result {
-        Ok(r) => HttpResponse::Ok().json(json!({ "marked": r.rows_affected() })),
-        Err(e) => {
-            error!(error = ?e, conversation_id, "[chat] mark-read failed");
-            HttpResponse::InternalServerError().json(json!({
-                "error": "Could not mark messages read.", "code": "DB_ERROR"
-            }))
-        }
-    }
+    Ok(HttpResponse::Ok().json(json!({ "marked": result.rows_affected() })))
 }
 
 #[derive(Deserialize)]
@@ -326,72 +289,48 @@ pub struct SendBody {
 /// (e.g. booking/payment notifications) that don't hold a chat WebSocket. The
 /// interactive client/lawyer panels send over the WebSocket instead.
 pub async fn send_message(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<PgPool>,
     key: web::Data<ChatKey>,
     manager: web::Data<Addr<ChatManager>>,
     body: web::Json<SendBody>,
-) -> impl Responder {
-    let claims = match claims_from_req(&req) {
-        Ok(c) => c,
-        Err(e) => return e.error_response(),
-    };
+) -> Result<HttpResponse, ApiError> {
     let sender = claims.user_id;
 
     let text = body.body.trim();
     if text.is_empty() {
-        return HttpResponse::BadRequest().json(json!({
-            "error": "Message cannot be empty.", "code": "EMPTY_MESSAGE"
-        }));
+        return Err(ApiError::BadRequest("Message cannot be empty.".to_string()));
     }
     if body.body.len() > MAX_MESSAGE_LEN {
-        return HttpResponse::BadRequest().json(json!({
-            "error": "Message is too long.", "code": "MESSAGE_TOO_LONG"
-        }));
+        return Err(ApiError::BadRequest("Message is too long.".to_string()));
     }
 
     let peer = sqlx::query!("SELECT id FROM users WHERE npub = $1", body.peer_npub)
         .fetch_optional(pool.get_ref())
-        .await;
-    let recipient = match peer {
-        Ok(Some(r)) => r.id,
-        Ok(None) => {
-            return HttpResponse::NotFound().json(json!({
-                "error": "No user with that npub.", "code": "PEER_NOT_FOUND"
-            }))
-        }
-        Err(e) => {
+        .await
+        .map_err(|e| {
             error!(error = ?e, "[chat] peer lookup failed");
-            return HttpResponse::InternalServerError().json(json!({
-                "error": "Could not resolve peer.", "code": "DB_ERROR"
-            }));
-        }
+            ApiError::Db(e)
+        })?;
+    let recipient = match peer {
+        Some(r) => r.id,
+        None => return Err(ApiError::NotFound("No user with that npub.".to_string())),
     };
     if recipient == sender {
-        return HttpResponse::BadRequest().json(json!({
-            "error": "Cannot message yourself.", "code": "SELF_CONVERSATION"
-        }));
+        return Err(ApiError::BadRequest("Cannot message yourself.".to_string()));
     }
 
-    let conversation_id = match get_or_create_conversation(pool.get_ref(), sender, recipient).await {
-        Ok(id) => id,
-        Err(e) => {
+    let conversation_id = get_or_create_conversation(pool.get_ref(), sender, recipient)
+        .await
+        .map_err(|e| {
             error!(error = ?e, "[chat] get_or_create_conversation failed");
-            return HttpResponse::InternalServerError().json(json!({
-                "error": "Could not open conversation.", "code": "DB_ERROR"
-            }));
-        }
-    };
+            ApiError::Db(e)
+        })?;
 
-    let (ciphertext, nonce) = match message_crypto::encrypt_message(&key.0, text) {
-        Ok(pair) => pair,
-        Err(e) => {
-            error!(error = ?e, "[chat] encryption failed");
-            return HttpResponse::InternalServerError().json(json!({
-                "error": "Could not encrypt message.", "code": "ENCRYPT_FAILED"
-            }));
-        }
-    };
+    let (ciphertext, nonce) = message_crypto::encrypt_message(&key.0, text).map_err(|e| {
+        error!(error = ?e, "[chat] encryption failed");
+        ApiError::Internal("Could not encrypt message.".to_string())
+    })?;
 
     let rec = sqlx::query!(
         r#"
@@ -409,17 +348,12 @@ pub async fn send_message(
         message_crypto::ENC_VERSION
     )
     .fetch_one(pool.get_ref())
-    .await;
-
-    let (id, created_at) = match rec {
-        Ok(r) => (r.id, r.created_at),
-        Err(e) => {
-            error!(error = ?e, conversation_id, "[chat] failed to persist message");
-            return HttpResponse::InternalServerError().json(json!({
-                "error": "Could not send message.", "code": "SEND_FAILED"
-            }));
-        }
-    };
+    .await
+    .map_err(|e| {
+        error!(error = ?e, conversation_id, "[chat] failed to persist message");
+        ApiError::Db(e)
+    })?;
+    let (id, created_at) = (rec.id, rec.created_at);
 
     if let Err(e) = sqlx::query!(
         "UPDATE conversations SET last_message_at = $1 WHERE id = $2",
@@ -452,60 +386,48 @@ pub async fn send_message(
         payload,
     });
 
-    HttpResponse::Ok().json(json!({
+    Ok(HttpResponse::Ok().json(json!({
         "id": id,
         "conversation_id": conversation_id,
         "created_at": created_at.to_rfc3339(),
-    }))
+    })))
 }
 
 /// GET /api/chat/conversations/with/{peer_npub} — resolve (or create) the
 /// conversation id for the caller and a peer identified by npub.
 pub async fn conversation_with(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<PgPool>,
     path: web::Path<String>,
-) -> impl Responder {
-    let claims = match claims_from_req(&req) {
-        Ok(c) => c,
-        Err(e) => return e.error_response(),
-    };
+) -> Result<HttpResponse, ApiError> {
     let peer_npub = path.into_inner();
 
     let peer = sqlx::query!("SELECT id FROM users WHERE npub = $1", peer_npub)
         .fetch_optional(pool.get_ref())
-        .await;
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "[chat] peer lookup failed");
+            ApiError::Db(e)
+        })?;
 
     let peer_id = match peer {
-        Ok(Some(r)) => r.id,
-        Ok(None) => {
-            return HttpResponse::NotFound().json(json!({
-                "error": "No user with that npub.", "code": "PEER_NOT_FOUND"
-            }))
-        }
-        Err(e) => {
-            error!(error = ?e, "[chat] peer lookup failed");
-            return HttpResponse::InternalServerError().json(json!({
-                "error": "Could not resolve peer.", "code": "DB_ERROR"
-            }));
-        }
+        Some(r) => r.id,
+        None => return Err(ApiError::NotFound("No user with that npub.".to_string())),
     };
 
     if peer_id == claims.user_id {
-        return HttpResponse::BadRequest().json(json!({
-            "error": "Cannot open a conversation with yourself.", "code": "SELF_CONVERSATION"
-        }));
+        return Err(ApiError::BadRequest(
+            "Cannot open a conversation with yourself.".to_string(),
+        ));
     }
 
-    match get_or_create_conversation(pool.get_ref(), claims.user_id, peer_id).await {
-        Ok(id) => HttpResponse::Ok().json(json!({
-            "conversation_id": id, "peer_user_id": peer_id, "peer_npub": peer_npub
-        })),
-        Err(e) => {
+    let id = get_or_create_conversation(pool.get_ref(), claims.user_id, peer_id)
+        .await
+        .map_err(|e| {
             error!(error = ?e, "[chat] get_or_create_conversation failed");
-            HttpResponse::InternalServerError().json(json!({
-                "error": "Could not open conversation.", "code": "DB_ERROR"
-            }))
-        }
-    }
+            ApiError::Db(e)
+        })?;
+    Ok(HttpResponse::Ok().json(json!({
+        "conversation_id": id, "peer_user_id": peer_id, "peer_npub": peer_npub
+    })))
 }

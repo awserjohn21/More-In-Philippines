@@ -1,11 +1,9 @@
-use actix_web::{http::StatusCode, web, HttpMessage, HttpRequest, HttpResponse};
-use tracing::warn;
+use actix_web::{web, HttpResponse, ResponseError};
+use tracing::{warn};
 
 use crate::components::errors::ApiError;
-use crate::components::structs::auth::{VerifyLoginRequest, ChallengeStore, Claims, UserInfo};
-use crate::components::authentication::global_auth::{
-    error_response, verify_challenge, issue_token, build_refresh_cookie, claims_from_req
-};
+use crate::components::structs::auth::{VerifyLoginRequest, ChallengeStore, UserInfo};
+use crate::components::authentication::global_auth::{claims_from_req, verify_challenge, issue_token, build_refresh_cookie};
 
 /// `middleware::from_fn` guard for scopes that require the `super_admin` role.
 ///
@@ -19,18 +17,14 @@ pub async fn require_super_admin_role(
     req: actix_web::dev::ServiceRequest,
     next: actix_web::middleware::Next<impl actix_web::body::MessageBody + 'static>,
 ) -> Result<actix_web::dev::ServiceResponse<actix_web::body::BoxBody>, actix_web::Error> {
-    let maybe_claims = req.extensions().get::<Claims>().cloned();
-    let claims = match maybe_claims {
-        Some(c) => c,
-        None => {
-            let resp = error_response(StatusCode::UNAUTHORIZED, "Authentication required", "UNAUTHORIZED");
-            return Ok(req.into_response(resp).map_into_boxed_body());
-        }
+    let claims = match claims_from_req(req.request()) {
+        Ok(c) => c,
+        Err(e) => return Ok(req.into_response(e.error_response()).map_into_boxed_body()),
     };
 
     if claims.role != "super_admin" {
         warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] super admin access denied");
-        let resp = error_response(StatusCode::FORBIDDEN, "Super admin access required", "FORBIDDEN");
+        let resp = ApiError::Forbidden("Super admin access required".into()).error_response();
         return Ok(req.into_response(resp).map_into_boxed_body());
     }
 
@@ -56,7 +50,7 @@ pub async fn require_super_admin_or_paralegal(
 
     if claims.role != "super_admin" && claims.role != "paralegal" {
         warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] super admin/paralegal access denied");
-        let resp = error_response(StatusCode::FORBIDDEN, "Super admin or paralegal access required", "FORBIDDEN");
+        let resp = ApiError::Forbidden("Super admin or paralegal access required".into()).error_response();
         return Ok(req.into_response(resp).map_into_boxed_body());
     }
 

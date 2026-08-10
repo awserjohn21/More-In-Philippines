@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT approval_status FROM users WHERE id = $1 AND is_lawyer = true",
+  "query": "SELECT approval_status FROM users WHERE npub = $1 AND is_lawyer = true",
   "describe": {
     "columns": [
       {
@@ -11,12 +11,12 @@
     ],
     "parameters": {
       "Left": [
-        "Int4"
+        "Text"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "fda7641d32f0d90bc21a74c0bd309eae5b7269c52dbd15f577cd72597fc682a0"
+  "hash": "4093d9156d8ed6b791097520e1998e001a9fc5bd6f4f0dcce51d399f7cfe0717"
 }

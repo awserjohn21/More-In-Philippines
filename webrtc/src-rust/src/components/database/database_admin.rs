@@ -1,9 +1,7 @@
-use actix_web::{web, HttpResponse, HttpRequest, Responder};
+use actix_web::{web, HttpResponse, Responder};
 use tracing::error;
-
-use crate::components::authentication::global_auth::claims_from_req;
 use crate::components::errors::ApiError;
-use crate::components::structs::auth::UserInfo;
+use crate::components::structs::auth::{Claims, UserInfo};
 use crate::components::structs::database::{RoomInfo, DataInfo, RequestApproval, UpdatePaymentSettingsRequest, UpdatePracticeAreasRequest};
 use crate::components::services::message_crypto;
 
@@ -11,12 +9,7 @@ use crate::components::services::message_crypto;
 ///
 /// Returns a JSON response containing the user's ID, npub, and lawyer status.
 /// Requires a valid Bearer token.
-pub async fn get_user_info(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
-    let claims = match claims_from_req(&req) {
-        Ok(c) => c,
-        Err(e) => return Err(ApiError::Unauthorized(e.to_string())),
-    };
-
+pub async fn get_user_info(claims: Claims, pool: web::Data<sqlx::PgPool>) -> impl Responder {
     // Select directly (not via the shared UserInfo struct) so we can include the
     // payment columns the Lightning tab prefills without touching UserInfo's other callers.
         let result = sqlx::query_as!(UserInfo,
@@ -88,15 +81,10 @@ pub async fn get_user_info(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
 /// The paywall reads these columns when generating a booking invoice. Lawyer-gated at the
 /// route level (`require_approved_lawyer_role`). Requires a valid Bearer token.
 pub async fn update_payment_settings(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>,
     body: web::Json<UpdatePaymentSettingsRequest>,
 ) -> impl Responder {
-    let claims = match claims_from_req(&req) {
-        Ok(c) => c,
-        Err(e) => return e.error_response(),
-    };
-
     // Normalise wallet: trim, and treat an empty string as "clear it" (NULL).
     let lightning_contact = body
         .lightning_contact
@@ -261,94 +249,61 @@ const PRACTICE_AREAS: [&str; 8] = [
 /// Bearer token. The frontend is responsible for also publishing the same list into the
 /// lawyer's Nostr kind-0 `specialization` field.
 pub async fn update_practice_areas(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>,
     body: web::Json<UpdatePracticeAreasRequest>,
-) -> impl Responder {
-    let claims = match claims_from_req(&req) {
-        Ok(c) => c,
-        Err(e) => return e.error_response(),
-    };
-
+) -> Result<HttpResponse, ApiError> {
     if let Some(bad) = body
         .practice_areas
         .iter()
         .find(|area| !PRACTICE_AREAS.contains(&area.as_str()))
     {
-        return HttpResponse::BadRequest().json(serde_json::json!({
-            "error": format!("Unknown practice area: {}", bad),
-            "code": "INVALID_PRACTICE_AREA",
-            "details": {}
-        }));
+        return Err(ApiError::BadRequest(format!("Unknown practice area: {}", bad)));
     }
 
-    let mut tx = match pool.begin().await {
-        Ok(tx) => tx,
-        Err(e) => {
-            eprintln!("Failed to start transaction for practice areas update: {:?}", e);
-            return HttpResponse::InternalServerError().json(serde_json::json!({
-                "error": "Failed to update practice areas.",
-                "code": "DB_ERROR",
-                "details": {}
-            }));
-        }
-    };
+    let mut tx = pool.begin().await.map_err(|e| {
+        error!(error = ?e, "failed to start transaction for practice areas update");
+        ApiError::Db(e)
+    })?;
 
-    if let Err(e) = sqlx::query!(
+    sqlx::query!(
         "DELETE FROM lawyer_practice_areas WHERE lawyer_id = $1",
         claims.user_id
     )
     .execute(&mut *tx)
     .await
-    {
-        eprintln!("Failed to clear practice areas: {:?}", e);
-        return HttpResponse::InternalServerError().json(serde_json::json!({
-            "error": "Failed to update practice areas.",
-            "code": "DB_ERROR",
-            "details": {}
-        }));
-    }
+    .map_err(|e| {
+        error!(error = ?e, "failed to clear practice areas");
+        ApiError::Db(e)
+    })?;
 
     for area in &body.practice_areas {
-        if let Err(e) = sqlx::query!(
+        sqlx::query!(
             "INSERT INTO lawyer_practice_areas (lawyer_id, practice_area) VALUES ($1, $2)",
             claims.user_id,
             area
         )
         .execute(&mut *tx)
         .await
-        {
-            eprintln!("Failed to insert practice area: {:?}", e);
-            return HttpResponse::InternalServerError().json(serde_json::json!({
-                "error": "Failed to update practice areas.",
-                "code": "DB_ERROR",
-                "details": {}
-            }));
-        }
+        .map_err(|e| {
+            error!(error = ?e, "failed to insert practice area");
+            ApiError::Db(e)
+        })?;
     }
 
-    if let Err(e) = tx.commit().await {
-        eprintln!("Failed to commit practice areas update: {:?}", e);
-        return HttpResponse::InternalServerError().json(serde_json::json!({
-            "error": "Failed to update practice areas.",
-            "code": "DB_ERROR",
-            "details": {}
-        }));
-    }
+    tx.commit().await.map_err(|e| {
+        error!(error = ?e, "failed to commit practice areas update");
+        ApiError::Db(e)
+    })?;
 
-    HttpResponse::Ok().json(serde_json::json!({ "message": "Practice areas updated" }))
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "message": "Practice areas updated" })))
 }
 
 /// Fetches the room associated with the authenticated user.
 ///
 /// Returns room details (ID, name, user count, active status) in JSON format.
 /// Requires a valid Bearer token.
-pub async fn get_user_room(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> impl Responder {
-    let claims = match claims_from_req(&req) {
-        Ok(c) => c,
-        Err(e) => return Err(ApiError::Unauthorized(e.to_string())),
-    };
-
+pub async fn get_user_room(claims: Claims, pool: web::Data<sqlx::PgPool>) -> Result<HttpResponse, ApiError> {
     let result = sqlx::query_as!(
         RoomInfo,
         "SELECT room_id, room_name, user_count, active FROM rooms WHERE room_id = $1",
@@ -372,11 +327,9 @@ pub async fn get_user_room(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> i
 /// Returns a list of `DataInfo` objects (tickets) in JSON format.
 /// Requires a valid Bearer token.
 pub async fn get_data(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>
 ) -> Result<HttpResponse, ApiError> {
-    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
-
     let result = sqlx::query_as!(
         DataInfo,
         "Select id, ticket_number, name, description, docs, image, lawyer_id, created_at::date as created_at from tickets WHERE lawyer_id = $1",
@@ -398,11 +351,9 @@ pub async fn get_data(
 /// Returns a list of `RequestApproval` objects in JSON format.
 /// Requires a valid Bearer token.
 pub async fn fetch_approvals (
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>
 ) -> Result<HttpResponse, ApiError> {
-    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
-
     let result = sqlx::query_as!(
         RequestApproval,
         "Select id, lawyer_id, document1, document2, status, created_at::date as created_at, updated_at::date as updated_at from approval WHERE lawyer_id = $1",
@@ -425,15 +376,10 @@ pub async fn fetch_approvals (
 /// Route is gated by `require_approved_lawyer_role`; only the lawyer who owns the
 /// approval request may approve it.
 pub async fn approve_request(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>,
     path: web::Path<i64>,
-) -> impl Responder {
-    let claims = match claims_from_req(&req) {
-        Ok(c) => c,
-        Err(e) => return Err(ApiError::Unauthorized(e.to_string())),
-    };
-
+) -> Result<HttpResponse, ApiError> {
     let approval_id = path.into_inner();
 
     let result = sqlx::query!(
@@ -463,15 +409,10 @@ pub async fn approve_request(
 /// Route is gated by `require_approved_lawyer_role`; only the lawyer who owns the
 /// approval request may reject it.
 pub async fn reject_request(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>,
     path: web::Path<i64>,
-) -> impl Responder {
-    let claims = match claims_from_req(&req) {
-        Ok(c) => c,
-        Err(e) => return Err(ApiError::Unauthorized(e.to_string())),
-    };
-
+) -> Result<HttpResponse, ApiError> {
     let approval_id = path.into_inner();
 
     let result = sqlx::query!(

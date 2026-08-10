@@ -8,6 +8,7 @@ use chrono::Utc;
 use crate::components::api::aws::presign_document_key;
 use crate::components::api::user_deletion::delete_user_cascade;
 use crate::components::errors::ApiError;
+use crate::components::services::approval_cache::ApprovalCache;
 use crate::components::services::badge_generator::generate_badge_image;
 use crate::components::structs::auth::{
     AffidavitSubmissionHistoryItem, PendingLawyerItem, ReviewLawyerRequest,
@@ -285,6 +286,7 @@ where
 pub async fn approve_lawyer(
     _req: HttpRequest,
     pool: web::Data<PgPool>,
+    cache: web::Data<ApprovalCache>,
     path: web::Path<String>,
     body: Option<web::Json<ReviewLawyerRequest>>,
 ) -> Result<HttpResponse, ApiError> {
@@ -341,6 +343,10 @@ pub async fn approve_lawyer(
         error!(error = ?e, "DB error committing approval");
         ApiError::Db(e)
     })?;
+
+    // Approval is terminal (see the guard in `reject_lawyer`), so it's safe to cache
+    // permanently the moment it happens — no TTL/invalidation needed.
+    cache.mark_approved(user_id);
 
     attempt_badge_generation(&npub, pool.get_ref()).await;
     // Approval/rejection is surfaced to the lawyer via the existing
@@ -413,6 +419,30 @@ pub async fn reject_lawyer(
         error!(error = ?e, "DB error starting transaction");
         ApiError::Db(e)
     })?;
+
+    // Approval is terminal: once a lawyer is approved, they can never be rejected
+    // afterward (this is also what makes it safe to cache "approved" permanently — see
+    // `ApprovalCache`). Check current status inside the same transaction before writing.
+    let current_status = sqlx::query_scalar!(
+        "SELECT approval_status FROM users WHERE npub = $1 AND is_lawyer = true",
+        npub
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "DB error checking current approval status");
+        ApiError::Db(e)
+    })?;
+
+    match current_status {
+        None => return Err(ApiError::NotFound("User not found".into())),
+        Some(status) if status == "approved" => {
+            return Err(ApiError::Conflict(
+                "Cannot reject an already-approved lawyer".into(),
+            ));
+        }
+        Some(_) => {}
+    }
 
     let updated_user = sqlx::query!(
         "UPDATE users SET approval_status = 'rejected', rejection_feedback = $2, reviewed_at = NOW()
