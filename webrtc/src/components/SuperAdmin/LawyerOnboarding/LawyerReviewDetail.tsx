@@ -3,7 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import {
   Box, Typography, Button, Stack, Chip, LinearProgress,
   Card, CardContent, Divider, TextField, Alert,
-  Avatar, Grid, Dialog, DialogContent, IconButton, Slider, Skeleton,
+  Avatar, Grid, Dialog, DialogContent, IconButton, Slider, Skeleton, List,
 } from "@mui/material";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import CancelIcon from "@mui/icons-material/Cancel";
@@ -20,6 +20,9 @@ import api from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
 import { lastActiveLabel } from "./lastActive";
 
+/** Per-clause AI compliance checklist, mirroring affidavitScreening.tsx's renderComplianceFields. */
+type ComplianceFields = Record<string, boolean | null>;
+
 interface SubmissionHistoryItem {
   id: number;
   status: string;
@@ -30,6 +33,9 @@ interface SubmissionHistoryItem {
   id_card_url: string | null;
   affidavit_url: string | null;
   selfie_url: string | null;
+  face_match_distance: number | null;
+  verified_registry_url: string | null;
+  compliance_fields: ComplianceFields | null;
 }
 
 interface LawyerDetail {
@@ -52,8 +58,30 @@ interface LawyerDetail {
   id_card_url: string | null;
   affidavit_url: string | null;
   selfie_url: string | null;
+  face_match_distance: number | null;
+  verified_registry_url: string | null;
+  compliance_fields: ComplianceFields | null;
   submissions: SubmissionHistoryItem[];
 }
+
+/** Same threshold face-api.js uses client-side in FaceMatch.ts/faceVerification.tsx. */
+const FACE_MATCH_THRESHOLD = 0.5;
+
+const COMPLIANCE_LABELS_PH: Record<string, string> = {
+  opening_declaration: "Opening Declaration",
+  clause_1_identity:   "Para 1: Identity (IBP Card)",
+  clause_2_standing:   "Para 2: Active Standing",
+  clause_3_purpose:    "Para 3: Purpose",
+  clause_4_oath:       "Para 4: Oath / Affirmation",
+  closing:             "Closing (IN WITNESS WHEREOF)",
+  signature_block:     "Signature Block (Affiant)",
+  notary_jurat:        "Notary Jurat (Subscribed & Sworn)",
+  notary_registry:     "Notarial Registry (Doc./Page/Book No.)",
+};
+const COMPLIANCE_LABELS_OTHER: Record<string, string> = {
+  ...COMPLIANCE_LABELS_PH,
+  clause_1_identity: "Para 1: Identity (Lawyer ID Card)",
+};
 
 const toExternalUrl = (url: string) =>
   /^https?:\/\//i.test(url) ? url : `https://${url}`;
@@ -66,6 +94,51 @@ function statusChip(status: string) {
   };
   const cfg = map[status] ?? { label: status, color: "default" };
   return <Chip label={cfg.label} size="small" color={cfg.color} />;
+}
+
+/** Face-match result chip: null distance means the comparison never ran (older submissions,
+ * or the lawyer never reached that step yet) rather than a comparison that failed. */
+function FaceMatchChip({ distance }: { distance: number | null }) {
+  if (distance == null) {
+    return <Chip label="Not yet compared" size="small" variant="outlined" />;
+  }
+  const passed = distance < FACE_MATCH_THRESHOLD;
+  return (
+    <Chip
+      label={`${passed ? "Match" : "No match"} (distance ${distance.toFixed(3)})`}
+      size="small"
+      color={passed ? "success" : "error"}
+    />
+  );
+}
+
+function ComplianceChecklist({ fields, country }: { fields: ComplianceFields | null; country: string | null }) {
+  if (!fields) return null;
+  const labels = country === "Philippines" ? COMPLIANCE_LABELS_PH : COMPLIANCE_LABELS_OTHER;
+  return (
+    <List
+      disablePadding
+      sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1, overflow: "hidden" }}
+    >
+      {Object.entries(labels).map(([key, label], idx, arr) => {
+        const val = fields[key] ?? null;
+        const isLast = idx === arr.length - 1;
+        let bgcolor = "#fff3e0";
+        let icon: React.ReactNode = null;
+        if (val === true) { bgcolor = "#e8f5e9"; icon = <CheckCircleIcon fontSize="small" color="success" />; }
+        if (val === false) { bgcolor = "#ffebee"; icon = <CancelIcon fontSize="small" color="error" />; }
+        return (
+          <Box key={key}>
+            <Box sx={{ bgcolor, py: 1, px: 2, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+              <Typography variant="body2">{label}</Typography>
+              {icon}
+            </Box>
+            {!isLast && <Divider />}
+          </Box>
+        );
+      })}
+    </List>
+  );
 }
 
 function ImageCard({
@@ -312,10 +385,16 @@ function LawyerReviewDetail() {
           </Card>
         </Grid>
         <Grid size={{ xs: 12, sm: 4 }}>
-          <ImageCard label="ID Card" src={lawyer.id_card_url} icon={<BadgeIcon sx={{ fontSize: 40 }} />} onImageClick={setLightbox} />
+          <ImageCard label="ID Card / Registry Photo" src={lawyer.id_card_url} icon={<BadgeIcon sx={{ fontSize: 40 }} />} onImageClick={setLightbox} />
         </Grid>
         <Grid size={{ xs: 12, sm: 4 }}>
-          <ImageCard label="Face Selfie" src={lawyer.selfie_url} icon={<CameraAltIcon sx={{ fontSize: 40 }} />} onImageClick={setLightbox} />
+          <ImageCard label="Live-check Photo" src={lawyer.selfie_url} icon={<CameraAltIcon sx={{ fontSize: 40 }} />} onImageClick={setLightbox} />
+        </Grid>
+        <Grid size={12}>
+          <Stack direction="row" spacing={1.5} sx={{ alignItems: "center", justifyContent: "center", py: 0.5 }}>
+            <Typography variant="body2" color="text.secondary">Face Match Result:</Typography>
+            <FaceMatchChip distance={lawyer.face_match_distance} />
+          </Stack>
         </Grid>
       </Grid>
 
@@ -348,21 +427,29 @@ function LawyerReviewDetail() {
                 </Typography>
               </Box>
             </Box>
-            {lawyer.lawyer_registry_website && (
+            {(lawyer.verified_registry_url || lawyer.lawyer_registry_website) && (
               <Box>
-                <Typography variant="caption" color="text.secondary">Registry URL</Typography>
+                <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                  <Typography variant="caption" color="text.secondary">Registry URL</Typography>
+                  <Chip
+                    label={lawyer.verified_registry_url ? "Verified" : "Self-reported"}
+                    size="small"
+                    color={lawyer.verified_registry_url ? "success" : "default"}
+                    variant={lawyer.verified_registry_url ? "filled" : "outlined"}
+                  />
+                </Stack>
                 <Box>
                   <Button
                     variant="outlined"
                     size="small"
                     endIcon={<OpenInNewIcon sx={{ fontSize: 14 }} />}
-                    href={toExternalUrl(lawyer.lawyer_registry_website!)}
+                    href={toExternalUrl(lawyer.verified_registry_url || lawyer.lawyer_registry_website!)}
                     target="_blank"
                     rel="noreferrer"
                     sx={{ textTransform: "none", mt: 0.5, maxWidth: "100%", justifyContent: "flex-start" }}
                   >
                     <Box component="span" sx={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 360 }}>
-                      {lawyer.lawyer_registry_website}
+                      {lawyer.verified_registry_url || lawyer.lawyer_registry_website}
                     </Box>
                   </Button>
                 </Box>
@@ -411,6 +498,14 @@ function LawyerReviewDetail() {
             <Typography variant="body2" color="text.secondary">
               AI screening not yet completed for this submission.
             </Typography>
+          )}
+          {lawyer.compliance_fields && (
+            <Box sx={{ mt: 2 }}>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+                Per-clause compliance
+              </Typography>
+              <ComplianceChecklist fields={lawyer.compliance_fields} country={lawyer.country} />
+            </Box>
           )}
         </CardContent>
       </Card>

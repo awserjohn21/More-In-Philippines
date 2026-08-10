@@ -56,6 +56,12 @@ const AdminMain = () => {
                     if (redirectedRef.current) return
                     redirectedRef.current = true
                     useTokenState.getState().clearAccessToken()
+                    // Also drop the "lawyer" auth context (not just the token) — otherwise
+                    // apiClient's response interceptor keeps silently re-minting a fresh
+                    // access token from the still-valid refresh cookie on every later
+                    // verify_bearer call, resurrecting this same invalid session and
+                    // repeating this exact redirect on the next page/route.
+                    useTokenState.getState().setAuthContext(null)
                     clearNamespacedAccountInfo("lawyer")
                     showAlert("Your session is no longer valid. Please log in.", "warning")
                     navigate("/admin", { replace: true })
@@ -171,6 +177,7 @@ const AdminMain = () => {
             await api.post(`/api/logout`, {}, { withCredentials: true })
             useLoginState.getState().clearFormData()
             useTokenState.getState().clearAccessToken()
+            useTokenState.getState().setAuthContext(null)
             clearNamespacedAccountInfo("lawyer")
             localStorage.removeItem("accountInfo")
             if (npub) void clearChatCache(npub)
@@ -181,6 +188,7 @@ const AdminMain = () => {
             console.error("Logout failed:", error)
             useLoginState.getState().clearFormData()
             useTokenState.getState().clearAccessToken()
+            useTokenState.getState().setAuthContext(null)
             clearNamespacedAccountInfo("lawyer")
             localStorage.removeItem("accountInfo")
             if (npub) void clearChatCache(npub)

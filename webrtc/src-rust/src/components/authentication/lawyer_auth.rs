@@ -512,7 +512,7 @@ pub async fn verify_id(req: web::Json<Base64Request>) -> Result<HttpResponse, Ap
 
     let client = Client::new();
     let response = client
-        .get(base_url)
+        .get(base_url.clone())
         .query(&[("key", key)])
         .send()
         .await
@@ -547,6 +547,7 @@ pub async fn verify_id(req: web::Json<Base64Request>) -> Result<HttpResponse, Ap
                 roll_number: data.roll_number,
                 photo_url: data.photo_url,
                 photo_base64,
+                registry_url: Some(base_url),
             }))
         }
         404 => Ok(HttpResponse::Ok().json(VerificationResponse {
@@ -555,6 +556,7 @@ pub async fn verify_id(req: web::Json<Base64Request>) -> Result<HttpResponse, Ap
             roll_number: None,
             photo_url: None,
             photo_base64: None,
+            registry_url: None,
         })),
         other => {
             error!(status = other, "Unexpected status code from IBP");

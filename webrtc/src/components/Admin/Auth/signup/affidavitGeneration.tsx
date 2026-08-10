@@ -179,6 +179,7 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
         }
         setError("");
 
+        const isPH = formData.country === "Philippines";
         const doc = new jsPDF({ unit: "mm", format: "a4" });
         const pageW = 210;
         const margin = 15;
@@ -233,7 +234,9 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
 
         doc.text("1.", numX, y);
         const c1Lines = doc.splitTextToSize(
-            "I am the person identified above as evidenced by my Integrated Bar of the Philippines ID:",
+            isPH
+                ? "I am the person identified above as evidenced by my Integrated Bar of the Philippines ID:"
+                : "I am the person identified above as evidenced by my lawyer/bar identification card:",
             clauseW
         );
         doc.text(c1Lines, clauseX, y, { align: "justify", maxWidth: clauseW });
@@ -251,7 +254,9 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
         y += imgH + 5;
 
         const clauseBodies = [
-            "I am a duly and currently admitted, active, in-good-standing, and licensed lawyer/attorney-at-law, authorized to practice law in my country. This can be publicly verified through the registry in IBP.",
+            isPH
+                ? "I am a duly and currently admitted, active, in-good-standing, and licensed lawyer/attorney-at-law, authorized to practice law in my country. This can be publicly verified through the registry in IBP."
+                : "I am a duly and currently admitted, active, in-good-standing, and licensed lawyer/attorney-at-law, authorized to practice law in my country. This can be publicly verified through my country's applicable bar or law society registry.",
             "I execute this Affidavit for the sole purpose that any concerned person or entity may verify my status as a licensed lawyer, and specifically for purposes of representation in relation to the matter described below, including for cross-border or international use.",
             "I declare under oath (or affirmation) that the statements/attachments in this Affidavit are true and correct/genuine to the best of my knowledge and belief.",
         ];
@@ -264,7 +269,7 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
 
         const today = new Date().toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
         const closingLines = doc.splitTextToSize(
-            `IN WITNESS WHEREOF, I signed this Affidavit on ${today} at ${formData.address}, Philippines.`,
+            `IN WITNESS WHEREOF, I signed this Affidavit on ${today} at ${formData.address}, ${formData.country}.`,
             clauseW
         );
         doc.text(closingLines, clauseX, y, { align: "justify", maxWidth: clauseW });
@@ -278,7 +283,7 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
         y += 10;
 
         const swornLines = doc.splitTextToSize(
-            `SUBSCRIBED AND SWORN to before me on ${today} in the Philippines, who is personally known to me or who has the above identification.`,
+            `SUBSCRIBED AND SWORN to before me on ${today} at ${formData.address}, ${formData.country}, who is personally known to me or who has the above identification.`,
             clauseW
         );
         doc.text(swornLines, clauseX, y, { align: "justify", maxWidth: clauseW });
@@ -369,6 +374,7 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
                     country: formData.country,
                     address: formData.address,
                     lawyer_registry_website: formData.lawyerRegistryWebsite || undefined,
+                    verified_registry_url: formData.verifiedRegistryUrl || undefined,
                 });
                 setFormData("submissionId", submission.id);
             } catch (err) {

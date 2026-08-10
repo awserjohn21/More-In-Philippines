@@ -26,7 +26,7 @@ import { showAlert } from "../../../Utils/AlertContext";
  */
 const IdVerification = ({onNext, onPrev}: SignupProps) => {
     const {formData, setFormData} = useIdState((state) => state)
-    const { formData: affidavitFormData } = useAffidavitState((state) => state);
+    const { formData: affidavitFormData, setFormData: setAffidavitFormData } = useAffidavitState((state) => state);
     const isPH = affidavitFormData.country === "Philippines";
     const [qrImage, setQrImage] = useState("");
     const [submitting, setSubmitting] = useState(false);
@@ -58,6 +58,9 @@ const IdVerification = ({onNext, onPrev}: SignupProps) => {
                 data: qrImage
             })
             if (response.data.valid) {
+                if (response.data.registry_url) {
+                    setAffidavitFormData('verifiedRegistryUrl', response.data.registry_url);
+                }
                 if (response.data.photo_base64) {
                     setFormData('id', response.data.photo_base64);
                     showAlert('IBP ID verified', 'success')

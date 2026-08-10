@@ -56,12 +56,16 @@ pub async fn list_pending(
             s.status AS submission_status,
             s.selfie_key,
             s.affidavit_key,
-            s.id_card_key
+            s.id_card_key,
+            s.face_match_distance,
+            s.verified_registry_url,
+            s.compliance_fields
          FROM users u
          LEFT JOIN LATERAL (
              SELECT id, full_name, country, lawyer_registry_website,
                     classification_label, classification_confidence,
-                    created_at, status, selfie_key, affidavit_key, id_card_key
+                    created_at, status, selfie_key, affidavit_key, id_card_key,
+                    face_match_distance, verified_registry_url, compliance_fields
              FROM affidavit_screening_submissions
              WHERE lawyer_id = u.id
              ORDER BY created_at DESC
@@ -112,7 +116,8 @@ pub async fn get_detail(
     let submissions_result = sqlx::query_as::<_, AffidavitSubmissionHistoryItem>(
         "SELECT id, status, reviewer_notes, full_name, country, lawyer_registry_website,
                 classification_label, classification_confidence,
-                created_at, affidavit_key, id_card_key, selfie_key
+                created_at, affidavit_key, id_card_key, selfie_key,
+                face_match_distance, verified_registry_url, compliance_fields
          FROM affidavit_screening_submissions
          WHERE lawyer_id = $1
          ORDER BY created_at DESC",
@@ -136,6 +141,9 @@ pub async fn get_detail(
                 "classification_label": s.classification_label,
                 "classification_confidence": s.classification_confidence,
                 "created_at": s.created_at,
+                "face_match_distance": s.face_match_distance,
+                "verified_registry_url": s.verified_registry_url,
+                "compliance_fields": s.compliance_fields,
             })
         })
         .collect();
@@ -173,6 +181,9 @@ pub async fn get_detail(
         "id_card_url": id_card_url,
         "affidavit_url": affidavit_url,
         "selfie_url": selfie_url,
+        "face_match_distance": latest_submission.and_then(|s| s.face_match_distance),
+        "verified_registry_url": latest_submission.and_then(|s| s.verified_registry_url.clone()),
+        "compliance_fields": latest_submission.and_then(|s| s.compliance_fields.clone()),
         "submissions": submission_history,
     })))
 }

@@ -235,12 +235,20 @@ pub struct PendingLawyerItem {
     /// submission's). Mirrors the inactive-lawyer cleanup worker's eligibility clock.
     pub account_created_at: Option<DateTime<Utc>>,
     pub last_login_at: Option<DateTime<Utc>>,
+    pub face_match_distance: Option<f64>,
+    pub verified_registry_url: Option<String>,
+    pub compliance_fields: Option<serde_json::Value>,
 }
 
-/// Request body for updating a submission's selfie S3 key.
+/// Request body for updating a submission's selfie S3 key and/or face-match result.
+///
+/// Both fields are optional so a failed face-match attempt (which never yields a photo
+/// worth keeping) can still report its distance for the Super Admin review screen.
 #[derive(Deserialize)]
 pub struct SelfieKeyRequest {
-    pub selfie_key: String,
+    pub selfie_key: Option<String>,
+    #[serde(default)]
+    pub face_match_distance: Option<f64>,
 }
 
 /// One attempt in a lawyer's affidavit submission history, most recent first.
@@ -258,6 +266,9 @@ pub struct AffidavitSubmissionHistoryItem {
     pub affidavit_key: Option<String>,
     pub id_card_key: Option<String>,
     pub selfie_key: Option<String>,
+    pub face_match_distance: Option<f64>,
+    pub verified_registry_url: Option<String>,
+    pub compliance_fields: Option<serde_json::Value>,
 }
 
 /// Detailed information about a signed-up lawyer.
@@ -303,6 +314,10 @@ pub struct VerificationResponse {
     /// valid, or when the photo fetch itself failed (fetch failure does not invalidate the
     /// rest of the verification — name/roll_number remain useful without a photo).
     pub photo_base64: Option<String>,
+    /// The registry verification page URL (decoded from the QR code) that this result came
+    /// from. `None` when not valid. Lets the frontend persist a Super-Admin-visible "verified
+    /// registry link" instead of the previous behavior of computing this then discarding it.
+    pub registry_url: Option<String>,
 }
 
 /// Internal payload for QR code actions.

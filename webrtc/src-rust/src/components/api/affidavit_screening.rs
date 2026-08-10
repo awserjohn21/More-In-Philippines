@@ -42,13 +42,15 @@ const INSERT_SUBMISSION_SQL: &str = "INSERT INTO affidavit_screening_submissions
         lawyer_registry_website,
         status,
         ml_model_version,
-        processing_state
+        processing_state,
+        verified_registry_url
     )
-    VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, 'queued')
+    VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, 'queued', $9)
     RETURNING
         id, lawyer_id, affidavit_key, id_card_key, full_name, country, address,
         lawyer_registry_website, status, reviewer_notes, created_at, updated_at,
-        classification_label, classification_confidence, compliance_fields, processing_state";
+        classification_label, classification_confidence, compliance_fields, processing_state,
+        face_match_distance, verified_registry_url";
 
 /// Shared by the linked path (runs inside a transaction alongside the cap check and
 /// requeue) and the unlinked path (runs directly on the pool, since there is nothing to
@@ -70,6 +72,7 @@ where
         .bind(payload.address.trim())
         .bind(payload.lawyer_registry_website.as_deref().map(str::trim))
         .bind("gemma-4-e2b-it")
+        .bind(payload.verified_registry_url.as_deref().map(str::trim))
         .fetch_one(executor)
         .await
 }
@@ -454,8 +457,12 @@ pub async fn update_selfie_key(
     }
 
     sqlx::query!(
-        "UPDATE affidavit_screening_submissions SET selfie_key = $1 WHERE id = $2",
+        "UPDATE affidavit_screening_submissions
+         SET selfie_key = COALESCE($1, selfie_key),
+             face_match_distance = COALESCE($2, face_match_distance)
+         WHERE id = $3",
         body.selfie_key,
+        body.face_match_distance,
         submission_id
     )
     .execute(pool.get_ref())

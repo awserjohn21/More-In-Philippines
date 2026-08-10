@@ -49,8 +49,9 @@ const Step3: React.FC<SignupFaceProps> = ({ isExisting, onPrev, onComplete }) =>
 
         const FaceMatchVerification = async () => {
             const distance = await verifyFaces(formData.liveCheckPhoto, formData.id);
-            setIsfaceVerified(distance < 0.5);
-            if (distance < 0.5) {
+            const passed = distance < 0.5;
+            setIsfaceVerified(passed);
+            if (passed) {
                 // Persist to the affidavit submission — non-blocking
                 try {
                     const { maxWidthPx, quality } = IMAGE_LIMITS.selfie;
@@ -58,7 +59,7 @@ const Step3: React.FC<SignupFaceProps> = ({ isExisting, onPrev, onComplete }) =>
                     if (affidavitData.submissionId) {
                         await api.patch(
                             `/affidavit_screening/submissions/${affidavitData.submissionId}/selfie`,
-                            { selfie_key: compressed }
+                            { selfie_key: compressed, face_match_distance: distance }
                         );
                     }
                 } catch {
@@ -66,6 +67,18 @@ const Step3: React.FC<SignupFaceProps> = ({ isExisting, onPrev, onComplete }) =>
                 }
                 setUiPhase("success");
             } else {
+                // Also non-blocking — a failed attempt has no photo worth keeping, but the
+                // Super Admin review screen still benefits from seeing why it failed.
+                try {
+                    if (affidavitData.submissionId) {
+                        await api.patch(
+                            `/affidavit_screening/submissions/${affidavitData.submissionId}/selfie`,
+                            { face_match_distance: distance }
+                        );
+                    }
+                } catch {
+                    // non-blocking
+                }
                 setUiPhase("failure");
             }
         };
