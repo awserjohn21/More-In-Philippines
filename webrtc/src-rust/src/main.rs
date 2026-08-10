@@ -85,11 +85,10 @@ use crate::components::database::database_admin::{
 };
 use crate::components::database::database_query::{
     add_booked_slot, add_unavailable_slot, cancel_unavailable_slot, confirm_booking,
-    decline_booking, get_all_unavailable_slots, get_approved_lawyers_resources,
-    get_booking_by_id, get_lawyer_unavailable_slots, get_lawyers, get_my_bookings,
-    get_my_unavailable_slots, get_rooms, get_user_bookings_from_a_lawyer, get_users_table,
-    join_room, leave_room, log_location, release_slot, reserve_slot, store_probono_docs,
-    update_unavailable_slot,
+    decline_booking, get_all_unavailable_slots, get_approved_lawyers_resources, get_booking_by_id,
+    get_lawyer_unavailable_slots, get_lawyers, get_my_bookings, get_my_unavailable_slots,
+    get_rooms, get_user_bookings_from_a_lawyer, get_users_table, join_room, leave_room,
+    log_location, release_slot, reserve_slot, store_probono_docs, update_unavailable_slot,
 };
 
 use crate::components::api::aws::{
@@ -809,20 +808,39 @@ async fn main() -> std::io::Result<()> {
                 format!("Failed to initialize SSL builder: {}", e),
             )
         })?;
+        // TLS material is env-configurable with a cwd-independent fallback. These
+        // used to be bare relative paths, so a stale copy in src-rust/ silently
+        // shadowed the canonical webrtc/ cert and only :6969 served an outdated
+        // SAN list while every other service looked fine. Log what actually loaded.
+        let key_path = resolve_tls_path(
+            "TLS_KEY_PATH",
+            &["localhost+2-key.pem", "../localhost+2-key.pem"],
+        );
+        let cert_path =
+            resolve_tls_path("TLS_CERT_PATH", &["localhost+2.pem", "../localhost+2.pem"]);
+        info!(
+            key = %key_path,
+            cert = %cert_path,
+            "[BOOT] TLS material resolved"
+        );
+
         builder
-            .set_private_key_file("localhost+2-key.pem", SslFiletype::PEM)
+            .set_private_key_file(&key_path, SslFiletype::PEM)
             .map_err(|e| {
                 std::io::Error::new(
                     std::io::ErrorKind::NotFound,
-                    format!("Failed to load SSL private key: {}", e),
+                    format!("Failed to load SSL private key from {}: {}", key_path, e),
                 )
             })?;
         builder
-            .set_certificate_chain_file("localhost+2.pem")
+            .set_certificate_chain_file(&cert_path)
             .map_err(|e| {
                 std::io::Error::new(
                     std::io::ErrorKind::NotFound,
-                    format!("Failed to load SSL  certificate chain: {}", e),
+                    format!(
+                        "Failed to load SSL certificate chain from {}: {}",
+                        cert_path, e
+                    ),
                 )
             })?;
 
@@ -840,5 +858,107 @@ async fn main() -> std::io::Result<()> {
             .bind(("0.0.0.0", 6969))?
             .run()
             .await
+    }
+}
+
+/// Resolve the path to a TLS file: an explicit env override wins, otherwise the
+/// first candidate that exists relative to the current working directory.
+///
+/// The candidate list is what makes this cwd-independent — running from
+/// `src-rust/` falls back to the canonical copy in `webrtc/`, so a fresh clone
+/// only ever needs one `mkcert` run and the two directories cannot drift apart.
+///
+/// Startup misconfiguration must fail loud and fast, so a missing or unreadable
+/// cert exits rather than degrading to plaintext.
+fn resolve_tls_path(env_var: &str, candidates: &[&str]) -> String {
+    if let Ok(configured) = std::env::var(env_var) {
+        let configured = configured.trim();
+        if !configured.is_empty() {
+            if !std::path::Path::new(configured).is_file() {
+                error!(
+                    "[BOOT] {} is set to '{}' but no readable file exists there",
+                    env_var, configured
+                );
+                std::process::exit(1);
+            }
+            return configured.to_string();
+        }
+    }
+
+    for candidate in candidates {
+        if std::path::Path::new(candidate).is_file() {
+            return (*candidate).to_string();
+        }
+    }
+
+    error!(
+        cwd = ?std::env::current_dir().unwrap_or_default(),
+        tried = ?candidates,
+        "[BOOT] could not locate TLS material — generate it with `mkcert localhost 127.0.0.1 ::1 <your-LAN-IP>` in webrtc/, or set {}",
+        env_var
+    );
+    std::process::exit(1);
+}
+
+#[cfg(test)]
+mod tls_path_tests {
+    use super::resolve_tls_path;
+    use std::io::Write;
+
+    /// Absolute candidates keep these assertions independent of the test runner's cwd.
+    fn write_temp(name: &str) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(name);
+        let mut f = std::fs::File::create(&path).expect("create temp cert");
+        f.write_all(b"not-a-real-cert").expect("write temp cert");
+        path
+    }
+
+    /// The regression this guards: the backend must not depend on its cwd for TLS
+    /// material. A stale copy beside the binary once shadowed the canonical one, so
+    /// only :6969 served an outdated SAN list.
+    #[test]
+    fn falls_back_to_later_candidate_when_first_is_absent() {
+        let present = write_temp("autodrafter_tls_fallback.pem");
+        let missing = std::env::temp_dir().join("autodrafter_tls_does_not_exist.pem");
+        let _ = std::fs::remove_file(&missing);
+
+        let resolved = resolve_tls_path(
+            "AUTODRAFTER_TLS_UNSET_FOR_FALLBACK_TEST",
+            &[missing.to_str().unwrap(), present.to_str().unwrap()],
+        );
+
+        assert_eq!(resolved, present.to_str().unwrap());
+        let _ = std::fs::remove_file(&present);
+    }
+
+    /// A unique var name per test keeps this safe under cargo's threaded runner.
+    #[test]
+    fn env_override_wins_over_candidates() {
+        let override_path = write_temp("autodrafter_tls_override.pem");
+        let candidate = write_temp("autodrafter_tls_candidate.pem");
+        let var = "AUTODRAFTER_TLS_OVERRIDE_TEST";
+        std::env::set_var(var, override_path.to_str().unwrap());
+
+        let resolved = resolve_tls_path(var, &[candidate.to_str().unwrap()]);
+
+        assert_eq!(resolved, override_path.to_str().unwrap());
+        std::env::remove_var(var);
+        let _ = std::fs::remove_file(&override_path);
+        let _ = std::fs::remove_file(&candidate);
+    }
+
+    /// An empty/whitespace-only override must be ignored rather than treated as a
+    /// configured path (a blank line in .env should not be fatal).
+    #[test]
+    fn blank_env_override_is_ignored() {
+        let present = write_temp("autodrafter_tls_blank_override.pem");
+        let var = "AUTODRAFTER_TLS_BLANK_TEST";
+        std::env::set_var(var, "   ");
+
+        let resolved = resolve_tls_path(var, &[present.to_str().unwrap()]);
+
+        assert_eq!(resolved, present.to_str().unwrap());
+        std::env::remove_var(var);
+        let _ = std::fs::remove_file(&present);
     }
 }
