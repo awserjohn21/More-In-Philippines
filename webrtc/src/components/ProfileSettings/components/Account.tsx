@@ -18,6 +18,7 @@ import { API_URL } from "../../../config/api";
 import { publishMetadata } from "../../Utils/NostrUtilsMan";
 import { publishMetadataExtension } from "../../Utils/NostrUtilsExt";
 import { uploadMedia } from "../../Utils/mediaUpload";
+import { getNamespacedAccountInfo } from "../../Utils/AuthContext";
 import { useNostrState } from "../../States/NostrStates";
 import { showAlert } from "../../Utils/AlertContext";
 import { PRACTICE_AREAS } from "../../../constants/practiceAreas";
@@ -114,7 +115,7 @@ export default function AccountSettings({
       let uploadedUrl = picture;
       let uploadedBanner = banner;
 
-      const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
+      const accountInfo = getNamespacedAccountInfo() as { signerType?: string; nsec?: string };
       const signerType = accountInfo.signerType;
 
       if (file) {
@@ -127,7 +128,13 @@ export default function AccountSettings({
 
       let geocode;
       if (address) {
-        geocode = await axios.post(`${API_URL}/api/geocode`, { address });
+        geocode = await axios.post(`${API_URL}/api/geocode`, { address }).catch((geocodeErr) => {
+          // Geocoding is best-effort enrichment for "Lawyers near you" distance sorting
+          // only — it must never block the rest of the profile from saving, so failures
+          // are swallowed here rather than propagating into the outer try/catch below.
+          console.warn("[AccountSettings] geocoding address failed, continuing without geohash:", geocodeErr);
+          return null;
+        });
       } else {
         geocode = null;
       }
