@@ -442,7 +442,6 @@ function SessionPage() {
           sx={{ position: "fixed", inset: 0, display: "flex", flexDirection: "column", overflow: "hidden", bgcolor: "grey.50" }}
         >
           <ChatSidebar userName={username} onOpenChange={setIsChatOpen} forceOpen={chatForceOpen} />
-          {role === "admin" && <AdminSidebar />}
 
           {/* ── Band 1: header (52px) ─────────────────────────────── */}
           <Box
@@ -468,6 +467,12 @@ function SessionPage() {
             <Typography variant="caption" color="text.secondary" sx={{ ml: "auto" }}>
               You: {username}
             </Typography>
+
+            {/* Lawyer's case-document picker. Lives in the header band because the
+                3-band shell is a flex column: as a direct child of the shell its
+                button had default flex-shrink, so the flex:1 body squeezed it to
+                nothing and it vanished from the room. */}
+            {role === "admin" && <AdminSidebar />}
           </Box>
 
           {/* ── Band 2: body — stage + right panel ────────────────── */}

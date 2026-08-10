@@ -1,82 +1,167 @@
 import { useEffect, useState } from "react";
-import { Button, Offcanvas, Card } from "react-bootstrap";
+import {
+  Box,
+  Button,
+  Card,
+  CardActionArea,
+  CardContent,
+  Drawer,
+  IconButton,
+  Typography,
+} from "@mui/material";
+import CloseIcon from "@mui/icons-material/Close";
+import DescriptionOutlinedIcon from "@mui/icons-material/DescriptionOutlined";
 import { useNavigate } from "react-router-dom";
 import api from "../../Utils/apiClient";
 
 import { useQuillState } from "../../States/QuillStates";
 
+interface TicketDoc {
+  id: number;
+  ticket_number: number | null;
+  name: string | null;
+  description: string | null;
+  docs: string | null;
+  created_at: string | null;
+}
 
-/** Admin offcanvas sidebar: fetches documents from API and sets selected Quill doc on card click. */
+/**
+ * The lawyer's case-document picker inside a session. Lists their own tickets
+ * (`GET /db_api/data` → `tickets WHERE lawyer_id = claims.user_id`) and loads a
+ * ticket's stored HTML into the shared Quill editor.
+ *
+ * Migrated from react-bootstrap (`Offcanvas`/`Card`) to MUI per the plan's
+ * Bootstrap phase-out — this was the conference room's last react-bootstrap
+ * consumer. Behaviour is unchanged: same endpoint, same auth-error redirect,
+ * same `setSelectedQuill` on click.
+ *
+ * NOTE: selecting a document is **destructive and shared** — `QuillEditor`
+ * deletes the entire `Y.Text` before applying the new delta, so it replaces
+ * whatever is in the editor for every participant. The confirm step below is
+ * new; previously a single click wiped the room's document with no prompt.
+ */
 const AdminSidebar = () => {
   const navigate = useNavigate();
   const [show, setShow] = useState(false);
-  const [data, setData] = useState<any>(null);
+  const [data, setData] = useState<TicketDoc[] | null>(null);
+  const [pendingDoc, setPendingDoc] = useState<TicketDoc | null>(null);
 
-  /** Toggles sidebar visibility. */
-  const toggleSidebar = () => setShow(!show);
+  const toggleSidebar = () => setShow((v) => !v);
 
-  /** Sets the selected Quill document in global state and closes the sidebar. */
+  /** Sets the selected Quill document in global state and closes the drawer. */
   const handleSelectDoc = (docs: string) => {
     useQuillState.getState().setSelectedQuill(docs);
-    setShow(false); // close sidebar
+    setPendingDoc(null);
+    setShow(false);
   };
 
   /** Fetches document list from API on mount; redirects to /admin on auth error. */
   useEffect(() => {
     const fetchData = async () => {
       try {
-      const data_result = await api.get(`/db_api/data`);
-      console.log("data_result", data_result.data);
-      setData(data_result.data);
+        const data_result = await api.get(`/db_api/data`);
+        setData(data_result.data);
       } catch (error) {
-          console.error("Not Authenticated", error)
-          navigate("/admin");
+        console.error("Not Authenticated", error);
+        navigate("/admin");
       }
-  }
-  fetchData();
+    };
+    fetchData();
+    // navigate is stable; this must run once on mount as before.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return (
     <>
       <Button
-        variant="primary"
+        size="small"
+        variant="outlined"
         onClick={toggleSidebar}
-        className="m-2"
+        startIcon={<DescriptionOutlinedIcon />}
+        sx={{ textTransform: "none", flexShrink: 0 }}
       >
-        ☰ Admin Menu
+        Documents
       </Button>
 
-      <Offcanvas show={show} onHide={toggleSidebar} scroll backdrop={false}>
-        <Offcanvas.Header closeButton>
-          <Offcanvas.Title>Admin Panel</Offcanvas.Title>
-        </Offcanvas.Header>
-        <Offcanvas.Body>
-          <div
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              overflowY: 'auto',
-              gap: '1rem',
-              paddingRight: '1rem',
-            }}
-          >
-            {data?.map((item: any, index: number) => (
-              <Card key={index} 
-                  style={{ width: '100%' }} 
-                  onClick={() => handleSelectDoc(item.docs)}
-                  className="shadow-sm text-center"
+      <Drawer
+        anchor="right"
+        open={show}
+        onClose={toggleSidebar}
+        // Non-modal, matching the Offcanvas's `backdrop={false} scroll` behaviour:
+        // the lawyer can keep using the room while the picker is open.
+        hideBackdrop
+        ModalProps={{ keepMounted: true }}
+        slotProps={{ paper: { sx: { width: { xs: "100%", sm: 380 }, p: 2 } } }}
+      >
+        <Box sx={{ display: "flex", alignItems: "center", mb: 2 }}>
+          <Typography variant="h6" sx={{ fontWeight: 600, flex: 1 }}>
+            Case documents
+          </Typography>
+          <IconButton onClick={toggleSidebar} aria-label="Close">
+            <CloseIcon />
+          </IconButton>
+        </Box>
+
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          Loading one replaces the shared document for everyone in this session.
+        </Typography>
+
+        {data !== null && data.length === 0 && (
+          <Typography variant="body2" color="text.secondary">
+            No case documents yet.
+          </Typography>
+        )}
+
+        <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5, overflowY: "auto" }}>
+          {data?.map((item) => {
+            const isPending = pendingDoc?.id === item.id;
+            return (
+              <Card key={item.id} variant="outlined">
+                <CardActionArea
+                  onClick={() => setPendingDoc(isPending ? null : item)}
+                  disabled={!item.docs}
                 >
-                <Card.Body>
-                  <Card.Title>{item.ticket_number}</Card.Title>
-                  <Card.Text>{item.name}</Card.Text>
-                  <Card.Text>{item.description}</Card.Text>
-                  <Card.Text>{item.created_at}</Card.Text>
-                </Card.Body>
+                  <CardContent>
+                    <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+                      {item.name || `Ticket ${item.ticket_number ?? item.id}`}
+                    </Typography>
+                    {item.description && (
+                      <Typography variant="body2" color="text.secondary">
+                        {item.description}
+                      </Typography>
+                    )}
+                    <Typography variant="caption" color="text.disabled">
+                      {[item.ticket_number ? `#${item.ticket_number}` : null, item.created_at]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </Typography>
+                  </CardContent>
+                </CardActionArea>
+
+                {isPending && item.docs && (
+                  <Box sx={{ display: "flex", gap: 1, px: 2, pb: 2 }}>
+                    <Button
+                      size="small"
+                      variant="contained"
+                      onClick={() => handleSelectDoc(item.docs as string)}
+                      sx={{ textTransform: "none", fontWeight: 600 }}
+                    >
+                      Replace document
+                    </Button>
+                    <Button
+                      size="small"
+                      onClick={() => setPendingDoc(null)}
+                      sx={{ textTransform: "none" }}
+                    >
+                      Cancel
+                    </Button>
+                  </Box>
+                )}
               </Card>
-            ))}
-          </div>
-        </Offcanvas.Body>
-      </Offcanvas>
+            );
+          })}
+        </Box>
+      </Drawer>
     </>
   );
 };
