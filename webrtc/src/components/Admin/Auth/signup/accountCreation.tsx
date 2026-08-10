@@ -128,17 +128,33 @@ const AccountCreation = () => {
 
             if (newNsec) {
                 try {
-                    const badge = await axios.post(`${API_URL}/api/badge`, {
-                        content: "",
-                        kind: 10777,
-                        created_at: Math.floor(Date.now() / 1000),
-                        pubkey: pubkeyHex,
-                        tags: [],
-                    });
+                    const geocodePromise = formData.address.trim()
+                        ? axios.post(`${API_URL}/api/geocode`, { address: formData.address }).catch((geocodeErr) => {
+                              // Geocoding is best-effort enrichment for "Lawyers near you" distance sorting
+                              // only — it must never block the profile itself from publishing, so failures
+                              // are swallowed here rather than propagating into Promise.all below.
+                              console.warn("[AccountCreation] geocoding address failed, continuing without geohash:", geocodeErr);
+                              return null;
+                          })
+                        : Promise.resolve(null);
+
+                    const [badge, geocode] = await Promise.all([
+                        axios.post(`${API_URL}/api/badge`, {
+                            content: "",
+                            kind: 10777,
+                            created_at: Math.floor(Date.now() / 1000),
+                            pubkey: pubkeyHex,
+                            tags: [],
+                        }),
+                        geocodePromise,
+                    ]);
+
                     await publishMetadata(newNsec, {
                         displayName: formData.fullName,
                         address: formData.address,
                         country: formData.country,
+                        geohash: geocode?.data.geohash,
+                        label: geocode?.data.label,
                     });
                     await publishBadge(newNsec, badge.data);
                 } catch (postSignupErr) {
