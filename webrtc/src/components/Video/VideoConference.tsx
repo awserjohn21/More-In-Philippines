@@ -31,6 +31,10 @@ import FullscreenIcon from "@mui/icons-material/Fullscreen";
 import FullscreenExitIcon from "@mui/icons-material/FullscreenExit";
 import MeetingRoomIcon from "@mui/icons-material/MeetingRoom";
 import GavelIcon from "@mui/icons-material/Gavel";
+import PushPinIcon from "@mui/icons-material/PushPin";
+import PushPinOutlinedIcon from "@mui/icons-material/PushPinOutlined";
+import GridViewIcon from "@mui/icons-material/GridView";
+import ViewSidebarIcon from "@mui/icons-material/ViewSidebar";
 import CircularProgress from "@mui/material/CircularProgress";
 import DeviceSettingsDialog from "./DeviceSettingsDialog";
 import RecoveryFallback from "./RecoveryFallback";
@@ -280,6 +284,13 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const [spotlightPeerId, setSpotlightPeerId] = useState<string | null>(null);
   const [showSharePreview, setShowSharePreview] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
+
+  // Gallery/speaker layout (design brief §3). Deliberately independent of
+  // spotlightPeerId/isSharingScreen above: screen sharing always wins and keeps
+  // using its own existing render path unchanged below, so this state and the
+  // new render branch it drives can only ever run while nobody is sharing.
+  const [layoutMode, setLayoutMode] = useState<"gallery" | "speaker">("gallery");
+  const [pinnedPeerId, setPinnedPeerId] = useState<string | null>(null);
   const [activeSpeakers, setActiveSpeakers] = useState<Set<string>>(new Set());
   const [showAudioPrompt, setShowAudioPrompt] = useState(false);
 
@@ -338,6 +349,16 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
   // Keep spotlight ref in sync for use inside ws closure.
   useEffect(() => { spotlightPeerIdRef.current = spotlightPeerId; }, [spotlightPeerId]);
+
+  // Drop a pin that no longer points at anyone in the room, rather than hooking
+  // into the websocket message handler — this is plain React state derived from
+  // the roster the store already maintains, so it can't affect the fragile
+  // screen-share message-processing path at all.
+  useEffect(() => {
+    if (!pinnedPeerId) return;
+    if (pinnedPeerId === localPeerId) return;
+    if (!remotePeerIds.includes(pinnedPeerId)) setPinnedPeerId(null);
+  }, [pinnedPeerId, remotePeerIds, localPeerId]);
 
   // Attach the screen capture stream to localVideoRef after the spotlight element
   // mounts. Setting srcObject synchronously in startScreenShare targets the old
@@ -1048,6 +1069,18 @@ const VideoChat: React.FC<VideoChatProps> = ({
     [spotlightPeerId, attachVideoRef],
   );
 
+  // Speaker layout's focused participant (design brief: "pinned, else the
+  // speaking participant"). Only ever consulted when spotlightPeerId is falsy —
+  // screen sharing already forces its own layout via spotlightPeerId above, so
+  // this can't run at the same time as that path.
+  const remoteActiveSpeakerId = remotePeerIds.find((id) => activeSpeakers.has(id));
+  const focusedPeerId = pinnedPeerId ?? remoteActiveSpeakerId ?? remotePeerIds[0] ?? localPeerId;
+  const isFocusedLocal = focusedPeerId === localPeerId;
+  const focusedVideoRef = useCallback(
+    (el: HTMLVideoElement | null) => { if (!isFocusedLocal && focusedPeerId) attachVideoRef(focusedPeerId, el); },
+    [focusedPeerId, isFocusedLocal, attachVideoRef],
+  );
+
   const participantList = Object.entries(participants);
   const isLocalSpotlighted = spotlightPeerId === localPeerId;
 
@@ -1230,6 +1263,93 @@ const VideoChat: React.FC<VideoChatProps> = ({
               ))}
           </Box>
         </Box>
+      ) : layoutMode === "speaker" ? (
+        // SPEAKER MODE (design brief §3) — focused tile (pinned, else the active
+        // speaker) + a column of everyone else. Only reachable when nobody is
+        // screen sharing, so it can never interact with the block above.
+        <Box sx={{ display: "flex", gap: 1 }}>
+          <Box sx={{
+            position: "relative", flex: 1, minWidth: 0, aspectRatio: "16/9",
+            bgcolor: "grey.900", borderRadius: 2, overflow: "hidden",
+          }}>
+            {isFocusedLocal ? (
+              <>
+                {isCameraLoading && (
+                  <Skeleton variant="rectangular" sx={{ position: "absolute", inset: 0, bgcolor: "grey.800", zIndex: 1 }} />
+                )}
+                {localStreamReady && (
+                  <video ref={attachLocalVideo} autoPlay playsInline muted style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+                )}
+                {isCameraOff && (
+                  <Box sx={{ position: "absolute", inset: 0, bgcolor: "grey.900", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                    <VideocamOffIcon sx={{ color: "text.disabled", fontSize: 32 }} />
+                  </Box>
+                )}
+                <NameBar>
+                  {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: 14 }} />}
+                  <Typography variant="body2" sx={{ color: "common.white", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+                    You · {displayName}
+                  </Typography>
+                </NameBar>
+              </>
+            ) : (
+              <>
+                <video
+                  ref={focusedVideoRef}
+                  autoPlay playsInline
+                  style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                />
+                <NameBar>
+                  <Typography variant="body2" sx={{ color: "common.white", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+                    {participants[focusedPeerId] || "Participant"}
+                  </Typography>
+                </NameBar>
+              </>
+            )}
+            <Box sx={{
+              position: "absolute", inset: 0, borderRadius: "inherit",
+              border: "2.5px solid", borderColor: "success.main",
+              pointerEvents: "none", zIndex: 2,
+              opacity: activeSpeakers.has(isFocusedLocal ? "__local__" : focusedPeerId) ? 1 : 0,
+              transition: "opacity 150ms ease",
+            }} />
+            {pinnedPeerId === focusedPeerId && (
+              <Tooltip title="Unpin">
+                <IconButton
+                  size="small"
+                  onClick={() => setPinnedPeerId(null)}
+                  sx={{ position: "absolute", top: 8, right: 8, zIndex: 3, bgcolor: "rgba(0,0,0,0.45)", color: "common.white", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
+                >
+                  <PushPinIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
+            )}
+          </Box>
+
+          {/* Right column — everyone except whoever is focused. Reuses the same
+              ThumbnailTile the sharing layout already relies on. */}
+          <Box sx={{ width: 200, flexShrink: 0, display: "flex", flexDirection: "column", gap: 1, overflowY: "auto" }}>
+            {!isFocusedLocal && (
+              <ThumbnailTile
+                id={localPeerId} isLocal
+                localStreamReady={localStreamReady}
+                attachLocalVideo={attachLocalVideo}
+                isCameraOff={isCameraOff}
+                isMuted={isMuted}
+              />
+            )}
+            {remotePeerIds
+              .filter((id) => id !== focusedPeerId)
+              .map((id) => (
+                <ThumbnailTile
+                  key={id} id={id}
+                  attachVideoRef={attachVideoRef}
+                  displayName={participants[id] || "Participant"}
+                  isActiveSpeaker={activeSpeakers.has(id)}
+                />
+              ))}
+          </Box>
+        </Box>
       ) : (
         // GRID MODE
         <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
@@ -1324,6 +1444,20 @@ const VideoChat: React.FC<VideoChatProps> = ({
             </IconButton>
           </Tooltip>
 
+          {/* Gallery/speaker toggle — disabled while screen sharing, since that
+              already forces its own spotlight layout regardless of this state. */}
+          {!isSharingScreen && remotePeerIds.length > 0 && (
+            <Tooltip title={layoutMode === "gallery" ? "Switch to speaker view" : "Switch to gallery view"}>
+              <IconButton
+                onClick={() => setLayoutMode((m) => (m === "gallery" ? "speaker" : "gallery"))}
+                size="medium"
+                sx={{ color: "text.primary", bgcolor: "grey.100", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: "grey.200" } }}
+              >
+                {layoutMode === "gallery" ? <ViewSidebarIcon /> : <GridViewIcon />}
+              </IconButton>
+            </Tooltip>
+          )}
+
           <Tooltip title="Device settings">
             <IconButton onClick={() => setShowSettings(true)} size="medium" sx={{ color: "text.primary", bgcolor: "grey.100", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: "grey.200" } }}>
               <SettingsIcon />
@@ -1398,6 +1532,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
             // never registers — no separate mute state needed (and none is
             // transmitted for anyone but yourself).
             const isSpeaking = activeSpeakers.has(isSelf ? "__local__" : peerId);
+            const isPinned = pinnedPeerId === peerId;
             return (
               <Box key={peerId} sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
                 <Avatar
@@ -1424,6 +1559,20 @@ const VideoChat: React.FC<VideoChatProps> = ({
                     (You)
                   </Typography>
                 )}
+                {/* Pin — only meaningful in speaker layout; harmless no-op visually
+                    while screen sharing, since spotlightPeerId overrides it. */}
+                <Tooltip title={isPinned ? "Unpin" : "Pin to speaker view"}>
+                  <IconButton
+                    size="small"
+                    onClick={() => {
+                      setPinnedPeerId((prev) => (prev === peerId ? null : peerId));
+                      setLayoutMode("speaker");
+                    }}
+                    sx={{ p: 0.25, color: isPinned ? "primary.main" : "text.disabled" }}
+                  >
+                    {isPinned ? <PushPinIcon sx={{ fontSize: 14 }} /> : <PushPinOutlinedIcon sx={{ fontSize: 14 }} />}
+                  </IconButton>
+                </Tooltip>
               </Box>
             );
           })}
