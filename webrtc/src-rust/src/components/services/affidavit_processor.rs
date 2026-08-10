@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sqlx::PgPool;
+use tokio_util::sync::CancellationToken;
 use tracing::{error, info, warn};
 
 use super::screening_inference::InferenceClient;
@@ -67,8 +68,14 @@ pub async fn reconcile_stuck_affidavit_submissions(pool: &PgPool) -> Result<(u64
     Ok((requeued, gave_up))
 }
 
-/// Start the affidavit screening background worker.
-pub fn start_affidavit_worker<C: InferenceClient + 'static>(pool: PgPool, client: Arc<C>) {
+/// Start the affidavit screening background worker. Returns a handle the caller can await
+/// after cancelling `shutdown` to block process exit until any in-flight submission finishes
+/// writing its result — otherwise a restart mid-inference abandons the row at `running`.
+pub fn start_affidavit_worker<C: InferenceClient + 'static>(
+    pool: PgPool,
+    client: Arc<C>,
+    shutdown: CancellationToken,
+) -> tokio::task::JoinHandle<()> {
     let poll_ms = std::env::var("AFFIDAVIT_WORKER_POLL_MS")
         .ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(POLL_MS);
     let timeout_secs = std::env::var("AFFIDAVIT_INFERENCE_TIMEOUT_SECS")
@@ -77,8 +84,8 @@ pub fn start_affidavit_worker<C: InferenceClient + 'static>(pool: PgPool, client
         .ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(MAX_CONCURRENCY);
 
     tokio::spawn(async move {
-        worker_loop(pool, client, poll_ms, timeout_secs, max_concurrency).await;
-    });
+        worker_loop(pool, client, poll_ms, timeout_secs, max_concurrency, shutdown).await;
+    })
 }
 
 async fn worker_loop<C: InferenceClient + 'static>(
@@ -87,16 +94,37 @@ async fn worker_loop<C: InferenceClient + 'static>(
     poll_ms:         u64,
     timeout_secs:    u64,
     max_concurrency: u32,
+    shutdown:        CancellationToken,
 ) {
     info!("[affidavit] worker started (poll={}ms, timeout={}s, concurrency={})",
           poll_ms, timeout_secs, max_concurrency);
     loop {
+        if shutdown.is_cancelled() {
+            info!("[affidavit] shutdown requested — worker exiting (no in-flight submission to drain)");
+            break;
+        }
         match dequeue_and_process(&pool, &client, timeout_secs, max_concurrency).await {
-            Ok(0)  => tokio::time::sleep(Duration::from_millis(poll_ms)).await,
+            // dequeue_and_process awaits every spawned job to completion before returning,
+            // so reaching here means nothing is in flight — safe to sleep/re-check or exit.
+            Ok(0) => {
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_millis(poll_ms)) => {}
+                    _ = shutdown.cancelled() => {
+                        info!("[affidavit] shutdown requested — worker exiting");
+                        break;
+                    }
+                }
+            }
             Ok(_)  => {}
             Err(e) => {
                 error!("[affidavit] worker error: {e}");
-                tokio::time::sleep(Duration::from_millis(poll_ms * 2)).await;
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_millis(poll_ms * 2)) => {}
+                    _ = shutdown.cancelled() => {
+                        info!("[affidavit] shutdown requested — worker exiting");
+                        break;
+                    }
+                }
             }
         }
     }

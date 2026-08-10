@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use openssl::ssl::{SslAcceptor, SslFiletype, SslMethod};
 use secp256k1::SecretKey;
 use std::str::FromStr;
+use tokio_util::sync::CancellationToken;
 use tracing::{error, info};
 use tracing_subscriber::{fmt, EnvFilter};
 
@@ -198,6 +199,14 @@ async fn main() -> std::io::Result<()> {
         tracing::error!(error = %err, "[affidavit] startup reconciliation failed");
     }
 
+    // Cancelled on SIGTERM/SIGINT (see the signal-listener task below) so the ML workers
+    // stop pulling *new* queued submissions but finish whatever they're mid-inference on —
+    // otherwise a restart mid-job abandons that row at 'running' until the next boot's
+    // reconciliation pass (or worse, a citizen sees it stuck indefinitely).
+    let shutdown_token = CancellationToken::new();
+    let mut screening_worker_handle: Option<tokio::task::JoinHandle<()>> = None;
+    let mut affidavit_worker_handle: Option<tokio::task::JoinHandle<()>> = None;
+
     // Load Gemma ONNX screening model (non-fatal if missing).
     // Two separate client instances are created — one per worker — so their ONNX
     // session mutexes are independent. This eliminates lock contention that previously
@@ -209,7 +218,9 @@ async fn main() -> std::io::Result<()> {
         match GemmaOnnxClient::load_from_dir(&model_dir) {
             Ok(cert_client) => {
                 info!(path = %model_dir, "[screening] Gemma ONNX model loaded for cert screening");
-                start_screening_worker(pool.clone(), Arc::new(cert_client));
+                screening_worker_handle = Some(start_screening_worker(
+                    pool.clone(), Arc::new(cert_client), shutdown_token.clone(),
+                ));
             }
             Err(e) => {
                 tracing::warn!(%e, "[screening] cert screening model not found — worker disabled");
@@ -219,13 +230,18 @@ async fn main() -> std::io::Result<()> {
         match GemmaOnnxClient::load_from_dir(&model_dir) {
             Ok(affidavit_client) => {
                 info!(path = %model_dir, "[affidavit] Gemma ONNX model loaded for affidavit screening");
-                start_affidavit_worker(pool.clone(), Arc::new(affidavit_client));
+                affidavit_worker_handle = Some(start_affidavit_worker(
+                    pool.clone(), Arc::new(affidavit_client), shutdown_token.clone(),
+                ));
             }
             Err(e) => {
                 tracing::warn!(%e, "[affidavit] affidavit screening model not found — worker disabled");
             }
         }
     }
+
+    // The single shutdown-signal listener is wired up below, once the HTTP server's
+    // `ServerHandle` exists — it drives both this token and actix's own graceful stop.
 
     // Ticket SLA flagging worker — visual-only, no external client to load, so it's
     // unconditional unlike the ML workers above.
@@ -720,8 +736,12 @@ async fn main() -> std::io::Result<()> {
         std::process::exit(1);
     }
 
-    // Start HTTP or HTTPS server depending on USE_HTTPS
-    if use_https {
+    // Start HTTP or HTTPS server depending on USE_HTTPS. `.disable_signals()` turns off
+    // actix-server's own independent SIGINT/SIGTERM handling: the ServerHandle below becomes
+    // the single way to trigger its graceful shutdown, called from the same listener that
+    // cancels the ML workers' token, instead of two subsystems reacting to the raw signal
+    // separately and merely happening to end up in sync.
+    let server = if use_https {
         info!(protocol = "https", bind = "0.0.0.0:6969", "[BOOT] server starting");
         let mut builder = SslAcceptor::mozilla_intermediate(SslMethod::tls()).map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, format!("Failed to initialize SSL builder: {}", e)))?;
         builder
@@ -732,14 +752,73 @@ async fn main() -> std::io::Result<()> {
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::NotFound, format!("Failed to load SSL  certificate chain: {}", e)))?;
 
         HttpServer::new(app_factory)
+            .disable_signals()
             .bind_openssl(("0.0.0.0", 6969), builder)?
             .run()
-            .await
     } else {
         info!(protocol = "http", bind = "0.0.0.0:6969", "[BOOT] server starting");
         HttpServer::new(app_factory)
+            .disable_signals()
             .bind(("0.0.0.0", 6969))?
             .run()
-            .await
+    };
+
+    let server_handle = server.handle();
+    tokio::spawn({
+        let shutdown_token = shutdown_token.clone();
+        async move {
+            wait_for_shutdown_signal().await;
+            info!("[BOOT] shutdown signal received — draining in-flight screening/affidavit submissions and HTTP requests");
+            shutdown_token.cancel();
+            server_handle.stop(true).await;
+        }
+    });
+
+    let server_result = server.await;
+
+    // Covers the server future resolving for a reason other than our own signal listener
+    // (e.g. a fatal accept-loop error) — cancelling an already-cancelled token is a no-op.
+    shutdown_token.cancel();
+
+    // Bounded backstop, not the expected path: each worker's own per-submission inference
+    // timeout (SCREENING_INFERENCE_TIMEOUT_SECS / AFFIDAVIT_INFERENCE_TIMEOUT_SECS) already
+    // guarantees the in-flight job it's draining finishes well within this window.
+    let drain_grace_secs = std::env::var("WORKER_SHUTDOWN_GRACE_SECS")
+        .ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(300);
+
+    for (name, handle) in [
+        ("screening", screening_worker_handle),
+        ("affidavit", affidavit_worker_handle),
+    ] {
+        if let Some(handle) = handle {
+            match tokio::time::timeout(std::time::Duration::from_secs(drain_grace_secs), handle).await {
+                Ok(Ok(())) => info!("[{name}] worker drained cleanly"),
+                Ok(Err(e)) => error!("[{name}] worker task failed during shutdown drain: {e}"),
+                Err(_) => error!(
+                    "[{name}] worker did not finish draining within {drain_grace_secs}s — exiting anyway"
+                ),
+            }
+        }
+    }
+
+    server_result
+}
+
+/// Resolves on the first SIGINT (Ctrl+C) or, on Unix, SIGTERM — the same signals
+/// actix-server's own graceful shutdown listens for. Multiple independent listeners for the
+/// same signal are fine in tokio; this doesn't steal delivery from actix's handler.
+async fn wait_for_shutdown_signal() {
+    #[cfg(unix)]
+    {
+        let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("failed to install SIGTERM handler");
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = sigterm.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
     }
 }
