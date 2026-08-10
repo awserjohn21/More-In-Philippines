@@ -109,6 +109,32 @@ pub struct LawyerTimeSlotWithClientNpub {
     pub payment_proof_key: Option<String>,
 }
 
+/// A client's own booking, enriched with the lawyer's npub so the client view can
+/// resolve the lawyer's display name from Nostr without a second round trip.
+///
+/// Distinct from `LawyerTimeSlotWithClientNpub`, which is the mirror image used by
+/// the lawyer's dashboard (that one carries the *client's* npub).
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ClientBookingWithLawyerNpub {
+    /// Unique identifier for the time slot.
+    pub id: i64,
+    /// ID of the lawyer this booking is with.
+    pub lawyer_id: i64,
+    /// The lawyer's Nostr public key, if that user still exists.
+    pub lawyer_npub: Option<String>,
+    /// Start time of the booking.
+    pub start_time: DateTime<Utc>,
+    /// End time of the booking.
+    pub end_time: DateTime<Utc>,
+    /// Current status (always 'booked' for this query, kept for symmetry).
+    pub status: String,
+    /// Optional reason/subject captured at booking time.
+    pub reason: Option<String>,
+    /// Whether the lawyer has confirmed this booking. False for the
+    /// lud16_manual_confirm tier until the lawyer reviews the payment proof.
+    pub attorney_confirmed: bool,
+}
+
 /// Wrapper for a lawyer's Nostr public key.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct LawyerNpub {

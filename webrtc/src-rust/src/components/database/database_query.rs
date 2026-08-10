@@ -3,7 +3,7 @@ use crate::components::authentication::global_auth::check_auth_bearer;
 use crate::components::errors::ApiError;
 use crate::components::structs::auth::{Claims, LawyerInfo, UserInfo};
 use crate::components::structs::database::{
-    CalendarSlot, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithClientNpub, LawyerTimeSlotWithNpub, NewUnavailableSlot, RescheduleSlotRequest, RoomInfo, NewBookedSlot, ProBonoDocs
+    CalendarSlot, ClientBookingWithLawyerNpub, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithClientNpub, LawyerTimeSlotWithNpub, NewUnavailableSlot, RescheduleSlotRequest, RoomInfo, NewBookedSlot, ProBonoDocs
 };
 // use crate::components::authentication::global_auth::check_auth;
 
@@ -716,6 +716,40 @@ pub async fn get_user_bookings_from_a_lawyer(
     })?;
 
     Ok(HttpResponse::Ok().json(slots))
+}
+
+/// Every booking belonging to the authenticated client, across all lawyers.
+///
+/// The existing client route (`get_my_bookings/{lawyer_id}`) is scoped to a single
+/// lawyer, which suits the per-lawyer calendar but can't back a "my consultations"
+/// list. `client_id` is bound from the caller's claims, never from the path, so a
+/// client can only ever read their own bookings.
+pub async fn get_my_client_bookings(
+    claims: Claims,
+    pool: web::Data<sqlx::PgPool>,
+) -> Result<HttpResponse, ApiError> {
+    let client_id = f64::from(claims.user_id) as i64;
+
+    info!(client_id, "fetching all bookings for client");
+
+    let bookings = sqlx::query_as!(
+        ClientBookingWithLawyerNpub,
+        r#"SELECT s.id, s.lawyer_id, u.npub AS lawyer_npub, s.start_time, s.end_time,
+                  s.status, s.reason, s.attorney_confirmed
+           FROM public.lawyer_time_slots s
+           LEFT JOIN public.users u ON u.id = s.lawyer_id
+           WHERE s.client_id = $1 AND s.status = 'booked'
+           ORDER BY s.start_time ASC"#,
+        client_id
+    )
+    .fetch_all(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(client_id, error = ?e, "failed fetching client bookings");
+        ApiError::Db(e)
+    })?;
+
+    Ok(HttpResponse::Ok().json(bookings))
 }
 
 /// Updates an unavailable slot's start and end time (reschedule).
