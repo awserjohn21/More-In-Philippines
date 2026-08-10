@@ -43,6 +43,9 @@ pub struct InvoiceResponse {
     // Reusable BOLT12 offer, if the lawyer has one configured — a supplementary way to
     // pay, decoupled from the verification tiers above (see users.bolt12_offer).
     pub bolt12_offer: Option<String>,
+    // QR for bolt12_offer above, shown as the PRIMARY QR when present (bolt11's QR
+    // becomes the fallback).
+    pub bolt12_qr_svg: Option<String>,
 }
 
 // ==================== Monthly Pro Bono Models ====================

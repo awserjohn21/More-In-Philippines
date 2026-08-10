@@ -46,9 +46,12 @@ interface LightningInvoiceResponse {
   payment_method: string,
   address: string,
   lightning_payment_hash: string;
+  total_amount_sats: number;
   // Reusable BOLT12 offer, if the lawyer has one configured — a supplementary way to
   // pay, decoupled from payment_method's verification tier above.
   bolt12_offer: string | null;
+  // QR for bolt12_offer above; shown as the primary QR when present.
+  bolt12_qr_svg: string | null;
 }
 
 
@@ -86,6 +89,9 @@ export default function LightningPaymentModal({
   const [offerCopied, setOfferCopied] = useState(false);
   const [checkingOffer, setCheckingOffer] = useState(false);
   const [offerError, setOfferError] = useState<string | null>(null);
+  // Which QR/flow is primary: BOLT12 offer (default, when the lawyer has one) or BOLT11
+  // (the fallback a client can switch to via "Not working? Pay with BOLT11 instead").
+  const [viewMode, setViewMode] = useState<"bolt12" | "bolt11">("bolt12");
 
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const paidRef = useRef(false);
@@ -220,6 +226,9 @@ export default function LightningPaymentModal({
           This lawyer's wallet doesn't support instant Lightning confirmation, so pay this on-chain
           Bitcoin address instead — it goes directly to the lawyer, not through MIL - Online.
         </Alert>
+        <Typography variant="subtitle2" align="center">
+          Consultation fee: {inv.total_amount_sats.toLocaleString()} sats
+        </Typography>
         <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1, p: 2, textAlign: "center" }}>
           {inv.qr_svg
             ? <div dangerouslySetInnerHTML={{ __html: inv.qr_svg }} />
@@ -271,10 +280,14 @@ export default function LightningPaymentModal({
   // nip57_zap row already satisfies) and validates against lawyer_payment_hash, which
   // nip57_zap rows also set — no backend change needed.
   const isNip57Zap = inv.payment_method === "nip57_zap_verify";
+  const hasBolt12 = Boolean(inv.bolt12_offer && inv.bolt12_qr_svg);
+  const showBolt12 = hasBolt12 && viewMode === "bolt12";
 
   return (
       <Stack spacing={2}>
-      {isManualConfirm ? (
+      {showBolt12 ? (
+        <Alert severity="info">Scan with a BOLT12-compatible wallet, or open the offer in your wallet.</Alert>
+      ) : isManualConfirm ? (
         <Alert severity="warning">
           Pay the invoice below, then paste the payment preimage from your wallet to confirm.
           Most wallets show it after a payment completes (e.g. LND's "payment details" screen,
@@ -284,35 +297,75 @@ export default function LightningPaymentModal({
         <Alert severity="info">Scan with any Lightning wallet, or open the invoice in your wallet.</Alert>
       )}
 
+      <Typography variant="subtitle2">
+        Consultation fee: <strong>{inv.total_amount_sats.toLocaleString()} sats</strong>
+      </Typography>
+      {showBolt12 && (
+        <Typography variant="caption"> Enter this amount in your wallet when paying via the offer</Typography>
+      )}
+
       <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1, p: 2, textAlign: "center" }}>
-        {inv.qr_svg
-          ? <div dangerouslySetInnerHTML={{ __html: inv.qr_svg }} />
-          : <Alert severity="warning">QR unavailable — use the invoice string or "Open in wallet".</Alert>}
+        {showBolt12
+          ? <div dangerouslySetInnerHTML={{ __html: inv.bolt12_qr_svg! }} />
+          : inv.qr_svg
+            ? <div dangerouslySetInnerHTML={{ __html: inv.qr_svg }} />
+            : <Alert severity="warning">QR unavailable — use the invoice string or "Open in wallet".</Alert>}
       </Box>
-      <TextField
-        label="Lightning Invoice — click to copy" value={inv.bolt11} fullWidth size="small"
-        onClick={() => { navigator.clipboard.writeText(inv.bolt11); setCopied(true); setTimeout(() => setCopied(false), 1500); }}
-        title="Click to copy"
-        sx={{ cursor: "pointer", "& .MuiInputBase-root, & input": { cursor: "pointer" } }}
-        slotProps={{
-          htmlInput: {
-            readOnly: true, style: { fontFamily: "monospace", fontSize: "0.72rem", cursor: "pointer" },
-          },
-          input: {
-            readOnly: true,
-            endAdornment: (
-              <InputAdornment position="end">
-                {copied ? <CheckCircleIcon color="success" /> : <ContentCopyIcon fontSize="small" color="action" />}
-              </InputAdornment>
-            ),
-          },
-        }}
-      />
+      {showBolt12 ? (
+        <TextField
+          label="BOLT12 offer — click to copy" value={inv.bolt12_offer!} fullWidth size="small"
+          onClick={() => { navigator.clipboard.writeText(inv.bolt12_offer!); setOfferCopied(true); setTimeout(() => setOfferCopied(false), 1500); }}
+          title="Click to copy"
+          sx={{ cursor: "pointer", "& .MuiInputBase-root, & input": { cursor: "pointer" } }}
+          slotProps={{
+            htmlInput: {
+              readOnly: true, style: { fontFamily: "monospace", fontSize: "0.72rem", cursor: "pointer" },
+            },
+            input: {
+              readOnly: true,
+              endAdornment: (
+                <InputAdornment position="end">
+                  {offerCopied ? <CheckCircleIcon color="success" /> : <ContentCopyIcon fontSize="small" color="action" />}
+                </InputAdornment>
+              ),
+            },
+          }}
+        />
+      ) : (
+        <TextField
+          label="Lightning Invoice — click to copy" value={inv.bolt11} fullWidth size="small"
+          onClick={() => { navigator.clipboard.writeText(inv.bolt11); setCopied(true); setTimeout(() => setCopied(false), 1500); }}
+          title="Click to copy"
+          sx={{ cursor: "pointer", "& .MuiInputBase-root, & input": { cursor: "pointer" } }}
+          slotProps={{
+            htmlInput: {
+              readOnly: true, style: { fontFamily: "monospace", fontSize: "0.72rem", cursor: "pointer" },
+            },
+            input: {
+              readOnly: true,
+              endAdornment: (
+                <InputAdornment position="end">
+                  {copied ? <CheckCircleIcon color="success" /> : <ContentCopyIcon fontSize="small" color="action" />}
+                </InputAdornment>
+              ),
+            },
+          }}
+        />
+      )}
       <Stack spacing={1}>
-        <Button variant="outlined" startIcon={<OpenInNewIcon />} component="a" href={`lightning:${inv.bolt11}`}>
+        <Button variant="outlined" startIcon={<OpenInNewIcon />} component="a"
+          href={showBolt12 ? `lightning:${inv.bolt12_offer}` : `lightning:${inv.bolt11}`}>
           Open in wallet
         </Button>
-        {isManualConfirm ? (
+        {showBolt12 ? (
+          <>
+            {offerError && <Alert severity="warning" sx={{ fontSize: "0.85rem" }}>{offerError}</Alert>}
+            <Button variant="contained" onClick={confirmOfferPayment} disabled={checkingOffer}
+              startIcon={checkingOffer ? <CircularProgress size={16} color="inherit" /> : <RefreshIcon />}>
+              {checkingOffer ? "Checking…" : "I've paid via the offer — check now"}
+            </Button>
+          </>
+        ) : isManualConfirm ? (
           <>
             <TextField
               label="Payment preimage (hex)" value={preimage} fullWidth size="small"
@@ -373,32 +426,12 @@ export default function LightningPaymentModal({
           </>
         )}
 
-        {inv.bolt12_offer && (
+        {hasBolt12 && (
           <>
-            <Divider>or pay via BOLT12 offer</Divider>
-            <TextField
-              label="BOLT12 offer — click to copy" value={inv.bolt12_offer} fullWidth size="small"
-              onClick={() => { navigator.clipboard.writeText(inv.bolt12_offer!); setOfferCopied(true); setTimeout(() => setOfferCopied(false), 1500); }}
-              title="Click to copy"
-              sx={{ cursor: "pointer", "& .MuiInputBase-root, & input": { cursor: "pointer" } }}
-              slotProps={{
-                htmlInput: {
-                  readOnly: true, style: { fontFamily: "monospace", fontSize: "0.72rem", cursor: "pointer" },
-                },
-                input: {
-                  readOnly: true,
-                  endAdornment: (
-                    <InputAdornment position="end">
-                      {offerCopied ? <CheckCircleIcon color="success" /> : <ContentCopyIcon fontSize="small" color="action" />}
-                    </InputAdornment>
-                  ),
-                },
-              }}
-            />
-            {offerError && <Alert severity="warning" sx={{ fontSize: "0.85rem" }}>{offerError}</Alert>}
-            <Button variant="outlined" color="warning" onClick={confirmOfferPayment} disabled={checkingOffer}
-              startIcon={checkingOffer ? <CircularProgress size={16} color="inherit" /> : <RefreshIcon />}>
-              {checkingOffer ? "Checking…" : "I've paid via the offer — check now"}
+            <Divider>or</Divider>
+            <Button variant="text" color="inherit" size="small"
+              onClick={() => setViewMode(showBolt12 ? "bolt11" : "bolt12")}>
+              {showBolt12 ? "Not working? Pay with BOLT11 instead" : "Back to BOLT12 offer"}
             </Button>
           </>
         )}

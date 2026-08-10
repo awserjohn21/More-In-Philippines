@@ -492,6 +492,15 @@ pub async fn generate_invoice(
         String::new()
     };
 
+    // Primary QR for clients paying via the lawyer's reusable BOLT12 offer instead of
+    // this invoice's BOLT11 — encoded the same way as bolt11 above (raw string, no
+    // "lightning:" prefix; wallets prefix-sniff "lno1" the same way they do "lnbc").
+    let bolt12_qr_svg = bolt12_offer.as_ref().map(|offer| {
+        QrCode::new(offer.as_bytes())
+            .map(|c| c.render::<svg::Color>().min_dimensions(220, 220).build())
+            .unwrap_or_default()
+    });
+
     HttpResponse::Ok().json(InvoiceResponse {
         id: invoice_id,
         checkout_url: checkout_link,
@@ -505,6 +514,7 @@ pub async fn generate_invoice(
         address,
         lightning_payment_hash,
         bolt12_offer,
+        bolt12_qr_svg,
     })
 }
 

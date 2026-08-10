@@ -104,5 +104,5 @@ pub async fn nwc_find_offer_payment(
 
     Ok(txs
         .iter()
-        .any(|t| t.settled_at.is_some() && t.amount == amount_msats))
+        .any(|t| t.settled_at.is_some() && t.amount >= amount_msats))
 }
