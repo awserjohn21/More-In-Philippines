@@ -75,6 +75,15 @@ type ConnectionQuality = "good" | "fair" | "poor" | "none";
 const getInitials = (name: string) =>
   name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? "").join("");
 
+/** Hash a peer id into a real theme token, so participants are visually distinct
+ *  without inventing colours. Same approach the chat tabs use. */
+const tintFor = (seed: string): "primary.main" | "success.main" | "warning.main" | "info.main" | "error.main" => {
+  const keys = ["primary.main", "success.main", "warning.main", "info.main", "error.main"] as const;
+  let hash = 0;
+  for (let i = 0; i < seed.length; i++) hash = (hash * 31 + seed.charCodeAt(i)) | 0;
+  return keys[Math.abs(hash) % keys.length];
+};
+
 const formatElapsed = (s: number) => {
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
@@ -1383,14 +1392,41 @@ const VideoChat: React.FC<VideoChatProps> = ({
               sx={{ fontWeight: 700, fontSize: "0.65rem" }}
             />
           )}
-          {participantList.map(([peerId, name]) => (
-            <Box key={peerId} sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-              <Avatar sx={{ width: { xs: 32, sm: 24 }, height: { xs: 32, sm: 24 }, fontSize: { xs: "0.75rem", sm: "0.65rem" }, fontWeight: 700, bgcolor: peerId === localPeerId ? "primary.main" : "grey.400" }}>
-                {getInitials(name)}
-              </Avatar>
-              <Typography variant="caption" color="text.secondary">{name}</Typography>
-            </Box>
-          ))}
+          {participantList.map(([peerId, name]) => {
+            const isSelf = peerId === localPeerId;
+            // Speaking is derived from live audio analysis, so a muted participant
+            // never registers — no separate mute state needed (and none is
+            // transmitted for anyone but yourself).
+            const isSpeaking = activeSpeakers.has(isSelf ? "__local__" : peerId);
+            return (
+              <Box key={peerId} sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+                <Avatar
+                  sx={{
+                    width: { xs: 32, sm: 24 }, height: { xs: 32, sm: 24 },
+                    fontSize: { xs: "0.75rem", sm: "0.65rem" }, fontWeight: 700,
+                    // Was primary for self and a flat grey for everyone else, so
+                    // participants were indistinguishable. Hashed theme tokens keep
+                    // them apart without hardcoding colours.
+                    bgcolor: tintFor(peerId),
+                    // Sage ring while speaking, per the design brief. Static, not a
+                    // pulse — the brief allows exactly one animation and reserves it.
+                    outline: isSpeaking ? "2px solid" : "none",
+                    outlineColor: "success.main",
+                    outlineOffset: "1px",
+                    transition: "outline-color 150ms ease",
+                  }}
+                >
+                  {getInitials(name)}
+                </Avatar>
+                <Typography variant="caption" color="text.secondary">{name}</Typography>
+                {isSelf && (
+                  <Typography variant="caption" color="text.disabled" sx={{ fontWeight: 600 }}>
+                    (You)
+                  </Typography>
+                )}
+              </Box>
+            );
+          })}
         </Box>
       )}
 
