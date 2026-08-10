@@ -1,4 +1,5 @@
 // src/main.rs
+mod auth;
 mod config;
 mod database;
 mod encrypt;

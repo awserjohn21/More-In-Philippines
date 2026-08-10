@@ -1,6 +1,6 @@
-use serde::{Deserialize, Serialize};
-use chrono::{NaiveDate, DateTime, Utc};
 use crate::components::structs::auth::LawyerInfo;
+use chrono::{DateTime, NaiveDate, Utc};
+use serde::{Deserialize, Serialize};
 
 /// Information about a chat or conference room.
 #[derive(Serialize, Deserialize)]
@@ -12,7 +12,7 @@ pub struct RoomInfo {
     /// Number of users currently in the room.
     pub user_count: i32,
     /// Whether the room is currently active.
-    pub active: bool    
+    pub active: bool,
 }
 
 /// Generic data record information (e.g., tickets, cases).
@@ -33,7 +33,7 @@ pub struct DataInfo {
     /// ID of the lawyer assigned to this record.
     pub lawyer_id: Option<i32>,
     /// Date when the record was created.
-    pub created_at: Option<NaiveDate>
+    pub created_at: Option<NaiveDate>,
 }
 
 /// Representation of a basic calendar slot.
@@ -107,7 +107,7 @@ pub struct NewUnavailableSlot {
     /// Status description.
     pub status: String,
     /// Event type: 'unavailable' (blocks booking) or 'note' (personal reminder).
-    pub event_type: Option<String>
+    pub event_type: Option<String>,
 }
 
 /// Data for rescheduling an unavailability period.
@@ -168,6 +168,11 @@ pub struct NewBookedSlot {
     /// the hold TTL in `reserve_slot`. Not persisted as its own column.
     #[serde(default)]
     pub payment_method: Option<String>,
+    /// Paid invoice backing this booking. When present, `payment_tier`/`lightning_payment_hash`
+    /// are derived server-side from the invoice row instead of trusted from the request.
+    /// `None` only for the no-invoice pro-bono path, which always lands `attorney_confirmed = false`.
+    #[serde(default)]
+    pub invoice_id: Option<i32>,
 }
 
 /// Information about a request for lawyer approval.
@@ -186,7 +191,7 @@ pub struct RequestApproval {
     /// Date when the request was created.
     pub created_at: Option<NaiveDate>,
     /// Date when the request status was last updated.
-    pub updated_at:Option<NaiveDate>
+    pub updated_at: Option<NaiveDate>,
 }
 
 /// Payload for storing pro bono documentation.

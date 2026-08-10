@@ -1,0 +1,46 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT lawyer_id, client_id, paid, payment_tier, lawyer_payment_hash\n                     FROM invoices WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "lawyer_id",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 1,
+        "name": "client_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 2,
+        "name": "paid",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 3,
+        "name": "payment_tier",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "lawyer_payment_hash",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "c475afa432b7a8786d98fcb3fb131b9b96e6ba3bdcb83f9b3a3cb3f5ea73587a"
+}

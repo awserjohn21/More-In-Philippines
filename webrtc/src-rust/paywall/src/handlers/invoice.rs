@@ -1,6 +1,6 @@
 // src/handlers/invoice.rs
 
-use actix_web::{get, post, web, HttpResponse, Responder};
+use actix_web::{get, post, web, HttpRequest, HttpResponse, Responder, ResponseError};
 use qrcode::{render::svg, QrCode};
 use serde_json::json;
 use sqlx::Row;
@@ -19,10 +19,17 @@ use std::str::FromStr;
 
 #[get("/generate-invoice")]
 pub async fn generate_invoice(
+    req: actix_web::HttpRequest,
     config: web::Data<Config>,
     db: web::Data<Database>,
     query: web::Query<InvoiceQuery>,
 ) -> impl Responder {
+    let claims = match crate::auth::check_auth_bearer(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
+    let client_id = claims.user_id as i64;
+
     let lawyer_id = query.lawyer_id;
 
     let lawyer_result =
@@ -92,14 +99,15 @@ pub async fn generate_invoice(
     // Store invoice — same schema, no changes needed
     let row = sqlx::query(
         "INSERT INTO invoices (
-            lawyer_id, lawyer_wallet, platform_wallet, user_invoice, user_payment_hash,
+            lawyer_id, client_id, lawyer_wallet, platform_wallet, user_invoice, user_payment_hash,
             consultation_fee_sats, platform_fee_sats, amount_forwarded_to_lawyer_sats,
             total_amount_sats, paid, forwarded_to_lawyer
         )
-        VALUES ($1, $2, $3, '', '', $4, $5, $6, $7, FALSE, FALSE)
+        VALUES ($1, $2, $3, $4, '', '', $5, $6, $7, $8, FALSE, FALSE)
         RETURNING id, created_at",
     )
     .bind(lawyer_id as i32)
+    .bind(client_id)
     .bind(&lawyer_wallet)
     .bind(&config.platform_wallet)
     .bind(consultation_fee_sats)
@@ -145,7 +153,7 @@ pub async fn generate_invoice(
             sqlx::query(
                 "UPDATE invoices
                  SET lawyer_invoice = $1, verify_url = $2, user_payment_hash = '',
-                     forwarded_to_lawyer = TRUE
+                     forwarded_to_lawyer = TRUE, payment_tier = 'lud21_direct'
                  WHERE id = $3",
             )
             .bind(&inv.pr)
@@ -186,7 +194,7 @@ pub async fn generate_invoice(
                 "UPDATE invoices
                  SET lawyer_invoice = $1, user_payment_hash = '',
                      forwarded_to_lawyer = TRUE, lawyer_payment_hash = $2,
-                     direct_verification_method = 'nwc'
+                     direct_verification_method = 'nwc', payment_tier = 'nwc_verify'
                  WHERE id = $3",
             )
             .bind(&inv.pr)
@@ -230,7 +238,8 @@ pub async fn generate_invoice(
                 "UPDATE invoices
                  SET lawyer_invoice = $1, user_payment_hash = '',
                      forwarded_to_lawyer = TRUE, lawyer_payment_hash = $2,
-                     direct_verification_method = 'nip57_zap', nip57_zapper_pubkey = $3
+                     direct_verification_method = 'nip57_zap', nip57_zapper_pubkey = $3,
+                     payment_tier = 'nip57_zap_verify'
                  WHERE id = $4",
             )
             .bind(&inv.pr)
@@ -286,7 +295,8 @@ pub async fn generate_invoice(
                     sqlx::query(
                         "UPDATE invoices
                          SET user_payment_hash = $1, user_invoice = $2, lawyer_invoice = $3,
-                             forwarded_to_lawyer = TRUE
+                             forwarded_to_lawyer = TRUE,
+                             payment_tier = 'lawyer_btcpay_lightning_fallback'
                          WHERE id = $4",
                     )
                     .bind(&btcpay_invoice_id)
@@ -315,9 +325,7 @@ pub async fn generate_invoice(
                     // (pairs naturally with lawyer_invoice, the BOLT11 string itself) —
                     // not user_payment_hash, which stays the existing
                     // tier-discriminator/BTCPay-ID field.
-                    let lightning_payment_hash: Option<String> = match Invoice::from_str(
-                        &inv.pr,
-                    ) {
+                    let lightning_payment_hash: Option<String> = match Invoice::from_str(&inv.pr) {
                         Ok(parsed) => Some(parsed.payment_hash().to_string()),
                         Err(e) => {
                             eprintln!(
@@ -335,7 +343,8 @@ pub async fn generate_invoice(
                     sqlx::query(
                         "UPDATE invoices
                          SET lawyer_invoice = $1, user_payment_hash = '',
-                             forwarded_to_lawyer = TRUE, lawyer_payment_hash = $2
+                             forwarded_to_lawyer = TRUE, lawyer_payment_hash = $2,
+                             payment_tier = 'lud16_manual_confirm'
                          WHERE id = $3",
                     )
                     .bind(&inv.pr)
@@ -399,7 +408,8 @@ pub async fn generate_invoice(
                     sqlx::query(
                         "UPDATE invoices
                          SET user_payment_hash = $1, user_invoice = $2, lawyer_invoice = $3,
-                             forwarded_to_lawyer = TRUE
+                             forwarded_to_lawyer = TRUE,
+                             payment_tier = 'lawyer_btcpay_lightning_fallback'
                          WHERE id = $4",
                     )
                     .bind(&btcpay_invoice_id)
@@ -448,7 +458,8 @@ pub async fn generate_invoice(
                     sqlx::query(
                         "UPDATE invoices
                          SET user_payment_hash = $1, user_invoice = $2, lawyer_invoice = $3,
-                             forwarded_to_lawyer = TRUE
+                             forwarded_to_lawyer = TRUE,
+                             payment_tier = 'lawyer_onchain_fallback'
                          WHERE id = $4",
                     )
                     .bind(&btcpay_invoice_id)

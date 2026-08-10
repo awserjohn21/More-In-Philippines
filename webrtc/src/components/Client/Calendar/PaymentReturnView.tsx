@@ -57,8 +57,10 @@ export default function PaymentReturnView({
             start_time: new Date(pending.slotStartISO).toISOString(),
             end_time: new Date(pending.slotEndISO).toISOString(),
             lawyer_id: parseInt(pending.lawyerId, 10),
-            ...(pending.paymentTier ? { payment_tier: pending.paymentTier } : {}),
-            ...(pending.lightningPaymentHash ? { lightning_payment_hash: pending.lightningPaymentHash } : {}),
+            // invoice_id backs the `invoices` table only — on-chain's pending.invoiceId
+            // points at the separate btcpay_onchain_payments table, so it's never sent
+            // here; on-chain bookings land pending lawyer review, same as before.
+            ...(pending.method === "lightning" ? { invoice_id: pending.invoiceId } : {}),
             ...(pending.paymentProofKey ? { payment_proof_key: pending.paymentProofKey } : {}),
           }).then(() => "ok" as const),
           new Promise<typeof timedOut>((r) => setTimeout(() => r(timedOut), 8000)),

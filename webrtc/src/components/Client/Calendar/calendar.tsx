@@ -241,8 +241,9 @@ export default function Calendar() {
             lawyer_id: parseInt(rec.lawyerId, 10),
             start_time: rec.slotStartISO,
             end_time: rec.slotEndISO,
-            ...(rec.paymentTier ? { payment_tier: rec.paymentTier } : {}),
-            ...(rec.lightningPaymentHash ? { lightning_payment_hash: rec.lightningPaymentHash } : {}),
+            // invoice_id backs the `invoices` table only — on-chain's rec.invoiceId points
+            // at the separate btcpay_onchain_payments table, so it's never sent here.
+            ...(rec.method === "lightning" ? { invoice_id: rec.invoiceId } : {}),
             ...(rec.paymentProofKey ? { payment_proof_key: rec.paymentProofKey } : {}),
           });
         } catch (e) {

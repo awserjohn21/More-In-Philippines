@@ -30,3 +30,4 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
 nwc = "0.35"
 nostr-sdk = { version = "0.30", default-features = false, features = ["nip57"] }
+jsonwebtoken = "11.0.0"
