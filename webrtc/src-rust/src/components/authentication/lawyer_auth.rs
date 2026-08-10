@@ -12,10 +12,13 @@ use secp256k1::{
 };
 use sha2::{Digest, Sha256};
 use scraper::{Html, Selector};
+use serde_json::json;
+use sqlx::PgPool;
 use tracing::{debug, error, warn};
 use std::time::Duration as StdDuration;
 
 use crate::components::errors::ApiError;
+use crate::components::services::audit_log::{log_event, LogEventParams};
 
 use crate::components::structs::auth::{
     Base64Request,
@@ -494,7 +497,10 @@ async fn request_api() -> Result<String, Box<dyn std::error::Error>> {
 /// Verifies a user's IBP ID via a scanned QR code image.
 ///
 /// Decodes the QR, obtains an API key from IBP, and performs the verification request.
-pub async fn verify_id(req: web::Json<Base64Request>) -> Result<HttpResponse, ApiError> {
+pub async fn verify_id(
+    pool: Option<web::Data<PgPool>>,
+    req: web::Json<Base64Request>,
+) -> Result<HttpResponse, ApiError> {
     debug!("verifying ID");
 
     let base_url = decode_qr(&req.data).map_err(|e| {
@@ -508,7 +514,6 @@ pub async fn verify_id(req: web::Json<Base64Request>) -> Result<HttpResponse, Ap
             error!(err = %e, "API key error");
             ApiError::Upstream("Failed to obtain verification token".into())
         })?;
-    
 
     let client = Client::new();
     let response = client
@@ -521,7 +526,7 @@ pub async fn verify_id(req: web::Json<Base64Request>) -> Result<HttpResponse, Ap
             ApiError::Upstream("Failed to reach IBP verification service".into())
         })?;
 
-    match response.status().as_u16() {
+    let outcome = match response.status().as_u16() {
         200 => {
             let body = response
                 .text()
@@ -541,28 +546,57 @@ pub async fn verify_id(req: web::Json<Base64Request>) -> Result<HttpResponse, Ap
                 Some(url) => fetch_photo_as_base64(url).await,
                 None => None,
             };
-            Ok(HttpResponse::Ok().json(VerificationResponse {
+            Ok(VerificationResponse {
                 valid: true,
                 name: Some(data.name),
                 roll_number: data.roll_number,
                 photo_url: data.photo_url,
                 photo_base64,
                 registry_url: Some(base_url),
-            }))
+            })
         }
-        404 => Ok(HttpResponse::Ok().json(VerificationResponse {
+        404 => Ok(VerificationResponse {
             valid: false,
             name: None,
             roll_number: None,
             photo_url: None,
             photo_base64: None,
             registry_url: None,
-        })),
+        }),
         other => {
             error!(status = other, "Unexpected status code from IBP");
             Err(ApiError::Upstream("Verification service returned an unexpected error".into()))
         }
+    };
+
+    if let Some(ref p) = pool {
+        let (matched, name_opt, roll_opt) = match &outcome {
+            Ok(resp) => (resp.valid, resp.name.clone(), resp.roll_number.clone()),
+            Err(_) => (false, None, None),
+        };
+        log_event(
+            p.get_ref(),
+            LogEventParams {
+                category: "auth",
+                event_type: "auth.lawyer_ibp_verification_checked",
+                severity: "info",
+                actor_user_id: None,
+                actor_npub: None,
+                actor_role: None,
+                message: "IBP lawyer verification processed",
+                details: Some(json!({
+                    "matched": matched,
+                    "name": name_opt,
+                    "roll_number": roll_opt,
+                    "method": "ibp"
+                })),
+            },
+        )
+        .await;
     }
+
+    let resp_payload = outcome?;
+    Ok(HttpResponse::Ok().json(resp_payload))
 }
 
 

@@ -32,6 +32,8 @@ const SELFIE_WINDOW_MINUTES: i32 = 15;
 /// be a plain row id.
 const ADVISORY_LOCK_CLASS_AFFIDAVIT_CAP: i32 = 4_100;
 
+use crate::components::services::lawyer_scraper::is_covered_by_dedicated_integration;
+
 const INSERT_SUBMISSION_SQL: &str = "INSERT INTO affidavit_screening_submissions (
         lawyer_id,
         affidavit_key,
@@ -43,14 +45,17 @@ const INSERT_SUBMISSION_SQL: &str = "INSERT INTO affidavit_screening_submissions
         status,
         ml_model_version,
         processing_state,
-        verified_registry_url
+        verified_registry_url,
+        generic_verification_state
     )
-    VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, 'queued', $9)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, 'queued', $9, $10)
     RETURNING
         id, lawyer_id, affidavit_key, id_card_key, full_name, country, address,
         lawyer_registry_website, status, reviewer_notes, created_at, updated_at,
         classification_label, classification_confidence, compliance_fields, processing_state,
-        face_match_distance, verified_registry_url";
+        face_match_distance, verified_registry_url,
+        generic_verification_state, generic_verification_matched, generic_verification_confidence,
+        generic_verification_source_url, generic_verification_checked_at";
 
 /// Shared by the linked path (runs inside a transaction alongside the cap check and
 /// requeue) and the unlinked path (runs directly on the pool, since there is nothing to
@@ -63,6 +68,12 @@ async fn insert_submission<'e, E>(
 where
     E: sqlx::Executor<'e, Database = sqlx::Postgres>,
 {
+    let generic_state = if is_covered_by_dedicated_integration(&payload.country) {
+        "not_applicable"
+    } else {
+        "queued"
+    };
+
     sqlx::query_as::<_, AffidavitScreeningSubmission>(INSERT_SUBMISSION_SQL)
         .bind(lawyer_id)
         .bind(payload.affidavit_key.trim())
@@ -73,6 +84,7 @@ where
         .bind(payload.lawyer_registry_website.as_deref().map(str::trim))
         .bind("gemma-4-e2b-it")
         .bind(payload.verified_registry_url.as_deref().map(str::trim))
+        .bind(generic_state)
         .fetch_one(executor)
         .await
 }
@@ -268,7 +280,10 @@ pub async fn list_affidavit_submissions(
             full_name, country, address, lawyer_registry_website,
             status, reviewer_notes, created_at, updated_at,
             classification_label, classification_confidence,
-            compliance_fields, processing_state
+            compliance_fields, processing_state,
+            face_match_distance, verified_registry_url,
+            generic_verification_state, generic_verification_matched, generic_verification_confidence,
+            generic_verification_source_url, generic_verification_checked_at
         FROM affidavit_screening_submissions
         WHERE lawyer_id = $1";
 
@@ -317,7 +332,10 @@ pub async fn get_affidavit_submission(
             full_name, country, address, lawyer_registry_website,
             status, reviewer_notes, created_at, updated_at,
             classification_label, classification_confidence,
-            compliance_fields, processing_state
+            compliance_fields, processing_state,
+            face_match_distance, verified_registry_url,
+            generic_verification_state, generic_verification_matched, generic_verification_confidence,
+            generic_verification_source_url, generic_verification_checked_at
         FROM affidavit_screening_submissions
         WHERE id = $1",
     )

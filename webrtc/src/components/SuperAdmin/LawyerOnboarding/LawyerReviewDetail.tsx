@@ -61,6 +61,11 @@ interface LawyerDetail {
   face_match_distance: number | null;
   verified_registry_url: string | null;
   compliance_fields: ComplianceFields | null;
+  generic_verification_state?: string | null;
+  generic_verification_matched?: boolean | null;
+  generic_verification_confidence?: number | null;
+  generic_verification_source_url?: string | null;
+  generic_verification_checked_at?: string | null;
   submissions: SubmissionHistoryItem[];
 }
 
@@ -506,6 +511,71 @@ function LawyerReviewDetail() {
               </Typography>
               <ComplianceChecklist fields={lawyer.compliance_fields} country={lawyer.country} />
             </Box>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Generic Web Verification (Supplementary Evidence) */}
+      <Card variant="outlined" sx={{ mb: 4 }}>
+        <CardContent>
+          <Typography variant="subtitle2" sx={{ mb: 1.5 }}>
+            Generic Web Verification (Supplementary Evidence)
+          </Typography>
+          {(!lawyer.generic_verification_state || lawyer.generic_verification_state === "not_applicable") && (
+            <Typography variant="body2" color="text.secondary">
+              Not applicable (Philippines lawyers are verified via the dedicated IBP bar registry integration).
+            </Typography>
+          )}
+          {lawyer.generic_verification_state === "queued" && (
+            <Typography variant="body2" color="text.secondary">
+              Queued for background web search verification.
+            </Typography>
+          )}
+          {lawyer.generic_verification_state === "running" && (
+            <Typography variant="body2" color="text.secondary">
+              Currently running web search verification...
+            </Typography>
+          )}
+          {lawyer.generic_verification_state === "completed" && (
+            <Stack spacing={1.5}>
+              <Stack direction="row" spacing={2} sx={{ alignItems: "center" }}>
+                <Typography variant="body2" color="text.secondary">Match Verdict:</Typography>
+                <Chip
+                  label={lawyer.generic_verification_matched ? "Match Found" : "No High-Confidence Match"}
+                  size="small"
+                  color={lawyer.generic_verification_matched ? "success" : "warning"}
+                />
+              </Stack>
+              {lawyer.generic_verification_confidence != null && (
+                <Box>
+                  <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
+                    Match Confidence: {(lawyer.generic_verification_confidence * 100).toFixed(1)}%
+                  </Typography>
+                  <LinearProgress
+                    variant="determinate"
+                    value={lawyer.generic_verification_confidence * 100}
+                    color={lawyer.generic_verification_matched ? "success" : "warning"}
+                    sx={{ height: 8, borderRadius: 4 }}
+                  />
+                </Box>
+              )}
+              {lawyer.generic_verification_source_url && (
+                <Box>
+                  <Typography variant="body2" color="text.secondary">Source URL:</Typography>
+                  <Button
+                    size="small"
+                    endIcon={<OpenInNewIcon fontSize="small" />}
+                    component="a"
+                    href={toExternalUrl(lawyer.generic_verification_source_url)}
+                    target="_blank"
+                    rel="noreferrer"
+                    sx={{ textTransform: "none", p: 0 }}
+                  >
+                    {lawyer.generic_verification_source_url}
+                  </Button>
+                </Box>
+              )}
+            </Stack>
           )}
         </CardContent>
       </Card>

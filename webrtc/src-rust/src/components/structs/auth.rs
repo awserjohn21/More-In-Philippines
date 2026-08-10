@@ -269,6 +269,11 @@ pub struct AffidavitSubmissionHistoryItem {
     pub face_match_distance: Option<f64>,
     pub verified_registry_url: Option<String>,
     pub compliance_fields: Option<serde_json::Value>,
+    pub generic_verification_state: Option<String>,
+    pub generic_verification_matched: Option<bool>,
+    pub generic_verification_confidence: Option<f64>,
+    pub generic_verification_source_url: Option<String>,
+    pub generic_verification_checked_at: Option<DateTime<Utc>>,
 }
 
 /// Detailed information about a signed-up lawyer.

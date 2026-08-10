@@ -62,6 +62,7 @@ use crate::components::api::aws::{get_upload_url, get_pro_bono_upload_url, sign_
 use crate::components::services::screening_inference::GemmaOnnxClient;
 use crate::components::services::screening_processor::start_screening_worker;
 use crate::components::services::affidavit_processor::start_affidavit_worker;
+use crate::components::services::lawyer_verification_worker::start_lawyer_verification_worker;
 use crate::components::services::ticket_sla_worker::start_sla_worker;
 use crate::components::services::lawyer_cleanup_worker::start_lawyer_cleanup_worker;
 
@@ -215,6 +216,11 @@ async fn main() -> std::io::Result<()> {
     // worker its loop stays inert until Super Admin flips the runtime toggle on in the UI
     // (lawyer_cleanup_worker_config, defaults disabled -- see lawyer_cleanup_worker.rs).
     start_lawyer_cleanup_worker(pool.clone());
+
+    // Generic web-search identity verification for non-Philippine lawyers (fallback to the
+    // hardcoded IBP flow above, which only covers PH) — polls affidavit_screening_submissions
+    // for rows queued by the dispatcher in lawyer_scraper::is_covered_by_dedicated_integration.
+    start_lawyer_verification_worker(pool.clone());
 
     // Initialize WebSocket server
     let server = WebSocketManager::new(pool.clone()).start();

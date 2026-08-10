@@ -52,4 +52,9 @@ pub struct AffidavitScreeningSubmission {
     pub processing_state: Option<String>,
     pub face_match_distance: Option<f64>,
     pub verified_registry_url: Option<String>,
+    pub generic_verification_state: Option<String>,
+    pub generic_verification_matched: Option<bool>,
+    pub generic_verification_confidence: Option<f64>,
+    pub generic_verification_source_url: Option<String>,
+    pub generic_verification_checked_at: Option<DateTime<Utc>>,
 }
