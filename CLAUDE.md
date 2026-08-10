@@ -108,6 +108,19 @@ cargo clippy
 
 ### Integration & Container Testing
 
+**First time on a machine**, run the setup script — the integration suite needs `webrtc/.env.test`,
+which is gitignored (throwaway local-only values, never real secrets) so a fresh clone won't have it:
+
+```bash
+# From /webrtc: verifies Docker + Compose v2 + a running daemon, generates .env.test
+# with freshly-minted throwaway keys if absent, and pre-builds the backend image
+./scripts/setup-docker.sh
+```
+
+It only *checks* for Docker, it does not install it — install Docker with the Compose v2 plugin
+first, and make sure the daemon is actually running. Re-running is safe: an existing `.env.test`
+is left alone and Docker reuses cached layers. See `webrtc/scripts/README.md`.
+
 ```bash
 # From /webrtc: Run the full Docker Compose stack (DB + backend + Newman) against
 # every postman/collections/*.json domain file, one after another
@@ -123,6 +136,13 @@ act push --secret-file webrtc/.env.test
 ### Database
 
 Migrations live at `db/migrations/` (root level, not `webrtc/db/`, which is a stale snapshot). Follow the idempotent style of existing migrations (e.g., `007_tech_admin_tickets.sql`) using `IF NOT EXISTS` and `DO $$ ... EXCEPTION WHEN ...` patterns.
+
+**Two coordination caveats, both easy to get wrong:**
+
+- **Migration numbers are a sequence shared across concurrent branches, not per-branch.** `db/migrations/` is numbered off `main`, so branches cut from the same point collide by filename (see issue #253, the `015` collision between `ann-dev` and `teammate-a-dev`). Before claiming a number, check what other in-flight branches have already taken — `webrtc/docs/Change-Code-docs.md` records the branch-by-branch allocation table. Content rarely conflicts; filenames do. Renumbering is safe file-rename churn (there's no migration-tracking table), but the renaming branch must also update in-repo references to the old number: doc comments, `dump.sql` mirror sections, and `SHARED_DB_CATCHUP.md`.
+- **A migration alone does not reach CI.** `docker-compose.yaml` mounts only `webrtc/db/dump.sql` into the Postgres init dir; the root `db/migrations/` tree is never applied there. Any schema change must be written **twice** — as a migration (for live DBs) and mirrored into `dump.sql` (for CI and fresh containers).
+
+The shared LAN dev DB is a third target that lags the migration set; `db/migrations/SHARED_DB_CATCHUP.md` is the runbook for catching it up, including which diffs are deliberately *not* applied because they'd destroy real rows.
 
 After schema changes to the Rust backend:
 
@@ -142,6 +162,7 @@ This updates `.sqlx/` for compile-time query validation.
 - `account_badges` (018): supersedes the lawyer-only `lawyer_badges` — role-agnostic badge table (`badge_type` enum: `lawyer`/`end_user`/`tech_admin`/`paralegal`/`super_admin`). `nostr_event_id` is populated for lawyers only; see [Account Badges](#account-badges).
 - `persona_tab_permissions` `badge` tab_key (019): lets Super Admin/Tech Admin/Paralegal see their own badge from the shared dashboard shell (the underlying `GET /api/account/badge` is self-scoped by JWT regardless of this matrix).
 - `persona_tab_permissions` authoritative (021): forces every pair outside the eligibility ceiling closed, forces every `super_admin` row open, and adds a `CHECK` preventing a `super_admin` row from ever being disabled again. Promotes the matrix from sidebar visibility to a real backend authorization source.
+- `audit_logs.category` widened to include `badge` (040): `badge.issued`/`badge.reissued` events were being silently rejected by the `CHECK` — see [Audit logging](#audit-logging).
 - `users.deactivated_at` / `deactivated_by_user_id` (022): reversible account deactivation, distinct from hard delete — see [account_lifecycle.rs](webrtc/src-rust/src/components/services/account_lifecycle.rs) and `webrtc/docs/Change-Code-docs.md`.
 
 ## Directory Structure
@@ -179,7 +200,10 @@ webrtc/
 │   └── Cargo.toml
 ├── mls-wasm/                        # Standalone Rust crate (NOT in src-rust's workspace) — MLS/Marmot chat engine compiled to WASM via wasm-pack; output lands in src/mls-wasm-pkg/
 ├── db/
-│   └── dump.sql                    # PostgreSQL schema & initial data
+│   └── dump.sql                    # PostgreSQL schema & initial data — the ONLY schema CI loads
+├── scripts/
+│   ├── setup-docker.sh             # One-time local setup for the integration suite (generates .env.test)
+│   └── switch-env.sh               # Point .env at the local vs shared LAN dev DB
 ├── postman/
 │   ├── collections/                # One collection file per route domain (auth, tickets, tech_admin, ...)
 │   ├── run-all.sh                  # Runs every domain collection locally, sequentially
@@ -375,7 +399,8 @@ The `support_tickets` table and related endpoints (`/api/tickets/*`) provide a D
 A lightweight audit log (`audit_logs` table) tracks security-relevant and operational events for compliance/debugging:
 
 - **Write pattern**: `log_event(pool, params)` in `services/audit_log.rs` is fire-and-forget (swallows its own errors) so logging can never break a request.
-- **Instrumentation**: Focused on a few high-signal events: `auth.login_failed` (bad signature/not found), `account_admin.invite_created`/`invite_redeemed`, `account_admin.tab_permissions_updated`, `ticket.escalated`, `sla.ticket_flagged` (aggregate, once per poll cycle).
+- **Instrumentation**: Focused on a few high-signal events: `auth.login_failed` (bad signature/not found), `account_admin.invite_created`/`invite_redeemed`, `account_admin.tab_permissions_updated`, `ticket.escalated`, `sla.ticket_flagged` (aggregate, once per poll cycle), `badge.issued`/`badge.reissued`.
+- **`category` is a free-text `&str` in Rust but a DB `CHECK` constraint** — `auth`, `account_admin`, `ticket`, `sla`, `badge`, `other`. Nothing enforces the two stay in sync, and because writes are fire-and-forget, **a category missing from the constraint silently drops the event** and surfaces only as an `[AUDIT] failed to write audit log entry` ERROR line. This already happened once: `badge` was added in code without the constraint (fixed by migration 040). Adding a new category means a migration **and** the mirrored `CHECK` in `webrtc/db/dump.sql` — CI loads only `dump.sql`, so a migration alone won't fix CI.
 - **Query**: `GET /api/audit_logs` (gated to `tech_admin`/`super_admin`) returns paginated, filterable rows by category/severity.
 - **Frontend**: `ServerLogsPage.tsx` displays audit logs in a table, gated to the appropriate roles.
 
