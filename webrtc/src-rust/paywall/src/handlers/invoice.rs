@@ -1072,7 +1072,10 @@ pub async fn check_payment(
                             }
                             Ok(None) => {} // another poll already flipped it — don't forward twice
                             Err(e) => {
-                                eprintln!("Failed to mark invoice {} paid: {:?}", query.invoice_id, e);
+                                eprintln!(
+                                    "Failed to mark invoice {} paid: {:?}",
+                                    query.invoice_id, e
+                                );
                                 return HttpResponse::InternalServerError().json(json!({
                                     "error": "Payment detected but failed to record it. Please retry shortly.",
                                     "code": "PAID_WRITE_FAILED"
@@ -1157,13 +1160,21 @@ pub async fn check_payment(
 /// Only usable on rows actually in that state (verify_url NULL, lawyer_invoice set,
 /// user_payment_hash empty) — anything else has either a real confirmation path already
 /// (LUD-21 verify, or a lawyer's-own-BTCPay invoice) or hasn't reached this tier at all.
-#[get("/confirm-manual-payment")]
+#[post("/confirm-manual-payment")]
 pub async fn confirm_manual_payment(
+    req: HttpRequest,
     db: web::Data<Database>,
-    query: web::Query<ConfirmManualPaymentQuery>,
+    body: web::Json<ConfirmManualPaymentQuery>,
 ) -> impl Responder {
+    let claims = match crate::auth::check_auth_bearer(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
+    let client_id = claims.user_id as i64;
+    let query = body;
+
     let row = sqlx::query(
-        "SELECT paid, verify_url, lawyer_invoice, user_payment_hash, lawyer_payment_hash
+        "SELECT paid, client_id,verify_url, lawyer_invoice, user_payment_hash, lawyer_payment_hash
          FROM invoices WHERE id = $1",
     )
     .bind(query.invoice_id)
@@ -1173,6 +1184,13 @@ pub async fn confirm_manual_payment(
     match row {
         Ok(Some(row)) => {
             let already_paid: bool = row.get("paid");
+            let owner_client_id: Option<i64> = row.get("client_id");
+            if owner_client_id != Some(client_id) {
+                return HttpResponse::BadRequest().json(json!({
+                    "error": "You are not the owner of this invoice.",
+                    "code": "NOT_OWNER"
+                }));
+            }
             let verify_url: Option<String> = row.get("verify_url");
             let lawyer_invoice: Option<String> = row.get("lawyer_invoice");
             let payment_hash_discriminator: String = row.get("user_payment_hash");

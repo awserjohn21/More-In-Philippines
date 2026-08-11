@@ -149,9 +149,11 @@ export default function LightningPaymentModal({
     setChecking(true);
     setConfirmError(null);
     try {
-      const res = await fetch(
-        `${PAYWALL_SERVER_URL}/confirm-manual-payment?invoice_id=${inv.id}&preimage=${encodeURIComponent(preimage.trim())}`
-      );
+      const res = await paywallFetch("/confirm-manual-payment", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ invoice_id: inv.id, preimage: preimage.trim() }),
+      });
       const data = await res.json();
       if (res.ok && data.paid === true && !paidRef.current) {
         paidRef.current = true; stopPoll(); onPaid(inv.id);
