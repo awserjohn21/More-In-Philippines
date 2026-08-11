@@ -465,6 +465,7 @@ function SessionPage() {
                 onUnreadChange={setChatUnread}
               />
             }
+            docsContent={role === "admin" ? <AdminSidebar /> : undefined}
             roster={{
               participants: roster?.participants ?? [],
               localPeerId: roster?.localPeerId ?? "",
@@ -513,12 +514,6 @@ function SessionPage() {
                 You: {username}
               </Typography>
             </Box>
-
-            {/* Lawyer's case-document picker. Lives in the header band because the
-                3-band shell is a flex column: as a direct child of the shell its
-                button had default flex-shrink, so the flex:1 body squeezed it to
-                nothing and it vanished from the room. */}
-            {role === "admin" && <AdminSidebar />}
           </Box>
 
           {/* ── Band 2: body — stage + right panel ────────────────── */}

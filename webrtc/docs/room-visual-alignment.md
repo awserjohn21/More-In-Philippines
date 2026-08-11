@@ -36,7 +36,7 @@ Copying this badge literally would be a false security claim shown to users in a
 
 **Reference**: one panel, three tabs (Chat/People/Docs), shared header, collapsible.
 
-**Current**: three independent mechanisms — see "Resolved" above. **This is the biggest structural gap** — building the unified panel means pulling `ChatSidebar`'s content and the inline roster out of their current homes and re-hosting them inside one new tabbed shell.
+**Current**: ✅ **closed 2026-08-11.** All three mechanisms now render inside one `RoomPanel` — chat (§29), the participant roster (§29), and the lawyer's case-document picker, which was the last holdout in the header until §30 rerouted it into the Docs tab. No panel-like surface remains outside the shell.
 
 ### 4. Chat tab content
 
@@ -69,6 +69,6 @@ Roughly ascending risk/size:
 3. **✅ Unified Chat/People/Docs panel shell** — done 2026-08-11 (progress log §29). New `RoomPanel.tsx` (tabbed shell) + `ParticipantRoster.tsx` (People tab) + `participantVisuals.ts` (shared avatar helpers). `VideoConference.tsx` mirrors roster state out via a new `onRosterChange` callback rather than rendering its own always-visible on-stage roster (removed), and gained People/Chat control-bar buttons. `Chat.tsx` lost its own floating toggle + sidebar chrome — it now renders only the thread and composer, with the panel owning visibility. **Scope bound deliberately**: the panel still uses the existing `.chat-sidebar` fixed-overlay positioning from `Chat.css` rather than becoming an inline flex column, because the admin knock-panel and the shell's padding both key off `session-shell--chat-open`; converting the positioning mechanism is a separate migration. Chat's internals were left visually as-is (raw CSS bubbles) per the sequencing — restyle is step 5.
 4. **People-tab role/title data** — needs a data-model decision (where does "Managing Partner" come from?) before UI. Not started.
 5. **Chat visual restyle** — deliberately last / possibly skipped, given the known tension with the Chat→MLS migration timeline, and blocked on the encryption-badge decision above regardless. Not started.
-6. **Docs tab, compose sheet, presenting layout** — as scoped in `documents-tab-frontend-design.md`, sequenced after the panel shell (3) exists to hold it. Not started.
+6. **Docs tab, compose sheet, presenting layout** — as scoped in `documents-tab-frontend-design.md`, sequenced after the panel shell (3) exists to hold it. **Partially started**: the lawyer's existing case-document picker was rerouted out of the header into the Docs tab 2026-08-11 (progress log §30), so the tab now holds a real list plus a labelled "Session documents" placeholder. The session-document model itself (compose sheet, present, download) is still unbuilt.
 
 Verified (steps 1–3): `tsc -b` 16 (exact baseline, zero in any touched file), eslint 6 errors/4 warnings (exact pre-existing baseline, none new), jest 206/211 (same 5 known failures), `vite build` clean. **Not visually verified** — no browser in this environment. Step 3 in particular changed live-call UI structure (roster moved, new buttons, chat re-hosted) and genuinely needs a click-through in a real two-participant session before being trusted.
