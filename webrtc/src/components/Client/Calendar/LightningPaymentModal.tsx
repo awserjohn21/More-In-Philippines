@@ -13,6 +13,7 @@ import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import { PAYWALL_SERVER_URL } from "../../../config/api";
 import api from "../../Utils/apiClient";
 import { extractApiError } from "../../Utils/apiClient";
+import { paywallFetch } from "../../Utils/paywallClient";
 
 interface PresignedUploadResponse {
   upload_url: string;
@@ -115,7 +116,7 @@ export default function LightningPaymentModal({
         // Dedupe: create the request once; both StrictMode invocations await it.
         if (!invoiceReqRef.current) {
           invoiceReqRef.current = (async () => {
-            const res = await fetch(`${PAYWALL_SERVER_URL}/generate-invoice?lawyer_id=${lawyerId}`);
+            const res = await paywallFetch(`/generate-invoice?lawyer_id=${lawyerId}`);
             if (!res.ok) throw new Error((await res.json()).error || "Failed to create invoice");
             return res.json() as Promise<LightningInvoiceResponse>;
           })();

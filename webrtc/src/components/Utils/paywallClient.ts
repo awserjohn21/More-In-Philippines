@@ -11,7 +11,7 @@ export function paywallFetch(path: string, init: RequestInit = {}): Promise<Resp
   const token = useTokenState.getState().accessToken;
   const headers = new Headers(init.headers);
   if (token) {
-    headers.set('Authorization', 'Bearer ${token}');
+    headers.set('Authorization', `Bearer ${token}`);
   }
   return fetch(`${PAYWALL_SERVER_URL}${path}`, { ...init, headers });
 }

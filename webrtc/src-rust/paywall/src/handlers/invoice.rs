@@ -3,7 +3,7 @@
 use actix_web::{get, post, web, HttpRequest, HttpResponse, Responder, ResponseError};
 use qrcode::{render::svg, QrCode};
 use serde_json::json;
-use sqlx::Row;
+use sqlx::{Postgres, Row};
 use std::time::Duration;
 
 use crate::config::Config;
@@ -16,6 +16,47 @@ use crate::services::{
 };
 use lightning_invoice::Invoice;
 use std::str::FromStr;
+
+//helper functions to prevent silent fails - these print out status of booking
+
+/// Persists a tier-defining invoice write, or cleans up and reports failure
+async fn persist_or_fail(
+    db: &Database,
+    invoice_id: i32,
+    query: sqlx::query::Query<'_, Postgres, sqlx::postgres::PgArguments>,
+) -> Result<(), HttpResponse> {
+    if let Err(e) = query.execute(&db.pool).await {
+        eprintln!("Failed to persist invoice {}: {:?}", invoice_id, e);
+        sqlx::query("DELETE FROM invoices WHERE id = $1")
+            .bind(invoice_id)
+            .execute(&db.pool)
+            .await
+            .ok();
+        return Err(HttpResponse::InternalServerError().json(json!({
+            "error": "Failed to persist invoice. Please try again.",
+            "code": "INVOICE_WRITE_FAILED"
+        })));
+    }
+    Ok(())
+}
+
+/// Marks an invoice paid or reports failure without deletion - retries the next poll
+async fn mark_paid_or_fail(db: &Database, invoice_id: i32) -> Result<(), HttpResponse> {
+    if let Err(e) = sqlx::query(
+        "UPDATE invoices SET paid = TRUE, paid_at = CURRENT_TIMESTAMP WHERE id = $1 AND paid = FALSE",
+    )
+    .bind(invoice_id)
+    .execute(&db.pool)
+    .await
+    {
+        eprintln!("Failed to mark invoice paid: {:?}", e);
+        return Err(HttpResponse::InternalServerError().json(json!({
+            "error": "Failed to mark invoice paid. Please try again.",
+            "code": "INVOICE_PAID_FAILED"
+        })));
+    }
+    Ok(())
+}
 
 #[get("/generate-invoice")]
 pub async fn generate_invoice(
@@ -150,18 +191,23 @@ pub async fn generate_invoice(
             // DIRECT: persist the lawyer's invoice + verify URL. Mark forwarded_to_lawyer
             // TRUE so the custodial forwarder never touches this row (nothing to forward),
             // and leave user_payment_hash empty (confirmation keys on verify_url, not BTCPay).
-            sqlx::query(
-                "UPDATE invoices
-                 SET lawyer_invoice = $1, verify_url = $2, user_payment_hash = '',
-                     forwarded_to_lawyer = TRUE, payment_tier = 'lud21_direct'
-                 WHERE id = $3",
+            if let Err(resp) = persist_or_fail(
+                &db,
+                invoice_id,
+                sqlx::query(
+                    "UPDATE invoices
+                     SET lawyer_invoice = $1, verify_url = $2, user_payment_hash = '',
+                         forwarded_to_lawyer = TRUE, payment_tier = 'lud21_direct'
+                     WHERE id = $3",
+                )
+                .bind(&inv.pr)
+                .bind(&verify_url)
+                .bind(invoice_id),
             )
-            .bind(&inv.pr)
-            .bind(&verify_url)
-            .bind(invoice_id)
-            .execute(&db.pool)
             .await
-            .ok();
+            {
+                return resp;
+            }
 
             (
                 inv.pr,
@@ -190,19 +236,24 @@ pub async fn generate_invoice(
                 invoice_id
             );
 
-            sqlx::query(
-                "UPDATE invoices
-                 SET lawyer_invoice = $1, user_payment_hash = '',
-                     forwarded_to_lawyer = TRUE, lawyer_payment_hash = $2,
-                     direct_verification_method = 'nwc', payment_tier = 'nwc_verify'
-                 WHERE id = $3",
+            if let Err(resp) = persist_or_fail(
+                &db,
+                invoice_id,
+                sqlx::query(
+                    "UPDATE invoices
+                     SET lawyer_invoice = $1, user_payment_hash = '',
+                         forwarded_to_lawyer = TRUE, lawyer_payment_hash = $2,
+                         direct_verification_method = 'nwc', payment_tier = 'nwc_verify'
+                     WHERE id = $3",
+                )
+                .bind(&inv.pr)
+                .bind(&payment_hash)
+                .bind(invoice_id),
             )
-            .bind(&inv.pr)
-            .bind(&payment_hash)
-            .bind(invoice_id)
-            .execute(&db.pool)
             .await
-            .ok();
+            {
+                return resp;
+            }
 
             (
                 inv.pr,
@@ -234,21 +285,26 @@ pub async fn generate_invoice(
                 invoice_id
             );
 
-            sqlx::query(
-                "UPDATE invoices
-                 SET lawyer_invoice = $1, user_payment_hash = '',
-                     forwarded_to_lawyer = TRUE, lawyer_payment_hash = $2,
-                     direct_verification_method = 'nip57_zap', nip57_zapper_pubkey = $3,
-                     payment_tier = 'nip57_zap_verify'
-                 WHERE id = $4",
+            if let Err(resp) = persist_or_fail(
+                &db,
+                invoice_id,
+                sqlx::query(
+                    "UPDATE invoices
+                     SET lawyer_invoice = $1, user_payment_hash = '',
+                         forwarded_to_lawyer = TRUE, lawyer_payment_hash = $2,
+                         direct_verification_method = 'nip57_zap', nip57_zapper_pubkey = $3,
+                         payment_tier = 'nip57_zap_verify'
+                     WHERE id = $4",
+                )
+                .bind(&inv.pr)
+                .bind(&payment_hash)
+                .bind(&zapper_pubkey)
+                .bind(invoice_id),
             )
-            .bind(&inv.pr)
-            .bind(&payment_hash)
-            .bind(&zapper_pubkey)
-            .bind(invoice_id)
-            .execute(&db.pool)
             .await
-            .ok();
+            {
+                return resp;
+            }
 
             (
                 inv.pr,
@@ -292,20 +348,25 @@ pub async fn generate_invoice(
                     // Same reuse pattern as the "LNURL unreachable" tier 2 below: store
                     // the BTCPay invoice id (the polling key) in user_payment_hash,
                     // checkout link in user_invoice, and the BOLT11 in lawyer_invoice.
-                    sqlx::query(
-                        "UPDATE invoices
-                         SET user_payment_hash = $1, user_invoice = $2, lawyer_invoice = $3,
-                             forwarded_to_lawyer = TRUE,
-                             payment_tier = 'lawyer_btcpay_lightning_fallback'
-                         WHERE id = $4",
+                    if let Err(resp) = persist_or_fail(
+                        &db,
+                        invoice_id,
+                        sqlx::query(
+                            "UPDATE invoices
+                             SET user_payment_hash = $1, user_invoice = $2, lawyer_invoice = $3,
+                                 forwarded_to_lawyer = TRUE,
+                                 payment_tier = 'lawyer_btcpay_lightning_fallback'
+                             WHERE id = $4",
+                        )
+                        .bind(&btcpay_invoice_id)
+                        .bind(&checkout_link)
+                        .bind(&bolt11)
+                        .bind(invoice_id),
                     )
-                    .bind(&btcpay_invoice_id)
-                    .bind(&checkout_link)
-                    .bind(&bolt11)
-                    .bind(invoice_id)
-                    .execute(&db.pool)
                     .await
-                    .ok();
+                    {
+                        return resp;
+                    }
 
                     (
                         bolt11,
@@ -340,19 +401,24 @@ pub async fn generate_invoice(
                         invoice_id
                     );
 
-                    sqlx::query(
-                        "UPDATE invoices
-                         SET lawyer_invoice = $1, user_payment_hash = '',
-                             forwarded_to_lawyer = TRUE, lawyer_payment_hash = $2,
-                             payment_tier = 'lud16_manual_confirm'
-                         WHERE id = $3",
+                    if let Err(resp) = persist_or_fail(
+                        &db,
+                        invoice_id,
+                        sqlx::query(
+                            "UPDATE invoices
+                             SET lawyer_invoice = $1, user_payment_hash = '',
+                                 forwarded_to_lawyer = TRUE, lawyer_payment_hash = $2,
+                                 payment_tier = 'lud16_manual_confirm'
+                             WHERE id = $3",
+                        )
+                        .bind(&inv.pr)
+                        .bind(&lightning_payment_hash)
+                        .bind(invoice_id),
                     )
-                    .bind(&inv.pr)
-                    .bind(&lightning_payment_hash)
-                    .bind(invoice_id)
-                    .execute(&db.pool)
                     .await
-                    .ok();
+                    {
+                        return resp;
+                    }
 
                     let hash_for_response = lightning_payment_hash.clone().unwrap_or_default();
                     (
@@ -405,20 +471,25 @@ pub async fn generate_invoice(
                     // checkout link in user_invoice, and the BOLT11 in lawyer_invoice.
                     // forwarded_to_lawyer = TRUE — this settles directly on the lawyer's
                     // own store, so there's nothing for the platform to forward.
-                    sqlx::query(
-                        "UPDATE invoices
-                         SET user_payment_hash = $1, user_invoice = $2, lawyer_invoice = $3,
-                             forwarded_to_lawyer = TRUE,
-                             payment_tier = 'lawyer_btcpay_lightning_fallback'
-                         WHERE id = $4",
+                    if let Err(resp) = persist_or_fail(
+                        &db,
+                        invoice_id,
+                        sqlx::query(
+                            "UPDATE invoices
+                             SET user_payment_hash = $1, user_invoice = $2, lawyer_invoice = $3,
+                                 forwarded_to_lawyer = TRUE,
+                                 payment_tier = 'lawyer_btcpay_lightning_fallback'
+                             WHERE id = $4",
+                        )
+                        .bind(&btcpay_invoice_id)
+                        .bind(&checkout_link)
+                        .bind(&bolt11)
+                        .bind(invoice_id),
                     )
-                    .bind(&btcpay_invoice_id)
-                    .bind(&checkout_link)
-                    .bind(&bolt11)
-                    .bind(invoice_id)
-                    .execute(&db.pool)
                     .await
-                    .ok();
+                    {
+                        return resp;
+                    }
 
                     (
                         bolt11,
@@ -455,20 +526,25 @@ pub async fn generate_invoice(
 
                     // Same reuse pattern as tier 2, just with the on-chain address instead
                     // of a BOLT11 in lawyer_invoice (no BOLT11 exists on this path).
-                    sqlx::query(
-                        "UPDATE invoices
-                         SET user_payment_hash = $1, user_invoice = $2, lawyer_invoice = $3,
-                             forwarded_to_lawyer = TRUE,
-                             payment_tier = 'lawyer_onchain_fallback'
-                         WHERE id = $4",
+                    if let Err(resp) = persist_or_fail(
+                        &db,
+                        invoice_id,
+                        sqlx::query(
+                            "UPDATE invoices
+                             SET user_payment_hash = $1, user_invoice = $2, lawyer_invoice = $3,
+                                 forwarded_to_lawyer = TRUE,
+                                 payment_tier = 'lawyer_onchain_fallback'
+                             WHERE id = $4",
+                        )
+                        .bind(&btcpay_invoice_id)
+                        .bind(&checkout_link)
+                        .bind(&onchain_address)
+                        .bind(invoice_id),
                     )
-                    .bind(&btcpay_invoice_id)
-                    .bind(&checkout_link)
-                    .bind(&onchain_address)
-                    .bind(invoice_id)
-                    .execute(&db.pool)
                     .await
-                    .ok();
+                    {
+                        return resp;
+                    }
 
                     (
                         String::new(),
@@ -592,14 +668,9 @@ pub async fn check_payment(
                     .await
                     {
                         Ok(true) => {
-                            sqlx::query(
-                                "UPDATE invoices SET paid = TRUE, paid_at = CURRENT_TIMESTAMP
-                                 WHERE id = $1 AND paid = FALSE",
-                            )
-                            .bind(query.invoice_id)
-                            .execute(&db.pool)
-                            .await
-                            .ok();
+                            if let Err(resp) = mark_paid_or_fail(&db, query.invoice_id).await {
+                                return resp;
+                            }
                             HttpResponse::Ok().json(json!({ "paid": true, "expired": false }))
                         }
                         Ok(false) => HttpResponse::Ok().json(json!({
@@ -682,14 +753,9 @@ pub async fn check_payment(
 
                     return match nwc_service::nwc_lookup_invoice(&connection, &payment_hash).await {
                         Ok(true) => {
-                            sqlx::query(
-                                "UPDATE invoices SET paid = TRUE, paid_at = CURRENT_TIMESTAMP
-                                 WHERE id = $1 AND paid = FALSE",
-                            )
-                            .bind(query.invoice_id)
-                            .execute(&db.pool)
-                            .await
-                            .ok();
+                            if let Err(resp) = mark_paid_or_fail(&db, query.invoice_id).await {
+                                return resp;
+                            }
                             HttpResponse::Ok().json(json!({ "paid": true, "expired": false }))
                         }
                         Ok(false) => waiting(),
@@ -825,19 +891,13 @@ pub async fn check_payment(
                         }
                     });
 
-                    return if paid {
-                        sqlx::query(
-                            "UPDATE invoices SET paid = TRUE, paid_at = CURRENT_TIMESTAMP
-                             WHERE id = $1 AND paid = FALSE",
-                        )
-                        .bind(query.invoice_id)
-                        .execute(&db.pool)
-                        .await
-                        .ok();
-                        HttpResponse::Ok().json(json!({ "paid": true, "expired": false }))
-                    } else {
-                        waiting()
-                    };
+                    if paid {
+                        if let Err(resp) = mark_paid_or_fail(&db, query.invoice_id).await {
+                            return resp;
+                        }
+                        return HttpResponse::Ok().json(json!({ "paid": true, "expired": false }));
+                    }
+                    return waiting();
                 }
 
                 // TIER 1.5 (manual self-report): the lawyer's own wallet minted a real
@@ -884,14 +944,9 @@ pub async fn check_payment(
                             Ok(status)
                                 if matches!(status.status.as_str(), "Settled" | "Processing") =>
                             {
-                                sqlx::query(
-                                    "UPDATE invoices SET paid = TRUE, paid_at = CURRENT_TIMESTAMP
-                                     WHERE id = $1 AND paid = FALSE",
-                                )
-                                .bind(query.invoice_id)
-                                .execute(&db.pool)
-                                .await
-                                .ok();
+                                if let Err(resp) = mark_paid_or_fail(&db, query.invoice_id).await {
+                                    return resp;
+                                }
                                 HttpResponse::Ok().json(json!({
                                     "paid": true,
                                     "forwarded": true,
@@ -981,38 +1036,48 @@ pub async fn check_payment(
                         .fetch_optional(&db.pool)
                         .await;
 
-                        if let Ok(Some(_)) = update {
-                            // Spawn background forwarding (same as before, but uses BTCPay)
-                            let db_clone = db.pool.clone();
-                            let http_client = config.http_client.clone();
-                            let btcpay_url = config.btcpay_url.clone();
-                            let btcpay_key = config.btcpay_api_key.clone();
-                            let btcpay_store = config.btcpay_store_id.clone();
-                            let invoice_id = query.invoice_id;
+                        match update {
+                            Ok(Some(_)) => {
+                                // Spawn background forwarding (same as before, but uses BTCPay)
+                                let db_clone = db.pool.clone();
+                                let http_client = config.http_client.clone();
+                                let btcpay_url = config.btcpay_url.clone();
+                                let btcpay_key = config.btcpay_api_key.clone();
+                                let btcpay_store = config.btcpay_store_id.clone();
+                                let invoice_id = query.invoice_id;
 
-                            tokio::spawn(async move {
-                                let btcpay = btcpay_service::BtcPayClient::new(
-                                    btcpay_url,
-                                    btcpay_key,
-                                    btcpay_store,
-                                );
-                                match btcpay_service::forward_lightning_to_lawyer(
-                                    &btcpay,
-                                    &http_client,
-                                    &db_clone,
-                                    invoice_id,
-                                    &wallet,
-                                    lawyer_amount,
-                                )
-                                .await
-                                {
-                                    Ok(_) => println!(
-                                        "✅ Lightning forwarded for invoice {}",
-                                        invoice_id
-                                    ),
-                                    Err(e) => eprintln!("❌ Lightning forward failed: {}", e),
-                                }
-                            });
+                                tokio::spawn(async move {
+                                    let btcpay = btcpay_service::BtcPayClient::new(
+                                        btcpay_url,
+                                        btcpay_key,
+                                        btcpay_store,
+                                    );
+                                    match btcpay_service::forward_lightning_to_lawyer(
+                                        &btcpay,
+                                        &http_client,
+                                        &db_clone,
+                                        invoice_id,
+                                        &wallet,
+                                        lawyer_amount,
+                                    )
+                                    .await
+                                    {
+                                        Ok(_) => println!(
+                                            "✅ Lightning forwarded for invoice {}",
+                                            invoice_id
+                                        ),
+                                        Err(e) => eprintln!("❌ Lightning forward failed: {}", e),
+                                    }
+                                });
+                            }
+                            Ok(None) => {} // another poll already flipped it — don't forward twice
+                            Err(e) => {
+                                eprintln!("Failed to mark invoice {} paid: {:?}", query.invoice_id, e);
+                                return HttpResponse::InternalServerError().json(json!({
+                                    "error": "Payment detected but failed to record it. Please retry shortly.",
+                                    "code": "PAID_WRITE_FAILED"
+                                }));
+                            }
                         }
 
                         HttpResponse::Ok().json(json!({
@@ -1161,14 +1226,9 @@ pub async fn confirm_manual_payment(
             }
 
             if !already_paid {
-                sqlx::query(
-                    "UPDATE invoices SET paid = TRUE, paid_at = CURRENT_TIMESTAMP
-                     WHERE id = $1 AND paid = FALSE",
-                )
-                .bind(query.invoice_id)
-                .execute(&db.pool)
-                .await
-                .ok();
+                if let Err(resp) = mark_paid_or_fail(&db, query.invoice_id).await {
+                    return resp;
+                }
             }
 
             HttpResponse::Ok().json(json!({
@@ -1387,7 +1447,7 @@ pub async fn confirm_offer_payment(
     .await
     {
         Ok(true) => {
-            sqlx::query(
+            if let Err(e) = sqlx::query(
                 "UPDATE invoices
                  SET paid = TRUE, paid_at = CURRENT_TIMESTAMP,
                      forwarded_to_lawyer = TRUE, direct_verification_method = 'nwc_offer_match'
@@ -1396,7 +1456,16 @@ pub async fn confirm_offer_payment(
             .bind(query.invoice_id)
             .execute(&db.pool)
             .await
-            .ok();
+            {
+                eprintln!(
+                    "Failed to mark invoice {} paid (nwc_offer_match): {:?}",
+                    query.invoice_id, e
+                );
+                return HttpResponse::InternalServerError().json(json!({
+                    "error": "Payment detected but failed to record it. Please retry shortly.",
+                    "code": "PAID_WRITE_FAILED"
+                }));
+            }
             HttpResponse::Ok().json(json!({ "paid": true, "payment_tier": "nwc_offer_match" }))
         }
         Ok(false) => HttpResponse::Ok().json(json!({
