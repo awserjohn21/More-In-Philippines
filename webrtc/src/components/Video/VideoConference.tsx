@@ -37,6 +37,8 @@ import PushPinIcon from "@mui/icons-material/PushPin";
 import PushPinOutlinedIcon from "@mui/icons-material/PushPinOutlined";
 import GridViewIcon from "@mui/icons-material/GridView";
 import ViewSidebarIcon from "@mui/icons-material/ViewSidebar";
+import PanToolIcon from "@mui/icons-material/PanTool";
+import PanToolOutlinedIcon from "@mui/icons-material/PanToolOutlined";
 import CircularProgress from "@mui/material/CircularProgress";
 import DeviceSettingsDialog from "./DeviceSettingsDialog";
 import RecoveryFallback from "./RecoveryFallback";
@@ -296,6 +298,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const [pinnedPeerId, setPinnedPeerId] = useState<string | null>(null);
   const [activeSpeakers, setActiveSpeakers] = useState<Set<string>>(new Set());
   const [showAudioPrompt, setShowAudioPrompt] = useState(false);
+  // Raise hand (Stage 6 phase 5) — relayed room-wide via the presence socket
+  // (RoomBroadcast on the backend), same pattern as screen-share start/stop.
+  const [raisedHands, setRaisedHands] = useState<Set<string>>(new Set());
+  const [handRaised, setHandRaised] = useState(false);
 
   // Lobby state — client waits here until lawyer admits/denies.
   const [lobbyState, setLobbyState] = useState<LobbyState>(role === "admin" ? "admitted" : "joining");
@@ -511,6 +517,16 @@ const VideoChat: React.FC<VideoChatProps> = ({
     }
   };
 
+  const confirmStopScreenShare = async () => {
+    const confirmed = await showConfirm(
+      "Stop screen sharing?",
+      "Everyone in the session will stop seeing your screen.",
+      "Stop sharing",
+      "Keep sharing"
+    );
+    if (confirmed) stopScreenShare();
+  };
+
   const stopScreenShare = () => {
     screenTrackRef.current?.stop();
     screenTrackRef.current = null;
@@ -533,6 +549,16 @@ const VideoChat: React.FC<VideoChatProps> = ({
       from: openPeerIdRef.current,
     }));
     onScreenShareChange?.(false);
+  };
+
+  const toggleRaiseHand = () => {
+    const next = !handRaised;
+    setHandRaised(next);
+    socketRef.current?.send(JSON.stringify({
+      type: next ? "raise-hand" : "lower-hand",
+      room,
+      from: openPeerIdRef.current,
+    }));
   };
 
   const admitPeer = (peerId: string) => {
@@ -720,6 +746,21 @@ const VideoChat: React.FC<VideoChatProps> = ({
         return;
       }
 
+      if (type === "raise-hand" && from) {
+        setRaisedHands((prev) => new Set(prev).add(from));
+        return;
+      }
+
+      if (type === "lower-hand" && from) {
+        setRaisedHands((prev) => {
+          if (!prev.has(from)) return prev;
+          const next = new Set(prev);
+          next.delete(from);
+          return next;
+        });
+        return;
+      }
+
       if (type === "host-left") {
         setIsHostAbsent(true);
         return;
@@ -738,6 +779,12 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
       if (type === "user-left" && from) {
         if (spotlightPeerIdRef.current === from) setSpotlightPeerId(null);
+        setRaisedHands((prev) => {
+          if (!prev.has(from)) return prev;
+          const next = new Set(prev);
+          next.delete(from);
+          return next;
+        });
         const leftName = participants[from] || "Participant";
         showAlert(`${leftName} left the session`, "info");
         removeParticipant(from);
@@ -1439,11 +1486,21 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
           <Tooltip title={isSharingScreen ? "Stop sharing" : "Share screen"}>
             <IconButton
-              onClick={isSharingScreen ? stopScreenShare : () => setShowAudioPrompt(true)}
+              onClick={isSharingScreen ? confirmStopScreenShare : () => setShowAudioPrompt(true)}
               size="medium"
               sx={{ color: isSharingScreen ? "primary.main" : "text.primary", bgcolor: isSharingScreen ? "primary.light" : "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isSharingScreen ? "primary.light" : "action.selected" } }}
             >
               {isSharingScreen ? <StopScreenShareIcon /> : <ScreenShareIcon />}
+            </IconButton>
+          </Tooltip>
+
+          <Tooltip title={handRaised ? "Lower hand" : "Raise hand"}>
+            <IconButton
+              onClick={toggleRaiseHand}
+              size="medium"
+              sx={{ color: handRaised ? "warning.main" : "text.primary", bgcolor: handRaised ? "warning.light" : "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: handRaised ? "warning.light" : "action.selected" } }}
+            >
+              {handRaised ? <PanToolIcon /> : <PanToolOutlinedIcon />}
             </IconButton>
           </Tooltip>
 
@@ -1536,6 +1593,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
             // transmitted for anyone but yourself).
             const isSpeaking = activeSpeakers.has(isSelf ? "__local__" : peerId);
             const isPinned = pinnedPeerId === peerId;
+            const hasRaisedHand = isSelf ? handRaised : raisedHands.has(peerId);
             return (
               <Box key={peerId} sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
                 <Avatar
@@ -1561,6 +1619,11 @@ const VideoChat: React.FC<VideoChatProps> = ({
                   <Typography variant="caption" color="text.disabled" sx={{ fontWeight: 600 }}>
                     (You)
                   </Typography>
+                )}
+                {hasRaisedHand && (
+                  <Tooltip title="Hand raised">
+                    <PanToolIcon sx={{ fontSize: 14, color: "warning.main" }} />
+                  </Tooltip>
                 )}
                 {/* Pin — only meaningful in speaker layout; harmless no-op visually
                     while screen sharing, since spotlightPeerId overrides it. */}

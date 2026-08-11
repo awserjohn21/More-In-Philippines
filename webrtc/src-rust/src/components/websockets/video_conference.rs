@@ -374,6 +374,18 @@ pub struct ScreenShareBroadcast {
     pub content: String,
 }
 
+/// Broadcasts a raw JSON payload to every peer in a room except the sender, with
+/// no side-effect state — unlike ScreenShareBroadcast, which also tracks
+/// late-joiner replay state keyed on the payload's content. Used for raise-hand
+/// / lower-hand, where there is nothing to replay to a peer who joins afterward.
+#[derive(Message, Clone)]
+#[rtype(result = "()")]
+pub struct RoomBroadcast {
+    pub room_id: String,
+    pub from_peer_id: String,
+    pub content: String,
+}
+
 // Handlers for Manager
 impl Handler<RegisterSession> for WebSocketManager {
     type Result = ();
@@ -897,6 +909,28 @@ impl Handler<ScreenShareBroadcast> for WebSocketManager {
     }
 }
 
+impl Handler<RoomBroadcast> for WebSocketManager {
+    type Result = ();
+
+    fn handle(&mut self, msg: RoomBroadcast, _: &mut Self::Context) {
+        let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+        let rooms = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(room_peers) = rooms.get(&msg.room_id) else { return };
+        info!(room_id = msg.room_id, from = msg.from_peer_id, "[ws] broadcasting room-wide signal");
+        for peer_id in room_peers.keys() {
+            if *peer_id == msg.from_peer_id { continue; }
+            if let Some(addr) = sessions.get(peer_id) {
+                let _ = addr.try_send(WebRTCMessage {
+                    from: msg.from_peer_id.clone(),
+                    to: Some(peer_id.clone()),
+                    room_id: msg.room_id.clone(),
+                    content: msg.content.clone(),
+                });
+            }
+        }
+    }
+}
+
 // Client message types
 #[derive(Deserialize)]
 struct ClientSignal {
@@ -1021,6 +1055,15 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                         let from_peer_id = self.id.clone().unwrap_or_default();
                         info!(peer_id = from_peer_id, room_id = self.room_id, msg_type = msg_type.as_str(), "[ws] screen-share signal received, broadcasting to room");
                         self.manager.do_send(ScreenShareBroadcast {
+                            room_id: self.room_id.clone(),
+                            from_peer_id,
+                            content: text.to_string(),
+                        });
+                    }
+                    "raise-hand" | "lower-hand" => {
+                        let from_peer_id = self.id.clone().unwrap_or_default();
+                        info!(peer_id = from_peer_id, room_id = self.room_id, msg_type = msg_type.as_str(), "[ws] raise-hand signal received, broadcasting to room");
+                        self.manager.do_send(RoomBroadcast {
                             room_id: self.room_id.clone(),
                             from_peer_id,
                             content: text.to_string(),
