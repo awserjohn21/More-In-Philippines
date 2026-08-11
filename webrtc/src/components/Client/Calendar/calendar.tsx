@@ -149,6 +149,7 @@ export default function Calendar() {
   const [error, setError] = useState<string | null>(null);
   const [bookingsLoading, setBookingsLoading] = useState(false);
   const [bookingsError, setBookingsError] = useState<string | null>(null);
+  const [bookingsNeedsLogin, setBookingsNeedsLogin] = useState(false);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [step, setStep] = useState<PaymentStep>('payment-choice');
   const [resumePayment, setResumePayment] = useState<PendingPayment | null>(null);
@@ -188,6 +189,7 @@ export default function Calendar() {
     if (!lawyerId) return;
     setBookingsLoading(true);
     setBookingsError(null);
+    setBookingsNeedsLogin(false);
 
     try {
       const response = await api.get(`/db_api/get_my_bookings/${lawyerId}`);
@@ -201,8 +203,12 @@ export default function Calendar() {
 
       setMyBookings(upcoming);
     } catch (err) {
-      setBookingsError(err instanceof Error ? err.message : "Failed to load bookings");
-      console.error(err);
+      if (axios.isAxiosError(err) && err.response?.status === 401) {
+        setBookingsNeedsLogin(true);
+      } else {
+        setBookingsError(err instanceof Error ? err.message : "Failed to load bookings");
+        console.error(err);
+      }
     } finally {
       setBookingsLoading(false);
     }
@@ -508,7 +514,7 @@ export default function Calendar() {
     const userNsec = accountInfo.nsec;
 
     if (!userNsec) {
-      showAlert("You must log in using your Nostr private key first.", "warning");
+      navigate(`/login?redirect=${encodeURIComponent(pathname)}&role=client`);
       return;
     }
 
@@ -1155,6 +1161,18 @@ export default function Calendar() {
                 <Box sx={{ p: 2 }}>
                   <Skeleton variant="rounded" height={56} sx={{ mb: 1 }} />
                   <Skeleton variant="rounded" height={56} />
+                </Box>
+              ) : bookingsNeedsLogin ? (
+                <Box sx={{ p: 3, textAlign: "center" }}>
+                  <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+                    Log in to view and manage your scheduled consultations.
+                  </Typography>
+                  <Button
+                    variant="contained"
+                    onClick={() => navigate(`/login?redirect=${encodeURIComponent(pathname)}&role=client`)}
+                  >
+                    Log in to book a consultation
+                  </Button>
                 </Box>
               ) : bookingsError ? (
                 <Box sx={{ p: 2 }}>

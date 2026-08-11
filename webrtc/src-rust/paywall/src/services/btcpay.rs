@@ -43,7 +43,7 @@ pub async fn validate_public_http_url(url: &str) -> Result<(), String> {
             .await
             .map_err(|e| format!("Could not resolve host '{}': {}", host, e))?
             .map(|addr| addr.ip())
-            .collect()
+            .collect::<Vec<IpAddr>>()
     };
 
     if ips.is_empty() {
