@@ -13,8 +13,7 @@ use jsonwebtoken::{
 };
 use nostr::prelude::*;
 use rand::{distributions::Alphanumeric, Rng};
-use serde_json::json;
-use std::{env, str::FromStr};
+use std::{env, str::FromStr, sync::OnceLock};
 use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
@@ -22,11 +21,20 @@ use crate::components::enums::auth::TokenType;
 
 use crate::components::database::database_query::create_room_for_user;
 use crate::components::errors::ApiError;
-
+use crate::components::services::account_lifecycle::ensure_account_active;
 use crate::components::structs::auth::{
     ChallengeQuery, ChallengeStore, Claims, NostrEventPayload, SignupRequest, UserInfo,
     VerifyLoginRequest,
 };
+
+static JWT_SECRET: OnceLock<String> = OnceLock::new();
+
+/// Reads JWT_SECRET once and caches it for the life of the process. Panics if unset --
+/// a missing signing secret is a startup misconfiguration, not something to silently
+/// paper over with a guessable fallback (see CLAUDE.md's fail-loud-on-misconfig rule).
+pub fn jwt_secret() -> &'static str {
+    JWT_SECRET.get_or_init(|| env::var("JWT_SECRET").expect("JWT_SECRET not set"))
+}
 
 /// Inserts a new user (npub, is_lawyer) into the database.
 ///
@@ -36,6 +44,14 @@ pub async fn register_user(
     pool: web::Data<sqlx::PgPool>,
     form: web::Json<SignupRequest>,
 ) -> impl Responder {
+    // Lawyers land in 'pending' and must be approved by a Super Admin / Paralegal
+    // (`approve_lawyer`) before their badge is issued and full access is granted;
+    // `verify_lawyer_login` surfaces the pending state to the applicant. Clients
+    // are approved on creation. The badge (platform + Nostr) is issued only from
+    // the approval chokepoint — never at signup — so no unvetted account is ever
+    // attested as a verified lawyer. On conflict we do NOT touch approval_status,
+    // so an already-approved client upgrading to lawyer is not silently demoted
+    // (the dedicated `promote_user` path handles that transition).
     let user_result = sqlx::query!(
         "
         INSERT INTO users (npub, is_lawyer, approval_status, profile_pic_url, live_check_photo)
@@ -81,6 +97,10 @@ pub async fn register_user(
                 .await;
             }
 
+            // No badge is issued at signup. End-users have no badge at all (removed
+            // 2026-07-24: a badge attests role and standing, and self-registration
+            // vouches for nothing). Lawyers land 'pending' and receive the lawyer
+            // badge only once approved, from the `approve_lawyer` chokepoint.
             info!(user_id = user.id, npub = %user.npub, is_lawyer = user.is_lawyer, "[AUTH] user registered");
 
             HttpResponse::Ok().json(serde_json::json!({
@@ -129,7 +149,7 @@ pub fn create_jwt_with_head(
     is_head: bool,
 ) -> Result<String, jsonwebtoken::errors::Error> {
     dotenv().ok();
-    let jwt_secret_key = env::var("JWT_SECRET").expect("JWT_SECRET not set");
+    let jwt_secret_key = jwt_secret();
 
     let token_type_label = match token_type {
         TokenType::Access => "access",
@@ -311,7 +331,7 @@ pub fn verify_signature(event: &NostrEventPayload, sig_hex: &str) -> bool {
 /// so a Super Admin logout cleared `refresh_token_client` (a no-op) and left
 /// `refresh_token_super_admin` behind. Fixed here with an explicit arm per role, covering
 /// the newly added Tech Admin role too.
-fn refresh_cookie_name_for_role(role: &str) -> &'static str {
+pub fn refresh_cookie_name_for_role(role: &str) -> &'static str {
     match role {
         "lawyer" => "refresh_token_lawyer",
         "super_admin" => "refresh_token_super_admin",
@@ -321,14 +341,30 @@ fn refresh_cookie_name_for_role(role: &str) -> &'static str {
     }
 }
 
-/// Pulls the `Claims` inserted by `bearer_auth_middleware`. Safe to unwrap:
-/// the middleware rejects the request before any handler it wraps runs if
-/// the claims aren't present. Shared by every module whose routes are
+/// Pulls the `Claims` inserted by `bearer_auth_middleware`. Returns
+/// `ApiError::Unauthorized` if the claims aren't present — e.g. if this is
+/// ever called for a route not wrapped with `bearer_auth_middleware`. Shared
+/// by the `Claims` `FromRequest` impl below and every module whose routes are
 /// wrapped with `bearer_auth_middleware` (chat REST handlers, this module's).
-pub fn claims_from_req(req: &HttpRequest) -> Result<Claims, actix_web::Error> {
+pub fn claims_from_req(req: &HttpRequest) -> Result<Claims, ApiError> {
     req.extensions().get::<Claims>().cloned().ok_or_else(|| {
-        actix_web::error::ErrorUnauthorized("Missing or invalid authentication context")
+        ApiError::Unauthorized(
+            "Claims missing from request extensions — is this route wrapped with bearer_auth_middleware?".into(),
+        )
     })
+}
+
+/// Lets handlers take `claims: Claims` directly as a parameter instead of
+/// taking `req: HttpRequest` and calling `claims_from_req(&req)` manually.
+/// Extraction failure short-circuits before the handler body runs, so
+/// handlers never need to handle the "missing claims" case themselves.
+impl actix_web::FromRequest for Claims {
+    type Error = ApiError;
+    type Future = std::future::Ready<Result<Self, Self::Error>>;
+
+    fn from_request(req: &HttpRequest, _payload: &mut actix_web::dev::Payload) -> Self::Future {
+        std::future::ready(claims_from_req(req))
+    }
 }
 
 /// Deactivates the user's room and logs them out.
@@ -397,7 +433,7 @@ pub async fn logout_user(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> imp
 //         if let Ok(auth_str) = auth_header.to_str() {
 //             if auth_str.to_lowercase().starts_with("bearer ") {
 //                 let token = auth_str[7..].trim();
-//                 let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| "secret".into());
+//                 let secret = jwt_secret();
 //                 if let Ok(token_data) = decode::<Claims>(
 //                     token,
 //                     &DecodingKey::from_secret(secret.as_bytes()),
@@ -421,10 +457,7 @@ pub async fn logout_user(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> imp
 /// query param because browsers cannot set headers on `new WebSocket(...)`.
 /// Header-based callers should use [`check_auth_bearer`].
 pub fn decode_access_token(token: &str) -> Result<Claims, jsonwebtoken::errors::Error> {
-    let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| {
-        warn!("[AUTH] JWT_SECRET not set, using fallback secret");
-        "secret".into()
-    });
+    let secret = jwt_secret();
     decode::<Claims>(
         token,
         &DecodingKey::from_secret(secret.as_bytes()),
@@ -438,10 +471,7 @@ pub fn check_auth_bearer(req: &HttpRequest) -> Result<Claims, ApiError> {
         if let Ok(auth_str) = auth_header.to_str() {
             if auth_str.to_lowercase().starts_with("bearer ") {
                 let token = auth_str[7..].trim();
-                let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| {
-                    warn!("[AUTH] JWT_SECRET not set, using fallback secret");
-                    "secret".into()
-                });
+                let secret = jwt_secret();
 
                 match decode::<Claims>(
                     token,
@@ -507,7 +537,9 @@ pub fn check_auth_bearer(req: &HttpRequest) -> Result<Claims, ApiError> {
         warn!("[AUTH] request missing Authorization header");
     }
 
-    Err(ApiError::Unauthorized("Missing Authorization bearer token".into()))
+    Err(ApiError::Unauthorized(
+        "Missing Authorization bearer token".into(),
+    ))
 }
 
 /// `middleware::from_fn` guard for scopes that should require a bearer token.
@@ -552,7 +584,7 @@ pub async fn verify_bearer(req: HttpRequest) -> impl Responder {
 pub async fn extract_jti(token: &str) -> Option<String> {
     debug!(token_len = token.len(), "[AUTH] extracting jti from token");
 
-    let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| "secret".into());
+    let secret = jwt_secret();
 
     // Attempt to decode the JWT
     let decoded = decode::<Claims>(
@@ -582,16 +614,29 @@ pub async fn extract_jti(token: &str) -> Option<String> {
 ///
 /// Validates the `refresh_token` cookie, checks its JTI against the database,
 /// issues a new pair of access and refresh tokens (rotation), and updates the DB.
-pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> Result<HttpResponse, ApiError> {
+pub async fn refresh_token(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+) -> Result<HttpResponse, ApiError> {
     let auth_context = req
         .headers()
         .get("X-Auth-Context")
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_lowercase());
 
+    // `X-Auth-Context` only selects *which* cookie to read -- it carries no authority of its
+    // own. The role that actually gets minted below comes from `claims.role`, decoded out of
+    // whichever cookie this picks, and the *response* cookie name is re-derived from that same
+    // `claims.role` at the end of this function. Sending `X-Auth-Context: super_admin` with
+    // only a `client` cookie set fails at the "No refresh token cookie" check just below --
+    // there is no escalation surface here, only a lookup key. Kept as an explicit allowlist
+    // (rather than passing the header straight to `refresh_cookie_name_for_role`, whose `_ =>`
+    // fallback would otherwise map garbage silently to `refresh_token_client`) so this fails
+    // loud on an unrecognized role instead of guessing.
     let refresh_cookie_name = match auth_context.as_deref() {
-        Some("lawyer") => "refresh_token_lawyer",
-        Some("client") => "refresh_token_client",
+        Some(role @ ("lawyer" | "client" | "super_admin" | "tech_admin" | "paralegal")) => {
+            refresh_cookie_name_for_role(role)
+        }
         _ => {
             warn!("[AUTH] refresh request missing or invalid X-Auth-Context header");
             return Err(ApiError::Unauthorized("Missing auth context".into()));
@@ -618,7 +663,7 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> R
     );
 
     // Decode the token and validate
-    let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| "secret".into());
+    let secret = jwt_secret();
 
     let token_data = match decode::<Claims>(
         token_str,
@@ -641,6 +686,14 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> R
     }
 
     let user_id = claims.user_id;
+
+    // Everything below validates the *token*; nothing validates the *account*. Without this
+    // check a deleted or deactivated user keeps rotating fresh access tokens for the remaining
+    // 30-day refresh window, because `refresh_tokens` is consulted by user_id alone and the
+    // `users` row is never re-read. Deleting the account now cascades its refresh_tokens row
+    // away (migration 022), so this is belt-and-braces for the delete case and the primary
+    // enforcement point for deactivation.
+    ensure_account_active(pool.get_ref(), user_id).await?;
 
     // Ensure JTI exists in token
     let jti = match claims.jti.clone() {
@@ -706,25 +759,42 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> R
     let npub = claims.sub.clone();
     let role = claims.role.clone();
 
-    // Re-read approval_status fresh from the DB (rather than carrying over the old
-    // token's value) so it doesn't stay stale for a full refresh-token lifetime (30 days)
-    // when it can instead be refreshed every access-token rotation.
-    let approval_status: String =
-        sqlx::query_scalar!("SELECT approval_status FROM users WHERE id = $1", user_id)
-            .fetch_optional(pool.get_ref())
-            .await
-            .map_err(|e| {
-                error!(error = ?e, user_id, "[AUTH] db error while refreshing approval status");
-                ApiError::Db(e)
-            })?
-            .unwrap_or_else(|| claims.approval_status.clone());
+    // Re-read approval_status AND is_head_tech_admin fresh from the DB (rather than carrying
+    // over the old token's values) so neither stays stale for a full refresh-token lifetime
+    // (30 days) when both can instead be refreshed every access-token rotation. Re-reading
+    // is_head_tech_admin also means a Head handoff takes effect within one access-token TTL
+    // instead of requiring the outgoing Head to log out.
+    //
+    // Prior to widening `X-Auth-Context` to accept staff roles above, this row only mattered
+    // for lawyer/client, neither of which has `is_head_tech_admin`, so it was safe for this
+    // query to fetch approval_status alone and for the two `create_jwt` calls below to always
+    // encode `is_head: false`. Now that tech_admin can refresh too, that default would
+    // silently downgrade a Head Tech Admin to a non-Head on every token rotation -- fixed by
+    // fetching both columns and using `create_jwt_with_head`.
+    let row = sqlx::query!(
+        "SELECT approval_status, is_head_tech_admin FROM users WHERE id = $1",
+        user_id
+    )
+    .fetch_optional(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, user_id, "[AUTH] db error while refreshing approval status");
+        ApiError::Db(e)
+    })?;
 
-    let new_access = create_jwt(
+    let approval_status = row
+        .as_ref()
+        .map(|r| r.approval_status.clone())
+        .unwrap_or_else(|| claims.approval_status.clone());
+    let is_head_tech_admin = row.map(|r| r.is_head_tech_admin).unwrap_or(false);
+
+    let new_access = create_jwt_with_head(
         npub.clone(),
         user_id,
         role.clone(),
         crate::components::enums::auth::TokenType::Access,
         approval_status.clone(),
+        is_head_tech_admin,
     )
     .map_err(|e| {
         error!(error = ?e, user_id, "[AUTH] failed to create access token");
@@ -732,12 +802,13 @@ pub async fn refresh_token(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> R
     })?;
 
     // Rotate refresh token: create new refresh JWT with new JTI
-    let new_refresh = create_jwt(
+    let new_refresh = create_jwt_with_head(
         npub.clone(),
         user_id,
         role.clone(),
         crate::components::enums::auth::TokenType::Refresh,
         approval_status,
+        is_head_tech_admin,
     )
     .map_err(|e| {
         error!(error = ?e, user_id, "[AUTH] failed to create refresh token");
@@ -812,14 +883,14 @@ pub async fn verify_challenge(
 
     let challenge = challenges
         .remove(&form.npub)
-        .ok_or(ApiError::ChallengeNotFound)?;
+        .ok_or_else(|| ApiError::ChallengeNotFound("No challenge found or expired".into()))?;
 
     if form.event.content != challenge {
-        return Err(ApiError::ChallengeMismatch);
+        return Err(ApiError::ChallengeMismatch("Challenge mismatch".into()));
     }
 
     if !verify_signature(&form.event, &form.signature) {
-        return Err(ApiError::InvalidSignature);
+        return Err(ApiError::InvalidSignature("Invalid signature".into()));
     }
 
     Ok(())

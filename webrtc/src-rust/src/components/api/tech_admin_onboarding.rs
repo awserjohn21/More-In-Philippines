@@ -8,6 +8,7 @@ use tracing::error;
 use crate::components::api::aws::presign_document_key;
 use crate::components::authentication::global_auth::check_auth_bearer;
 use crate::components::errors::ApiError;
+use crate::components::services::account_lifecycle::{check_removal_guards, hard_delete_account};
 use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::structs::support_ticket::{
     PendingTechAdminItem, ReviewTechAdminRequest, TechAdminRosterItem,
@@ -22,17 +23,10 @@ async fn resolve_image_key(key: &Option<String>) -> Option<String> {
     }
 }
 
-/// Tech Admin OR Super Admin — Super Admin accounts (which include paralegals doing lawyer
-/// screening, not just the owner) get the same ticket-board access as a regular Tech Admin.
-pub fn require_tech_admin(
-    req: &HttpRequest,
-) -> Result<crate::components::structs::auth::Claims, ApiError> {
-    let claims = check_auth_bearer(req)?;
-    if claims.role != "tech_admin" && claims.role != "super_admin" {
-        return Err(ApiError::Forbidden("Tech admin access required".into()));
-    }
-    Ok(claims)
-}
+// `require_tech_admin` was removed: the ticket board and audit log are now gated by the tab
+// authorization matrix (`authentication::tab_guard::require_tab_access`/`require_any_tab_access`),
+// which also grants the newly-eligible `paralegal` role, bounded by the ceiling. The onboarding
+// queue/roster/Head-handoff endpoints below are NOT tab-scoped and keep their own guards.
 
 /// Head Tech Admin OR Super Admin — Super Admin retains override power over the approval
 /// queue and Head handoff, per the product doc.
@@ -43,7 +37,9 @@ pub fn require_head_tech_admin(
     if claims.role == "super_admin" || (claims.role == "tech_admin" && claims.is_head) {
         return Ok(claims);
     }
-    Err(ApiError::Forbidden("Head tech admin or super admin access required".into()))
+    Err(ApiError::Forbidden(
+        "Head tech admin or super admin access required".into(),
+    ))
 }
 
 fn require_super_admin(req: &HttpRequest) -> Result<(), ApiError> {
@@ -55,7 +51,10 @@ fn require_super_admin(req: &HttpRequest) -> Result<(), ApiError> {
 }
 
 /// GET /api/techadmin/pending — pending Tech Admin applications.
-pub async fn list_pending_tech_admins(req: HttpRequest, pool: web::Data<PgPool>) -> Result<HttpResponse, ApiError> {
+pub async fn list_pending_tech_admins(
+    req: HttpRequest,
+    pool: web::Data<PgPool>,
+) -> Result<HttpResponse, ApiError> {
     require_head_tech_admin(&req)?;
 
     let result = sqlx::query_as::<_, PendingTechAdminItem>(
@@ -65,6 +64,7 @@ pub async fn list_pending_tech_admins(req: HttpRequest, pool: web::Data<PgPool>)
             u.approval_status,
             u.rejection_feedback,
             u.reviewed_at,
+            u.deactivated_at,
             s.full_name,
             s.department,
             s.created_at,
@@ -116,6 +116,7 @@ pub async fn get_tech_admin_detail(
             u.approval_status,
             u.rejection_feedback,
             u.reviewed_at,
+            u.deactivated_at,
             COALESCE(s.full_name, p.full_name) AS full_name,
             COALESCE(s.department, p.department) AS department,
             COALESCE(s.created_at, p.created_at) AS created_at,
@@ -154,6 +155,7 @@ pub async fn get_tech_admin_detail(
                 "approval_status": item.approval_status,
                 "rejection_feedback": item.rejection_feedback,
                 "reviewed_at": item.reviewed_at,
+                "deactivated_at": item.deactivated_at,
                 "full_name": item.full_name,
                 "department": item.department,
                 "created_at": item.created_at,
@@ -212,7 +214,8 @@ pub async fn approve_tech_admin(
     )
     .await;
 
-    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok", "message": "Tech admin approved" })))
+    Ok(HttpResponse::Ok()
+        .json(serde_json::json!({ "status": "ok", "message": "Tech admin approved" })))
 }
 
 /// POST /api/techadmin/{npub}/reject
@@ -259,38 +262,55 @@ pub async fn reject_tech_admin(
     )
     .await;
 
-    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok", "message": "Tech admin rejected" })))
+    Ok(HttpResponse::Ok()
+        .json(serde_json::json!({ "status": "ok", "message": "Tech admin rejected" })))
 }
 
-/// DELETE /api/techadmin/{npub}/delete
+/// DELETE /api/techadmin/pending/{npub}/delete
+///
+/// Tech-admin-only, Head-or-Super-Admin-guarded — distinct from the role-agnostic
+/// `DELETE /api/superadmin/accounts/{npub}` in `api::account_admin` (Super-Admin-only, covers
+/// tech_admin + paralegal). This one stays here because it's the Head's own pending-queue tool
+/// for a bogus application; deactivate/reactivate moved to `account_admin` since they act on
+/// *approved* accounts, not pending applications, and needed to be paralegal-aware.
+///
+/// Permanent removal, refused (409 `ACCOUNT_HAS_HISTORY`) for any account that filed, was
+/// assigned, escalated, or issued anything -- deactivate those instead (via the accounts tab).
+/// Before migration 022 this endpoint could not delete anybody at all: `tech_admin_submissions`
+/// and `admin_persona_profiles` both referenced `users` with the default `NO ACTION`, so every
+/// realistic account hit an FK violation that surfaced as an opaque 500.
 pub async fn delete_tech_admin(
     req: HttpRequest,
     pool: web::Data<PgPool>,
     path: web::Path<String>,
 ) -> Result<HttpResponse, ApiError> {
-    require_head_tech_admin(&req)?;
+    let claims = require_head_tech_admin(&req)?;
     let npub = path.into_inner();
 
-    let result = sqlx::query!(
-        "DELETE FROM users WHERE npub = $1 AND is_tech_admin = true",
+    let row = sqlx::query!(
+        "SELECT id, is_head_tech_admin FROM users WHERE npub = $1 AND is_tech_admin = true",
         npub
     )
-    .execute(pool.get_ref())
+    .fetch_optional(pool.get_ref())
     .await
     .map_err(|e| {
-        error!(error = ?e, "[TECH_ADMIN] DB error deleting tech admin");
+        error!(error = ?e, "[TECH_ADMIN] DB error resolving delete target");
         ApiError::Db(e)
-    })?;
+    })?
+    .ok_or_else(|| ApiError::NotFound("Tech admin not found".into()))?;
 
-    if result.rows_affected() == 0 {
-        return Err(ApiError::NotFound("Tech admin not found".into()));
-    }
+    check_removal_guards(row.id, claims.user_id, row.is_head_tech_admin)?;
+
+    hard_delete_account(pool.get_ref(), row.id, &npub, &claims).await?;
 
     Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))
 }
 
 /// GET /api/techadmin/roster — all approved Tech Admins, for the Super Admin's Head picker.
-pub async fn list_tech_admins(req: HttpRequest, pool: web::Data<PgPool>) -> Result<HttpResponse, ApiError> {
+pub async fn list_tech_admins(
+    req: HttpRequest,
+    pool: web::Data<PgPool>,
+) -> Result<HttpResponse, ApiError> {
     require_super_admin(&req)?;
 
     // COALESCE across the legacy self-registration table (tech_admin_submissions) and the
@@ -301,6 +321,7 @@ pub async fn list_tech_admins(req: HttpRequest, pool: web::Data<PgPool>) -> Resu
             u.id AS user_id,
             u.npub,
             u.is_head_tech_admin,
+            u.deactivated_at,
             COALESCE(s.full_name, p.full_name) AS full_name,
             COALESCE(s.department, p.department) AS department
          FROM users u
@@ -359,9 +380,12 @@ pub async fn set_head_tech_admin(
             ApiError::Db(e)
         })?;
 
+    // `deactivated_at IS NULL`: handing Head status to an account that cannot log in would
+    // recreate the zero-effective-Heads state this transaction exists to prevent.
     let updated = sqlx::query!(
         "UPDATE users SET is_head_tech_admin = true
-         WHERE npub = $1 AND is_tech_admin = true AND approval_status = 'approved'",
+         WHERE npub = $1 AND is_tech_admin = true AND approval_status = 'approved'
+           AND deactivated_at IS NULL",
         npub
     )
     .execute(&mut *tx)
@@ -374,7 +398,9 @@ pub async fn set_head_tech_admin(
     if updated.rows_affected() == 0 {
         // Roll back — otherwise we'd commit a state with zero Heads.
         let _ = tx.rollback().await;
-        return Err(ApiError::NotFound("Target is not an approved tech admin".into()));
+        return Err(ApiError::NotFound(
+            "Target is not an active, approved tech admin".into(),
+        ));
     }
 
     tx.commit().await.map_err(|e| {

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE account_badges SET revoked_at = NOW() WHERE npub = $1 AND revoked_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c25b16ce3605794315633f2d306dfbe3418f265ea7b96731f03707c38665f87f"
+}

@@ -32,6 +32,8 @@ use sqlx::PgPool;
 use crate::components::api::chat::get_or_create_conversation;
 use crate::components::authentication::chat_auth::chat_access_allowed;
 use crate::components::authentication::global_auth::decode_access_token;
+use crate::components::errors::ApiError;
+use crate::components::services::approval_cache::ApprovalCache;
 use crate::components::services::message_crypto::{self, ChatKey, ENC_VERSION};
 
 /// Server-to-client ping cadence (browsers auto-respond to Ping frames).
@@ -120,11 +122,18 @@ pub struct DeliverMessage {
 impl Handler<RegisterSession> for ChatManager {
     type Result = ();
     fn handle(&mut self, msg: RegisterSession, _: &mut Self::Context) {
-        self.sessions
-            .entry(msg.user_id)
-            .or_default()
-            .insert(msg.session_id, RegEntry { addr: msg.addr, conversation_id: msg.conversation_id });
-        info!(user_id = msg.user_id, conversation_id = msg.conversation_id, "[chat-ws] session registered");
+        self.sessions.entry(msg.user_id).or_default().insert(
+            msg.session_id,
+            RegEntry {
+                addr: msg.addr,
+                conversation_id: msg.conversation_id,
+            },
+        );
+        info!(
+            user_id = msg.user_id,
+            conversation_id = msg.conversation_id,
+            "[chat-ws] session registered"
+        );
     }
 }
 
@@ -149,7 +158,9 @@ impl Handler<DeliverMessage> for ChatManager {
         for uid in [msg.sender_user_id, msg.recipient_user_id] {
             if let Some(map) = self.sessions.get(&uid) {
                 for (sid, entry) in map.iter() {
-                    if Some(*sid) == msg.exclude_session || entry.conversation_id != msg.conversation_id {
+                    if Some(*sid) == msg.exclude_session
+                        || entry.conversation_id != msg.conversation_id
+                    {
                         continue;
                     }
                     let _ = entry.addr.do_send(ChatOut(msg.payload.clone()));
@@ -207,7 +218,11 @@ impl Actor for ChatSession {
 
         ctx.run_interval(HEARTBEAT_INTERVAL, |act, ctx| {
             if Instant::now().duration_since(act.hb) > CLIENT_TIMEOUT {
-                warn!(user_id = act.user_id, conversation_id = act.conversation_id, "[chat-ws] heartbeat timeout, closing");
+                warn!(
+                    user_id = act.user_id,
+                    conversation_id = act.conversation_id,
+                    "[chat-ws] heartbeat timeout, closing"
+                );
                 ctx.stop();
                 return;
             }
@@ -407,7 +422,10 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for ChatSession {
                         }
                     }
                     other => {
-                        warn!(msg_type = other, "[chat-ws] ignoring unsupported message type");
+                        warn!(
+                            msg_type = other,
+                            "[chat-ws] ignoring unsupported message type"
+                        );
                     }
                 }
             }
@@ -437,6 +455,9 @@ pub struct TokenQuery {
 /// Authenticates via the access token, resolves the peer by npub, gets/creates
 /// the conversation, then upgrades to a `ChatSession`. A distinct `dm` path
 /// segment keeps this off the `/ws/{room_id}` video matcher.
+// Each param is a distinct actix extractor (request, path, query, and app_data handles) —
+// bundling them into a struct wouldn't reduce the actual argument count actix needs to inject.
+#[allow(clippy::too_many_arguments)]
 pub async fn ws_dm(
     req: HttpRequest,
     stream: web::Payload,
@@ -445,84 +466,67 @@ pub async fn ws_dm(
     manager: web::Data<Addr<ChatManager>>,
     pool: web::Data<PgPool>,
     key: web::Data<ChatKey>,
-) -> HttpResponse {
+    cache: web::Data<ApprovalCache>,
+) -> Result<HttpResponse, ApiError> {
     let peer_npub = path.into_inner();
 
-    let claims = match decode_access_token(&query.token) {
-        Ok(c) => c,
-        Err(e) => {
-            warn!(error = ?e, "[chat-ws] websocket rejected: invalid token");
-            return HttpResponse::Unauthorized().json(json!({
-                "error": "Invalid or expired token.", "code": "INVALID_TOKEN"
-            }));
-        }
-    };
+    let claims = decode_access_token(&query.token).map_err(|e| {
+        warn!(error = ?e, "[chat-ws] websocket rejected: invalid token");
+        ApiError::Unauthorized("Invalid or expired token.".to_string())
+    })?;
     if claims.token_type != "access" {
-        return HttpResponse::Unauthorized().json(json!({
-            "error": "Access token required.", "code": "WRONG_TOKEN_TYPE"
-        }));
+        return Err(ApiError::Unauthorized("Access token required.".to_string()));
     }
 
     // Same policy the /api/chat scope enforces via `require_chat_participant`, applied
     // inline because this route is registered at the App root and upgrades the connection
     // itself. Gating only the REST paths would be theater — a rejected lawyer blocked from
     // POST /api/chat/send can otherwise just open this socket and send over it.
-    match chat_access_allowed(pool.get_ref(), &claims).await {
-        Ok(true) => {}
-        Ok(false) => {
-            warn!(user_id = claims.user_id, role = %claims.role, "[chat-ws] websocket rejected: chat access denied");
-            return HttpResponse::Forbidden().json(json!({
-                "error": "You are not authorized to use chat.", "code": "CHAT_ACCESS_DENIED"
-            }));
-        }
-        Err(e) => {
+    let allowed = chat_access_allowed(cache.get_ref(), pool.get_ref(), &claims)
+        .await
+        .map_err(|e| {
             error!(error = ?e, user_id = claims.user_id, "[chat-ws] chat access check failed");
-            return HttpResponse::InternalServerError().json(json!({
-                "error": "Could not verify chat access.", "code": "DB_ERROR"
-            }));
-        }
+            ApiError::Db(e)
+        })?;
+    if !allowed {
+        warn!(user_id = claims.user_id, role = %claims.role, "[chat-ws] websocket rejected: chat access denied");
+        return Err(ApiError::Forbidden("You are not authorized to use chat.".to_string()));
     }
 
     let my_user_id = claims.user_id;
 
     let peer = sqlx::query!("SELECT id FROM users WHERE npub = $1", peer_npub)
         .fetch_optional(pool.get_ref())
-        .await;
-    let peer_id = match peer {
-        Ok(Some(r)) => r.id,
-        Ok(None) => {
-            return HttpResponse::NotFound().json(json!({
-                "error": "No user with that npub.", "code": "PEER_NOT_FOUND"
-            }))
-        }
-        Err(e) => {
+        .await
+        .map_err(|e| {
             error!(error = ?e, "[chat-ws] peer lookup failed");
-            return HttpResponse::InternalServerError().json(json!({
-                "error": "Could not resolve peer.", "code": "DB_ERROR"
-            }));
-        }
+            ApiError::Db(e)
+        })?;
+    let peer_id = match peer {
+        Some(r) => r.id,
+        None => return Err(ApiError::NotFound("No user with that npub.".to_string())),
     };
 
     if peer_id == my_user_id {
-        return HttpResponse::BadRequest().json(json!({
-            "error": "Cannot open a conversation with yourself.", "code": "SELF_CONVERSATION"
-        }));
+        return Err(ApiError::BadRequest(
+            "Cannot open a conversation with yourself.".to_string(),
+        ));
     }
 
-    let conversation_id = match get_or_create_conversation(pool.get_ref(), my_user_id, peer_id).await {
-        Ok(id) => id,
-        Err(e) => {
+    let conversation_id = get_or_create_conversation(pool.get_ref(), my_user_id, peer_id)
+        .await
+        .map_err(|e| {
             error!(error = ?e, "[chat-ws] conversation get/create failed");
-            return HttpResponse::InternalServerError().json(json!({
-                "error": "Could not open conversation.", "code": "DB_ERROR"
-            }));
-        }
-    };
+            ApiError::Db(e)
+        })?;
 
     let session_id = rand::random::<u64>();
-    info!(user_id = my_user_id, peer_id, conversation_id, "[chat-ws] establishing connection");
+    info!(
+        user_id = my_user_id,
+        peer_id, conversation_id, "[chat-ws] establishing connection"
+    );
 
-    match ws::start(
+    ws::start(
         ChatSession {
             session_id,
             user_id: my_user_id,
@@ -535,11 +539,9 @@ pub async fn ws_dm(
         },
         &req,
         stream,
-    ) {
-        Ok(resp) => resp,
-        Err(e) => {
-            error!(error = ?e, "[chat-ws] websocket start failed");
-            HttpResponse::InternalServerError().finish()
-        }
-    }
+    )
+    .map_err(|e| {
+        error!(error = ?e, "[chat-ws] websocket start failed");
+        ApiError::Internal(e.to_string())
+    })
 }

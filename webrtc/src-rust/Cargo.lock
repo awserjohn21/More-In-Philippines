@@ -537,7 +537,25 @@ dependencies = [
  "tokio-socks",
  "tokio-tungstenite 0.21.0",
  "url",
- "wasm-ws",
+ "wasm-ws 0.1.1",
+ "webpki-roots 0.26.11",
+]
+
+[[package]]
+name = "async-wsocket"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3445f8f330db8e5f3be7912f170f32e43fec90d995c71ced1ec3b8394b4a873c"
+dependencies = [
+ "async-utility",
+ "futures-util",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-rustls 0.26.4",
+ "tokio-socks",
+ "tokio-tungstenite 0.23.1",
+ "url",
+ "wasm-ws 0.2.1",
  "webpki-roots 0.26.11",
 ]
 
@@ -4003,6 +4021,20 @@ dependencies = [
 
 [[package]]
 name = "nostr-database"
+version = "0.33.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "50eebf5020d70891e3c229128de5fc73af632b651d02742383b314d3d0c7e953"
+dependencies = [
+ "async-trait",
+ "lru 0.12.5",
+ "nostr 0.33.0",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "nostr-database"
 version = "0.35.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "50de8cc5e77e7dafa7e2e0d0d67187ef19e191dcd1a68efffd3e05152d91b3c3"
@@ -4026,6 +4058,22 @@ dependencies = [
  "atomic-destructor 0.1.1",
  "nostr 0.30.0",
  "nostr-database 0.30.0",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "nostr-relay-pool"
+version = "0.33.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "afa5502a3df456790ca16d90cc688a677117d57ab56b079dcfa091390ac9f202"
+dependencies = [
+ "async-utility",
+ "async-wsocket 0.5.2",
+ "atomic-destructor 0.2.0",
+ "nostr 0.33.0",
+ "nostr-database 0.33.1",
  "thiserror 1.0.69",
  "tokio",
  "tracing",
@@ -4061,8 +4109,28 @@ dependencies = [
  "nostr 0.30.0",
  "nostr-database 0.30.0",
  "nostr-relay-pool 0.30.0",
- "nostr-signer",
+ "nostr-signer 0.30.0",
  "nostr-zapper 0.30.0",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "nostr-sdk"
+version = "0.33.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b427dceefbbb49a9dd98abb8c4e40d25fdd467e99821aaad88615252bdb915bd"
+dependencies = [
+ "async-utility",
+ "atomic-destructor 0.2.0",
+ "lnurl-pay",
+ "nostr 0.33.0",
+ "nostr-database 0.33.1",
+ "nostr-relay-pool 0.33.0",
+ "nostr-signer 0.33.0",
+ "nostr-zapper 0.33.0",
+ "nwc 0.33.0",
  "thiserror 1.0.69",
  "tokio",
  "tracing",
@@ -4081,6 +4149,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "nostr-signer"
+version = "0.33.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "665268b316f41cd8fa791be54b6c7935c5a239461708c380a699d6677be9af38"
+dependencies = [
+ "async-utility",
+ "nostr 0.33.0",
+ "nostr-relay-pool 0.33.0",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "nostr-zapper"
 version = "0.30.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4088,6 +4170,17 @@ checksum = "420a7c6458d5c1dc502b3d36fb9f8598837743a737b84adb4ef8ea36b98c5e07"
 dependencies = [
  "async-trait",
  "nostr 0.30.0",
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "nostr-zapper"
+version = "0.33.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69922e74f8eab1f9d287008c0c06acdec87277a2d8f44bd9d38e003422aea0ab"
+dependencies = [
+ "async-trait",
+ "nostr 0.33.0",
  "thiserror 1.0.69",
 ]
 
@@ -4226,6 +4319,20 @@ checksum = "91df4bbde75afed763b708b7eee1e8e7651e02d97f6d5dd763e89367e957b23b"
 dependencies = [
  "hermit-abi",
  "libc",
+]
+
+[[package]]
+name = "nwc"
+version = "0.33.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bb2e04b3edb5e9572e95b62842430625f1718e8a4a3596a30aeb04e6734764ea"
+dependencies = [
+ "async-utility",
+ "nostr 0.33.0",
+ "nostr-relay-pool 0.33.0",
+ "nostr-zapper 0.33.0",
+ "thiserror 1.0.69",
+ "tracing",
 ]
 
 [[package]]
@@ -4444,8 +4551,8 @@ dependencies = [
  "hex",
  "jsonwebtoken 11.0.0",
  "lightning-invoice",
- "nostr-sdk",
- "nwc",
+ "nostr-sdk 0.30.0",
+ "nwc 0.35.0",
  "openssl",
  "qrcode",
  "rand 0.8.7",
@@ -6120,6 +6227,7 @@ dependencies = [
  "jsonwebtoken 9.3.1",
  "ndarray",
  "nostr 0.33.0",
+ "nostr-sdk 0.33.0",
  "openssl",
  "ort",
  "rand 0.8.7",
@@ -6571,6 +6679,22 @@ dependencies = [
 
 [[package]]
 name = "tokio-tungstenite"
+version = "0.23.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c6989540ced10490aaf14e6bad2e3d33728a2813310a0c71d1574304c49631cd"
+dependencies = [
+ "futures-util",
+ "log",
+ "rustls 0.23.42",
+ "rustls-pki-types",
+ "tokio",
+ "tokio-rustls 0.26.4",
+ "tungstenite 0.23.0",
+ "webpki-roots 0.26.11",
+]
+
+[[package]]
+name = "tokio-tungstenite"
 version = "0.24.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "edc5f74e248dc973e0dbb7b74c7e0d6fcc301c694ff50049504004ef4d0cdcd9"
@@ -6749,6 +6873,26 @@ dependencies = [
  "sha1 0.10.7",
  "thiserror 1.0.69",
  "url",
+ "utf-8",
+]
+
+[[package]]
+name = "tungstenite"
+version = "0.23.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6e2e2ce1e47ed2994fd43b04c8f618008d4cabdd5ee34027cf14f9d918edd9c8"
+dependencies = [
+ "byteorder",
+ "bytes",
+ "data-encoding",
+ "http 1.4.2",
+ "httparse",
+ "log",
+ "rand 0.8.7",
+ "rustls 0.23.42",
+ "rustls-pki-types",
+ "sha1 0.10.7",
+ "thiserror 1.0.69",
  "utf-8",
 ]
 
@@ -7112,6 +7256,23 @@ name = "wasm-ws"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f5b3a482e27ff54809c0848629d9033179705c5ea2f58e26cf45dc77c34c4984"
+dependencies = [
+ "async_io_stream",
+ "futures",
+ "js-sys",
+ "pharos",
+ "send_wrapper",
+ "thiserror 1.0.69",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
+name = "wasm-ws"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "688c5806d1b06b4f3d90d015e23364dc5d3af412ee64abba6dde8fdc01637e33"
 dependencies = [
  "async_io_stream",
  "futures",

@@ -1,34 +1,36 @@
-use actix_web::{web, Responder, HttpResponse};
+use actix_web::{web, HttpResponse};
 use reqwest::Client;
+use tracing::{debug, error};
 
+use crate::components::errors::ApiError;
 use crate::components::structs::aichat::{ChatRequest, ChatResponse};
 
 /// Actix-web handler for AI chat requests.
-/// 
+///
 /// It currently initializes an empty conversation history, sends the user message to the AI,
 /// and returns the model's response in a `ChatResponse` JSON.
-pub async fn handle_chat(chat_req: web::Json<ChatRequest>) -> impl Responder {
+pub async fn handle_chat(chat_req: web::Json<ChatRequest>) -> Result<HttpResponse, ApiError> {
     // In a real app, history should be stored persistently (DB, in-memory, Yjs, etc.)
     // For now, just start empty for each request.
     let conversation_history: Vec<String> = Vec::new();
 
     // Send message & history to AI
-    let response = query(&chat_req.message, &conversation_history).await;
+    let response = query(&chat_req.message, &conversation_history).await?;
 
-    HttpResponse::Ok().json(ChatResponse { response })
+    Ok(HttpResponse::Ok().json(ChatResponse { response }))
 }
 
 /// Communicates with the local Ollama API to generate a response.
-/// 
-/// Takes the current `input` and `history`, builds a prompt, and POSTs it to the 
-/// predefined Ollama endpoint. Returns the generated text or an error message.
-pub async fn query(input: &str, history: &[String]) -> String {
+///
+/// Takes the current `input` and `history`, builds a prompt, and POSTs it to the
+/// predefined Ollama endpoint. Returns the generated text or an upstream error.
+pub async fn query(input: &str, history: &[String]) -> Result<String, ApiError> {
     let client = Client::new();
 
-    println!(
-        " ***----- HISTORY START -----*** \n {} \n ***----- HISTORY END -----*** \n\nUser: {}\n",
-        history.join("\n"),
-        input
+    debug!(
+        history = %history.join("\n"),
+        input,
+        "[ai_chat] sending prompt to Ollama"
     );
 
     // Build prompt without duplicating the latest user message
@@ -49,18 +51,26 @@ pub async fn query(input: &str, history: &[String]) -> String {
             "stream": false
         }))
         .send()
-        .await;
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "[ai_chat] request to Ollama failed");
+            ApiError::Upstream("Could not reach the AI service.".to_string())
+        })?;
 
-    match response {
-        Ok(resp) => {
-            let text = resp.text().await.unwrap_or_else(|_| "Invalid response".to_string());
-            let json_resp: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
-            json_resp["response"].as_str().unwrap_or("Error processing request").to_string()
-        }
-        Err(err) => {
-            eprintln!("Request Error: {:?}", err);
-            "Error processing request".to_string()
-        }
-    }
+    let text = response.text().await.map_err(|e| {
+        error!(error = ?e, "[ai_chat] failed to read Ollama response body");
+        ApiError::Upstream("Invalid response from the AI service.".to_string())
+    })?;
+    let json_resp: serde_json::Value = serde_json::from_str(&text).map_err(|e| {
+        error!(error = ?e, "[ai_chat] failed to parse Ollama response as JSON");
+        ApiError::Upstream("Invalid response from the AI service.".to_string())
+    })?;
+    json_resp["response"]
+        .as_str()
+        .map(|s| s.to_string())
+        .ok_or_else(|| {
+            error!("[ai_chat] Ollama response missing \"response\" field");
+            ApiError::Upstream("Invalid response from the AI service.".to_string())
+        })
 }
 

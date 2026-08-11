@@ -66,16 +66,26 @@ pub struct LawyerTimeSlot {
     pub end_time: DateTime<Utc>,
     /// Current status (e.g., "unavailable", "booked").
     pub status: String,
-    /// Optional reason for unavailability.
+    /// Optional reason for unavailability. Legacy free-text — it doubled as the display label
+    /// before `title` existed (migration 025); still written on create and read by the Nostr mirror.
     pub reason: Option<String>,
     /// Whether the lawyer has confirmed this booking (if status='booked').
     pub attorney_confirmed: bool,
     /// Event type for calendar_events rows: 'unavailable' or 'note'. None for lawyer_time_slots rows.
     pub event_type: Option<String>,
+    /// User-entered title for calendar_events rows. None for lawyer_time_slots rows (bookings have
+    /// no such column) and for pre-025 rows the backfill couldn't seed from `reason`.
+    pub title: Option<String>,
+    /// User-entered free-text description for calendar_events rows. None for lawyer_time_slots rows.
+    pub description: Option<String>,
+    /// Payment tier ('lightning' / 'onchain' / etc.) recorded at booking time. None for
+    /// calendar_events rows (bookings only).
     pub payment_tier: Option<String>,
+    /// Lightning payment hash used to verify settlement. None for calendar_events rows.
     pub lightning_payment_hash: Option<String>,
     /// S3 key for a client-submitted payment-proof screenshot (lud16_manual_confirm
-    /// fallback for wallets that never expose a preimage, e.g. Wallet of Satoshi).
+    /// fallback for wallets that never expose a preimage, e.g. Wallet of Satoshi). None for
+    /// calendar_events rows.
     pub payment_proof_key: Option<String>,
 }
 
@@ -108,15 +118,30 @@ pub struct NewUnavailableSlot {
     pub status: String,
     /// Event type: 'unavailable' (blocks booking) or 'note' (personal reminder).
     pub event_type: Option<String>,
+    /// User-entered title shown on the calendar chip and in the event-detail modal.
+    pub title: Option<String>,
+    /// User-entered free-text description shown in the event-detail modal.
+    pub description: Option<String>,
 }
 
-/// Data for rescheduling an unavailability period.
+/// Data for editing an existing unavailability period or personal note.
+///
+/// Every field is optional so the event-detail modal's Edit can save text alone, times alone,
+/// or both. A body with all fields `None` is rejected as a bad request rather than issuing a
+/// no-op UPDATE. Times are validated post-COALESCE against the row's effective values, so
+/// moving only `start_time` past an untouched `end_time` is still caught.
 #[derive(Debug, Serialize, Deserialize)]
-pub struct RescheduleSlotRequest {
-    /// New start time.
-    pub start_time: DateTime<Utc>,
-    /// New end time.
-    pub end_time: DateTime<Utc>,
+pub struct UpdateSlotRequest {
+    /// New start time, or `None` to leave it unchanged.
+    pub start_time: Option<DateTime<Utc>>,
+    /// New end time, or `None` to leave it unchanged.
+    pub end_time: Option<DateTime<Utc>>,
+    /// New title, or `None` to leave it unchanged.
+    pub title: Option<String>,
+    /// New description, or `None` to leave it unchanged.
+    pub description: Option<String>,
+    /// New event type ('unavailable' or 'note'), or `None` to leave it unchanged.
+    pub event_type: Option<String>,
 }
 
 /// Data for a lawyer updating their own Lightning payment settings.

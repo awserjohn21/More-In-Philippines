@@ -36,6 +36,20 @@ const DOT_COLOR: Record<AvailabilityLevel, string> = {
 };
 
 /**
+ * Escapes text before it goes into an `html` string for the library's content callbacks.
+ * Event titles are user-entered (a lawyer's event title, a ticket's title), so interpolating
+ * them raw into `eventContent` would be a stored-XSS sink.
+ */
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/**
  * Translates app-owned events into the shape @event-calendar/core actually accepts.
  * "hidden" isn't a real `display` value in this library (only "auto"|"background" are) —
  * it's represented instead as a CSS class (`ec-app-hidden`, styled in AppCalendar.module.css)
@@ -77,6 +91,28 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
   const calendarRef = useRef<EventCalendar | null>(null);
   const destroyingRef = useRef<Promise<void> | null>(null);
 
+  // The calendar instance is created once (see the mount effect below), so any callback passed
+  // directly into createCalendar would be frozen in that first render's closure and would read
+  // stale React state forever. Route every callback through a ref that each render refreshes.
+  const callbacksRef = useRef({
+    onSelectSlot,
+    onDateClick,
+    onEventClick,
+    onEventDrop,
+    onEventResize,
+    onVisibleRangeChange,
+    getDayAvailability,
+  });
+  callbacksRef.current = {
+    onSelectSlot,
+    onDateClick,
+    onEventClick,
+    onEventDrop,
+    onEventResize,
+    onVisibleRangeChange,
+    getDayAvailability,
+  };
+
   const resolvedInitialView = initialView ?? (mode === "view" ? "dayGridMonth" : "timeGridWeek");
 
   const holidayEvents = useMemo(() => holidaysToBackgroundEvents(holidays), [holidays]);
@@ -108,22 +144,34 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
         },
         timeZone: "UTC",
         selectable: mode === "book" || mode === "manage",
+        // `eventStartEditable`/`eventDurationEditable` default to TRUE in @event-calendar/core and
+        // are resolved BEFORE `editable` (see plugins/interaction/lib/events.js:
+        // `event.startEditable ?? $eventStartEditable ?? event.editable ?? $editable`). Leaving
+        // them unset made every non-background event draggable in every mode — including
+        // read-only ones, where the drop was silently discarded because no handler was wired.
+        // They must be set explicitly for `editable` to mean anything.
         editable: mode === "manage",
+        eventStartEditable: mode === "manage",
+        eventDurationEditable: mode === "manage",
         selectConstraint,
         select: (info) => {
-          onSelectSlot?.(info.start, info.end, info.allDay);
+          callbacksRef.current.onSelectSlot?.(info.start, info.end, info.allDay);
         },
         dateClick: (info) => {
-          onDateClick?.(info.date, info.allDay);
+          callbacksRef.current.onDateClick?.(info.date, info.allDay);
         },
         eventClick: (info) => {
-          onEventClick?.({
+          callbacksRef.current.onEventClick?.({
             eventId: String(info.event.id),
+            title: typeof info.event.title === "string" ? info.event.title : undefined,
+            start: info.event.start,
+            end: info.event.end,
+            allDay: info.event.allDay,
             extendedProps: info.event.extendedProps ?? {},
           });
         },
         eventDrop: (info) => {
-          onEventDrop?.({
+          callbacksRef.current.onEventDrop?.({
             eventId: String(info.event.id),
             start: info.event.start,
             end: info.event.end,
@@ -132,7 +180,7 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
           });
         },
         eventResize: (info) => {
-          onEventResize?.({
+          callbacksRef.current.onEventResize?.({
             eventId: String(info.event.id),
             start: info.event.start,
             end: info.event.end,
@@ -141,10 +189,11 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
           });
         },
         datesSet: (info) => {
-          onVisibleRangeChange?.(info.start, info.end);
+          callbacksRef.current.onVisibleRangeChange?.(info.start, info.end);
         },
         eventContent: (info) => {
-          const title = typeof info.event.title === "string" ? info.event.title : "";
+          // Titles are user-entered — escape before interpolating into raw HTML.
+          const title = escapeHtml(typeof info.event.title === "string" ? info.event.title : "");
           if (info.event.extendedProps?.isHoliday) {
             return { html: `<span class="${styles.holidayLabel}">${title}</span>` };
           }
@@ -155,7 +204,7 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
         // be rendered explicitly here, or every day cell would render blank.
         dayCellContent: (info) => {
           const dayNumber = info.date.getDate();
-          const level = getDayAvailability?.(info.date);
+          const level = callbacksRef.current.getDayAvailability?.(info.date);
           const dot = level
             ? `<div style="position: absolute; bottom: 2px; right: 2px; width: 8px; height: 8px; border-radius: 50%; background-color: ${DOT_COLOR[level]};"></div>`
             : "";
@@ -190,9 +239,12 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
     calendarRef.current?.setOption("view", resolvedInitialView);
   }, [resolvedInitialView]);
 
-  // Update editable on mode change
+  // Update editable on mode change — all three editable flags must move together, for the
+  // precedence reason documented at the createCalendar call above.
   useEffect(() => {
     calendarRef.current?.setOption("editable", mode === "manage");
+    calendarRef.current?.setOption("eventStartEditable", mode === "manage");
+    calendarRef.current?.setOption("eventDurationEditable", mode === "manage");
     calendarRef.current?.setOption("selectable", mode === "book" || mode === "manage");
   }, [mode]);
 

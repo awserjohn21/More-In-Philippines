@@ -300,9 +300,11 @@ pub async fn use_monthly_probono_code(
 
     let (code_id, user_id) = match (code_id, user_id) {
         (Some(c), Some(u)) => (c, u),
-        _ => return HttpResponse::BadRequest().json(json!({
-            "error": "code_id and user_id required"
-        })),
+        _ => {
+            return HttpResponse::BadRequest().json(json!({
+                "error": "code_id and user_id required"
+            }))
+        }
     };
 
     let code_info = sqlx::query("SELECT lawyer_id FROM pro_bono_codes WHERE id = $1")

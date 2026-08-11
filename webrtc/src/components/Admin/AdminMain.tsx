@@ -13,9 +13,11 @@ import { clearChatCache } from "../Utils/chatCache"
 import { clearMlsStateCache } from "../Utils/mlsStateCache"
 import { resetSharedMlsEngine } from "../Utils/mlsEngineShared"
 import AppCalendar from "../Calendar/AppCalendar"
+import EventDetailModal from "../Calendar/EventDetailModal"
 import { calendarEventToEvent } from "../Calendar/types"
 import { useHolidays } from "../Calendar/useHolidays"
-import { detectUserCountry } from "../Calendar/timezone"
+import { detectUserCountry, toRealUtcDate } from "../Calendar/timezone"
+import type { AppCalendarEventClickInfo } from "../Calendar/calendarTypes"
 
 const MAX_USERS = 5;
 
@@ -34,34 +36,60 @@ const AdminMain = () => {
     )
     const [weekEvents, setWeekEvents] = useState<any[]>([])
     const { holidays, onVisibleRangeChange } = useHolidays(detectUserCountry() ?? 'PH')
+    /** Read-only detail view for a clicked event on the "This Week" card. Null when closed. */
+    const [selectedWeekEvent, setSelectedWeekEvent] = useState<{
+        title: string
+        description: string | null
+        start: Date
+        end: Date
+        status: string
+        eventType: 'unavailable' | 'note'
+    } | null>(null)
+
+    /** "This Week" is a dashboard summary — events open read-only; editing lives on /lawyer/calendar. */
+    const handleWeekEventClick = (info: AppCalendarEventClickInfo) => {
+        const status = (info.extendedProps.status as string) || 'unavailable'
+        const eventType = (info.extendedProps.event_type as 'unavailable' | 'note') || 'unavailable'
+        setSelectedWeekEvent({
+            title: info.title || 'Event',
+            description:
+                (info.extendedProps.description as string | null) ||
+                (info.extendedProps.reason as string | null) ||
+                null,
+            // Fake-local → real UTC, the same boundary conversion the rest of the calendar does.
+            start: toRealUtcDate(info.start),
+            end: toRealUtcDate(info.end),
+            status: status === 'booked' ? 'Booked' : 'Unavailable',
+            eventType,
+        })
+    }
+
     const [fetchError, setFetchError] = useState<string | null>(null)
     const redirectedRef = useRef(false)
-
 
     /** Fetches user, user room, data; polls pending approvals every 30s; redirects to /admin on auth error. */
     useEffect(() => {
         let mounted = true
 
-                const handleCriticalFetchError = (error: any) => {
-                const status = error?.response?.status
-                // Genuine auth failure: tear down the session and go to login ONCE.
-                // Clearing the token is what breaks the /admin ⇄ /admin/dashboard loop —
-                // GuestOnlyRoute then sees a guest and renders the login page instead of
-                // bouncing back to the dashboard.
-                if (status === 401 || status === 403) {
-                    if (redirectedRef.current) return
-                    redirectedRef.current = true
-                    useTokenState.getState().clearAccessToken()
-                    clearNamespacedAccountInfo("lawyer")
-                    showAlert("Your session is no longer valid. Please log in.", "warning")
-                    navigate("/admin", { replace: true })
-                    return
-                }
-                // Other errors (500 / network): surface inline, do NOT navigate (no loop).
-                console.error("Failed to load dashboard data", error)
-                if (mounted) setFetchError("Could not load your dashboard. Please try again later.")
+        const handleCriticalFetchError = (error: any) => {
+            const status = error?.response?.status
+            // Genuine auth failure: tear down the session and go to login ONCE.
+            // Clearing the token is what breaks the /admin ⇄ /admin/dashboard loop —
+            // GuestOnlyRoute then sees a guest and renders the login page instead of
+            // bouncing back to the dashboard.
+            if (status === 401 || status === 403) {
+                if (redirectedRef.current) return
+                redirectedRef.current = true
+                useTokenState.getState().clearAccessToken()
+                clearNamespacedAccountInfo("lawyer")
+                showAlert("Your session is no longer valid. Please log in.", "warning")
+                navigate("/admin", { replace: true })
+                return
             }
-
+            // Other errors (500 / network): surface inline, do NOT navigate (no loop).
+            console.error("Failed to load dashboard data", error)
+            if (mounted) setFetchError("Could not load your dashboard. Please try again later.")
+        }
 
         const fetchPendingCount = async () => {
             try {
@@ -99,7 +127,6 @@ const AdminMain = () => {
             } catch (error) {
                 handleCriticalFetchError(error)
             }
-
         }
 
         const fetchUserRoom = async () => {
@@ -231,9 +258,6 @@ const AdminMain = () => {
                     <Button color="inherit" onClick={() => navigate("/profile")} sx={{ mr: 1 }}>
                         Profile
                     </Button>
-                    <Button color="inherit" onClick={() => navigate("/admin/bug-report")} sx={{ mr: 1 }}>
-                        Report a Bug
-                    </Button>
                     <Button color="inherit" onClick={onLogout}>
                         Logout
                     </Button>
@@ -293,6 +317,10 @@ const AdminMain = () => {
             {/* Main content */}
             <Box sx={{ flex: 1, overflowY: "auto", py: 4 }}>
                 <Container maxWidth="sm">
+                    {fetchError && (
+                        <Alert severity="error" sx={{ mb: 3 }}>{fetchError}</Alert>
+                    )}
+
                     <Typography variant="h5" sx={{ fontWeight: 600, mb: 3 }}>
                         Welcome, {name || <Skeleton component="span" width={120} sx={{ display: "inline-block" }} />}
                     </Typography>
@@ -398,8 +426,43 @@ const AdminMain = () => {
                                     events={weekEvents.map(calendarEventToEvent)}
                                     holidays={holidays}
                                     onVisibleRangeChange={onVisibleRangeChange}
+                                    onEventClick={handleWeekEventClick}
                                 />
                             </Box>
+                            {selectedWeekEvent && (
+                                <EventDetailModal
+                                    open
+                                    title={selectedWeekEvent.title}
+                                    description={selectedWeekEvent.description}
+                                    start={selectedWeekEvent.start}
+                                    end={selectedWeekEvent.end}
+                                    meta={[
+                                        {
+                                            label: "Type",
+                                            value:
+                                                selectedWeekEvent.status === "Booked"
+                                                    ? "Booked"
+                                                    : selectedWeekEvent.eventType === "note"
+                                                        ? "Personal Note"
+                                                        : "Unavailable",
+                                        },
+                                        {
+                                            // Same fix as the lawyer calendar's own detail modal: `status`
+                                            // is booking-machinery ("unavailable" covers both blocking
+                                            // slots and non-blocking personal notes), not a user-facing
+                                            // label — derive booking impact from event_type instead.
+                                            label: "Blocks booking",
+                                            value:
+                                                selectedWeekEvent.status === "Booked"
+                                                    ? "Yes"
+                                                    : selectedWeekEvent.eventType === "note"
+                                                        ? "No — visible to you only"
+                                                        : "Yes",
+                                        },
+                                    ]}
+                                    onClose={() => setSelectedWeekEvent(null)}
+                                />
+                            )}
                         </CardContent>
                     </Card>
 

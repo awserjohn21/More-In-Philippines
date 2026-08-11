@@ -3,200 +3,61 @@
 //! `POST /api/invites/redeem` (see `api::user_invites`), so there is no signup handler here
 //! and no "head" concept (mirrors Tech Admin login minus `create_jwt_with_head`).
 
-use actix_web::{http::StatusCode, web, HttpResponse, Responder};
-use tracing::{error, warn};
+use actix_web::{web, HttpResponse};
 
-use crate::components::authentication::global_auth::{
-    create_jwt, error_response, extract_jti, verify_signature,
+use crate::components::authentication::global_auth::verify_challenge;
+use crate::components::authentication::unified_auth::{
+    fetch_login_user, gate_and_issue_session, LoginStatus,
 };
-use crate::components::enums::auth::TokenType;
-use crate::components::services::audit_log::{log_event, LogEventParams};
+use crate::components::errors::ApiError;
 use crate::components::structs::auth::{ChallengeStore, VerifyLoginRequest};
 
-use actix_web::cookie::{
-    time::{Duration, OffsetDateTime},
-    Cookie, SameSite,
-};
-use chrono::Utc;
-
 /// POST /api/login/verify_paralegal — Nostr challenge-response login, gated on approval.
+///
+/// Thin wrapper over the shared login core (`unified_auth::gate_and_issue_session`); kept for
+/// compatibility (Postman, bookmarks, and the frontend's silent re-auth, which already knows
+/// its own role) rather than routing every Paralegal through `/verify_unified`. Response shape
+/// is byte-identical to the pre-refactor handler, including that a pending account's response
+/// carries no `token` key at all (not even `null`).
 pub async fn verify_paralegal_login(
     pool: web::Data<sqlx::PgPool>,
     store: web::Data<ChallengeStore>,
     form: web::Json<VerifyLoginRequest>,
-) -> impl Responder {
-    let mut challenges = store
-        .challenges
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+) -> Result<HttpResponse, ApiError> {
+    verify_challenge(&store, &form).await?;
 
-    let challenge = match challenges.remove(&form.npub) {
-        Some(ch) => ch,
-        None => {
-            return error_response(
-                StatusCode::UNAUTHORIZED,
-                "No challenge found or expired",
-                "CHALLENGE_NOT_FOUND",
-            )
-        }
-    };
-    drop(challenges);
-
-    if form.event.content != challenge {
-        return error_response(
-            StatusCode::UNAUTHORIZED,
-            "Challenge mismatch",
-            "CHALLENGE_MISMATCH",
-        );
-    }
-
-    if !verify_signature(&form.event, &form.signature) {
-        log_event(
-            pool.get_ref(),
-            LogEventParams {
-                category: "auth",
-                event_type: "auth.login_failed",
-                severity: "warning",
-                actor_user_id: None,
-                actor_npub: Some(&form.npub),
-                actor_role: Some("paralegal"),
-                message: "Paralegal login failed: invalid signature",
-                details: None,
-            },
-        )
-        .await;
-        return error_response(
-            StatusCode::UNAUTHORIZED,
-            "Invalid signature",
-            "INVALID_SIGNATURE",
-        );
-    }
-
-    let maybe_user = sqlx::query!(
-        "SELECT id, npub, is_paralegal, approval_status
-         FROM users WHERE npub = $1",
-        form.npub
-    )
-    .fetch_optional(pool.get_ref())
-    .await;
-
-    let user = match maybe_user {
-        Ok(Some(u)) if u.is_paralegal => u,
-        Ok(_) => {
-            log_event(
-                pool.get_ref(),
-                LogEventParams {
-                    category: "auth",
-                    event_type: "auth.login_failed",
-                    severity: "warning",
-                    actor_user_id: None,
-                    actor_npub: Some(&form.npub),
-                    actor_role: Some("paralegal"),
-                    message: "Paralegal login failed: not a paralegal account",
-                    details: None,
-                },
-            )
-            .await;
-            return error_response(StatusCode::FORBIDDEN, "Not a paralegal", "NOT_PARALEGAL");
-        }
-        Err(e) => {
-            error!(error = ?e, "[PARALEGAL] DB error during login");
-            return error_response(StatusCode::INTERNAL_SERVER_ERROR, "DB error", "DB_ERROR");
-        }
+    // A missing npub and an existing non-paralegal both need to land on NOT_PARALEGAL.
+    // `gate_and_issue_session`'s own role check produces that for the latter case; only the
+    // "no such row" case needs handling here, since there is no row to hand it.
+    let user = match fetch_login_user(pool.get_ref(), &form.npub).await? {
+        Some(u) => u,
+        None => return Err(ApiError::role_not_held("NOT_PARALEGAL", "Not a paralegal")),
     };
 
-    if user.approval_status == "pending" {
-        return HttpResponse::Ok().json(serde_json::json!({
+    let grant = gate_and_issue_session(pool.get_ref(), &user, "paralegal").await?;
+
+    let body = match grant.status {
+        LoginStatus::PendingApproval => serde_json::json!({
             "status": "pending_approval",
             "message": "Your account is pending approval.",
             "npub": user.npub,
-        }));
-    }
-
-    if user.approval_status == "rejected" {
-        return error_response(StatusCode::FORBIDDEN, "Account rejected", "REJECTED");
-    }
-
-    let access_token = match create_jwt(
-        user.npub.clone(),
-        user.id,
-        "paralegal".to_string(),
-        TokenType::Access,
-        user.approval_status.clone(),
-    ) {
-        Ok(t) => t,
-        Err(_) => {
-            return error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to create access token",
-                "TOKEN_CREATION_FAILED",
-            )
-        }
-    };
-
-    let refresh_token = match create_jwt(
-        user.npub.clone(),
-        user.id,
-        "paralegal".to_string(),
-        TokenType::Refresh,
-        user.approval_status.clone(),
-    ) {
-        Ok(t) => t,
-        Err(_) => {
-            return error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to create refresh token",
-                "REFRESH_TOKEN_CREATION_FAILED",
-            )
-        }
-    };
-
-    let jti = match extract_jti(&refresh_token).await {
-        Some(j) => j,
-        None => {
-            return error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to extract JTI",
-                "REFRESH_TOKEN_JTI_FAILED",
-            )
-        }
-    };
-
-    let refresh_cookie = Cookie::build("refresh_token_paralegal", refresh_token.clone())
-        .path("/")
-        .http_only(true)
-        .same_site(SameSite::None)
-        .secure(true)
-        .expires(OffsetDateTime::now_utc() + Duration::days(30))
-        .finish();
-
-    let expiration = Utc::now() + chrono::Duration::days(30);
-    let created_at = Utc::now();
-
-    if let Err(e) = sqlx::query!(
-        "INSERT INTO refresh_tokens (user_id, token_hash, created_at, expires_at)
-         VALUES ($1, $2, $3, $4)
-         ON CONFLICT (user_id)
-         DO UPDATE SET token_hash = EXCLUDED.token_hash, created_at = EXCLUDED.created_at, expires_at = EXCLUDED.expires_at",
-        user.id as i64,
-        jti,
-        created_at,
-        expiration
-    )
-    .execute(pool.get_ref())
-    .await
-    {
-        warn!(error = ?e, user_id = user.id, "[PARALEGAL] failed to store refresh token");
-        return error_response(StatusCode::INTERNAL_SERVER_ERROR, "Failed to store refresh token", "REFRESH_TOKEN_STORE_FAILED");
-    }
-
-    HttpResponse::Ok()
-        .cookie(refresh_cookie)
-        .json(serde_json::json!({
+        }),
+        LoginStatus::Ok => serde_json::json!({
             "status": "ok",
             "message": "Paralegal login successful",
             "npub": user.npub,
-            "token": access_token,
-            "approval_status": user.approval_status,
-        }))
+            "token": grant.access_token,
+            "approval_status": grant.approval_status,
+        }),
+        LoginStatus::Rejected => unreachable!(
+            "gate_and_issue_session errors out on rejected staff before returning a grant"
+        ),
+    };
+
+    let mut response = HttpResponse::Ok();
+    if let Some(cookie) = grant.refresh_cookie {
+        response.cookie(cookie);
+    }
+
+    Ok(response.json(body))
 }

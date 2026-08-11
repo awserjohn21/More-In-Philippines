@@ -1,5 +1,3 @@
-use serde::{Deserialize, Serialize};
-
 /// JWT token kind: access (short-lived) or refresh (long-lived, stored in DB).
 #[derive(Debug)]
 pub enum TokenType {

@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO persona_tab_permissions (role, tab_key, enabled, updated_by_user_id, updated_at)\n             VALUES ($1, $2, $3, $4, NOW())\n             ON CONFLICT (role, tab_key)\n             DO UPDATE SET enabled = EXCLUDED.enabled,\n                           updated_by_user_id = EXCLUDED.updated_by_user_id,\n                           updated_at = NOW()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Varchar",
+        "Varchar",
+        "Bool",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2b95dfa525369738383afff48fc1679bf0083c93af75b6459afb7fc71c60b234"
+}

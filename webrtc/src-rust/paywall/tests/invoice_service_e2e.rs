@@ -1,12 +1,12 @@
+use paywall::services::invoice::{check_expiration, increment_and_check_drop};
 use sqlx::{postgres::PgPoolOptions, Pool, Postgres, Row};
 use std::env;
-use paywall::services::invoice::{check_expiration, increment_and_check_drop};
 
 async fn init_test_db() -> Pool<Postgres> {
     dotenv::dotenv().ok();
 
-    let database_url = env::var("DATABASE_URL")
-        .expect("DATABASE_URL must be set for end-to-end tests");
+    let database_url =
+        env::var("DATABASE_URL").expect("DATABASE_URL must be set for end-to-end tests");
 
     let pool = PgPoolOptions::new()
         .max_connections(1)
@@ -115,11 +115,17 @@ async fn increment_and_check_drop_deletes_after_three_attempts() {
 
     // 1st failed attempt – should NOT delete
     let dropped = increment_and_check_drop(&pool, invoice_id, attempts).await;
-    assert!(!dropped, "invoice should not be dropped after first attempt");
+    assert!(
+        !dropped,
+        "invoice should not be dropped after first attempt"
+    );
 
     // 2nd failed attempt – still should NOT delete
     let dropped = increment_and_check_drop(&pool, invoice_id, attempts + 1).await;
-    assert!(!dropped, "invoice should not be dropped after second attempt");
+    assert!(
+        !dropped,
+        "invoice should not be dropped after second attempt"
+    );
 
     // 3rd failed attempt – now should delete and return true
     let dropped = increment_and_check_drop(&pool, invoice_id, attempts + 2).await;
@@ -134,4 +140,3 @@ async fn increment_and_check_drop_deletes_after_three_attempts() {
 
     assert!(exists.is_none(), "invoice row should have been deleted");
 }
-

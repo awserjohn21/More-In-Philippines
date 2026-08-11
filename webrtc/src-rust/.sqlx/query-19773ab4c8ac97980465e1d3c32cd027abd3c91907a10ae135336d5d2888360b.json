@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, is_head_tech_admin, deactivated_at\n         FROM users WHERE npub = $1 AND (is_tech_admin = true OR is_paralegal = true)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 1,
+        "name": "is_head_tech_admin",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 2,
+        "name": "deactivated_at",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "19773ab4c8ac97980465e1d3c32cd027abd3c91907a10ae135336d5d2888360b"
+}

@@ -10,9 +10,17 @@ export interface CalendarEvent {
   start_time: string;
   end_time: string;
   status: 'booked' | 'unavailable';
+  /**
+   * Legacy free-text. It doubled as the display label before `title`/`description` existed
+   * (migration 025) and is still what Nostr-sourced events carry, so it stays as the fallback.
+   */
   reason: string | null;
   source?: 'api' | 'nostr';
   event_type?: 'unavailable' | 'note';
+  /** User-entered title. Only present on API-sourced events created after migration 025. */
+  title?: string | null;
+  /** User-entered description. Only present on API-sourced events. */
+  description?: string | null;
 }
 
 interface NostrCalendarConfig {

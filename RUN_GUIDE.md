@@ -333,7 +333,7 @@ cargo test -p paywall
 ### Import Postman Collection
 1. Open Postman (https://www.postman.com/)
 2. Click **Import** → **Upload Files**
-3. Select `/path/to/teammate-d_DEV/MIL-Online/webrtc/postman/collection.json`
+3. Select all files under `/path/to/teammate-d_DEV/MIL-Online/webrtc/postman/collections/`
 4. Click **Environments** (gear icon) → **Import**
 5. Select `/path/to/teammate-d_DEV/MIL-Online/webrtc/postman/environment.json`
 6. Select environment from dropdown

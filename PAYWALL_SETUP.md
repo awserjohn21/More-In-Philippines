@@ -308,7 +308,7 @@ curl -X POST "http://localhost:8084/generate-monthly-probono-code" \
 
 1. **Import Postman Collection:**
    - Open Postman
-   - Click `Import` → Upload `webrtc/postman/collection.json`
+   - Click `Import` → Upload the files in `webrtc/postman/collections/`
 
 2. **Set Base URL:**
    - Environment: `VITE_PAYWALL_SERVER_URL=http://localhost:8084`

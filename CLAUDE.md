@@ -14,7 +14,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **Three separate WebSocket processes**: Yjs (document sync), PeerJS (WebRTC signaling), and the Rust backend run as independent services during development, allowing targeted debugging if one layer fails.
 - **CRDT-based collaboration**: Yjs resolves concurrent edits deterministically, so multiple lawyers can edit the same document simultaneously without conflicts.
 - **Room-based sessions**: Each collaboration session is identified by a room ID; rooms track active participants, shared document state, and WebRTC connections.
-- **Multi-persona admin dashboard**: `SuperAdminMain.tsx` is a shared dashboard shell for Super Admin, Tech Admin, and Paralegal roles. Tab visibility is determined by a runtime permissions matrix (`persona_tab_permissions` table) rather than hardcoded role→tab mappings, letting Super Admin configure which tabs each persona sees without code changes.
+- **Multi-persona admin dashboard**: `SuperAdminMain.tsx` is a shared dashboard shell for Super Admin, Tech Admin, and Paralegal roles. Tab access is determined by a runtime permissions matrix (`persona_tab_permissions` table) rather than hardcoded role→tab mappings, letting Super Admin configure which tabs each persona can use without code changes. As of the tab-authorization rework, this matrix is a **real backend authorization source** (not merely sidebar visibility), bounded by a hard, code-defined eligibility ceiling — see [Admin dashboard and tab permissions](#admin-dashboard-and-tab-permissions-frontend) below.
+- **MLS/Marmot end-to-end encrypted chat**: 1:1 client↔lawyer chat is built on MLS (Messaging Layer Security) over Nostr relays, not the platform's own transport — this superseded an earlier NIP-04/NIP-17 DM-based design (see [MLS/Marmot Chat](#mlsmarmot-chat) below).
+- **Account badges (all roles)**: every account gets a server-authoritative "platform badge" (DB record + generated JPEG); Contact Lawyers additionally get a portable Nostr-signed badge. This generalizes an original lawyer-only badge feature — see [Account Badges](#account-badges) below.
 
 ### Repository Layout (top level)
 
@@ -65,6 +67,26 @@ npm test -- --testPathPattern=SessionPage
 npm test -- --testNamePattern="authentication"
 ```
 
+### MLS/Marmot Chat (WASM crate)
+
+`webrtc/mls-wasm` is a standalone Rust crate (NOT part of the `src-rust` Cargo workspace) compiled to WebAssembly for the browser. Rebuild it whenever `mls-wasm/src/**` changes:
+
+```bash
+# From webrtc/: rebuild the WASM package into src/mls-wasm-pkg (also runs automatically as part of `npm run build`)
+npm run build:mls
+
+# Run its Rust test suite directly (not covered by `cargo test` in src-rust)
+cd mls-wasm && cargo test
+
+# Manual verification scripts (real relay round-trips, not part of `npm test`)
+npm run verify:mls              # sanity-checks the built wasm-pack output loads
+npm run verify:mls-relay        # round-trips a message over live Nostr relays
+npm run verify:mls-stale-welcome
+npm run verify:mls-reload       # exercises the snapshot export/reload persistence path
+```
+
+Jest cannot load the real wasm-pack glue in jsdom, so `jest.config.cjs` maps `mls-wasm-pkg/mls_wasm.js` to a mock (`src/test/mlsWasmMock.ts`) — keep that mock's shape in sync with the real API when you change `mls-wasm`'s public surface.
+
 ### Rust Backend
 
 ```bash
@@ -76,6 +98,9 @@ cargo build --release
 # Run dev (with hot reload via `watch` crate)
 cargo run
 
+# Run tests (workspace members: `.` and `paywall` — mls-wasm is NOT a member, see above)
+cargo test
+
 # Format and lint
 cargo fmt
 cargo clippy
@@ -84,8 +109,12 @@ cargo clippy
 ### Integration & Container Testing
 
 ```bash
-# From /webrtc: Run full Docker Compose stack (DB + backend + Newman tests)
-docker compose --env-file .env.test up --exit-code-from newman --abort-on-container-exit
+# From /webrtc: Run the full Docker Compose stack (DB + backend + Newman) against
+# every postman/collections/*.json domain file, one after another
+./postman/run-all.sh
+
+# Or run just one domain's collection (matches what a single CI matrix leg runs):
+COLLECTION_FILE=tickets.json docker compose --env-file .env.test up --exit-code-from newman --abort-on-container-exit
 
 # Simulate GitHub Actions locally (requires 'act')
 act push --secret-file webrtc/.env.test
@@ -107,9 +136,13 @@ This updates `.sqlx/` for compile-time query validation.
 **Key tables introduced for recent features:**
 - `user_invites` (010): invite links for Tech Admin/Paralegal account creation, token-based with expiry.
 - `admin_persona_profiles` (010): lightweight profile table (name, department) for invite-created Tech Admins and Paralegals, distinct from the legacy `tech_admin_submissions` (which still exists for pre-invite self-registered accounts).
-- `persona_tab_permissions` (013): runtime permissions matrix — which tabs each role sees in the shared dashboard shell.
+- `persona_tab_permissions` (013): runtime permissions matrix — which tabs each role can use in the shared dashboard shell. A **real authorization source** (021), not just visibility — see [Admin dashboard and tab permissions](#admin-dashboard-and-tab-permissions-frontend).
 - `support_tickets.due_date` (011): server-computed deadline for tickets, color-coded in Tech Admin's ticket-deadline calendar.
 - `audit_logs` (012): structured event log for security/compliance (login failures, account creation, escalations, etc.).
+- `account_badges` (018): supersedes the lawyer-only `lawyer_badges` — role-agnostic badge table (`badge_type` enum: `lawyer`/`end_user`/`tech_admin`/`paralegal`/`super_admin`). `nostr_event_id` is populated for lawyers only; see [Account Badges](#account-badges).
+- `persona_tab_permissions` `badge` tab_key (019): lets Super Admin/Tech Admin/Paralegal see their own badge from the shared dashboard shell (the underlying `GET /api/account/badge` is self-scoped by JWT regardless of this matrix).
+- `persona_tab_permissions` authoritative (021): forces every pair outside the eligibility ceiling closed, forces every `super_admin` row open, and adds a `CHECK` preventing a `super_admin` row from ever being disabled again. Promotes the matrix from sidebar visibility to a real backend authorization source.
+- `users.deactivated_at` / `deactivated_by_user_id` (022): reversible account deactivation, distinct from hard delete — see [account_lifecycle.rs](webrtc/src-rust/src/components/services/account_lifecycle.rs) and `webrtc/docs/Change-Code-docs.md`.
 
 ## Directory Structure
 
@@ -144,10 +177,12 @@ webrtc/
 │   │   ├── components/             # JWT validation, query builders, Nostr verification
 │   │   └── structs/                # Request/response DTOs, user types
 │   └── Cargo.toml
+├── mls-wasm/                        # Standalone Rust crate (NOT in src-rust's workspace) — MLS/Marmot chat engine compiled to WASM via wasm-pack; output lands in src/mls-wasm-pkg/
 ├── db/
 │   └── dump.sql                    # PostgreSQL schema & initial data
 ├── postman/
-│   ├── collection.json             # API endpoints for manual testing
+│   ├── collections/                # One collection file per route domain (auth, tickets, tech_admin, ...)
+│   ├── run-all.sh                  # Runs every domain collection locally, sequentially
 │   └── environment.json            # Base URL, JWT_SECRET, variables
 ├── docs/                           # Implementation guides
 ├── Dockerfile.backend              # Multi-stage Rust binary build
@@ -182,7 +217,7 @@ The system supports five user roles, three of which are admin/staff personas acc
 | **Tech Admin** | Super Admin invite only | Host Dashboard (tickets, calendar, logs) | Claim & resolve support tickets, escalate to maintainers, manage ticket deadlines |
 | **Paralegal** | Super Admin invite only | Host Dashboard (lawyers, certifications, schedule) | Screen/investigate lawyer applications & affidavits, review indigency certifications firm-wide |
 
-**Important design note on Paralegal**: Paralegals are granted access to the existing Super Admin queues (`/superadmin/lawyers` for "Investigation of Lawyer" + affidavits, `/superadmin/screenings` for "Eyeball of Certifications") rather than the per-lawyer-owned `/lawyer/screening` route. This is intentional — the per-lawyer queue is owned by individual lawyers for their own submissions; paralegals perform firm-wide vetting. The route widening in `ProtectedRoute allowedRoles=[...]` alone is sufficient; no backend ownership-model changes needed.
+**Important design note on Paralegal**: Paralegals are granted access to the existing Super Admin queues (`/superadmin/lawyers` for "Investigation of Lawyer" + affidavits, `/superadmin/screenings` for "Eyeball of Certifications") rather than the per-lawyer-owned `/lawyer/screening` route. This is intentional — the per-lawyer queue is owned by individual lawyers for their own submissions; paralegals perform firm-wide vetting. This access is granted through the tab-authorization matrix (see [Admin dashboard and tab permissions](#admin-dashboard-and-tab-permissions-frontend)) rather than a bespoke ownership model — `paralegal` sits in the `lawyers`/`certifications` eligibility ceiling alongside `super_admin`, so the same guard (`tab_decision`) covers both roles.
 
 ## Why Nostr?
 
@@ -241,7 +276,7 @@ The Yjs server is a separate Node.js process (launched with `npm run yjs` or emb
    - Validated in Rust backend via HMAC SHA256
    - `Claims` struct contains `role` (free-text string) and role-specific flags like `is_head: bool` for Head Tech Admin
 
-3. **Protected routes**: `ProtectedRoute` component checks token validity and redirects to login if needed. Supports `allowedRoles` prop to gate by role.
+3. **Protected routes**: `ProtectedRoute` component checks token validity and redirects to login if needed. Supports `allowedRoles` prop to gate by role, and a `requireApproved?: boolean` prop for lawyers specifically (see point 5 below). This frontend gating is a routing hint only — the real security boundary is always the backend guard.
 
 4. **User roles and account creation**:
    - **Client** & **Lawyer**: Self-register via UI or client-initiated upgrades. Lawyer accounts may require Super Admin approval (configurable).
@@ -249,21 +284,26 @@ The Yjs server is a separate Node.js process (launched with `npm run yjs` or emb
    - **Tech Admin** & **Paralegal**: Account creation is now **invite-only**, initiated by Super Admin via `/superadmin/accounts`. Super Admin generates an invite link, new hire opens it and generates their own keypair client-side (`POST /api/invites/redeem`), landing immediately logged in. Token expires after ~7 days (`INVITE_TOKEN_TTL_HOURS` env var) or can be manually revoked.
    - Legacy self-registered Tech Admin accounts (pre-invite flow) still exist in the system; `approve_tech_admin`/`reject_tech_admin` endpoints keep working for that backlog.
 
+5. **Lawyer role claim does not imply approval — every sensitive endpoint checks approval separately**: `verify_lawyer_login` (`authentication/lawyer_auth.rs`) always issues a full `lawyer`-role JWT at login regardless of approval state, returning `status: "pending_approval"` or `status: "rejected"` (with `rejection_feedback`) instead of denying login — this lets a pending/rejected lawyer reach `/profile` to see their status and resubmit. Because the JWT alone no longer proves anything privileged, **`require_approved_lawyer_role`** (not the older `require_lawyer_role`) guards every privileged lawyer endpoint (bookings, badge, approvals, affidavit/certificate decisions, unavailable-slot management), backed by a live DB read **`is_approved_lawyer(pool, user_id)`** (`is_lawyer = true AND approval_status = 'approved'`) rather than trusting the JWT's snapshot. `GET /api/lawyers/my-approval-status` (`api/approval_status.rs`) is the bearer-authed, self-scoped endpoint the frontend polls for status + feedback; the older public `GET /lawyers/approval-status` (npub-keyed) intentionally returns bare status only, to avoid being a per-npub content oracle.
+   - **Resubmission after rejection is capped at `MAX_AFFIDAVIT_ATTEMPTS = 3`** (`api/affidavit_screening.rs`, mirrored in `AffidavitStatus.tsx` for UI messaging only — enforcement is server-side). A linked resubmission runs inside a transaction holding a Postgres advisory lock (`pg_advisory_xact_lock`, classid `ADVISORY_LOCK_CLASS_AFFIDAVIT_CAP`) across counting prior attempts, resetting `approval_status` from `rejected` back to `pending`, and inserting the new submission — this avoids a race where two rapid resubmissions both pass the cap check. Exceeding the cap returns `ApiError::ConflictWithCode(msg, "RESUBMIT_LIMIT_REACHED")`.
+
 ### Backend API
 
 - **Base URL**: `VITE_API_URL` (typically `https://localhost:6969`)
 - **Client**: Axios instance in `src/components/Utils/apiClient.ts`
-- **Endpoints**: Documented in Postman collection (`postman/collection.json`)
+- **Endpoints**: Documented in Postman collections (`postman/collections/*.json`, one file per route domain)
 - **Auth**: JWT passed in `Authorization` header; Rust backend validates and extracts `user_id`, `role`
-- **Role guards**: Two patterns exist in the codebase:
-  - **Actix middleware** (`require_super_admin_role`, `require_lawyer_role`): Wrap route scopes with `.wrap(from_fn(require_super_admin_role))` — these must be registered *before* `bearer_auth_middleware` in the route definition (see `main.rs` line 323 for the ordering caveat).
-  - **Inline function guards** (`require_tech_admin`, `require_head_tech_admin` in `api/tech_admin_onboarding.rs`): Called inside handler functions after claims are extracted. Prefer inline guards when multiple roles have permission (e.g., super_admin overrides tech_admin checks) to avoid middleware chain complexity.
+- **Claims extraction**: `authentication::global_auth::claims_from_req(req: &HttpRequest) -> Result<Claims, actix_web::Error>` pulls the `Claims` inserted by `bearer_auth_middleware` from request extensions — the standard way to read the caller's identity inside a handler; prefer it over ad-hoc extraction.
+- **Role guards**: Several patterns exist in the codebase:
+  - **Actix middleware** (`require_super_admin_role`, `require_lawyer_role`, `require_approved_lawyer_role`, `require_chat_participant`): Wrap route scopes with `.wrap(from_fn(require_super_admin_role))` — these must be registered *before* `bearer_auth_middleware` in the route definition (see `main.rs` for the ordering caveat). `require_approved_lawyer_role` (`authentication/lawyer_auth.rs`) is stricter than `require_lawyer_role` — see point 5 under [Authentication & Authorization](#authentication--authorization) above; use it, not the plain role check, for any endpoint an unapproved lawyer must not reach. `require_chat_participant` (new `authentication/chat_auth.rs`) guards `/api/chat/*` and the `/ws/dm/{peer_npub}` upgrade via `chat_access_allowed()`: clients always pass, lawyers only if `is_approved_lawyer`, everyone else denied.
+  - **Inline function guards** (`require_head_tech_admin` in `api/tech_admin_onboarding.rs`): Called inside handler functions after claims are extracted. Prefer inline guards when multiple roles have permission (e.g., super_admin overrides tech_admin checks) to avoid middleware chain complexity.
+  - **Tab-authorization guards** (`authentication::tab_guard::require_tab_access` / `require_any_tab_access` inline, or `require_tab_lawyers`/`require_tab_certifications`/`require_tab_schedule` as middleware): consult the `persona_tab_permissions` matrix rather than a fixed role list — see [Admin dashboard and tab permissions](#admin-dashboard-and-tab-permissions-frontend). Use these for any endpoint that backs a Host Dashboard tab; use the plain role guards above for everything else.
 
 ### Error Handling Contract (mandatory)
 
-`.github/instructions/error-handling.instructions.md` defines required, codebase-specific error patterns for all Rust backend (`src-rust`, `paywall-server`) and frontend (`src/**/*.ts(x)`) code. **Read it before editing those files.** Key rules:
+`.github/instructions/error-handling.md` defines required, codebase-specific error patterns for all Rust backend (`src-rust`, `paywall-server`) and frontend (`src/**/*.ts(x)`) code. **Read it before editing those files.** Key rules:
 
-- **Single JSON error shape** for every error response: `{ "error": "<human message>", "code": "<MACHINE_CODE>", "details": {} }`. `error` is always present and safe to display; `code` is an optional slug for frontend branching (e.g. `CHALLENGE_NOT_FOUND`, `INVALID_SIGNATURE`); `details` must never contain stack traces or raw SQL.
+- **Single JSON error shape** for every error response: `{ "error": "<human message>", "code": "<MACHINE_CODE>", "details": {} }`. `error` is always present and safe to display; `code` is an optional slug for frontend branching (e.g. `CHALLENGE_NOT_FOUND`, `INVALID_SIGNATURE`); `details` must never contain stack traces or raw SQL. `ApiError::ConflictWithCode(msg, code)` (409) is the pattern for a conflict with a custom machine code (e.g. `RESUBMIT_LIMIT_REACHED`) — reach for it instead of adding a bespoke one-off variant. Malformed/missing JSON request bodies are normalized to this same shape via `web::JsonConfig`'s `json_error_handler` in `main.rs` (not Actix's default plain-text response).
 - **Frontend** narrows Axios errors via `extractApiError(err)` (in `src/components/Utils/apiClient.ts`) rather than reading `err.message` directly.
 - **Startup misconfig** (missing certs, missing `DATABASE_URL`) must fail loud and fast; **runtime handler errors must never crash the process**.
 - Auth, Yjs/WebRTC sync, and Lightning payment failures must surface to the user — silent failures here are treated as bugs.
@@ -293,10 +333,31 @@ Key patterns to preserve when touching this code:
 - **DB-polling worker model**: `start_screening_worker` / `start_affidavit_worker` are spawned background tasks that poll for queued rows, run inference, and write results back. Tunable via `*_WORKER_POLL_MS`, `*_MAX_CONCURRENCY`, `*_INFERENCE_TIMEOUT_SECS`.
 - **Two orthogonal status columns** on submission tables: `processing_state` (`queued`→`running`→`completed`/`failed`, machine-owned by the worker) vs. `status` (`pending`/`approved`/`rejected`, the human reviewer's decision). Don't conflate them — the ML result is advisory; a human still approves/rejects.
 
+### MLS/Marmot Chat
+
+1:1 async chat between a client and their lawyer (`LawyerMessages.tsx`, outside the video room) is **end-to-end encrypted** using MLS (Messaging Layer Security) over Nostr relays — this is a distinct system from the in-room session chat below, and superseded an earlier NIP-04/NIP-17 Nostr-DM design (see `webrtc/docs/chat-architecture-decision.md` → `chat-marmot-decision.md` → `chat-marmot-epic.md` for the pivot history). Full write-up: `webrtc/docs/mls-chat-architecture.md`.
+
+- **Where the crypto happens**: `webrtc/mls-wasm` — a standalone Rust crate (not in the `src-rust` workspace) built on `mdk-core` (MIT-licensed Marmot Development Kit) + `OpenMLS`, compiled to WASM via `wasm-pack`. Deliberately built on the MIT `mdk-core` toolkit rather than the AGPL `whitenoise-rs` app core, to avoid AGPL license contamination in a proprietary product.
+- **One engine per logged-in user, not per conversation**: `mlsEngineShared.ts`'s `getSharedMlsSession()` holds every conversation for that user in a single in-memory engine.
+- **Persistence via IndexedDB snapshot export**: the vendored storage layer (`mls-wasm/src/storage/`, copied from the upstream MLS library since it didn't ship save/restore) exposes `export_snapshot_bytes()` / snapshot-restore; the JS side (`mlsEngine.ts`, `mlsStateCache.ts`) persists the whole engine state to IndexedDB (one row per npub) and rebuilds it on page reload instead of starting empty. If you're debugging "chat works but history disappears on reload," start here — this exact bug (welcome/invite IDs reused from a placeholder, plus reconnect never re-hydrating history into the UI) was already found and fixed once; see `webrtc/docs/persistence-explained.txt`.
+- **The backend never sees message content** — not plaintext, not ciphertext. `src-rust/src/components/api/chat.rs` only tracks that two accounts have a conversation (`conversations(user_a_id, user_b_id)`), never what was said. Nostr relays are dumb pipes for encrypted blobs.
+- **Known gaps** (per the architecture doc, not yet hardened): IndexedDB stores MLS private key material in plaintext (no at-rest encryption yet); no multi-device/multi-tab support for one account; old key packages/invites accumulate on public relays since Nostr has no delete.
+- **Relevant files**: `mlsEngine.ts`, `mlsEngineShared.ts`, `mlsChatSocket.ts` (handshake + history replay), `mlsTransport.ts` (relay I/O), `mlsStateCache.ts` (IndexedDB), `chatCache.ts`. Jest mocks the wasm-pack output via `mlsWasmMock.ts` (see [MLS/Marmot Chat (WASM crate)](#mlsmarmot-chat-wasm-crate) above for build/test commands).
+
+### Account Badges
+
+Every **vouched-for** role — Contact Lawyer, Tech Admin, Paralegal, Super Admin — gets a **platform badge**: a server-authoritative PostgreSQL record (`account_badges` table, migration 018, closed enum narrowed by migration 020) plus a generated JPEG. **End-users do not get a badge** (removed 2026-07-24 — self-registration vouches for nothing, so the badge attested no real standing). Contact Lawyers additionally get a **Nostr badge**: a Host-signed, relay-portable, addressable (kind 30777, parameterized-replaceable) custom event, published to public relays and cryptographically verifiable against the issuing Host's key; internal/privileged roles are never broadcast to public relays at all. This generalizes an original lawyer-only badge feature (`lawyer_badges`, superseded by `account_badges`). Full spec: `lawyer-badge-architecture.md` (root level).
+
+- **Issuance is tied to existing account-lifecycle touchpoints, never a client-supplied field**: lawyers get theirs in `approve_lawyer()` on Super Admin **or Paralegal** approval; Tech Admin/Paralegal at `redeem_invite()` (the invite token itself is the trust gate) with a lazy `_if_absent` backfill on login for accounts that predate the hook; Super Admin is seeded/lazy on first login (same `_if_absent` helper). Badge generation is **best-effort and non-fatal** — a failure here must never block the underlying account action.
+- **Storage**: the badge image is a base64 `data:image/jpeg;base64,...` string in a `TEXT` column (same pattern as `profile_pic_url`, `affidavit_key`), not a blob store. S3 is disabled in production; object storage is migrating to GCS, not being re-enabled on S3 — the badge migration path is base64 → GCS object key in the same column, no new storage infra.
+- **Nostr kind is proprietary and the federation is intentionally closed** — not a NIP-58 migration candidate. The Global Server Directory and lawyer multi-homing are designed to work only between MIL - Online instances (including white-labelled ones under a firm's own branding), so a kind third-party Nostr apps don't recognize is a feature, not a gap.
+- **Lawyer badge issuance is server-side only, from `approve_lawyer()`** — `services::badge_issuance::attempt_account_badge()` (platform layer) and `services::nostr_badge::publish_lawyer_badge()` (Nostr layer, Host-signed, `HOST_OPERATOR_NSEC`) fire together from that one chokepoint. There is no client-callable signing endpoint.
+- **Relevant files**: `badge_generator.rs` (`generate_badge_image()`, 800×500 JPEG, per-role label/accent), `api/badge.rs` (`GET /api/account/badge`, self-scoped by JWT; `GET /api/lawyers/badge` kept as a thin alias), `badge_issuance.rs`, `nostr_badge.rs`, frontend `src/components/Badge/AccountBadgePage.tsx` + `ProfileSettings/components/ProfileBadge.tsx` (both lawyer/staff-only — no client access).
+
 ### Other backend services
 
-- **Chat encryption at rest** (`message_crypto.rs`): chat is stored as AES-256-GCM ciphertext + per-message nonce (`chat_messages.content_ciphertext` / `content_nonce`). The server holds the key (`CHAT_ENCRYPTION_KEY`, 32-byte hex) and decrypts on demand. **This is NOT end-to-end** — the platform can read chat (for compliance/audit export).
-- **Badge generation** (`badge_generator.rs`): renders lawyer verification badges as images (backs `lawyer_badges`).
+- **Chat encryption at rest** (`message_crypto.rs`): the separate **in-room session chat** (the `Chat/ChatSidebar` shown during a live video/document session, not the async client↔lawyer MLS chat above) is stored as AES-256-GCM ciphertext + per-message nonce (`chat_messages.content_ciphertext` / `content_nonce`). The server holds the key (`CHAT_ENCRYPTION_KEY`, 32-byte hex) and decrypts on demand. **This is NOT end-to-end** — the platform can read this chat (for compliance/audit export). Don't confuse it with the MLS chat, which the backend genuinely cannot read.
+- **Badge generation** (`badge_generator.rs`): renders lawyer verification badges as images — see [Account Badges](#account-badges) above.
 - **Payments**: beyond the Lightning `paywall-server`, the main backend has a **BTCPay on-chain** flow (`btcpay_onchain_payments`, `invoices` tables). Timestamps here use `chrono::DateTime<Utc>` / `timestamptz`.
 
 ### Escalation & Ticketing (support ticket system)
@@ -335,13 +396,19 @@ A lightweight audit log (`audit_logs` table) tracks security-relevant and operat
    - `JWT_SECRET`: Shared with Rust backend (must match for token validation)
    - `FRONTEND_BASE_URL`: Base URL for generating invite links (e.g. `http://localhost:5173` in dev)
    - AWS credentials (if using S3 uploads)
-4. **Backend-only env** (Rust `src-rust`, not `VITE_`-prefixed): `DATABASE_URL`, `JWT_SECRET`, `AUTODRAFTER_SECRET`, `USE_HTTPS`, `LOG_FORMAT`. For AI screening + chat encryption also: `CHAT_ENCRYPTION_KEY` (32-byte hex, **required** — startup asserts it), `SCREENING_MODEL_DIR`, and the worker tunables `SCREENING_*` / `AFFIDAVIT_*` (`_WORKER_POLL_MS`, `_MAX_CONCURRENCY`, `_INFERENCE_TIMEOUT_SECS`). See [AI Screening & Background Workers](#ai-screening--background-workers-rust-backend). For account invites: `INVITE_TOKEN_TTL_HOURS` (default 168, one week). For Tech Admin ticket escalation: `MAINTAINER_GITHUB_TOKEN` / `MAINTAINER_ESCALATION_REPO` (optional — falls back to logging if unset, never the main MIL - Online repo), `SLA_WORKER_POLL_MS` / `SLA_URGENT_AGE_SECS` (visual-only overdue flagging, default 4h). For object storage: `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`/`AWS_REGION` are the default path; the shared client builder in `components/services/storage.rs` also accepts optional `STORAGE_ENDPOINT_URL`/`STORAGE_REGION`/`STORAGE_ACCESS_KEY_ID`/`STORAGE_SECRET_ACCESS_KEY`/`STORAGE_MEDIA_BUCKET`/`STORAGE_DOCUMENT_BUCKET` overrides to point uploads at a GCS-interop or DigitalOcean Spaces bucket (or custom bucket names) instead, with no code changes. Sensitive documents (pro-bono proof, screening evidence, payment proof, lawyer ID/affidavit verification) always go through this S3-compatible storage layer — the user-facing Blossom/S3 toggle (`Servers.tsx`) only controls profile picture/banner storage, never these.
+4. **Backend-only env** (Rust `src-rust`, not `VITE_`-prefixed): `DATABASE_URL`, `JWT_SECRET`, `AUTODRAFTER_SECRET`, `USE_HTTPS`, `LOG_FORMAT`. For AI screening + chat encryption also: `CHAT_ENCRYPTION_KEY` (32-byte hex, **required** — startup asserts it), `SCREENING_MODEL_DIR`, and the worker tunables `SCREENING_*` / `AFFIDAVIT_*` (`_WORKER_POLL_MS`, `_MAX_CONCURRENCY`, `_INFERENCE_TIMEOUT_SECS`). See [AI Screening & Background Workers](#ai-screening--background-workers-rust-backend). For account invites: `INVITE_TOKEN_TTL_HOURS` (default 168, one week). For Tech Admin ticket escalation: `MAINTAINER_GITHUB_TOKEN` / `MAINTAINER_ESCALATION_REPO` (optional — falls back to logging if unset, never the main MIL - Online repo), `SLA_WORKER_POLL_MS` / `SLA_URGENT_AGE_SECS` (visual-only overdue flagging, default 4h). For the tab-authorization matrix: `TAB_ACCESS_REFRESH_SECS` (default 60 — how often the in-memory `TabAccessCache` reconverges with the DB; a PUT to the matrix also triggers a synchronous reload on the process that served it). For object storage: `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`/`AWS_REGION` are the default path; the shared client builder in `components/services/storage.rs` also accepts optional `STORAGE_ENDPOINT_URL`/`STORAGE_REGION`/`STORAGE_ACCESS_KEY_ID`/`STORAGE_SECRET_ACCESS_KEY`/`STORAGE_MEDIA_BUCKET`/`STORAGE_DOCUMENT_BUCKET` overrides to point uploads at a GCS-interop or DigitalOcean Spaces bucket (or custom bucket names) instead, with no code changes. Sensitive documents (pro-bono proof, screening evidence, payment proof, lawyer ID/affidavit verification) always go through this S3-compatible storage layer — the user-facing Blossom/S3 toggle (`Servers.tsx`) only controls profile picture/banner storage, never these.
 
 ### Admin dashboard and tab permissions (frontend)
 
-`SuperAdminMain.tsx` is a shared shell for Super Admin, Tech Admin, and Paralegal roles. On mount, it fetches `GET /api/tab_permissions/me` to determine which tabs to render — this is a data-driven approach that lets Super Admin reconfigure tab visibility without code changes via a permissions matrix (`/superadmin/permissions` UI).
+`SuperAdminMain.tsx` is a shared shell for Super Admin, Tech Admin, and Paralegal roles. On mount, it fetches `GET /api/tab_permissions/me` (via the shared `useTabPermissionState` Zustand store, `src/components/States/TabPermissionStates.tsx`) to determine which tabs the caller can use — this is a data-driven approach that lets Super Admin reconfigure access without code changes via a permissions matrix (`/superadmin/permissions` UI, `TabPermissionsEditor.tsx`).
 
-Tabs themselves are code-defined (a fixed universe of `tab_key` strings: `lawyers`, `certifications`, `tickets`, `schedule`, `techadmin_calendar`, `accounts`, `logs`, `tab_permissions`), but whether each tab appears in a persona's sidebar is runtime-determined. The content switch then maps each `tab_key` to an existing component (`PendingLawyersList`, `TechAdminDashboard`, `TicketDeadlineCalendar`, etc.), so there's no one-to-one coupling between tabs and components.
+**`persona_tab_permissions` is a real backend authorization source, not merely sidebar visibility.** The Rust guards for `/api/superadmin/lawyers`, `/api/superadmin/screenings`, `/db_api/admin/all_unavailable_slots`, `/api/tickets`, and `/api/audit_logs` all consult it directly (`authentication::tab_guard::tab_decision`), backed by an in-memory `TabAccessCache` (`services/tab_access_cache.rs`) so the check doesn't hit the DB per request. This means checking or unchecking a box in the editor genuinely grants or revokes backend access — a denied tab renders an in-shell "Tab not available" panel (never a bounce to `/superadmin/login`; that was a bug, since fixed).
+
+The matrix can only **restrict**, never grant outside a hard, code-defined eligibility ceiling — `TAB_ELIGIBILITY` in `structs/tab_permissions.rs` (Rust) and `TAB_ELIGIBILITY` in `tabCatalog.tsx` (frontend, kept in sync by `src/__tests__/hostdashboard/tabEligibility.parity.test.ts`). Tabs are code-defined (a fixed universe of `tab_key` strings: `lawyers`, `certifications`, `tickets`, `schedule`, `techadmin_calendar`, `accounts`, `logs`, `tab_permissions`, `badge`), each eligible for `super_admin` plus some subset of `tech_admin`/`paralegal`. `accounts` and `tab_permissions` are **Super-Admin-only** in the ceiling — both are privilege delegation (invite creation; editing this very matrix) — so `TabPermissionsEditor.tsx` excludes them from its grid entirely rather than showing permanently-dead checkboxes; every other tab is Host-configurable per role. `super_admin` itself is unconditionally granted for every tab it's eligible for (anti-lockout, enforced in code, in the PUT's validation, and by a DB `CHECK` constraint — see migration 021), so its editor column renders as a fixed "Always" label, not a checkbox.
+
+`POST /api/tickets` (universal escalation) is deliberately **not** gated by this matrix — `client` and `lawyer` aren't in it at all, and the globally-mounted `EscalationWidget` posts there for every logged-in role.
+
+The frontend's `TAB_ORDER`/`TAB_META` (in `tabCatalog.tsx`) is the single place tab metadata lives; `SuperAdminMain.tsx` maps each `tab_key` to an existing pane component (`PendingLawyersList`, `TechAdminDashboard`, `TicketDeadlineCalendar`, etc.) via a separate `TAB_RENDERERS` map, so there's no one-to-one coupling between tabs and components. Non-shell routes (`/superadmin/lawyers/:npub`, `/superadmin/screenings/:id`) are gated the same way via `<TabGuard tabKey="...">` (`Routes/TabGuard.tsx`).
 
 ### Styling & CSS
 
@@ -358,7 +425,7 @@ Tabs themselves are code-defined (a fixed universe of `tab_key` strings: `lawyer
 ### Testing
 
 - **Frontend unit tests**: Jest + React Testing Library, run with `npm test`
-- **Integration tests**: Postman/Newman in Docker Compose (tests API endpoints, DB, auth flow)
+- **Integration tests**: Postman/Newman in Docker Compose (tests API endpoints, DB, auth flow). See `webrtc/postman/README.md` for the testing standards (naming convention, JWT-forging pattern, fixture requirements, CI wiring) — required reading before adding tests for a new handler.
 - **Test data**: Loaded from `db/dump.sql` on container startup
 
 ### Important Caveats
@@ -377,7 +444,7 @@ Tabs themselves are code-defined (a fixed universe of `tab_key` strings: `lawyer
 
 7. **WebRTC NAT traversal**: STUN/TURN configuration is in `src/config/Peer.js`. On the same LAN, STUN usually works. For production or across WANs, ensure TURN servers are configured and reachable.
 
-8. **CI has two parallel jobs**: `.github/workflows/ci.yaml` triggers on push/PR to `main`. `integration-tests` synthesizes `webrtc/.env` from GitHub secrets and runs `docker compose up --abort-on-container-exit --exit-code-from newman` (the full Docker stack). `code-quality` runs `cargo fmt --check`, `cargo clippy`, and `cargo test` with no Docker or DB. Jest and ESLint are not run in CI yet -- run them locally before pushing.
+8. **CI has two parallel jobs**: `.github/workflows/ci.yaml` triggers on push/PR to `main`. `integration-tests` synthesizes `webrtc/.env` from GitHub secrets and runs one matrix leg per `postman/collections/*.json` domain file (`docker compose up --abort-on-container-exit --exit-code-from newman`, each leg with its own throwaway DB+backend, running in parallel). `code-quality` runs `cargo fmt --check`, `cargo clippy`, and `cargo test` with no Docker or DB. Jest and ESLint are not run in CI yet -- run them locally before pushing.
 
 9. **Migration + sqlx coordination**: When adding new migrations or changing existing `sqlx::query!`/`query_as!` macros, migrations must be applied to the database BEFORE running `cargo sqlx prepare`. The sequence is: (1) write migration files under `db/migrations/`, (2) apply them to your local dev DB, (3) write/change Rust code using `sqlx::query!`, (4) run `cargo sqlx prepare` to regenerate `.sqlx/`. If you try to prepare before applying migrations, the compile-time checks will fail because the tables/columns don't exist yet. This matters because `SQLX_OFFLINE=true` is used in Docker builds — `.sqlx/` is the source of truth for type-checking during CI builds.
 
@@ -403,7 +470,7 @@ Example: `feat(auth): add Nostr extension login support`
 - **WebRTC setup**: `src/components/Video/`, `src/config/Peer.js`
 - **Rust routes & middleware**: `webrtc/src-rust/src/main.rs`
 - **Database schema**: `webrtc/db/dump.sql`
-- **Postman tests**: `webrtc/postman/collection.json`
+- **Postman tests**: `webrtc/postman/collections/*.json` (split by route domain; CI runs each file as a parallel matrix leg)
 
 ## Useful Resources Within This Repo
 

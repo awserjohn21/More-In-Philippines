@@ -34,7 +34,10 @@ export function unavailableSlotToEvent(slot: UnavailableSlot): AppCalendarEvent 
 
 /** Maps an admin-side CalendarEvent (booked/unavailable/note) to an app calendar event. */
 export function calendarEventToEvent(event: CalendarEvent): AppCalendarEvent {
-  // Determine color and title based on status and event_type
+  // Determine color and title based on status and event_type.
+  // Label precedence is `title` → `reason` → a per-type default: `title` only exists on API
+  // events created after migration 025, so pre-025 rows and Nostr-sourced events still render
+  // via the original `reason || "Unavailable"` chain rather than falling back to the default.
   let backgroundColor: string;
   let title: string;
 
@@ -43,10 +46,10 @@ export function calendarEventToEvent(event: CalendarEvent): AppCalendarEvent {
     title = "Booked";
   } else if (event.event_type === "note") {
     backgroundColor = "#d6e8f7"; // light blue
-    title = event.reason || "Personal Note";
+    title = event.title || event.reason || "Personal Note";
   } else {
     backgroundColor = "#f8d7da"; // light red
-    title = event.reason || "Unavailable";
+    title = event.title || event.reason || "Unavailable";
   }
 
   return {
@@ -62,6 +65,7 @@ export function calendarEventToEvent(event: CalendarEvent): AppCalendarEvent {
       status: event.status,
       source: event.source || "api",
       reason: event.reason,
+      description: event.description ?? null,
       event_type: event.event_type || "unavailable",
       selectable: false,
     },

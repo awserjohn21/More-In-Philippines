@@ -1,9 +1,9 @@
-use actix_web::{web, HttpRequest, HttpResponse};
+use actix_web::{web, HttpResponse};
 use sqlx::PgPool;
 use tracing::error;
 
-use crate::components::authentication::global_auth::claims_from_req;
 use crate::components::errors::ApiError;
+use crate::components::structs::auth::Claims;
 
 #[derive(serde::Deserialize)]
 pub struct ApprovalStatusQuery {
@@ -49,11 +49,9 @@ pub async fn get_approval_status(
 /// body (see `verify_lawyer_login` in `authentication/lawyer_auth.rs`) — it just wasn't
 /// available to re-fetch later without logging in again.
 pub async fn get_my_approval_status(
-    req: HttpRequest,
+    claims: Claims,
     pool: web::Data<PgPool>,
 ) -> Result<HttpResponse, ApiError> {
-    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
-
     match sqlx::query!(
         "SELECT approval_status, rejection_feedback FROM users WHERE id = $1",
         claims.user_id

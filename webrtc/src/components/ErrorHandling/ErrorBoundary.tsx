@@ -1,6 +1,6 @@
 import { Component, ErrorInfo, ReactNode } from "react";
 import { Alert, Box, Button, Typography } from "@mui/material";
-import { recordBoundaryError } from "./errorRingBuffer";
+import { recordBoundaryError } from "./clientLogBuffer";
 
 interface Props {
   children: ReactNode;
@@ -10,9 +10,9 @@ interface State {
   hasError: boolean;
 }
 
-/** Lightweight root-level error boundary. Records the error into the shared ring buffer
- * (see errorRingBuffer.ts) so the universal EscalationWidget can auto-attach it as
- * diagnostic context, and shows a minimal fallback instead of a blank white screen. */
+/** Lightweight root-level error boundary. Records the error into the shared client log buffer
+ * (see clientLogBuffer.ts) so the universal EscalationWidget can auto-attach it, and shows a
+ * minimal fallback instead of a blank white screen. */
 class ErrorBoundary extends Component<Props, State> {
   state: State = { hasError: false };
 
@@ -21,7 +21,7 @@ class ErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
-    recordBoundaryError(error);
+    recordBoundaryError(error, info);
     console.error("[ErrorBoundary] caught render error:", error, info);
   }
 
