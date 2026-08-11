@@ -126,6 +126,11 @@ jobs:
           # so the suite exercises production's actual limiter instead of tripping it
           # via Newman's speed. See postman/run-all.sh for the local-run equivalent.
           NEWMAN_DELAY_MS: ${{ matrix.collection == 'tickets.json' && '1000' || '1' }}
+          # Unique per matrix leg per run -- self-hosted runners can run several legs
+          # concurrently on the same Docker daemon, so without this every leg's
+          # containers/networks/volumes would share the same default project name and
+          # collide with each other instead of staying isolated.
+          COMPOSE_PROJECT_NAME: ci-${{ github.run_id }}-${{ strategy.job-index }}
         run: |
           cd webrtc && docker compose up \
             --no-build \
