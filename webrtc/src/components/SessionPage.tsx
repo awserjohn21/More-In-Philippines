@@ -22,9 +22,10 @@ import BalanceIcon from "@mui/icons-material/Balance";
 import DeviceSettingsDialog from "./Video/DeviceSettingsDialog";
 
 import QuillEditor from "./Quill/QuillEditor";
-import VideoConference from "./Video/VideoConference";
+import VideoConference, { type RoomRosterState } from "./Video/VideoConference";
 import AdminSidebar from "./Admin/Sidebar/Sidebar";
 import ChatSidebar from "./Chat/Chat";
+import RoomPanel, { type RoomPanelTab } from "./Video/RoomPanel";
 
 import { useEndCall, leaveRoomBeacon, leaveRoom, joinRoom, fetchRoomUserCount } from "./Utils/RoomUtils";
 import { useQuillState } from "./States/QuillStates";
@@ -52,8 +53,12 @@ function SessionPage() {
 
   const [showModal, setShowModal] = useState(role !== "admin" && !initialUsername);
   const [username, setUsername] = useState(initialUsername);
+  // Room panel (Chat / People / Docs). `isChatOpen` keeps its name because the
+  // shell and knock-panel CSS still key off session-shell--chat-open.
   const [isChatOpen, setIsChatOpen] = useState(false);
-  const [chatForceOpen, setChatForceOpen] = useState(false);
+  const [panelTab, setPanelTab] = useState<RoomPanelTab>("chat");
+  const [chatUnread, setChatUnread] = useState(0);
+  const [roster, setRoster] = useState<RoomRosterState | null>(null);
   const [isScreenSharing, setIsScreenSharing] = useState(false);
   const [selectedCameraId, setSelectedCameraId] = useState("");
   const [selectedMicId, setSelectedMicId] = useState("");
@@ -447,7 +452,30 @@ function SessionPage() {
           // scrolls as a page; overflow is owned by the body band below.
           sx={{ position: "fixed", inset: 0, display: "flex", flexDirection: "column", overflow: "hidden", bgcolor: "background.default" }}
         >
-          <ChatSidebar userName={username} onOpenChange={setIsChatOpen} forceOpen={chatForceOpen} />
+          <RoomPanel
+            open={isChatOpen}
+            activeTab={panelTab}
+            onTabChange={setPanelTab}
+            onClose={() => setIsChatOpen(false)}
+            unreadCount={chatUnread}
+            chatContent={
+              <ChatSidebar
+                userName={username}
+                isActive={isChatOpen && panelTab === "chat"}
+                onUnreadChange={setChatUnread}
+              />
+            }
+            roster={{
+              participants: roster?.participants ?? [],
+              localPeerId: roster?.localPeerId ?? "",
+              activeSpeakers: roster?.activeSpeakers ?? new Set<string>(),
+              pinnedPeerId: roster?.pinnedPeerId ?? null,
+              raisedHands: roster?.raisedHands ?? new Set<string>(),
+              handRaised: roster?.handRaised ?? false,
+              role,
+              onTogglePin: (peerId) => roster?.togglePin(peerId),
+            }}
+          />
 
           {/* ── Band 1: header (52px) ─────────────────────────────── */}
           <Box
@@ -527,7 +555,10 @@ function SessionPage() {
                 onEndCall={() =>
                   handleEndCall(room, role, navigate, clearYjsContent, leaveRoomOnce)
                 }
-                onScreenShareChange={(sharing) => { setChatForceOpen(sharing); setIsScreenSharing(sharing); }}
+                onScreenShareChange={(sharing) => { if (sharing) setIsChatOpen(true); setIsScreenSharing(sharing); }}
+                onRosterChange={setRoster}
+                panelUnreadCount={chatUnread}
+                onOpenPanel={(tab) => { setPanelTab(tab); setIsChatOpen(true); }}
               />
             </Box>
           </Box>

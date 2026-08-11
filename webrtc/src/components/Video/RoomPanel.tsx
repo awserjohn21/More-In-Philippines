@@ -1,0 +1,116 @@
+import { Box, IconButton, Tab, Tabs, Tooltip, Typography } from "@mui/material";
+import CloseIcon from "@mui/icons-material/Close";
+import ParticipantRoster, { type ParticipantRosterProps } from "./ParticipantRoster";
+
+export type RoomPanelTab = "chat" | "people" | "docs";
+
+interface RoomPanelProps {
+  open: boolean;
+  activeTab: RoomPanelTab;
+  onTabChange: (tab: RoomPanelTab) => void;
+  onClose: () => void;
+  /** Chat's existing markup, passed through unchanged — the panel owns where it
+   *  renders, not how it looks. Restyling chat is sequenced separately. */
+  chatContent: React.ReactNode;
+  roster: ParticipantRosterProps;
+  unreadCount?: number;
+}
+
+/** Unified Chat / People / Docs side panel for the conference room.
+ *
+ * Positioning deliberately reuses the existing `.chat-sidebar` fixed-overlay
+ * classes from Chat.css rather than becoming an inline flex column: the admin
+ * knock-panel and the shell's padding both key off `session-shell--chat-open`,
+ * so changing the positioning mechanism is a separate, larger migration. */
+export default function RoomPanel({
+  open,
+  activeTab,
+  onTabChange,
+  onClose,
+  chatContent,
+  roster,
+  unreadCount = 0,
+}: RoomPanelProps) {
+  return (
+    <Box
+      className={`chat-sidebar ${open ? "open" : ""}`}
+      sx={{
+        bgcolor: "background.paper",
+        color: "text.primary",
+        display: "flex",
+        flexDirection: "column",
+        borderLeft: "1px solid",
+        borderColor: "divider",
+      }}
+    >
+      <Box sx={{ display: "flex", alignItems: "center", borderBottom: "1px solid", borderColor: "divider", pr: 1 }}>
+        <Tabs
+          value={activeTab}
+          onChange={(_, value: RoomPanelTab) => onTabChange(value)}
+          sx={{ flex: 1, minHeight: 44, "& .MuiTab-root": { minHeight: 44, fontSize: "0.75rem", letterSpacing: "0.08em" } }}
+        >
+          <Tab
+            value="chat"
+            label={
+              <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
+                CHAT
+                {unreadCount > 0 && activeTab !== "chat" && (
+                  <Box
+                    sx={{
+                      minWidth: 18, height: 18, px: 0.5, borderRadius: "9px",
+                      bgcolor: "error.main", color: "error.contrastText",
+                      fontSize: "0.65rem", fontWeight: 700,
+                      display: "flex", alignItems: "center", justifyContent: "center",
+                    }}
+                  >
+                    {unreadCount > 99 ? "99+" : unreadCount}
+                  </Box>
+                )}
+              </Box>
+            }
+          />
+          <Tab
+            value="people"
+            label={
+              <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
+                PEOPLE
+                <Typography component="span" variant="caption" color="text.secondary">
+                  {roster.participants.length}
+                </Typography>
+              </Box>
+            }
+          />
+          <Tab value="docs" label="DOCS" />
+        </Tabs>
+        <Tooltip title="Close panel">
+          <IconButton size="small" onClick={onClose} sx={{ color: "text.secondary" }}>
+            <CloseIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
+      </Box>
+
+      {/* Chat stays mounted across tab switches — its Yjs subscription and unread
+          bookkeeping live in the component, so unmounting would drop both. */}
+      <Box sx={{ flex: 1, minHeight: 0, display: activeTab === "chat" ? "flex" : "none", flexDirection: "column" }}>
+        {chatContent}
+      </Box>
+
+      {activeTab === "people" && (
+        <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
+          <ParticipantRoster {...roster} />
+        </Box>
+      )}
+
+      {activeTab === "docs" && (
+        <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", p: 3, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 1, textAlign: "center" }}>
+          <Typography variant="body2" color="text.secondary">
+            Documents created during this session will appear here.
+          </Typography>
+          <Typography variant="caption" color="text.disabled">
+            Not yet available — see docs/documents-tab-frontend-design.md
+          </Typography>
+        </Box>
+      )}
+    </Box>
+  );
+}

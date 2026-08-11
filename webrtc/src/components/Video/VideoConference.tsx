@@ -4,7 +4,6 @@ import Peer from "peerjs";
 import { v4 as uuidv4 } from "uuid";
 import {
   Box,
-  Chip,
   Typography,
   Avatar,
   IconButton,
@@ -39,6 +38,9 @@ import GridViewIcon from "@mui/icons-material/GridView";
 import ViewSidebarIcon from "@mui/icons-material/ViewSidebar";
 import PanToolIcon from "@mui/icons-material/PanTool";
 import PanToolOutlinedIcon from "@mui/icons-material/PanToolOutlined";
+import PeopleOutlinedIcon from "@mui/icons-material/PeopleOutlined";
+import ChatBubbleOutlineIcon from "@mui/icons-material/ChatBubbleOutlined";
+import Badge from "@mui/material/Badge";
 import CircularProgress from "@mui/material/CircularProgress";
 import DeviceSettingsDialog from "./DeviceSettingsDialog";
 import RecoveryFallback from "./RecoveryFallback";
@@ -50,6 +52,7 @@ import { applyRnnoiseToStream } from "../Utils/NoiseSuppression";
 import { applyVoiceEnhancementToStream } from "../Utils/VoiceEnhancement";
 import { acquireWithRecovery, MediaUnrecoverableError } from "../Utils/MediaRecovery";
 import type { RecoverySnapshot } from "../Utils/SessionRecovery";
+import { getInitials } from "./participantVisuals";
 
 interface VideoChatProps {
   displayName: string;
@@ -66,6 +69,24 @@ interface VideoChatProps {
    *  the header's (that one starts on isInCall and resets), so the room showed two
    *  different times. One source, shown in both places. */
   elapsedSeconds?: number;
+  /** Roster state lifted to SessionPage so the room panel's People tab can render
+   *  it. Media/presence state stays owned here; this only mirrors it outward. */
+  onRosterChange?: (roster: RoomRosterState) => void;
+  /** Control-bar buttons for the room panel, owned by SessionPage. */
+  onOpenPanel?: (tab: "chat" | "people") => void;
+  panelUnreadCount?: number;
+}
+
+/** Snapshot of the roster-relevant state VideoConference owns, mirrored out so
+ *  the room panel can render the People tab without duplicating the machinery. */
+export interface RoomRosterState {
+  participants: [string, string][];
+  localPeerId: string;
+  activeSpeakers: Set<string>;
+  pinnedPeerId: string | null;
+  raisedHands: Set<string>;
+  handRaised: boolean;
+  togglePin: (peerId: string) => void;
 }
 
 interface PresenceMessage {
@@ -79,18 +100,6 @@ interface PresenceMessage {
 type LobbyState = "joining" | "waiting" | "admitted" | "denied" | "full";
 
 type ConnectionQuality = "good" | "fair" | "poor" | "none";
-
-const getInitials = (name: string) =>
-  name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? "").join("");
-
-/** Hash a peer id into a real theme token, so participants are visually distinct
- *  without inventing colours. Same approach the chat tabs use. */
-const tintFor = (seed: string): "primary.main" | "success.main" | "warning.main" | "info.main" | "error.main" => {
-  const keys = ["primary.main", "success.main", "warning.main", "info.main", "error.main"] as const;
-  let hash = 0;
-  for (let i = 0; i < seed.length; i++) hash = (hash * 31 + seed.charCodeAt(i)) | 0;
-  return keys[Math.abs(hash) % keys.length];
-};
 
 const formatElapsed = (s: number) => {
   const h = Math.floor(s / 3600);
@@ -253,6 +262,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
   role,
   onLobbyStateChange,
   elapsedSeconds,
+  onRosterChange,
+  onOpenPanel,
+  panelUnreadCount = 0,
 }) => {
   const theme = useTheme();
   const { room } = useParams();
@@ -1145,6 +1157,24 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const participantList = Object.entries(participants);
   const isLocalSpotlighted = spotlightPeerId === localPeerId;
 
+  const togglePinFromRoster = useCallback((peerId: string) => {
+    setPinnedPeerId((prev) => (prev === peerId ? null : peerId));
+    setLayoutMode("speaker");
+  }, []);
+
+  // Mirror roster state out to SessionPage, which renders the People tab.
+  useEffect(() => {
+    onRosterChange?.({
+      participants: Object.entries(participants),
+      localPeerId,
+      activeSpeakers,
+      pinnedPeerId,
+      raisedHands,
+      handRaised,
+      togglePin: togglePinFromRoster,
+    });
+  }, [participants, localPeerId, activeSpeakers, pinnedPeerId, raisedHands, handRaised, togglePinFromRoster, onRosterChange]);
+
   const qualityColor: Record<ConnectionQuality, string> = { good: "success.main", fair: "warning.main", poor: "error.main", none: "text.disabled" };
   const qualityLabel: Record<ConnectionQuality, string> = { good: "Connection: Good", fair: "Connection: Fair", poor: "Connection: Poor", none: "No remote peers" };
 
@@ -1531,6 +1561,34 @@ const VideoChat: React.FC<VideoChatProps> = ({
             </IconButton>
           </Tooltip>
 
+          {onOpenPanel && (
+            <>
+              <Tooltip title="People">
+                <IconButton
+                  onClick={() => onOpenPanel("people")}
+                  size="medium"
+                  sx={{ color: "text.primary", bgcolor: "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: "action.selected" } }}
+                >
+                  <Badge badgeContent={participantList.length} color="primary" max={99}>
+                    <PeopleOutlinedIcon />
+                  </Badge>
+                </IconButton>
+              </Tooltip>
+
+              <Tooltip title="Chat">
+                <IconButton
+                  onClick={() => onOpenPanel("chat")}
+                  size="medium"
+                  sx={{ color: "text.primary", bgcolor: "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: "action.selected" } }}
+                >
+                  <Badge badgeContent={panelUnreadCount} color="error" max={99}>
+                    <ChatBubbleOutlineIcon />
+                  </Badge>
+                </IconButton>
+              </Tooltip>
+            </>
+          )}
+
           {/* Gallery/speaker toggle — disabled while screen sharing, since that
               already forces its own spotlight layout regardless of this state. */}
           {!isSharingScreen && remotePeerIds.length > 0 && (
@@ -1591,86 +1649,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
         )}
       </Box>
 
-      {/* ── Participant roster ─────────────────────────────────── */}
-      {participantList.length > 0 && (
-        <Box sx={{
-          display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1,
-          px: { xs: 2, sm: 0.5 },
-          py: { xs: 1.5, sm: 0 },
-          bgcolor: { xs: "background.paper", sm: "transparent" },
-          borderRadius: { xs: 2, sm: 0 },
-          boxShadow: { xs: "0 2px 12px rgba(0,0,0,0.06)", sm: "none" },
-          mb: { xs: 9, sm: 0 },
-        }}>
-          <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5 }}>
-            In this session ({participantList.length})
-          </Typography>
-          {role === "admin" && participantList.length >= 5 && (
-            <Chip
-              label="Room Full"
-              size="small"
-              color="warning"
-              sx={{ fontWeight: 700, fontSize: "0.65rem" }}
-            />
-          )}
-          {participantList.map(([peerId, name]) => {
-            const isSelf = peerId === localPeerId;
-            // Speaking is derived from live audio analysis, so a muted participant
-            // never registers — no separate mute state needed (and none is
-            // transmitted for anyone but yourself).
-            const isSpeaking = activeSpeakers.has(isSelf ? "__local__" : peerId);
-            const isPinned = pinnedPeerId === peerId;
-            const hasRaisedHand = isSelf ? handRaised : raisedHands.has(peerId);
-            return (
-              <Box key={peerId} sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-                <Avatar
-                  sx={{
-                    width: { xs: 32, sm: 24 }, height: { xs: 32, sm: 24 },
-                    fontSize: { xs: "0.75rem", sm: "0.65rem" }, fontWeight: 700,
-                    // Was primary for self and a flat grey for everyone else, so
-                    // participants were indistinguishable. Hashed theme tokens keep
-                    // them apart without hardcoding colours.
-                    bgcolor: tintFor(peerId),
-                    // Sage ring while speaking, per the design brief. Static, not a
-                    // pulse — the brief allows exactly one animation and reserves it.
-                    outline: isSpeaking ? "2px solid" : "none",
-                    outlineColor: "success.main",
-                    outlineOffset: "1px",
-                    transition: "outline-color 150ms ease",
-                  }}
-                >
-                  {getInitials(name)}
-                </Avatar>
-                <Typography variant="caption" color="text.secondary">{name}</Typography>
-                {isSelf && (
-                  <Typography variant="caption" color="text.disabled" sx={{ fontWeight: 600 }}>
-                    (You)
-                  </Typography>
-                )}
-                {hasRaisedHand && (
-                  <Tooltip title="Hand raised">
-                    <PanToolIcon sx={{ fontSize: 14, color: "warning.main" }} />
-                  </Tooltip>
-                )}
-                {/* Pin — only meaningful in speaker layout; harmless no-op visually
-                    while screen sharing, since spotlightPeerId overrides it. */}
-                <Tooltip title={isPinned ? "Unpin" : "Pin to speaker view"}>
-                  <IconButton
-                    size="small"
-                    onClick={() => {
-                      setPinnedPeerId((prev) => (prev === peerId ? null : peerId));
-                      setLayoutMode("speaker");
-                    }}
-                    sx={{ p: 0.25, color: isPinned ? "primary.main" : "text.disabled" }}
-                  >
-                    {isPinned ? <PushPinIcon sx={{ fontSize: 14 }} /> : <PushPinOutlinedIcon sx={{ fontSize: 14 }} />}
-                  </IconButton>
-                </Tooltip>
-              </Box>
-            );
-          })}
-        </Box>
-      )}
+      {/* Participant roster now lives in the room panel's People tab
+          (SessionPage → RoomPanel → ParticipantRoster); this component mirrors
+          the state out via onRosterChange rather than rendering a second copy. */}
 
       {/* ── Screen share audio prompt ──────────────────────────── */}
       <Dialog open={showAudioPrompt} maxWidth="xs" fullWidth onClose={() => setShowAudioPrompt(false)}>
