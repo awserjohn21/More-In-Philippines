@@ -197,7 +197,10 @@ jobs:
           echo "RUSTUP_HOME=~/.rustup" >> "$GITHUB_ENV"
 
       - name: Install pinned Rust toolchain + components
-        run: rustup show
+        run: |
+          echo "PATH at point of failure: $PATH"
+          echo "which rustup: $(which rustup 2>&1 || echo 'not found via which')"
+          rustup show
         # reads rust-toolchain.toml -> installs the pinned toolchain + rustfmt + clippy
 
       - name: Cache cargo registry + target
@@ -286,7 +289,10 @@ jobs:
           echo "RUSTUP_HOME=~/.rustup" >> "$GITHUB_ENV"
 
       - name: Add wasm32 target
-        run: rustup target add wasm32-unknown-unknown
+        run: |
+          echo "PATH at point of failure: $PATH"
+          echo "which rustup: $(which rustup 2>&1 || echo 'not found via which')"
+          rustup target add wasm32-unknown-unknown
 
       - name: Install wasm-pack
         run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
