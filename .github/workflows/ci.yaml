@@ -44,7 +44,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
       # Docker is already installed on ubuntu-latest,
       # but this ensures compose v2 is available
       - name: Set up Docker
