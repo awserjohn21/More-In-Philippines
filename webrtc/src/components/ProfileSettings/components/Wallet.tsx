@@ -11,7 +11,7 @@ import { publishMetadataExtension } from "../../Utils/NostrUtilsExt";
 import { fetchMetadata, convertToHex } from "../../Utils/NostrUtilsGlobal";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
-import { PAYWALL_SERVER_URL } from "../../../config/api";
+import { paywallFetch } from "../../Utils/paywallClient";
 
 interface Props {
   npub: string;
@@ -110,7 +110,7 @@ export default function WalletSettings({
         try {
           const params = new URLSearchParams({ address });
           if (consultationFee) params.set("amount_sats", String(consultationFee));
-          const res = await fetch(`${PAYWALL_SERVER_URL}/probe-lnurl?${params.toString()}`);
+          const res = await paywallFetch(`/probe-lnurl?${params.toString()}`);
           const probe = await res.json();
           if (!probe.resolves) {
             showAlert(
@@ -136,7 +136,7 @@ export default function WalletSettings({
       // write-only), so skip when the field is empty but a key is already stored.
       if (isLawyer && btcpayUrl.trim() && btcpayStoreId.trim() && btcpayApiKey.trim()) {
         try {
-          const res = await fetch(`${PAYWALL_SERVER_URL}/probe-btcpay`, {
+          const res = await paywallFetch(`/probe-btcpay`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -161,7 +161,7 @@ export default function WalletSettings({
       // entered this session (write-only, same reasoning as the BTCPay API key probe).
       if (isLawyer && nwcConnection.trim()) {
         try {
-          const res = await fetch(`${PAYWALL_SERVER_URL}/probe-nwc`, {
+          const res = await paywallFetch(`/probe-nwc`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ nwc_connection: nwcConnection.trim() }),

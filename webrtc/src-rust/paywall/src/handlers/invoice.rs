@@ -1275,9 +1275,13 @@ pub async fn confirm_manual_payment(
 /// lawyer, non-blockingly, when their address will fall back to custodial payments.
 #[get("/probe-lnurl")]
 pub async fn probe_lnurl(
+    req: HttpRequest,
     config: web::Data<Config>,
     query: web::Query<std::collections::HashMap<String, String>>,
 ) -> impl Responder {
+    if let Err(e) = crate::auth::check_auth_bearer(&req) {
+        return e.error_response();
+    }
     let address = query
         .get("address")
         .map(|s| s.trim().to_string())
@@ -1342,7 +1346,10 @@ pub async fn probe_lnurl(
 /// time the plaintext is available server-side for a live check) and always responds
 /// 200 with a non-blocking warning shape — a probe failure never blocks the save.
 #[post("/probe-nwc")]
-pub async fn probe_nwc(body: web::Json<serde_json::Value>) -> impl Responder {
+pub async fn probe_nwc(req: HttpRequest, body: web::Json<serde_json::Value>) -> impl Responder {
+    if let Err(e) = crate::auth::check_auth_bearer(&req) {
+        return e.error_response();
+    }
     let connection = body
         .get("nwc_connection")
         .and_then(|v| v.as_str())
