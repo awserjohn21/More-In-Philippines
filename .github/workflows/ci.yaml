@@ -40,7 +40,7 @@ jobs:
   # ~14-19 minutes regardless of Postman collection size, meaning that fixed,
   # duplicated build cost (not test execution) was the dominant expense.
   build-backend:
-    runs-on: [self-hosted, linux, ci-box]
+    runs-on: [self-hosted]  # TEMP diagnostic: dropped linux,ci-box to test label mismatch
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -73,7 +73,7 @@ jobs:
   integration-tests:
     needs: build-backend
     environment: LOCAL TESTING
-    runs-on: [self-hosted, linux, ci-box]
+    runs-on: [self-hosted]  # TEMP diagnostic: dropped linux,ci-box to test label mismatch
     strategy:
       fail-fast: false
       matrix:
@@ -136,7 +136,7 @@ jobs:
   # Fast static analysis. Needs a throwaway DB solely to regenerate the sqlx
   # offline query cache -- no application code runs against it.
   code-quality:
-    runs-on: [self-hosted, linux, ci-box]
+    runs-on: [self-hosted]  # TEMP diagnostic: dropped linux,ci-box to test label mismatch
     defaults:
       run:
         working-directory: webrtc/src-rust   # workspace root; fmt/clippy/test run here
@@ -235,7 +235,7 @@ jobs:
   # in-wasm round-trip smoke check, so the wasm build + getrandom/openmls-js
   # feature wiring can't silently break. Independent of the Rust backend job.
   mls-wasm:
-    runs-on: [self-hosted, linux, ci-box]
+    runs-on: [self-hosted]  # TEMP diagnostic: dropped linux,ci-box to test label mismatch
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
