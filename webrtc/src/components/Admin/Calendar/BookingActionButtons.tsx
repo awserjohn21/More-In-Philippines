@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Box, Button } from '@mui/material';
 import api from '../../Utils/apiClient';
 import { extractApiError } from '../../Utils/apiClient';
 import { showAlert } from '../../Utils/AlertContext';
@@ -32,21 +33,27 @@ export default function BookingActionButtons({
   }
 
   return (
-    <div className="d-flex gap-2">
-      <button
-        className="btn btn-sm btn-success"
+    <Box sx={{ display: 'flex', gap: 1 }}>
+      <Button
+        variant="contained"
+        color="success"
+        size="small"
         disabled={acting}
         onClick={() => act('confirm')}
+        sx={{ textTransform: 'none' }}
       >
         {acting ? 'Working…' : 'Confirm'}
-      </button>
-      <button
-        className="btn btn-sm btn-outline-danger"
+      </Button>
+      <Button
+        variant="outlined"
+        color="error"
+        size="small"
         disabled={acting}
         onClick={() => act('decline')}
+        sx={{ textTransform: 'none' }}
       >
         Decline
-      </button>
-    </div>
+      </Button>
+    </Box>
   );
 }

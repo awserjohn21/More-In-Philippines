@@ -1,5 +1,16 @@
 import { useEffect, useState, useCallback } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import {
+  Box,
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  Chip,
+  CircularProgress,
+  Alert,
+  Typography,
+} from "@mui/material";
 import api from "../../Utils/apiClient";
 import { extractApiError } from "../../Utils/apiClient";
 import { resolveDocumentUrl } from "../../Utils/documentViewer";
@@ -63,76 +74,81 @@ export default function BookingDetailPage() {
   }, [booking?.payment_proof_key]);
 
   return (
-    <div className="card mb-4 border-primary">
-      <div className="card-header bg-primary bg-opacity-10 d-flex justify-content-between align-items-center">
-        <strong>📋 Booking Submission {id ? `#${id}` : ""}</strong>
-        <button className="btn btn-sm btn-outline-secondary" onClick={() => navigate('/admin/bookings')}>
-          Back to requests
-        </button>
-      </div>
-      <div className="card-body">
+    <Card variant="outlined" sx={{ mb: 4, borderColor: 'primary.main' }}>
+      <CardHeader
+        sx={{ bgcolor: 'action.hover' }}
+        title={<Typography variant="subtitle1" sx={{ fontWeight: 600 }}>📋 Booking Submission {id ? `#${id}` : ""}</Typography>}
+        action={
+          <Button size="small" variant="outlined" color="inherit" onClick={() => navigate('/admin/bookings')}>
+            Back to requests
+          </Button>
+        }
+      />
+      <CardContent>
         {loading && (
-          <div className="text-center text-muted py-3">
-            <span className="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true" />
-            Loading submission…
-          </div>
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'text.secondary', py: 3 }}>
+            <CircularProgress size={16} sx={{ mr: 1 }} />
+            <Typography variant="body2">Loading submission…</Typography>
+          </Box>
         )}
 
-        {!loading && error && <div className="alert alert-danger small">{error}</div>}
+        {!loading && error && <Alert severity="error" sx={{ py: 0.5 }}>{error}</Alert>}
 
         {!loading && !error && !booking && (
-          <p className="text-muted small mb-0">Booking not found.</p>
+          <Typography variant="body2" color="text.secondary">Booking not found.</Typography>
         )}
 
         {!loading && booking && (
-          <div className="border rounded p-3 mb-0">
-            <div className="d-flex justify-content-between align-items-start mb-2">
-              <div>
-                <div className="fw-semibold">{fmt(booking.start_time)}</div>
-                <small className="text-muted">to {fmt(booking.end_time)}</small>
-                {booking.reason && <div className="small text-muted mt-1">{booking.reason}</div>}
-              </div>
+          <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1, p: 2 }}>
+            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 1 }}>
+              <Box>
+                <Typography variant="body2" sx={{ fontWeight: 600 }}>{fmt(booking.start_time)}</Typography>
+                <Typography variant="caption" color="text.secondary">to {fmt(booking.end_time)}</Typography>
+                {booking.reason && (
+                  <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{booking.reason}</Typography>
+                )}
+              </Box>
               {booking.attorney_confirmed && (
-                <span className="badge bg-success">Confirmed</span>
+                <Chip label="Confirmed" color="success" size="small" />
               )}
-            </div>
+            </Box>
             {booking.payment_tier === "lud16_manual_confirm" && booking.lightning_payment_hash && (
-              <div className="alert alert-warning small mb-2 py-2">
-                <div className="fw-semibold mb-1">⚠️ Self-reported payment — verify before confirming</div>
-                <div>
+              <Alert severity="warning" sx={{ mb: 1, py: 0.5 }}>
+                <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>⚠️ Self-reported payment — verify before confirming</Typography>
+                <Typography variant="body2">
                   Check this payment hash against your own wallet's paid-invoices history:
-                </div>
-                <code style={{ wordBreak: "break-all", fontSize: "0.75rem" }}>
+                </Typography>
+                <Box component="code" sx={{ wordBreak: "break-all", fontSize: "0.75rem" }}>
                   {booking.lightning_payment_hash}
-                </code>
-              </div>
+                </Box>
+              </Alert>
             )}
             {booking.payment_tier === "lud16_manual_confirm" && booking.payment_proof_key && (
-              <div className="alert alert-warning small mb-2 py-2">
-                <div className="fw-semibold mb-1">⚠️ Self-reported payment — review the screenshot before confirming</div>
+              <Alert severity="warning" sx={{ mb: 1, py: 0.5 }}>
+                <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>⚠️ Self-reported payment — review the screenshot before confirming</Typography>
                 {proofLoading && (
-                  <div className="text-muted">
-                    <span className="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true" />
-                    Loading screenshot…
-                  </div>
+                  <Box sx={{ display: 'flex', alignItems: 'center', color: 'text.secondary' }}>
+                    <CircularProgress size={14} sx={{ mr: 1 }} />
+                    <Typography variant="body2">Loading screenshot…</Typography>
+                  </Box>
                 )}
-                {!proofLoading && proofError && <div className="text-danger">{proofError}</div>}
+                {!proofLoading && proofError && <Typography variant="body2" color="error">{proofError}</Typography>}
                 {!proofLoading && proofUrl && (
-                  <img
+                  <Box
+                    component="img"
                     src={proofUrl}
                     alt="Payment proof screenshot"
-                    className="img-fluid rounded border mt-1"
-                    style={{ maxHeight: 480 }}
+                    sx={{ maxWidth: '100%', maxHeight: 480, borderRadius: 1, border: '1px solid', borderColor: 'divider', mt: 1 }}
                   />
                 )}
-              </div>
+              </Alert>
             )}
             {!booking.attorney_confirmed && (
               <BookingActionButtons bookingId={booking.id} onActed={load} />
             )}
-          </div>
+          </Box>
         )}
-      </div>
-    </div>
+      </CardContent>
+    </Card>
   );
 }
