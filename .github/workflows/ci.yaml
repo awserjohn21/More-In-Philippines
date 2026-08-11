@@ -190,6 +190,11 @@ jobs:
           # is in this job's environment, so this is fixed either way, not just diagnosed.
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           echo "~/.cargo/bin" >> "$GITHUB_PATH"
+          # rustup finds the actual toolchain (~/.rustup/toolchains/...) using these two vars
+          # internally -- fixing PATH alone isn't enough if rustup itself can't compute the
+          # right directory to look in, which is exactly what a bad $HOME would cause.
+          echo "CARGO_HOME=~/.cargo" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=~/.rustup" >> "$GITHUB_ENV"
 
       - name: Install pinned Rust toolchain + components
         run: rustup show
@@ -274,6 +279,11 @@ jobs:
           # is in this job's environment, so this is fixed either way, not just diagnosed.
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           echo "~/.cargo/bin" >> "$GITHUB_PATH"
+          # rustup finds the actual toolchain (~/.rustup/toolchains/...) using these two vars
+          # internally -- fixing PATH alone isn't enough if rustup itself can't compute the
+          # right directory to look in, which is exactly what a bad $HOME would cause.
+          echo "CARGO_HOME=~/.cargo" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=~/.rustup" >> "$GITHUB_ENV"
 
       - name: Add wasm32 target
         run: rustup target add wasm32-unknown-unknown
