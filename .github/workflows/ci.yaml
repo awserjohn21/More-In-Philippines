@@ -162,13 +162,17 @@ jobs:
           --health-timeout 5s
           --health-retries 5
 
-    env:
-      DATABASE_URL: postgres://postgres:postgres@localhost:${{ job.services.postgres.ports['5432'] }}/postgres
-      PGPORT: ${{ job.services.postgres.ports['5432'] }}   # so the bare `psql -h localhost` calls below also hit the right port
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      # job.services.<id>.ports is only valid inside a step, not a job-level `env:` block --
+      # resolve it once here and export via $GITHUB_ENV so every later step in this job
+      # picks up the right dynamically-assigned port automatically.
+      - name: Resolve dynamic Postgres port
+        run: |
+          echo "PGPORT=${{ job.services.postgres.ports['5432'] }}" >> "$GITHUB_ENV"
+          echo "DATABASE_URL=postgres://postgres:postgres@localhost:${{ job.services.postgres.ports['5432'] }}/postgres" >> "$GITHUB_ENV"
 
       - name: Install system build deps
         run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev
