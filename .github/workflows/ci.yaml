@@ -1,13 +1,16 @@
 name: API Integration Tests
 
-# Two jobs run in parallel on every PR into main:
-#   integration-tests : builds the Rust backend in Docker and, per matrix leg, boots a
-#                       throwaway Postgres + backend and runs one postman/collections/*.json
-#                       domain file against the real API. Legs run in parallel (their own
-#                       isolated DB each) so splitting the old collection.json into per-domain
-#                       files doesn't add to total wall-clock. Highest-confidence check.
+# Three jobs run on every PR into main:
+#   build-backend     : builds the Rust backend Docker image once and shares it with every
+#                       integration-tests leg via artifact, so the expensive build only
+#                       happens a single time per run instead of once per matrix leg.
+#   integration-tests : per matrix leg, loads the shared image, boots a throwaway Postgres
+#                       + backend, and runs one postman/collections/*.json domain file
+#                       against the real API. Legs run in parallel (their own isolated DB
+#                       each) so splitting the old collection.json into per-domain files
+#                       doesn't add to total wall-clock. Highest-confidence check.
 #   code-quality      : fast static analysis (fmt, clippy, unit tests) -- no Docker, no DB.
-# Both must pass before a PR can merge.
+# All three must pass before a PR can merge.
 
 on:
   push:
@@ -15,10 +18,62 @@ on:
   pull_request:
     branches: [ main ]
 
+# Runs on the self-hosted runner fleet (4 instances registered with labels
+# self-hosted,linux,x64,ci-box -- see the runner setup docs). A pre-change copy of this file
+# targeting ubuntu-latest is kept at ci.yaml.bak for a quick manual revert if the fleet has
+# problems: `cp .github/workflows/ci.yaml.bak .github/workflows/ci.yaml`. Runner labels are
+# unaffected by the still-pending ghrunner migration (deferred pending admin access) --
+# whichever OS account ends up running the service, it registers with the same labels.
+
+# Cancel a branch/PR's older in-progress run when a new push supersedes it --
+# each matrix leg is billed as its own job, so stacked pushes to the same PR
+# were multiplying cost for runs that were already obsolete. Main is exempted
+# since each push there is a distinct merge that should finish verification.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
+  # Builds the backend image once and hands it to every integration-tests
+  # matrix leg via artifact. Previously each of the 15 legs rebuilt/cache-
+  # restored the image independently -- real CI data showed every leg taking
+  # ~14-19 minutes regardless of Postman collection size, meaning that fixed,
+  # duplicated build cost (not test execution) was the dominant expense.
+  build-backend:
+    runs-on: [self-hosted, linux, ci-box]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Docker is already installed on ubuntu-latest,
+      # but this ensures compose v2 is available
+      - name: Set up Docker
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build backend image (with layer cache)
+        uses: docker/build-push-action@v6
+        with:
+          context: webrtc
+          file: webrtc/Dockerfile.backend
+          tags: auto_drafter_backend:ci      # MUST match compose `image:` exactly
+          load: true                          # load into local docker so it can be saved below
+          cache-from: type=gha,scope=ad-backend
+          cache-to: type=gha,mode=max,scope=ad-backend
+
+      - name: Save image to file
+        run: docker save auto_drafter_backend:ci -o backend-image.tar
+
+      - name: Upload image artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-image
+          path: backend-image.tar
+          retention-days: 1
+
   integration-tests:
+    needs: build-backend
     environment: LOCAL TESTING
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, ci-box]
     strategy:
       fail-fast: false
       matrix:
@@ -43,10 +98,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # Docker is already installed on ubuntu-latest,
-      # but this ensures compose v2 is available
-      - name: Set up Docker
-        uses: docker/setup-buildx-action@v3
+      - name: Download image artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: backend-image
+
+      - name: Load image
+        run: docker load -i backend-image.tar
 
       - name: Create env file for Docker Compose
         run: |
@@ -60,16 +118,6 @@ jobs:
           AUTODRAFTER_SECRET=${{ secrets.AUTODRAFTER_SECRET }}
           CHAT_ENCRYPTION_KEY=${{ secrets.CHAT_ENCRYPTION_KEY || '0000000000000000000000000000000000000000000000000000000000000000' }}
           EOF
-
-      - name: Build backend image (with layer cache)
-        uses: docker/build-push-action@v6
-        with:
-          context: webrtc
-          file: webrtc/Dockerfile.backend
-          tags: auto_drafter_backend:ci      # MUST match compose `image:` exactly
-          load: true                          # load into local docker so compose can use it
-          cache-from: type=gha,scope=ad-backend
-          cache-to: type=gha,mode=max,scope=ad-backend
 
       - name: Run integration tests (${{ matrix.collection }})
         env:
@@ -88,7 +136,7 @@ jobs:
   # Fast static analysis. Needs a throwaway DB solely to regenerate the sqlx
   # offline query cache -- no application code runs against it.
   code-quality:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, ci-box]
     defaults:
       run:
         working-directory: webrtc/src-rust   # workspace root; fmt/clippy/test run here
@@ -187,7 +235,7 @@ jobs:
   # in-wasm round-trip smoke check, so the wasm build + getrandom/openmls-js
   # feature wiring can't silently break. Independent of the Rust backend job.
   mls-wasm:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, ci-box]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -240,9 +288,9 @@ jobs:
         run: npm run verify:mls-stale-welcome
 
       # Guards the M2 persistence work: an engine's exported snapshot, fed
-      # into a brand-new engine (simulating a page reload discarding the old
-      # one), must still decrypt a message sent afterwards by a peer who was
-      # never reloaded -- the real-world case, not just metadata surviving.
+      # into a brand-new engine (simulating a page reload discarding the one),
+      # must still decrypt a message sent afterwards by a peer who was never
+      # reloaded -- the real-world case, not just metadata surviving.
       - name: Verify snapshot reload round-trip
         working-directory: webrtc
         run: npm run verify:mls-reload
