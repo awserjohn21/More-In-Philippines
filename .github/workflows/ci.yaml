@@ -178,29 +178,25 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev
         # the openssl crate needs these headers to compile
 
-      # The self-hosted runner's systemd service doesn't source .bashrc/.profile the way an
-      # interactive shell does, so ~/.cargo/bin (where rustup/cargo actually live) isn't on
-      # PATH by default even though it's installed. Adding it via $GITHUB_PATH makes every
-      # later step in this job see it, regardless of the runner's own service environment.
+      # code-quality and mls-wasm have no `needs:` between them, so with 4 self-hosted
+      # runners sharing one $HOME, both can invoke rustup at the same instant on two
+      # different runner instances -- a race on the shared ~/.cargo/~/.rustup that was
+      # observed to corrupt/transiently delete the rustup binary. Giving this job its own
+      # isolated CARGO_HOME/RUSTUP_HOME (inside its own unique workspace, not the shared
+      # server-wide path) removes the shared state entirely instead of just working around
+      # symptoms of the race. Costs a real toolchain install per run instead of reusing a
+      # pre-warmed global cache -- correctness over speed until this is proven stable.
       - name: Ensure cargo/rustup are on PATH
         run: |
-          echo "HOME resolves to: $HOME"
-          ls -la "$HOME/.cargo/bin" 2>&1 || echo "nothing at \$HOME/.cargo/bin"
-          # Fall back to the known install location on this server regardless of what $HOME
-          # is in this job's environment, so this is fixed either way, not just diagnosed.
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          echo "~/.cargo/bin" >> "$GITHUB_PATH"
-          # rustup finds the actual toolchain (~/.rustup/toolchains/...) using these two vars
-          # internally -- fixing PATH alone isn't enough if rustup itself can't compute the
-          # right directory to look in, which is exactly what a bad $HOME would cause.
-          echo "CARGO_HOME=~/.cargo" >> "$GITHUB_ENV"
-          echo "RUSTUP_HOME=~/.rustup" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/cargo-home/bin" >> "$GITHUB_PATH"
+          echo "CARGO_HOME=$RUNNER_TEMP/cargo-home" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$RUNNER_TEMP/rustup-home" >> "$GITHUB_ENV"
+
+      - name: Install rustup itself into the isolated CARGO_HOME
+        run: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain none
 
       - name: Install pinned Rust toolchain + components
-        run: |
-          echo "PATH at point of failure: $PATH"
-          echo "which rustup: $(which rustup 2>&1 || echo 'not found via which')"
-          rustup show
+        run: rustup show
         # reads rust-toolchain.toml -> installs the pinned toolchain + rustfmt + clippy
 
       - name: Cache cargo registry + target
@@ -212,7 +208,9 @@ jobs:
         id: sqlx-cli-cache
         uses: actions/cache@v4
         with:
-          path: ~/.cargo/bin/cargo-sqlx
+          # CARGO_HOME is job-isolated (see "Ensure cargo/rustup are on PATH" above), so
+          # cargo install sqlx-cli lands here now, not the old shared ~/.cargo/bin.
+          path: ${{ runner.temp }}/cargo-home/bin/cargo-sqlx
           key: sqlx-cli-${{ runner.os }}-0.7.1
 
       - name: Install sqlx-cli
@@ -272,27 +270,22 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # Same PATH gap as code-quality: the runner's systemd service doesn't source
-      # .bashrc/.profile, so ~/.cargo/bin isn't on PATH by default even though it's installed.
+      # Same shared-state race as code-quality: mls-wasm has no `needs:` on any other job,
+      # so it can invoke rustup at the same instant as code-quality on a different runner
+      # instance, racing on the shared ~/.cargo/~/.rustup. Isolating CARGO_HOME/RUSTUP_HOME
+      # to this job's own workspace removes the shared state instead of working around
+      # symptoms of the race.
       - name: Ensure cargo/rustup are on PATH
         run: |
-          echo "HOME resolves to: $HOME"
-          ls -la "$HOME/.cargo/bin" 2>&1 || echo "nothing at \$HOME/.cargo/bin"
-          # Fall back to the known install location on this server regardless of what $HOME
-          # is in this job's environment, so this is fixed either way, not just diagnosed.
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          echo "~/.cargo/bin" >> "$GITHUB_PATH"
-          # rustup finds the actual toolchain (~/.rustup/toolchains/...) using these two vars
-          # internally -- fixing PATH alone isn't enough if rustup itself can't compute the
-          # right directory to look in, which is exactly what a bad $HOME would cause.
-          echo "CARGO_HOME=~/.cargo" >> "$GITHUB_ENV"
-          echo "RUSTUP_HOME=~/.rustup" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/cargo-home/bin" >> "$GITHUB_PATH"
+          echo "CARGO_HOME=$RUNNER_TEMP/cargo-home" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$RUNNER_TEMP/rustup-home" >> "$GITHUB_ENV"
+
+      - name: Install rustup itself into the isolated CARGO_HOME
+        run: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain none
 
       - name: Add wasm32 target
-        run: |
-          echo "PATH at point of failure: $PATH"
-          echo "which rustup: $(which rustup 2>&1 || echo 'not found via which')"
-          rustup target add wasm32-unknown-unknown
+        run: rustup target add wasm32-unknown-unknown
 
       - name: Install wasm-pack
         run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
