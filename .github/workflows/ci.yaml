@@ -69,6 +69,18 @@ jobs:
           path: backend-image.tar
           retention-days: 1
 
+      # auto_drafter_backend:ci is one fixed tag reused every run -- each new build replaces
+      # it, and the previous build's now-untagged layers become dangling instead of being
+      # deleted, growing unbounded on every commit (confirmed: 10GB/92% reclaimable on the
+      # server already). `until=1h` is a deliberate safety margin, not arbitrary: with up to
+      # 4 self-hosted runners, a different concurrent build-backend run could still be
+      # mid-build on this same shared Docker daemon, and an unqualified prune could remove
+      # layers it's relying on -- 1h is comfortably longer than a real build takes, so this
+      # can never touch a genuinely in-progress sibling run.
+      - name: Prune old dangling images
+        if: always()
+        run: docker image prune -f --filter "until=1h"
+
   integration-tests:
     needs: build-backend
     environment: LOCAL TESTING
