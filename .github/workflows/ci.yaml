@@ -193,7 +193,7 @@ jobs:
           echo "RUSTUP_HOME=$RUNNER_TEMP/rustup-home" >> "$GITHUB_ENV"
 
       - name: Install rustup itself into the isolated CARGO_HOME
-        run: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain none
+        run: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain stable
 
       - name: Install pinned Rust toolchain + components
         run: rustup show
@@ -282,7 +282,7 @@ jobs:
           echo "RUSTUP_HOME=$RUNNER_TEMP/rustup-home" >> "$GITHUB_ENV"
 
       - name: Install rustup itself into the isolated CARGO_HOME
-        run: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain none
+        run: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain stable
 
       - name: Add wasm32 target
         run: rustup target add wasm32-unknown-unknown
