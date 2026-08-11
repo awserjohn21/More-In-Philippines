@@ -64,11 +64,11 @@ Reference: bottom-center pill, sage left accent bar. Already architecturally sat
 ## Suggested sequencing (not decided — for the next conversation)
 
 Roughly ascending risk/size:
-1. **Header content** — additive, no structural risk, no dependency on anything else here.
-2. **Tile pin-button + name-plate parity** (gallery view pin, inline mic/HOST chip) — small, contained to `VideoConference.tsx`'s existing tile components.
-3. **Unified Chat/People/Docs panel shell** — the real structural work. Blocks meaningful Docs-tab UI (nowhere to put it without the shell) and touches `ChatSidebar`'s and the roster's current mounting points in `SessionPage.tsx`.
-4. **People-tab role/title data** — needs a data-model decision (where does "Managing Partner" come from?) before UI.
-5. **Chat visual restyle** — deliberately last / possibly skipped, given the known tension with the Chat→MLS migration timeline, and blocked on the encryption-badge decision above regardless.
-6. **Docs tab, compose sheet, presenting layout** — as scoped in `documents-tab-frontend-design.md`, sequenced after the panel shell (3) exists to hold it.
+1. **✅ Header content** — done 2026-08-11 (progress log §28). Balance icon + "main-dev LAW" wordmark (reused from `AppTopBar.tsx`), "Privileged & confidential" status. Session title/subtitle **not added** — no real data source without new plumbing; fabricating placeholder text would violate the standing "no fabricated data" rule.
+2. **✅ Tile pin-button + HOST-badge parity** — done 2026-08-11. Pin button now on every gallery-view tile (`RemoteGridTile` and the local tile), not just speaker mode + roster. HOST badge added to the local tile only when `role === "admin"` — **not** added to remote tiles, since host identity isn't reliably broadcast to every peer for every join order today (only `host-joined` on a rejoin carries it); a correct remote-tile HOST badge needs a backend broadcast change, out of scope for this frontend-only pass. Inline mic-mute icon was already present on the local tile before this session; not extended to remote tiles for the same reason (no remote mute-state signal exists today).
+3. **Unified Chat/People/Docs panel shell** — the real structural work. Blocks meaningful Docs-tab UI (nowhere to put it without the shell) and touches `ChatSidebar`'s and the roster's current mounting points in `SessionPage.tsx`. Not started.
+4. **People-tab role/title data** — needs a data-model decision (where does "Managing Partner" come from?) before UI. Not started.
+5. **Chat visual restyle** — deliberately last / possibly skipped, given the known tension with the Chat→MLS migration timeline, and blocked on the encryption-badge decision above regardless. Not started.
+6. **Docs tab, compose sheet, presenting layout** — as scoped in `documents-tab-frontend-design.md`, sequenced after the panel shell (3) exists to hold it. Not started.
 
-Not started: no components changed. This is the gap audit only, per the same "design pass before code" rule Phase 4 was already under.
+Verified (steps 1–2): `tsc -b` 16 (exact baseline, zero in `SessionPage.tsx`/`VideoConference.tsx`), eslint 6 errors/4 warnings (exact pre-existing baseline, none new), jest 206/211 (same 5 known failures). Not visually verified — no browser in this environment.

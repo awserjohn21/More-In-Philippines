@@ -18,6 +18,7 @@ import { roomTheme } from "../theme";
 import SettingsIcon from "@mui/icons-material/Settings";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import CheckCircleOutlinedIcon from "@mui/icons-material/CheckCircleOutlined";
+import BalanceIcon from "@mui/icons-material/Balance";
 import DeviceSettingsDialog from "./Video/DeviceSettingsDialog";
 
 import QuillEditor from "./Quill/QuillEditor";
@@ -455,23 +456,35 @@ function SessionPage() {
               flexShrink: 0,
               display: "flex",
               alignItems: "center",
-              gap: 1,
+              gap: 1.5,
               px: { xs: 2, sm: 3 },
               bgcolor: "background.paper",
               borderBottom: "1px solid",
               borderColor: "divider",
             }}
           >
-            <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
-              Session
+            <BalanceIcon sx={{ fontSize: 20, flexShrink: 0, color: "text.secondary" }} />
+            <Typography
+              sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: "0.85rem", letterSpacing: "0.1em", flexShrink: 0, display: { xs: "none", sm: "block" } }}
+            >
+              main-dev LAW
             </Typography>
             <Chip label={`Room ${room}`} size="small" />
             {isInCall && (
               <Chip label={formatElapsed(elapsedSeconds)} size="small" color="primary" variant="outlined" />
             )}
-            <Typography variant="caption" color="text.secondary" sx={{ ml: "auto" }}>
-              You: {username}
-            </Typography>
+
+            <Box sx={{ ml: "auto", display: "flex", alignItems: "center", gap: 2 }}>
+              <Box sx={{ display: { xs: "none", sm: "flex" }, alignItems: "center", gap: 0.75 }}>
+                <Box sx={{ width: 6, height: 6, borderRadius: "50%", bgcolor: "success.main", flexShrink: 0 }} />
+                <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
+                  Privileged &amp; confidential
+                </Typography>
+              </Box>
+              <Typography variant="caption" color="text.secondary">
+                You: {username}
+              </Typography>
+            </Box>
 
             {/* Lawyer's case-document picker. Lives in the header band because the
                 3-band shell is a flex column: as a direct child of the shell its

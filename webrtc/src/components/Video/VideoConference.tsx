@@ -128,9 +128,11 @@ interface RemoteGridTileProps {
   attachVideoRef: (id: string, el: HTMLVideoElement | null) => void;
   displayName: string;
   isActiveSpeaker: boolean;
+  isPinned: boolean;
+  onTogglePin: (peerId: string) => void;
 }
 
-const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isActiveSpeaker }: RemoteGridTileProps) => {
+const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isActiveSpeaker, isPinned, onTogglePin }: RemoteGridTileProps) => {
   const videoRef = useCallback(
     (el: HTMLVideoElement | null) => attachVideoRef(peerId, el),
     [peerId, attachVideoRef],
@@ -163,6 +165,15 @@ const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isActi
         opacity: isActiveSpeaker ? 1 : 0,
         transition: "opacity 150ms ease",
       }} />
+      <Tooltip title={isPinned ? "Unpin" : "Pin to speaker view"}>
+        <IconButton
+          size="small"
+          onClick={() => onTogglePin(peerId)}
+          sx={{ position: "absolute", top: 8, right: 8, zIndex: 3, bgcolor: "rgba(0,0,0,0.45)", color: isPinned ? "primary.light" : "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
+        >
+          {isPinned ? <PushPinIcon fontSize="small" /> : <PushPinOutlinedIcon fontSize="small" />}
+        </IconButton>
+      </Tooltip>
     </Box>
   );
 });
@@ -1425,6 +1436,11 @@ const VideoChat: React.FC<VideoChatProps> = ({
               <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
                 You · {displayName}
               </Typography>
+              {role === "admin" && (
+                <Typography variant="caption" sx={{ color: "warning.main", fontWeight: 700, ml: 0.25 }}>
+                  HOST
+                </Typography>
+              )}
             </NameBar>
             <Box sx={{
               position: "absolute", inset: 0, borderRadius: "inherit",
@@ -1433,6 +1449,15 @@ const VideoChat: React.FC<VideoChatProps> = ({
               opacity: activeSpeakers.has("__local__") ? 1 : 0,
               transition: "opacity 150ms ease",
             }} />
+            <Tooltip title={pinnedPeerId === localPeerId ? "Unpin" : "Pin to speaker view"}>
+              <IconButton
+                size="small"
+                onClick={() => setPinnedPeerId((prev) => (prev === localPeerId ? null : localPeerId))}
+                sx={{ position: "absolute", top: 8, right: 8, zIndex: 3, bgcolor: "rgba(0,0,0,0.45)", color: pinnedPeerId === localPeerId ? "primary.light" : "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
+              >
+                {pinnedPeerId === localPeerId ? <PushPinIcon fontSize="small" /> : <PushPinOutlinedIcon fontSize="small" />}
+              </IconButton>
+            </Tooltip>
           </Box>
 
           {/* Remote tiles */}
@@ -1443,6 +1468,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
               attachVideoRef={attachVideoRef}
               displayName={participants[peerId] || "Participant"}
               isActiveSpeaker={activeSpeakers.has(peerId)}
+              isPinned={pinnedPeerId === peerId}
+              onTogglePin={(id) => setPinnedPeerId((prev) => (prev === id ? null : id))}
             />
           ))}
         </Box>
