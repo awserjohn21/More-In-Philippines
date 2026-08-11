@@ -77,6 +77,7 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
   const [micLevel, setMicLevel] = useState(0);
   const [micTesting, setMicTesting] = useState(false);
   const [micTestPassed, setMicTestPassed] = useState(false);
+  const [micTestFailed, setMicTestFailed] = useState(false);
   const [micDevices, setMicDevices] = useState<MediaDeviceInfo[]>([]);
   const [cameraDevices, setCameraDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedMicId, setSelectedMicId] = useState("");
@@ -108,6 +109,11 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
     let cancelled = false;
     stopStream();
     setPermissionError(null);
+    // A device switch invalidates any prior test result — otherwise "Mic detected"
+    // stays displayed for a mic that was never actually tested.
+    setMicTesting(false);
+    setMicTestPassed(false);
+    setMicTestFailed(false);
 
     navigator.mediaDevices
       .getUserMedia({
@@ -197,12 +203,16 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
       setMicTestPassed(true);
       return;
     }
-    const timeout = setTimeout(() => setMicTesting(false), 4000);
+    const timeout = setTimeout(() => {
+      setMicTesting(false);
+      setMicTestFailed(true);
+    }, 4000);
     return () => clearTimeout(timeout);
   }, [micTesting, micLevel]);
 
   const handleTestMic = () => {
     setMicTestPassed(false);
+    setMicTestFailed(false);
     setMicTesting(true);
   };
 
@@ -330,6 +340,11 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
             <Typography variant="caption" sx={{ color: "rgba(251,243,234,0.7)" }}>Video</Typography>
           </Box>
         </Box>
+        {micTestFailed && (
+          <Typography variant="caption" color="error" sx={{ textAlign: "center" }}>
+            No sound detected — check your mic
+          </Typography>
+        )}
 
         <Box sx={{ display: "flex", gap: 2, width: "100%", maxWidth: 640, mt: 1.5 }}>
           <FormControl fullWidth sx={{ "& .MuiOutlinedInput-notchedOutline": { borderColor: "rgba(251,243,234,0.25)" } }}>
