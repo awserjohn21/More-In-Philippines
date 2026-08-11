@@ -278,3 +278,42 @@ export function buildTheme(mode: ThemeMode): Theme {
 
 export const lightTheme = buildTheme('light');
 export const darkTheme = buildTheme('dark');
+
+/** Conference room theme — always dark, scoped to SessionPage via a nested
+ *  ThemeProvider, independent of the app-wide light/dark toggle. */
+export const roomTheme = createTheme(darkTheme, {
+  palette: {
+    background: {
+      default: '#0B0F12',
+      paper: '#14181C',
+    },
+    text: {
+      primary: '#E7E2D9',
+      secondary: '#B9B4AA',
+      disabled: '#8A9299',
+    },
+    brand: {
+      ...darkTheme.palette.brand,
+      surface2: '#161B20',
+      surfaceRaise: '#1B242B',
+    },
+    success: {
+      main: '#5FA97F',
+      dark: '#3F8562',
+      light: 'rgba(95, 169, 127, 0.18)',
+      contrastText: '#0A140F',
+    },
+    error: {
+      main: '#C25B44',
+      dark: '#B0472F',
+      light: 'rgba(194, 91, 68, 0.18)',
+      contrastText: '#180B08',
+    },
+    warning: {
+      main: '#C9A75E',
+      dark: '#A9822F',
+      light: 'rgba(201, 167, 94, 0.18)',
+      contrastText: '#1A1400',
+    },
+  },
+});

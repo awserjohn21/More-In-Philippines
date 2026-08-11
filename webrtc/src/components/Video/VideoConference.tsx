@@ -17,7 +17,9 @@ import {
   DialogContent,
   DialogContentText,
   DialogActions,
+  useTheme,
 } from "@mui/material";
+import { alpha } from "@mui/material/styles";
 import MicIcon from "@mui/icons-material/Mic";
 import MicOffIcon from "@mui/icons-material/MicOff";
 import VideocamIcon from "@mui/icons-material/Videocam";
@@ -134,7 +136,7 @@ const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isActi
   return (
     <Box sx={{
       position: "relative", flex: "1 1 160px", minWidth: 0,
-      aspectRatio: "16/9", bgcolor: "grey.900", borderRadius: 2, overflow: "hidden",
+      aspectRatio: "16/9", bgcolor: "brand.surface2", borderRadius: 2, overflow: "hidden",
       animation: "tile-enter 320ms cubic-bezier(0.34,1.56,0.64,1)",
       "@keyframes tile-enter": {
         from: { opacity: 0, transform: "scale(0.94) translateY(6px)" },
@@ -148,7 +150,7 @@ const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isActi
         style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
       />
       <NameBar>
-        <Typography variant="body2" sx={{ color: "common.white", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+        <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
           {displayName}
         </Typography>
       </NameBar>
@@ -175,7 +177,7 @@ const ThumbnailTile = React.memo(({
   return (
     <Box sx={{
       position: "relative", flex: "0 0 clamp(90px, 13vw, 150px)", aspectRatio: "16/9",
-      bgcolor: "grey.900", borderRadius: 1.5, overflow: "hidden",
+      bgcolor: "brand.surface2", borderRadius: 1.5, overflow: "hidden",
       ...(isLocal ? { outline: "2px solid", outlineColor: "primary.main", outlineOffset: "1px" } : {}),
       transition: "opacity 240ms ease",
       ...(!isLocal ? {
@@ -193,13 +195,13 @@ const ThumbnailTile = React.memo(({
             <video ref={attachLocalVideo} autoPlay playsInline muted style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
           )}
           {isCameraOff && (
-            <Box sx={{ position: "absolute", inset: 0, bgcolor: "grey.900", display: "flex", alignItems: "center", justifyContent: "center" }}>
+            <Box sx={{ position: "absolute", inset: 0, bgcolor: "brand.surface2", display: "flex", alignItems: "center", justifyContent: "center" }}>
               <VideocamOffIcon sx={{ color: "text.disabled", fontSize: 20 }} />
             </Box>
           )}
           <NameBar small>
             {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: 12 }} />}
-            <Typography variant="caption" sx={{ color: "common.white", fontWeight: 700, fontSize: "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>You</Typography>
+            <Typography variant="caption" sx={{ color: "text.primary", fontWeight: 700, fontSize: "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>You</Typography>
           </NameBar>
         </>
       ) : (
@@ -210,7 +212,7 @@ const ThumbnailTile = React.memo(({
             style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
           />
           <NameBar small>
-            <Typography variant="caption" sx={{ color: "common.white", fontWeight: 700, fontSize: "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+            <Typography variant="caption" sx={{ color: "text.primary", fontWeight: 700, fontSize: "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
               {displayName}
             </Typography>
           </NameBar>
@@ -239,6 +241,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
   onLobbyStateChange,
   elapsedSeconds,
 }) => {
+  const theme = useTheme();
   const { room } = useParams();
 
   const {
@@ -1099,12 +1102,12 @@ const VideoChat: React.FC<VideoChatProps> = ({
           gap: 2,
         }}>
           <GavelIcon sx={{ fontSize: 56, color: "warning.light" }} />
-          <Typography variant="h5" sx={{ color: "common.white", fontWeight: 700, textAlign: "center" }}>
+          <Typography variant="h5" sx={{ color: "text.primary", fontWeight: 700, textAlign: "center" }}>
             This session has been officially ended.
           </Typography>
           <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-            <CircularProgress size={18} sx={{ color: "grey.400" }} />
-            <Typography variant="body2" sx={{ color: "grey.400" }}>Returning you now...</Typography>
+            <CircularProgress size={18} sx={{ color: "text.secondary" }} />
+            <Typography variant="body2" sx={{ color: "text.secondary" }}>Returning you now...</Typography>
           </Box>
         </Box>
       )}
@@ -1131,8 +1134,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
           bgcolor: "warning.main", borderRadius: 1.5,
           animation: "pulse-border 1.8s ease-in-out infinite",
           "@keyframes pulse-border": {
-            "0%, 100%": { boxShadow: "0 0 0 0 rgba(237,108,2,0.4)" },
-            "50%": { boxShadow: "0 0 0 6px rgba(237,108,2,0)" },
+            "0%, 100%": { boxShadow: `0 0 0 0 ${alpha(theme.palette.warning.main, 0.4)}` },
+            "50%": { boxShadow: `0 0 0 6px ${alpha(theme.palette.warning.main, 0)}` },
           },
         }}>
           <MeetingRoomIcon sx={{ color: "warning.contrastText", flexShrink: 0 }} />
@@ -1149,7 +1152,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
           {/* Main spotlight tile */}
           <Box ref={spotlightContainerRef} sx={{
             position: "relative", width: "100%", aspectRatio: "16/9",
-            bgcolor: "grey.900", borderRadius: 2, overflow: "hidden",
+            bgcolor: "brand.surface2", borderRadius: 2, overflow: "hidden",
             transition: "all 240ms ease",
           }}>
             <Tooltip title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}>
@@ -1158,7 +1161,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
                 onClick={toggleFullscreen}
                 sx={{
                   position: "absolute", top: "8px", right: "8px", zIndex: 3,
-                  bgcolor: "rgba(0,0,0,0.45)", color: "common.white",
+                  bgcolor: "rgba(0,0,0,0.45)", color: "text.primary",
                   "&:hover": { bgcolor: "rgba(0,0,0,0.7)" },
                 }}
               >
@@ -1179,7 +1182,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
                   <Box sx={{
                     position: "absolute", bottom: 8, right: 8,
                     width: 130, aspectRatio: "16/9",
-                    bgcolor: "grey.800", borderRadius: 1, overflow: "hidden",
+                    bgcolor: "brand.surfaceRaise", borderRadius: 1, overflow: "hidden",
                     boxShadow: "0 4px 12px rgba(0,0,0,0.5)",
                   }}>
                     <video
@@ -1191,7 +1194,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
                       <IconButton
                         size="small"
                         onClick={() => setShowSharePreview(false)}
-                        sx={{ position: "absolute", top: 2, right: 2, bgcolor: "rgba(0,0,0,0.5)", color: "common.white", p: 0.25, "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
+                        sx={{ position: "absolute", top: 2, right: 2, bgcolor: "rgba(0,0,0,0.5)", color: "text.primary", p: 0.25, "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
                       >
                         <CloseIcon sx={{ fontSize: 12 }} />
                       </IconButton>
@@ -1202,7 +1205,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
                     <IconButton
                       size="small"
                       onClick={() => setShowSharePreview(true)}
-                      sx={{ position: "absolute", bottom: 8, right: 8, bgcolor: "rgba(0,0,0,0.45)", color: "common.white", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
+                      sx={{ position: "absolute", bottom: 8, right: 8, bgcolor: "rgba(0,0,0,0.45)", color: "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
                     >
                       <VideocamIcon fontSize="small" />
                     </IconButton>
@@ -1211,7 +1214,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
                 <NameBar>
                   {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: 14 }} />}
-                  <Typography variant="body2" sx={{ color: "common.white", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+                  <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
                     Sharing screen · {displayName}
                   </Typography>
                 </NameBar>
@@ -1220,7 +1223,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
               // Remote peer is sharing — show their stream full-size
               <>
                 {isCameraLoading ? (
-                  <Skeleton variant="rectangular" sx={{ width: "100%", height: "100%", bgcolor: "grey.800" }} />
+                  <Skeleton variant="rectangular" sx={{ width: "100%", height: "100%", bgcolor: "brand.surfaceRaise" }} />
                 ) : (
                   <video
                     ref={spotlightVideoRef}
@@ -1229,7 +1232,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
                   />
                 )}
                 <NameBar>
-                  <Typography variant="body2" sx={{ color: "common.white", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+                  <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
                     {participants[spotlightPeerId] || "Participant"}'s screen
                   </Typography>
                 </NameBar>
@@ -1270,24 +1273,24 @@ const VideoChat: React.FC<VideoChatProps> = ({
         <Box sx={{ display: "flex", gap: 1 }}>
           <Box sx={{
             position: "relative", flex: 1, minWidth: 0, aspectRatio: "16/9",
-            bgcolor: "grey.900", borderRadius: 2, overflow: "hidden",
+            bgcolor: "brand.surface2", borderRadius: 2, overflow: "hidden",
           }}>
             {isFocusedLocal ? (
               <>
                 {isCameraLoading && (
-                  <Skeleton variant="rectangular" sx={{ position: "absolute", inset: 0, bgcolor: "grey.800", zIndex: 1 }} />
+                  <Skeleton variant="rectangular" sx={{ position: "absolute", inset: 0, bgcolor: "brand.surfaceRaise", zIndex: 1 }} />
                 )}
                 {localStreamReady && (
                   <video ref={attachLocalVideo} autoPlay playsInline muted style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
                 )}
                 {isCameraOff && (
-                  <Box sx={{ position: "absolute", inset: 0, bgcolor: "grey.900", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                  <Box sx={{ position: "absolute", inset: 0, bgcolor: "brand.surface2", display: "flex", alignItems: "center", justifyContent: "center" }}>
                     <VideocamOffIcon sx={{ color: "text.disabled", fontSize: 32 }} />
                   </Box>
                 )}
                 <NameBar>
                   {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: 14 }} />}
-                  <Typography variant="body2" sx={{ color: "common.white", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+                  <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
                     You · {displayName}
                   </Typography>
                 </NameBar>
@@ -1300,7 +1303,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
                   style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
                 />
                 <NameBar>
-                  <Typography variant="body2" sx={{ color: "common.white", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+                  <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
                     {participants[focusedPeerId] || "Participant"}
                   </Typography>
                 </NameBar>
@@ -1318,7 +1321,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
                 <IconButton
                   size="small"
                   onClick={() => setPinnedPeerId(null)}
-                  sx={{ position: "absolute", top: 8, right: 8, zIndex: 3, bgcolor: "rgba(0,0,0,0.45)", color: "common.white", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
+                  sx={{ position: "absolute", top: 8, right: 8, zIndex: 3, bgcolor: "rgba(0,0,0,0.45)", color: "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
                 >
                   <PushPinIcon fontSize="small" />
                 </IconButton>
@@ -1356,23 +1359,23 @@ const VideoChat: React.FC<VideoChatProps> = ({
           {/* Local tile */}
           <Box sx={{
             position: "relative", flex: "1 1 160px", minWidth: 0,
-            aspectRatio: "16/9", bgcolor: "grey.900", borderRadius: 2, overflow: "hidden",
+            aspectRatio: "16/9", bgcolor: "brand.surface2", borderRadius: 2, overflow: "hidden",
             outline: "2px solid", outlineColor: "primary.main", outlineOffset: "2px",
           }}>
             {isCameraLoading && (
-              <Skeleton variant="rectangular" sx={{ position: "absolute", inset: 0, bgcolor: "grey.800", zIndex: 1 }} />
+              <Skeleton variant="rectangular" sx={{ position: "absolute", inset: 0, bgcolor: "brand.surfaceRaise", zIndex: 1 }} />
             )}
             {localStreamReady && (
               <video ref={attachLocalVideo} autoPlay playsInline muted style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
             )}
             {isCameraOff && (
-              <Box sx={{ position: "absolute", inset: 0, bgcolor: "grey.900", display: "flex", alignItems: "center", justifyContent: "center" }}>
+              <Box sx={{ position: "absolute", inset: 0, bgcolor: "brand.surface2", display: "flex", alignItems: "center", justifyContent: "center" }}>
                 <VideocamOffIcon sx={{ color: "text.disabled", fontSize: 32 }} />
               </Box>
             )}
             <NameBar>
               {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: 14 }} />}
-              <Typography variant="body2" sx={{ color: "common.white", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+              <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
                 You · {displayName}
               </Typography>
             </NameBar>
@@ -1423,13 +1426,13 @@ const VideoChat: React.FC<VideoChatProps> = ({
         {/* Icon buttons + quality dot — flex:1 on mobile spreads them evenly (Fitts's Law). */}
         <Box sx={{ display: "flex", gap: 1, alignItems: "center", flex: { xs: 1, sm: 0 }, justifyContent: { xs: "space-around", sm: "flex-start" } }}>
           <Tooltip title={isMuted ? "Unmute" : "Mute"}>
-            <IconButton onClick={toggleMute} size="medium" sx={{ color: isMuted ? "error.main" : "text.primary", bgcolor: isMuted ? "error.light" : "grey.100", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isMuted ? "error.light" : "grey.200" } }}>
+            <IconButton onClick={toggleMute} size="medium" sx={{ color: isMuted ? "error.main" : "text.primary", bgcolor: isMuted ? "error.light" : "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isMuted ? "error.light" : "action.selected" } }}>
               {isMuted ? <MicOffIcon /> : <MicIcon />}
             </IconButton>
           </Tooltip>
 
           <Tooltip title={isCameraOff ? "Turn camera on" : "Turn camera off"}>
-            <IconButton onClick={toggleCamera} size="medium" sx={{ color: isCameraOff ? "error.main" : "text.primary", bgcolor: isCameraOff ? "error.light" : "grey.100", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isCameraOff ? "error.light" : "grey.200" } }}>
+            <IconButton onClick={toggleCamera} size="medium" sx={{ color: isCameraOff ? "error.main" : "text.primary", bgcolor: isCameraOff ? "error.light" : "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isCameraOff ? "error.light" : "action.selected" } }}>
               {isCameraOff ? <VideocamOffIcon /> : <VideocamIcon />}
             </IconButton>
           </Tooltip>
@@ -1438,7 +1441,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
             <IconButton
               onClick={isSharingScreen ? stopScreenShare : () => setShowAudioPrompt(true)}
               size="medium"
-              sx={{ color: isSharingScreen ? "primary.main" : "text.primary", bgcolor: isSharingScreen ? "primary.light" : "grey.100", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isSharingScreen ? "primary.light" : "grey.200" } }}
+              sx={{ color: isSharingScreen ? "primary.main" : "text.primary", bgcolor: isSharingScreen ? "primary.light" : "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isSharingScreen ? "primary.light" : "action.selected" } }}
             >
               {isSharingScreen ? <StopScreenShareIcon /> : <ScreenShareIcon />}
             </IconButton>
@@ -1451,7 +1454,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
               <IconButton
                 onClick={() => setLayoutMode((m) => (m === "gallery" ? "speaker" : "gallery"))}
                 size="medium"
-                sx={{ color: "text.primary", bgcolor: "grey.100", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: "grey.200" } }}
+                sx={{ color: "text.primary", bgcolor: "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: "action.selected" } }}
               >
                 {layoutMode === "gallery" ? <ViewSidebarIcon /> : <GridViewIcon />}
               </IconButton>
@@ -1459,7 +1462,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
           )}
 
           <Tooltip title="Device settings">
-            <IconButton onClick={() => setShowSettings(true)} size="medium" sx={{ color: "text.primary", bgcolor: "grey.100", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: "grey.200" } }}>
+            <IconButton onClick={() => setShowSettings(true)} size="medium" sx={{ color: "text.primary", bgcolor: "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: "action.selected" } }}>
               <SettingsIcon />
             </IconButton>
           </Tooltip>

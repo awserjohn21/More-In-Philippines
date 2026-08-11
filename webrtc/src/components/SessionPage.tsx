@@ -11,7 +11,10 @@ import {
   DialogTitle,
   TextField,
   Typography,
+  ThemeProvider,
+  CssBaseline,
 } from "@mui/material";
+import { roomTheme } from "../theme";
 import SettingsIcon from "@mui/icons-material/Settings";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import CheckCircleOutlinedIcon from "@mui/icons-material/CheckCircleOutlined";
@@ -311,13 +314,15 @@ function SessionPage() {
   }, [room]);
 
   return (
+    <ThemeProvider theme={roomTheme}>
+    <CssBaseline />
     <>
       {/* Loading spinner — shown while verifying auth or checking room capacity */}
       {role !== "admin" && (clientAuthStatus === "pending" || isCheckingCapacity) && (
         <Box sx={{
           position: "fixed", inset: 0, zIndex: 2000,
           display: "flex", alignItems: "center", justifyContent: "center",
-          bgcolor: "grey.900",
+          bgcolor: "background.default",
         }}>
           <LinearProgress sx={{ width: "40%", borderRadius: 1 }} />
         </Box>
@@ -439,7 +444,7 @@ function SessionPage() {
           className={`session-shell ${isChatOpen ? "session-shell--chat-open" : ""}`}
           // Fixed 3-band room shell (header / body / controls) — the room never
           // scrolls as a page; overflow is owned by the body band below.
-          sx={{ position: "fixed", inset: 0, display: "flex", flexDirection: "column", overflow: "hidden", bgcolor: "grey.50" }}
+          sx={{ position: "fixed", inset: 0, display: "flex", flexDirection: "column", overflow: "hidden", bgcolor: "background.default" }}
         >
           <ChatSidebar userName={username} onOpenChange={setIsChatOpen} forceOpen={chatForceOpen} />
 
@@ -520,7 +525,7 @@ function SessionPage() {
       {role !== "admin" && (clientLobbyState === "waiting" || clientLobbyState === "denied" || clientLobbyState === "full") && (
         <Box sx={{
           position: "fixed", inset: 0, zIndex: 2000,
-          bgcolor: "grey.900",
+          bgcolor: "background.default",
           display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
           gap: 3, p: 4,
         }}>
@@ -528,14 +533,14 @@ function SessionPage() {
             <>
               <LinearProgress sx={{ width: "50%", borderRadius: 1, mb: 1 }} />
               <Box sx={{ textAlign: "center" }}>
-                <Typography variant="h5" sx={{ color: "common.white", fontWeight: 700, mb: 1 }}>
+                <Typography variant="h5" sx={{ color: "text.primary", fontWeight: 700, mb: 1 }}>
                   Waiting for admission
                 </Typography>
-                <Typography variant="body1" sx={{ color: "grey.400" }}>
+                <Typography variant="body1" sx={{ color: "text.secondary" }}>
                   The lawyer will let you in shortly.
                 </Typography>
               </Box>
-              <Chip label={`Room ${room}`} size="small" sx={{ color: "grey.400", borderColor: "grey.600" }} variant="outlined" />
+              <Chip label={`Room ${room}`} size="small" sx={{ color: "text.secondary", borderColor: "text.disabled" }} variant="outlined" />
             </>
           ) : clientLobbyState === "full" ? (
             <>
@@ -543,10 +548,10 @@ function SessionPage() {
                 Session is full
               </Typography>
               <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
-                <Chip label={`Room ${room}`} size="small" variant="outlined" sx={{ color: "grey.400", borderColor: "grey.600" }} />
+                <Chip label={`Room ${room}`} size="small" variant="outlined" sx={{ color: "text.secondary", borderColor: "text.disabled" }} />
                 <Chip label={`${roomUserCount} / 5`} size="small" color="warning" sx={{ fontWeight: 700 }} />
               </Box>
-              <Typography variant="body1" sx={{ color: "grey.400", textAlign: "center" }}>
+              <Typography variant="body1" sx={{ color: "text.secondary", textAlign: "center" }}>
                 This session has reached its maximum capacity.
               </Typography>
               <Button
@@ -563,7 +568,7 @@ function SessionPage() {
               <Typography variant="h5" sx={{ color: "error.main", fontWeight: 700 }}>
                 Entry denied
               </Typography>
-              <Typography variant="body1" sx={{ color: "grey.400", textAlign: "center" }}>
+              <Typography variant="body1" sx={{ color: "text.secondary", textAlign: "center" }}>
                 You were not admitted to this session.
               </Typography>
               <Button
@@ -579,6 +584,7 @@ function SessionPage() {
         </Box>
       )}
     </>
+    </ThemeProvider>
   );
 }
 

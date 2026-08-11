@@ -570,14 +570,14 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
               position: "relative",
               width: "100%",
               aspectRatio: "16/9",
-              bgcolor: "grey.900",
+              bgcolor: "brand.surface2",
               borderRadius: 2,
               overflow: "hidden",
               mb: 1.5,
             }}
           >
             {isPreviewLoading && (
-              <Skeleton variant="rectangular" sx={{ width: "100%", height: "100%", bgcolor: "grey.800" }} />
+              <Skeleton variant="rectangular" sx={{ width: "100%", height: "100%", bgcolor: "brand.surfaceRaise" }} />
             )}
             {previewError && !isPreviewLoading && (
               <Box sx={{ p: 2 }}>
