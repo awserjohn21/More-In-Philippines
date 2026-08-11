@@ -183,7 +183,13 @@ jobs:
       # PATH by default even though it's installed. Adding it via $GITHUB_PATH makes every
       # later step in this job see it, regardless of the runner's own service environment.
       - name: Ensure cargo/rustup are on PATH
-        run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+        run: |
+          echo "HOME resolves to: $HOME"
+          ls -la "$HOME/.cargo/bin" 2>&1 || echo "nothing at \$HOME/.cargo/bin"
+          # Fall back to the known install location on this server regardless of what $HOME
+          # is in this job's environment, so this is fixed either way, not just diagnosed.
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          echo "~/.cargo/bin" >> "$GITHUB_PATH"
 
       - name: Install pinned Rust toolchain + components
         run: rustup show
@@ -261,7 +267,13 @@ jobs:
       # Same PATH gap as code-quality: the runner's systemd service doesn't source
       # .bashrc/.profile, so ~/.cargo/bin isn't on PATH by default even though it's installed.
       - name: Ensure cargo/rustup are on PATH
-        run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+        run: |
+          echo "HOME resolves to: $HOME"
+          ls -la "$HOME/.cargo/bin" 2>&1 || echo "nothing at \$HOME/.cargo/bin"
+          # Fall back to the known install location on this server regardless of what $HOME
+          # is in this job's environment, so this is fixed either way, not just diagnosed.
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          echo "~/.cargo/bin" >> "$GITHUB_PATH"
 
       - name: Add wasm32 target
         run: rustup target add wasm32-unknown-unknown
