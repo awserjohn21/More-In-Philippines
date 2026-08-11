@@ -178,6 +178,13 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev
         # the openssl crate needs these headers to compile
 
+      # The self-hosted runner's systemd service doesn't source .bashrc/.profile the way an
+      # interactive shell does, so ~/.cargo/bin (where rustup/cargo actually live) isn't on
+      # PATH by default even though it's installed. Adding it via $GITHUB_PATH makes every
+      # later step in this job see it, regardless of the runner's own service environment.
+      - name: Ensure cargo/rustup are on PATH
+        run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
       - name: Install pinned Rust toolchain + components
         run: rustup show
         # reads rust-toolchain.toml -> installs the pinned toolchain + rustfmt + clippy
@@ -250,6 +257,11 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      # Same PATH gap as code-quality: the runner's systemd service doesn't source
+      # .bashrc/.profile, so ~/.cargo/bin isn't on PATH by default even though it's installed.
+      - name: Ensure cargo/rustup are on PATH
+        run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - name: Add wasm32 target
         run: rustup target add wasm32-unknown-unknown
