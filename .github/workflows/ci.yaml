@@ -117,7 +117,6 @@ jobs:
           AUTODRAFTER_SECRET=${{ secrets.AUTODRAFTER_SECRET }}
           CHAT_ENCRYPTION_KEY=${{ secrets.CHAT_ENCRYPTION_KEY || '0000000000000000000000000000000000000000000000000000000000000000' }}
           EOF
-
       - name: Run integration tests (${{ matrix.collection }})
         env:
           COLLECTION_FILE: ${{ matrix.collection }}
