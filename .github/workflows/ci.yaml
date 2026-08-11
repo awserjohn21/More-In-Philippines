@@ -137,6 +137,17 @@ jobs:
             --abort-on-container-exit \
             --exit-code-from newman
 
+      # `docker compose up` stopping containers on exit does NOT remove the network it
+      # created -- on a shared self-hosted host, those pile up across every run (confirmed:
+      # exhausted Docker's entire address pool once already, "all predefined address pools
+      # have been fully subnetted"). `if: always()` so this runs even when the tests fail,
+      # since a failed leg leaks its network exactly the same as a passing one.
+      - name: Tear down this leg's Compose stack
+        if: always()
+        env:
+          COMPOSE_PROJECT_NAME: ci-${{ github.run_id }}-${{ strategy.job-index }}
+        run: cd webrtc && docker compose down -v --remove-orphans
+
   # Fast static analysis. Needs a throwaway DB solely to regenerate the sqlx
   # offline query cache -- no application code runs against it.
   code-quality:
