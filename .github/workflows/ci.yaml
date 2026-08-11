@@ -148,7 +148,9 @@ jobs:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: postgres
         ports:
-          - 5432:5432
+          - 5432/tcp   # let Docker pick a free host port -- this machine already runs a real
+                       # Postgres server on 5432 for other work, so a hardcoded 5432:5432 here
+                       # collides with it instead of the throwaway CI container ever starting
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 10s
@@ -156,7 +158,8 @@ jobs:
           --health-retries 5
 
     env:
-      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      DATABASE_URL: postgres://postgres:postgres@localhost:${{ job.services.postgres.ports['5432'] }}/postgres
+      PGPORT: ${{ job.services.postgres.ports['5432'] }}   # so the bare `psql -h localhost` calls below also hit the right port
 
     steps:
       - name: Checkout repository
