@@ -406,6 +406,18 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
               </Alert>
             )}
 
+            {(latest.processing_state === "queued" || latest.processing_state === "running") ? (
+              <Alert severity="info" icon={<CircularProgress size={18} />} sx={{ mb: 2 }}>
+                Your affidavit is still being reviewed by our automated screening — this usually takes a
+                few moments. No action needed; check back shortly.
+              </Alert>
+            ) : latest.processing_state === "failed" ? (
+              <Alert severity="warning" sx={{ mb: 2 }}>
+                Automated screening couldn't complete for this submission. A Super Admin will still
+                review it manually.
+              </Alert>
+            ) : null}
+
             <Stack spacing={2}>
               <Box>
                 <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 0.5, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5 }}>
