@@ -27,6 +27,8 @@ declare module '@mui/material/styles' {
       /** Fourth-tier, raised above surface2 (brief's --surface-raise) — used
        * for e.g. an action bar sitting on top of an already-tinted card. */
       surfaceRaise: string;
+      /** Muted sage surface for pro-bono/community panels (Lawyer View Gain tab). */
+      sage: string;
     };
   }
   interface PaletteOptions {
@@ -47,6 +49,7 @@ declare module '@mui/material/styles' {
       goldBright: string;
       surface2: string;
       surfaceRaise: string;
+      sage: string;
     };
   }
 }
@@ -184,6 +187,7 @@ export function buildTheme(mode: ThemeMode): Theme {
             goldBright: '#E7B84F',
             surface2: '#1C3138',
             surfaceRaise: '#274149',
+            sage: '#1F2A24',       // pro-bono/community surface
           }
         : {
             desk: '#E2D2BF',       // outermost ground
@@ -193,6 +197,7 @@ export function buildTheme(mode: ThemeMode): Theme {
             goldBright: '#E7B84F',
             surface2: '#F1E5D8',
             surfaceRaise: '#EBDCCB',
+            sage: '#DDE4D3',       // pro-bono/community surface
           },
     },
 
