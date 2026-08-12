@@ -57,9 +57,9 @@ const downloadDoc = (doc: SessionDoc) => {
  * Session-scoped documents for the room panel's Docs tab.
  *
  * Backed by a Yjs array so every participant sees the same list — the same
- * transport chat uses. NOTE: the doc name is the room id, so this inherits the
- * known cross-session retention issue documented in docs/session-isolation-fix.md;
- * these are session documents by intent, not yet by enforcement.
+ * transport chat uses. NOTE: the doc name is the room id, so documents persist
+ * across sessions in the same room; they are session documents by intent, not
+ * yet by enforcement.
  */
 export default function SessionDocuments({ userName, presentedId, onPresentChange }: SessionDocumentsProps) {
   const { room } = useParams();
