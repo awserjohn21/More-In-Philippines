@@ -187,7 +187,7 @@ export function buildTheme(mode: ThemeMode): Theme {
             goldBright: '#E7B84F',
             surface2: '#1C3138',
             surfaceRaise: '#274149',
-            sage: '#1F2A24',       // pro-bono/community surface
+            sage: '#1A342B',       // pro-bono/community surface
           }
         : {
             desk: '#E2D2BF',       // outermost ground
