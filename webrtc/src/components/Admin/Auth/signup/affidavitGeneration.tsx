@@ -4,7 +4,7 @@ import { jsPDF } from "jspdf";
 import {
     Box, Typography, Button, Stack, LinearProgress,
     TextField, CircularProgress, Alert, AlertTitle, Divider, Fade,
-    Stepper, Step, StepLabel, Card, CardContent,
+    Stepper, Step, StepLabel, Card, CardContent, Autocomplete,
 } from "@mui/material";
 import UploadFileIcon from "@mui/icons-material/UploadFile";
 import DownloadIcon from "@mui/icons-material/Download";
@@ -19,7 +19,7 @@ import { API_URL } from "../../../../config/api";
 
 import { SignupProps } from "../../../Props/SignupProps";
 
-import { COUNTRIES } from "../../../Utils/countries";
+import { COUNTRIES, CountryOption } from "../../../Utils/countries";
 import { useAffidavitState, useIdState } from "../../../States/AuthStates";
 import { uploadAffidavitFile, createAffidavitSubmission } from "../../../Screening/affidavitApi";
 import { extractApiError } from "../../../Utils/apiClient";
@@ -473,15 +473,25 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
                 {phase === "form" && (
                     <Stack spacing={2.5}>
                         <Box sx={{ display: "flex", alignItems: "center", gap: 1, p: 1.5, bgcolor: "grey.50", borderRadius: 2 }}>
-                            {COUNTRIES.find(c => c.label === formData.country)?.flag && (
-                                <span style={{ fontSize: "1.3em", lineHeight: 1 }}>
-                                    {COUNTRIES.find(c => c.label === formData.country)?.flag}
-                                </span>
-                            )}
                             <Typography variant="body2">
-                                {formData.fullName || "—"} · {formData.country || "—"}
+                                {formData.fullName || "—"}
                             </Typography>
                         </Box>
+
+                        <Autocomplete<CountryOption>
+                            options={COUNTRIES}
+                            value={COUNTRIES.find(c => c.label === formData.country) ?? null}
+                            onChange={(_, val) => setFormData("country", val?.label ?? "")}
+                            getOptionLabel={(opt) => opt.label}
+                            isOptionEqualToValue={(opt, val) => opt.label === val.label}
+                            renderOption={(props, opt) => (
+                                <li {...props} key={opt.label}>
+                                    <span style={{ marginRight: 8, fontSize: "1.2em" }}>{opt.flag}</span>
+                                    {opt.label}
+                                </li>
+                            )}
+                            renderInput={(params) => <TextField {...params} label="Country" size="small" fullWidth />}
+                        />
 
                         <TextField
                             label="Address"

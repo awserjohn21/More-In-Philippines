@@ -52,6 +52,7 @@ function Profile() {
     const [banner, setBanner] = useState<string | null>(null);
     const [bannerPreview, setBannerPreview] = useState<string | null>(null);
     const [address, setAddress] = useState<string>("");
+    const [country, setCountry] = useState<string>("");
     const [consultationFee, setConsultationFee] = useState<number | null>(null);
     const [practiceAreas, setPracticeAreas] = useState<string[]>([]);
 
@@ -84,6 +85,7 @@ function Profile() {
                 setBio(metadata?.about || "");
                 setLnUrl(metadata?.lud16 || "");
                 setAddress(metadata?.address || "");
+                setCountry(metadata?.country || "");
                 setName(username);
                 setPicture(profilePic);
                 setPreview(profilePic);
@@ -218,10 +220,12 @@ function Profile() {
                                 setBannerPreview={setBannerPreview}
                                 address={address}
                                 setAddress={setAddress}
+                                country={country}
                                 npub={npub}
                                 isLawyer={isLawyer}
                                 practiceAreas={practiceAreas}
                                 setPracticeAreas={setPracticeAreas}
+                                isUnverifiedLawyer={isRestrictedLawyer}
                             />
                         )}
                         {activeTab === 1 && <NostrSettings />}

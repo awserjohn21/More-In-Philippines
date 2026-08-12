@@ -1,4 +1,5 @@
 import { useState, useRef, ChangeEvent, FormEvent } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   Box,
   Typography,
@@ -18,9 +19,13 @@ import { API_URL } from "../../../config/api";
 import { publishMetadata } from "../../Utils/NostrUtilsMan";
 import { publishMetadataExtension } from "../../Utils/NostrUtilsExt";
 import { uploadMedia } from "../../Utils/mediaUpload";
-import { getNamespacedAccountInfo } from "../../Utils/AuthContext";
+import { getNamespacedAccountInfo, clearNamespacedAccountInfo } from "../../Utils/AuthContext";
+import { useLoginState, useTokenState } from "../../States/AuthStates";
 import { useNostrState } from "../../States/NostrStates";
 import { showAlert } from "../../Utils/AlertContext";
+import { clearChatCache } from "../../Utils/chatCache";
+import { clearMlsStateCache } from "../../Utils/mlsStateCache";
+import { resetSharedMlsEngine } from "../../Utils/mlsEngineShared";
 import { PRACTICE_AREAS } from "../../../constants/practiceAreas";
 
 interface Props {
@@ -40,10 +45,14 @@ interface Props {
   setBio: (v: string) => void;
   address: string;
   setAddress: (v: string) => void;
+  /** Read-only here: set at signup or via the affidavit form, not editable in this tab. Included in publish calls so saving the profile doesn't wipe it. */
+  country: string;
   npub: string;
   isLawyer: boolean;
   practiceAreas: string[];
   setPracticeAreas: (v: string[]) => void;
+  /** True while the lawyer hasn't been approved yet (pending/rejected/needs verification). */
+  isUnverifiedLawyer?: boolean;
 }
 
 const defaultProfilePic = "https://i.pinimg.com/736x/90/05/ef/9005ef6f70bb2a49db4c7c60e0185d3e.jpg";
@@ -66,11 +75,14 @@ export default function AccountSettings({
   lnUrl,
   address,
   setAddress,
+  country,
   npub,
   isLawyer,
   practiceAreas,
   setPracticeAreas,
+  isUnverifiedLawyer,
 }: Props) {
+  const navigate = useNavigate();
   const { serverType } = useNostrState();
   const [file, setFile] = useState<File | null>(null);
   const [bannerFile, setBannerFile] = useState<File | null>(null);
@@ -80,6 +92,26 @@ export default function AccountSettings({
     navigator.clipboard.writeText(npub);
     setNpubCopied(true);
     setTimeout(() => setNpubCopied(false), 1500);
+  };
+
+  /** Calls logout API and navigates to /admin. Same logic as AdminMain.tsx's onLogout. */
+  const onLogout = async () => {
+    const loggedOutNpub = useTokenState.getState().npub;
+    try {
+      await api.post(`/api/logout`, {}, { withCredentials: true });
+    } catch (error) {
+      console.error("Logout failed:", error);
+    } finally {
+      useLoginState.getState().clearFormData();
+      useTokenState.getState().clearAccessToken();
+      useTokenState.getState().setAuthContext(null);
+      clearNamespacedAccountInfo("lawyer");
+      localStorage.removeItem("accountInfo");
+      if (loggedOutNpub) void clearChatCache(loggedOutNpub);
+      if (loggedOutNpub) void clearMlsStateCache(loggedOutNpub);
+      resetSharedMlsEngine();
+      navigate("/admin");
+    }
   };
 
   const profileInputRef = useRef<HTMLInputElement>(null);
@@ -147,6 +179,7 @@ export default function AccountSettings({
           profilePicture: uploadedUrl || undefined,
           banner: uploadedBanner || undefined,
           address,
+          country: country || undefined,
           geohash: geocode?.data.geohash,
           label: geocode?.data.label,
           specialization: isLawyer ? practiceAreas : undefined,
@@ -159,6 +192,7 @@ export default function AccountSettings({
           profilePicture: uploadedUrl || undefined,
           banner: uploadedBanner || undefined,
           address,
+          country: country || undefined,
           geohash: geocode?.data.geohash,
           label: geocode?.data.label,
           specialization: isLawyer ? practiceAreas : undefined,
@@ -265,6 +299,14 @@ export default function AccountSettings({
           fullWidth
           size="small"
         />
+        <TextField
+          label="Country"
+          value={country || "Not set"}
+          fullWidth
+          size="small"
+          slotProps={{ input: { readOnly: true } }}
+          helperText="Set during signup or the affidavit step — not editable here."
+        />
         {isLawyer && (
           <Autocomplete
             multiple
@@ -335,6 +377,19 @@ export default function AccountSettings({
         >
           Update Profile
         </Button>
+
+        {isUnverifiedLawyer && (
+          <Button
+            variant="outlined"
+            color="error"
+            size="large"
+            fullWidth
+            onClick={onLogout}
+            sx={{ textTransform: "none", fontWeight: 600 }}
+          >
+            Logout
+          </Button>
+        )}
       </Stack>
     </Box>
   );

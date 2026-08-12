@@ -150,6 +150,34 @@ pub async fn require_approved_lawyer_role(
     next.call(req).await.map(|res| res.map_into_boxed_body())
 }
 
+/// `middleware::from_fn` guard for scopes that require only lawyer *role*, not approval.
+///
+/// Use this for routes that edit ordinary profile data a lawyer should be able to
+/// touch before Super Admin approval (e.g. practice areas) — per AD-78, a pending
+/// lawyer keeps end-user access plus affidavit submission/status, but isn't meant
+/// to be locked out of editing their own basic profile fields. For anything
+/// earning/booking/dashboard-related, use `require_approved_lawyer_role` instead.
+///
+/// Must be registered *before* `bearer_auth_middleware` in `.wrap()` order, same as
+/// `require_approved_lawyer_role`.
+pub async fn require_lawyer_role(
+    req: actix_web::dev::ServiceRequest,
+    next: actix_web::middleware::Next<impl actix_web::body::MessageBody + 'static>,
+) -> Result<actix_web::dev::ServiceResponse<actix_web::body::BoxBody>, actix_web::Error> {
+    let claims = match claims_from_req(req.request()) {
+        Ok(c) => c,
+        Err(e) => return Ok(req.into_response(e.error_response()).map_into_boxed_body()),
+    };
+
+    if claims.role != "lawyer" {
+        warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] lawyer access denied (wrong role)");
+        let resp = ApiError::Forbidden("Lawyer access required".into()).error_response();
+        return Ok(req.into_response(resp).map_into_boxed_body());
+    }
+
+    next.call(req).await.map(|res| res.map_into_boxed_body())
+}
+
 /// Verifies a lawyer login request.
 ///
 /// Similar to client login, but assigns the "lawyer" role. If the user is not

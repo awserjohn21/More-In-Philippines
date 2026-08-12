@@ -26,7 +26,7 @@ use crate::components::websockets::video_conference::{ws_index, get_room_occupan
 use crate::components::websockets::chat::{ws_dm, ChatManager};
 use crate::components::authentication::global_auth::{get_challenge, logout_user, register_user, verify_bearer, refresh_token, bearer_auth_middleware, jwt_secret};
 use crate::components::authentication::client_auth::verify_login;
-use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promote_user, verify_id, sign_lawyer, require_approved_lawyer_role};
+use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promote_user, verify_id, sign_lawyer, require_approved_lawyer_role, require_lawyer_role};
 use crate::components::authentication::chat_auth::require_chat_participant;
 use crate::components::authentication::super_admin_auth::{verify_super_admin_login, require_super_admin_role, require_super_admin_or_paralegal};
 use crate::components::authentication::tech_admin_auth::verify_tech_admin_login;
@@ -680,7 +680,7 @@ async fn main() -> std::io::Result<()> {
                         )
                         .service(
                             web::scope("/user/practice_areas")
-                                .wrap(from_fn(require_approved_lawyer_role))
+                                .wrap(from_fn(require_lawyer_role))
                                 .route("", web::put().to(update_practice_areas))
                         )
                         .route("/rooms", web::get().to(get_rooms))
