@@ -313,22 +313,27 @@ const ParalegalsResourceView: React.FC<{ myUserId: number | null }> = ({ myUserI
   const [showDeleteModal, setShowDeleteModal] = useState(false);
 
   const load = async () => {
+    // Fetched independently, not via Promise.all: a failure in one (e.g. calendar_events
+    // schema drift on a DB missing migrations 048/049) must not blank out the other — the
+    // paralegal roster and the event list are unrelated data sources, and coupling them here
+    // previously made "no paralegals found" the visible symptom of an events-fetch 500.
+    setLoading(true);
     try {
-      setLoading(true);
-      const [paralegals, data] = await Promise.all([
-        fetchParalegalResources(),
-        fetchAdminCalendarEvents("all"),
-      ]);
-      setResources(paralegals);
+      setResources(await fetchParalegalResources());
+    } catch (err) {
+      console.error("[AdminCalendar] Failed to load paralegal resources:", err);
+      showAlert("Could not load the paralegal roster. Please refresh to try again.", "warning");
+      setResources([]);
+    }
+    try {
+      const data = await fetchAdminCalendarEvents("all");
       setRows(data.filter((r) => r.status !== "cancelled"));
     } catch (err) {
-      console.error("[AdminCalendar] Failed to load paralegals view:", err);
-      showAlert("Could not load the paralegals schedule. Please refresh to try again.", "warning");
-      setResources([]);
+      console.error("[AdminCalendar] Failed to load paralegal calendar events:", err);
+      showAlert("Could not load the paralegals' calendar events. Please refresh to try again.", "warning");
       setRows([]);
-    } finally {
-      setLoading(false);
     }
+    setLoading(false);
   };
 
   useEffect(() => {

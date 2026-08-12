@@ -14,7 +14,7 @@ import { useTabPermissionState } from "../States/TabPermissionStates";
 import { clearNamespacedAccountInfo, getActiveAuthContext, AuthContextRole } from "../Utils/AuthContext";
 import PendingLawyersList from "./LawyerOnboarding/PendingLawyersList";
 import PendingScreeningsList from "./IndigencyScreening/PendingScreeningsList";
-import LawyerScheduleOverview from "../Admin/Calendar/LawyerScheduleOverview";
+import AdminCalendar from "../Admin/Calendar/AdminCalendar";
 import CreateInvitePage from "./Accounts/CreateInvitePage";
 import AccountRosterPanel from "./Accounts/AccountRosterPanel";
 import ServerLogsPage from "./ServerLogs/ServerLogsPage";
@@ -29,7 +29,7 @@ import { TAB_ORDER, TAB_META, TabKey } from "./tabCatalog";
 const TAB_RENDERERS: Record<TabKey, () => React.ReactNode> = {
   lawyers: () => <PendingLawyersList />,
   certifications: () => <PendingScreeningsList />,
-  schedule: () => <LawyerScheduleOverview />,
+  schedule: () => <AdminCalendar />,
   // Invite creation + removal/deactivation live under the same tab: both are Super-Admin-only
   // privilege-delegation actions (creating an account vs. revoking one).
   accounts: () => (

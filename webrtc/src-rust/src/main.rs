@@ -76,11 +76,13 @@ use crate::components::database::database_admin::{
     approve_request, fetch_approvals, get_data, get_user_info, get_user_room, reject_request,
 };
 use crate::components::database::database_query::{
-    add_booked_slot, add_unavailable_slot, cancel_unavailable_slot, confirm_booking,
-    decline_booking, get_all_unavailable_slots, get_approved_lawyers_resources, get_booking_by_id,
-    get_lawyer_unavailable_slots, get_lawyers, get_my_bookings, get_my_unavailable_slots,
-    get_rooms, get_user_bookings_from_a_lawyer, get_users_table, join_room, leave_room,
-    log_location, release_slot, reserve_slot, store_probono_docs, update_unavailable_slot,
+    add_booked_slot, add_unavailable_slot, assign_task, cancel_unavailable_slot, confirm_booking,
+    create_admin_calendar_event, decline_booking, delete_admin_calendar_event,
+    get_admin_calendar_events, get_all_unavailable_slots, get_approved_lawyers_resources,
+    get_booking_by_id, get_lawyer_unavailable_slots, get_lawyers, get_my_bookings,
+    get_my_unavailable_slots, get_paralegal_resources, get_rooms, get_user_bookings_from_a_lawyer,
+    get_users_table, join_room, leave_room, log_location, release_slot, reserve_slot,
+    store_probono_docs, update_admin_calendar_event, update_task_status, update_unavailable_slot,
 };
 
 use crate::components::api::aws::{
@@ -634,12 +636,59 @@ async fn main() -> std::io::Result<()> {
                             )
                             .service(
                                 // Backs the `schedule` tab -- gated by the tab authorization
-                                // matrix, bounded by the ceiling (see `tab_guard`).
+                                // matrix, bounded by the ceiling (see `tab_guard`). The
+                                // `/schedule/*` sub-scope backs the Admin Calendar (Host
+                                // events/task-assignment, Paralegal own-calendar/task-status) --
+                                // within-tab authorization for those (who can edit/delete which
+                                // row) is enforced per-handler by `calendar_task_guard`, since
+                                // `require_tab_schedule` only answers "is this role on this tab
+                                // at all", not "can this caller touch this specific row".
                                 web::scope("/admin")
                                     .wrap(from_fn(require_tab_schedule))
                                     .route(
                                         "/all_unavailable_slots",
                                         web::get().to(get_all_unavailable_slots),
+                                    )
+                                    .service(
+                                        web::scope("/schedule")
+                                            .route(
+                                                "/paralegal_resources",
+                                                web::get().to(get_paralegal_resources),
+                                            )
+                                            // GET and POST on the same literal path must share
+                                            // one `web::resource` — two separate `.route()`
+                                            // calls on an identical path register as two
+                                            // distinct resources, and actix's router matches
+                                            // path before method, so the second registration
+                                            // would shadow the first rather than adding a method.
+                                            .service(
+                                                web::resource("/events")
+                                                    .route(web::get().to(get_admin_calendar_events))
+                                                    .route(
+                                                        web::post().to(create_admin_calendar_event),
+                                                    ),
+                                            )
+                                            .route("/tasks", web::post().to(assign_task))
+                                            .service(
+                                                web::scope("/events/{id}")
+                                                    .service(
+                                                        web::resource("")
+                                                            .route(
+                                                                web::patch().to(
+                                                                    update_admin_calendar_event,
+                                                                ),
+                                                            )
+                                                            .route(
+                                                                web::delete().to(
+                                                                    delete_admin_calendar_event,
+                                                                ),
+                                                            ),
+                                                    )
+                                                    .route(
+                                                        "/status",
+                                                        web::patch().to(update_task_status),
+                                                    ),
+                                            ),
                                     ),
                             )
                             // Bookings — full route inventory (recorded per review request):

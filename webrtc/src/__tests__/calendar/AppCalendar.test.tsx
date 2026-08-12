@@ -221,6 +221,71 @@ describe('AppCalendar', () => {
     expect(onEventDrop).toHaveBeenCalledWith({ eventId: '7', start, end, extendedProps: {}, revert });
   });
 
+  it('offers every resource view by default when resources are passed', async () => {
+    render(
+      <AppCalendar mode="view" events={[]} initialView="resourceTimelineWeek" resources={[{ id: '1', title: 'A' }]} />
+    );
+    await waitFor(() => expect(createCalendarMock).toHaveBeenCalled());
+
+    const options = getOptions() as unknown as { headerToolbar: { end: string } };
+    expect(options.headerToolbar.end).toContain('resourceTimelineWeek');
+    expect(options.headerToolbar.end).toContain('dayGridMonth');
+  });
+
+  it('falls back to the plain day/week/list set when resources are omitted', async () => {
+    render(<AppCalendar mode="view" events={[]} initialView="dayGridMonth" />);
+    await waitFor(() => expect(createCalendarMock).toHaveBeenCalled());
+
+    const options = getOptions() as unknown as { headerToolbar: { end: string } };
+    expect(options.headerToolbar.end).not.toContain('resourceTimeline');
+    expect(options.headerToolbar.end).toContain('dayGridMonth');
+  });
+
+  it('restricts the offered views to availableViews when provided, even with resources present', async () => {
+    render(
+      <AppCalendar
+        mode="manage"
+        events={[]}
+        initialView="resourceTimelineWeek"
+        resources={[{ id: '1', title: 'A' }]}
+        availableViews={['dayGridMonth', 'timeGridWeek']}
+      />
+    );
+    await waitFor(() => expect(createCalendarMock).toHaveBeenCalled());
+
+    const options = getOptions() as unknown as { headerToolbar: { end: string } };
+    expect(options.headerToolbar.end).toBe('dayGridMonth,timeGridWeek');
+    expect(options.headerToolbar.end).not.toContain('resourceTimeline');
+  });
+
+  it('updates the offered view set via setOption when availableViews changes, without remounting', async () => {
+    const { rerender } = render(
+      <AppCalendar mode="manage" events={[]} initialView="dayGridMonth" availableViews={['dayGridMonth']} />
+    );
+    await waitFor(() => expect(createCalendarMock).toHaveBeenCalled());
+    expect(createCalendarMock).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <AppCalendar
+        mode="manage"
+        events={[]}
+        initialView="dayGridMonth"
+        availableViews={['dayGridMonth', 'timeGridWeek', 'timeGridDay']}
+      />
+    );
+
+    await waitFor(() => {
+      const call = fakeCalendarInstance.setOption.mock.calls.find(([name]: [string]) => name === 'headerToolbar');
+      expect(call).toBeDefined();
+    });
+    const [, headerToolbar] = fakeCalendarInstance.setOption.mock.calls
+      .filter(([name]: [string]) => name === 'headerToolbar')
+      .pop() as [string, { end: string }];
+    expect(headerToolbar.end).toBe('dayGridMonth,timeGridWeek,timeGridDay');
+    // No second mount — the calendar instance is reused, only its option is patched.
+    expect(createCalendarMock).toHaveBeenCalledTimes(1);
+  });
+
   it('destroys the calendar instance exactly once on unmount', async () => {
     const { unmount } = render(<AppCalendar mode="view" events={[]} initialView="dayGridMonth" />);
     await waitFor(() => expect(createCalendarMock).toHaveBeenCalled());

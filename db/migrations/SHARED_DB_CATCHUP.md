@@ -160,6 +160,37 @@ psql "$SHARED" -c "select count(*) from public.users where is_paralegal;"
 `cargo sqlx prepare` must be re-run after applying 045 — it drops and adds columns that
 `query!`/`query_as!` call sites depend on.
 
+## Follow-on: migrations 048/049 (Admin Calendar task assignment)
+
+`048_calendar_events_task_assignment.sql` / `049_calendar_events_task_status_check.sql` add
+`assignee_user_id`, `created_by_user_id` (backfilled `NOT NULL`), and `task_status` to
+`calendar_events`, plus the widened `event_type` CHECK (adds `'task'`) and the task-status
+CHECKs. **Any backend pointed at a DB missing these columns will 500 on every endpoint that
+touches `calendar_events`** — including the pre-existing lawyer calendar endpoints
+(`add_unavailable_slot`, `all_unavailable_slots`), not just the new `/db_api/admin/schedule/*`
+routes, since `add_unavailable_slot`'s `INSERT` was updated to populate the new `NOT NULL`
+`created_by_user_id` column. Non-destructive (additive columns, existing rows backfilled) but
+apply both in order, same as any other pair here:
+
+```bash
+pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M)_pre048.dump
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/048_calendar_events_task_assignment.sql
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/049_calendar_events_task_status_check.sql
+```
+
+`cargo sqlx prepare` must be re-run after applying these against whatever DB `cargo sqlx
+prepare` was last run against, if that DB is the one being caught up here — the repo's own
+`.sqlx/` cache was already regenerated against a schema that includes 048/049, so this only
+matters if you're re-preparing locally, not for shared DB application itself.
+
+Verify:
+
+```bash
+psql "$SHARED" -c "select column_name from information_schema.columns
+  where table_name='calendar_events' and column_name in
+  ('assignee_user_id', 'created_by_user_id', 'task_status');"   -- expect 3 rows
+```
+
 ## Notes
 
 - **`.sqlx/` needs no regeneration** *for the 008–014 set*. The offline cache was built against the

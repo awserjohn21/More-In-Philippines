@@ -23,6 +23,12 @@ export interface EventDetailModalProps {
   end: Date;
   allDay?: boolean;
   meta?: EventDetailMetaRow[];
+  /**
+   * Optional extra content rendered after the meta list and before the action buttons —
+   * e.g. a task-status control. Keeps this modal role/domain-agnostic: it renders whatever
+   * it's handed rather than knowing what a "task" is.
+   */
+  extra?: React.ReactNode;
   /** Omit to hide the Edit button (read-only views). */
   onEdit?: () => void;
   /** Omit to hide the Delete button (read-only views). */
@@ -86,6 +92,7 @@ const EventDetailModal: React.FC<EventDetailModalProps> = ({
   end,
   allDay,
   meta,
+  extra,
   onEdit,
   onDelete,
   onClose,
@@ -121,6 +128,8 @@ const EventDetailModal: React.FC<EventDetailModalProps> = ({
             ))}
           </div>
         )}
+
+        {extra}
 
         <div className={styles.actions}>
           <button type="button" className={styles.closeButton} onClick={onClose}>

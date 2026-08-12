@@ -46,7 +46,7 @@ export const TAB_META: Record<TabKey, { label: string; icon: React.ReactNode; pa
     path: "/superadmin/screenings",
   },
   schedule: {
-    label: "Schedule Overview",
+    label: "Calendar",
     icon: <CalendarMonthIcon />,
     path: "/superadmin/schedule",
   },

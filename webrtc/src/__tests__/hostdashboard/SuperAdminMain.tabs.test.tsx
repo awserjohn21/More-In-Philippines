@@ -24,7 +24,7 @@ jest.mock('../../components/SuperAdmin/IndigencyScreening/PendingScreeningsList'
   __esModule: true,
   default: () => <div>Indigency Screening pane</div>,
 }));
-jest.mock('../../components/Admin/Calendar/LawyerScheduleOverview', () => ({
+jest.mock('../../components/Admin/Calendar/AdminCalendar', () => ({
   __esModule: true,
   default: () => <div>Schedule pane</div>,
 }));

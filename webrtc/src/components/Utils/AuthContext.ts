@@ -1,3 +1,5 @@
+import { jwtDecode } from "jwt-decode";
+
 // `super_admin` here is the wire role value, not a display label -- the product/UI term is
 // "Host" (see CLAUDE.md, the Host Dashboard, and `__tests__/hostdashboard/`), but the literal
 // stays "super_admin" everywhere it crosses a boundary: this union member, the derived
@@ -93,4 +95,21 @@ export const getNamespacedAccountInfo = (role?: AuthContextRole | null): Record<
 
 export const clearNamespacedAccountInfo = (role: AuthContextRole) => {
   localStorage.removeItem(getAccountInfoKey(role));
+};
+
+/**
+ * Reads `user_id` out of the access token's payload, unverified — this is a UI convenience
+ * (e.g. "is this calendar row mine?") never a security check, matching the rest of the app's
+ * "frontend gating is a routing hint only" stance. The JWT payload is already fully visible to
+ * the browser that holds it; decoding it client-side reveals nothing the user doesn't already
+ * have. Returns null for a missing/malformed token rather than throwing.
+ */
+export const getCurrentUserId = (accessToken: string | null): number | null => {
+  if (!accessToken) return null;
+  try {
+    const claims = jwtDecode<{ user_id?: number }>(accessToken);
+    return typeof claims.user_id === "number" ? claims.user_id : null;
+  } catch {
+    return null;
+  }
 };
