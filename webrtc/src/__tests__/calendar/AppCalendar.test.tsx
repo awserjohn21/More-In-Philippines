@@ -129,6 +129,35 @@ describe('AppCalendar', () => {
     expect(mapped.classNames).toContain('ec-app-hidden');
   });
 
+  it(
+    'seeds resources and events into the initial createCalendar() options, not only via a ' +
+      'later setOption — a one-shot resources array (fetched once, never updated again, as in ' +
+      'a resource-timeline view) would otherwise depend on a setOption call that can race ahead ' +
+      'of calendarRef.current being assigned and silently no-op, permanently leaving the ' +
+      'calendar with an empty resource list',
+    async () => {
+      const resources = [{ id: '1', title: 'npub1parale...' }];
+      const event: AppCalendarEvent = {
+        id: 'evt-1',
+        start: '2026-07-20T09:00:00.000Z',
+        end: '2026-07-20T10:00:00.000Z',
+        title: 'Task',
+        resourceId: '1',
+      };
+      render(
+        <AppCalendar mode="manage" events={[event]} initialView="resourceTimelineWeek" resources={resources} />
+      );
+      await waitFor(() => expect(createCalendarMock).toHaveBeenCalled());
+
+      const options = getOptions() as unknown as {
+        resources: { id: string; title: string }[];
+        events: { id: string | number }[];
+      };
+      expect(options.resources).toEqual(resources);
+      expect(options.events.some((e) => e.id === 'evt-1')).toBe(true);
+    }
+  );
+
   it('uses selectConstraint (a real @event-calendar/core option), not the nonexistent selectAllow', async () => {
     render(<AppCalendar mode="book" events={[]} initialView="dayGridMonth" />);
     await waitFor(() => expect(createCalendarMock).toHaveBeenCalled());

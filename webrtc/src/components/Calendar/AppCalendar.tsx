@@ -155,6 +155,19 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
           center: "title",
           end: resolvedEnd,
         },
+        // Passed here too, not just via the `setOption` effects below: this whole mount is
+        // wrapped in an async IIFE (the `await destroyingRef.current` above yields a tick even
+        // on a totally fresh mount, since a ref starts out `null`, not undefined-and-skipped).
+        // That means React can — and on a fresh mount, does — run the `resources`/`events`
+        // `setOption` effects before this assignment lands, so `calendarRef.current` is still
+        // null and those calls silently no-op. `events` usually gets a harmless second update
+        // later (e.g. once holidays resolve) that papers over it, but a `resources` array that's
+        // fetched once and never touched again — exactly the resource-timeline case — never
+        // gets a second chance, leaving the calendar permanently created with an empty resource
+        // list. Seeding both here at construction time makes the first paint correct regardless
+        // of that timing.
+        resources: resources || [],
+        events: allEvents,
         timeZone: "UTC",
         selectable: mode === "book" || mode === "manage",
         // `eventStartEditable`/`eventDurationEditable` default to TRUE in @event-calendar/core and
