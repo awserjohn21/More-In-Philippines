@@ -6,7 +6,7 @@ use actix_web_actors::ws;
 use serde::Deserialize;
 use serde_json::json;
 use sqlx::PgPool;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tracing::{error, info, warn};
@@ -34,6 +34,13 @@ pub struct WebSocketManager {
     /// close, crash — all land in UnregisterSession), cleared when the host rejoins.
     /// A room lingering here past HOST_ABSENCE_GRACE has its session ended by the sweep.
     host_absent_since: Arc<Mutex<HashMap<String, Instant>>>,
+    /// Document currently presented per room: room_id → raw present-doc JSON.
+    /// Retained so a late joiner is shown what is already on the room's stage,
+    /// mirroring `screen_shares`. Cleared on stop-present-doc and session end.
+    presented_docs: Arc<Mutex<HashMap<String, String>>>,
+    /// Peers with a raised hand, per room. Same reason: without this a joiner
+    /// sees every hand as lowered. Entries are dropped when the peer leaves.
+    raised_hands: Arc<Mutex<HashMap<String, HashSet<String>>>>,
     /// Shared database pool used to persist denormalized live occupancy.
     db_pool: PgPool,
 }
@@ -48,6 +55,8 @@ impl WebSocketManager {
             host_peers: Arc::new(Mutex::new(HashMap::new())),
             screen_shares: Arc::new(Mutex::new(HashMap::new())),
             host_absent_since: Arc::new(Mutex::new(HashMap::new())),
+            presented_docs: Arc::new(Mutex::new(HashMap::new())),
+            raised_hands: Arc::new(Mutex::new(HashMap::new())),
             db_pool,
         }
     }
@@ -152,6 +161,13 @@ impl WebSocketManager {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner());
             absent.remove(room_id);
+        }
+
+        {
+            let mut presented = self.presented_docs.lock().unwrap_or_else(|p| p.into_inner());
+            presented.remove(room_id);
+            let mut hands = self.raised_hands.lock().unwrap_or_else(|p| p.into_inner());
+            hands.remove(room_id);
         }
 
         let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
@@ -586,6 +602,34 @@ impl Handler<RegisterSession> for WebSocketManager {
             });
         }
 
+        // 2c. Replay the presented document and any raised hands, for the same
+        // reason as the screen share below: these are room state, and a joiner
+        // that only ever receives *changes* would render them as absent.
+        {
+            let presented = self.presented_docs.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(content) = presented.get(&msg.room_id) {
+                let _ = msg.addr.try_send(WebRTCMessage {
+                    from: "server".to_string(),
+                    to: Some(msg.id.clone()),
+                    room_id: msg.room_id.clone(),
+                    content: content.clone(),
+                });
+            }
+        }
+        {
+            let hands = self.raised_hands.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(set) = hands.get(&msg.room_id) {
+                for peer_id in set.iter() {
+                    let _ = msg.addr.try_send(WebRTCMessage {
+                        from: peer_id.clone(),
+                        to: Some(msg.id.clone()),
+                        room_id: msg.room_id.clone(),
+                        content: json!({ "type": "raise-hand", "from": peer_id }).to_string(),
+                    });
+                }
+            }
+        }
+
         // 2b. Replay active screen share to the new joiner if one is in progress.
         {
             let screen_shares = self.screen_shares.lock().unwrap_or_else(|p| p.into_inner());
@@ -663,6 +707,15 @@ impl Handler<UnregisterSession> for WebSocketManager {
             room_id = msg.room_id,
             "[presence] unregister session request"
         );
+        // A hand stays raised until its owner lowers it, so a peer that leaves mid-raise
+        // would otherwise be replayed to every future joiner as still raising.
+        {
+            let mut hands = self.raised_hands.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(set) = hands.get_mut(&msg.room_id) {
+                set.remove(&msg.id);
+            }
+        }
+
         // Remove from pending in case the peer disconnects while waiting in the lobby.
         // Notify room members so they can remove the stale knock request from their UI.
         let was_pending = {
@@ -1040,6 +1093,24 @@ impl Handler<RoomBroadcast> for WebSocketManager {
     type Result = ();
 
     fn handle(&mut self, msg: RoomBroadcast, _: &mut Self::Context) {
+        // Retain what a late joiner would otherwise never learn. Matched on the
+        // raw payload, the same way ScreenShareBroadcast tracks its own state.
+        if msg.content.contains("\"present-doc\"") {
+            let mut presented = self.presented_docs.lock().unwrap_or_else(|p| p.into_inner());
+            presented.insert(msg.room_id.clone(), msg.content.clone());
+        } else if msg.content.contains("\"stop-present-doc\"") {
+            let mut presented = self.presented_docs.lock().unwrap_or_else(|p| p.into_inner());
+            presented.remove(&msg.room_id);
+        } else if msg.content.contains("\"raise-hand\"") {
+            let mut hands = self.raised_hands.lock().unwrap_or_else(|p| p.into_inner());
+            hands.entry(msg.room_id.clone()).or_default().insert(msg.from_peer_id.clone());
+        } else if msg.content.contains("\"lower-hand\"") {
+            let mut hands = self.raised_hands.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(set) = hands.get_mut(&msg.room_id) {
+                set.remove(&msg.from_peer_id);
+            }
+        }
+
         let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
         let rooms = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
         let Some(room_peers) = rooms.get(&msg.room_id) else { return };
