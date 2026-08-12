@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { Container, Row, Col, Form, Button, Stack } from "react-bootstrap"
+import { Box, Button, Stack, Typography } from "@mui/material"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 
 import { useRegisterState, useProfileState, usePendingKeyState } from "../../States/AuthStates"
@@ -53,64 +53,64 @@ const CSignup = () => {
 
     if (showChooser) {
         return (
-            <Container fluid className="d-flex align-items-center justify-content-center vh-100">
-                <Row>
-                    <Col className="border border-dark rounded p-4" style={{ maxWidth: 420 }}>
-                        <h1>Create Account</h1>
-                        <p className="text-muted small mb-3">
-                            That key isn't registered on MIL - Online yet. Which kind of account should it become?
-                        </p>
-                        <Stack gap={2}>
-                            <Button variant="primary" onClick={() => setChooserDismissed(true)}>
-                                Sign up as Client
-                            </Button>
-                            <Button
-                                variant="outline-secondary"
-                                onClick={() =>
-                                    navigate(redirect ? `/admin/signup?redirect=${encodeURIComponent(redirect)}` : "/admin/signup")
-                                }
-                            >
-                                Sign up as Lawyer
-                            </Button>
-                        </Stack>
-                        <div className="mt-3">
-                            <Link to="/login">Already have an account?</Link>
-                        </div>
-                    </Col>
-                </Row>
-            </Container>
+            <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh" }}>
+                <Box sx={{ border: "1px solid", borderColor: "text.primary", borderRadius: 1, p: 4, maxWidth: 420 }}>
+                    <h1>Create Account</h1>
+                    <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
+                        That key isn't registered on MIL - Online yet. Which kind of account should it become?
+                    </Typography>
+                    <Stack spacing={2}>
+                        <Button variant="contained" onClick={() => setChooserDismissed(true)}>
+                            Sign up as Client
+                        </Button>
+                        <Button
+                            variant="outlined"
+                            color="inherit"
+                            onClick={() =>
+                                navigate(redirect ? `/admin/signup?redirect=${encodeURIComponent(redirect)}` : "/admin/signup")
+                            }
+                        >
+                            Sign up as Lawyer
+                        </Button>
+                    </Stack>
+                    <Box sx={{ mt: 3 }}>
+                        <Link to="/login">Already have an account?</Link>
+                    </Box>
+                </Box>
+            </Box>
         )
     }
 
     return(
-        <Container fluid className="d-flex align-items-center justify-content-center vh-100">
-            <Row>
-                <Col className="border border-dark rounded p-4">
-                    <Form onSubmit={verifyStep1} className="d-flex flex-column align-items-center">
-                        <h1>Create Account</h1>
-                        {joiningSession && (
-                            <p className="text-muted text-center small mb-3">
-                                You’re creating a client account to join a private session.
-                            </p>
-                        )}
-                        <label>Name</label>
-                        <input type="text"
-                            className="form-control mb-2"
-                            value={formData.name}
-                            onChange={(event) => handleInputChange('name', event)}/>
+        <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh" }}>
+            <Box sx={{ border: "1px solid", borderColor: "text.primary", borderRadius: 1, p: 4 }}>
+                <Box
+                    component="form"
+                    onSubmit={verifyStep1}
+                    sx={{ display: "flex", flexDirection: "column", alignItems: "center" }}
+                >
+                    <h1>Create Account</h1>
+                    {joiningSession && (
+                        <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center", mb: 3 }}>
+                            You’re creating a client account to join a private session.
+                        </Typography>
+                    )}
+                    <label>Name</label>
+                    <Box component="input" type="text"
+                        sx={{ mb: 2, p: 1, width: "100%" }}
+                        value={formData.name}
+                        onChange={(event: React.ChangeEvent<HTMLInputElement>) => handleInputChange('name', event)}/>
 
-                        <label>Profile Picture</label>
-                        <input type="file" accept="image/*"
-                            className="form-control mb-2"
-                            // value={profileData.profilePic}
-                            onChange={handleImageUpload}/>
+                    <label>Profile Picture</label>
+                    <Box component="input" type="file" accept="image/*"
+                        sx={{ mb: 2, p: 1, width: "100%" }}
+                        onChange={handleImageUpload}/>
 
-                        <button type="submit">Next</button>
-                    </Form>
-                    <Link to="/admin">Already have an account?</Link>
-                </Col>
-            </Row>
-        </Container>
+                    <button type="submit">Next</button>
+                </Box>
+                <Link to="/admin">Already have an account?</Link>
+            </Box>
+        </Box>
     )
 }
 

@@ -1,7 +1,5 @@
 import { useState } from "react";
-import {
-    Container, Row, Col, Form, Button, InputGroup, FormControl
-} from "react-bootstrap";
+import { Box, Button, TextField, Typography } from "@mui/material";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import axios from "axios";
 
@@ -132,73 +130,80 @@ function CGenerateKey() {
     };
 
     return (
-        <Container fluid className="d-flex align-items-center justify-content-center vh-100">
-            <Row>
-                <Col className="border border-dark rounded p-4">
-                <Form onSubmit={handleSignup} className="d-flex flex-column align-items-center">
+        <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh" }}>
+            <Box sx={{ border: "1px solid", borderColor: "text.primary", borderRadius: 1, p: 4 }}>
+                <Box
+                    component="form"
+                    onSubmit={handleSignup}
+                    sx={{ display: "flex", flexDirection: "column", alignItems: "center" }}
+                >
                     <h1>{hasPendingKey ? "Register Your Key" : "Signup (Nostr)"}</h1>
                     {!npub && (
-                        <Button type="submit" className="mb-3">
+                        <Button type="submit" variant="contained" sx={{ mb: 3 }}>
                             {hasPendingKey ? "Register" : "Generate Keys"}
                         </Button>
                     )}
-                </Form>
+                </Box>
 
+                {npub && (
+                    <Box sx={{ mt: 3 }}>
+                        <Box sx={{ mb: 3 }}>
+                            <Typography component="label" sx={{ fontWeight: 700, display: "block", mb: 0.5 }}>
+                                Your npub:
+                            </Typography>
+                            <Box sx={{ display: "flex" }}>
+                                <TextField value={npub} slotProps={{ input: { readOnly: true } }} size="small" fullWidth />
+                                <Button variant="outlined" color="inherit" onClick={() => copyToClipboard(npub)}>Copy</Button>
+                            </Box>
+                        </Box>
 
-                    {npub && (
-                        <div className="mt-3">
-                            <Form.Group className="mb-3">
-                                <Form.Label><strong>Your npub:</strong></Form.Label>
-                                <InputGroup>
-                                    <FormControl value={npub} readOnly />
-                                    <Button variant="outline-secondary" onClick={() => copyToClipboard(npub)}>Copy</Button>
-                                </InputGroup>
-                            </Form.Group>
+                        {nsec ? (
+                            <Box sx={{ mb: 3 }}>
+                                <Typography component="label" sx={{ fontWeight: 700, display: "block", mb: 0.5 }}>
+                                    Your nsec:
+                                </Typography>
+                                <Box sx={{ display: "flex" }}>
+                                    <TextField
+                                        type={showNsec ? "text" : "password"}
+                                        value={nsec}
+                                        slotProps={{ input: { readOnly: true } }}
+                                        size="small"
+                                        fullWidth
+                                    />
+                                    <Button variant="outlined" color="inherit" onClick={() => setShowNsec(!showNsec)}>
+                                        {showNsec ? "Hide" : "Show"}
+                                    </Button>
+                                    <Button variant="outlined" color="inherit" onClick={() => copyToClipboard(nsec)}>Copy</Button>
+                                </Box>
+                                <Typography variant="caption" color="error" sx={{ display: "block", mt: 0.5 }}>
+                                    ⚠️ Save your nsec somewhere safe! It’s your private key and cannot be recovered if lost.
+                                </Typography>
+                            </Box>
+                        ) : (
+                            <Typography variant="caption" sx={{ display: "block", mb: 3 }}>
+                                Your private key stays in your Nostr extension — it was never shared with this page.
+                            </Typography>
+                        )}
 
-                            {nsec ? (
-                                <Form.Group className="mb-3">
-                                    <Form.Label><strong>Your nsec:</strong></Form.Label>
-                                    <InputGroup>
-                                        <FormControl
-                                            type={showNsec ? "text" : "password"}
-                                            value={nsec}
-                                            readOnly
-                                        />
-                                        <Button variant="outline-secondary" onClick={() => setShowNsec(!showNsec)}>
-                                            {showNsec ? "Hide" : "Show"}
-                                        </Button>
-                                        <Button variant="outline-secondary" onClick={() => copyToClipboard(nsec)}>Copy</Button>
-                                    </InputGroup>
-                                    <Form.Text className="text-danger">
-                                        ⚠️ Save your nsec somewhere safe! It’s your private key and cannot be recovered if lost.
-                                    </Form.Text>
-                                </Form.Group>
-                            ) : (
-                                <Form.Text className="d-block mb-3">
-                                    Your private key stays in your Nostr extension — it was never shared with this page.
-                                </Form.Text>
-                            )}
+                        {signupComplete && (
+                            <Typography color="success.main" sx={{ mb: 3 }}>
+                                ✅ Signup successful. You can now proceed to login.
+                            </Typography>
+                        )}
 
-                            {signupComplete && (
-                                <div className="text-success mb-3">
-                                    ✅ Signup successful. You can now proceed to login.
-                                </div>
-                            )}
+                        {signupComplete && (
+                            <Button variant="contained" onClick={() => navigate(redirect ? `/login?redirect=${encodeURIComponent(redirect)}` : "/login")}>
+                                Go to Login
+                            </Button>
+                        )}
+                    </Box>
+                )}
 
-                            {signupComplete && (
-                                <Button variant="primary" onClick={() => navigate(redirect ? `/login?redirect=${encodeURIComponent(redirect)}` : "/login")}>
-                                    Go to Login
-                                </Button>
-                            )}
-                        </div>
-                    )}
-
-                    <div className="mt-3">
-                        <Link to="/login">Already have keys? Login</Link>
-                    </div>
-                </Col>
-            </Row>
-        </Container>
+                <Box sx={{ mt: 3 }}>
+                    <Link to="/login">Already have keys? Login</Link>
+                </Box>
+            </Box>
+        </Box>
     );
 }
 

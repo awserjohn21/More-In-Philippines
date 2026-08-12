@@ -9,7 +9,6 @@ import '@fontsource/libre-franklin/400.css'
 import '@fontsource/libre-franklin/600.css'
 import '@fontsource/dm-mono/400.css'
 import '@fontsource/dm-mono/500.css'
-import 'bootstrap/dist/css/bootstrap.min.css';
 import './index.css'
 import Routes from './components/Routes/Routes.tsx'
 import { AlertProvider } from './components/Utils/AlertContext.tsx'

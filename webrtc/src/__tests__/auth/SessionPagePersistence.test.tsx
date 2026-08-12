@@ -22,52 +22,6 @@ const mockHandleEndCall = jest.fn(
   }
 );
 
-jest.mock("react-bootstrap", () => {
-  const Modal = Object.assign(
-    ({ show, children }: { show: boolean; children: React.ReactNode }) =>
-      show ? <div role="dialog">{children}</div> : null,
-    {
-      Header: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-      Title: ({ children }: { children: React.ReactNode }) => <h2>{children}</h2>,
-      Body: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-      Footer: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-    }
-  );
-
-  return {
-    Container: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-    Row: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-    Col: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-    Modal,
-    Button: ({ children, onClick }: { children: React.ReactNode; onClick?: () => void }) => (
-      <button onClick={onClick}>{children}</button>
-    ),
-    Form: {
-      Control: ({
-        value,
-        onChange,
-        onKeyDown,
-        placeholder,
-        type,
-      }: {
-        value: string;
-        onChange: (event: { target: { value: string } }) => void;
-        onKeyDown: (event: { key: string }) => void;
-        placeholder?: string;
-        type?: string;
-      }) => (
-        <input
-          value={value}
-          onChange={(e) => onChange({ target: { value: e.target.value } })}
-          onKeyDown={(e) => onKeyDown({ key: e.key })}
-          placeholder={placeholder}
-          type={type}
-        />
-      ),
-    },
-  };
-});
-
 jest.mock("../../components/Quill/QuillEditor", () => ({
   __esModule: true,
   default: () => <div>Quill Editor</div>,

@@ -1,5 +1,14 @@
 import { useEffect, useState } from "react";
 import axios from "axios";
+import {
+    Box,
+    Button,
+    Card,
+    CardContent,
+    CircularProgress,
+    Container,
+    Typography,
+} from "@mui/material";
 import api from "../Utils/apiClient";
 import { extractApiError } from "../Utils/apiClient";
 import { showAlert } from "../Utils/AlertContext";
@@ -67,69 +76,69 @@ export default function AccountBadgePage() {
     };
 
     return (
-        <div className="container py-5" style={{ maxWidth: 720 }}>
-            <h2 className="mb-1">My Badge</h2>
-            <p className="text-muted mb-4">
+        <Container sx={{ py: 5, maxWidth: 720 }}>
+            <Typography variant="h5" sx={{ mb: 0.5 }}>My Badge</Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 4 }}>
                 Your MIL - Online credential — an attestation of your role and standing on this Host.
-            </p>
+            </Typography>
 
             {state.status === "loading" && (
-                <div className="d-flex align-items-center gap-2 text-muted">
-                    <div className="spinner-border spinner-border-sm" role="status" aria-hidden="true" />
-                    <span>Loading your badge…</span>
-                </div>
+                <Box sx={{ display: "flex", alignItems: "center", gap: 1, color: "text.secondary" }}>
+                    <CircularProgress size={16} />
+                    <Typography variant="body2">Loading your badge…</Typography>
+                </Box>
             )}
 
             {state.status === "pending" && (
-                <div className="card border-warning">
-                    <div className="card-body">
-                        <h5 className="card-title">Badge pending</h5>
-                        <p className="card-text mb-0">{pendingBadgeMessage()}</p>
-                    </div>
-                </div>
+                <Card variant="outlined" sx={{ borderColor: "warning.main" }}>
+                    <CardContent>
+                        <Typography variant="subtitle1" sx={{ mb: 1 }}>Badge pending</Typography>
+                        <Typography variant="body2">{pendingBadgeMessage()}</Typography>
+                    </CardContent>
+                </Card>
             )}
 
             {state.status === "error" && (
-                <div className="card border-danger">
-                    <div className="card-body">
-                        <h5 className="card-title">Couldn&apos;t load your badge</h5>
-                        <p className="card-text mb-0">{state.message}</p>
-                    </div>
-                </div>
+                <Card variant="outlined" sx={{ borderColor: "error.main" }}>
+                    <CardContent>
+                        <Typography variant="subtitle1" sx={{ mb: 1 }}>Couldn&apos;t load your badge</Typography>
+                        <Typography variant="body2">{state.message}</Typography>
+                    </CardContent>
+                </Card>
             )}
 
             {state.status === "ready" && (
-                <div className="card shadow-sm">
-                    <div className="card-body text-center">
-                        <img
+                <Card elevation={2}>
+                    <CardContent sx={{ textAlign: "center" }}>
+                        <Box
+                            component="img"
                             src={state.badge.badge_image}
                             alt={`${BADGE_LABELS[state.badge.badge_type] ?? state.badge.badge_type} badge`}
-                            className="img-fluid rounded mb-3"
-                            style={{ maxWidth: "100%", height: "auto" }}
+                            sx={{ maxWidth: "100%", height: "auto", borderRadius: 1, mb: 3 }}
                         />
-                        <div className="d-flex flex-wrap justify-content-center gap-3 text-muted small mb-3">
-                            <span>
+                        <Box sx={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 3, mb: 3, color: "text.secondary" }}>
+                            <Typography variant="body2">
                                 <strong>Role:</strong>{" "}
                                 {BADGE_LABELS[state.badge.badge_type] ?? state.badge.badge_type}
-                            </span>
-                            <span>
+                            </Typography>
+                            <Typography variant="body2">
                                 <strong>Issued:</strong>{" "}
                                 {new Date(state.badge.issued_at).toLocaleDateString()}
-                            </span>
-                            <span>
+                            </Typography>
+                            <Typography variant="body2">
                                 <strong>Version:</strong> {state.badge.badge_version}
-                            </span>
-                        </div>
-                        <button
-                            type="button"
-                            className="btn btn-primary"
+                            </Typography>
+                        </Box>
+                        <Button
+                            variant="contained"
                             onClick={() => handleSave(state.badge)}
+                            sx={{ textTransform: "none" }}
                         >
                             Save to device
-                        </button>
-                    </div>
-                </div>
+                        </Button>
+                    </CardContent>
+                </Card>
             )}
-        </div>
+        </Container>
     );
 }
