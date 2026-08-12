@@ -70,10 +70,15 @@ function Main() {
             </ProtectedRoute>
           }
         />
+        {/* No fallbackPath override on GuestOnlyRoute below: it already hardcodes
+            /admin/dashboard and /profile for the lawyer cases it actually knows are safe.
+            A fallbackPath here would apply to every OTHER authenticated role too (client,
+            super_admin, tech_admin, paralegal) and send them at a lawyer-only route that
+            immediately bounces them back, causing an /admin <-> /admin/dashboard redirect loop. */}
         <Route
           path="/admin"
           element={
-            <GuestOnlyRoute fallbackPath='/admin/dashboard'>
+            <GuestOnlyRoute>
               <Login />
             </GuestOnlyRoute>
           }

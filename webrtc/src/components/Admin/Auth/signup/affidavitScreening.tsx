@@ -163,9 +163,10 @@ const AffidavitScreening = ({ onNext, onPrev }: SignupProps) => {
         // null means either not yet started or the job failed without producing results —
         // don't render the checklist in either case.
         if (!fields) return null;
+        const isPH = affidavitData.country === "Philippines";
         const labels: Record<string, string> = {
             opening_declaration: "Opening Declaration",
-            clause_1_identity:   "Para 1: Identity (IBP Card)",
+            clause_1_identity:   isPH ? "Para 1: Identity (IBP Card)" : "Para 1: Identity (Lawyer ID Card)",
             clause_2_standing:   "Para 2: Active Standing",
             clause_3_purpose:    "Para 3: Purpose",
             clause_4_oath:       "Para 4: Oath / Affirmation",

@@ -245,12 +245,24 @@ pub struct PendingLawyerItem {
     pub affidavit_key: Option<String>,
     pub id_card_key: Option<String>,
     pub profile_pic_url: Option<String>,
+    /// Account creation time (distinct from `created_at` above, which is the latest
+    /// submission's). Mirrors the inactive-lawyer cleanup worker's eligibility clock.
+    pub account_created_at: Option<DateTime<Utc>>,
+    pub last_login_at: Option<DateTime<Utc>>,
+    pub face_match_distance: Option<f64>,
+    pub verified_registry_url: Option<String>,
+    pub compliance_fields: Option<serde_json::Value>,
 }
 
-/// Request body for updating a submission's selfie S3 key.
+/// Request body for updating a submission's selfie S3 key and/or face-match result.
+///
+/// Both fields are optional so a failed face-match attempt (which never yields a photo
+/// worth keeping) can still report its distance for the Super Admin review screen.
 #[derive(Deserialize)]
 pub struct SelfieKeyRequest {
-    pub selfie_key: String,
+    pub selfie_key: Option<String>,
+    #[serde(default)]
+    pub face_match_distance: Option<f64>,
 }
 
 /// One attempt in a lawyer's affidavit submission history, most recent first.
@@ -268,6 +280,14 @@ pub struct AffidavitSubmissionHistoryItem {
     pub affidavit_key: Option<String>,
     pub id_card_key: Option<String>,
     pub selfie_key: Option<String>,
+    pub face_match_distance: Option<f64>,
+    pub verified_registry_url: Option<String>,
+    pub compliance_fields: Option<serde_json::Value>,
+    pub generic_verification_state: Option<String>,
+    pub generic_verification_matched: Option<bool>,
+    pub generic_verification_confidence: Option<f64>,
+    pub generic_verification_source_url: Option<String>,
+    pub generic_verification_checked_at: Option<DateTime<Utc>>,
 }
 
 /// Detailed information about a signed-up lawyer.
@@ -277,6 +297,18 @@ pub struct LawyerInfo {
     pub id: i32,
     /// Nostr public key of the lawyer.
     pub npub: String,
+}
+
+/// Lawyer directory entry including their DB-stored practice areas.
+/// Used by `GET /db_api/lawyers` (see [`LawyerInfo`] for the thinner shape used elsewhere).
+#[derive(Serialize, Deserialize)]
+pub struct LawyerWithSpecialization {
+    /// Database ID of the lawyer.
+    pub id: i32,
+    /// Nostr public key of the lawyer.
+    pub npub: String,
+    /// Practice areas the lawyer has selected, from `lawyer_practice_areas`.
+    pub specialization: Vec<String>,
 }
 
 /// Request wrapper for base64 encoded data.
@@ -301,6 +333,10 @@ pub struct VerificationResponse {
     /// valid, or when the photo fetch itself failed (fetch failure does not invalidate the
     /// rest of the verification — name/roll_number remain useful without a photo).
     pub photo_base64: Option<String>,
+    /// The registry verification page URL (decoded from the QR code) that this result came
+    /// from. `None` when not valid. Lets the frontend persist a Super-Admin-visible "verified
+    /// registry link" instead of the previous behavior of computing this then discarding it.
+    pub registry_url: Option<String>,
 }
 
 /// Internal payload for QR code actions.

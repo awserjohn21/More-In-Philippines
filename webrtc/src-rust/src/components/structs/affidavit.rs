@@ -11,6 +11,10 @@ pub struct CreateAffidavitSubmissionRequest {
     pub country: String,
     pub address: String,
     pub lawyer_registry_website: Option<String>,
+    /// Set only when IBP (or an equivalent registry) verification actually succeeded during
+    /// the idVerification step — distinct from `lawyer_registry_website`, which is the
+    /// lawyer's own self-reported link. Presence of this field is itself the "verified" signal.
+    pub verified_registry_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -46,4 +50,11 @@ pub struct AffidavitScreeningSubmission {
     pub classification_confidence: Option<f64>,
     pub compliance_fields: Option<serde_json::Value>,
     pub processing_state: Option<String>,
+    pub face_match_distance: Option<f64>,
+    pub verified_registry_url: Option<String>,
+    pub generic_verification_state: Option<String>,
+    pub generic_verification_matched: Option<bool>,
+    pub generic_verification_confidence: Option<f64>,
+    pub generic_verification_source_url: Option<String>,
+    pub generic_verification_checked_at: Option<DateTime<Utc>>,
 }

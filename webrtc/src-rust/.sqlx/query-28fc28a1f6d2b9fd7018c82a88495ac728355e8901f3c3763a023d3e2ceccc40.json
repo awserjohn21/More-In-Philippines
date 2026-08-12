@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO lawyer_practice_areas (lawyer_id, practice_area) VALUES ($1, $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Varchar"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "28fc28a1f6d2b9fd7018c82a88495ac728355e8901f3c3763a023d3e2ceccc40"
+}

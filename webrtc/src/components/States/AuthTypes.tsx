@@ -60,6 +60,9 @@ export type AffidavitType = {
         address: string
         idCardImage: string          // base64 data URL of the lawyer ID card
         lawyerRegistryWebsite: string
+        // Set only when IBP (or an equivalent registry) verification actually succeeded in
+        // idVerification.tsx — distinct from lawyerRegistryWebsite, which is self-reported.
+        verifiedRegistryUrl: string
         generatedPdfBlob: Blob | null // client-generated PDF before offline processing
         uploadedAffidavit: string     // base64 data URL of the signed/notarized scan
     }

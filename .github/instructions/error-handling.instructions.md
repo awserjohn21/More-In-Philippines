@@ -185,7 +185,7 @@ mutex.lock().unwrap()
 ### 3e. Never use `panic!()` inside handler match arms
 
 ```rust
-// ❌ Found in lawyer_auth.rs — must be eliminated
+// ❌ Anti-pattern (previously found in lawyer_auth.rs; already fixed there)
 Err(e) => panic!("unexpected error: {:?}", e),
 
 // ✅ Replace with
@@ -517,7 +517,7 @@ The following locations were identified during the initial codebase audit as nee
 
 ### Rust Backend (`src-rust`)
 
-- **`src/components/authentication/lawyer_auth.rs`** — the `panic!()` and `eprintln!`/`println!` calls previously here have been removed; this file is now clean. (Its `HttpResponse::Ok().body("OK")` at line ~625 is a success response, not an error, so it's not a contract violation.)
+- **`src/components/authentication/lawyer_auth.rs`** — the `panic!()` and `eprintln!`/`println!` calls previously here have been removed; this file is now clean. (Its `HttpResponse::Ok().body("OK")` at line ~717 is a success response, not an error, so it's not a contract violation.)
 - **`src/main.rs` (lines ~163–169)** — SSL certificate setup uses `.unwrap()`. These are startup-context calls where `.expect("SSL cert missing: check TLS_CERT_PATH env var")` is acceptable, but the error message should be descriptive enough to diagnose immediately.
 - **`src/components/authentication/global_auth.rs` (line ~204)** — `.lock().unwrap()` on the challenge `Mutex` (this call moved here from `client_auth.rs`, which no longer holds any mutex code). Replace with `.unwrap_or_else(|p| p.into_inner())`.
 - **`src/components/services/screening_inference.rs`** (`.lock().unwrap()` on the `vision`/`embed`/`decoder` ONNX session mutexes) — same pattern, not yet fixed.

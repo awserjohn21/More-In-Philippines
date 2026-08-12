@@ -28,13 +28,22 @@ const serversToUse: string[] =
       ? BACKUP_SERVERS
       : DEFAULT_SERVERS;
 
-const PRIMARY_RELAYS = useNostrState.getState().relays;
-const BACKUP_RELAYS = JSON.parse(localStorage.getItem("relays") || "[]");
+/** Gets the current relay list from state or localStorage, falling back to defaults. */
+function getRelays(): string[] {
+  const state = useNostrState.getState();
+  const backup = JSON.parse(localStorage.getItem("relays") || "[]");
 
-const relaysToUse: string[] =
-  PRIMARY_RELAYS && PRIMARY_RELAYS.length > 0
-    ? PRIMARY_RELAYS
-    : BACKUP_RELAYS;
+  if (state.relays.length > 0) return state.relays;
+  if (backup.length > 0) return backup;
+  return DEFAULT_RELAYS;
+}
+
+/** Throws if no relay in `results` accepted the publish. */
+function assertPublished(results: PromiseSettledResult<string>[]) {
+  if (!results.some((r) => r.status === "fulfilled")) {
+    throw new Error("Failed to publish event to any relay");
+  }
+}
 
 // ===============================================================================
 // ============= ** Publish Metadata Manually using nsec ** ======================
@@ -51,10 +60,11 @@ export interface PublishMetadataOptions {
   label?: any;
   country?: string;
   registryWebsite?: string;
+  specialization?: string[];
 }
 
 export const publishMetadata = async (nsec: string, options: PublishMetadataOptions) => {
-  const { displayName, bio, lnUrl, profilePicture, banner, address, geohash, label, country, registryWebsite } = options;
+  const { displayName, bio, lnUrl, profilePicture, banner, address, geohash, label, country, registryWebsite, specialization } = options;
   console.log(typeof nsec);
 
   const metadata = {
@@ -68,7 +78,8 @@ export const publishMetadata = async (nsec: string, options: PublishMetadataOpti
     geohash: geohash ?? undefined,
     label: label ?? undefined,
     country: country ?? undefined,
-    registryWebsite: registryWebsite ?? undefined
+    registryWebsite: registryWebsite ?? undefined,
+    specialization: specialization ?? undefined
   }
 
   if (!nsec) throw new Error("No private key found in localStorage")
@@ -92,7 +103,7 @@ export const publishMetadata = async (nsec: string, options: PublishMetadataOpti
   const signedEvent = finalizeEvent(event, data);
 
   console.log("Metadata Published");
-  await pool.publish(relaysToUse, signedEvent)
+  assertPublished(await Promise.allSettled(pool.publish(getRelays(), signedEvent)))
 };
 
 
@@ -110,7 +121,7 @@ export const publishBadge = async (seckey: string, badge: any) => {
 
   const signedEvent = finalizeEvent(badge, sk);
 
-  await pool.publish(relaysToUse, signedEvent)
+  assertPublished(await Promise.allSettled(pool.publish(getRelays(), signedEvent)))
 
 }
 
@@ -139,7 +150,7 @@ export const publishRelayList = async (nsec: string, relays: string[]) => {
   const signedEvent = finalizeEvent(event, data);
 
   console.log("Relay List Published");
-  await pool.publish(relaysToUse, signedEvent)
+  assertPublished(await Promise.allSettled(pool.publish(getRelays(), signedEvent)))
 };
 
 // ===============================================================================
@@ -170,7 +181,7 @@ export const publishDmRelayList = async (nsec: string, relays: string[]) => {
   const signedEvent = finalizeEvent(event, data);
 
   console.log("DM Relay List Published");
-  await pool.publish(relaysToUse, signedEvent)
+  assertPublished(await Promise.allSettled(pool.publish(getRelays(), signedEvent)))
 };
 
 /** Publishes a media server list (kind 10063) manually using a private key. */
@@ -195,7 +206,7 @@ export const publishServerList = async (nsec: string, servers: string[]) => {
   const signedEvent = finalizeEvent(event, data);
 
   console.log("Server List Published");
-  await pool.publish(relaysToUse, signedEvent)
+  assertPublished(await Promise.allSettled(pool.publish(getRelays(), signedEvent)))
 };
 
 /** Uploads a file to a Blossom server manually using a private key. */

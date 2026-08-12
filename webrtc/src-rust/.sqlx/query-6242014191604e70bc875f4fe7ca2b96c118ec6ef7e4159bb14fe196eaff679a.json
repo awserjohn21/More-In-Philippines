@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM btcpay_onchain_payments WHERE lawyer_id =  $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6242014191604e70bc875f4fe7ca2b96c118ec6ef7e4159bb14fe196eaff679a"
+}

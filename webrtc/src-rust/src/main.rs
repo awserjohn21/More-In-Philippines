@@ -46,22 +46,33 @@ use crate::components::api::badge::get_lawyer_badge;
 use crate::components::api::user_invites::{
     create_invite, list_invites, revoke_invite, get_invite, redeem_invite,
 };
+use crate::components::api::lawyer_cleanup_settings::{
+    get_lawyer_cleanup_status, toggle_lawyer_cleanup,
+};
 use crate::components::api::tab_permissions::{
     get_tab_permissions, update_tab_permissions, get_my_tab_permissions,
 };
 use crate::components::api::audit_logs::list_audit_logs;
 
 use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyers, log_location, get_lawyer_unavailable_slots, get_my_unavailable_slots, add_unavailable_slot, add_booked_slot, reserve_slot, release_slot, get_user_bookings_from_a_lawyer, update_unavailable_slot, cancel_unavailable_slot, get_my_bookings, get_booking_by_id, confirm_booking, decline_booking, store_probono_docs, get_approved_lawyers_resources, get_all_unavailable_slots};
-use crate::components::database::database_admin::{get_user_room, get_user_info, get_data, fetch_approvals, approve_request, reject_request, update_payment_settings};
+use crate::components::database::database_admin::{get_user_room, get_user_info, get_data, fetch_approvals, approve_request, reject_request, update_payment_settings, update_practice_areas};
 use crate::components::api::screening::{create_screening_submission, list_screening_submissions, update_screening_decision};
 use crate::components::api::affidavit_screening::{create_affidavit_submission, list_affidavit_submissions, get_affidavit_submission, update_selfie_key};
 
 use crate::components::api::aws::{get_upload_url, get_pro_bono_upload_url, sign_url, get_geocode_address};
 use crate::components::services::screening_inference::GemmaOnnxClient;
+<<<<<<< HEAD
 use crate::components::services::screening_processor::{start_screening_worker, reconcile_stuck_screening_submissions};
 use crate::components::services::affidavit_processor::{start_affidavit_worker, reconcile_stuck_affidavit_submissions};
 use crate::components::services::ticket_sla_worker::start_sla_worker;
 use crate::components::services::challenge_sweeper::start_challenge_sweeper;
+=======
+use crate::components::services::screening_processor::start_screening_worker;
+use crate::components::services::affidavit_processor::start_affidavit_worker;
+use crate::components::services::lawyer_verification_worker::start_lawyer_verification_worker;
+use crate::components::services::ticket_sla_worker::start_sla_worker;
+use crate::components::services::lawyer_cleanup_worker::start_lawyer_cleanup_worker;
+>>>>>>> origin/ann-dev
 
 /// Health check endpoint. Probes the database with a cheap `SELECT 1` and returns 200
 /// with body "ok" only if it succeeds; returns 503 (via `ApiError::ServiceUnavailable`)
@@ -247,6 +258,16 @@ async fn main() -> std::io::Result<()> {
     // unconditional unlike the ML workers above.
     start_sla_worker(pool.clone());
     start_slot_hold_sweeper(pool.clone());
+
+    // Automated inactive-lawyer cleanup — destructive and unattended, so unlike the SLA
+    // worker its loop stays inert until Super Admin flips the runtime toggle on in the UI
+    // (lawyer_cleanup_worker_config, defaults disabled -- see lawyer_cleanup_worker.rs).
+    start_lawyer_cleanup_worker(pool.clone());
+
+    // Generic web-search identity verification for non-Philippine lawyers (fallback to the
+    // hardcoded IBP flow above, which only covers PH) — polls affidavit_screening_submissions
+    // for rows queued by the dispatcher in lawyer_scraper::is_covered_by_dedicated_integration.
+    start_lawyer_verification_worker(pool.clone());
 
     // Initialize WebSocket server
     let server = WebSocketManager::new(pool.clone()).start();
@@ -456,6 +477,15 @@ async fn main() -> std::io::Result<()> {
                             .route("/{token}", web::get().to(get_invite))
                     )
 
+                    // Runtime on/off toggle for the automated lawyer-cleanup worker
+                    .service(
+                        web::scope("/superadmin/lawyer_cleanup")
+                            .wrap(from_fn(require_super_admin_role))
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("/status", web::get().to(get_lawyer_cleanup_status))
+                            .route("/toggle", web::post().to(toggle_lawyer_cleanup))
+                    )
+
                     // Host-editable persona -> dashboard tab visibility matrix
                     .service(
                         web::scope("/superadmin/tab_permissions")
@@ -653,6 +683,11 @@ async fn main() -> std::io::Result<()> {
                             web::scope("/user/payment_settings")
                                 .wrap(from_fn(require_approved_lawyer_role))
                                 .route("", web::patch().to(update_payment_settings))
+                        )
+                        .service(
+                            web::scope("/user/practice_areas")
+                                .wrap(from_fn(require_approved_lawyer_role))
+                                .route("", web::put().to(update_practice_areas))
                         )
                         .route("/rooms", web::get().to(get_rooms))
                         .route("/user_room", web::get().to(get_user_room))

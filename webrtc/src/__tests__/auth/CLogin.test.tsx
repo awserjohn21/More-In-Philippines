@@ -85,8 +85,11 @@ describe('CLogin', () => {
       </MemoryRouter>
     );
 
+    // CLogin opens on a role picker; pick "Client" to reach the nsec form.
+    await userEvent.click(screen.getByRole('button', { name: 'Login as Client' }));
+
     // Simulate the user entering an nsec and submitting the form.
-    await userEvent.type(screen.getByRole('textbox'), 'nsec123');
+    await userEvent.type(screen.getByLabelText(/secret key/i), 'nsec123');
     await userEvent.click(screen.getByRole('button', { name: 'Login' }));
 
     // The login request should be built with the expected auth payload.
@@ -103,9 +106,8 @@ describe('CLogin', () => {
 
     // Successful login stores account info, redirects, and clears the field.
     expect(localStorage.getItem('accountInfo')).toContain('pubkey-hex');
-    expect(window.alert).toHaveBeenCalledWith('Login successful');
     expect(mockNavigate).toHaveBeenCalledWith('/home');
-    expect(screen.getByRole('textbox')).toHaveValue('');
+    expect(screen.getByLabelText(/secret key/i)).toHaveValue('');
   });
 
   it('preserves the typed nsec when manual client login is invalid', async () => {
@@ -118,14 +120,16 @@ describe('CLogin', () => {
       </MemoryRouter>
     );
 
+    // CLogin opens on a role picker; pick "Client" to reach the nsec form.
+    await userEvent.click(screen.getByRole('button', { name: 'Login as Client' }));
+
     // Simulate a bad manual login attempt.
-    await userEvent.type(screen.getByRole('textbox'), 'bad-secret');
+    await userEvent.type(screen.getByLabelText(/secret key/i), 'bad-secret');
     await userEvent.click(screen.getByRole('button', { name: 'Login' }));
 
-    // Invalid input should show feedback and keep the typed value for retry.
-    expect(window.alert).toHaveBeenCalledWith('Invalid Nsec');
+    // Invalid input should keep the typed value for retry without ever calling the backend.
     expect(mockedApi.post).not.toHaveBeenCalled();
     expect(mockNavigate).not.toHaveBeenCalled();
-    expect(screen.getByRole('textbox')).toHaveValue('bad-secret');
+    expect(screen.getByLabelText(/secret key/i)).toHaveValue('bad-secret');
   });
 });

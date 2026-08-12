@@ -52,6 +52,7 @@ interface Lawyer {
   label?: PlaceType;
   geohash?: string;
   distance?: number;
+  specialization?: string[];
 }
 
 const lawyerCardEnter = keyframes`
@@ -260,13 +261,14 @@ const LawyersPage: React.FC = () => {
       try {
         const response = await api.get('/db_api/lawyers');
         if (response.status === 200) {
-          const data: { npub: string; id: number }[] = response.data ?? [];
+          const data: { npub: string; id: number; specialization?: string[] }[] = response.data ?? [];
           setLawyers(data.map(l => ({
             id: l.id.toString(),
             name: l.npub.length > 12 ? `${l.npub.slice(0, 8)}…${l.npub.slice(-5)}` : l.npub,
             image: '',
             about: '',
             npub: l.npub,
+            specialization: l.specialization,
           })));
           await fetchNostrProfiles(data);
         } else {
@@ -367,6 +369,12 @@ const LawyersPage: React.FC = () => {
             color="success"
             variant="outlined"
           />
+        )}
+
+        {lawyer.specialization && lawyer.specialization.length > 0 && (
+          <Typography variant="caption" color="text.secondary">
+            {lawyer.specialization.join(", ")}
+          </Typography>
         )}
 
         {lawyer.about && (
