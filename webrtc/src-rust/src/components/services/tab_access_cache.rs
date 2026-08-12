@@ -120,7 +120,7 @@ mod tests {
     /// The exhaustive proof that the matrix can only RESTRICT, never GRANT outside the
     /// ceiling: populate the cache as if EVERY (role, tab_key) pair were enabled -- the most
     /// permissive the stored data could ever be, including via a tampered row -- and confirm
-    /// `tab_decision` still denies every one of the 4 pairs the ceiling excludes.
+    /// `tab_decision` still denies every one of the pairs the ceiling excludes.
     #[test]
     fn matrix_cannot_grant_outside_ceiling() {
         use crate::components::authentication::tab_guard::tab_decision;
@@ -136,7 +136,11 @@ mod tests {
         }
         cache.loaded.store(true, Ordering::Release);
 
-        let ineligible_pairs = [("paralegal", "accounts"), ("paralegal", "tab_permissions")];
+        let ineligible_pairs = [
+            ("paralegal", "accounts"),
+            ("paralegal", "tab_permissions"),
+            ("paralegal", "github_config"),
+        ];
         for (role, tab) in ineligible_pairs {
             assert!(
                 !tab_decision(Some(&cache), role, tab),

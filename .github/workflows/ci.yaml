@@ -30,6 +30,7 @@ jobs:
           - booking.json
           - chat.json
           - db_api.json
+          - host_github_config.json
           - invites.json
           - pro_bono.json
           - screening_submissions.json

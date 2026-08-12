@@ -16,6 +16,7 @@ pub const TAB_ACCOUNTS: &str = "accounts";
 pub const TAB_LOGS: &str = "logs";
 pub const TAB_TAB_PERMISSIONS: &str = "tab_permissions";
 pub const TAB_BADGE: &str = "badge";
+pub const TAB_GITHUB_CONFIG: &str = "github_config";
 
 /// Fixed, code-defined universe of dashboard tab keys. The DB stores `enabled` per
 /// (role, tab_key); the set of valid keys itself is not admin-editable.
@@ -27,6 +28,7 @@ pub const VALID_TAB_KEYS: &[&str] = &[
     TAB_LOGS,
     TAB_TAB_PERMISSIONS,
     TAB_BADGE,
+    TAB_GITHUB_CONFIG,
 ];
 
 /// Roles the tab matrix applies to.
@@ -39,7 +41,9 @@ pub const VALID_TAB_ROLES: &[&str] = &["super_admin", "paralegal"];
 ///
 /// `accounts` and `tab_permissions` are super_admin-only: both are privilege delegation
 /// (invite creation; editing this very matrix), so they are deliberately never
-/// Host-configurable for paralegal.
+/// Host-configurable for paralegal. `github_config` joins them for the same reason -- it
+/// carries a secret (the Host's GitHub token) and decides where this deployment's
+/// operational tickets get filed, so it is not paralegal-eligible either.
 ///
 /// MUST be kept in sync with the frontend ceiling at
 /// `webrtc/src/components/SuperAdmin/tabCatalog.tsx` (`TAB_ELIGIBILITY`) -- see
@@ -57,6 +61,7 @@ pub const TAB_ELIGIBILITY: &[(&str, &[&str])] = &[
     (TAB_BADGE, &["super_admin", "paralegal"]),
     (TAB_ACCOUNTS, &["super_admin"]),
     (TAB_TAB_PERMISSIONS, &["super_admin"]),
+    (TAB_GITHUB_CONFIG, &["super_admin"]),
 ];
 
 /// Whether `role` is even ELIGIBLE for `tab_key` under the ceiling. This is checked before the
@@ -152,7 +157,7 @@ mod tests {
 
     #[test]
     fn accounts_and_tab_permissions_are_super_admin_only() {
-        for tab in [TAB_ACCOUNTS, TAB_TAB_PERMISSIONS] {
+        for tab in [TAB_ACCOUNTS, TAB_TAB_PERMISSIONS, TAB_GITHUB_CONFIG] {
             for role in ["paralegal"] {
                 assert!(
                     !tab_eligible(tab, role),

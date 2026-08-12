@@ -25,6 +25,15 @@ const SEVERITIES = [
   { value: "wishlist", label: "Wishlist — feature request" },
 ];
 
+/** Which GitHub repo this ticket should be routed to. Defaults to "maintainer" -- the
+ * server (`guess_target_repo`) applies the same default when this field is omitted, so an
+ * untouched dropdown and a legacy client that doesn't send this field behave identically.
+ * The reporter's choice here is final -- the backend doesn't silently override it. */
+const TARGET_REPOS = [
+  { value: "maintainer", label: "MIL - Online developers (software bug)" },
+  { value: "host", label: "This deployment's operator (account/data/service issue)" },
+];
+
 type ClientLogMode = "latest_error" | "last_20";
 
 /** Mirrors the backend's MAX_CLIENT_LOG_BYTES (support_tickets.rs) so the client trims to the
@@ -103,6 +112,7 @@ function EscalationWidget() {
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [severity, setSeverity] = useState("normal");
+  const [targetRepo, setTargetRepo] = useState("maintainer");
   const [logMode, setLogMode] = useState<ClientLogMode>("last_20");
   const [logSnapshot, setLogSnapshot] = useState<ClientLogEntry[]>([]);
   const [submitting, setSubmitting] = useState(false);
@@ -138,6 +148,7 @@ function EscalationWidget() {
     setTitle("");
     setBody("");
     setSeverity("normal");
+    setTargetRepo("maintainer");
     setLogMode("last_20");
     setLogSnapshot([]);
     setError(null);
@@ -172,6 +183,7 @@ function EscalationWidget() {
         title,
         body,
         severity,
+        target_repo: targetRepo,
         client_logs: logEntries,
         log_capture_mode: logMode,
         diagnostic_context: buildDiagnosticContext(),
@@ -245,6 +257,11 @@ function EscalationWidget() {
               <Select value={severity} onChange={(e) => setSeverity(e.target.value)} size="small">
                 {SEVERITIES.map((s) => (
                   <MenuItem key={s.value} value={s.value}>{s.label}</MenuItem>
+                ))}
+              </Select>
+              <Select value={targetRepo} onChange={(e) => setTargetRepo(e.target.value)} size="small">
+                {TARGET_REPOS.map((t) => (
+                  <MenuItem key={t.value} value={t.value}>{t.label}</MenuItem>
                 ))}
               </Select>
             </Stack>

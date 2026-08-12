@@ -86,9 +86,15 @@ use crate::components::database::database_query::{
 use crate::components::api::aws::{
     get_geocode_address, get_pro_bono_upload_url, get_upload_url, sign_url,
 };
+use crate::components::api::host_github_config::{
+    get_host_github_config, update_host_github_config,
+};
 use crate::components::services::affidavit_processor::start_affidavit_worker;
 use crate::components::services::approval_cache::ApprovalCache;
 use crate::components::services::github_issue_outbox::start_github_issue_outbox_worker;
+use crate::components::services::host_github_config_cache::{
+    start_host_github_config_refresher, HostGithubConfigCache,
+};
 use crate::components::services::log_ring_buffer;
 use crate::components::services::screening_inference::GemmaOnnxClient;
 use crate::components::services::screening_processor::start_screening_worker;
@@ -238,12 +244,26 @@ async fn main() -> std::io::Result<()> {
         }
     }
 
+    // In-memory snapshot of the singleton `host_github_config` row -- the Host's own
+    // dashboard-configured GitHub repo/token for operationally-targeted tickets. Built once
+    // here, same "fail fast on a real DB error, but an unconfigured repo is a normal state"
+    // posture as `TabAccessCache` above. Reload failure on a missing/unset config is expected
+    // (a fresh deployment hasn't configured this yet) -- only a genuine `sqlx::Error` panics.
+    let host_github_config_cache = web::Data::new(HostGithubConfigCache::new());
+    host_github_config_cache
+        .reload(&pool)
+        .await
+        .expect("failed to load host_github_config into the cache");
+    start_host_github_config_refresher(host_github_config_cache.clone(), pool.clone());
+
     // GitHub issue outbox worker: files every support ticket as a GitHub issue in the
-    // background. Unlike the ML workers above, this one *is* conditional on config -- it
-    // self-disables (logs and returns without spawning) when HOST_GITHUB_TOKEN /
-    // HOST_GITHUB_REPO_URL aren't set, so environments without a real GitHub destination
-    // (including CI) never attempt to file real issues.
-    start_github_issue_outbox_worker(pool.clone());
+    // background, routing each one to either the maintainer repo (env-configured) or this
+    // deployment's Host repo (`host_github_config_cache`, dashboard-configured) based on the
+    // ticket's `target_repo`. Runs unconditionally now -- unlike before the maintainer/host
+    // split, it no longer self-disables when the maintainer env vars are unset, since it still
+    // needs to service Host-targeted tickets either way; each row resolves its own config at
+    // delivery time and stays `pending` if that one isn't configured yet.
+    start_github_issue_outbox_worker(pool.clone(), host_github_config_cache.clone());
 
     // In-memory snapshot of `persona_tab_permissions`, backing the `tab_decision` authorization
     // check. Built ONCE here (not inside the app factory) and cloned as an `Arc` into every
@@ -342,6 +362,7 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::new(chat_key.clone()))
             .app_data(web::Data::new(pool.clone()))
             .app_data(tab_access_cache.clone())
+            .app_data(host_github_config_cache.clone())
             .app_data(approval_cache.clone())
             // Raised from the 2 MB default to accommodate base64-encoded images stored
             // directly in PostgreSQL while AWS S3 is disabled. Revert to a lower limit
@@ -468,6 +489,15 @@ async fn main() -> std::io::Result<()> {
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("", web::get().to(get_tab_permissions))
                             .route("", web::put().to(update_tab_permissions)),
+                    )
+                    // Host-editable GitHub integration config for operational (Host-targeted)
+                    // ticket routing -- see services::host_github_config_cache.
+                    .service(
+                        web::scope("/superadmin/host_github_config")
+                            .wrap(from_fn(require_super_admin_role))
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("", web::get().to(get_host_github_config))
+                            .route("", web::put().to(update_host_github_config)),
                     )
                     .service(
                         web::resource("/tab_permissions/me")

@@ -8,6 +8,7 @@ pub mod audit_logs;
 pub mod aws;
 pub mod badge;
 pub mod chat;
+pub mod host_github_config;
 pub mod lawyer_onboarding;
 pub mod screening;
 pub mod superadmin_screening;

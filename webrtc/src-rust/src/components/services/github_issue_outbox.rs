@@ -8,6 +8,7 @@
 //! 'pending'` and returns immediately. This worker polls for rows to file, same
 //! dequeue/backoff shape as `screening_processor`, just without the ML inference step.
 
+use actix_web::web;
 use rand::Rng;
 use sqlx::PgPool;
 use tracing::{error, info, warn};
@@ -17,6 +18,7 @@ use crate::components::services::github_issue::{
     create_issue, github_config_from_env, render_attached_logs, GithubConfig, IssueError,
     TicketIssueContext,
 };
+use crate::components::services::host_github_config_cache::HostGithubConfigCache;
 
 const POLL_MS: u64 = 30_000;
 const BATCH: i64 = 10;
@@ -41,23 +43,26 @@ struct TicketRow {
     created_at: chrono::DateTime<chrono::Utc>,
     screenshot_key: Option<String>,
     github_delivery_attempts: i32,
+    target_repo: String,
 }
 
-/// Starts the GitHub issue outbox worker. Non-fatal-missing-config, same pattern as
-/// `SCREENING_MODEL_DIR`: if no token+repo is configured, this logs once and returns without
-/// spawning -- tickets simply stay `github_delivery_status = 'pending'` until an operator sets
-/// `HOST_GITHUB_TOKEN` / `HOST_GITHUB_REPO_URL` and the backend restarts. Deliberately does NOT
-/// run unconditionally the way `ticket_sla_worker` did -- filing real GitHub issues from every
-/// environment (including CI, which never sets these vars) would be actively harmful, not just
-/// pointless.
-pub fn start_github_issue_outbox_worker(pool: PgPool) {
-    let Some(cfg) = github_config_from_env() else {
+/// Starts the GitHub issue outbox worker. Unlike before the maintainer/Host repo split, this
+/// no longer self-disables when the maintainer env config (`HOST_GITHUB_TOKEN` /
+/// `HOST_GITHUB_REPO_URL`) is absent -- it still needs to run to service `host`-targeted
+/// tickets against the Host's own dashboard-configured repo (`host_cache`), and vice versa.
+/// Each row resolves whichever config it needs at delivery time (`deliver_one`) and no-ops
+/// per-row, not per-worker, when that one isn't configured yet.
+pub fn start_github_issue_outbox_worker(
+    pool: PgPool,
+    host_cache: web::Data<HostGithubConfigCache>,
+) {
+    let maintainer_cfg = github_config_from_env();
+    if maintainer_cfg.is_none() {
         warn!(
-            "[github_outbox] HOST_GITHUB_TOKEN / HOST_GITHUB_REPO_URL not set -- worker disabled; \
+            "[github_outbox] HOST_GITHUB_TOKEN / HOST_GITHUB_REPO_URL not set -- maintainer-targeted \
              tickets will stay github_delivery_status='pending' until configured"
         );
-        return;
-    };
+    }
 
     let poll_ms = std::env::var("GITHUB_OUTBOX_POLL_MS")
         .ok()
@@ -73,14 +78,29 @@ pub fn start_github_issue_outbox_worker(pool: PgPool) {
         .unwrap_or(MAX_ATTEMPTS);
 
     tokio::spawn(async move {
-        worker_loop(pool, cfg, poll_ms, batch, max_attempts).await;
+        worker_loop(
+            pool,
+            maintainer_cfg,
+            host_cache,
+            poll_ms,
+            batch,
+            max_attempts,
+        )
+        .await;
     });
 }
 
-async fn worker_loop(pool: PgPool, cfg: GithubConfig, poll_ms: u64, batch: i64, max_attempts: i32) {
+async fn worker_loop(
+    pool: PgPool,
+    maintainer_cfg: Option<GithubConfig>,
+    host_cache: web::Data<HostGithubConfigCache>,
+    poll_ms: u64,
+    batch: i64,
+    max_attempts: i32,
+) {
     info!(
-        "[github_outbox] worker started (poll={}ms, batch={}, max_attempts={})",
-        poll_ms, batch, max_attempts
+        "[github_outbox] worker started (poll={}ms, batch={}, max_attempts={}, maintainer_configured={})",
+        poll_ms, batch, max_attempts, maintainer_cfg.is_some()
     );
 
     // A prior process crashing mid-delivery would otherwise strand rows in `in_flight`
@@ -94,7 +114,7 @@ async fn worker_loop(pool: PgPool, cfg: GithubConfig, poll_ms: u64, batch: i64, 
     }
 
     loop {
-        match sweep(&pool, &cfg, batch, max_attempts).await {
+        match sweep(&pool, &maintainer_cfg, &host_cache, batch, max_attempts).await {
             Ok(0) => tokio::time::sleep(std::time::Duration::from_millis(poll_ms)).await,
             Ok(_) => {}
             Err(e) => {
@@ -121,7 +141,8 @@ async fn reset_stranded_in_flight(pool: &PgPool) -> Result<u64, sqlx::Error> {
 /// when there's more work queued.
 async fn sweep(
     pool: &PgPool,
-    cfg: &GithubConfig,
+    maintainer_cfg: &Option<GithubConfig>,
+    host_cache: &HostGithubConfigCache,
     batch: i64,
     max_attempts: i32,
 ) -> Result<usize, sqlx::Error> {
@@ -140,7 +161,8 @@ async fn sweep(
              FOR UPDATE SKIP LOCKED
          )
          RETURNING id, title, body, severity, reporter_role, log_text, diagnostic_context,
-                   attached_logs, created_at, screenshot_key, github_delivery_attempts",
+                   attached_logs, created_at, screenshot_key, github_delivery_attempts,
+                   target_repo",
     )
     .bind(batch)
     .fetch_all(pool)
@@ -152,14 +174,42 @@ async fn sweep(
     let count = rows.len();
 
     for row in rows {
-        deliver_one(pool, cfg, row, max_attempts).await;
+        deliver_one(pool, maintainer_cfg, host_cache, row, max_attempts).await;
         tokio::time::sleep(std::time::Duration::from_millis(INTER_REQUEST_PAUSE_MS)).await;
     }
 
     Ok(count)
 }
 
-async fn deliver_one(pool: &PgPool, cfg: &GithubConfig, row: TicketRow, max_attempts: i32) {
+async fn deliver_one(
+    pool: &PgPool,
+    maintainer_cfg: &Option<GithubConfig>,
+    host_cache: &HostGithubConfigCache,
+    row: TicketRow,
+    max_attempts: i32,
+) {
+    let cfg = match row.target_repo.as_str() {
+        "host" => host_cache.current(),
+        _ => maintainer_cfg.clone(),
+    };
+
+    let Some(cfg) = cfg else {
+        // Not a delivery failure -- the destination simply isn't configured yet (the Host
+        // hasn't set their repo, or the maintainer env vars are unset). Revert the claim
+        // (`sweep` already flipped this row to `in_flight`) back to `pending` without
+        // touching attempts/backoff -- retrying can't fix this on its own, and burning an
+        // attempt would eventually abandon a ticket that just needs its repo configured.
+        if let Err(e) = revert_to_pending_unconfigured(pool, row.id).await {
+            error!(error = ?e, ticket_id = row.id, "[github_outbox] failed to revert unconfigured-target row to pending");
+        }
+        warn!(
+            ticket_id = row.id,
+            target_repo = row.target_repo.as_str(),
+            "[github_outbox] target repo not configured yet -- leaving ticket pending"
+        );
+        return;
+    };
+
     let (log_mode, client_logs, server_logs) = render_attached_logs(row.attached_logs.as_ref());
 
     let ctx = TicketIssueContext {
@@ -168,6 +218,7 @@ async fn deliver_one(pool: &PgPool, cfg: &GithubConfig, row: TicketRow, max_atte
         body: &row.body,
         severity: &row.severity,
         reporter_role: &row.reporter_role,
+        target_repo: &row.target_repo,
         created_at: row.created_at,
         log_text: row.log_text.as_deref(),
         log_mode: log_mode.as_deref(),
@@ -177,7 +228,7 @@ async fn deliver_one(pool: &PgPool, cfg: &GithubConfig, row: TicketRow, max_atte
         has_screenshot: row.screenshot_key.is_some(),
     };
 
-    match create_issue(cfg, &ctx).await {
+    match create_issue(&cfg, &ctx).await {
         Ok(issue) => {
             if let Err(e) = mark_delivered(pool, row.id, &issue.html_url, issue.number).await {
                 error!(error = ?e, ticket_id = row.id, "[github_outbox] failed to record delivered issue");
@@ -196,6 +247,7 @@ async fn deliver_one(pool: &PgPool, cfg: &GithubConfig, row: TicketRow, max_atte
                     details: Some(serde_json::json!({
                         "ticket_id": row.id,
                         "issue_url": issue.html_url,
+                        "target_repo": row.target_repo,
                     })),
                 },
             )
@@ -232,6 +284,7 @@ async fn deliver_one(pool: &PgPool, cfg: &GithubConfig, row: TicketRow, max_atte
                             "ticket_id": row.id,
                             "attempts": attempts,
                             "reason": message,
+                            "target_repo": row.target_repo,
                         })),
                     },
                 )
@@ -295,6 +348,23 @@ async fn mark_failed(
          WHERE id = $3",
         backoff_secs.to_string(),
         truncated,
+        ticket_id
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Reverts a claimed row's `github_delivery_status` back to `pending` when its target repo
+/// isn't configured yet. Deliberately distinct from `mark_failed` -- no attempts increment, no
+/// backoff timer, no `github_last_error` write. An unconfigured repo isn't a delivery failure;
+/// it just isn't ready yet, and the row will be picked up again on the next sweep once the
+/// Host (or maintainer env) config lands. Does NOT reuse `github_delivery_status = 'skipped'`
+/// -- that value already means something else (migration 045's "pre-existing, historical,
+/// never file" marker).
+async fn revert_to_pending_unconfigured(pool: &PgPool, ticket_id: i64) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE support_tickets SET github_delivery_status = 'pending' WHERE id = $1",
         ticket_id
     )
     .execute(pool)

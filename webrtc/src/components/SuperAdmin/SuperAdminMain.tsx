@@ -20,6 +20,7 @@ import AccountRosterPanel from "./Accounts/AccountRosterPanel";
 import ServerLogsPage from "./ServerLogs/ServerLogsPage";
 import TabPermissionsEditor from "./TabPermissions/TabPermissionsEditor";
 import ProfileBadge from "../ProfileSettings/components/ProfileBadge";
+import HostGithubConfigPanel from "./HostGithubConfig/HostGithubConfigPanel";
 import { TAB_ORDER, TAB_META, TabKey } from "./tabCatalog";
 
 /** Render closures for each tab's pane. Deliberately NOT part of `tabCatalog.tsx` (a leaf
@@ -40,6 +41,7 @@ const TAB_RENDERERS: Record<TabKey, () => React.ReactNode> = {
   logs: () => <ServerLogsPage />,
   tab_permissions: () => <TabPermissionsEditor />,
   badge: () => <ProfileBadge />,
+  github_config: () => <HostGithubConfigPanel />,
 };
 
 const ROLE_LABELS: Record<string, string> = {

@@ -7,6 +7,7 @@ pub mod audit_log;
 pub mod auth;
 pub mod aws;
 pub mod database;
+pub mod host_github_config;
 pub mod screening;
 pub mod support_ticket;
 pub mod tab_permissions;

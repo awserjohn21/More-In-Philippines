@@ -12,6 +12,66 @@ pub const VALID_SEVERITIES: &[&str] = &[
 /// even though there is no more in-platform SLA worker reading it.
 pub const URGENT_SEVERITIES: &[&str] = &["critical", "grave", "serious"];
 
+/// Which GitHub repo a ticket routes to: the MIL - Online maintainers' own repo (backend,
+/// codebase, security bugs) or this deployment's Host-configured repo (operational issues
+/// specific to this instance -- DB down, payments failing). See `guess_target_repo` and
+/// `services::github_issue_outbox`.
+pub const VALID_TARGET_REPOS: &[&str] = &["maintainer", "host"];
+
+/// Keyword allowlist that always routes to the maintainer repo, checked before anything else.
+/// This is what keeps a security report out of the Host bucket even if it also happens to
+/// mention "database" or "down" -- a fixed, auditable list rather than a fuzzier scored
+/// heuristic. Only supplies the *suggested* default; the reporter's explicit choice (if sent)
+/// always wins -- see `create_ticket`.
+const SECURITY_KEYWORDS: &[&str] = &[
+    "security",
+    "vulnerab",
+    "exploit",
+    "xss",
+    "sql inject",
+    "csrf",
+    "leak",
+    "unauthorized access",
+    "privilege escalat",
+];
+
+/// Keyword list that routes to the Host repo -- issues specific to this deployment's own
+/// infrastructure/operations rather than the MIL - Online codebase itself. Checked only if no
+/// security keyword matched.
+const OPERATIONAL_KEYWORDS: &[&str] = &[
+    "database",
+    "db connection",
+    "payment",
+    "btcpay",
+    "down",
+    "outage",
+    "can't log in",
+    "cannot log in",
+    "500 error",
+    "disk",
+    "deploy",
+];
+
+/// Suggests a `target_repo` default from a ticket's title/body. Pure and unit-tested, same
+/// style as `github_issue::labels_for` -- this only supplies a *default*; the reporter can
+/// still submit with the value overridden (see `CreateTicketRequest::target_repo`), and an
+/// omitted client value falls back to this at `create_ticket` time.
+///
+/// Default (no keyword match) is `"maintainer"` -- matches today's implicit single-repo
+/// behavior and biases an ambiguous ticket toward the repo that's always configured
+/// (env-var-backed) over the Host repo, which may not be configured yet.
+pub fn guess_target_repo(title: &str, body: &str) -> &'static str {
+    let haystack = format!("{title} {body}").to_lowercase();
+
+    if SECURITY_KEYWORDS.iter().any(|kw| haystack.contains(kw)) {
+        return "maintainer";
+    }
+    if OPERATIONAL_KEYWORDS.iter().any(|kw| haystack.contains(kw)) {
+        return "host";
+    }
+    "maintainer"
+}
+
 /// The two log-collection modes the escalation widget offers. Applies to *both* halves of the
 /// `attached_logs` payload: the reporter's browser buffer and the server-side ring snapshot.
 pub const VALID_LOG_CAPTURE_MODES: &[&str] = &["latest_error", "last_20"];
@@ -82,6 +142,11 @@ pub struct CreateTicketRequest {
     /// The reporter's browser log lines. The matching *server* lines are never sent by the
     /// client — `create_ticket` snapshots them itself from `services::log_ring_buffer`.
     pub client_logs: Option<Vec<ClientLogEntry>>,
+    /// The reporter's confirmed choice of destination repo ("maintainer" | "host"), as
+    /// pre-selected/overridden in the escalation widget. `create_ticket` validates this
+    /// against `VALID_TARGET_REPOS` if present; if omitted (legacy client), the server falls
+    /// back to `guess_target_repo(title, body)` rather than a hardcoded default.
+    pub target_repo: Option<String>,
 }
 
 /// One ticket row, as returned by `create_ticket`. Kept for audit/traceability (issue #272)
@@ -114,6 +179,52 @@ pub struct TicketItem {
     pub github_issue_url: Option<String>,
     /// One of "pending" | "in_flight" | "delivered" | "failed" | "abandoned" | "skipped".
     pub github_delivery_status: String,
+    /// Which repo this ticket routes to: "maintainer" | "host". See `guess_target_repo`.
+    pub target_repo: String,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn guess_target_repo_security_keyword_wins_over_operational() {
+        assert_eq!(
+            guess_target_repo(
+                "SQL injection possible on payment page",
+                "found a sql inject vector while the database was also acting weird"
+            ),
+            "maintainer"
+        );
+    }
+
+    #[test]
+    fn guess_target_repo_operational_keyword_routes_to_host() {
+        assert_eq!(
+            guess_target_repo("Payments failing", "BTCPay keeps timing out, is it down?"),
+            "host"
+        );
+    }
+
+    #[test]
+    fn guess_target_repo_defaults_to_maintainer() {
+        assert_eq!(
+            guess_target_repo(
+                "Button misaligned",
+                "The submit button is a few px off on mobile"
+            ),
+            "maintainer"
+        );
+    }
+
+    #[test]
+    fn guess_target_repo_is_case_insensitive() {
+        assert_eq!(guess_target_repo("DATABASE DOWN", ""), "host");
+        assert_eq!(
+            guess_target_repo("SECURITY vulnerability", ""),
+            "maintainer"
+        );
+    }
 }

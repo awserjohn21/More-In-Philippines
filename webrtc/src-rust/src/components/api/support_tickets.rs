@@ -14,8 +14,8 @@ use crate::components::authentication::global_auth::check_auth_bearer;
 use crate::components::errors::ApiError;
 use crate::components::services::log_ring_buffer;
 use crate::components::structs::support_ticket::{
-    ClientLogEntry, CreateTicketRequest, LogCaptureMode, TicketItem, URGENT_SEVERITIES,
-    VALID_LOG_CAPTURE_MODES, VALID_SEVERITIES,
+    guess_target_repo, ClientLogEntry, CreateTicketRequest, LogCaptureMode, TicketItem,
+    URGENT_SEVERITIES, VALID_LOG_CAPTURE_MODES, VALID_SEVERITIES, VALID_TARGET_REPOS,
 };
 
 /// Server-side caps, re-checked regardless of what the client already enforced.
@@ -97,6 +97,20 @@ fn validate_log_text(log_text: &Option<String>) -> Result<(), ApiError> {
     }
 }
 
+/// Validates the reporter's confirmed destination repo, if sent. An omitted value (legacy
+/// client, pre-dating the target-repo dropdown) falls back to the server-computed
+/// `guess_target_repo` default rather than a hardcoded one -- the caller resolves that
+/// fallback itself since it needs the ticket's title/body, not just this validation step.
+fn validate_target_repo(target_repo: &Option<String>) -> Result<Option<String>, ApiError> {
+    match target_repo {
+        None => Ok(None),
+        Some(t) if VALID_TARGET_REPOS.contains(&t.as_str()) => Ok(Some(t.clone())),
+        Some(_) => Err(ApiError::BadRequest(
+            "target_repo must be one of: maintainer, host".into(),
+        )),
+    }
+}
+
 /// Validates the reporter's chosen log-collection mode, defaulting to the smallest payload
 /// (`latest_error`) when logs are attached without naming one explicitly.
 fn validate_log_capture_mode(mode: &Option<String>) -> Result<LogCaptureMode, ApiError> {
@@ -160,7 +174,7 @@ fn sanitize_client_logs(
 /// Full ticket row, used by `create_ticket`'s RETURNING clause.
 const TICKET_COLUMNS: &str = "id, title, body, reporter_user_id, reporter_role, is_urgent,
     screenshot_key, log_text, severity, diagnostic_context, attached_logs,
-    github_issue_url, github_delivery_status, created_at, updated_at";
+    github_issue_url, github_delivery_status, target_repo, created_at, updated_at";
 
 /// POST /api/tickets — file a new ticket. Any authenticated role may call this (universal
 /// escalation, Debian reportbug-style, widened by `014_universal_escalation.sql`) — still
@@ -186,6 +200,8 @@ pub async fn create_ticket(
     validate_screenshot(&body.screenshot_key)?;
     validate_log_text(&body.log_text)?;
     validate_diagnostic_context(&body.diagnostic_context)?;
+    let target_repo = validate_target_repo(&body.target_repo)?
+        .unwrap_or_else(|| guess_target_repo(&body.title, &body.body).to_string());
 
     // Backward compatibility: a request mentioning neither field is a legacy caller
     // (pre-revamp client) — take no server snapshot and leave attached_logs NULL. The revamp
@@ -213,8 +229,8 @@ pub async fn create_ticket(
     let query = format!(
         "INSERT INTO support_tickets
             (title, body, reporter_user_id, reporter_role, is_urgent, screenshot_key, log_text,
-             severity, diagnostic_context, attached_logs)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+             severity, diagnostic_context, attached_logs, target_repo)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
          RETURNING {}",
         TICKET_COLUMNS
     );
@@ -230,6 +246,7 @@ pub async fn create_ticket(
         .bind(&severity)
         .bind(&body.diagnostic_context)
         .bind(&attached_logs)
+        .bind(&target_repo)
         .fetch_one(pool.get_ref())
         .await;
 

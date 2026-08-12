@@ -27,6 +27,7 @@ pub enum IssueError {
 }
 
 /// Resolved GitHub config: where to file issues, and with what credential.
+#[derive(Clone)]
 pub struct GithubConfig {
     token: String,
     repo_slug: String,
@@ -62,6 +63,21 @@ pub fn github_config_from_env() -> Option<GithubConfig> {
     Some(GithubConfig { token, repo_slug })
 }
 
+/// Builds a `GithubConfig` from a decrypted token + raw repo URL/slug -- used by
+/// `services::host_github_config_cache` to build the Host's own config from
+/// `host_github_config`, the same validation (`parse_repo_slug`) as the env-var path applies.
+/// Returns `None` if either half is missing/empty or the repo URL doesn't parse.
+pub fn github_config_from_row(repo_url: &str, token: &str) -> Option<GithubConfig> {
+    if token.is_empty() || repo_url.is_empty() {
+        return None;
+    }
+    let repo_slug = parse_repo_slug(repo_url)?;
+    Some(GithubConfig {
+        token: token.to_string(),
+        repo_slug,
+    })
+}
+
 /// Extracts an `owner/repo` slug from any of the forms an operator is likely to paste:
 /// a bare slug, a full `https://github.com/owner/repo` URL (with or without a trailing slash
 /// or a `.git` suffix). Returns `None` for anything else rather than guessing -- a silently
@@ -94,6 +110,10 @@ pub struct TicketIssueContext<'a> {
     pub body: &'a str,
     pub severity: &'a str,
     pub reporter_role: &'a str,
+    /// Which repo this issue is being filed to: "maintainer" | "host". Only affects labeling
+    /// (`labels_for`) -- the repo/credential themselves are decided by the caller, which picks
+    /// the matching `GithubConfig` before calling `create_issue`.
+    pub target_repo: &'a str,
     pub created_at: chrono::DateTime<chrono::Utc>,
     /// Legacy pasted blob (`support_tickets.log_text`). Still rendered for pre-revamp tickets.
     pub log_text: Option<&'a str>,
@@ -299,7 +319,12 @@ fn include_logs_enabled() -> bool {
 /// reaches a label sent to a third party -- `severity` is already checked against
 /// `VALID_SEVERITIES` at ticket creation, and this function trusts that invariant rather than
 /// re-validating it.
-pub fn labels_for(severity: &str, reporter_role: &str, has_server_logs: bool) -> Vec<String> {
+pub fn labels_for(
+    severity: &str,
+    reporter_role: &str,
+    has_server_logs: bool,
+    target_repo: &str,
+) -> Vec<String> {
     let mut labels = vec![severity.to_string()];
     labels.push(if severity == "wishlist" {
         "feature-request".to_string()
@@ -313,6 +338,7 @@ pub fn labels_for(severity: &str, reporter_role: &str, has_server_logs: bool) ->
         labels.push("client-reported".to_string());
     }
     labels.push("autodrafter-host".to_string());
+    labels.push(format!("target:{target_repo}"));
     labels
 }
 
@@ -400,7 +426,12 @@ pub async fn create_issue(
             truncate_chars(ctx.title, 200) // GitHub titles cap around 256 chars; leave headroom
         ),
         body: build_issue_body(ctx),
-        labels: labels_for(ctx.severity, ctx.reporter_role, has_server_logs),
+        labels: labels_for(
+            ctx.severity,
+            ctx.reporter_role,
+            has_server_logs,
+            ctx.target_repo,
+        ),
     };
 
     let client = reqwest::Client::new();
@@ -483,6 +514,7 @@ mod tests {
             body: "Users report the login button spins forever.",
             severity: "serious",
             reporter_role: "client",
+            target_repo: "maintainer",
             created_at: chrono::DateTime::parse_from_rfc3339("2026-08-11T00:00:00Z")
                 .unwrap()
                 .with_timezone(&chrono::Utc),
@@ -661,7 +693,7 @@ mod tests {
 
     #[test]
     fn labels_for_wishlist_is_feature_request_not_bug() {
-        let labels = labels_for("wishlist", "client", false);
+        let labels = labels_for("wishlist", "client", false, "maintainer");
         assert!(labels.contains(&"feature-request".to_string()));
         assert!(!labels.contains(&"bug".to_string()));
     }
@@ -669,7 +701,7 @@ mod tests {
     #[test]
     fn labels_for_non_wishlist_is_bug() {
         for severity in ["critical", "grave", "serious", "normal", "minor"] {
-            let labels = labels_for(severity, "super_admin", false);
+            let labels = labels_for(severity, "super_admin", false, "maintainer");
             assert!(labels.contains(&"bug".to_string()), "severity {severity}");
             assert!(labels.contains(&severity.to_string()));
         }
@@ -677,7 +709,7 @@ mod tests {
 
     #[test]
     fn labels_for_marks_server_logs_and_client_reported() {
-        let labels = labels_for("critical", "lawyer", true);
+        let labels = labels_for("critical", "lawyer", true, "maintainer");
         assert!(labels.contains(&"server".to_string()));
         assert!(labels.contains(&"client-reported".to_string()));
         assert!(labels.contains(&"autodrafter-host".to_string()));
@@ -685,7 +717,24 @@ mod tests {
 
     #[test]
     fn labels_for_paralegal_is_not_client_reported() {
-        let labels = labels_for("normal", "paralegal", false);
+        let labels = labels_for("normal", "paralegal", false, "maintainer");
         assert!(!labels.contains(&"client-reported".to_string()));
+    }
+
+    #[test]
+    fn labels_for_includes_target_repo_label() {
+        let labels = labels_for("normal", "client", false, "host");
+        assert!(labels.contains(&"target:host".to_string()));
+    }
+
+    #[test]
+    fn github_config_from_row_rejects_empty_token_or_repo() {
+        assert!(github_config_from_row("owner/repo", "").is_none());
+        assert!(github_config_from_row("", "tok").is_none());
+    }
+
+    #[test]
+    fn github_config_from_row_accepts_valid_pair() {
+        assert!(github_config_from_row("owner/repo", "tok").is_some());
     }
 }

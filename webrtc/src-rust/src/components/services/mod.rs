@@ -7,6 +7,7 @@ pub mod badge_generator;
 pub mod badge_issuance;
 pub mod github_issue;
 pub mod github_issue_outbox;
+pub mod host_github_config_cache;
 pub mod log_ring_buffer;
 pub mod message_crypto;
 pub mod nostr_badge;
