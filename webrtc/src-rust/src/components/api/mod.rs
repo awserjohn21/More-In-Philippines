@@ -13,5 +13,4 @@ pub mod screening;
 pub mod superadmin_screening;
 pub mod support_tickets;
 pub mod tab_permissions;
-pub mod tech_admin_onboarding;
 pub mod user_invites;

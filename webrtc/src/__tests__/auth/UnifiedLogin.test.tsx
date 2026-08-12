@@ -65,7 +65,6 @@ describe("UnifiedLogin", () => {
       npub: "npub1abc",
       token: "tok",
       approval_status: "approved",
-      is_head_tech_admin: false,
       rejection_feedback: null,
     });
 
@@ -90,7 +89,6 @@ describe("UnifiedLogin", () => {
       npub: "npub1abc",
       token: "tok",
       approval_status: "approved",
-      is_head_tech_admin: false,
       rejection_feedback: null,
     });
 
@@ -111,7 +109,6 @@ describe("UnifiedLogin", () => {
       npub: "npub1abc",
       token: "tok",
       approval_status: "approved",
-      is_head_tech_admin: false,
       rejection_feedback: null,
     });
 
@@ -132,7 +129,6 @@ describe("UnifiedLogin", () => {
       npub: "npub1lawyer",
       token: "tok",
       approval_status: "approved",
-      is_head_tech_admin: false,
       rejection_feedback: null,
     });
 
@@ -144,16 +140,15 @@ describe("UnifiedLogin", () => {
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/admin/dashboard"));
   });
 
-  it("a pending tech_admin sees an in-page panel instead of navigating", async () => {
+  it("a pending paralegal sees an in-page panel instead of navigating", async () => {
     const user = userEvent.setup();
     mockPerformNostrLogin.mockResolvedValue({
       status: "pending_approval",
-      role: "tech_admin",
+      role: "paralegal",
       message: "Your account is pending approval.",
       npub: "npub1abc",
       token: null,
       approval_status: "pending",
-      is_head_tech_admin: false,
       rejection_feedback: null,
     });
 
@@ -243,7 +238,6 @@ describe("UnifiedLogin", () => {
       npub: "npub1abc",
       token: "tok",
       approval_status: "approved",
-      is_head_tech_admin: false,
       rejection_feedback: null,
     });
 

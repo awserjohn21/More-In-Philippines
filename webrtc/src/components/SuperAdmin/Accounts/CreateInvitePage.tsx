@@ -30,7 +30,7 @@ const STATUS_COLOR: Record<string, "default" | "success" | "warning" | "error"> 
  * embedded in the link, and is never retrievable again afterward.
  */
 function CreateInvitePage() {
-  const [invitedRole, setInvitedRole] = useState("tech_admin");
+  const [invitedRole, setInvitedRole] = useState("paralegal");
   const [fullName, setFullName] = useState("");
   const [department, setDepartment] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -101,8 +101,10 @@ function CreateInvitePage() {
 
       <Card sx={{ p: 3, mb: 3 }} component="form" onSubmit={handleCreate}>
         <Stack spacing={2} sx={{ maxWidth: 420 }}>
+          {/* Paralegal is the only invitable persona since the Tech Admin role was removed
+              (issue #272 / AD-100). Kept as a Select rather than hardcoded so a future
+              invite-created persona is a one-line addition here. */}
           <Select value={invitedRole} onChange={(e) => setInvitedRole(e.target.value)} size="small">
-            <MenuItem value="tech_admin">Tech Admin</MenuItem>
             <MenuItem value="paralegal">Paralegal</MenuItem>
           </Select>
           <TextField label="Full Name" required value={fullName} onChange={(e) => setFullName(e.target.value)} />

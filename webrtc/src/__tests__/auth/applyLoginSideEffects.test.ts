@@ -13,7 +13,6 @@ function response(overrides: Partial<UnifiedLoginResponse>): UnifiedLoginRespons
     npub: "npub1abc",
     token: "tok",
     approval_status: "approved",
-    is_head_tech_admin: false,
     rejection_feedback: null,
     ...overrides,
   };
@@ -59,7 +58,7 @@ describe("applyLoginSideEffects", () => {
   it("does not overwrite the access token for a staff pending_approval (no token issued)", () => {
     useTokenState.getState().setAccessToken("stale-token");
     applyLoginSideEffects(
-      response({ role: "tech_admin", status: "pending_approval", token: null }),
+      response({ role: "paralegal", status: "pending_approval", token: null }),
       nsecSigner()
     );
     expect(useTokenState.getState().accessToken).toBe("stale-token");
@@ -95,15 +94,6 @@ describe("applyLoginSideEffects", () => {
     const stored = JSON.parse(localStorage.getItem(getAccountInfoKey("super_admin")) ?? "{}");
     expect(stored.signerType).toBe("nip-07");
     expect("nsec" in stored).toBe(false);
-  });
-
-  it("persists is_head_tech_admin for tech_admin via accountInfoExtras", () => {
-    applyLoginSideEffects(
-      response({ role: "tech_admin", is_head_tech_admin: true }),
-      nsecSigner()
-    );
-    const stored = JSON.parse(localStorage.getItem(getAccountInfoKey("tech_admin")) ?? "{}");
-    expect(stored.isHeadTechAdmin).toBe(true);
   });
 
   // `useTokenState` already carries a global subscription (TabPermissionStates.tsx) that

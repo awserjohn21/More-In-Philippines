@@ -1,9 +1,7 @@
 import React from "react";
 import GavelIcon from "@mui/icons-material/Gavel";
 import AssignmentIcon from "@mui/icons-material/Assignment";
-import ConfirmationNumberIcon from "@mui/icons-material/ConfirmationNumber";
 import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
-import EventNoteIcon from "@mui/icons-material/EventNote";
 import GroupAddIcon from "@mui/icons-material/GroupAdd";
 import ArticleIcon from "@mui/icons-material/Article";
 import TuneIcon from "@mui/icons-material/Tune";
@@ -17,6 +15,10 @@ import { AuthContextRole } from "../Utils/AuthContext";
  * TAB_RENDERERS for those) so both SuperAdminMain and TabPermissionsEditor can import this
  * without a cycle.
  *
+ * `tickets` and `techadmin_calendar` were removed along with the Tech Admin role (issue #272 /
+ * AD-100): the in-platform ticket board is gone, and every ticket is now filed as a GitHub
+ * issue by the backend outbox worker.
+ *
  * MUST be kept in sync with the Rust ceiling at
  * `webrtc/src-rust/src/components/structs/tab_permissions.rs` (`TAB_ELIGIBILITY`) — see
  * `src/__tests__/hostdashboard/tabEligibility.parity.test.ts`.
@@ -25,9 +27,7 @@ import { AuthContextRole } from "../Utils/AuthContext";
 export const TAB_ORDER = [
   "lawyers",
   "certifications",
-  "tickets",
   "schedule",
-  "techadmin_calendar",
   "logs",
   "accounts",
   "tab_permissions",
@@ -43,20 +43,10 @@ export const TAB_META: Record<TabKey, { label: string; icon: React.ReactNode; pa
     icon: <AssignmentIcon />,
     path: "/superadmin/screenings",
   },
-  tickets: {
-    label: "Support Tickets",
-    icon: <ConfirmationNumberIcon />,
-    path: "/superadmin/tickets",
-  },
   schedule: {
     label: "Schedule Overview",
     icon: <CalendarMonthIcon />,
     path: "/superadmin/schedule",
-  },
-  techadmin_calendar: {
-    label: "Ticket Calendar",
-    icon: <EventNoteIcon />,
-    path: "/techadmin/calendar",
   },
   accounts: { label: "Account Invites", icon: <GroupAddIcon />, path: "/superadmin/accounts" },
   logs: { label: "Server Logs", icon: <ArticleIcon />, path: "/superadmin/logs" },
@@ -86,13 +76,11 @@ export const TAB_META: Record<TabKey, { label: string; icon: React.ReactNode; pa
  * `TAB_ELIGIBILITY`, so the two must keep using the identical string.
  */
 export const TAB_ELIGIBILITY: Record<TabKey, readonly AuthContextRole[]> = {
-  lawyers: ["super_admin", "tech_admin", "paralegal"],
-  certifications: ["super_admin", "tech_admin", "paralegal"],
-  tickets: ["super_admin", "tech_admin", "paralegal"],
-  logs: ["super_admin", "tech_admin", "paralegal"],
-  schedule: ["super_admin", "tech_admin", "paralegal"],
-  techadmin_calendar: ["super_admin", "tech_admin", "paralegal"],
-  badge: ["super_admin", "tech_admin", "paralegal"],
+  lawyers: ["super_admin", "paralegal"],
+  certifications: ["super_admin", "paralegal"],
+  logs: ["super_admin", "paralegal"],
+  schedule: ["super_admin", "paralegal"],
+  badge: ["super_admin", "paralegal"],
   accounts: ["super_admin"],
   tab_permissions: ["super_admin"],
 };
@@ -103,18 +91,13 @@ export const CONFIGURABLE_TAB_KEYS: readonly TabKey[] = TAB_ORDER.filter((key) =
   TAB_ELIGIBILITY[key].some((role) => role !== "super_admin")
 );
 
-/** Per-tab login fallback. Every tab redirects to `/superadmin/login` except
- * `techadmin_calendar`, which is also reachable at `/techadmin/calendar` and falls back to the
- * Tech Admin login (matches today's `Routes.tsx` behavior). */
-const FALLBACK_PATH: Partial<Record<TabKey, string>> = {
-  techadmin_calendar: "/techadmin/login",
-};
-
 /** One entry per Host Dashboard route, used to generate the `Routes.tsx` route list and to
- * keep each route's `allowedRoles` in lockstep with the ceiling. */
+ * keep each route's `allowedRoles` in lockstep with the ceiling. Every tab falls back to
+ * `/superadmin/login` -- the per-tab override this used to need (`techadmin_calendar` ->
+ * `/techadmin/login`) went away with that tab. */
 export const HOST_ROUTES: Array<{ path: string; tabKey: TabKey; fallbackPath: string }> =
   TAB_ORDER.map((tabKey) => ({
     path: TAB_META[tabKey].path,
     tabKey,
-    fallbackPath: FALLBACK_PATH[tabKey] ?? "/superadmin/login",
+    fallbackPath: "/superadmin/login",
   }));

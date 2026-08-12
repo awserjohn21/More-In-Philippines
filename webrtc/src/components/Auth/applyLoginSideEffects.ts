@@ -14,7 +14,7 @@ import { LoginSigner } from "../Utils/nostrLogin";
 import { LOGIN_POLICIES, LoginRole, UnifiedLoginResponse } from "./loginPolicy";
 
 /** Roles whose dashboard is gated by the `persona_tab_permissions` matrix. */
-const HOST_ROLES: LoginRole[] = ["super_admin", "tech_admin", "paralegal"];
+const HOST_ROLES: LoginRole[] = ["super_admin", "paralegal"];
 
 export function applyLoginSideEffects(
   resp: UnifiedLoginResponse,

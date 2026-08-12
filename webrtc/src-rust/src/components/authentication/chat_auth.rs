@@ -21,8 +21,8 @@ use crate::components::structs::auth::Claims;
 /// - `lawyer` — only when approved, via [`is_approved_lawyer_cached`]. Pending and rejected
 ///   lawyers hold a full `lawyer`-role token by design (they need `/profile` to check
 ///   status and resubmit), so the role alone proves nothing here.
-/// - anything else — denied. No other persona has chat UI; `super_admin`, `paralegal` and
-///   `tech_admin` all fall through to `false`.
+/// - anything else — denied. No other persona has chat UI; `super_admin` and `paralegal`
+///   both fall through to `false`.
 ///
 /// `Ok(false)` means "definitively not allowed"; `Err` means "couldn't determine". Callers
 /// must map those to 403 and 500 respectively — never treat a DB failure as a decision.

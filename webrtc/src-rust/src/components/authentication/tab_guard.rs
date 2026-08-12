@@ -46,7 +46,7 @@ fn denied_response(role: &str, tab_key: &str) -> HttpResponse {
 
 /// Inline guard. Drop-in replacement for the old `require_tech_admin(&req)?` /
 /// `require_super_admin_or_paralegal` call sites -- returns the caller's `Claims` so handlers
-/// keep using `claims.user_id` / `claims.is_head` unchanged.
+/// keep using `claims.user_id` unchanged.
 pub fn require_tab_access(req: &HttpRequest, tab_key: &'static str) -> Result<Claims, ApiError> {
     let claims = check_auth_bearer(req)?;
     let cache = req
@@ -54,29 +54,6 @@ pub fn require_tab_access(req: &HttpRequest, tab_key: &'static str) -> Result<Cl
         .map(|d| d.get_ref());
     if !tab_decision(cache, &claims.role, tab_key) {
         return Err(ApiError::Forbidden(denied_message(&claims.role, tab_key)));
-    }
-    Ok(claims)
-}
-
-/// OR across tabs. Needed for `GET /api/tickets`, which backs both the `tickets` board and the
-/// `techadmin_calendar` tab (`TicketDeadlineCalendar.tsx` hits the same endpoint) -- without the
-/// OR, `techadmin_calendar` could never be an independent grant.
-pub fn require_any_tab_access(
-    req: &HttpRequest,
-    tab_keys: &[&'static str],
-) -> Result<Claims, ApiError> {
-    let claims = check_auth_bearer(req)?;
-    let cache = req
-        .app_data::<web::Data<TabAccessCache>>()
-        .map(|d| d.get_ref());
-    if !tab_keys
-        .iter()
-        .any(|tab_key| tab_decision(cache, &claims.role, tab_key))
-    {
-        return Err(ApiError::Forbidden(denied_message(
-            &claims.role,
-            tab_keys.first().copied().unwrap_or(""),
-        )));
     }
     Ok(claims)
 }
@@ -158,8 +135,7 @@ pub async fn require_tab_schedule<B: MessageBody + 'static>(
 mod tests {
     use super::*;
     use crate::components::structs::tab_permissions::{
-        TAB_ACCOUNTS, TAB_LAWYERS, TAB_SCHEDULE, TAB_TAB_PERMISSIONS, TAB_TECHADMIN_CALENDAR,
-        TAB_TICKETS, VALID_TAB_KEYS,
+        TAB_ACCOUNTS, TAB_LAWYERS, TAB_SCHEDULE, TAB_TAB_PERMISSIONS, VALID_TAB_KEYS,
     };
 
     #[test]
@@ -167,12 +143,7 @@ mod tests {
         // The exhaustive version of this property (cache loaded with EVERY pair enabled,
         // ineligible pairs still denied) lives in `tab_access_cache::tests`, which has access
         // to the cache's private field to fabricate that state. This is the pure-ceiling half.
-        for (tab, ineligible_role) in [
-            (TAB_ACCOUNTS, "tech_admin"),
-            (TAB_ACCOUNTS, "paralegal"),
-            (TAB_TAB_PERMISSIONS, "tech_admin"),
-            (TAB_TAB_PERMISSIONS, "paralegal"),
-        ] {
+        for (tab, ineligible_role) in [(TAB_ACCOUNTS, "paralegal"), (TAB_TAB_PERMISSIONS, "paralegal")] {
             assert!(
                 !tab_eligible(tab, ineligible_role),
                 "{ineligible_role} must never be eligible for {tab}"
@@ -192,15 +163,15 @@ mod tests {
     #[test]
     fn non_super_admin_denied_with_unloaded_or_missing_cache() {
         let cache = TabAccessCache::new();
-        assert!(!tab_decision(Some(&cache), "tech_admin", TAB_LAWYERS));
-        assert!(!tab_decision(None, "tech_admin", TAB_LAWYERS));
+        assert!(!tab_decision(Some(&cache), "paralegal", TAB_LAWYERS));
+        assert!(!tab_decision(None, "paralegal", TAB_LAWYERS));
     }
 
     #[test]
     fn ceiling_denies_regardless_of_cache_state() {
         // Even a `None` cache (which would otherwise "deny everything") must not be what's
         // doing the denying here -- the ceiling check runs first and short-circuits.
-        assert!(!tab_decision(None, "tech_admin", TAB_ACCOUNTS));
+        assert!(!tab_decision(None, "paralegal", TAB_ACCOUNTS));
         assert!(!tab_decision(None, "paralegal", TAB_TAB_PERMISSIONS));
     }
 
@@ -215,12 +186,7 @@ mod tests {
 
     #[test]
     fn widened_pairs_are_eligible_but_denied_until_matrix_enables_them() {
-        for (role, tab) in [
-            ("tech_admin", TAB_LAWYERS),
-            ("paralegal", TAB_TICKETS),
-            ("tech_admin", TAB_SCHEDULE),
-            ("paralegal", TAB_TECHADMIN_CALENDAR),
-        ] {
+        for (role, tab) in [("paralegal", TAB_LAWYERS), ("paralegal", TAB_SCHEDULE)] {
             assert!(
                 tab_eligible(tab, role),
                 "{role} should be eligible for {tab}"

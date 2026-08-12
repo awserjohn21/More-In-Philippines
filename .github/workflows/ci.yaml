@@ -36,7 +36,6 @@ jobs:
           - superadmin_lawyer.json
           - superadmin_screening.json
           - tab_permissions.json
-          - tech_admin.json
           - tickets.json
 
     steps:
@@ -74,10 +73,13 @@ jobs:
       - name: Run integration tests (${{ matrix.collection }})
         env:
           COLLECTION_FILE: ${{ matrix.collection }}
-          # tickets.json fires ~35 requests at the real, unmodified /api/tickets rate
-          # limiter (1 req/sec refill past its burst of 20) -- pace requests to match
+          # tickets.json fires a handful of requests at the real, unmodified /api/tickets
+          # rate limiter (1 req/sec refill past its burst of 20) -- pace requests to match
           # so the suite exercises production's actual limiter instead of tripping it
-          # via Newman's speed. See postman/run-all.sh for the local-run equivalent.
+          # via Newman's speed. Comfortably under the burst since the ticket board was
+          # removed (issue #272 / AD-100), but the pacing costs only a few seconds and
+          # removing it is the kind of change that turns into a flaky-CI bug report six
+          # months later. See postman/run-all.sh for the local-run equivalent.
           NEWMAN_DELAY_MS: ${{ matrix.collection == 'tickets.json' && '1000' || '1' }}
         run: |
           cd webrtc && docker compose up \

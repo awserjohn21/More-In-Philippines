@@ -89,9 +89,11 @@ function LogAttachmentPanel({ mode, onModeChange, entries, droppedCount }: LogAt
 
 /**
  * Floating "Report an Issue" action, mounted once at the app root. Available to every
- * authenticated role (client, lawyer, paralegal, tech_admin, super_admin) — the sole
- * ticket-filing path now (the lawyer-only BugReportPage and super_admin-only
- * DebugCreateTicket were removed as redundant/broken duplicates). Debian reportbug-style:
+ * authenticated role (client, lawyer, paralegal, super_admin) — the sole ticket-filing path
+ * now (the lawyer-only BugReportPage and super_admin-only DebugCreateTicket were removed as
+ * redundant/broken duplicates). Every ticket is filed as a GitHub issue by the backend's
+ * outbox worker — there is no more in-platform ticket board to route to (issue #272 / AD-100
+ * removed the Tech Admin role along with it). Debian reportbug-style:
  * open submission, severity levels, auto-collected client + server logs.
  */
 function EscalationWidget() {

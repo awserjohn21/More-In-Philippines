@@ -3,15 +3,15 @@
 //! `authentication::tab_guard::tab_decision`) consult it directly, bounded by the hard,
 //! code-defined `TAB_ELIGIBILITY` ceiling below. The matrix can only RESTRICT within that
 //! ceiling; it can never grant outside it. See `api::tab_permissions` and
-//! `db/migrations/013_persona_tab_permissions.sql` / `021_tab_permissions_authoritative.sql`.
+//! `db/migrations/013_persona_tab_permissions.sql` / `021_tab_permissions_authoritative.sql` /
+//! `045_remove_tech_admin_role.sql` (dropped the `tech_admin` role and the `tickets` /
+//! `techadmin_calendar` tabs when that persona and its ticket board were removed).
 
 use serde::{Deserialize, Serialize};
 
 pub const TAB_LAWYERS: &str = "lawyers";
 pub const TAB_CERTIFICATIONS: &str = "certifications";
-pub const TAB_TICKETS: &str = "tickets";
 pub const TAB_SCHEDULE: &str = "schedule";
-pub const TAB_TECHADMIN_CALENDAR: &str = "techadmin_calendar";
 pub const TAB_ACCOUNTS: &str = "accounts";
 pub const TAB_LOGS: &str = "logs";
 pub const TAB_TAB_PERMISSIONS: &str = "tab_permissions";
@@ -22,9 +22,7 @@ pub const TAB_BADGE: &str = "badge";
 pub const VALID_TAB_KEYS: &[&str] = &[
     TAB_LAWYERS,
     TAB_CERTIFICATIONS,
-    TAB_TICKETS,
     TAB_SCHEDULE,
-    TAB_TECHADMIN_CALENDAR,
     TAB_ACCOUNTS,
     TAB_LOGS,
     TAB_TAB_PERMISSIONS,
@@ -32,7 +30,7 @@ pub const VALID_TAB_KEYS: &[&str] = &[
 ];
 
 /// Roles the tab matrix applies to.
-pub const VALID_TAB_ROLES: &[&str] = &["super_admin", "tech_admin", "paralegal"];
+pub const VALID_TAB_ROLES: &[&str] = &["super_admin", "paralegal"];
 
 /// Hard, code-defined authorization CEILING. The Host-editable matrix can only RESTRICT
 /// within this set; it can never grant outside it. Effective access is
@@ -41,7 +39,7 @@ pub const VALID_TAB_ROLES: &[&str] = &["super_admin", "tech_admin", "paralegal"]
 ///
 /// `accounts` and `tab_permissions` are super_admin-only: both are privilege delegation
 /// (invite creation; editing this very matrix), so they are deliberately never
-/// Host-configurable for tech_admin/paralegal.
+/// Host-configurable for paralegal.
 ///
 /// MUST be kept in sync with the frontend ceiling at
 /// `webrtc/src/components/SuperAdmin/tabCatalog.tsx` (`TAB_ELIGIBILITY`) -- see
@@ -52,19 +50,11 @@ pub const VALID_TAB_ROLES: &[&str] = &["super_admin", "tech_admin", "paralegal"]
 /// `"super_admin"` below is the wire role value the JWT `role` claim and `users.is_super_admin`
 /// use, not the "Host" product/UI term -- see `webrtc/docs/Change-Code-docs.md`.
 pub const TAB_ELIGIBILITY: &[(&str, &[&str])] = &[
-    (TAB_LAWYERS, &["super_admin", "tech_admin", "paralegal"]),
-    (
-        TAB_CERTIFICATIONS,
-        &["super_admin", "tech_admin", "paralegal"],
-    ),
-    (TAB_TICKETS, &["super_admin", "tech_admin", "paralegal"]),
-    (TAB_LOGS, &["super_admin", "tech_admin", "paralegal"]),
-    (TAB_SCHEDULE, &["super_admin", "tech_admin", "paralegal"]),
-    (
-        TAB_TECHADMIN_CALENDAR,
-        &["super_admin", "tech_admin", "paralegal"],
-    ),
-    (TAB_BADGE, &["super_admin", "tech_admin", "paralegal"]),
+    (TAB_LAWYERS, &["super_admin", "paralegal"]),
+    (TAB_CERTIFICATIONS, &["super_admin", "paralegal"]),
+    (TAB_LOGS, &["super_admin", "paralegal"]),
+    (TAB_SCHEDULE, &["super_admin", "paralegal"]),
+    (TAB_BADGE, &["super_admin", "paralegal"]),
     (TAB_ACCOUNTS, &["super_admin"]),
     (TAB_TAB_PERMISSIONS, &["super_admin"]),
 ];
@@ -163,7 +153,7 @@ mod tests {
     #[test]
     fn accounts_and_tab_permissions_are_super_admin_only() {
         for tab in [TAB_ACCOUNTS, TAB_TAB_PERMISSIONS] {
-            for role in ["tech_admin", "paralegal"] {
+            for role in ["paralegal"] {
                 assert!(
                     !tab_eligible(tab, role),
                     "{tab} must stay super_admin-only, {role} is ineligible"

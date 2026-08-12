@@ -40,6 +40,10 @@ services:
       AUTODRAFTER_SECRET: ${AUTODRAFTER_SECRET} # Required for /api/badge lawyer attestation signing
       CHAT_ENCRYPTION_KEY: ${CHAT_ENCRYPTION_KEY} # 32-byte (64-hex) key for chat message encryption-at-rest
       # Any other necessary environment variables for your Rust server
+      #
+      # Deliberately NOT setting HOST_GITHUB_TOKEN / HOST_GITHUB_REPO_URL here: the
+      # GitHub issue outbox worker (services::github_issue_outbox) self-disables when
+      # they're unset, so CI never files real GitHub issues from a test run. Leave unset.
     depends_on:
       test-db:
         condition: service_healthy # Wait until the database passes its health check

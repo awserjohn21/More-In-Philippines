@@ -132,6 +132,34 @@ psql "$SHARED" -c "select count(*) from information_schema.columns
   where table_name='users' and column_name like 'deactivated%';"
 ```
 
+## Follow-on: migration 045 (Tech Admin role removal, issue #272 / AD-100)
+
+**`045_remove_tech_admin_role.sql` is destructive — take a fresh backup before applying it,**
+even if step 1's backup from an earlier catch-up run is still around. It drops
+`users.is_tech_admin`/`is_head_tech_admin`, the `tech_admin_submissions` and
+`ticket_escalation_history` tables outright, and the entire ticket-board lifecycle on
+`support_tickets` (`status`, `assignee_tech_admin_id`, `escalated_by_tech_admin_id`,
+`escalation_*`, `resolution_notes`, `resolved_at`, `needs_attention`, `due_date`). Every existing
+`tech_admin` account, invite, and badge is converted to `paralegal` first — nothing is deleted at
+the account level, only the columns/tables the removed role and ticket board owned.
+
+```bash
+pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M)_pre045.dump
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/045_remove_tech_admin_role.sql
+```
+
+Verify: expect zero rows back from the first query (no `tech_admin` accounts survive
+unconverted) and `paralegal` counts to have grown correspondingly.
+
+```bash
+psql "$SHARED" -c "select count(*) from information_schema.columns
+  where table_name='users' and column_name='is_tech_admin';"   -- expect 0 (column gone)
+psql "$SHARED" -c "select count(*) from public.users where is_paralegal;"
+```
+
+`cargo sqlx prepare` must be re-run after applying 045 — it drops and adds columns that
+`query!`/`query_as!` call sites depend on.
+
 ## Notes
 
 - **`.sqlx/` needs no regeneration** *for the 008–014 set*. The offline cache was built against the

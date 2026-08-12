@@ -19,7 +19,6 @@ export interface UnifiedLoginResponse {
   npub: string;
   token: string | null;
   approval_status: string | null;
-  is_head_tech_admin: boolean | null;
   rejection_feedback: string | null;
 }
 
@@ -45,13 +44,12 @@ export interface RolePolicy {
 /**
  * Where an already-authenticated user of each role belongs.
  *
- * All three Host personas land on `/superadmin`, *not* a specific tab: `SuperAdminIndexRedirect`
+ * Both Host personas land on `/superadmin`, *not* a specific tab: `SuperAdminIndexRedirect`
  * resolves the first tab the live `persona_tab_permissions` matrix grants them, which is
  * configurable per role at runtime. Hardcoding a tab here would bypass that.
  */
 export const ROLE_HOME: Record<LoginRole, string> = {
   super_admin: "/superadmin",
-  tech_admin: "/superadmin",
   paralegal: "/superadmin",
   lawyer: "/admin/dashboard",
   client: "/home",
@@ -100,14 +98,6 @@ export const LOGIN_POLICIES: Record<LoginRole, RolePolicy> = {
   super_admin: {
     context: "super_admin",
     resolve: staffResolve("super_admin"),
-  },
-
-  tech_admin: {
-    context: "tech_admin",
-    // Persisted because Head-only UI reads it back out of accountInfo rather than re-deriving
-    // it from the JWT.
-    accountInfoExtras: (resp) => ({ isHeadTechAdmin: resp.is_head_tech_admin ?? false }),
-    resolve: staffResolve("tech_admin"),
   },
 
   paralegal: {

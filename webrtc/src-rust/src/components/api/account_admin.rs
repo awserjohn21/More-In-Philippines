@@ -1,21 +1,18 @@
-//! Role-agnostic account administration: roster, deactivate, reactivate, and hard-delete for
-//! any approved admin persona (`tech_admin`, `paralegal`).
+//! Account administration for invite-created staff: roster, deactivate, reactivate, and
+//! hard-delete. Paralegal is the only such persona left since the Tech Admin role and its
+//! separate onboarding-queue tooling were removed (issue #272 / AD-100).
 //!
-//! Generalizes what `api::tech_admin_onboarding` used to do for tech admins only. Before this
-//! module existed, a paralegal could be invited but never removed or deactivated — no roster,
-//! no route, nothing. `is_paralegal` appeared in the backend only in `redeem_invite`'s INSERT.
-//! An offboarded paralegal kept firm-wide access to the lawyer-vetting and certifications
-//! queues indefinitely, since their login gate (`ensure_account_active`, wired at their login
-//! endpoint) had nothing that could ever set `deactivated_at` for them.
+//! Before this module existed, a paralegal could be invited but never removed or deactivated —
+//! no roster, no route, nothing. `is_paralegal` appeared in the backend only in
+//! `redeem_invite`'s INSERT. An offboarded paralegal kept firm-wide access to the
+//! lawyer-vetting and certifications queues indefinitely, since their login gate
+//! (`ensure_account_active`, wired at their login endpoint) had nothing that could ever set
+//! `deactivated_at` for them.
 //!
 //! Mounted under `/api/superadmin/accounts`, guarded the same way as `/api/superadmin/invites`
 //! (`require_super_admin_role` + `bearer_auth_middleware` on the scope) — `accounts` is
 //! Super-Admin-only in the tab eligibility ceiling, and this is the same privilege-delegation
 //! surface as invite creation.
-//!
-//! `DELETE /api/techadmin/pending/{npub}/delete` (tech-admin only, Head-or-Super-Admin-guarded)
-//! still exists separately in `tech_admin_onboarding.rs` — rejecting a bogus pending application
-//! is the Head's pending-queue job, distinct from Super-Admin-only account administration here.
 
 use actix_web::{web, HttpRequest, HttpResponse};
 use sqlx::PgPool;
@@ -29,24 +26,21 @@ use crate::components::services::account_lifecycle::{
 use crate::components::structs::account_admin::AccountRosterItem;
 use crate::components::structs::auth::Claims;
 
-/// An account targeted by a removal action, after the shared guards have passed.
-///
-/// Generalizes `tech_admin_onboarding::RemovalTarget` across both personas.
+/// An account targeted by a removal action, after the shared guard has passed.
 struct RemovalTarget {
     user_id: i32,
     deactivated: bool,
 }
 
-/// Resolves the target and applies the guards shared by delete/deactivate/reactivate (see
-/// `account_lifecycle::check_removal_guards` for what those guards are and why).
+/// Resolves the target and applies the guard shared by delete/deactivate/reactivate (see
+/// `account_lifecycle::check_removal_guards` for what it is and why).
 async fn resolve_removal_target(
     pool: &PgPool,
     npub: &str,
     claims: &Claims,
 ) -> Result<RemovalTarget, ApiError> {
     let row = sqlx::query!(
-        "SELECT id, is_head_tech_admin, deactivated_at
-         FROM users WHERE npub = $1 AND (is_tech_admin = true OR is_paralegal = true)",
+        "SELECT id, deactivated_at FROM users WHERE npub = $1 AND is_paralegal = true",
         npub
     )
     .fetch_optional(pool)
@@ -57,7 +51,7 @@ async fn resolve_removal_target(
     })?
     .ok_or_else(|| ApiError::NotFound("Account not found".into()))?;
 
-    check_removal_guards(row.id, claims.user_id, row.is_head_tech_admin)?;
+    check_removal_guards(row.id, claims.user_id)?;
 
     Ok(RemovalTarget {
         user_id: row.id,
@@ -65,28 +59,17 @@ async fn resolve_removal_target(
     })
 }
 
-/// GET /api/superadmin/accounts — every approved Tech Admin and Paralegal.
+/// GET /api/superadmin/accounts — every approved Paralegal.
 pub async fn list_accounts(pool: web::Data<PgPool>) -> Result<HttpResponse, ApiError> {
-    // COALESCE across the legacy self-registration table (tech_admin_submissions, tech admins
-    // only) and the invite-created profile table (admin_persona_profiles, both personas) -- see
-    // tech_admin_onboarding::get_tech_admin_detail for why both sources exist.
     let result = sqlx::query_as::<_, AccountRosterItem>(
         "SELECT
             u.id AS user_id,
             u.npub,
-            CASE WHEN u.is_tech_admin THEN 'tech_admin' ELSE 'paralegal' END AS persona,
-            u.is_head_tech_admin,
+            'paralegal' AS persona,
             u.deactivated_at,
-            COALESCE(s.full_name, p.full_name) AS full_name,
-            COALESCE(s.department, p.department) AS department
+            p.full_name,
+            p.department
          FROM users u
-         LEFT JOIN LATERAL (
-             SELECT full_name, department
-             FROM tech_admin_submissions
-             WHERE tech_admin_id = u.id
-             ORDER BY created_at DESC
-             LIMIT 1
-         ) s ON true
          LEFT JOIN LATERAL (
              SELECT full_name, department
              FROM admin_persona_profiles
@@ -94,8 +77,8 @@ pub async fn list_accounts(pool: web::Data<PgPool>) -> Result<HttpResponse, ApiE
              ORDER BY created_at DESC
              LIMIT 1
          ) p ON true
-         WHERE (u.is_tech_admin = true OR u.is_paralegal = true) AND u.approval_status = 'approved'
-         ORDER BY u.is_head_tech_admin DESC, u.id",
+         WHERE u.is_paralegal = true AND u.approval_status = 'approved'
+         ORDER BY u.id",
     )
     .fetch_all(pool.get_ref())
     .await;
@@ -110,10 +93,8 @@ pub async fn list_accounts(pool: web::Data<PgPool>) -> Result<HttpResponse, ApiE
 
 /// POST /api/superadmin/accounts/{npub}/deactivate
 ///
-/// Reversible: keeps every record intact, revokes the account's refresh token so the session
-/// dies within the access-token TTL, and releases any `ongoing` support tickets back to `free`
-/// (see `account_lifecycle::deactivate_account`) so claimed work doesn't stall behind someone
-/// who can no longer act on it.
+/// Reversible: keeps every record intact and revokes the account's refresh token so the
+/// session dies within the access-token TTL (see `account_lifecycle::deactivate_account`).
 pub async fn deactivate_account_admin(
     req: HttpRequest,
     pool: web::Data<PgPool>,

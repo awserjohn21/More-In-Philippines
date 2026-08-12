@@ -106,15 +106,15 @@ mod tests {
         let cache = TabAccessCache::new();
         {
             let mut g = cache.by_role.write().unwrap();
-            g.entry("tech_admin".to_string())
+            g.entry("paralegal".to_string())
                 .or_default()
-                .insert("tickets".to_string());
+                .insert("lawyers".to_string());
         }
         cache.loaded.store(true, Ordering::Release);
 
-        assert!(cache.is_enabled("tech_admin", "tickets"));
-        assert!(!cache.is_enabled("tech_admin", "lawyers"));
-        assert!(!cache.is_enabled("paralegal", "tickets"));
+        assert!(cache.is_enabled("paralegal", "lawyers"));
+        assert!(!cache.is_enabled("paralegal", "logs"));
+        assert!(!cache.is_enabled("super_admin", "lawyers"));
     }
 
     /// The exhaustive proof that the matrix can only RESTRICT, never GRANT outside the
@@ -136,12 +136,7 @@ mod tests {
         }
         cache.loaded.store(true, Ordering::Release);
 
-        let ineligible_pairs = [
-            ("tech_admin", "accounts"),
-            ("paralegal", "accounts"),
-            ("tech_admin", "tab_permissions"),
-            ("paralegal", "tab_permissions"),
-        ];
+        let ineligible_pairs = [("paralegal", "accounts"), ("paralegal", "tab_permissions")];
         for (role, tab) in ineligible_pairs {
             assert!(
                 !tab_decision(Some(&cache), role, tab),

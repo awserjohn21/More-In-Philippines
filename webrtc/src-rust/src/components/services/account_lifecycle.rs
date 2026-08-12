@@ -36,9 +36,6 @@ use crate::components::structs::auth::Claims;
 /// exactly the never-used account this path is meant to be able to remove.
 const HISTORY_PROBES: &[(&str, &str)] = &[
     ("support_tickets", "reporter_user_id"),
-    ("support_tickets", "assignee_tech_admin_id"),
-    ("support_tickets", "escalated_by_tech_admin_id"),
-    ("ticket_escalation_history", "escalated_by_tech_admin_id"),
     ("user_invites", "created_by_user_id"),
     ("persona_tab_permissions", "updated_by_user_id"),
 ];
@@ -48,32 +45,19 @@ const HISTORY_PROBES: &[(&str, &str)] = &[
 /// enforces that at build time by reading the migration file directly -- see its doc comment
 /// for why that's possible without a database.
 
-/// Guards shared by every "remove this admin account" entry point (`account_admin`'s
-/// deactivate/reactivate/delete and `tech_admin_onboarding::delete_tech_admin`):
+/// Guard shared by every "remove this admin account" entry point (`account_admin`'s
+/// deactivate/reactivate/delete, `lawyer_onboarding::delete_lawyer`): removing your own account
+/// locks you out mid-request.
 ///
-/// - **Self**: removing your own account locks you out mid-request.
-/// - **The current Head**: only tech admins ever hold `is_head_tech_admin`, so `target_is_head`
-///   is always `false` for a lawyer or paralegal target -- one check covers every persona
-///   without a persona-specific branch. `set_head_tech_admin` goes to some length to guarantee
-///   the system is never left with zero Heads; letting the Head be removed straight out here
-///   would walk around that. Hand off Head status first.
-///
-/// Deliberately a plain function over already-fetched values, not a DB call itself, so it's
-/// unit-testable without a database (see the `tests` module below) and so both call sites stay
-/// in sync -- this used to be copy-pasted inline in each.
-pub fn check_removal_guards(
-    target_user_id: i32,
-    actor_user_id: i32,
-    target_is_head: bool,
-) -> Result<(), ApiError> {
+/// Deliberately a plain function over an already-fetched value, not a DB call itself, so it's
+/// unit-testable without a database (see the `tests` module below) and so every call site stays
+/// in sync -- this used to be copy-pasted inline in each. Used to also guard against removing
+/// the Head Tech Admin without a handoff; that concept no longer exists (issue #272 / AD-100
+/// removed the Tech Admin role).
+pub fn check_removal_guards(target_user_id: i32, actor_user_id: i32) -> Result<(), ApiError> {
     if target_user_id == actor_user_id {
         return Err(ApiError::Forbidden(
             "You cannot remove your own account".into(),
-        ));
-    }
-    if target_is_head {
-        return Err(ApiError::Forbidden(
-            "Hand off Head Tech Admin status before removing this account".into(),
         ));
     }
     Ok(())
@@ -128,8 +112,7 @@ async fn history_row_count(pool: &PgPool, user_id: i32) -> Result<i64, sqlx::Err
     Ok(total)
 }
 
-/// Marks an account deactivated, kills its stored refresh token, and releases any tickets it
-/// has claimed back to `free`, all in one transaction.
+/// Marks an account deactivated and kills its stored refresh token, in one transaction.
 ///
 /// Idempotent: deactivating an already-deactivated account is a no-op that still returns `Ok`
 /// -- the second call's UPDATE/DELETE statements simply affect zero rows -- so a double-click
@@ -173,22 +156,6 @@ pub async fn deactivate_account(
         ApiError::Db(e)
     })?;
 
-    // Release any tickets this account is actively working, back to `free`. Without this, a
-    // ticket stays `ongoing` forever behind an assignee who can no longer log in to resolve or
-    // reassign it -- deactivation would otherwise silently stall someone else's open issue.
-    let released = sqlx::query!(
-        "UPDATE support_tickets SET assignee_tech_admin_id = NULL, status = 'free', updated_at = NOW()
-         WHERE assignee_tech_admin_id = $1 AND status = 'ongoing'",
-        target_user_id
-    )
-    .execute(&mut *tx)
-    .await
-    .map_err(|e| {
-        error!(error = ?e, target_user_id, "[ACCOUNT] DB error releasing claimed tickets");
-        ApiError::Db(e)
-    })?
-    .rows_affected();
-
     tx.commit().await.map_err(|e| {
         error!(error = ?e, "[ACCOUNT] DB error committing deactivate");
         ApiError::Db(e)
@@ -204,9 +171,7 @@ pub async fn deactivate_account(
             actor_npub: Some(&actor.sub),
             actor_role: Some(&actor.role),
             message: "Account deactivated",
-            details: Some(
-                json!({ "npub": target_npub, "user_id": target_user_id, "tickets_released": released }),
-            ),
+            details: Some(json!({ "npub": target_npub, "user_id": target_user_id })),
         },
     )
     .await;
@@ -375,7 +340,15 @@ mod tests {
         // each is safe to skip. Extend this (with a comment) rather than HISTORY_PROBES itself
         // if a genuinely new exclusion is needed; the point of this test is that silence is not
         // an option.
-        const DELIBERATE_EXCLUSIONS: &[(&str, &str)] = &[("audit_logs", "actor_user_id")];
+        const DELIBERATE_EXCLUSIONS: &[(&str, &str)] = &[
+            ("audit_logs", "actor_user_id"),
+            // Column/table dropped outright by 045_remove_tech_admin_role.sql (issue #272 /
+            // AD-100) along with the Tech Admin role and its ticket board -- there is nothing
+            // left to probe for orphaned history on either.
+            ("support_tickets", "assignee_tech_admin_id"),
+            ("support_tickets", "escalated_by_tech_admin_id"),
+            ("ticket_escalation_history", "escalated_by_tech_admin_id"),
+        ];
 
         let mut expected: BTreeSet<(String, String)> = HISTORY_PROBES
             .iter()
@@ -396,29 +369,12 @@ mod tests {
 
     #[test]
     fn check_removal_guards_blocks_self_removal() {
-        let err = check_removal_guards(42, 42, false).unwrap_err();
+        let err = check_removal_guards(42, 42).unwrap_err();
         assert!(matches!(err, ApiError::Forbidden(_)));
-    }
-
-    #[test]
-    fn check_removal_guards_blocks_head_removal() {
-        let err = check_removal_guards(1, 2, true).unwrap_err();
-        assert!(matches!(err, ApiError::Forbidden(_)));
-    }
-
-    #[test]
-    fn check_removal_guards_self_removal_takes_priority_over_head() {
-        // A Head removing themself should get the self-removal message, not the Head one --
-        // it's the more specific and more actionable of the two.
-        let err = check_removal_guards(7, 7, true).unwrap_err();
-        match err {
-            ApiError::Forbidden(msg) => assert!(msg.contains("own account")),
-            other => panic!("expected Forbidden, got {other:?}"),
-        }
     }
 
     #[test]
     fn check_removal_guards_allows_ordinary_removal() {
-        assert!(check_removal_guards(1, 2, false).is_ok());
+        assert!(check_removal_guards(1, 2).is_ok());
     }
 }

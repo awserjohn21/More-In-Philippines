@@ -8,18 +8,38 @@
 // browser localStorage -- a rename here is a data migration, not a find-and-replace. See
 // webrtc/docs/Change-Code-docs.md ("Super Admin vs Host") for the full boundary list and why
 // the identifier rename is deferred until PR #243 merges.
-export type AuthContextRole = "client" | "lawyer" | "super_admin" | "tech_admin" | "paralegal";
+export type AuthContextRole = "client" | "lawyer" | "super_admin" | "paralegal";
 
 const ACTIVE_CONTEXT_KEY = "auth.activeContext";
 const ACCOUNT_INFO_KEYS: Record<AuthContextRole, string> = {
   client: "accountInfo.client",
   lawyer: "accountInfo.lawyer",
   super_admin: "accountInfo.super_admin",
-  tech_admin: "accountInfo.tech_admin",
   paralegal: "accountInfo.paralegal",
 };
 
 export const getAccountInfoKey = (role: AuthContextRole) => ACCOUNT_INFO_KEYS[role];
+
+// One-time, idempotent migration for browsers that logged in before the Tech Admin role was
+// removed (issue #272 / AD-100): their nsec-carrying account info sits under the now-orphaned
+// `accountInfo.tech_admin` key, and their `auth.activeContext` may still say "tech_admin" --
+// neither resolves to a valid AuthContextRole anymore, so `getActiveAuthContext()` below would
+// return null and silently bounce them to login instead of letting silent re-auth recover them.
+// Runs once per page load; a no-op after the first successful migration removes the old key.
+(() => {
+  const legacyKey = "accountInfo.tech_admin";
+  const legacy = localStorage.getItem(legacyKey);
+  if (legacy === null) return;
+
+  if (localStorage.getItem(ACCOUNT_INFO_KEYS.paralegal) === null) {
+    localStorage.setItem(ACCOUNT_INFO_KEYS.paralegal, legacy);
+  }
+  localStorage.removeItem(legacyKey);
+
+  if (sessionStorage.getItem(ACTIVE_CONTEXT_KEY) === "tech_admin") {
+    sessionStorage.setItem(ACTIVE_CONTEXT_KEY, "paralegal");
+  }
+})();
 
 export const setActiveAuthContext = (role: AuthContextRole | null) => {
   if (!role) {
@@ -35,7 +55,6 @@ export const getActiveAuthContext = (): AuthContextRole | null => {
     value === "client" ||
     value === "lawyer" ||
     value === "super_admin" ||
-    value === "tech_admin" ||
     value === "paralegal"
   ) {
     return value;

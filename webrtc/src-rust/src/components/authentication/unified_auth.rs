@@ -1,12 +1,12 @@
 //! Unified Nostr login: one endpoint for every persona.
 //!
 //! Historically the role a session received was decided by *which* `verify_*` endpoint the
-//! client happened to call -- `/api/login/verify_tech_admin` minted a tech_admin token,
-//! `/api/login/verify_lawyer` a lawyer token, and so on. That forced the frontend to ship five
+//! client happened to call -- `/api/login/verify_super_admin` minted a super_admin token,
+//! `/api/login/verify_lawyer` a lawyer token, and so on. That forced the frontend to ship
 //! separate login pages and forced the user to already know which URL served their persona.
 //!
 //! Here the role is resolved from the `users` row instead, and `POST /api/login/verify_unified`
-//! serves everyone. The five role-specific endpoints are retained for compatibility.
+//! serves everyone. The remaining role-specific endpoints are retained for compatibility.
 //!
 //! Two deliberate departures from the legacy client/lawyer paths:
 //!
@@ -23,8 +23,7 @@ use actix_web::{web, HttpResponse};
 use tracing::warn;
 
 use crate::components::authentication::global_auth::{
-    build_refresh_cookie, create_jwt_with_head, extract_jti, refresh_cookie_name_for_role,
-    verify_challenge,
+    build_refresh_cookie, create_jwt, extract_jti, refresh_cookie_name_for_role, verify_challenge,
 };
 use crate::components::enums::auth::TokenType;
 use crate::components::errors::ApiError;
@@ -37,7 +36,7 @@ use actix_web::cookie::Cookie;
 use chrono::{Duration as ChronoDuration, Utc};
 
 /// What the login gate decided. Handlers turn this into their own JSON shape -- the unified
-/// endpoint into the shape below, the five legacy wrappers into their existing ones.
+/// endpoint into the shape below, the legacy wrappers into their existing ones.
 pub enum LoginStatus {
     Ok,
     /// Staff awaiting approval. Deliberately carries no token.
@@ -53,7 +52,6 @@ pub struct SessionGrant {
     /// `None` only for a staff `PendingApproval`.
     pub access_token: Option<String>,
     pub refresh_cookie: Option<Cookie<'static>>,
-    pub is_head_tech_admin: bool,
     pub approval_status: String,
     pub rejection_feedback: Option<String>,
 }
@@ -67,8 +65,6 @@ pub struct SessionGrant {
 pub fn resolve_role(user: &LoginUserRow) -> &'static str {
     if user.is_super_admin {
         "super_admin"
-    } else if user.is_tech_admin {
-        "tech_admin"
     } else if user.is_paralegal {
         "paralegal"
     } else if user.is_lawyer {
@@ -83,21 +79,15 @@ pub fn resolve_role(user: &LoginUserRow) -> &'static str {
 /// `promote_user` sets it to `'pending'` -- so a staff account that also applied to be a lawyer
 /// would lock itself out of staff login.
 fn has_multiple_personas(user: &LoginUserRow) -> bool {
-    let flags = [
-        user.is_super_admin,
-        user.is_tech_admin,
-        user.is_paralegal,
-        user.is_lawyer,
-    ];
+    let flags = [user.is_super_admin, user.is_paralegal, user.is_lawyer];
     flags.iter().filter(|f| **f).count() > 1
 }
 
-/// True when the account holds `role`. Keeps the legacy wrappers honest: `/verify_tech_admin`
-/// must still 403 a non-tech-admin even though `resolve_role` would have said `client`.
+/// True when the account holds `role`. Keeps the legacy wrappers honest against
+/// `resolve_role`'s precedence winner.
 fn holds_role(user: &LoginUserRow, role: &str) -> bool {
     match role {
         "super_admin" => user.is_super_admin,
-        "tech_admin" => user.is_tech_admin,
         "paralegal" => user.is_paralegal,
         "lawyer" => user.is_lawyer,
         "client" => true,
@@ -111,8 +101,8 @@ pub async fn fetch_login_user(
 ) -> Result<Option<LoginUserRow>, ApiError> {
     let user = sqlx::query_as!(
         LoginUserRow,
-        "SELECT id, npub, is_lawyer, is_super_admin, is_tech_admin, is_head_tech_admin,
-                is_paralegal, approval_status, rejection_feedback
+        "SELECT id, npub, is_lawyer, is_super_admin, is_paralegal, approval_status,
+                rejection_feedback
          FROM users WHERE npub = $1",
         npub
     )
@@ -130,7 +120,6 @@ pub async fn fetch_login_user(
 /// | role        | flag missing         | pending                  | rejected  |
 /// |-------------|----------------------|--------------------------|-----------|
 /// | super_admin | 403 NOT_SUPER_ADMIN  | ignored -> ok            | ignored -> ok |
-/// | tech_admin  | 403 NOT_TECH_ADMIN   | 200 pending, no token    | 403 REJECTED |
 /// | paralegal   | 403 NOT_PARALEGAL    | 200 pending, no token    | 403 REJECTED |
 /// | lawyer      | 403 (unified) *      | 200 pending + token      | 200 rejected + token |
 /// | client      | n/a                  | n/a                      | n/a       |
@@ -161,7 +150,6 @@ pub async fn gate_and_issue_session(
     if !holds_role(user, role) {
         let (code, message) = match role {
             "super_admin" => ("NOT_SUPER_ADMIN", "Not a super admin"),
-            "tech_admin" => ("NOT_TECH_ADMIN", "Not a tech admin"),
             "paralegal" => ("NOT_PARALEGAL", "Not a paralegal"),
             _ => ("NOT_AUTHORIZED", "Account does not hold this role"),
         };
@@ -174,14 +162,13 @@ pub async fn gate_and_issue_session(
 
     // 3. Approval gate. Only staff are blocked here; see the table above.
     let status = match role {
-        "tech_admin" | "paralegal" => match user.approval_status.as_str() {
+        "paralegal" => match user.approval_status.as_str() {
             "pending" => {
                 return Ok(SessionGrant {
                     role,
                     status: LoginStatus::PendingApproval,
                     access_token: None,
                     refresh_cookie: None,
-                    is_head_tech_admin: user.is_head_tech_admin,
                     approval_status: user.approval_status.clone(),
                     rejection_feedback: user.rejection_feedback.clone(),
                 });
@@ -205,29 +192,26 @@ pub async fn gate_and_issue_session(
     //    `attempt_account_badge_if_absent` swallows its own errors. Lawyers are badged at the
     //    `approve_lawyer` chokepoint and end-users get no badge (migration 020), so neither is
     //    backfilled here.
-    if matches!(role, "super_admin" | "tech_admin" | "paralegal") {
+    if matches!(role, "super_admin" | "paralegal") {
         attempt_account_badge_if_absent(pool, &user.npub, role).await;
     }
 
-    // 5. Tokens. `create_jwt_with_head` for every role: `is_head_tech_admin` is false for the
-    //    other four, so this is identical to `create_jwt` there and one path covers all five.
-    let access_token = create_jwt_with_head(
+    // 5. Tokens.
+    let access_token = create_jwt(
         user.npub.clone(),
         user.id,
         role.to_string(),
         TokenType::Access,
         user.approval_status.clone(),
-        user.is_head_tech_admin,
     )
     .map_err(|_| ApiError::TokenCreation("Failed to create access token".into()))?;
 
-    let refresh_token = create_jwt_with_head(
+    let refresh_token = create_jwt(
         user.npub.clone(),
         user.id,
         role.to_string(),
         TokenType::Refresh,
         user.approval_status.clone(),
-        user.is_head_tech_admin,
     )
     .map_err(|_| ApiError::TokenCreation("Failed to create refresh token".into()))?;
 
@@ -289,7 +273,6 @@ pub async fn gate_and_issue_session(
         status,
         access_token: Some(access_token),
         refresh_cookie: Some(refresh_cookie),
-        is_head_tech_admin: user.is_head_tech_admin,
         approval_status: user.approval_status.clone(),
         rejection_feedback: user.rejection_feedback.clone(),
     })
@@ -315,8 +298,7 @@ async fn log_login_failure(pool: &sqlx::PgPool, user: &LoginUserRow, role: &str,
 /// POST /api/login/verify_unified — the one login endpoint.
 ///
 /// Response keys are always present, `null` where inapplicable, so the frontend branches on
-/// `(status, role)` and never has to feature-detect a missing field the way it must across the
-/// five legacy shapes.
+/// `(status, role)` and never has to feature-detect a missing field across the legacy shapes.
 pub async fn verify_unified_login(
     pool: web::Data<sqlx::PgPool>,
     store: web::Data<ChallengeStore>,
@@ -351,7 +333,6 @@ pub async fn verify_unified_login(
         "npub": user.npub,
         "token": grant.access_token,
         "approval_status": grant.approval_status,
-        "is_head_tech_admin": grant.is_head_tech_admin,
         "rejection_feedback": grant.rejection_feedback,
     });
 
@@ -367,19 +348,12 @@ pub async fn verify_unified_login(
 mod tests {
     use super::*;
 
-    fn row(
-        is_super_admin: bool,
-        is_tech_admin: bool,
-        is_paralegal: bool,
-        is_lawyer: bool,
-    ) -> LoginUserRow {
+    fn row(is_super_admin: bool, is_paralegal: bool, is_lawyer: bool) -> LoginUserRow {
         LoginUserRow {
             id: 1,
             npub: "npub1test".into(),
             is_lawyer,
             is_super_admin,
-            is_tech_admin,
-            is_head_tech_admin: false,
             is_paralegal,
             approval_status: "approved".into(),
             rejection_feedback: None,
@@ -388,41 +362,39 @@ mod tests {
 
     #[test]
     fn resolves_each_persona_from_its_own_flag() {
-        assert_eq!(resolve_role(&row(true, false, false, false)), "super_admin");
-        assert_eq!(resolve_role(&row(false, true, false, false)), "tech_admin");
-        assert_eq!(resolve_role(&row(false, false, true, false)), "paralegal");
-        assert_eq!(resolve_role(&row(false, false, false, true)), "lawyer");
+        assert_eq!(resolve_role(&row(true, false, false)), "super_admin");
+        assert_eq!(resolve_role(&row(false, true, false)), "paralegal");
+        assert_eq!(resolve_role(&row(false, false, true)), "lawyer");
     }
 
     #[test]
     fn no_flags_resolves_to_client() {
-        assert_eq!(resolve_role(&row(false, false, false, false)), "client");
+        assert_eq!(resolve_role(&row(false, false, false)), "client");
     }
 
     #[test]
     fn multiple_flags_resolve_by_precedence() {
         // Shouldn't occur in practice, but must be deterministic if it ever does.
-        assert_eq!(resolve_role(&row(true, false, false, true)), "super_admin");
-        assert_eq!(resolve_role(&row(false, true, true, false)), "tech_admin");
-        assert_eq!(resolve_role(&row(false, false, true, true)), "paralegal");
+        assert_eq!(resolve_role(&row(true, false, true)), "super_admin");
+        assert_eq!(resolve_role(&row(false, true, true)), "paralegal");
     }
 
     #[test]
     fn detects_multi_persona_rows() {
-        assert!(!has_multiple_personas(&row(false, true, false, false)));
-        assert!(!has_multiple_personas(&row(false, false, false, false)));
-        assert!(has_multiple_personas(&row(false, true, false, true)));
+        assert!(!has_multiple_personas(&row(false, true, false)));
+        assert!(!has_multiple_personas(&row(false, false, false)));
+        assert!(has_multiple_personas(&row(true, false, true)));
     }
 
     #[test]
     fn holds_role_matches_the_flag_not_the_precedence_winner() {
         // A super admin who is also a lawyer resolves to super_admin, but the legacy
         // /verify_lawyer wrapper must still accept them as a lawyer.
-        let u = row(true, false, false, true);
+        let u = row(true, false, true);
         assert!(holds_role(&u, "lawyer"));
         assert!(holds_role(&u, "super_admin"));
-        assert!(!holds_role(&u, "tech_admin"));
+        assert!(!holds_role(&u, "paralegal"));
         // Every account can hold a client session.
-        assert!(holds_role(&row(false, false, false, false), "client"));
+        assert!(holds_role(&row(false, false, false), "client"));
     }
 }
