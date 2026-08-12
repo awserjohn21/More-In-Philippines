@@ -24,6 +24,7 @@ import DeviceSettingsDialog from "./Video/DeviceSettingsDialog";
 import QuillEditor from "./Quill/QuillEditor";
 import VideoConference, { type RoomRosterState } from "./Video/VideoConference";
 import AdminSidebar from "./Admin/Sidebar/Sidebar";
+import SessionDocuments, { type SessionDoc, PARCHMENT, PARCHMENT_INK } from "./Video/SessionDocuments";
 import ChatSidebar from "./Chat/Chat";
 import RoomPanel, { type RoomPanelTab } from "./Video/RoomPanel";
 
@@ -59,6 +60,10 @@ function SessionPage() {
   const [panelTab, setPanelTab] = useState<RoomPanelTab>("chat");
   const [chatUnread, setChatUnread] = useState(0);
   const [roster, setRoster] = useState<RoomRosterState | null>(null);
+  // Presented session document. Local to this participant for now: the presence
+  // socket carries no document signal yet, so "Present" swaps this viewer's stage
+  // rather than the room's. Flagged in the progress log, not silently implied.
+  const [presentedDoc, setPresentedDoc] = useState<SessionDoc | null>(null);
   const [isScreenSharing, setIsScreenSharing] = useState(false);
   const [selectedCameraId, setSelectedCameraId] = useState("");
   const [selectedMicId, setSelectedMicId] = useState("");
@@ -470,6 +475,13 @@ function SessionPage() {
               />
             }
             docsContent={role === "admin" ? <AdminSidebar /> : undefined}
+            sessionDocs={
+              <SessionDocuments
+                userName={username}
+                presentedId={presentedDoc?.id ?? null}
+                onPresentChange={setPresentedDoc}
+              />
+            }
             roster={{
               participants: roster?.participants ?? [],
               localPeerId: roster?.localPeerId ?? "",
@@ -534,7 +546,27 @@ function SessionPage() {
           >
             {/* Editor column */}
             <Box sx={{ flexGrow: isScreenSharing ? 1 : 2, flexShrink: 1, flexBasis: 0, minWidth: 0, transition: "flex-grow 0.35s ease" }}>
-              <QuillEditor />
+              {presentedDoc ? (
+                <Box sx={{ bgcolor: PARCHMENT, color: PARCHMENT_INK, borderRadius: 2, p: 4, height: "75vh", overflowY: "auto" }}>
+                  <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1 }}>
+                    <Typography variant="caption" sx={{ flex: 1, letterSpacing: "0.18em", opacity: 0.7 }}>
+                      main-dev LAW · PRIVILEGED &amp; CONFIDENTIAL
+                    </Typography>
+                    <Button size="small" onClick={() => setPresentedDoc(null)} sx={{ color: PARCHMENT_INK, textTransform: "none" }}>
+                      Stop presenting
+                    </Button>
+                  </Box>
+                  <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "2rem", mt: 1 }}>
+                    {presentedDoc.title}
+                  </Typography>
+                  <Typography variant="caption" sx={{ opacity: 0.7 }}>{presentedDoc.author}</Typography>
+                  <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.05rem", mt: 2, whiteSpace: "pre-wrap" }}>
+                    {presentedDoc.body || "This document is empty."}
+                  </Typography>
+                </Box>
+              ) : (
+                <QuillEditor />
+              )}
             </Box>
 
             {/* Video column */}

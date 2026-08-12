@@ -15,6 +15,8 @@ interface RoomPanelProps {
   /** Lawyer-only case-document picker. Absent for clients, who have no case
    *  library — the session-documents note below still shows for everyone. */
   docsContent?: React.ReactNode;
+  /** Session-scoped documents (create/present/download), always present. */
+  sessionDocs?: React.ReactNode;
   roster: ParticipantRosterProps;
   unreadCount?: number;
 }
@@ -32,6 +34,7 @@ export default function RoomPanel({
   onClose,
   chatContent,
   docsContent,
+  sessionDocs,
   roster,
   unreadCount = 0,
 }: RoomPanelProps) {
@@ -109,15 +112,10 @@ export default function RoomPanel({
         <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", p: 1.5, display: "flex", flexDirection: "column", gap: 2 }}>
           {docsContent}
           <Box sx={{ borderTop: docsContent ? "1px solid" : "none", borderColor: "divider", pt: docsContent ? 2 : 0 }}>
-            <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5 }}>
+            <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5, display: "block", mb: 1 }}>
               Session documents
             </Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-              Documents created during this session will appear here.
-            </Typography>
-            <Typography variant="caption" color="text.disabled">
-              Not yet available — see docs/documents-tab-frontend-design.md
-            </Typography>
+            {sessionDocs}
           </Box>
         </Box>
       )}
