@@ -72,6 +72,11 @@ interface VideoChatProps {
   /** Roster state lifted to SessionPage so the room panel's People tab can render
    *  it. Media/presence state stays owned here; this only mirrors it outward. */
   onRosterChange?: (roster: RoomRosterState) => void;
+  /** Filled with a sender so the panel (which owns the document list) can present
+   *  through this component's presence socket instead of opening a second one. */
+  presentSenderRef?: React.MutableRefObject<((doc: PresentedDoc | null) => void) | null>;
+  /** A peer started or stopped presenting a document. */
+  onRemoteDocPresented?: (doc: PresentedDoc | null) => void;
   /** Control-bar buttons for the room panel, owned by SessionPage. */
   onOpenPanel?: (tab: "chat" | "people") => void;
   panelUnreadCount?: number;
@@ -79,6 +84,15 @@ interface VideoChatProps {
 
 /** Snapshot of the roster-relevant state VideoConference owns, mirrored out so
  *  the room panel can render the People tab without duplicating the machinery. */
+/** Mirrors SessionDocuments' SessionDoc; declared here to keep the presence
+ *  layer from importing the panel. */
+export interface PresentedDoc {
+  id: number;
+  title: string;
+  body: string;
+  author: string;
+}
+
 export interface RoomRosterState {
   participants: [string, string][];
   localPeerId: string;
@@ -95,6 +109,7 @@ interface PresenceMessage {
   displayName?: string;
   message?: string;
   participants?: Record<string, string>;
+  doc?: PresentedDoc | null;
 }
 
 type LobbyState = "joining" | "waiting" | "admitted" | "denied" | "full" | "unreachable";
@@ -268,6 +283,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
   onLobbyStateChange,
   elapsedSeconds,
   onRosterChange,
+  presentSenderRef,
+  onRemoteDocPresented,
   onOpenPanel,
   panelUnreadCount = 0,
 }) => {
@@ -601,6 +618,20 @@ const VideoChat: React.FC<VideoChatProps> = ({
     onScreenShareChange?.(false);
   };
 
+  // Published through the same presence socket as raise-hand. Late joiners do
+  // not receive the current document (no replay), matching raise-hand's limits.
+  useEffect(() => {
+    if (!presentSenderRef) return;
+    presentSenderRef.current = (doc: PresentedDoc | null) => {
+      socketRef.current?.send(JSON.stringify(
+        doc
+          ? { type: "present-doc", room, from: openPeerIdRef.current, doc }
+          : { type: "stop-present-doc", room, from: openPeerIdRef.current }
+      ));
+    };
+    return () => { presentSenderRef.current = null; };
+  }, [presentSenderRef, room, socketRef]);
+
   const toggleRaiseHand = () => {
     const next = !handRaised;
     setHandRaised(next);
@@ -820,6 +851,16 @@ const VideoChat: React.FC<VideoChatProps> = ({
           next.delete(from);
           return next;
         });
+        return;
+      }
+
+      if (type === "present-doc" && from && from !== openPeerIdRef.current) {
+        onRemoteDocPresented?.(msg.doc ?? null);
+        return;
+      }
+
+      if (type === "stop-present-doc" && from && from !== openPeerIdRef.current) {
+        onRemoteDocPresented?.(null);
         return;
       }
 

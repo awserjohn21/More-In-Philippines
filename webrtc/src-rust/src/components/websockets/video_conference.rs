@@ -1215,9 +1215,9 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                             content: text.to_string(),
                         });
                     }
-                    "raise-hand" | "lower-hand" => {
+                    "raise-hand" | "lower-hand" | "present-doc" | "stop-present-doc" => {
                         let from_peer_id = self.id.clone().unwrap_or_default();
-                        info!(peer_id = from_peer_id, room_id = self.room_id, msg_type = msg_type.as_str(), "[ws] raise-hand signal received, broadcasting to room");
+                        info!(peer_id = from_peer_id, room_id = self.room_id, msg_type = msg_type.as_str(), "[ws] room signal received, broadcasting to room");
                         self.manager.do_send(RoomBroadcast {
                             room_id: self.room_id.clone(),
                             from_peer_id,

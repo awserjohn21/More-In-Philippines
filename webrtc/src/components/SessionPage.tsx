@@ -64,6 +64,15 @@ function SessionPage() {
   // socket carries no document signal yet, so "Present" swaps this viewer's stage
   // rather than the room's. Flagged in the progress log, not silently implied.
   const [presentedDoc, setPresentedDoc] = useState<SessionDoc | null>(null);
+  // Sender is owned by VideoConference (it holds the presence socket); this ref
+  // is how the panel reaches it without opening a second connection.
+  const presentSenderRef = useRef<((doc: SessionDoc | null) => void) | null>(null);
+
+  /** Present locally and tell the room, so "Present" means the same thing for everyone. */
+  const presentDocument = (doc: SessionDoc | null) => {
+    setPresentedDoc(doc);
+    presentSenderRef.current?.(doc);
+  };
   const [isScreenSharing, setIsScreenSharing] = useState(false);
   const [selectedCameraId, setSelectedCameraId] = useState("");
   const [selectedMicId, setSelectedMicId] = useState("");
@@ -479,7 +488,7 @@ function SessionPage() {
               <SessionDocuments
                 userName={username}
                 presentedId={presentedDoc?.id ?? null}
-                onPresentChange={setPresentedDoc}
+                onPresentChange={presentDocument}
               />
             }
             roster={{
@@ -552,7 +561,7 @@ function SessionPage() {
                     <Typography variant="caption" sx={{ flex: 1, letterSpacing: "0.18em", opacity: 0.7 }}>
                       main-dev LAW · PRIVILEGED &amp; CONFIDENTIAL
                     </Typography>
-                    <Button size="small" onClick={() => setPresentedDoc(null)} sx={{ color: PARCHMENT_INK, textTransform: "none" }}>
+                    <Button size="small" onClick={() => presentDocument(null)} sx={{ color: PARCHMENT_INK, textTransform: "none" }}>
                       Stop presenting
                     </Button>
                   </Box>
@@ -589,6 +598,8 @@ function SessionPage() {
                 }
                 onScreenShareChange={(sharing) => { if (sharing) setIsChatOpen(true); setIsScreenSharing(sharing); }}
                 onRosterChange={setRoster}
+                presentSenderRef={presentSenderRef}
+                onRemoteDocPresented={setPresentedDoc}
                 panelUnreadCount={chatUnread}
                 onOpenPanel={(tab) => { setPanelTab(tab); setIsChatOpen(true); }}
               />
