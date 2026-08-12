@@ -19,7 +19,8 @@ import { readPendingPayment, clearPendingPayment, isPendingPaymentStale, type Pe
 import { notifyLawyer, bookingDmBody } from "./notifyLawyer";
 import { useChat } from "../../../hooks/useChat";
 import { nip19 } from "nostr-tools";
-import { CHAT_TRANSPORT, PAYWALL_SERVER_URL } from "../../../config/api";
+import { CHAT_TRANSPORT } from "../../../config/api";
+import { paywallFetch } from "../../Utils/paywallClient";
 import OnchainPaymentModal from "./OnchainPaymentModal";
 import { showAlert } from "../../Utils/AlertContext";
 import AppCalendar from "../../Calendar/AppCalendar";
@@ -285,11 +286,11 @@ export default function Calendar() {
       return;
     }
 
-    const url = rec.method === "lightning"
-      ? `${PAYWALL_SERVER_URL}/check-payment?invoice_id=${rec.invoiceId}`
-      : `${PAYWALL_SERVER_URL}/check-onchain-payment?payment_id=${rec.invoiceId}`;
+    const path = rec.method === "lightning"
+      ? `/check-payment?invoice_id=${rec.invoiceId}`
+      : `/check-onchain-payment?payment_id=${rec.invoiceId}`;
     try {
-      const res = await fetch(url);
+      const res = await paywallFetch(path);
       const data = await res.json();
       if (data.paid === true) {
         const taken = await bookNow();

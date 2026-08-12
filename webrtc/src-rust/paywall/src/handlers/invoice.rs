@@ -603,10 +603,47 @@ pub async fn generate_invoice(
 /// No more /verify-payment endpoint needed.
 #[get("/check-payment")]
 pub async fn check_payment(
+    req: HttpRequest,
     config: web::Data<Config>,
     db: web::Data<Database>,
     query: web::Query<CheckQuery>,
 ) -> impl Responder {
+    let claims = match crate::auth::check_auth_bearer(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
+    let client_id = claims.user_id as i64;
+
+    // Ownership check before anything else — this endpoint mutates state (deletes
+    // expired invoices, marks paid, spawns forwarding) and previously had no auth at
+    // all, so an invoice_id was both a state-mutation and payment-status-disclosure
+    // oracle to anyone who could guess/enumerate it.
+    let owner_row = sqlx::query("SELECT client_id FROM invoices WHERE id = $1")
+        .bind(query.invoice_id)
+        .fetch_optional(&db.pool)
+        .await;
+
+    let owner_client_id: Option<i64> = match owner_row {
+        Ok(Some(row)) => row.get("client_id"),
+        Ok(None) => {
+            return HttpResponse::Ok().json(json!({
+                "paid": null,
+                "message": "Invoice not found"
+            }));
+        }
+        Err(e) => {
+            eprintln!("DB error checking invoice ownership: {}", e);
+            return HttpResponse::InternalServerError().json(json!({"error": "Database error"}));
+        }
+    };
+
+    if owner_client_id != Some(client_id) {
+        return HttpResponse::Forbidden().json(json!({
+            "error": "You are not the owner of this invoice.",
+            "code": "NOT_OWNER"
+        }));
+    }
+
     // Check expiration first (unchanged)
     let expiration_check = invoice_service::check_expiration(&db.pool, query.invoice_id).await;
 
@@ -1405,11 +1442,18 @@ pub async fn probe_nwc(req: HttpRequest, body: web::Json<serde_json::Value>) -> 
 /// of bypassing it the way an exact-hash match would.
 #[get("/confirm-offer-payment")]
 pub async fn confirm_offer_payment(
+    req: HttpRequest,
     db: web::Data<Database>,
     query: web::Query<CheckQuery>,
 ) -> impl Responder {
+    let claims = match crate::auth::check_auth_bearer(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
+    let client_id = claims.user_id as i64;
+
     let row = sqlx::query(
-        "SELECT paid, lawyer_id, total_amount_sats, created_at FROM invoices WHERE id = $1",
+        "SELECT paid, client_id, lawyer_id, total_amount_sats, created_at FROM invoices WHERE id = $1",
     )
     .bind(query.invoice_id)
     .fetch_optional(&db.pool)
@@ -1427,6 +1471,14 @@ pub async fn confirm_offer_payment(
             return HttpResponse::InternalServerError().json(json!({"error": "Database error"}));
         }
     };
+
+    let owner_client_id: Option<i64> = row.get("client_id");
+    if owner_client_id != Some(client_id) {
+        return HttpResponse::BadRequest().json(json!({
+            "error": "You are not the owner of this invoice.",
+            "code": "NOT_OWNER"
+        }));
+    }
 
     let already_paid: bool = row.get("paid");
     if already_paid {

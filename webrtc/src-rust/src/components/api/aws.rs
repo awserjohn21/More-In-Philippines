@@ -1,12 +1,15 @@
-use actix_web::{web, HttpResponse};
+use actix_web::{web, HttpRequest, HttpResponse};
 use aws_sdk_s3::presigning::PresigningConfig;
 use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tracing::{debug, error, info};
 
+use crate::components::authentication::global_auth::claims_from_req;
+use crate::components::authentication::tab_guard::tab_decision;
 use crate::components::errors::ApiError;
 use crate::components::services::storage;
-use crate::components::structs::auth::DocSigning;
+use crate::components::services::tab_access_cache::TabAccessCache;
+use crate::components::structs::auth::{Claims, DocSigning};
 
 /// Request body for file upload: MIME type (e.g. image/png).
 /// Request body for file upload.
@@ -155,8 +158,106 @@ pub async fn presign_document_key(key: &str) -> Result<String, String> {
         .map_err(|e| e.to_string())
 }
 
+/// Resolves which record (if any) a document key belongs to and whether `claims` is
+/// entitled to view it — owner (uploader/subject) or an authorized reviewer role.
+/// Checked in this order, first match wins; a key found in none of these tables is denied,
+/// since there is no legitimate reason to presign a key nothing tracks.
+async fn resolve_document_access(
+    pool: &sqlx::PgPool,
+    claims: &Claims,
+    tab_cache: &TabAccessCache,
+    key: &str,
+) -> Result<bool, ApiError> {
+    // Payment proofs: strictly the booking's own client and lawyer — no super_admin
+    // override, by design. Even Super Admin can't view these through this endpoint.
+    if let Some(row) = sqlx::query!(
+        "SELECT client_id, lawyer_id FROM lawyer_time_slots WHERE payment_proof_key = $1",
+        key
+    )
+    .fetch_optional(pool)
+    .await?
+    {
+        let user_id = claims.user_id as i64;
+        return Ok(row.client_id == Some(user_id) || row.lawyer_id == user_id);
+    }
+
+    if let Some(row) = sqlx::query!(
+        "SELECT client_id, lawyer_id FROM screening_submissions WHERE certificate_key = $1",
+        key
+    )
+    .fetch_optional(pool)
+    .await?
+    {
+        let user_id = claims.user_id;
+        return Ok(row.client_id == user_id
+            || row.lawyer_id == user_id
+            || tab_decision(Some(tab_cache), &claims.role, "certifications"));
+    }
+
+    if let Some(row) = sqlx::query!(
+        "SELECT lawyer_id FROM affidavit_screening_submissions
+         WHERE selfie_key = $1 OR affidavit_key = $1 OR id_card_key = $1",
+        key
+    )
+    .fetch_optional(pool)
+    .await?
+    {
+        return Ok(row.lawyer_id == Some(claims.user_id)
+            || tab_decision(Some(tab_cache), &claims.role, "lawyers"));
+    }
+
+    if let Some(row) = sqlx::query!(
+        "SELECT tech_admin_id FROM tech_admin_submissions
+         WHERE id_card_key = $1 OR selfie_key = $1",
+        key
+    )
+    .fetch_optional(pool)
+    .await?
+    {
+        return Ok(row.tech_admin_id == Some(claims.user_id)
+            || claims.role == "super_admin"
+            || (claims.role == "tech_admin" && claims.is_head));
+    }
+
+    // Pro-bono docs: no dedicated tab_key exists for this yet, so paralegal access is a
+    // direct role check rather than `tab_decision` — unlike `certifications`/`lawyers`
+    // below, this isn't Host-toggleable via the tab permissions matrix.
+    if let Some(row) = sqlx::query!(
+        "SELECT lawyer_id FROM approval WHERE document1 = $1 OR document2 = $1",
+        key
+    )
+    .fetch_optional(pool)
+    .await?
+    {
+        return Ok(row.lawyer_id == claims.user_id
+            || claims.role == "paralegal"
+            || claims.role == "super_admin");
+    }
+
+    Ok(false)
+}
+
 /// Returns a presigned GET URL for a document in `autodrafter-document` by key (10 min expiry).
-pub async fn sign_url(key_file: web::Json<DocSigning>) -> Result<HttpResponse, ApiError> {
+/// Gated by `resolve_document_access` — bearer auth alone isn't enough here, since a key
+/// belongs to a specific booking/submission that only its owner or an authorized reviewer
+/// role should be able to view.
+pub async fn sign_url(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+    tab_cache: web::Data<TabAccessCache>,
+    key_file: web::Json<DocSigning>,
+) -> Result<HttpResponse, ApiError> {
+    let claims = claims_from_req(&req)?;
+
+    let allowed =
+        resolve_document_access(pool.get_ref(), &claims, tab_cache.get_ref(), &key_file.key_file)
+            .await?;
+    if !allowed {
+        return Err(ApiError::Forbidden(
+            "You don't have access to this document.".into(),
+        ));
+    }
+
     let url = presign_document_key(&key_file.key_file).await.map_err(|e| {
         error!(error = %e, "failed to sign document url");
         ApiError::Internal("Failed to generate document URL".into())

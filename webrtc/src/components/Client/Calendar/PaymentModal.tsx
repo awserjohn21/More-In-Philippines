@@ -17,6 +17,7 @@ import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import ErrorIcon from "@mui/icons-material/Error";
 import { PAYWALL_SERVER_URL } from "../../../config/api";
 import api from "../../Utils/apiClient";
+import { paywallFetch } from "../../Utils/paywallClient";
 import { PendingPayment, persistPendingPayment, updatePendingPayment, clearPendingPayment, type PaymentMethod } from "./pendingPayment";
 import { notifyLawyer, bookingDmBody } from "./notifyLawyer";
 import LightningPaymentModal from "./LightningPaymentModal";
@@ -473,7 +474,7 @@ export default function PaymentModal({
         stopOnchainPoll();
         onchainPollRef.current = setInterval(async () => {
         try {
-            const r = await fetch(`${PAYWALL_SERVER_URL}/check-onchain-payment?payment_id=${paymentId}`);
+            const r = await paywallFetch(`/check-onchain-payment?payment_id=${paymentId}`);
             const s: OnchainStatusResponse & { forward_error?: string } = await r.json();
             if (typeof s.forward_error === 'string') setOnchainForwardError(s.forward_error);
             if (s.txid) {
@@ -506,7 +507,7 @@ export default function PaymentModal({
     try {
         // IMPORTANT: do NOT pass a /payment/return redirect for the new tab — the ORIGINAL
         // tab is the single source of truth for booking, avoiding a cross-tab double-book.
-        const res = await fetch(`${PAYWALL_SERVER_URL}/generate-onchain-payment`, {
+        const res = await paywallFetch(`/generate-onchain-payment`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ lawyer_id: parseInt(lawyerId) }),
         });

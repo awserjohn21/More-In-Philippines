@@ -61,6 +61,14 @@ pub(crate) async fn lawyer_btcpay_client(
         }
     };
 
+    if let Err(reason) = crate::services::btcpay::validate_public_http_url(&url).await {
+        eprintln!("Rejected lawyer BTCPay URL for lawyer {}: {}", lawyer_id, reason);
+        return Err(HttpResponse::BadRequest().json(json!({
+            "error": "This lawyer's BTCPay URL is not reachable or not allowed.",
+            "code": "BTCPAY_URL_INVALID"
+        })));
+    }
+
     let enc_key = match encrypt::load_key() {
         Ok(k) => k,
         Err(e) => {
@@ -88,9 +96,16 @@ pub(crate) async fn lawyer_btcpay_client(
 
 #[post("/generate-onchain-payment")]
 pub async fn generate_onchain_payment(
+    req: HttpRequest,
     db: web::Data<Database>,
     query: web::Json<serde_json::Value>,
 ) -> impl Responder {
+    let claims = match crate::auth::check_auth_bearer(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
+    let client_id = claims.user_id as i64;
+
     let lawyer_id = match query.get("lawyer_id").and_then(|v| v.as_i64()) {
         Some(id) if id > 0 => id,
         _ => return HttpResponse::BadRequest().json(json!({"error": "Invalid lawyer_id"})),
@@ -148,6 +163,7 @@ pub async fn generate_onchain_payment(
     let payment_id = match create_btcpay_onchain_payment(
         &db.pool,
         lawyer_id as i32,
+        client_id,
         btcpay_invoice_id.clone(),
         address.clone(),
         expires_at,
@@ -175,9 +191,16 @@ pub async fn generate_onchain_payment(
 
 #[get("/check-onchain-payment")]
 pub async fn check_onchain_payment(
+    req: HttpRequest,
     db: web::Data<Database>,
     query: web::Query<std::collections::HashMap<String, String>>,
 ) -> impl Responder {
+    let claims = match crate::auth::check_auth_bearer(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
+    let client_id = claims.user_id as i64;
+
     let payment_id: i32 = match query.get("payment_id").and_then(|v| v.parse().ok()) {
         Some(id) => id,
         None => return HttpResponse::BadRequest().json(json!({"error": "Invalid payment_id"})),
@@ -191,6 +214,16 @@ pub async fn check_onchain_payment(
             return HttpResponse::InternalServerError().json(json!({"error": "Database error"}));
         }
     };
+
+    // client_id is None only for rows created before this column existed (migration
+    // 046) — those age out within their 24h expiry window, so denying rather than
+    // guessing ownership is the safe default.
+    if payment.client_id != Some(client_id) {
+        return HttpResponse::Forbidden().json(json!({
+            "error": "You are not the owner of this payment.",
+            "code": "NOT_OWNER"
+        }));
+    }
 
     let now = chrono::Utc::now();
     let expired = now > payment.expires_at;
@@ -286,28 +319,39 @@ pub async fn check_onchain_payment(
 
 #[get("/user-onchain-payments")]
 pub async fn get_user_onchain_payments(
+    req: HttpRequest,
     db: web::Data<Database>,
     query: web::Query<std::collections::HashMap<String, String>>,
 ) -> impl Responder {
+    let claims = match crate::auth::check_auth_bearer(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
+    let client_id = claims.user_id as i64;
+
     let lawyer_id: i32 = match query.get("lawyer_id").and_then(|v| v.parse().ok()) {
         Some(id) => id,
         None => return HttpResponse::BadRequest().json(json!({"error": "Missing lawyer_id"})),
     };
 
+    // Scoped to the caller's OWN payments to this lawyer — previously this returned the
+    // lawyer's 5 most recent payments from ANY client (address/amount/txid included),
+    // a cross-client leak. See migration 046_btcpay_onchain_client_binding.sql.
     let payments = sqlx::query_as::<_, BtcPayOnchainPayment>(
         r#"
-        SELECT id, lawyer_id, btcpay_invoice_id, address, txid,
+        SELECT id, lawyer_id, client_id, btcpay_invoice_id, address, txid,
                amount_received_sats, platform_fee_sats, lawyer_amount_sats,
                paid, forwarded, forward_txid, forward_error,
                forward_attempts, last_forward_attempt,
                created_at, paid_at, forwarded_at, expires_at
         FROM btcpay_onchain_payments
-        WHERE lawyer_id = $1
+        WHERE lawyer_id = $1 AND client_id = $2
         ORDER BY created_at DESC
         LIMIT 5
         "#,
     )
     .bind(lawyer_id)
+    .bind(client_id)
     .fetch_all(&db.pool)
     .await;
 

@@ -10,7 +10,6 @@ import RefreshIcon from "@mui/icons-material/Refresh";
 import UploadFileIcon from "@mui/icons-material/UploadFile";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
-import { PAYWALL_SERVER_URL } from "../../../config/api";
 import api from "../../Utils/apiClient";
 import { extractApiError } from "../../Utils/apiClient";
 import { paywallFetch } from "../../Utils/paywallClient";
@@ -103,7 +102,7 @@ export default function LightningPaymentModal({
   const stopPoll = () => { if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; } };
 
   const checkOnce = useCallback(async (invoiceId: number) => {
-    const res = await fetch(`${PAYWALL_SERVER_URL}/check-payment?invoice_id=${invoiceId}`);
+    const res = await paywallFetch(`/check-payment?invoice_id=${invoiceId}`);
     const data = await res.json();
     if (data.paid === true && !paidRef.current) { paidRef.current = true; stopPoll(); onPaid(invoiceId); }
     else if (data.expired === true) { stopPoll(); onError("This Lightning invoice expired. Please start again."); }
@@ -176,7 +175,7 @@ export default function LightningPaymentModal({
     setCheckingOffer(true);
     setOfferError(null);
     try {
-      const res = await fetch(`${PAYWALL_SERVER_URL}/confirm-offer-payment?invoice_id=${inv.id}`);
+      const res = await paywallFetch(`/confirm-offer-payment?invoice_id=${inv.id}`);
       const data = await res.json();
       if (data.paid === true && !paidRef.current) {
         paidRef.current = true; stopPoll(); onOfferPaid(inv.id);

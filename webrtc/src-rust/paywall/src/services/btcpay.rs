@@ -763,6 +763,7 @@ fn decode_lnurl_bech32(lnurl: &str) -> Result<String, String> {
 pub struct BtcPayOnchainPayment {
     pub id: i32,
     pub lawyer_id: i32,
+    pub client_id: Option<i64>,
     pub btcpay_invoice_id: String,
     pub address: String,
     pub txid: Option<String>,
@@ -786,6 +787,7 @@ pub struct BtcPayOnchainPayment {
 pub async fn create_btcpay_onchain_payment(
     db: &Pool<Postgres>,
     lawyer_id: i32,
+    client_id: i64,
     btcpay_invoice_id: String,
     address: String,
     expires_at: chrono::DateTime<chrono::Utc>,
@@ -799,12 +801,13 @@ pub async fn create_btcpay_onchain_payment(
     let result = sqlx::query(
         r#"
         INSERT INTO btcpay_onchain_payments
-        (lawyer_id, btcpay_invoice_id, address, paid, forwarded, created_at, expires_at)
-        VALUES ($1, $2, $3, FALSE, TRUE, CURRENT_TIMESTAMP, $4)
+        (lawyer_id, client_id, btcpay_invoice_id, address, paid, forwarded, created_at, expires_at)
+        VALUES ($1, $2, $3, $4, FALSE, TRUE, CURRENT_TIMESTAMP, $5)
         RETURNING id
         "#,
     )
     .bind(lawyer_id)
+    .bind(client_id)
     .bind(&btcpay_invoice_id)
     .bind(&address)
     .bind(expires_at)
@@ -855,7 +858,7 @@ pub async fn get_btcpay_onchain_payment(
 ) -> Result<Option<BtcPayOnchainPayment>, sqlx::Error> {
     sqlx::query_as::<_, BtcPayOnchainPayment>(
         r#"
-        SELECT id, lawyer_id, btcpay_invoice_id, address, txid,
+        SELECT id, lawyer_id, client_id, btcpay_invoice_id, address, txid,
                amount_received_sats, platform_fee_sats, lawyer_amount_sats,
                paid, forwarded, forward_txid, forward_error,
                forward_attempts, last_forward_attempt,
@@ -1241,6 +1244,8 @@ pub async fn check_lnurl_verify(
     http_client: &reqwest::Client,
     verify_url: &str,
 ) -> Result<bool, String> {
+    validate_public_http_url(verify_url).await?;
+
     let resp = http_client
         .get(verify_url)
         .send()

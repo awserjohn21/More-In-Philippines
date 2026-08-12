@@ -374,7 +374,15 @@ async fn main() -> std::io::Result<()> {
                     // No Authorization and Authentication middleware (as of the moment)
                     .route("/upload", web::post().to(get_upload_url))
                     .route("/pro_bono_upload", web::post().to(get_pro_bono_upload_url))
-                    .route("/get_document", web::post().to(sign_url))
+                    // Presigns a GET for a caller-supplied S3 key with no ownership check —
+                    // bearer auth alone doesn't fully close that (any authenticated caller can
+                    // still request any key), but it kills the anonymous document-key oracle
+                    // this endpoint used to be. See CLAUDE.md security review notes.
+                    .service(
+                        web::resource("/get_document")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route(web::post().to(sign_url)),
+                    )
                     // Chat (WebSocket-backed DMs) — REST read paths, auth enforced by middleware.
                     // `require_chat_participant` restricts this to clients and *approved*
                     // lawyers: pending/rejected lawyers hold a full lawyer-role token by

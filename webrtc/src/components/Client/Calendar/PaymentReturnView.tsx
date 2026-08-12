@@ -2,8 +2,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Typography, Button, CircularProgress, Alert, Stack, Box, LinearProgress } from "@mui/material";
 import CheckCircleOutlinedIcon from '@mui/icons-material/CheckCircleOutlined';
-import { PAYWALL_SERVER_URL } from "../../../config/api";
 import api from "../../Utils/apiClient";
+import { paywallFetch } from "../../Utils/paywallClient";
 import { updatePendingPayment, clearPendingPayment, type PendingPayment } from "./pendingPayment";
 import { notifyLawyer, bookingDmBody, onchainHireDmBody } from "./notifyLawyer";
 
@@ -40,9 +40,9 @@ export default function PaymentReturnView({
 
   useEffect(() => {
     let cancelled = false; let polls = 0;
-    const checkUrl = pending.method === "lightning"
-      ? `${PAYWALL_SERVER_URL}/check-payment?invoice_id=${pending.invoiceId}`
-      : `${PAYWALL_SERVER_URL}/check-onchain-payment?payment_id=${pending.invoiceId}`;
+    const checkPath = pending.method === "lightning"
+      ? `/check-payment?invoice_id=${pending.invoiceId}`
+      : `/check-onchain-payment?payment_id=${pending.invoiceId}`;
 
     const bookSlot = async (): Promise<boolean> => {
       if (pending.isHire || pending.booked || !pending.slotStartISO || !pending.slotEndISO || bookingRef.current) {
@@ -156,7 +156,7 @@ export default function PaymentReturnView({
     const poll = async () => {
       polls += 1;
       try {
-        const res = await fetch(checkUrl); const data = await res.json();
+        const res = await paywallFetch(checkPath); const data = await res.json();
         if (data.paid === true) { await complete(data); return; }
         if (data.expired === true) { if (cancelled) return; clearPendingPayment(pending.lawyerId); setState("expired"); setMessage("This payment expired before it was confirmed."); return; }
       } catch (e) { console.error("PaymentReturn poll error:", e); }
