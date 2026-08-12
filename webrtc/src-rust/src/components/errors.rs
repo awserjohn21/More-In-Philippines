@@ -66,6 +66,63 @@ pub enum ApiError {
 
     #[error("Token creation failed: {0}")]
     TokenCreation(String),
+
+    /// Carries a bespoke machine-readable `code` alongside the status. The variants above
+    /// derive their code from the variant name, which is fine for generic failures but too
+    /// coarse when the frontend has to branch on *why* (e.g. a 409 that means "deactivate this
+    /// account instead of deleting it" vs. any other conflict). Prefer the plain variants;
+    /// reach for this only when a caller genuinely needs to distinguish the case.
+    #[error("{message}")]
+    Coded {
+        status: StatusCode,
+        code: &'static str,
+        message: String,
+    },
+}
+
+impl ApiError {
+    /// 409 — the account has activity history, so it must be deactivated rather than deleted.
+    pub fn account_has_history(message: impl Into<String>) -> Self {
+        ApiError::Coded {
+            status: StatusCode::CONFLICT,
+            code: "ACCOUNT_HAS_HISTORY",
+            message: message.into(),
+        }
+    }
+
+    /// 403 — the account exists but has been deactivated by a Host.
+    pub fn account_deactivated(message: impl Into<String>) -> Self {
+        ApiError::Coded {
+            status: StatusCode::FORBIDDEN,
+            code: "ACCOUNT_DEACTIVATED",
+            message: message.into(),
+        }
+    }
+
+    /// 404 — the signature verified, but no account exists for this key. Unified login never
+    /// auto-creates; the frontend turns this code into a "create an account" hand-off that
+    /// carries the key the user already holds.
+    ///
+    /// 404 rather than 401 is safe here: the check runs *after* Schnorr verification, so the
+    /// caller has already proven ownership of the key and can only enumerate themselves.
+    pub fn user_not_found(message: impl Into<String>) -> Self {
+        ApiError::Coded {
+            status: StatusCode::NOT_FOUND,
+            code: "USER_NOT_FOUND",
+            message: message.into(),
+        }
+    }
+
+    /// 403 — the account exists but does not hold the role it tried to sign in as. `code` is
+    /// the role-specific slug the legacy endpoints already return (`NOT_TECH_ADMIN`,
+    /// `NOT_PARALEGAL`, `REJECTED`), kept so their response bodies stay byte-identical.
+    pub fn role_not_held(code: &'static str, message: impl Into<String>) -> Self {
+        ApiError::Coded {
+            status: StatusCode::FORBIDDEN,
+            code,
+            message: message.into(),
+        }
+    }
 }
 
 impl ResponseError for ApiError {
@@ -88,6 +145,7 @@ impl ResponseError for ApiError {
             ApiError::InviteNotPending(_) => StatusCode::GONE,
             ApiError::Upstream(_) => StatusCode::BAD_GATEWAY,
             ApiError::TokenCreation(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            ApiError::Coded { status, .. } => *status,
         }
     }
 
@@ -110,6 +168,7 @@ impl ResponseError for ApiError {
             ApiError::Internal(_) => "INTERNAL_ERROR",
             ApiError::NotSuperAdmin => "NOT_SUPER_ADMIN",
             ApiError::TokenCreation(_) => "TOKEN_CREATION_FAILED",
+            ApiError::Coded { code, .. } => code,
         };
 
         // Never leak raw DB/internal error text to the client — log it, return a generic message.

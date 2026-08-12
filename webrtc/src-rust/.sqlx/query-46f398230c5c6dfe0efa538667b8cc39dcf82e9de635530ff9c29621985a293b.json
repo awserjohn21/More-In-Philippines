@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT badge_image, badge_type, issued_at, badge_version\n         FROM account_badges\n         WHERE npub = $1 AND revoked_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "badge_image",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "badge_type",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "issued_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 3,
+        "name": "badge_version",
+        "type_info": "Int2"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "46f398230c5c6dfe0efa538667b8cc39dcf82e9de635530ff9c29621985a293b"
+}

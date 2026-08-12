@@ -97,7 +97,7 @@ interface PresenceMessage {
   participants?: Record<string, string>;
 }
 
-type LobbyState = "joining" | "waiting" | "admitted" | "denied" | "full";
+type LobbyState = "joining" | "waiting" | "admitted" | "denied" | "full" | "unreachable";
 
 type ConnectionQuality = "good" | "fair" | "poor" | "none";
 
@@ -130,6 +130,10 @@ interface ThumbnailTileProps {
   attachLocalVideo?: (el: HTMLVideoElement | null) => void;
   isCameraOff?: boolean;
   isMuted?: boolean;
+  // Whether the *remote* video element should start muted. Mobile browsers block
+  // unmuted autoplay; attaching muted lets the picture render, then a single user
+  // gesture (see the "Tap to enable sound" affordance) flips this to false.
+  remoteMuted?: boolean;
 }
 
 interface RemoteGridTileProps {
@@ -139,9 +143,10 @@ interface RemoteGridTileProps {
   isActiveSpeaker: boolean;
   isPinned: boolean;
   onTogglePin: (peerId: string) => void;
+  remoteMuted: boolean;
 }
 
-const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isActiveSpeaker, isPinned, onTogglePin }: RemoteGridTileProps) => {
+const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isActiveSpeaker, isPinned, onTogglePin, remoteMuted }: RemoteGridTileProps) => {
   const videoRef = useCallback(
     (el: HTMLVideoElement | null) => attachVideoRef(peerId, el),
     [peerId, attachVideoRef],
@@ -159,7 +164,7 @@ const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isActi
     }}>
       <video
         ref={videoRef}
-        autoPlay playsInline
+        autoPlay playsInline muted={remoteMuted}
         style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
       />
       <NameBar>
@@ -190,7 +195,7 @@ const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isActi
 const ThumbnailTile = React.memo(({
   id, isLocal,
   attachVideoRef, displayName, isActiveSpeaker,
-  localStreamReady, attachLocalVideo, isCameraOff, isMuted,
+  localStreamReady, attachLocalVideo, isCameraOff, isMuted, remoteMuted,
 }: ThumbnailTileProps) => {
   const videoRef = useCallback(
     (el: HTMLVideoElement | null) => attachVideoRef?.(id, el),
@@ -230,7 +235,7 @@ const ThumbnailTile = React.memo(({
         <>
           <video
             ref={videoRef}
-            autoPlay playsInline
+            autoPlay playsInline muted={remoteMuted}
             style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
           />
           <NameBar small>
@@ -291,6 +296,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const [isCameraLoading, setIsCameraLoading] = useState(true);
   const [localStreamReady, setLocalStreamReady] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  // Set when PeerJS signaling itself fails (network/server-error/socket-error) —
+  // distinct from cameraError, since audio/video devices can be fine while the
+  // signaling channel to the other peer is not.
+  const [mediaLinkError, setMediaLinkError] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
 
   // Recovery state — shown only when MediaRecovery exhausts all five tiers.
@@ -325,6 +334,11 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // (RoomBroadcast on the backend), same pattern as screen-share start/stop.
   const [raisedHands, setRaisedHands] = useState<Set<string>>(new Set());
   const [handRaised, setHandRaised] = useState(false);
+  // Remote video elements start muted so mobile browsers allow autoplay to render
+  // the picture at all (they block unmuted autoplay without a prior user gesture).
+  // Flipped to false by the "Tap to enable sound" banner below — moving an
+  // already-playing element from muted to unmuted does not require a fresh gesture.
+  const [remoteAudioMuted, setRemoteAudioMuted] = useState(true);
 
   // Lobby state — client waits here until lawyer admits/denies.
   const [lobbyState, setLobbyState] = useState<LobbyState>(role === "admin" ? "admitted" : "joining");
@@ -378,6 +392,19 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const silenceCountersRef = useRef<Map<string, number>>(new Map());
   const speakerPollerRef = useRef<number | null>(null);
   const joinRetryCountRef = useRef(0);
+  // Client (non-admin) knock retry — mirrors the admin join-retry pattern above.
+  const knockRetryTimerRef = useRef<number | null>(null);
+  const knockRetryCountRef = useRef(0);
+  // "joining" is a transient state; if it never resolves within JOINING_TIMEOUT_MS,
+  // flip to "unreachable" so the UI stops silently pretending everything is fine.
+  const joiningTimeoutRef = useRef<number | null>(null);
+  // Presence-socket reconnect bookkeeping. `intentionalCloseRef` distinguishes a
+  // deliberate close (unmount, denied, room-full, session-ended) from a dropped
+  // connection that should trigger reconnect-with-backoff.
+  const intentionalCloseRef = useRef(false);
+  const presenceReconnectTimerRef = useRef<number | null>(null);
+  const presenceReconnectAttemptsRef = useRef(0);
+  const connectPresenceRef = useRef<(() => void) | null>(null);
 
   // Keep spotlight ref in sync for use inside ws closure.
   useEffect(() => { spotlightPeerIdRef.current = spotlightPeerId; }, [spotlightPeerId]);
@@ -670,49 +697,55 @@ const VideoChat: React.FC<VideoChatProps> = ({
     ws.send(JSON.stringify({ type: "knock", room, peerId: openPeerIdRef.current, displayName: displayName || "Participant" }));
   };
 
+  // Stop retrying the client (non-admin) knock — called as soon as lobbyState
+  // leaves "joining" via any server response.
+  const clearKnockRetry = () => {
+    if (knockRetryTimerRef.current) { window.clearInterval(knockRetryTimerRef.current); knockRetryTimerRef.current = null; }
+    knockRetryCountRef.current = 0;
+  };
+
+  const clearJoiningTimeout = () => {
+    if (joiningTimeoutRef.current) { window.clearTimeout(joiningTimeoutRef.current); joiningTimeoutRef.current = null; }
+  };
+
   useEffect(() => {
     console.log("[rejoin] VideoConference mount, room=", room, "role=", role, "url=", window.location.href);
     stopAllLocalMediaTracks();
     clearParticipants();
+    intentionalCloseRef.current = false;
+    presenceReconnectAttemptsRef.current = 0;
 
-    const ws = new WebSocket(`${PRESENCE_WS_URL}/ws/${room}`);
-    socketRef.current = ws;
+    // Non-admins start in "joining" with no server response yet. If nothing arrives
+    // within a reasonable window (dead presence socket, unreachable backend), stop
+    // pretending the join succeeded and tell the user.
+    if (role !== "admin") {
+      clearJoiningTimeout();
+      joiningTimeoutRef.current = window.setTimeout(() => {
+        if (lobbyStateRef.current === "joining") setLobbyState("unreachable");
+      }, 10000);
+    }
 
-    ws.onopen = () => {
-      wsReadyRef.current = true;
-      if (role === "admin") {
-        trySendJoin();
-        if (joinRetryTimerRef.current) window.clearInterval(joinRetryTimerRef.current);
-        joinRetryCountRef.current = 0;
-        joinRetryTimerRef.current = window.setInterval(() => {
-          if (Object.keys(participants).length > 1 || joinRetryCountRef.current >= 5) {
-            if (joinRetryTimerRef.current) { window.clearInterval(joinRetryTimerRef.current); joinRetryTimerRef.current = null; }
-            return;
-          }
-          joinRetryCountRef.current += 1;
-          forceSendJoin();
-        }, 1500);
-      } else {
-        trySendKnock();
-        // Stay in "joining" — lobbyState transitions only on server response:
-        // "knock-accepted" → "waiting", "room-full" → "full", "admitted" → "admitted".
-        // This prevents a "Waiting for admission" flash when the server is about to
-        // send "room-full" (6th user / full room scenario).
+    const handlePresenceMessage = (ev: MessageEvent) => {
+      let msg: PresenceMessage;
+      try {
+        msg = JSON.parse(ev.data);
+      } catch (err) {
+        console.error("🛑 malformed presence message", err, ev.data);
+        return;
       }
-    };
-    ws.onerror = (e) => console.error("🛑 WS error", e);
-    ws.onclose = () => { wsReadyRef.current = false; };
-
-    ws.onmessage = (ev) => {
-      const msg: PresenceMessage = JSON.parse(ev.data);
       const { type, from } = msg;
+      const ws = socketRef.current;
 
       if (type === "knock-accepted") {
+        clearKnockRetry();
+        clearJoiningTimeout();
         setLobbyState("waiting");
         return;
       }
 
       if (type === "admitted") {
+        clearKnockRetry();
+        clearJoiningTimeout();
         lobbyStateRef.current = "admitted";
         setLobbyState("admitted");
         trySendJoin();
@@ -720,8 +753,11 @@ const VideoChat: React.FC<VideoChatProps> = ({
       }
 
       if (type === "denied") {
+        clearKnockRetry();
+        clearJoiningTimeout();
         setLobbyState("denied");
-        ws.close();
+        intentionalCloseRef.current = true;
+        ws?.close();
         return;
       }
 
@@ -743,8 +779,11 @@ const VideoChat: React.FC<VideoChatProps> = ({
       }
 
       if (type === "room-full") {
+        clearKnockRetry();
+        clearJoiningTimeout();
         setLobbyState("full");
-        ws.close();
+        intentionalCloseRef.current = true;
+        ws?.close();
         return;
       }
 
@@ -847,6 +886,89 @@ const VideoChat: React.FC<VideoChatProps> = ({
       }
     };
 
+    const MAX_PRESENCE_RECONNECT_ATTEMPTS = 5;
+
+    const scheduleReconnect = () => {
+      if (intentionalCloseRef.current) return;
+      if (presenceReconnectAttemptsRef.current >= MAX_PRESENCE_RECONNECT_ATTEMPTS) {
+        if (lobbyStateRef.current === "joining") setLobbyState("unreachable");
+        return;
+      }
+      const attempt = presenceReconnectAttemptsRef.current;
+      presenceReconnectAttemptsRef.current += 1;
+      const delayMs = Math.min(1000 * 2 ** attempt, 8000);
+      if (presenceReconnectTimerRef.current) window.clearTimeout(presenceReconnectTimerRef.current);
+      presenceReconnectTimerRef.current = window.setTimeout(() => {
+        connectPresence();
+      }, delayMs);
+    };
+
+    // Opens (or re-opens, after a drop) the presence WebSocket. Reused on
+    // reconnect so a mobile page-suspend / network flip recovers automatically
+    // instead of leaving the client in a silent, un-knocked "joining" limbo.
+    function connectPresence() {
+      const ws = new WebSocket(`${PRESENCE_WS_URL}/ws/${room}`);
+      socketRef.current = ws;
+
+      ws.onopen = () => {
+        wsReadyRef.current = true;
+        presenceReconnectAttemptsRef.current = 0;
+        if (role === "admin") {
+          trySendJoin();
+          if (joinRetryTimerRef.current) window.clearInterval(joinRetryTimerRef.current);
+          joinRetryCountRef.current = 0;
+          joinRetryTimerRef.current = window.setInterval(() => {
+            if (Object.keys(participants).length > 1 || joinRetryCountRef.current >= 5) {
+              if (joinRetryTimerRef.current) { window.clearInterval(joinRetryTimerRef.current); joinRetryTimerRef.current = null; }
+              return;
+            }
+            joinRetryCountRef.current += 1;
+            forceSendJoin();
+          }, 1500);
+        } else if (lobbyStateRef.current === "admitted") {
+          // Reconnecting after having already been admitted (e.g. socket dropped
+          // mid-session) — the actor lost our registration, so re-join.
+          hasSentJoinRef.current = false;
+          trySendJoin();
+        } else {
+          trySendKnock();
+          clearKnockRetry();
+          knockRetryTimerRef.current = window.setInterval(() => {
+            if (lobbyStateRef.current !== "joining" || knockRetryCountRef.current >= 5) {
+              clearKnockRetry();
+              return;
+            }
+            knockRetryCountRef.current += 1;
+            trySendKnock();
+          }, 1500);
+          // Stay in "joining" — lobbyState transitions only on server response:
+          // "knock-accepted" → "waiting", "room-full" → "full", "admitted" → "admitted".
+          // This prevents a "Waiting for admission" flash when the server is about to
+          // send "room-full" (6th user / full room scenario).
+        }
+      };
+      ws.onerror = (e) => console.error("🛑 WS error", e);
+      ws.onclose = () => {
+        wsReadyRef.current = false;
+        if (!intentionalCloseRef.current) scheduleReconnect();
+      };
+      ws.onmessage = handlePresenceMessage;
+    }
+    connectPresenceRef.current = connectPresence;
+    connectPresence();
+
+    // Reconnect promptly when the tab/page comes back from the background —
+    // mobile browsers can silently drop the socket during suspension without
+    // ever firing `onclose` until the next foreground tick.
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== "visible") return;
+      const current = socketRef.current;
+      if (!current || current.readyState === WebSocket.CLOSED || current.readyState === WebSocket.CLOSING) {
+        connectPresenceRef.current?.();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
     const myPeerId = uuidv4();
     setLocalPeerId(myPeerId);
     openPeerIdRef.current = myPeerId;
@@ -858,6 +980,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
     peer.on("open", (id) => {
       if (id !== myPeerId) console.warn("⚠️ PeerJS id mismatch", { expected: myPeerId, actual: id });
       peerReadyRef.current = true;
+      setMediaLinkError(null);
       trySendJoin();
       const readyStream = localStreamRef.current;
       if (readyStream) {
@@ -865,6 +988,28 @@ const VideoChat: React.FC<VideoChatProps> = ({
         pendingPeerIdsRef.current.clear();
       }
     });
+
+    // Without this handler, a failed/blocked PeerJS signaling connection (the
+    // common mobile case — cert not trusted, TURN blocked, network flip) is
+    // silently swallowed by eventemitter3: peerReadyRef never becomes true,
+    // callPeerIfReady parks every peer in pendingPeerIdsRef forever, and the
+    // roster shows both participants while video shows neither, with no error
+    // anywhere.
+    peer.on("error", (err: Error & { type?: string }) => {
+      console.error("🛑 PeerJS error", err);
+      if (err.type === "network" || err.type === "server-error" || err.type === "socket-error") {
+        peerReadyRef.current = false;
+        setMediaLinkError("Video connection unavailable — you may not see or be seen by other participants.");
+      }
+    });
+    peer.on("disconnected", () => {
+      peerReadyRef.current = false;
+      // PeerJS's own signaling reconnect — distinct from our presence-socket
+      // reconnect above. Safe to call even if peer.destroy() is about to run
+      // during unmount; PeerJS no-ops reconnect() on a destroyed peer.
+      peer.reconnect();
+    });
+    peer.on("close", () => { peerReadyRef.current = false; });
 
     peer.on("call", (call) => {
       const cleanupCall = () => {
@@ -973,6 +1118,13 @@ const VideoChat: React.FC<VideoChatProps> = ({
           console.warn("[media] acquire failed, name=", err?.name, err);
           console.error("🛑 acquireWithRecovery failed:", err);
           setIsCameraLoading(false);
+          // Local media is unavailable, but peers that already knocked/joined and are
+          // parked in pendingPeerIdsRef must not be silently dropped — connect to them
+          // with an empty stream so the user can still *receive* remote video, mirroring
+          // the no-local-stream branch of the incoming-call handler above.
+          const emptyStream = new MediaStream();
+          pendingPeerIdsRef.current.forEach((peerId) => callPeerIfReady(peerId, emptyStream));
+          pendingPeerIdsRef.current.clear();
           if (err instanceof MediaUnrecoverableError) {
             const devices = await navigator.mediaDevices.enumerateDevices().catch(() => [] as MediaDeviceInfo[]);
             setRecoveryDiag({
@@ -996,6 +1148,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
     return () => {
       console.log("[rejoin] VideoConference unmount, url=", window.location.href);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      connectPresenceRef.current = null;
+      intentionalCloseRef.current = true;
       screenTrackRef.current?.stop(); screenTrackRef.current = null;
       cameraStreamRef.current = null;
       enhanceCleanupRef.current?.(); enhanceCleanupRef.current = null;
@@ -1007,6 +1162,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
       if (socketRef?.current) { socketRef.current.close(); socketRef.current = null; }
       if (joinRetryTimerRef.current) { window.clearInterval(joinRetryTimerRef.current); joinRetryTimerRef.current = null; }
       joinRetryCountRef.current = 0;
+      clearKnockRetry();
+      clearJoiningTimeout();
+      if (presenceReconnectTimerRef.current) { window.clearTimeout(presenceReconnectTimerRef.current); presenceReconnectTimerRef.current = null; }
+      presenceReconnectAttemptsRef.current = 0;
       if (openPeerIdRef.current) removeParticipant(openPeerIdRef.current);
       wsReadyRef.current = false; peerReadyRef.current = false;
       openPeerIdRef.current = null; hasSentJoinRef.current = false;
@@ -1203,6 +1362,20 @@ const VideoChat: React.FC<VideoChatProps> = ({
       {/* ── Main session UI — only shown when admitted ─────────── */}
       {(lobbyState === "admitted" || lobbyState === "joining") && (        <>
       {cameraError && !showRecoveryFallback && <Alert severity="error" sx={{ mb: 1 }}>{cameraError}</Alert>}
+      {mediaLinkError && <Alert severity="warning" sx={{ mb: 1 }} onClose={() => setMediaLinkError(null)}>{mediaLinkError}</Alert>}
+
+      {/* ── Remote audio unmute prompt — mobile browsers block unmuted autoplay,
+           so remote tiles attach muted and this single tap unmutes them all ── */}
+      {remoteAudioMuted && remotePeerIds.length > 0 && (
+        <Alert
+          severity="info"
+          sx={{ mb: 1, cursor: "pointer" }}
+          onClick={() => setRemoteAudioMuted(false)}
+          action={<Button color="inherit" size="small" onClick={() => setRemoteAudioMuted(false)}>Enable sound</Button>}
+        >
+          Tap to enable sound for other participants
+        </Alert>
+      )}
       {showRecoveryFallback && (
         <RecoveryFallback
           lastErrorName={recoveryDiag.lastErrorName}
@@ -1315,7 +1488,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
                 ) : (
                   <video
                     ref={spotlightVideoRef}
-                    autoPlay playsInline
+                    autoPlay playsInline muted={remoteAudioMuted}
                     style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
                   />
                 )}
@@ -1350,6 +1523,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
                   attachVideoRef={attachVideoRef}
                   displayName={participants[id] || "Participant"}
                   isActiveSpeaker={activeSpeakers.has(id)}
+                  remoteMuted={remoteAudioMuted}
                 />
               ))}
           </Box>
@@ -1500,6 +1674,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
               isActiveSpeaker={activeSpeakers.has(peerId)}
               isPinned={pinnedPeerId === peerId}
               onTogglePin={(id) => setPinnedPeerId((prev) => (prev === id ? null : id))}
+              remoteMuted={remoteAudioMuted}
             />
           ))}
         </Box>

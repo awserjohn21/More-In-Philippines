@@ -1,13 +1,17 @@
 use actix_web::{web, HttpRequest, HttpResponse, Responder};
-use crate::components::authentication::global_auth::check_auth_bearer;
+use serde::Deserialize;
+
+use crate::components::authentication::global_auth::{check_auth_bearer, claims_from_req};
 use crate::components::errors::ApiError;
-use crate::components::structs::auth::{Claims, LawyerInfo, UserInfo};
+use crate::components::structs::auth::{LawyerInfo, UserInfo, Claims};
 use crate::components::structs::database::{
-    CalendarSlot, ClientBookingWithLawyerNpub, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithClientNpub, LawyerTimeSlotWithNpub, NewUnavailableSlot, RescheduleSlotRequest, RoomInfo, NewBookedSlot, ProBonoDocs
+    CalendarSlot, ClientBookingWithLawyerNpub, LawyerNpub, LawyerTimeSlot,
+    LawyerTimeSlotWithClientNpub, LawyerTimeSlotWithNpub, NewBookedSlot, NewUnavailableSlot,
+    ProBonoDocs, RoomInfo, UpdateSlotRequest,
 };
 // use crate::components::authentication::global_auth::check_auth;
 
-use tracing::{info, warn, error, debug};
+use tracing::{debug, error, info, warn};
 
 // pub async fn get_data(
 //     pool: web::Data<sqlx::PgPool>
@@ -29,7 +33,7 @@ use tracing::{info, warn, error, debug};
 // }
 
 /// Fetches the list of all users from the database.
-/// 
+///
 /// Returns a JSON array of `UserInfo` objects. Requires a valid Bearer token.
 pub async fn get_users_table(pool: web::Data<sqlx::PgPool>) -> Result<HttpResponse, ApiError> {
     let result = sqlx::query_as!(UserInfo, "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats, onchain_address FROM users")
@@ -45,7 +49,7 @@ pub async fn get_users_table(pool: web::Data<sqlx::PgPool>) -> Result<HttpRespon
 }
 
 /// Creates a dedicated room for a specific user.
-/// 
+///
 /// Typically called during lawyer registration. The room name defaults to the user's name.
 pub async fn create_room_for_user(
     pool: &sqlx::PgPool,
@@ -68,11 +72,14 @@ pub async fn create_room_for_user(
     .await?;
     Ok(())
 }
- 
+
 /// Fetches a list of all existing rooms.
-/// 
+///
 /// Returns a JSON array of `RoomInfo` objects. Requires a valid Bearer token.
-pub async fn get_rooms(_req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> Result<HttpResponse, ApiError> {
+pub async fn get_rooms(
+    _req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+) -> Result<HttpResponse, ApiError> {
     let result = sqlx::query_as!(
         RoomInfo,
         "SELECT room_id, room_name, user_count, active FROM rooms"
@@ -89,9 +96,12 @@ pub async fn get_rooms(_req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> Resu
 }
 
 /// Increments the user count for a specific room.
-/// 
+///
 /// Returns an error if the room is already full (limit: 5 users) or not found.
-pub async fn join_room(pool: web::Data<sqlx::PgPool>, room_id: web::Path<i32>) -> Result<HttpResponse, ApiError> {
+pub async fn join_room(
+    pool: web::Data<sqlx::PgPool>,
+    room_id: web::Path<i32>,
+) -> Result<HttpResponse, ApiError> {
     info!(room_id = *room_id, "[presence] join_room API hit");
 
     let room = sqlx::query!("SELECT room_id FROM rooms WHERE room_id = $1", *room_id)
@@ -99,9 +109,14 @@ pub async fn join_room(pool: web::Data<sqlx::PgPool>, room_id: web::Path<i32>) -
         .await;
 
     match room {
-        Ok(Some(_)) => Ok(HttpResponse::Ok().body("Join request acknowledged. Live occupancy is tracked via websocket session presence.")),
+        Ok(Some(_)) => Ok(HttpResponse::Ok().body(
+            "Join request acknowledged. Live occupancy is tracked via websocket session presence.",
+        )),
         Ok(None) => {
-            warn!(room_id = *room_id, "[presence] join_room requested for unknown room");
+            warn!(
+                room_id = *room_id,
+                "[presence] join_room requested for unknown room"
+            );
             Err(ApiError::NotFound("Room not found".into()))
         }
         Err(e) => {
@@ -112,11 +127,11 @@ pub async fn join_room(pool: web::Data<sqlx::PgPool>, room_id: web::Path<i32>) -
 }
 
 /// Decrements the user count for a specific room.
-/// 
+///
 /// Clamps the count to a minimum of 0. Typically called when a user leaves a session.
 pub async fn leave_room(
     pool: web::Data<sqlx::PgPool>,
-    room_id: web::Path<i32>
+    room_id: web::Path<i32>,
 ) -> Result<HttpResponse, ApiError> {
     info!(room_id = *room_id, "[presence] leave_room API hit");
 
@@ -125,9 +140,14 @@ pub async fn leave_room(
         .await;
 
     match room {
-        Ok(Some(_)) => Ok(HttpResponse::Ok().body("Leave request acknowledged. Live occupancy is tracked via websocket session presence.")),
+        Ok(Some(_)) => Ok(HttpResponse::Ok().body(
+            "Leave request acknowledged. Live occupancy is tracked via websocket session presence.",
+        )),
         Ok(None) => {
-            warn!(room_id = *room_id, "[presence] leave_room requested for unknown room");
+            warn!(
+                room_id = *room_id,
+                "[presence] leave_room requested for unknown room"
+            );
             Err(ApiError::NotFound("Room not found".into()))
         }
         Err(e) => {
@@ -137,9 +157,7 @@ pub async fn leave_room(
     }
 }
 
-pub async fn get_lawyers(
-    pool: web::Data<sqlx::PgPool>,
-) -> Result<HttpResponse, ApiError> {
+pub async fn get_lawyers(pool: web::Data<sqlx::PgPool>) -> Result<HttpResponse, ApiError> {
     let result = sqlx::query_as!(
         LawyerInfo,
         "SELECT id, npub FROM users WHERE is_lawyer = true AND approval_status = 'approved'"
@@ -169,7 +187,7 @@ pub async fn log_location(body: web::Json<LocationLog>) -> impl Responder {
 /// Placeholder: returns "API test endpoint". Used for lawyer calendar; Bearer required.
 pub async fn get_lawyer_calendar(
     req: HttpRequest,
-    _pool: web::Data<sqlx::PgPool>,
+    pool: web::Data<sqlx::PgPool>,
 ) -> Result<HttpResponse, ApiError> {
     let _claims = check_auth_bearer(&req)?;
 
@@ -274,7 +292,6 @@ pub async fn reserve_slot(
 
 // Releases the authenticated end-user's own 'pending' hold on a slot (called when they
 // abandon/cancel payment) so it frees immediately instead of waiting for expiry.
-
 pub async fn release_slot(
     req: HttpRequest,
     slot: web::Json<NewBookedSlot>,
@@ -358,7 +375,10 @@ pub async fn get_lawyer_unavailable_slots(
     pool: web::Data<sqlx::PgPool>,
     lawyer_id: web::Path<i32>,
 ) -> Result<HttpResponse, ApiError> {
-    info!(lawyer_id = *lawyer_id, "fetching unavailable slots for lawyer");
+    info!(
+        lawyer_id = *lawyer_id,
+        "fetching unavailable slots for lawyer"
+    );
 
     // Verify the lawyer exists
     let lawyer_check = sqlx::query!(
@@ -371,7 +391,9 @@ pub async fn get_lawyer_unavailable_slots(
     match lawyer_check {
         Ok(Some(_)) => {} // Lawyer exists and is a lawyer
         Ok(None) => {
-            return Err(ApiError::NotFound("Lawyer not found or user is not a lawyer".into()));
+            return Err(ApiError::NotFound(
+                "Lawyer not found or user is not a lawyer".into(),
+            ));
         }
         Err(e) => {
             error!(error = ?e, "failed to verify lawyer");
@@ -384,7 +406,7 @@ pub async fn get_lawyer_unavailable_slots(
 
     // Fetch unavailable slots from calendar_events (only 'unavailable' type, not 'note')
     let unavailable = sqlx::query!(
-        "SELECT id, owner_user_id, start_time, end_time, reason, event_type FROM public.calendar_events WHERE owner_user_id = $1 AND status = 'active' AND event_type = 'unavailable'",
+        "SELECT id, owner_user_id, start_time, end_time, reason, event_type, title, description FROM public.calendar_events WHERE owner_user_id = $1 AND status = 'active' AND event_type = 'unavailable'",
         lawyer_id_i64
     )
     .fetch_all(pool.get_ref())
@@ -394,10 +416,12 @@ pub async fn get_lawyer_unavailable_slots(
         ApiError::Db(e)
     })?;
 
-    // Fetch booked slots from lawyer_time_slots
+    // Fetch booked slots (plus any still-live reservation holds) from lawyer_time_slots.
+    // That table has no title/description columns (they belong to calendar_events only),
+    // so the booking branch emits NULLs for them.
     let booked = sqlx::query_as!(
         LawyerTimeSlot,
-        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, payment_tier, lightning_payment_hash, payment_proof_key, NULL::varchar AS event_type FROM public.lawyer_time_slots WHERE lawyer_id = $1 AND (status = 'booked' OR status = 'pending' AND reserved_until > now()) ORDER BY start_time ASC",
+        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, payment_tier, lightning_payment_hash, payment_proof_key, NULL::varchar AS event_type, NULL::text AS title, NULL::text AS description FROM public.lawyer_time_slots WHERE lawyer_id = $1 AND (status = 'booked' OR (status = 'pending' AND reserved_until > now())) ORDER BY start_time ASC",
         lawyer_id_i64
     )
     .fetch_all(pool.get_ref())
@@ -420,6 +444,8 @@ pub async fn get_lawyer_unavailable_slots(
             reason: row.reason,
             attorney_confirmed: false,
             event_type: Some(row.event_type),
+            title: row.title,
+            description: row.description,
             payment_tier: None,
             lightning_payment_hash: None,
             payment_proof_key: None,
@@ -440,23 +466,25 @@ pub async fn get_lawyer_unavailable_slots(
         ApiError::Db(e)
     })?;
 
-    let slots_with_npub = LawyerTimeSlotWithNpub {
-        npub,
-        slots,
-    };
+    let slots_with_npub = LawyerTimeSlotWithNpub { npub, slots };
     Ok(HttpResponse::Ok().json(slots_with_npub))
 }
 
 /// Fetches all unavailable and booked slots for the currently authenticated lawyer.
-/// 
+///
 /// Intended for use in the lawyer's admin dashboard. Requires Bearer authentication.
 pub async fn get_my_unavailable_slots(
-    claims: Claims,
+    req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
 ) -> Result<HttpResponse, ApiError> {
+    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
+
     let lawyer_id = claims.user_id;
 
-    info!(lawyer_id, "fetching unavailable slots for authenticated lawyer");
+    info!(
+        lawyer_id,
+        "fetching unavailable slots for authenticated lawyer"
+    );
 
     // Verify the lawyer exists
     let lawyer_check = sqlx::query!(
@@ -482,7 +510,7 @@ pub async fn get_my_unavailable_slots(
 
     // Fetch unavailable slots from calendar_events (both 'unavailable' and 'note' types)
     let unavailable = sqlx::query!(
-        "SELECT id, owner_user_id, start_time, end_time, reason, event_type FROM public.calendar_events WHERE owner_user_id = $1 AND status = 'active'",
+        "SELECT id, owner_user_id, start_time, end_time, reason, event_type, title, description FROM public.calendar_events WHERE owner_user_id = $1 AND status = 'active'",
         lawyer_id_i64
     )
     .fetch_all(pool.get_ref())
@@ -492,10 +520,10 @@ pub async fn get_my_unavailable_slots(
         ApiError::Db(e)
     })?;
 
-    // Fetch booked slots from lawyer_time_slots
+    // Fetch booked slots from lawyer_time_slots (no title/description columns there — see above).
     let booked = sqlx::query_as!(
         LawyerTimeSlot,
-        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, payment_tier, lightning_payment_hash, payment_proof_key, NULL::varchar AS event_type FROM public.lawyer_time_slots WHERE lawyer_id = $1 AND status = 'booked' ORDER BY start_time ASC",
+        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, payment_tier, lightning_payment_hash, payment_proof_key, NULL::varchar AS event_type, NULL::text AS title, NULL::text AS description FROM public.lawyer_time_slots WHERE lawyer_id = $1 AND status = 'booked' ORDER BY start_time ASC",
         lawyer_id_i64
     )
     .fetch_all(pool.get_ref())
@@ -518,6 +546,8 @@ pub async fn get_my_unavailable_slots(
             reason: row.reason,
             attorney_confirmed: false,
             event_type: Some(row.event_type),
+            title: row.title,
+            description: row.description,
             payment_tier: None,
             lightning_payment_hash: None,
             payment_proof_key: None,
@@ -533,14 +563,20 @@ pub async fn get_my_unavailable_slots(
 ///
 /// Takes a JSON body with `start_time`, `end_time`, and `reason`. Requires Bearer authentication and lawyer role.
 pub async fn add_unavailable_slot(
-    claims: Claims,
+    req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     slot: web::Json<NewUnavailableSlot>,
 ) -> Result<HttpResponse, ApiError> {
-    let owner_user_id = f64::from(claims.user_id) as i64;
+    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
+
+    let owner_user_id = i64::from(claims.user_id);
 
     // Validate and default event_type
-    let event_type = slot.event_type.as_ref().map(|s| s.as_str()).unwrap_or("unavailable");
+    let event_type = slot
+        .event_type
+        .as_ref()
+        .map(|s| s.as_str())
+        .unwrap_or("unavailable");
     if !matches!(event_type, "unavailable" | "note") {
         return Err(ApiError::BadRequest(
             "Invalid event_type. Must be 'unavailable' or 'note'.".into(),
@@ -550,14 +586,16 @@ pub async fn add_unavailable_slot(
     // Insert the unavailable slot into calendar_events, returning its id so the frontend
     // can derive a stable Nostr `d` tag (NIP-33 replaceable event) for this slot.
     let result = sqlx::query!(
-        "INSERT INTO public.calendar_events (owner_user_id, start_time, end_time, reason, event_type)
-         VALUES ($1, $2, $3, $4, $5)
+        "INSERT INTO public.calendar_events (owner_user_id, start_time, end_time, reason, event_type, title, description)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
          RETURNING id",
         owner_user_id,
         slot.start_time,
         slot.end_time,
         slot.reason,
-        event_type
+        event_type,
+        slot.title,
+        slot.description
     )
     .fetch_one(pool.get_ref())
     .await
@@ -573,11 +611,12 @@ pub async fn add_unavailable_slot(
 ///
 /// Creates a new entry in `lawyer_time_slots` with status 'booked'. Requires Bearer authentication.
 pub async fn add_booked_slot(
-    claims: Claims,
+    req: HttpRequest,
     slot: web::Json<NewBookedSlot>,
     pool: web::Data<sqlx::PgPool>,
 ) -> Result<HttpResponse, ApiError> {
-    let client_id = f64::from(claims.user_id) as i64;
+    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
+    let client_id = i64::from(claims.user_id);
 
     // Verify the lawyer exists and is actually a lawyer
     let lawyer_check = sqlx::query!(
@@ -590,7 +629,9 @@ pub async fn add_booked_slot(
     match lawyer_check {
         Ok(Some(_)) => {} // Lawyer exists and is a lawyer
         Ok(None) => {
-            return Err(ApiError::NotFound("Lawyer not found or user is not a lawyer".into()));
+            return Err(ApiError::NotFound(
+                "Lawyer not found or user is not a lawyer".into(),
+            ));
         }
         Err(e) => {
             error!(error = ?e, "failed to verify lawyer");
@@ -604,14 +645,14 @@ pub async fn add_booked_slot(
     // the lawyer to explicitly review and accept before it counts as booked.
     let auto_confirmed = slot.payment_tier.as_deref() != Some("lud16_manual_confirm");
 
-
     let mut tx = pool.begin().await.map_err(|e| {
-        error!(error = ?e, "failed to begin booking tx"); ApiError::Db(e)
+        error!(error = ?e, "failed to begin booking tx");
+        ApiError::Db(e)
     })?;
 
     // Preferred path: promote this client's own pending hold to a confirmed booking.
     // (Matches even an expired-but-not-yet-swept hold — the slot is still theirs.)
-        let promoted = sqlx::query!(
+    let promoted = sqlx::query!(
         "UPDATE public.lawyer_time_slots
          SET status = 'booked', reserved_until = NULL, updated_at = now(),
              attorney_confirmed = $5, payment_tier = $6, lightning_payment_hash = $7,
@@ -687,20 +728,24 @@ pub async fn add_booked_slot(
 }
 
 /// Fetches all bookings made by the authenticated client with a specific lawyer.
-/// 
+///
 /// Returns a list of `LawyerTimeSlot` objects with status 'booked'. Requires Bearer authentication.
 pub async fn get_user_bookings_from_a_lawyer(
-    claims: Claims,
+    req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     lawyer_id: web::Path<i32>,
 ) -> Result<HttpResponse, ApiError> {
+    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
     let client_id = claims.user_id;
 
-    info!(lawyer_id = *lawyer_id, client_id, "fetching booked slots for lawyer and client");
+    info!(
+        lawyer_id = *lawyer_id,
+        client_id, "fetching booked slots for lawyer and client"
+    );
 
     let result = sqlx::query_as!(
         LawyerTimeSlot,
-        r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, payment_tier, lightning_payment_hash, payment_proof_key, NULL::varchar AS event_type
+        r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, payment_tier, lightning_payment_hash, payment_proof_key, NULL::varchar AS event_type, NULL::text AS title, NULL::text AS description
          FROM lawyer_time_slots
          WHERE lawyer_id = $1 AND client_id = $2 AND status = 'booked'
          ORDER BY start_time ASC"#,
@@ -752,43 +797,108 @@ pub async fn get_my_client_bookings(
     Ok(HttpResponse::Ok().json(bookings))
 }
 
-/// Updates an unavailable slot's start and end time (reschedule).
+/// Updates an unavailable slot (reschedule and/or edit its title, description, event type).
 ///
-/// Requires Bearer authentication and lawyer role. Validates that end_time > start_time before querying the database.
+/// Requires Bearer authentication and lawyer role. Every field on `UpdateSlotRequest` is optional:
+/// a drag/resize sends times only, the event-detail modal's Edit may send text only, or both.
+///
+/// Times are validated against the row's *effective* values (request field if present, current
+/// column otherwise), not just against each other — otherwise moving only `start_time` past an
+/// untouched `end_time` would slip past the check and hit the table's
+/// `calendar_events_valid_time_range` constraint as an opaque 500. The read and the write run in
+/// one transaction with `FOR UPDATE` so a concurrent edit can't invalidate the range between them.
+///
+/// "Not yours" and "doesn't exist" both collapse to 404 — the ownership predicate is deliberately
+/// part of the lookup so this endpoint can't be used to probe for other lawyers' slot IDs.
 pub async fn update_unavailable_slot(
-    claims: Claims,
+    req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     slot_id: web::Path<i64>,
-    body: web::Json<RescheduleSlotRequest>,
-) -> impl Responder {
-    let owner_user_id = f64::from(claims.user_id) as i64;
+    body: web::Json<UpdateSlotRequest>,
+) -> Result<HttpResponse, ApiError> {
+    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
+    let owner_user_id = i64::from(claims.user_id);
 
-    // Validate time range before hitting the database
-    if body.end_time <= body.start_time {
-        return Err(ApiError::BadRequest("end_time must be after start_time".into()));
+    // Reject a body that would issue a no-op UPDATE rather than silently reporting success.
+    if body.start_time.is_none()
+        && body.end_time.is_none()
+        && body.title.is_none()
+        && body.description.is_none()
+        && body.event_type.is_none()
+    {
+        return Err(ApiError::BadRequest(
+            "No fields to update. Provide at least one of start_time, end_time, title, description, event_type.".into(),
+        ));
     }
 
-    let result = sqlx::query!(
-        "UPDATE public.calendar_events
-         SET start_time = $1, end_time = $2, updated_at = now()
-         WHERE id = $3 AND owner_user_id = $4 AND status = 'active'
-         RETURNING id",
-        body.start_time,
-        body.end_time,
+    // Validate event_type up front, matching add_unavailable_slot's contract.
+    if let Some(event_type) = body.event_type.as_deref() {
+        if !matches!(event_type, "unavailable" | "note") {
+            return Err(ApiError::BadRequest(
+                "Invalid event_type. Must be 'unavailable' or 'note'.".into(),
+            ));
+        }
+    }
+
+    let mut tx = pool.begin().await.map_err(|e| {
+        error!(error = ?e, "failed to begin transaction for slot update");
+        ApiError::Db(e)
+    })?;
+
+    let current = sqlx::query!(
+        "SELECT start_time, end_time FROM public.calendar_events
+         WHERE id = $1 AND owner_user_id = $2 AND status = 'active'
+         FOR UPDATE",
         *slot_id,
         owner_user_id
     )
-    .fetch_optional(pool.get_ref())
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to load unavailable slot for update");
+        ApiError::Db(e)
+    })?
+    .ok_or_else(|| ApiError::NotFound("Unavailable slot not found".into()))?;
+
+    let effective_start = body.start_time.unwrap_or(current.start_time);
+    let effective_end = body.end_time.unwrap_or(current.end_time);
+    if effective_end <= effective_start {
+        return Err(ApiError::BadRequest(
+            "end_time must be after start_time".into(),
+        ));
+    }
+
+    // COALESCE leaves any column whose request field was omitted untouched.
+    sqlx::query!(
+        "UPDATE public.calendar_events
+         SET start_time = $1,
+             end_time = $2,
+             title = COALESCE($3, title),
+             description = COALESCE($4, description),
+             event_type = COALESCE($5, event_type),
+             updated_at = now()
+         WHERE id = $6 AND owner_user_id = $7 AND status = 'active'",
+        effective_start,
+        effective_end,
+        body.title,
+        body.description,
+        body.event_type,
+        *slot_id,
+        owner_user_id
+    )
+    .execute(&mut *tx)
     .await
     .map_err(|e| {
         error!(error = ?e, "failed to update unavailable slot");
         ApiError::Db(e)
     })?;
 
-    match result {
-        Some(_) => Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" }))),
-        None => Err(ApiError::NotFound("Unavailable slot not found".into())),
-    }
+    tx.commit().await.map_err(|e| {
+        error!(error = ?e, "failed to commit unavailable slot update");
+        ApiError::Db(e)
+    })?;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))
 }
 
 /// Cancels (soft-deletes) an unavailable slot.
@@ -796,11 +906,12 @@ pub async fn update_unavailable_slot(
 /// Sets the slot's status to 'cancelled' instead of hard-deleting it, preserving audit history.
 /// Requires Bearer authentication and lawyer role.
 pub async fn cancel_unavailable_slot(
-    claims: Claims,
+    req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     slot_id: web::Path<i64>,
-) -> impl Responder {
-    let owner_user_id = f64::from(claims.user_id) as i64;
+) -> Result<HttpResponse, ApiError> {
+    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
+    let owner_user_id = i64::from(claims.user_id);
 
     let result = sqlx::query!(
         "UPDATE public.calendar_events
@@ -828,10 +939,11 @@ pub async fn cancel_unavailable_slot(
 /// Returns a list of `LawyerTimeSlot` objects with status 'booked', ordered by start_time.
 /// Requires Bearer authentication.
 pub async fn get_my_bookings(
-    claims: Claims,
+    req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
 ) -> Result<HttpResponse, ApiError> {
-    let lawyer_id = f64::from(claims.user_id) as i64;
+    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
+    let lawyer_id = i64::from(claims.user_id);
 
     // Union of both sides of the 2026-08-07 rebase: the client-npub LEFT JOIN (needed by
     // the Clients tab and AdminMain's client-name resolution) plus the payment columns
@@ -858,16 +970,17 @@ pub async fn get_my_bookings(
 
 /// Fetches a single booking owned by the authenticated lawyer, for the "view submission" detail page.
 pub async fn get_booking_by_id(
-    claims: Claims,
+    req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     slot_id: web::Path<i64>,
 ) -> Result<HttpResponse, ApiError> {
+    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
     let lawyer_id = i64::from(claims.user_id);
     let id = slot_id.into_inner();
 
     let slot = sqlx::query_as!(
         LawyerTimeSlot,
-        r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, payment_tier, lightning_payment_hash, payment_proof_key, NULL::varchar AS event_type
+        r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, payment_tier, lightning_payment_hash, payment_proof_key, NULL::varchar AS event_type, NULL::text AS title, NULL::text AS description
          FROM public.lawyer_time_slots
          WHERE id = $1 AND lawyer_id = $2"#,
         id,
@@ -888,11 +1001,12 @@ pub async fn get_booking_by_id(
 
 /// Marks a booking as confirmed by the attorney.
 pub async fn confirm_booking(
-    claims: Claims,
+    req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     slot_id: web::Path<i64>,
-) -> impl Responder {
-    let lawyer_id = f64::from(claims.user_id) as i64;
+) -> Result<HttpResponse, ApiError> {
+    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
+    let lawyer_id = i64::from(claims.user_id);
     let id = slot_id.into_inner();
 
     let query_result = sqlx::query!(
@@ -909,7 +1023,9 @@ pub async fn confirm_booking(
 
     if query_result.rows_affected() == 0 {
         warn!(lawyer_id = %lawyer_id, slot_id = %id, "confirm_booking: booking not found");
-        return Err(ApiError::NotFound("Booking not found or already declined".into()));
+        return Err(ApiError::NotFound(
+            "Booking not found or already declined".into(),
+        ));
     }
 
     Ok(HttpResponse::Ok().json(serde_json::json!({"message": "Booking confirmed"})))
@@ -917,11 +1033,12 @@ pub async fn confirm_booking(
 
 /// Declines a booking by the attorney (marks as cancelled).
 pub async fn decline_booking(
-    claims: Claims,
+    req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     slot_id: web::Path<i64>,
-) -> impl Responder {
-    let lawyer_id = f64::from(claims.user_id) as i64;
+) -> Result<HttpResponse, ApiError> {
+    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
+    let lawyer_id = i64::from(claims.user_id);
     let id = slot_id.into_inner();
 
     let query_result = sqlx::query!(
@@ -938,7 +1055,9 @@ pub async fn decline_booking(
 
     if query_result.rows_affected() == 0 {
         warn!(lawyer_id = %lawyer_id, slot_id = %id, "decline_booking: booking not found");
-        return Err(ApiError::NotFound("Booking not found or already declined".into()));
+        return Err(ApiError::NotFound(
+            "Booking not found or already declined".into(),
+        ));
     }
 
     Ok(HttpResponse::Ok().json(serde_json::json!({"message": "Booking declined"})))
@@ -1002,9 +1121,12 @@ pub async fn store_probono_docs(
 pub async fn get_approved_lawyers_resources(
     pool: web::Data<sqlx::PgPool>,
 ) -> Result<HttpResponse, ApiError> {
+    // `deactivated_at IS NULL`: this is the public-facing resource list, so a deactivated
+    // lawyer must not appear as if they were still available.
     let lawyers = sqlx::query_as!(
         LawyerInfo,
-        "SELECT id, npub FROM users WHERE is_lawyer = true AND approval_status = 'approved'"
+        "SELECT id, npub FROM users
+         WHERE is_lawyer = true AND approval_status = 'approved' AND deactivated_at IS NULL"
     )
     .fetch_all(pool.get_ref())
     .await
@@ -1023,7 +1145,7 @@ pub async fn get_all_unavailable_slots(
 ) -> Result<HttpResponse, ApiError> {
     // Fetch unavailable slots from calendar_events (only 'unavailable' type, not 'note')
     let calendar_rows = sqlx::query!(
-        "SELECT id, owner_user_id, start_time, end_time, reason, event_type FROM public.calendar_events WHERE status = 'active' AND event_type = 'unavailable'"
+        "SELECT id, owner_user_id, start_time, end_time, reason, event_type, title, description FROM public.calendar_events WHERE status = 'active' AND event_type = 'unavailable'"
     )
     .fetch_all(pool.get_ref())
     .await
@@ -1032,10 +1154,11 @@ pub async fn get_all_unavailable_slots(
         ApiError::Db(e)
     })?;
 
-    // Fetch booked slots from lawyer_time_slots
+    // Fetch booked slots from lawyer_time_slots (no title/description columns there — see
+    // get_lawyer_unavailable_slots).
     let booked_slots = sqlx::query_as!(
         LawyerTimeSlot,
-        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, payment_tier, lightning_payment_hash, payment_proof_key, NULL::varchar as event_type FROM public.lawyer_time_slots WHERE status = 'booked' ORDER BY start_time ASC"
+        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, payment_tier, lightning_payment_hash, payment_proof_key, NULL::varchar as event_type, NULL::text AS title, NULL::text AS description FROM public.lawyer_time_slots WHERE status = 'booked' ORDER BY start_time ASC"
     )
     .fetch_all(pool.get_ref())
     .await
@@ -1057,6 +1180,8 @@ pub async fn get_all_unavailable_slots(
             reason: row.reason,
             attorney_confirmed: false,
             event_type: Some(row.event_type),
+            title: row.title,
+            description: row.description,
             payment_tier: None,
             lightning_payment_hash: None,
             payment_proof_key: None,

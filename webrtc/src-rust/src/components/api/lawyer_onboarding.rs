@@ -2,13 +2,13 @@ use actix_web::{web, HttpRequest, HttpResponse};
 use sqlx::PgPool;
 use tracing::error;
 
-use base64::{engine::general_purpose, Engine as _};
-use chrono::Utc;
-
 use crate::components::api::aws::presign_document_key;
+use crate::components::authentication::global_auth::check_auth_bearer;
 use crate::components::errors::ApiError;
+use crate::components::services::account_lifecycle::{check_removal_guards, hard_delete_account};
 use crate::components::services::approval_cache::ApprovalCache;
-use crate::components::services::badge_generator::generate_badge_image;
+use crate::components::services::badge_issuance::attempt_account_badge;
+use crate::components::services::nostr_badge::publish_lawyer_badge;
 use crate::components::structs::auth::{
     AffidavitSubmissionHistoryItem, PendingLawyerItem, ReviewLawyerRequest,
 };
@@ -172,61 +172,6 @@ pub async fn get_detail(
     })))
 }
 
-/// Best-effort: generate and upsert a badge for the approved lawyer.
-/// Failure is logged but does not affect the approval outcome.
-async fn attempt_badge_generation(npub: &str, pool: &PgPool) {
-    let result = sqlx::query!(
-        "SELECT s.full_name, s.id AS submission_id
-         FROM users u
-         LEFT JOIN LATERAL (
-             SELECT full_name, id
-             FROM affidavit_screening_submissions
-             WHERE lawyer_id = u.id
-             ORDER BY created_at DESC
-             LIMIT 1
-         ) s ON true
-         WHERE u.npub = $1",
-        npub
-    )
-    .fetch_optional(pool)
-    .await;
-
-    let row = match result {
-        Ok(Some(r)) => r,
-        Ok(None) => {
-            tracing::warn!(npub, "badge gen skipped: no user found");
-            return;
-        }
-        Err(e) => {
-            error!(error = ?e, npub, "badge gen failed (fetch)");
-            return;
-        }
-    };
-
-    let full_name = row.full_name.as_str();
-    let image_bytes = generate_badge_image(full_name, npub, Utc::now());
-    let b64 = general_purpose::STANDARD.encode(&image_bytes);
-    let badge_data = format!("data:image/jpeg;base64,{}", b64);
-    let submission_id = row.submission_id;
-
-    if let Err(e) = sqlx::query!(
-        "INSERT INTO lawyer_badges (npub, badge_image, submission_id, badge_version)
-         VALUES ($1, $2, $3, 1)
-         ON CONFLICT (npub) DO UPDATE
-         SET badge_image   = EXCLUDED.badge_image,
-             issued_at     = NOW(),
-             badge_version = lawyer_badges.badge_version + 1",
-        npub,
-        badge_data,
-        submission_id
-    )
-    .execute(pool)
-    .await
-    {
-        error!(error = ?e, npub, "badge gen failed (upsert)");
-    }
-}
-
 /// Resolves the most recent submission id for a lawyer by user id. Used as the implicit
 /// approve/reject target when the request body is absent: `Option<web::Json<_>>` silently
 /// coerces a missing or malformed body to `None` (actix-web-4.14.0/src/extract.rs:176-181),
@@ -319,7 +264,13 @@ pub async fn approve_lawyer(
     // permanently the moment it happens — no TTL/invalidation needed.
     cache.mark_approved(user_id);
 
-    attempt_badge_generation(&npub, pool.get_ref()).await;
+    // Issue the platform badge from this approval chokepoint (best-effort,
+    // non-fatal). Both Super Admin and Paralegal approvals reach here, so both
+    // issue the lawyer badge (the route's role guard is the gate).
+    attempt_account_badge(pool.get_ref(), &npub, "lawyer").await;
+    // Publish the Nostr layer server-side (Host-authored) and write back the
+    // event id. Also best-effort — a relay/publish failure never fails approval.
+    publish_lawyer_badge(pool.get_ref(), &npub).await;
     // Approval/rejection is surfaced to the lawyer via the existing
     // GET /api/lawyers/approval-status polling. The former Nostr NIP-04
     // DM notification was removed with the relay-based chat.
@@ -331,59 +282,51 @@ pub async fn approve_lawyer(
 
 /// DELETE /api/superadmin/lawyers/{npub}/delete
 ///
-/// rooms.room_id references users.id without CASCADE, so we must delete the
-/// rooms row first inside a transaction before removing the user.
+/// **Super-Admin-only, enforced inline here rather than by the scope.** The enclosing
+/// `/superadmin/lawyers` scope is wrapped in `require_tab_lawyers`, and `paralegal` sits inside
+/// the `lawyers` eligibility ceiling — so the scope guard alone would let a paralegal delete
+/// lawyer accounts. That was latent-harmless while this endpoint was broken by the missing FK
+/// actions; repairing it in migration 022 makes the gap live, so deletion is narrowed to
+/// super_admin explicitly. Paralegals keep the rest of the tab (listing, detail, approve,
+/// reject) — firm-wide vetting is their job; erasing accounts is not.
+///
+/// Delegates to `account_lifecycle::hard_delete_account`, which refuses (409
+/// `ACCOUNT_HAS_HISTORY`) when the lawyer filed or was assigned support tickets, and otherwise
+/// lets migration 022's cascades remove everything the account owns. The previous version
+/// hand-deleted the `rooms` row and asserted every other FK was already CASCADE or SET NULL;
+/// that was true when written but stopped being true once migrations 007–013 landed the
+/// `NO ACTION` FKs, at which point this handler became just as broken as `delete_tech_admin`.
 pub async fn delete_lawyer(
-    _req: HttpRequest,
+    req: HttpRequest,
     pool: web::Data<PgPool>,
     path: web::Path<String>,
 ) -> Result<HttpResponse, ApiError> {
+    let claims = check_auth_bearer(&req)?;
+    if claims.role != "super_admin" {
+        return Err(ApiError::Forbidden(
+            "Super admin access required to delete an account".into(),
+        ));
+    }
     let npub = path.into_inner();
 
-    let mut tx = pool.begin().await.map_err(|e| {
-        error!(error = ?e, "DB error starting transaction");
-        ApiError::Db(e)
-    })?;
-
-    // Resolve user id first
     let row = sqlx::query!(
         "SELECT id FROM users WHERE npub = $1 AND is_lawyer = true",
         npub
     )
-    .fetch_optional(&mut *tx)
-    .await;
-
-    let user_id = match row {
-        Ok(Some(r)) => r.id,
-        Ok(None) => return Err(ApiError::NotFound("User not found".into())),
-        Err(e) => {
-            error!(error = ?e, "DB error looking up lawyer");
-            return Err(ApiError::Db(e));
-        }
-    };
-
-    // Remove the rooms row (no CASCADE on rooms_users_fk)
-    sqlx::query!("DELETE FROM rooms WHERE room_id = $1", user_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| {
-            error!(error = ?e, user_id, "DB error deleting room for lawyer");
-            ApiError::Db(e)
-        })?;
-
-    // Delete the user (all other FK constraints on users.id have CASCADE or SET NULL)
-    sqlx::query!("DELETE FROM users WHERE id = $1", user_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| {
-            error!(error = ?e, user_id, "DB error deleting lawyer");
-            ApiError::Db(e)
-        })?;
-
-    tx.commit().await.map_err(|e| {
-        error!(error = ?e, "DB error committing delete");
+    .fetch_optional(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "DB error looking up lawyer");
         ApiError::Db(e)
-    })?;
+    })?
+    .ok_or_else(|| ApiError::NotFound("User not found".into()))?;
+
+    // Lawyers have no Head concept, so this only ever exercises the self-removal half of the
+    // shared guard -- `target_is_head: false` keeps this call site consistent with the other
+    // two removal paths rather than duplicating the self-check inline.
+    check_removal_guards(row.id, claims.user_id, false)?;
+
+    hard_delete_account(pool.get_ref(), row.id, &npub, &claims).await?;
 
     Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))
 }

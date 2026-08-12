@@ -12,7 +12,7 @@ import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import DeleteIcon from "@mui/icons-material/Delete";
 import GavelIcon from "@mui/icons-material/Gavel";
-import api from "../../Utils/apiClient";
+import api, { extractApiError } from "../../Utils/apiClient";
 
 interface LawyerApplication {
   user_id: number;
@@ -146,8 +146,12 @@ function PendingLawyersList() {
       await api.delete(`/api/superadmin/lawyers/${encodeURIComponent(npub)}/delete`);
       setLawyers((prev) => prev.filter((l) => l.npub !== npub));
     } catch (e: unknown) {
-      const err = e as { response?: { data?: { error?: string } } };
-      setDeleteError(err.response?.data?.error || "Failed to delete application");
+      // Two failures worth naming precisely, both newly reachable now that deletion actually
+      // works: ACCOUNT_HAS_HISTORY (the lawyer filed or was assigned support tickets, so the
+      // backend preserves them) and FORBIDDEN (deletion is super-admin-only — paralegals reach
+      // this tab through the permissions matrix but cannot erase accounts). Falling back to
+      // extractApiError keeps every other case readable instead of a generic string.
+      setDeleteError(extractApiError(e) || "Failed to delete application");
     } finally {
       setDeletingNpub(null);
     }

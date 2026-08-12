@@ -1,10 +1,10 @@
 // src/config.rs
+use crate::services::btcpay::BtcPayClient;
 use reqwest::Client;
 use std::collections::HashMap;
 use std::env;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
-use crate::services::btcpay::BtcPayClient;
 
 #[derive(Clone)]
 pub struct Config {
@@ -29,11 +29,10 @@ pub struct Config {
 
 impl Config {
     pub fn from_env() -> Result<Self, String> {
-        let database_url = env::var("DATABASE_URL")
-            .map_err(|_| "DATABASE_URL must be set")?;
+        let database_url = env::var("DATABASE_URL").map_err(|_| "DATABASE_URL must be set")?;
 
-        let platform_wallet = env::var("PLATFORM_WALLET")
-            .map_err(|_| "PLATFORM_WALLET must be set")?;
+        let platform_wallet =
+            env::var("PLATFORM_WALLET").map_err(|_| "PLATFORM_WALLET must be set")?;
 
         // Platform fee is being phased out: the fee is now forced to 0 in the payment
         // handlers regardless of this value (see invoice.rs / btcpay_onchain.rs). The env
@@ -43,14 +42,13 @@ impl Config {
             .and_then(|v| v.parse::<f64>().ok())
             .unwrap_or(0.0);
 
-        let btcpay_url = env::var("BTCPAY_URL")
-            .map_err(|_| "BTCPAY_URL must be set")?;
+        let btcpay_url = env::var("BTCPAY_URL").map_err(|_| "BTCPAY_URL must be set")?;
 
-        let btcpay_api_key = env::var("BTCPAY_API_KEY")
-            .map_err(|_| "BTCPAY_API_KEY must be set")?;
+        let btcpay_api_key =
+            env::var("BTCPAY_API_KEY").map_err(|_| "BTCPAY_API_KEY must be set")?;
 
-        let btcpay_store_id = env::var("BTCPAY_STORE_ID")
-            .map_err(|_| "BTCPAY_STORE_ID must be set")?;
+        let btcpay_store_id =
+            env::var("BTCPAY_STORE_ID").map_err(|_| "BTCPAY_STORE_ID must be set")?;
 
         // Standard client — no invalid cert bypass needed with BTCPay
         let http_client = Client::builder()

@@ -66,26 +66,25 @@ const AdminMain = () => {
     useEffect(() => {
         let mounted = true
 
-                const handleCriticalFetchError = (error: any) => {
-                const status = error?.response?.status
-                // Genuine auth failure: tear down the session and go to login ONCE.
-                // Clearing the token is what breaks the /admin ⇄ /admin/dashboard loop —
-                // GuestOnlyRoute then sees a guest and renders the login page instead of
-                // bouncing back to the dashboard.
-                if (status === 401 || status === 403) {
-                    if (redirectedRef.current) return
-                    redirectedRef.current = true
-                    useTokenState.getState().clearAccessToken()
-                    clearNamespacedAccountInfo("lawyer")
-                    showAlert("Your session is no longer valid. Please log in.", "warning")
-                    navigate("/admin", { replace: true })
-                    return
-                }
-                // Other errors (500 / network): surface inline, do NOT navigate (no loop).
-                console.error("Failed to load dashboard data", error)
-                if (mounted) setFetchError("Could not load your dashboard. Please try again later.")
+        const handleCriticalFetchError = (error: any) => {
+            const status = error?.response?.status
+            // Genuine auth failure: tear down the session and go to login ONCE.
+            // Clearing the token is what breaks the /admin ⇄ /admin/dashboard loop —
+            // GuestOnlyRoute then sees a guest and renders the login page instead of
+            // bouncing back to the dashboard.
+            if (status === 401 || status === 403) {
+                if (redirectedRef.current) return
+                redirectedRef.current = true
+                useTokenState.getState().clearAccessToken()
+                clearNamespacedAccountInfo("lawyer")
+                showAlert("Your session is no longer valid. Please log in.", "warning")
+                navigate("/admin", { replace: true })
+                return
             }
-
+            // Other errors (500 / network): surface inline, do NOT navigate (no loop).
+            console.error("Failed to load dashboard data", error)
+            if (mounted) setFetchError("Could not load your dashboard. Please try again later.")
+        }
 
         const fetchRequests = async () => {
             try {
@@ -125,7 +124,6 @@ const AdminMain = () => {
             } catch (error) {
                 handleCriticalFetchError(error)
             }
-
         }
 
         const fetchUserRoom = async () => {

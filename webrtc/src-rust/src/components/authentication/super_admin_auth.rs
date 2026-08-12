@@ -1,9 +1,10 @@
-use actix_web::{web, HttpResponse, ResponseError};
-use tracing::{warn};
+use actix_web::{http::StatusCode, web, HttpMessage, HttpResponse};
+use tracing::warn;
 
+use crate::components::authentication::global_auth::{error_response, verify_challenge};
+use crate::components::authentication::unified_auth::{fetch_login_user, gate_and_issue_session};
 use crate::components::errors::ApiError;
-use crate::components::structs::auth::{VerifyLoginRequest, ChallengeStore, UserInfo};
-use crate::components::authentication::global_auth::{claims_from_req, verify_challenge, issue_token, build_refresh_cookie};
+use crate::components::structs::auth::{ChallengeStore, Claims, VerifyLoginRequest};
 
 /// `middleware::from_fn` guard for scopes that require the `super_admin` role.
 ///
@@ -17,50 +18,48 @@ pub async fn require_super_admin_role(
     req: actix_web::dev::ServiceRequest,
     next: actix_web::middleware::Next<impl actix_web::body::MessageBody + 'static>,
 ) -> Result<actix_web::dev::ServiceResponse<actix_web::body::BoxBody>, actix_web::Error> {
-    let claims = match claims_from_req(req.request()) {
-        Ok(c) => c,
-        Err(e) => return Ok(req.into_response(e.error_response()).map_into_boxed_body()),
+    let maybe_claims = req.extensions().get::<Claims>().cloned();
+    let claims = match maybe_claims {
+        Some(c) => c,
+        None => {
+            let resp = error_response(
+                StatusCode::UNAUTHORIZED,
+                "Authentication required",
+                "UNAUTHORIZED",
+            );
+            return Ok(req.into_response(resp).map_into_boxed_body());
+        }
     };
 
     if claims.role != "super_admin" {
         warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] super admin access denied");
-        let resp = ApiError::Forbidden("Super admin access required".into()).error_response();
+        let resp = error_response(
+            StatusCode::FORBIDDEN,
+            "Super admin access required",
+            "FORBIDDEN",
+        );
         return Ok(req.into_response(resp).map_into_boxed_body());
     }
 
     next.call(req).await.map(|res| res.map_into_boxed_body())
 }
 
-/// `middleware::from_fn` guard for scopes that a Paralegal must also reach: org-wide lawyer
-/// vetting (`/superadmin/lawyers`, including affidavit review) and certificate-of-indigency
-/// screening (`/superadmin/screenings`), plus the read-only admin schedule-overview endpoint.
-///
-/// This is the actual authorization boundary for those scopes -- the Host-editable tab
-/// matrix (`persona_tab_permissions`) only controls sidebar *visibility* and never grants
-/// data access by itself. Same wrap ordering as `require_super_admin_role`: register this
-/// guard above `bearer_auth_middleware` so auth runs first and populates `Claims`.
-pub async fn require_super_admin_or_paralegal(
-    req: actix_web::dev::ServiceRequest,
-    next: actix_web::middleware::Next<impl actix_web::body::MessageBody + 'static>,
-) -> Result<actix_web::dev::ServiceResponse<actix_web::body::BoxBody>, actix_web::Error> {
-    let claims = match claims_from_req(req.request()) {
-        Ok(c) => c,
-        Err(e) => return Ok(req.into_response(e.error_response()).map_into_boxed_body()),
-    };
-
-    if claims.role != "super_admin" && claims.role != "paralegal" {
-        warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] super admin/paralegal access denied");
-        let resp = ApiError::Forbidden("Super admin or paralegal access required".into()).error_response();
-        return Ok(req.into_response(resp).map_into_boxed_body());
-    }
-
-    next.call(req).await.map(|res| res.map_into_boxed_body())
-}
+// `require_super_admin_or_paralegal` was removed: `/superadmin/lawyers`, `/superadmin/screenings`,
+// and the admin schedule-overview endpoint are now gated by the tab authorization matrix
+// (`authentication::tab_guard::require_tab_lawyers` / `require_tab_certifications` /
+// `require_tab_schedule`), which is a strict superset check (super_admin + paralegal + the
+// newly-eligible tech_admin, bounded by the ceiling) rather than a hardcoded two-role list.
 
 /// Verifies a Super Admin login request.
 ///
 /// Same Nostr challenge flow as lawyer login, but checks `is_super_admin = true`.
 /// Super Admin accounts are seeded directly in the DB — no self-registration.
+///
+/// Thin wrapper over the shared login core (`unified_auth::gate_and_issue_session`); kept for
+/// compatibility rather than routing every Super Admin through `/verify_unified`. Response
+/// shape is byte-identical to the pre-refactor handler. A missing user and an existing
+/// non-super-admin both collapse to the same `NotSuperAdmin` error, preserving today's
+/// behavior of not distinguishing the two.
 pub async fn verify_super_admin_login(
     pool: web::Data<sqlx::PgPool>,
     store: web::Data<ChallengeStore>,
@@ -68,32 +67,23 @@ pub async fn verify_super_admin_login(
 ) -> Result<HttpResponse, ApiError> {
     verify_challenge(&store, &form).await?;
 
-    let user = sqlx::query_as!(
-        UserInfo,
-        "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats, onchain_address FROM users WHERE npub = $1",
-        form.npub
-    )
-    .fetch_optional(pool.get_ref())
-    .await?
-    .ok_or(ApiError::NotSuperAdmin)?;
+    let user = fetch_login_user(pool.get_ref(), &form.npub)
+        .await?
+        .filter(|u| u.is_super_admin)
+        .ok_or(ApiError::NotSuperAdmin)?;
 
-    if !user.is_super_admin {
-            return Err(ApiError::NotSuperAdmin);
+    let grant = gate_and_issue_session(pool.get_ref(), &user, "super_admin").await?;
+
+    let mut response = HttpResponse::Ok();
+    if let Some(cookie) = grant.refresh_cookie {
+        response.cookie(cookie);
     }
 
-    // TOKENS
-    let (access_token_str, refresh_token_str) = issue_token(&pool, &user, "super_admin").await?;
-
-    // COOKIE
-    let refresh_cookie = build_refresh_cookie(refresh_token_str, "refresh_token_super_admin");
-
-    Ok(HttpResponse::Ok()
-        .cookie(refresh_cookie)
-        .json(serde_json::json!({
-            "status": "ok",
-            "message": "Super admin login successful",
-            "npub": user.npub,
-            "token": access_token_str,
-            "approval_status": user.approval_status
-        })))
+    Ok(response.json(serde_json::json!({
+        "status": "ok",
+        "message": "Super admin login successful",
+        "npub": user.npub,
+        "token": grant.access_token,
+        "approval_status": grant.approval_status
+    })))
 }

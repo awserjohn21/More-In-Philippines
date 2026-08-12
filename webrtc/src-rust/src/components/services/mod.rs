@@ -1,10 +1,15 @@
+pub mod account_lifecycle;
 pub mod affidavit_inference;
 pub mod approval_cache;
 pub mod affidavit_processor;
+pub mod audit_log;
 pub mod badge_generator;
+pub mod badge_issuance;
+pub mod escalation_deliverer;
+pub mod log_ring_buffer;
 pub mod message_crypto;
+pub mod nostr_badge;
 pub mod screening_inference;
 pub mod screening_processor;
-pub mod escalation_deliverer;
+pub mod tab_access_cache;
 pub mod ticket_sla_worker;
-pub mod audit_log;

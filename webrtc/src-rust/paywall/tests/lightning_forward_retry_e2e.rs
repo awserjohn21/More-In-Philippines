@@ -1,17 +1,15 @@
-use sqlx::{postgres::PgPoolOptions, Pool, Postgres, Row};
-use std::env;
 use paywall::services::btcpay::{
-    claim_lightning_forward,
-    select_forwardable_lightning_invoices,
-    attempts_exhausted,
+    attempts_exhausted, claim_lightning_forward, select_forwardable_lightning_invoices,
     MAX_FORWARD_ATTEMPTS,
 };
+use sqlx::{postgres::PgPoolOptions, Pool, Postgres, Row};
+use std::env;
 
 async fn init_test_db() -> Pool<Postgres> {
     dotenv::dotenv().ok();
 
-    let database_url = env::var("DATABASE_URL")
-        .expect("DATABASE_URL must be set for end-to-end tests");
+    let database_url =
+        env::var("DATABASE_URL").expect("DATABASE_URL must be set for end-to-end tests");
 
     let pool = PgPoolOptions::new()
         .max_connections(1)
@@ -126,7 +124,9 @@ async fn claim_increments_attempts() {
     let id = insert_invoice(&pool, "lawyer@wallet.com", 1000, true, false, 0).await;
 
     assert!(
-        claim_lightning_forward(&pool, id).await.expect("claim failed"),
+        claim_lightning_forward(&pool, id)
+            .await
+            .expect("claim failed"),
         "first claim of an unforwarded invoice should succeed"
     );
 
@@ -150,7 +150,9 @@ async fn claim_increments_attempts() {
     );
 
     // A second attempt increments again.
-    assert!(claim_lightning_forward(&pool, id).await.expect("claim 2 failed"));
+    assert!(claim_lightning_forward(&pool, id)
+        .await
+        .expect("claim 2 failed"));
     assert_eq!(get_attempts(&pool, id).await, 2);
 }
 
@@ -163,7 +165,9 @@ async fn claim_blocked_after_forwarded() {
     let id = insert_invoice(&pool, "lawyer@wallet.com", 1000, true, true, 0).await;
 
     assert!(
-        !claim_lightning_forward(&pool, id).await.expect("claim failed"),
+        !claim_lightning_forward(&pool, id)
+            .await
+            .expect("claim failed"),
         "claiming an already-forwarded invoice must return false"
     );
     assert_eq!(
@@ -189,7 +193,11 @@ async fn forwarder_selects_only_eligible() {
         .await
         .expect("select failed");
 
-    assert_eq!(rows.len(), 1, "only the eligible invoice should be selected");
+    assert_eq!(
+        rows.len(),
+        1,
+        "only the eligible invoice should be selected"
+    );
     let (id, wallet, amount, attempts) = &rows[0];
     assert_eq!(*id, eligible);
     assert_eq!(wallet, "eligible@wallet.com");
@@ -205,7 +213,9 @@ async fn attempts_cap_reached() {
     let id = insert_invoice(&pool, "lawyer@wallet.com", 1000, true, false, 0).await;
 
     for _ in 0..5 {
-        assert!(claim_lightning_forward(&pool, id).await.expect("claim failed"));
+        assert!(claim_lightning_forward(&pool, id)
+            .await
+            .expect("claim failed"));
     }
     assert_eq!(get_attempts(&pool, id).await, 5);
 

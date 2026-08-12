@@ -122,11 +122,18 @@ pub struct DeliverMessage {
 impl Handler<RegisterSession> for ChatManager {
     type Result = ();
     fn handle(&mut self, msg: RegisterSession, _: &mut Self::Context) {
-        self.sessions
-            .entry(msg.user_id)
-            .or_default()
-            .insert(msg.session_id, RegEntry { addr: msg.addr, conversation_id: msg.conversation_id });
-        info!(user_id = msg.user_id, conversation_id = msg.conversation_id, "[chat-ws] session registered");
+        self.sessions.entry(msg.user_id).or_default().insert(
+            msg.session_id,
+            RegEntry {
+                addr: msg.addr,
+                conversation_id: msg.conversation_id,
+            },
+        );
+        info!(
+            user_id = msg.user_id,
+            conversation_id = msg.conversation_id,
+            "[chat-ws] session registered"
+        );
     }
 }
 
@@ -151,7 +158,9 @@ impl Handler<DeliverMessage> for ChatManager {
         for uid in [msg.sender_user_id, msg.recipient_user_id] {
             if let Some(map) = self.sessions.get(&uid) {
                 for (sid, entry) in map.iter() {
-                    if Some(*sid) == msg.exclude_session || entry.conversation_id != msg.conversation_id {
+                    if Some(*sid) == msg.exclude_session
+                        || entry.conversation_id != msg.conversation_id
+                    {
                         continue;
                     }
                     let _ = entry.addr.do_send(ChatOut(msg.payload.clone()));
@@ -209,7 +218,11 @@ impl Actor for ChatSession {
 
         ctx.run_interval(HEARTBEAT_INTERVAL, |act, ctx| {
             if Instant::now().duration_since(act.hb) > CLIENT_TIMEOUT {
-                warn!(user_id = act.user_id, conversation_id = act.conversation_id, "[chat-ws] heartbeat timeout, closing");
+                warn!(
+                    user_id = act.user_id,
+                    conversation_id = act.conversation_id,
+                    "[chat-ws] heartbeat timeout, closing"
+                );
                 ctx.stop();
                 return;
             }
@@ -409,7 +422,10 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for ChatSession {
                         }
                     }
                     other => {
-                        warn!(msg_type = other, "[chat-ws] ignoring unsupported message type");
+                        warn!(
+                            msg_type = other,
+                            "[chat-ws] ignoring unsupported message type"
+                        );
                     }
                 }
             }
@@ -505,7 +521,10 @@ pub async fn ws_dm(
         })?;
 
     let session_id = rand::random::<u64>();
-    info!(user_id = my_user_id, peer_id, conversation_id, "[chat-ws] establishing connection");
+    info!(
+        user_id = my_user_id,
+        peer_id, conversation_id, "[chat-ws] establishing connection"
+    );
 
     ws::start(
         ChatSession {

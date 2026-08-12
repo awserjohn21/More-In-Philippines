@@ -1,16 +1,17 @@
-use actix::{Actor, ActorContext, Addr, StreamHandler, AsyncContext, Handler, Message, Context, Recipient};
+use actix::{
+    Actor, ActorContext, Addr, AsyncContext, Context, Handler, Message, Recipient, StreamHandler,
+};
 use actix_web::{web, HttpRequest, HttpResponse};
 use actix_web_actors::ws;
+use serde::Deserialize;
+use serde_json::json;
+use sqlx::PgPool;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use serde::{Deserialize};
-use serde_json::json;
-use sqlx::PgPool;
 use tracing::{error, info, warn};
 
 use crate::components::errors::ApiError;
-
 
 // Top-level imports and actor declarations stay the same
 
@@ -80,7 +81,10 @@ fn parse_room_id(room_id: &str) -> Option<i32> {
 
 async fn adjust_room_presence(pool: PgPool, room_id: &str, delta: i32, source: &str) {
     let Some(room_id_i32) = parse_room_id(room_id) else {
-        warn!(room_id, source, "[presence] failed to adjust room count: invalid room id");
+        warn!(
+            room_id,
+            source, "[presence] failed to adjust room count: invalid room id"
+        );
         return;
     };
 
@@ -94,8 +98,13 @@ async fn adjust_room_presence(pool: PgPool, room_id: &str, delta: i32, source: &
     .await;
 
     match result {
-        Ok(_) => info!(room_id = room_id_i32, delta, source, "[presence] room occupancy adjusted"),
-        Err(err) => error!(room_id = room_id_i32, delta, source, error = %err, "[presence] failed adjusting room occupancy"),
+        Ok(_) => info!(
+            room_id = room_id_i32,
+            delta, source, "[presence] room occupancy adjusted"
+        ),
+        Err(err) => {
+            error!(room_id = room_id_i32, delta, source, error = %err, "[presence] failed adjusting room occupancy")
+        }
     }
 }
 
@@ -105,11 +114,9 @@ async fn adjust_room_presence(pool: PgPool, room_id: &str, delta: i32, source: &
 /// occupancy is reset so stale counts (for example false 5/5) are healed.
 pub async fn reconcile_room_presence_on_startup(pool: &PgPool) -> Result<u64, sqlx::Error> {
     // Reset stale user counts only — preserve `active` which reflects lawyer login state.
-    let result = sqlx::query!(
-        "UPDATE rooms SET user_count = 0 WHERE user_count <> 0"
-    )
-    .execute(pool)
-    .await?;
+    let result = sqlx::query!("UPDATE rooms SET user_count = 0 WHERE user_count <> 0")
+        .execute(pool)
+        .await?;
 
     let rows_affected = result.rows_affected();
     info!(rows_affected, "[presence] startup reconciliation complete");
@@ -218,7 +225,10 @@ impl WebSocketManager {
     fn reconcile_stale_counts(&self) {
         let active_rooms: Vec<i32> = {
             let rooms = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
-            rooms.keys().filter_map(|id| id.parse::<i32>().ok()).collect()
+            rooms
+                .keys()
+                .filter_map(|id| id.parse::<i32>().ok())
+                .collect()
         };
         let pool = self.db_pool.clone();
         actix_web::rt::spawn(async move {
@@ -235,7 +245,10 @@ impl WebSocketManager {
                 .await
             };
             match result {
-                Ok(r) if r.rows_affected() > 0 => info!(rows = r.rows_affected(), "[presence] stale room counts zeroed"),
+                Ok(r) if r.rows_affected() > 0 => info!(
+                    rows = r.rows_affected(),
+                    "[presence] stale room counts zeroed"
+                ),
                 Ok(_) => {}
                 Err(e) => error!(error = %e, "[presence] reconcile failed"),
             }
@@ -391,7 +404,12 @@ impl Handler<RegisterSession> for WebSocketManager {
     type Result = ();
 
     fn handle(&mut self, msg: RegisterSession, _: &mut Self::Context) {
-        info!(peer_id = msg.id, room_id = msg.room_id, display_name = msg.display_name, "[presence] register session request");
+        info!(
+            peer_id = msg.id,
+            room_id = msg.room_id,
+            display_name = msg.display_name,
+            "[presence] register session request"
+        );
         let mut sessions = self
             .sessions
             .lock()
@@ -404,7 +422,11 @@ impl Handler<RegisterSession> for WebSocketManager {
         // Get existing peers BEFORE adding the new user
         let existing_peers: Vec<(String, String)> = rooms
             .get(&msg.room_id)
-            .map(|room| room.iter().map(|(peer_id, display_name)| (peer_id.clone(), display_name.clone())).collect())
+            .map(|room| {
+                room.iter()
+                    .map(|(peer_id, display_name)| (peer_id.clone(), display_name.clone()))
+                    .collect()
+            })
             .unwrap_or_default();
 
         // A re-registering peer (same peerId) doesn't consume an additional slot.
@@ -414,7 +436,11 @@ impl Handler<RegisterSession> for WebSocketManager {
             .unwrap_or(false);
 
         if !already_in_room && existing_peers.len() >= MAX_ROOM_USERS {
-            warn!(peer_id = msg.id, room_id = msg.room_id, "[presence] registration rejected: room full");
+            warn!(
+                peer_id = msg.id,
+                room_id = msg.room_id,
+                "[presence] registration rejected: room full"
+            );
             let _ = msg.addr.try_send(WebRTCMessage {
                 from: "server".to_string(),
                 to: Some(msg.id.clone()),
@@ -426,11 +452,15 @@ impl Handler<RegisterSession> for WebSocketManager {
 
         // Now add the new session
         sessions.insert(msg.id.clone(), msg.addr.clone());
-        let room = rooms.entry(msg.room_id.clone()).or_insert_with(HashMap::new);
+        let room = rooms
+            .entry(msg.room_id.clone())
+            .or_insert_with(HashMap::new);
         // HashMap::insert returns None if the key is new, Some(old) if it already existed.
         // Only increment the DB counter for genuinely new peers — re-registrations from
         // the client retry timer must not inflate user_count.
-        let is_new_peer = room.insert(msg.id.clone(), msg.display_name.clone()).is_none();
+        let is_new_peer = room
+            .insert(msg.id.clone(), msg.display_name.clone())
+            .is_none();
         let room_snapshot = room.clone();
 
         let new_count = room.len() as i32;
@@ -468,13 +498,18 @@ impl Handler<RegisterSession> for WebSocketManager {
                             content: serde_json::json!({
                                 "type": "knock-cancelled",
                                 "from": pending_peer_id,
-                            }).to_string(),
+                            })
+                            .to_string(),
                         });
                     }
                 }
             }
             if !pending_to_reject.is_empty() {
-                info!(room_id = msg.room_id, count = pending_to_reject.len(), "[lobby] room full, drained pending knock requests");
+                info!(
+                    room_id = msg.room_id,
+                    count = pending_to_reject.len(),
+                    "[lobby] room full, drained pending knock requests"
+                );
             }
         }
 
@@ -499,12 +534,21 @@ impl Handler<RegisterSession> for WebSocketManager {
                 adjust_room_presence(pool, &room_id_for_sync, 1, "ws-register").await;
             });
         }
-        info!(peer_id = msg.id, room_id = msg.room_id, user_count = new_count, is_new_peer, is_admin, "[presence] session registered");
+        info!(
+            peer_id = msg.id,
+            room_id = msg.room_id,
+            user_count = new_count,
+            is_new_peer,
+            is_admin,
+            "[presence] session registered"
+        );
 
         // 1. Notify existing peers about the NEW user (and host-joined if admin)
         for (peer_id, _) in existing_peers.iter() {
             if let Some(addr) = sessions.get(peer_id) {
-                let content = json!({ "type": "new-user", "from": msg.id, "displayName": msg.display_name }).to_string();
+                let content =
+                    json!({ "type": "new-user", "from": msg.id, "displayName": msg.display_name })
+                        .to_string();
                 let _ = addr.try_send(WebRTCMessage {
                     from: msg.id.clone(),
                     to: Some(peer_id.clone()),
@@ -517,7 +561,8 @@ impl Handler<RegisterSession> for WebSocketManager {
                         "type": "host-joined",
                         "from": msg.id,
                         "displayName": msg.display_name,
-                    }).to_string();
+                    })
+                    .to_string();
                     let _ = addr.try_send(WebRTCMessage {
                         from: msg.id.clone(),
                         to: Some(peer_id.clone()),
@@ -530,7 +575,9 @@ impl Handler<RegisterSession> for WebSocketManager {
 
         // 2. Notify the NEW user about all EXISTING peers
         for (peer_id, display_name) in existing_peers.iter() {
-            let content = json!({ "type": "new-user", "from": peer_id, "displayName": display_name }).to_string();
+            let content =
+                json!({ "type": "new-user", "from": peer_id, "displayName": display_name })
+                    .to_string();
             let _ = msg.addr.try_send(WebRTCMessage {
                 from: peer_id.clone(),
                 to: Some(msg.id.clone()),
@@ -591,11 +638,17 @@ impl Handler<RegisterSession> for WebSocketManager {
                         "type": "knock",
                         "from": pending_peer_id,
                         "displayName": pending_display_name,
-                    }).to_string(),
+                    })
+                    .to_string(),
                 });
             }
             if !pending_in_room.is_empty() {
-                info!(peer_id = msg.id, room_id = msg.room_id, count = pending_in_room.len(), "[lobby] replayed pending knocks to newly joined peer");
+                info!(
+                    peer_id = msg.id,
+                    room_id = msg.room_id,
+                    count = pending_in_room.len(),
+                    "[lobby] replayed pending knocks to newly joined peer"
+                );
             }
         }
     }
@@ -605,7 +658,11 @@ impl Handler<UnregisterSession> for WebSocketManager {
     type Result = ();
 
     fn handle(&mut self, msg: UnregisterSession, _: &mut Self::Context) {
-        info!(peer_id = msg.id, room_id = msg.room_id, "[presence] unregister session request");
+        info!(
+            peer_id = msg.id,
+            room_id = msg.room_id,
+            "[presence] unregister session request"
+        );
         // Remove from pending in case the peer disconnects while waiting in the lobby.
         // Notify room members so they can remove the stale knock request from their UI.
         let was_pending = {
@@ -626,12 +683,17 @@ impl Handler<UnregisterSession> for WebSocketManager {
                             content: serde_json::json!({
                                 "type": "knock-cancelled",
                                 "from": msg.id,
-                            }).to_string(),
+                            })
+                            .to_string(),
                         });
                     }
                 }
             }
-            info!(peer_id = msg.id, room_id = msg.room_id, "[lobby] pending peer disconnected, knock-cancelled sent to room");
+            info!(
+                peer_id = msg.id,
+                room_id = msg.room_id,
+                "[lobby] pending peer disconnected, knock-cancelled sent to room"
+            );
         }
         self.sessions
             .lock()
@@ -664,7 +726,11 @@ impl Handler<UnregisterSession> for WebSocketManager {
             // Check if the leaving peer was the host before broadcasting.
             {
                 let mut host_peers = self.host_peers.lock().unwrap_or_else(|p| p.into_inner());
-                if host_peers.get(&msg.room_id).map(|h| h == &msg.id).unwrap_or(false) {
+                if host_peers
+                    .get(&msg.room_id)
+                    .map(|h| h == &msg.id)
+                    .unwrap_or(false)
+                {
                     host_peers.remove(&msg.room_id);
                     was_host = true;
                     // Start the grace clock. The session stays alive so clients can finish
@@ -736,7 +802,14 @@ impl Handler<UnregisterSession> for WebSocketManager {
             });
         }
 
-        info!(peer_id = msg.id, room_id = msg.room_id, display_name = removed_name.unwrap_or_else(|| "unknown".to_string()), user_count = new_count, was_host, "[presence] session unregistered");
+        info!(
+            peer_id = msg.id,
+            room_id = msg.room_id,
+            display_name = removed_name.unwrap_or_else(|| "unknown".to_string()),
+            user_count = new_count,
+            was_host,
+            "[presence] session unregistered"
+        );
     }
 }
 
@@ -744,7 +817,12 @@ impl Handler<KnockSession> for WebSocketManager {
     type Result = ();
 
     fn handle(&mut self, msg: KnockSession, _: &mut Self::Context) {
-        info!(peer_id = msg.id, room_id = msg.room_id, display_name = msg.display_name, "[lobby] knock received");
+        info!(
+            peer_id = msg.id,
+            room_id = msg.room_id,
+            display_name = msg.display_name,
+            "[lobby] knock received"
+        );
 
         let existing_peers: Vec<(String, String)> = {
             let rooms = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
@@ -756,12 +834,18 @@ impl Handler<KnockSession> for WebSocketManager {
 
         // Room at capacity — reject immediately. Don't queue in pending or notify the lawyer.
         if existing_peers.len() >= MAX_ROOM_USERS {
-            warn!(peer_id = msg.id, room_id = msg.room_id, "[lobby] knock rejected: room full");
+            warn!(
+                peer_id = msg.id,
+                room_id = msg.room_id,
+                "[lobby] knock rejected: room full"
+            );
             let _ = msg.addr.try_send(WebRTCMessage {
                 from: "server".to_string(),
                 to: Some(msg.id.clone()),
                 room_id: msg.room_id.clone(),
-                content: serde_json::json!({ "type": "room-full", "message": "This session is full." }).to_string(),
+                content:
+                    serde_json::json!({ "type": "room-full", "message": "This session is full." })
+                        .to_string(),
             });
             return;
         }
@@ -771,7 +855,14 @@ impl Handler<KnockSession> for WebSocketManager {
         // until the lawyer joins, at which point RegisterSession replays pending knocks.
         {
             let mut pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
-            pending.insert(msg.id.clone(), (msg.addr.clone(), msg.display_name.clone(), msg.room_id.clone()));
+            pending.insert(
+                msg.id.clone(),
+                (
+                    msg.addr.clone(),
+                    msg.display_name.clone(),
+                    msg.room_id.clone(),
+                ),
+            );
         }
 
         let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
@@ -785,7 +876,8 @@ impl Handler<KnockSession> for WebSocketManager {
                         "type": "knock",
                         "from": msg.id,
                         "displayName": msg.display_name,
-                    }).to_string(),
+                    })
+                    .to_string(),
                 });
             }
         }
@@ -806,7 +898,12 @@ impl Handler<AdmitOrDeny> for WebSocketManager {
     type Result = ();
 
     fn handle(&mut self, msg: AdmitOrDeny, _: &mut Self::Context) {
-        info!(target_id = msg.target_id, room_id = msg.room_id, admit = msg.admit, "[lobby] admit/deny");
+        info!(
+            target_id = msg.target_id,
+            room_id = msg.room_id,
+            admit = msg.admit,
+            "[lobby] admit/deny"
+        );
 
         let entry = {
             let mut pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
@@ -814,7 +911,10 @@ impl Handler<AdmitOrDeny> for WebSocketManager {
         };
 
         let Some((addr, _, _)) = entry else {
-            warn!(target_id = msg.target_id, "[lobby] admit/deny for unknown pending peer, ignoring");
+            warn!(
+                target_id = msg.target_id,
+                "[lobby] admit/deny for unknown pending peer, ignoring"
+            );
             return;
         };
 
@@ -827,7 +927,12 @@ impl Handler<AdmitOrDeny> for WebSocketManager {
             content: serde_json::json!({ "type": response_type }).to_string(),
         });
 
-        info!(target_id = msg.target_id, room_id = msg.room_id, admit = msg.admit, "[lobby] signal sent to pending peer");
+        info!(
+            target_id = msg.target_id,
+            room_id = msg.room_id,
+            admit = msg.admit,
+            "[lobby] signal sent to pending peer"
+        );
     }
 }
 
@@ -838,7 +943,10 @@ impl Handler<EndSession> for WebSocketManager {
         let from_id = match &msg.from_peer_id {
             Some(id) => id.clone(),
             None => {
-                warn!(room_id = msg.room_id, "[session] end-session ignored: no peer id");
+                warn!(
+                    room_id = msg.room_id,
+                    "[session] end-session ignored: no peer id"
+                );
                 return;
             }
         };
@@ -846,15 +954,26 @@ impl Handler<EndSession> for WebSocketManager {
         // Only the host is allowed to end the session.
         let is_host = {
             let host_peers = self.host_peers.lock().unwrap_or_else(|p| p.into_inner());
-            host_peers.get(&msg.room_id).map(|h| h == &from_id).unwrap_or(false)
+            host_peers
+                .get(&msg.room_id)
+                .map(|h| h == &from_id)
+                .unwrap_or(false)
         };
 
         if !is_host {
-            warn!(peer_id = from_id, room_id = msg.room_id, "[session] end-session rejected: sender is not host");
+            warn!(
+                peer_id = from_id,
+                room_id = msg.room_id,
+                "[session] end-session rejected: sender is not host"
+            );
             return;
         }
 
-        info!(peer_id = from_id, room_id = msg.room_id, "[session] ending session for all participants");
+        info!(
+            peer_id = from_id,
+            room_id = msg.room_id,
+            "[session] ending session for all participants"
+        );
 
         self.end_session_for_room(&msg.room_id, "ws-end-session");
     }
@@ -893,10 +1012,18 @@ impl Handler<ScreenShareBroadcast> for WebSocketManager {
         }
         let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
         let rooms = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
-        let Some(room_peers) = rooms.get(&msg.room_id) else { return };
-        info!(room_id = msg.room_id, from = msg.from_peer_id, "[ws] broadcasting screen-share signal to room");
+        let Some(room_peers) = rooms.get(&msg.room_id) else {
+            return;
+        };
+        info!(
+            room_id = msg.room_id,
+            from = msg.from_peer_id,
+            "[ws] broadcasting screen-share signal to room"
+        );
         for peer_id in room_peers.keys() {
-            if *peer_id == msg.from_peer_id { continue; }
+            if *peer_id == msg.from_peer_id {
+                continue;
+            }
             if let Some(addr) = sessions.get(peer_id) {
                 let _ = addr.try_send(WebRTCMessage {
                     from: msg.from_peer_id.clone(),
@@ -1005,9 +1132,16 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                     "join" => {
                         if let Ok(join) = serde_json::from_str::<JoinMessage>(&text) {
                             if join.room != self.room_id {
-                                warn!(peer_id = join.peerId, claimed_room_id = join.room, socket_room_id = self.room_id, "[ws] join room mismatch, using socket room id");
+                                warn!(
+                                    peer_id = join.peerId,
+                                    claimed_room_id = join.room,
+                                    socket_room_id = self.room_id,
+                                    "[ws] join room mismatch, using socket room id"
+                                );
                             }
-                            let display_name = join.display_name.unwrap_or_else(|| "Participant".to_string());
+                            let display_name = join
+                                .display_name
+                                .unwrap_or_else(|| "Participant".to_string());
                             info!(peer_id = join.peerId, room_id = self.room_id, display_name, role = ?join.role, "[presence] join websocket message received");
                             self.id = Some(join.peerId.clone());
                             self.manager.do_send(RegisterSession {
@@ -1021,7 +1155,11 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                     }
                     "end-session" => {
                         if let Ok(es) = serde_json::from_str::<EndSessionMessage>(&text) {
-                            info!(peer_id = es.peer_id, room_id = self.room_id, "[session] end-session websocket message received");
+                            info!(
+                                peer_id = es.peer_id,
+                                room_id = self.room_id,
+                                "[session] end-session websocket message received"
+                            );
                             self.manager.do_send(EndSession {
                                 from_peer_id: Some(es.peer_id),
                                 room_id: self.room_id.clone(),
@@ -1030,8 +1168,15 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                     }
                     "knock" => {
                         if let Ok(knock) = serde_json::from_str::<KnockMessage>(&text) {
-                            let display_name = knock.display_name.unwrap_or_else(|| "Participant".to_string());
-                            info!(peer_id = knock.peer_id, room_id = self.room_id, display_name, "[lobby] knock websocket message received");
+                            let display_name = knock
+                                .display_name
+                                .unwrap_or_else(|| "Participant".to_string());
+                            info!(
+                                peer_id = knock.peer_id,
+                                room_id = self.room_id,
+                                display_name,
+                                "[lobby] knock websocket message received"
+                            );
                             self.id = Some(knock.peer_id.clone());
                             self.manager.do_send(KnockSession {
                                 id: knock.peer_id,
@@ -1043,7 +1188,12 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                     }
                     "admit" | "deny" => {
                         if let Ok(ad) = serde_json::from_str::<AdmitDenyMessage>(&text) {
-                            info!(target_id = ad.to, room_id = self.room_id, admit = (ad.r#type == "admit"), "[lobby] admit/deny websocket message received");
+                            info!(
+                                target_id = ad.to,
+                                room_id = self.room_id,
+                                admit = (ad.r#type == "admit"),
+                                "[lobby] admit/deny websocket message received"
+                            );
                             self.manager.do_send(AdmitOrDeny {
                                 target_id: ad.to,
                                 room_id: self.room_id.clone(),
@@ -1053,7 +1203,12 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                     }
                     "screen-share-start" | "screen-share-stop" => {
                         let from_peer_id = self.id.clone().unwrap_or_default();
-                        info!(peer_id = from_peer_id, room_id = self.room_id, msg_type = msg_type.as_str(), "[ws] screen-share signal received, broadcasting to room");
+                        info!(
+                            peer_id = from_peer_id,
+                            room_id = self.room_id,
+                            msg_type = msg_type.as_str(),
+                            "[ws] screen-share signal received, broadcasting to room"
+                        );
                         self.manager.do_send(ScreenShareBroadcast {
                             room_id: self.room_id.clone(),
                             from_peer_id,
@@ -1120,16 +1275,19 @@ pub async fn get_room_occupancy(
     manager: web::Data<actix::Addr<WebSocketManager>>,
 ) -> Result<HttpResponse, ApiError> {
     let (room_id,) = path.into_inner();
-    let count = manager.send(GetRoomOccupancy { room_id }).await.map_err(|e| {
-        error!(error = %e, "[presence] get_room_occupancy actor send failed");
-        ApiError::Internal("Could not read room occupancy".into())
-    })?;
+    let count = manager
+        .send(GetRoomOccupancy { room_id })
+        .await
+        .map_err(|e| {
+            error!(error = %e, "[presence] get_room_occupancy actor send failed");
+            ApiError::Internal("Could not read room occupancy".into())
+        })?;
 
     Ok(HttpResponse::Ok().json(serde_json::json!({ "count": count })))
 }
 
 /// Actix-web handler for upgrading HTTP requests to WebSockets.
-/// 
+///
 /// Mounts at `/ws/{room_id}` and initializes a `WebSocketSession`.
 pub async fn ws_index(
     req: HttpRequest,
@@ -1140,7 +1298,10 @@ pub async fn ws_index(
 ) -> Result<HttpResponse, ApiError> {
     let (room_id,) = path.into_inner();
     let Some(room_id_i32) = parse_room_id(&room_id) else {
-        warn!(room_id, "[ws] websocket rejected due to invalid room id format");
+        warn!(
+            room_id,
+            "[ws] websocket rejected due to invalid room id format"
+        );
         return Err(ApiError::BadRequest("Invalid room ID".into()));
     };
 
@@ -1151,7 +1312,10 @@ pub async fn ws_index(
     match room_exists {
         Ok(Some(_)) => {}
         Ok(None) => {
-            warn!(room_id = room_id_i32, "[ws] websocket rejected for missing room");
+            warn!(
+                room_id = room_id_i32,
+                "[ws] websocket rejected for missing room"
+            );
             return Err(ApiError::NotFound("Room not found".into()));
         }
         Err(err) => {
@@ -1175,7 +1339,9 @@ pub async fn ws_index(
         Ok(resp) => Ok(resp),
         Err(err) => {
             error!(error = ?err, "[ws] websocket start failed");
-            Err(ApiError::Internal("Could not establish WebSocket connection".into()))
+            Err(ApiError::Internal(
+                "Could not establish WebSocket connection".into(),
+            ))
         }
     }
 }

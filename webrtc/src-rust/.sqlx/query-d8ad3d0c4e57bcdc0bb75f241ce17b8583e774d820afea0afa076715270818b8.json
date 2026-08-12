@@ -1,0 +1,58 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT title, body, log_text, attached_logs, diagnostic_context, screenshot_key,\n                assignee_tech_admin_id\n         FROM support_tickets WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "title",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "body",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "log_text",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "attached_logs",
+        "type_info": "Jsonb"
+      },
+      {
+        "ordinal": 4,
+        "name": "diagnostic_context",
+        "type_info": "Jsonb"
+      },
+      {
+        "ordinal": 5,
+        "name": "screenshot_key",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "assignee_tech_admin_id",
+        "type_info": "Int4"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "d8ad3d0c4e57bcdc0bb75f241ce17b8583e774d820afea0afa076715270818b8"
+}

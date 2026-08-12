@@ -3,6 +3,11 @@
 -- This is UI-visibility only -- every underlying data endpoint keeps its own independent
 -- role guard (see require_super_admin_or_paralegal etc.), so this table never grants
 -- access by itself.
+--
+-- 'super_admin' below is the wire role value everywhere it appears in this schema (this
+-- constraint, users.is_super_admin, the JWT role claim) -- the product/UI name is "Host"
+-- (see CLAUDE.md), but the stored/wire value is frozen. See
+-- webrtc/docs/Change-Code-docs.md ("Super Admin vs Host") for the full boundary list.
 -- Idempotent: safe to run on an existing auto_db.
 
 CREATE TABLE IF NOT EXISTS public.persona_tab_permissions (

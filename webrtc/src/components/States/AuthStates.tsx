@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { LoginType, RegisterType, IdType, SignupType, ProfileType, TokenType, AffidavitType } from './AuthTypes';
+import { LoginType, RegisterType, IdType, SignupType, ProfileType, TokenType, AffidavitType, PendingKeyType } from './AuthTypes';
 import { getActiveAuthContext, setActiveAuthContext } from '../Utils/AuthContext';
 
 
@@ -101,6 +101,15 @@ export const useAffidavitState = create<AffidavitType>((set) => ({
         }
     })),
     clearFormData: () => set({ formData: { npub: "", submissionId: null, fullName: "", country: "", address: "", idCardImage: "", lawyerRegistryWebsite: "", generatedPdfBlob: null, uploadedAffidavit: "" } })
+}))
+
+/** In-memory only — see `PendingKeyType` for why this exists and why it isn't persisted. */
+export const usePendingKeyState = create<PendingKeyType>((set) => ({
+    npub: null,
+    nsec: null,
+    signerType: null,
+    setPendingKey: ({ npub, nsec, signerType }) => set({ npub, nsec: nsec ?? null, signerType }),
+    clearPendingKey: () => set({ npub: null, nsec: null, signerType: null }),
 }))
 
 /** In-memory auth store: access token only (not persisted). Used for Bearer auth and refresh. */
