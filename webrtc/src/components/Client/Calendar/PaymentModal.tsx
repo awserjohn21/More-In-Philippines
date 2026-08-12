@@ -15,7 +15,6 @@ import VolunteerActivismIcon from "@mui/icons-material/VolunteerActivism";
 import btcpayLogo from "../../../assets/btcpay-server.png";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import ErrorIcon from "@mui/icons-material/Error";
-import { PAYWALL_SERVER_URL } from "../../../config/api";
 import api from "../../Utils/apiClient";
 import { paywallFetch } from "../../Utils/paywallClient";
 import { PendingPayment, persistPendingPayment, updatePendingPayment, clearPendingPayment, type PaymentMethod } from "./pendingPayment";
@@ -244,7 +243,7 @@ export default function PaymentModal({
         setErrorMessage("");
 
         try {
-        const response = await fetch(`${PAYWALL_SERVER_URL}/validate-monthly-probono-code`, {
+        const response = await paywallFetch(`/validate-monthly-probono-code`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -282,7 +281,7 @@ export default function PaymentModal({
         await bookSlot();
         confirmedRef.current = true;
 
-        await fetch(`${PAYWALL_SERVER_URL}/use-monthly-probono-code`, {
+        await paywallFetch(`/use-monthly-probono-code`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({

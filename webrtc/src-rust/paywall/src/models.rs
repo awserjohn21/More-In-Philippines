@@ -85,6 +85,11 @@ pub struct MonthlyProBonoCode {
 pub struct ValidateMonthlyProBonoRequest {
     pub code: String,
     pub lawyer_id: i32,
+    /// Deliberately unused server-side — the handler derives the caller's identity from
+    /// the bearer token instead, so a client can't probe another user's monthly-usage
+    /// status by supplying an arbitrary id here. Kept only so older frontend builds that
+    /// still send it deserialize without a body-shape change.
+    #[allow(dead_code)]
     pub user_id: i32,
 }
 
