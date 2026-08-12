@@ -162,17 +162,6 @@ const IdVerification = ({onNext, onPrev}: SignupProps) => {
                             }}
                         >
                             <img src={qrImage} alt="QR code preview" style={{ maxHeight: 180, borderRadius: 8, display: "block" }} />
-<<<<<<< HEAD
-                        ) : (
-                            <>
-                                <QrCodeScannerIcon sx={{ fontSize: 36, color: "text.disabled" }} />
-                                <Typography variant="body2" color="text.secondary">Click to upload</Typography>
-                                <Typography variant="caption" color="text.disabled">JPEG or PNG, max 10MB</Typography>
-                            </>
-                        )}
-                        <input id="ibp_qr" type="file" accept="image/*" hidden onChange={handleImageUpload} />
-                    </Box>
-=======
                             <Button size="small" onClick={() => setQrImage("")} sx={{ textTransform: "none" }}>
                                 Retake
                             </Button>
@@ -182,7 +171,6 @@ const IdVerification = ({onNext, onPrev}: SignupProps) => {
                         // immediately; "Retake" remounts it.
                         <QrCameraCapture onCapture={setQrImage} fallback={qrUploadFallback} />
                     )}
->>>>>>> origin/ann-dev
 
                     {formData.id && (
                         <Typography variant="body2" color="success.main" sx={{ mt: 1.5 }}>

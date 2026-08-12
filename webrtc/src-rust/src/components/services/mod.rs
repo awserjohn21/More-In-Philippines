@@ -9,9 +9,6 @@ pub mod escalation_deliverer;
 pub mod ticket_sla_worker;
 pub mod lawyer_cleanup_worker;
 pub mod audit_log;
-<<<<<<< HEAD
 pub mod challenge_sweeper;
-=======
 pub mod lawyer_scraper;
 pub mod lawyer_verification_worker;
->>>>>>> origin/ann-dev
