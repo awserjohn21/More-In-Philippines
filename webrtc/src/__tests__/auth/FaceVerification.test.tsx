@@ -106,7 +106,7 @@ describe('FaceVerification (Step3)', () => {
     expect(mockedPublishBadge).not.toHaveBeenCalled();
   });
 
-  it('publishes a badge and calls /api/user_promote for the isExisting branch (regression: /admin/verification unchanged)', async () => {
+  it('calls /api/user_promote for the isExisting branch without publishing a badge client-side (regression: /admin/verification unchanged)', async () => {
     // /api/user_promote takes no body — the backend derives the npub from the
     // caller's authenticated JWT session (api client attaches the bearer token),
     // not from any client-supplied value, so there's nothing npub-related left
@@ -120,7 +120,11 @@ describe('FaceVerification (Step3)', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Finished' }));
 
     await waitFor(() => expect(mockedApiPost).toHaveBeenCalledWith('/api/user_promote'));
-    expect(mockedPublishBadge).toHaveBeenCalledWith('nsec1fake', expect.anything());
+    // This used to assert publishBadge WAS called. That was the pre-approval
+    // client-side kind-10777 publish removed by the C2 security fix (2026-07-27):
+    // badges are now issued server-side only, from the approve_lawyer chokepoint.
+    // Asserting the old behaviour would be asserting the vulnerability.
+    expect(mockedPublishBadge).not.toHaveBeenCalled();
   });
 
   it('shows the "submitted" screen when neither isExisting nor onComplete apply', async () => {

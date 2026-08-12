@@ -33,7 +33,11 @@ function loadRustEligibility(): Record<string, string[]> {
   const arrayBody = arrayMatch![1];
 
   // 3. Each entry looks like: (TAB_LAWYERS, &["super_admin", "tech_admin", "paralegal"]),
-  const entryPattern = /\((TAB_[A-Z_]+),\s*&\[([^\]]*)\]\)/g;
+  //    rustfmt wraps entries that exceed the line width across several lines, so allow
+  //    whitespace after the opening paren and a trailing comma before the closing one —
+  //    without this the parser silently skips the wrapped entries and the assertion below
+  //    compares a short list against the full frontend one.
+  const entryPattern = /\(\s*(TAB_[A-Z_]+),\s*&\[([^\]]*)\]\s*,?\s*\)/g;
   const result: Record<string, string[]> = {};
   let entryMatch: RegExpExecArray | null;
   while ((entryMatch = entryPattern.exec(arrayBody))) {

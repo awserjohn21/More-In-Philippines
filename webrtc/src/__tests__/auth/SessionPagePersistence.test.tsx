@@ -28,7 +28,16 @@ jest.mock("../../components/Quill/QuillEditor", () => ({
 }));
 jest.mock("../../components/Video/VideoConference", () => ({
   __esModule: true,
-  default: () => <div>Video Conference</div>,
+  // The real Leave Call control lives inside VideoConference, so a bare stub
+  // leaves the test nothing to click. What's under test here is SessionPage's
+  // onEndCall handler (does it clear the stored name?), not the child's chrome —
+  // so the stub exposes that prop as a button.
+  default: ({ onEndCall }: { onEndCall?: () => void }) => (
+    <div>
+      Video Conference
+      <button onClick={() => onEndCall?.()}>Leave Call</button>
+    </div>
+  ),
 }));
 jest.mock("../../components/Admin/Sidebar/Sidebar", () => ({
   __esModule: true,
@@ -49,6 +58,15 @@ jest.mock("../../components/Utils/RoomUtils", () => ({
   leaveRoomBeacon: jest.fn(),
   leaveRoom: (roomId: string, onSuccess: () => void) => mockLeaveRoom(roomId, onSuccess),
   joinRoom: (roomId: string) => mockJoinRoom(roomId),
+  fetchRoomUserCount: () => Promise.resolve(1),
+}));
+
+// Non-admin entry verifies the session before rendering; without this the page
+// resolves to "unauthenticated" and renders nothing at all.
+jest.mock("../../components/Utils/apiClient", () => ({
+  __esModule: true,
+  default: { get: () => Promise.resolve({ data: {} }), post: () => Promise.resolve({ data: {} }) },
+  extractApiError: () => "error",
 }));
 
 describe("SessionPage participant name persistence", () => {
@@ -75,8 +93,10 @@ describe("SessionPage participant name persistence", () => {
 
     renderSessionPage();
 
+    // The capacity check and session verify are async now, so the room shell
+    // only appears after they settle -- assert on it rather than on first paint.
+    expect(await screen.findByText(/You:\s*Alice/)).toBeInTheDocument();
     expect(screen.queryByText("Enter Your Name")).not.toBeInTheDocument();
-    expect(screen.getByText(/You are:\s*Alice/)).toBeInTheDocument();
 
     await waitFor(() => {
       expect(mockJoinRoom).toHaveBeenCalledWith(roomId);
@@ -90,7 +110,7 @@ describe("SessionPage participant name persistence", () => {
     renderSessionPage();
 
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "Leave Call" }));
+    await user.click(await screen.findByRole("button", { name: "Leave Call" }));
 
     expect(sessionStorage.getItem(storageKey)).toBeNull();
   });
