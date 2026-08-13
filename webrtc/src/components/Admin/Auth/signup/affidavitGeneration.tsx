@@ -21,10 +21,11 @@ import { SignupProps } from "../../../Props/SignupProps";
 
 import { COUNTRIES, CountryOption } from "../../../Utils/countries";
 import { useAffidavitState, useIdState } from "../../../States/AuthStates";
-import { uploadAffidavitFile, createAffidavitSubmission } from "../../../Screening/affidavitApi";
+import { uploadAffidavitFile } from "../../../Screening/affidavitApi";
 import { extractApiError } from "../../../Utils/apiClient";
 import { compressImage, IMAGE_LIMITS } from "../../../Utils/imageUtils";
 import { useLivenessChallenge, cameraErrorMessages } from "../../../Utils/livenessChallenge";
+import LivenessFlashOverlay from "../../../Utils/LivenessFlashOverlay";
 import { Camera } from "react-camera-pro";
 
 type Phase = "form" | "generating" | "preview" | "liveness" | "upload" | "submitting";
@@ -340,7 +341,13 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
             return;
         }
 
+        // The submission is created later, in faceVerification — make sure the store
+        // carries the npub by then, falling back to the URL param. Without it that
+        // submission would be created unlinked (no lawyer_id), which skips both the
+        // ownership check and the three-attempt cap.
         const npub = formData.npub || searchParams.get("npub") || "";
+        if (npub && npub !== formData.npub) setFormData("npub", npub);
+
         setError("");
         setPhase("submitting");
 
@@ -365,24 +372,16 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
                 throw new Error(`ID card upload failed: ${extractApiError(err)}`);
             }
 
-            try {
-                const submission = await createAffidavitSubmission({
-                    npub: npub || undefined,
-                    affidavit_key: affidavitKey,
-                    id_card_key: idCardKey,
-                    full_name: formData.fullName,
-                    country: formData.country,
-                    address: formData.address,
-                    lawyer_registry_website: formData.lawyerRegistryWebsite || undefined,
-                    verified_registry_url: formData.verifiedRegistryUrl || undefined,
-                });
-                setFormData("submissionId", submission.id);
-            } catch (err) {
-                throw new Error(`Screening submission failed: ${extractApiError(err)}`);
-            }
+            // Deliberately does NOT create the submission yet — only stashes the
+            // uploaded keys for faceVerification.tsx to submit once the face match
+            // passes. Creating it here (as this used to) meant failing liveness left
+            // behind a real row that started AI screening, showed "being reviewed" on
+            // the Verification tab, and burned one of the three allowed attempts.
+            setFormData("affidavitKey", affidavitKey);
+            setFormData("idCardKey", idCardKey);
 
-            // Scan is uploaded and the submission exists — now capture the liveness/
-            // face-match photo before handing off to the outer flow.
+            // Files are uploaded — now capture the liveness/face-match photo. The
+            // submission is created at the end of face verification.
             setPhase("liveness");
         } catch (err: unknown) {
             console.error("Affidavit submission failed:", err);
@@ -450,6 +449,10 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
 
     return (
         <Box sx={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", bgcolor: "grey.50", p: 2 }}>
+            {/* Full-viewport flash for the liveness color-reflectance check — must
+                cover the real screen (not just the camera preview) since the point
+                is to physically illuminate the user's face, not tint the video. */}
+            <LivenessFlashOverlay flashColor={liveness.flashColor} />
             <Box sx={{
                 width: "100%",
                 maxWidth: 560,
@@ -669,6 +672,9 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
                                     {[0, 1, 2].map((i) => <Step key={i}><StepLabel /></Step>)}
                                 </Stepper>
 
+                                {/* The flash overlay deliberately covers this preview, so the colour
+                                    washes over the lawyer's own face on screen — see
+                                    LivenessFlashOverlay for why that costs nothing physically. */}
                                 <Box sx={{ width: 220, height: 220, borderRadius: "50%", overflow: "hidden", border: "4px solid", borderColor: liveness.challengeFeedback === "pass" ? "success.main" : "primary.main", transition: "border-color 0.2s", mb: 2 }}>
                                     <Camera ref={liveness.videoRef} facingMode="user" aspectRatio={1} errorMessages={cameraErrorMessages} />
                                 </Box>
@@ -677,6 +683,10 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
                                     {liveness.isVerified
                                         ? liveness.getReadyPhase
                                             ? "Get ready!"
+                                            : liveness.retrying
+                                            ? "One more check — hold still…"
+                                            : liveness.flashColor
+                                            ? "Verifying…"
                                             : liveness.countdown !== null
                                             ? `Taking photo in ${liveness.countdown}…`
                                             : "Processing photo…"

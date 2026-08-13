@@ -19,6 +19,11 @@ export interface CreateAffidavitSubmissionRequest {
   lawyer_registry_website?: string;
   /** Set only when IBP (or an equivalent registry) verification actually succeeded. */
   verified_registry_url?: string;
+  /** The live-check selfie and its face-match distance against the reference photo.
+   * Sent at create time because the submission is only created once the face match
+   * passes — see submitAffidavit in faceVerification.tsx. */
+  selfie_key?: string;
+  face_match_distance?: number;
 }
 
 export interface AffidavitScreeningSubmission {

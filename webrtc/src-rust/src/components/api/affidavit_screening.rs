@@ -4,7 +4,8 @@ use tracing::{error, warn};
 use crate::components::authentication::global_auth::check_auth_bearer;
 use crate::components::errors::ApiError;
 use crate::components::structs::affidavit::{
-    AffidavitScreeningSubmission, CreateAffidavitSubmissionRequest, AffidavitStatusView, ListAffidavitQuery,
+    AffidavitScreeningSubmission, AffidavitStatusView, CreateAffidavitSubmissionRequest,
+    ListAffidavitQuery,
 };
 use crate::components::structs::auth::SelfieKeyRequest;
 
@@ -45,9 +46,11 @@ const INSERT_SUBMISSION_SQL: &str = "INSERT INTO affidavit_screening_submissions
         ml_model_version,
         processing_state,
         verified_registry_url,
-        generic_verification_state
+        generic_verification_state,
+        selfie_key,
+        face_match_distance
     )
-    VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, 'queued', $9, $10)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, 'queued', $9, $10, $11, $12)
     RETURNING
         id, lawyer_id, affidavit_key, id_card_key, full_name, country, address,
         lawyer_registry_website, status, reviewer_notes, created_at, updated_at,
@@ -59,6 +62,12 @@ const INSERT_SUBMISSION_SQL: &str = "INSERT INTO affidavit_screening_submissions
 /// Shared by the linked path (runs inside a transaction alongside the cap check and
 /// requeue) and the unlinked path (runs directly on the pool, since there is nothing to
 /// make atomic with it).
+///
+/// `selfie_key`/`face_match_distance` are written here rather than only via the later
+/// PATCH because the client now creates the submission *after* face verification passes —
+/// a submission never exists for an applicant who failed identity, so it can arrive with
+/// its selfie already attached. The PATCH remains for re-persisting against an existing
+/// linked row.
 async fn insert_submission<'e, E>(
     executor: E,
     payload: &CreateAffidavitSubmissionRequest,
@@ -84,10 +93,11 @@ where
         .bind("gemma-4-e2b-it")
         .bind(payload.verified_registry_url.as_deref().map(str::trim))
         .bind(generic_state)
+        .bind(payload.selfie_key.as_deref().map(str::trim))
+        .bind(payload.face_match_distance)
         .fetch_one(executor)
         .await
 }
-
 
 /// POST /affidavit_screening/submissions
 /// Lawyer submits a signed/notarized affidavit scan for AI screening.

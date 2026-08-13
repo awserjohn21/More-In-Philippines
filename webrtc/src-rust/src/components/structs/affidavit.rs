@@ -15,6 +15,16 @@ pub struct CreateAffidavitSubmissionRequest {
     /// the idVerification step — distinct from `lawyer_registry_website`, which is the
     /// lawyer's own self-reported link. Presence of this field is itself the "verified" signal.
     pub verified_registry_url: Option<String>,
+    /// The live-check selfie and its face-match distance against the reference photo.
+    ///
+    /// Supplied here because the client creates the submission only *after* face
+    /// verification passes — a failed identity check produces no submission at all, so a row
+    /// can be born with its selfie already attached instead of being patched in afterwards.
+    /// Optional so the older PATCH-afterwards flow and any unlinked caller still work.
+    #[serde(default)]
+    pub selfie_key: Option<String>,
+    #[serde(default)]
+    pub face_match_distance: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]

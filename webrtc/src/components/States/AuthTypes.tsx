@@ -50,6 +50,10 @@ export type SignupType = {
     clearFormData: () => void
 }
 
+/** Steps of the lawyer verification flow, in the order they run. */
+export type AffidavitFlowStep = "id" | "generate" | "face" | "screening";
+export type AffidavitFlowMode = "generate" | "submit";
+
 /** State for affidavit form data (Step 2: generation + upload). */
 export type AffidavitType = {
     formData: {
@@ -65,8 +69,25 @@ export type AffidavitType = {
         verifiedRegistryUrl: string
         generatedPdfBlob: Blob | null // client-generated PDF before offline processing
         uploadedAffidavit: string     // base64 data URL of the signed/notarized scan
+        // Stored keys of the uploaded scan and ID card. The submission itself is not
+        // created until face verification passes, so these are held here in the meantime
+        // rather than being written straight to a row — see faceVerification.tsx.
+        affidavitKey: string
+        idCardKey: string
+    }
+    /** Where the lawyer is in the verification flow.
+     *
+     * Deliberately outside formData, for two reasons: clearFormData() runs when a flow
+     * starts and must not wipe the position it just set, and Profile.tsx renders tab
+     * panels with a bare `&&` (no keepMounted), so component-local state would drop the
+     * lawyer out of a half-finished flow every time they visited another tab. */
+    flow: {
+        open: boolean
+        step: AffidavitFlowStep
+        mode: AffidavitFlowMode
     }
     setFormData: (key: string, value: string | Blob | number | null) => void
+    setFlow: (flow: Partial<AffidavitType["flow"]>) => void
     clearFormData: () => void
 }
 

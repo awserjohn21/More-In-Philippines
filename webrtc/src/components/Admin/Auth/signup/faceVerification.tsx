@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { compressImage, IMAGE_LIMITS } from '../../../Utils/imageUtils';
 import { verifyFaces } from '../../../Utils/FaceMatch';
 import { useIdState, useAffidavitState } from '../../../States/AuthStates';
+import { createAffidavitSubmission } from '../../../Screening/affidavitApi';
 import api, { extractApiError } from '../../../Utils/apiClient';
 import axios from 'axios';
 import { API_URL } from '../../../../config/api';
@@ -37,7 +38,7 @@ const Step3: React.FC<SignupFaceProps> = ({ isExisting, onPrev, onComplete }) =>
     const [selfieSaveError, setSelfieSaveError] = useState<string | null>(null);
 
     const { formData } = useIdState((state) => state);
-    const { formData: affidavitData } = useAffidavitState((state) => state);
+    const { formData: affidavitData, setFormData: setAffidavitFormData } = useAffidavitState((state) => state);
 
     useEffect(() => {
         if (!formData.liveCheckPhoto || !formData.id) {
@@ -54,7 +55,8 @@ const Step3: React.FC<SignupFaceProps> = ({ isExisting, onPrev, onComplete }) =>
             setMatchDistance(distance);
             const passed = distance < 0.5;
             setIsfaceVerified(passed);
-            await persistSelfieResult(passed, distance);
+            // Only a passing match produces a submission — see submitAffidavit.
+            if (passed) await submitAffidavit(distance);
             setUiPhase(passed ? "success" : "failure");
         };
 
@@ -63,33 +65,49 @@ const Step3: React.FC<SignupFaceProps> = ({ isExisting, onPrev, onComplete }) =>
     }, []);
 
     /**
-     * Persists the selfie image (on a pass) and match distance to the affidavit
-     * submission so a Super Admin can review it later. Never blocks the
-     * success/failure verdict — that's already known from the comparison itself —
-     * but failures are now captured and surfaced instead of silently discarded,
-     * with a retry available (see handleRetrySave).
+     * Creates the affidavit screening submission, now that identity is established.
+     *
+     * This is deliberately the first point at which anything is persisted. The
+     * submission used to be created back in affidavitGeneration's upload step, which
+     * meant a lawyer who failed liveness or the face match still left behind a real
+     * row — one that immediately entered the Gemma screening queue, rendered as
+     * "being reviewed" on the Verification tab, and counted against the three
+     * allowed attempts (the server's cap query counts every row, unfiltered). Three
+     * failed liveness attempts locked them out of self-service entirely.
+     *
+     * A failed match therefore writes nothing at all: no row, no screening, no
+     * attempt consumed. The uploaded scan/ID keys just stay in client state.
+     *
+     * Never blocks the verdict — that is already known from the comparison itself —
+     * but a failure here is surfaced with a retry (see handleRetrySave), because
+     * without a submission id the screening step has nothing to poll.
      */
-    const persistSelfieResult = async (passed: boolean, distance: number) => {
-        if (!affidavitData.submissionId) return;
+    const submitAffidavit = async (distance: number) => {
         setSelfieSaveError(null);
         try {
-            const payload: { selfie_key?: string; face_match_distance: number } = { face_match_distance: distance };
-            if (passed) {
-                const { maxWidthPx, quality } = IMAGE_LIMITS.selfie;
-                payload.selfie_key = await compressImage(formData.liveCheckPhoto, maxWidthPx, quality);
-            }
-            await api.patch(
-                `/affidavit_screening/submissions/${affidavitData.submissionId}/selfie`,
-                payload
-            );
+            const { maxWidthPx, quality } = IMAGE_LIMITS.selfie;
+            const selfieKey = await compressImage(formData.liveCheckPhoto, maxWidthPx, quality);
+            const submission = await createAffidavitSubmission({
+                npub: affidavitData.npub || undefined,
+                affidavit_key: affidavitData.affidavitKey,
+                id_card_key: affidavitData.idCardKey,
+                full_name: affidavitData.fullName,
+                country: affidavitData.country,
+                address: affidavitData.address,
+                lawyer_registry_website: affidavitData.lawyerRegistryWebsite || undefined,
+                verified_registry_url: affidavitData.verifiedRegistryUrl || undefined,
+                selfie_key: selfieKey,
+                face_match_distance: distance,
+            });
+            setAffidavitFormData("submissionId", submission.id);
         } catch (err) {
-            console.error("[FaceVerification] failed to persist selfie result:", err);
+            console.error("[FaceVerification] failed to create submission:", err);
             setSelfieSaveError(extractApiError(err));
         }
     };
 
     const handleRetrySave = () => {
-        if (matchDistance !== null) void persistSelfieResult(isfaceVerified, matchDistance);
+        if (matchDistance !== null) void submitAffidavit(matchDistance);
     };
 
     const handleSubmit = async () => {

@@ -72,6 +72,26 @@ export const isSmiling = (expressions: faceapi.FaceExpressions): boolean => {
   return expressions.happy > 0.7;
 }
 
+export interface FaceDescriptorSample {
+  descriptor: Float32Array;
+  box: faceapi.Box;
+}
+
+/**
+ * Captures a face descriptor + bounding box from the current video frame, for
+ * same-session continuity checks (e.g. "is this still the face that passed the
+ * gesture challenge?"). Not for cross-photo identity matching — see FaceMatch.ts,
+ * which uses the full-precision nets for that.
+ */
+export const captureFaceDescriptor = async (video: HTMLVideoElement): Promise<FaceDescriptorSample | null> => {
+  const detection = await faceapi
+    .detectSingleFace(video, new faceapi.TinyFaceDetectorOptions())
+    .withFaceLandmarks(true)
+    .withFaceDescriptor();
+  if (!detection) return null;
+  return { descriptor: detection.descriptor, box: detection.detection.box };
+};
+
 export const isLookingUp = (landmarks: faceapi.FaceLandmarks68): boolean => {
   const nose = landmarks.getNose()[0];
   const leftEye = landmarks.getLeftEye();

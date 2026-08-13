@@ -11,7 +11,16 @@ import {
     isLookingRight,
     isEyebrowsRaised,
     isSmiling,
+    captureFaceDescriptor,
 } from "./LivenessUtils";
+import {
+    FlashStepColor,
+    FlashSample,
+    generateFlashSequence,
+    sampleFaceRegion,
+    scoreFlashResponse,
+    FLASH_SAMPLE_AT_MS,
+} from "./livenessFlash";
 
 // Camera expects strings — JSX labels caused TS error 2322
 export const cameraErrorMessages = {
@@ -22,6 +31,16 @@ export const cameraErrorMessages = {
 };
 
 export type LivenessPhase = "loading" | "ready" | "active" | "retry";
+
+// Max euclidean distance allowed between the descriptor captured right after
+// gestures finish and the one captured at final photo time. Same "same
+// person" threshold FaceMatch.ts already uses for photo-vs-ID matching —
+// no reason for this one to be any stricter.
+const DESCRIPTOR_CONTINUITY_THRESHOLD = 0.5;
+// Capture attempts allowed (per gesture-pass) before falling back to the
+// existing non-silent "retry" screen. Retries only re-run the descriptor +
+// flash capture step — the 3 gestures already passed are never re-asked for.
+const MAX_CONSECUTIVE_FAILURES = 3;
 
 /**
  * Runs the liveness-challenge state machine (model loading, 3 random challenges,
@@ -43,6 +62,10 @@ export function useLivenessChallenge() {
     const [image, setImage] = useState<string>("");
     const [challengeFeedback, setChallengeFeedback] = useState<"pass" | null>(null);
     const [getReadyPhase, setGetReadyPhase] = useState(false);
+    const [flashColor, setFlashColor] = useState<FlashStepColor | null>(null);
+    const [consecutiveFailures, setConsecutiveFailures] = useState(0);
+    const [retrying, setRetrying] = useState(false);
+    const flashCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
     useEffect(() => {
         const loadModels = async () => {
@@ -50,6 +73,8 @@ export function useLivenessChallenge() {
             await faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL);
             await faceapi.nets.faceLandmark68TinyNet.loadFromUri(MODEL_URL);
             await faceapi.nets.faceExpressionNet.loadFromUri(MODEL_URL);
+            // Needed for withFaceDescriptor() — the descriptor-continuity check.
+            await faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL);
         };
 
         loadModels().then(() => {
@@ -126,42 +151,156 @@ export function useLivenessChallenge() {
     useEffect(() => {
         if (!isVerified || !videoRef.current) return;
 
-        // Show a 1.5s "get ready" overlay so the user can read the hold-still
-        // instruction before the countdown begins.
-        setGetReadyPhase(true);
+        let cancelled = false;
+        const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-        let countdownInterval: ReturnType<typeof setInterval>;
-        let photoTimer: ReturnType<typeof setTimeout>;
+        // A gesture pass alone doesn't prove the same face is still in frame at
+        // capture time — someone could finish the gestures, then swap in a
+        // printed/screen photo before a blind timer fires. This pipeline closes
+        // that gap with two checks that must both pass before a photo is kept:
+        // (A) a face-descriptor comparison between "gestures just finished" and
+        // "photo captured" (same live face, not swapped), and (B) a randomized
+        // full-screen color-flash sequence whose reflected color in the face
+        // region must correlate with what was actually flashed (a static photo
+        // won't respond to the screen's light the way a real face does).
+        //
+        // A failure here doesn't mean the gestures were fake — lighting, a
+        // stray blink, or a slow webcam can trip it too. So a retry only
+        // re-runs this capture step (new baseline + a freshly randomized flash
+        // sequence), never the 3 gestures already passed, and it says so out
+        // loud via `retrying` instead of silently resetting.
+        const attemptCapture = async (): Promise<boolean> => {
+            if (!realVideoRef.current || realVideoRef.current.readyState < 2) return false;
 
-        const getReadyTimer = setTimeout(() => {
+            const baseline = await captureFaceDescriptor(realVideoRef.current);
+            if (cancelled) return true; // unmounting mid-attempt isn't a failure to report
+            if (!baseline) return false;
+
+            if (!flashCanvasRef.current) {
+                flashCanvasRef.current = document.createElement("canvas");
+            }
+            const sequence = generateFlashSequence();
+            const samples: (FlashSample | null)[] = [];
+
+            for (const step of sequence) {
+                if (cancelled) return true;
+                setFlashColor(step.color);
+                // Sample EARLY in the step — just after the colour finishes
+                // sweeping and the sensor catches up, but before the camera's
+                // auto white balance has time to cancel the colour cast. Reading
+                // at the end of the step measures AWB's correction, not the light.
+                await delay(FLASH_SAMPLE_AT_MS);
+                if (cancelled) return true;
+
+                samples.push(
+                    realVideoRef.current
+                        ? sampleFaceRegion(realVideoRef.current, baseline.box, flashCanvasRef.current, step.color)
+                        : null
+                );
+                await delay(Math.max(step.durationMs - FLASH_SAMPLE_AT_MS, 0));
+            }
+            if (cancelled) return true;
+            setFlashColor(null);
+
+            if (!realVideoRef.current || realVideoRef.current.readyState < 2) return false;
+
+            const final = await captureFaceDescriptor(realVideoRef.current);
+            const photo = videoRef.current?.takePhoto();
+            if (cancelled) return true;
+            if (!final) return false;
+
+            const continuityDistance = faceapi.euclideanDistance(baseline.descriptor, final.descriptor);
+            const flashResult = scoreFlashResponse(sequence, samples);
+            const continuityPassed = continuityDistance < DESCRIPTOR_CONTINUITY_THRESHOLD;
+
+            if (!continuityPassed || !flashResult.pass) {
+                // Which check failed is not shown to the user (it would tell an
+                // attacker what to work around) but it must be debuggable —
+                // otherwise a tuning problem is indistinguishable from a spoof.
+                // console.warn, not debug: Chrome hides verbose logs by default.
+                console.warn(
+                    "[liveness] capture rejected —",
+                    `continuity ${continuityDistance.toFixed(3)} (limit ${DESCRIPTOR_CONTINUITY_THRESHOLD}, ${continuityPassed ? "ok" : "FAILED"});`,
+                    `flash confidence ${flashResult.confidence.toFixed(2)} (${flashResult.pass ? "ok" : "FAILED"});`,
+                    `samples ${samples.filter(Boolean).length}/${samples.length}`
+                );
+                // Per-colour share deltas plus the raw channel values behind
+                // them: deltas alone can't distinguish "the screen's light never
+                // reached the face" from "the light landed but scoring rejected
+                // it". These are the numbers to tune MIN_SHARE_DELTA and
+                // FLASH_OPACITY against on real hardware.
+                console.table(
+                    flashResult.details.map((d) => ({
+                        colour: d.color,
+                        dRed: +d.dr.toFixed(4),
+                        dGreen: +d.dg.toFixed(4),
+                        dBlue: +d.db.toFixed(4),
+                        correlated: d.ok,
+                        note: d.reason ?? "",
+                    }))
+                );
+                console.table(
+                    sequence.map((step, i) => ({
+                        step: step.color,
+                        ms: Math.round(step.durationMs),
+                        rawR: samples[i] ? Math.round(samples[i]!.r) : null,
+                        rawG: samples[i] ? Math.round(samples[i]!.g) : null,
+                        rawB: samples[i] ? Math.round(samples[i]!.b) : null,
+                    }))
+                );
+                return false;
+            }
+
+            if (typeof photo === "string") {
+                setImage(photo);
+                return true;
+            }
+            // takePhoto returned an unexpected format — a capture/device glitch,
+            // not a failed check, so it doesn't count against the attempt budget.
+            setPhase("retry");
+            return true;
+        };
+
+        const runVerificationPipeline = async () => {
+            // Show a 1.5s "get ready" overlay so the user can read the hold-still
+            // instruction before verification begins.
+            setGetReadyPhase(true);
+            await delay(1500);
+            if (cancelled) return;
             setGetReadyPhase(false);
-            setCountdown(5);
 
-            countdownInterval = setInterval(() => {
-                setCountdown((prev) => {
-                    if (prev !== null && prev > 1) return prev - 1;
-                    clearInterval(countdownInterval);
-                    return 0;
-                });
-            }, 1000);
-
-            photoTimer = setTimeout(() => {
-                const photo = videoRef.current?.takePhoto();
-                if (typeof photo === "string") {
-                    setImage(photo);
-                } else {
-                    // takePhoto returned unexpected format — show mid-session retry
-                    setPhase("retry");
+            for (let attempt = 0; attempt < MAX_CONSECUTIVE_FAILURES; attempt++) {
+                if (attempt > 0) {
+                    setRetrying(true);
+                    await delay(900);
+                    if (cancelled) return;
+                    setRetrying(false);
                 }
-                setCountdown(null);
-            }, 5000);
-        }, 1500);
+
+                const succeeded = await attemptCapture();
+                if (cancelled) return;
+
+                if (succeeded) {
+                    setConsecutiveFailures(0);
+                    return;
+                }
+                setConsecutiveFailures(attempt + 1);
+            }
+
+            // Exhausted the in-session retry budget without touching the
+            // gestures — now it's the existing, non-silent "retry" screen,
+            // which resets everything (gestures included) if the user retries.
+            setFlashColor(null);
+            setPhase("retry");
+        };
+
+        runVerificationPipeline();
 
         return () => {
-            clearTimeout(getReadyTimer);
-            clearInterval(countdownInterval);
-            clearTimeout(photoTimer);
+            cancelled = true;
+            setFlashColor(null);
             setGetReadyPhase(false);
+            setRetrying(false);
             setCountdown(null);
         };
     }, [isVerified]);
@@ -176,6 +315,9 @@ export function useLivenessChallenge() {
         setCountdown(null);
         setImage("");
         setChallengeFeedback(null);
+        setFlashColor(null);
+        setConsecutiveFailures(0);
+        setRetrying(false);
         setPhase("ready");
     };
 
@@ -189,6 +331,9 @@ export function useLivenessChallenge() {
         image,
         challengeFeedback,
         getReadyPhase,
+        flashColor,
+        consecutiveFailures,
+        retrying,
         friendlyChallengeText,
         start,
         reset,

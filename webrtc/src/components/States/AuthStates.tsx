@@ -81,27 +81,38 @@ export const useSignupState = create<SignupType>((set) => ({
     clearFormData: () => set({ formData: { name: "", email: "", password: "", id: "", face: "" } })
 }))
 
+const closedAffidavitFlow = { open: false, step: "id" as const, mode: "submit" as const };
+
+const emptyAffidavitFormData = {
+    npub: "",
+    submissionId: null,
+    fullName: "",
+    country: "",
+    address: "",
+    idCardImage: "",
+    lawyerRegistryWebsite: "",
+    verifiedRegistryUrl: "",
+    generatedPdfBlob: null,
+    uploadedAffidavit: "",
+    affidavitKey: "",
+    idCardKey: "",
+};
+
 /** Zustand store for affidavit generation form (Step 2). */
 export const useAffidavitState = create<AffidavitType>((set) => ({
-    formData: {
-        npub: "",
-        submissionId: null,
-        fullName: "",
-        country: "",
-        address: "",
-        idCardImage: "",
-        lawyerRegistryWebsite: "",
-        verifiedRegistryUrl: "",
-        generatedPdfBlob: null,
-        uploadedAffidavit: "",
-    },
+    formData: { ...emptyAffidavitFormData },
+    flow: { ...closedAffidavitFlow },
     setFormData: (key, value) => set((state) => ({
         formData: {
             ...state.formData,
             [key]: value
         }
     })),
-    clearFormData: () => set({ formData: { npub: "", submissionId: null, fullName: "", country: "", address: "", idCardImage: "", lawyerRegistryWebsite: "", verifiedRegistryUrl: "", generatedPdfBlob: null, uploadedAffidavit: "" } })
+    setFlow: (flow) => set((state) => ({ flow: { ...state.flow, ...flow } })),
+    // Also closes the flow, so "clear" genuinely means clear. Safe for the one caller
+    // that starts a flow (AffidavitStatus.startFlow), which sets the position *after*
+    // clearing; accountCreation's clear wants it closed anyway.
+    clearFormData: () => set({ formData: { ...emptyAffidavitFormData }, flow: { ...closedAffidavitFlow } })
 }))
 
 /** In-memory auth store: access token only (not persisted). Used for Bearer auth and refresh. */
