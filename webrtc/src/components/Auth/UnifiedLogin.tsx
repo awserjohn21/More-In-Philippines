@@ -148,15 +148,16 @@ function UnifiedLogin() {
           component={Link}
           to="/"
           variant="outlined"
-          size="small"
-          startIcon={<ArrowBackIosNewIcon sx={{ fontSize: "0.7rem !important" }} />}
+          startIcon={<ArrowBackIosNewIcon sx={{ fontSize: "0.8rem !important" }} />}
           sx={{
             color: "inherit",
             borderColor: "rgba(255,255,255,0.35)",
             borderRadius: 5,
             textTransform: "uppercase",
-            fontSize: "0.7rem",
+            fontSize: "0.78rem",
             letterSpacing: "0.08em",
+            px: 3.5,
+            py: 1,
             "&:hover": { borderColor: "rgba(255,255,255,0.6)", bgcolor: "rgba(255,255,255,0.06)" },
           }}
         >
