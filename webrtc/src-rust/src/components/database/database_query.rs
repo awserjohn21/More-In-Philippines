@@ -1,12 +1,17 @@
 use actix_web::{web, HttpRequest, HttpResponse, Responder};
 use serde::Deserialize;
 
+use crate::components::authentication::calendar_task_guard::{
+    authorize_calendar_event_edit, validate_assignee_is_paralegal, CalendarEventOwnership,
+};
 use crate::components::authentication::global_auth::{check_auth_bearer, claims_from_req};
 use crate::components::errors::ApiError;
+use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::structs::auth::{LawyerInfo, UserInfo};
 use crate::components::structs::database::{
-    CalendarSlot, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithNpub, NewBookedSlot,
-    NewUnavailableSlot, ProBonoDocs, RoomInfo, UpdateSlotRequest,
+    AdminCalendarEvent, AdminCalendarEventsQuery, CalendarSlot, LawyerNpub, LawyerTimeSlot,
+    LawyerTimeSlotWithNpub, NewAdminEventRequest, NewBookedSlot, NewTaskAssignmentRequest,
+    NewUnavailableSlot, ProBonoDocs, RoomInfo, TaskStatusUpdateRequest, UpdateSlotRequest,
 };
 // use crate::components::authentication::global_auth::check_auth;
 
@@ -627,9 +632,11 @@ pub async fn add_unavailable_slot(
 
     // Insert the unavailable slot into calendar_events, returning its id so the frontend
     // can derive a stable Nostr `d` tag (NIP-33 replaceable event) for this slot.
+    // created_by_user_id (migration 048, NOT NULL) is the lawyer themself here -- this row
+    // is always self-created, never assigned by someone else.
     let result = sqlx::query!(
-        "INSERT INTO public.calendar_events (owner_user_id, start_time, end_time, reason, event_type, title, description)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
+        "INSERT INTO public.calendar_events (owner_user_id, created_by_user_id, start_time, end_time, reason, event_type, title, description)
+         VALUES ($1, $1, $2, $3, $4, $5, $6, $7)
          RETURNING id",
         owner_user_id,
         slot.start_time,
@@ -1283,4 +1290,344 @@ pub async fn get_all_unavailable_slots(
     all_slots.sort_by(|a, b| a.start_time.cmp(&b.start_time));
 
     Ok(HttpResponse::Ok().json(all_slots))
+}
+
+/// GET /db_api/admin/schedule/paralegal_resources — active paralegals for the Host's
+/// resource-timeline "Paralegals" view. Mirrors `get_approved_lawyers_resources`'s shape
+/// exactly so the frontend can reuse the same `{id, npub}[]` resource-row mapping.
+pub async fn get_paralegal_resources(
+    pool: web::Data<sqlx::PgPool>,
+) -> Result<HttpResponse, ApiError> {
+    let paralegals = sqlx::query_as!(
+        LawyerInfo,
+        "SELECT id, npub FROM public.users
+         WHERE is_paralegal = true AND approval_status = 'approved' AND deactivated_at IS NULL"
+    )
+    .fetch_all(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "database query failed while fetching paralegal resources");
+        ApiError::Db(e)
+    })?;
+
+    Ok(HttpResponse::Ok().json(paralegals))
+}
+
+/// POST /db_api/admin/schedule/events — a Host or Paralegal creates their own personal event
+/// (not a task assignment -- see `assign_task`). Always `event_type = 'note'`, `owner_user_id
+/// = created_by_user_id = claims.user_id` -- there is no assignee, this is the caller's own row.
+pub async fn create_admin_calendar_event(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+    body: web::Json<NewAdminEventRequest>,
+) -> Result<HttpResponse, ApiError> {
+    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
+
+    if body.end_time <= body.start_time {
+        return Err(ApiError::BadRequest(
+            "end_time must be after start_time".into(),
+        ));
+    }
+
+    let owner_id = i64::from(claims.user_id);
+    let result = sqlx::query!(
+        "INSERT INTO public.calendar_events
+            (owner_user_id, created_by_user_id, start_time, end_time, event_type, title, description)
+         VALUES ($1, $1, $2, $3, 'note', $4, $5)
+         RETURNING id",
+        owner_id,
+        body.start_time,
+        body.end_time,
+        body.title,
+        body.description
+    )
+    .fetch_one(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to create admin calendar event");
+        ApiError::Db(e)
+    })?;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "id": result.id })))
+}
+
+/// GET /db_api/admin/schedule/events?scope=own|all — the Admin Calendar's read endpoint,
+/// role-branched:
+///   - paralegal: always their own rows (self-created personal events + tasks assigned to
+///     them), regardless of the `scope` query param -- a paralegal has no legitimate reason
+///     to see another paralegal's calendar through this route.
+///   - super_admin: `scope=all` (default) returns every paralegal's rows, for the Host's
+///     "Paralegals" resource-timeline toggle; `scope=own` returns the Host's own personal
+///     events, for when the Host views their own Day/Week/Month calendar.
+pub async fn get_admin_calendar_events(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+    query: web::Query<AdminCalendarEventsQuery>,
+) -> Result<HttpResponse, ApiError> {
+    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
+    let caller_id = i64::from(claims.user_id);
+    let scope_all = query.scope.as_deref() == Some("all");
+
+    let events = if claims.role == "paralegal" || !scope_all {
+        sqlx::query_as!(
+            AdminCalendarEvent,
+            r#"SELECT id, owner_user_id, assignee_user_id, created_by_user_id, start_time,
+                      end_time, status, event_type, task_status, title, description, reason
+               FROM public.calendar_events
+               WHERE owner_user_id = $1 AND status = 'active'
+               ORDER BY start_time ASC"#,
+            caller_id
+        )
+        .fetch_all(pool.get_ref())
+        .await
+    } else {
+        sqlx::query_as!(
+            AdminCalendarEvent,
+            r#"SELECT id, owner_user_id, assignee_user_id, created_by_user_id, start_time,
+                      end_time, status, event_type, task_status, title, description, reason
+               FROM public.calendar_events
+               WHERE status = 'active'
+                 AND owner_user_id IN (SELECT id FROM public.users WHERE is_paralegal = true)
+               ORDER BY start_time ASC"#
+        )
+        .fetch_all(pool.get_ref())
+        .await
+    }
+    .map_err(|e| {
+        error!(error = ?e, "database query failed while fetching admin calendar events");
+        ApiError::Db(e)
+    })?;
+
+    Ok(HttpResponse::Ok().json(events))
+}
+
+/// POST /db_api/admin/schedule/tasks — a Host assigns a task to a paralegal.
+///
+/// `owner_user_id` is set to the assignee (not the Host) so the row lands on the paralegal's
+/// own calendar via the same `WHERE owner_user_id = claims.user_id` shape every other
+/// own-calendar query already uses.
+pub async fn assign_task(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+    body: web::Json<NewTaskAssignmentRequest>,
+) -> Result<HttpResponse, ApiError> {
+    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
+    if claims.role != "super_admin" {
+        return Err(ApiError::Forbidden("Only the Host can assign tasks".into()));
+    }
+
+    if body.end_time <= body.start_time {
+        return Err(ApiError::BadRequest(
+            "end_time must be after start_time".into(),
+        ));
+    }
+
+    validate_assignee_is_paralegal(pool.get_ref(), body.assignee_user_id).await?;
+
+    let assignee_id = i64::from(body.assignee_user_id);
+    let host_id = i64::from(claims.user_id);
+    let result = sqlx::query!(
+        "INSERT INTO public.calendar_events
+            (owner_user_id, assignee_user_id, created_by_user_id, start_time, end_time,
+             event_type, task_status, title, description)
+         VALUES ($1, $1, $2, $3, $4, 'task', 'pending', $5, $6)
+         RETURNING id",
+        assignee_id,
+        host_id,
+        body.start_time,
+        body.end_time,
+        body.title,
+        body.description
+    )
+    .fetch_one(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to assign task");
+        ApiError::Db(e)
+    })?;
+
+    log_event(
+        pool.get_ref(),
+        LogEventParams {
+            category: "other",
+            event_type: "calendar_task.assigned",
+            severity: "info",
+            actor_user_id: Some(claims.user_id),
+            actor_npub: None,
+            actor_role: Some(claims.role.as_str()),
+            message: "Host assigned a task to a paralegal",
+            details: Some(serde_json::json!({
+                "task_id": result.id,
+                "assignee_user_id": body.assignee_user_id,
+            })),
+        },
+    )
+    .await;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "id": result.id })))
+}
+
+/// PATCH /db_api/admin/schedule/events/{id} — edits title/time/description on an Admin
+/// Calendar row. Deliberately excludes `task_status` (see `update_task_status`) so the
+/// who-can-do-what boundary stays explicit at the route level rather than buried in
+/// conditional field logic. Authorization: a paralegal may edit only their own non-task
+/// rows; a Host may edit only a task they created (see `authorize_calendar_event_edit`).
+pub async fn update_admin_calendar_event(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+    event_id: web::Path<i64>,
+    body: web::Json<UpdateSlotRequest>,
+) -> Result<HttpResponse, ApiError> {
+    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
+
+    if body.start_time.is_none()
+        && body.end_time.is_none()
+        && body.title.is_none()
+        && body.description.is_none()
+    {
+        return Err(ApiError::BadRequest(
+            "No fields to update. Provide at least one of start_time, end_time, title, description.".into(),
+        ));
+    }
+
+    let existing = authorize_calendar_event_edit(pool.get_ref(), &claims, *event_id).await?;
+
+    let effective_start = body.start_time.unwrap_or(existing.start_time);
+    let effective_end = body.end_time.unwrap_or(existing.end_time);
+    if effective_end <= effective_start {
+        return Err(ApiError::BadRequest(
+            "end_time must be after start_time".into(),
+        ));
+    }
+
+    sqlx::query!(
+        "UPDATE public.calendar_events
+         SET start_time = $1,
+             end_time = $2,
+             title = COALESCE($3, title),
+             description = COALESCE($4, description),
+             updated_at = now()
+         WHERE id = $5",
+        effective_start,
+        effective_end,
+        body.title,
+        body.description,
+        *event_id
+    )
+    .execute(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to update admin calendar event");
+        ApiError::Db(e)
+    })?;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))
+}
+
+/// DELETE /db_api/admin/schedule/events/{id} — soft-deletes (cancels) an Admin Calendar row.
+/// Same authorization rule and soft-delete-not-hard-delete pattern as `update_admin_calendar_event`
+/// / `cancel_unavailable_slot`, preserving history for audit.
+pub async fn delete_admin_calendar_event(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+    event_id: web::Path<i64>,
+) -> Result<HttpResponse, ApiError> {
+    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
+
+    let existing = authorize_calendar_event_edit(pool.get_ref(), &claims, *event_id).await?;
+
+    sqlx::query!(
+        "UPDATE public.calendar_events SET status = 'cancelled', updated_at = now() WHERE id = $1",
+        *event_id
+    )
+    .execute(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to cancel admin calendar event");
+        ApiError::Db(e)
+    })?;
+
+    log_event(
+        pool.get_ref(),
+        LogEventParams {
+            category: "other",
+            event_type: "calendar_task.deleted",
+            severity: "info",
+            actor_user_id: Some(claims.user_id),
+            actor_npub: None,
+            actor_role: Some(claims.role.as_str()),
+            message: "Admin calendar event cancelled",
+            details: Some(serde_json::json!({
+                "event_id": *event_id,
+                "event_type": existing.event_type,
+            })),
+        },
+    )
+    .await;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))
+}
+
+/// PATCH /db_api/admin/schedule/events/{id}/status — moves a task through
+/// pending/in_progress/done. Allowed for the assignee (moving their own task) or the Host
+/// who created it (override/close). Not applicable to non-task rows.
+pub async fn update_task_status(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+    event_id: web::Path<i64>,
+    body: web::Json<TaskStatusUpdateRequest>,
+) -> Result<HttpResponse, ApiError> {
+    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
+
+    if !matches!(
+        body.task_status.as_str(),
+        "pending" | "in_progress" | "done"
+    ) {
+        return Err(ApiError::BadRequest(
+            "Invalid task_status. Must be 'pending', 'in_progress', or 'done'.".into(),
+        ));
+    }
+
+    let row = sqlx::query_as!(
+        CalendarEventOwnership,
+        r#"SELECT owner_user_id, assignee_user_id, created_by_user_id, event_type,
+                  start_time, end_time
+           FROM public.calendar_events
+           WHERE id = $1 AND status = 'active'"#,
+        *event_id
+    )
+    .fetch_optional(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to load task for status update");
+        ApiError::Db(e)
+    })?
+    .ok_or_else(|| ApiError::NotFound("Calendar event not found".into()))?;
+
+    if row.event_type != "task" {
+        return Err(ApiError::BadRequest(
+            "task_status only applies to task events".into(),
+        ));
+    }
+
+    let caller_id = i64::from(claims.user_id);
+    let is_assignee = row.assignee_user_id == Some(caller_id);
+    let is_creator_host = claims.role == "super_admin" && row.created_by_user_id == caller_id;
+    if !is_assignee && !is_creator_host {
+        return Err(ApiError::NotFound("Calendar event not found".into()));
+    }
+
+    sqlx::query!(
+        "UPDATE public.calendar_events SET task_status = $1, updated_at = now() WHERE id = $2",
+        body.task_status,
+        *event_id
+    )
+    .execute(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to update task status");
+        ApiError::Db(e)
+    })?;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))
 }

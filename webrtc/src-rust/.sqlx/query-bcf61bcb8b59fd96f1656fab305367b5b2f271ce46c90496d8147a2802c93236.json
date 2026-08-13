@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE support_tickets SET\n            github_delivery_status = 'failed',\n            github_next_attempt_at = NOW() + ($1 || ' seconds')::interval,\n            github_last_error = $2\n         WHERE id = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bcf61bcb8b59fd96f1656fab305367b5b2f271ce46c90496d8147a2802c93236"
+}

@@ -206,19 +206,6 @@ async fn resolve_document_access(
             || tab_decision(Some(tab_cache), &claims.role, "lawyers"));
     }
 
-    if let Some(row) = sqlx::query!(
-        "SELECT tech_admin_id FROM tech_admin_submissions
-         WHERE id_card_key = $1 OR selfie_key = $1",
-        key
-    )
-    .fetch_optional(pool)
-    .await?
-    {
-        return Ok(row.tech_admin_id == Some(claims.user_id)
-            || claims.role == "super_admin"
-            || (claims.role == "tech_admin" && claims.is_head));
-    }
-
     // Pro-bono docs: no dedicated tab_key exists for this yet, so paralegal access is a
     // direct role check rather than `tab_decision` — unlike `certifications`/`lawyers`
     // below, this isn't Host-toggleable via the tab permissions matrix.

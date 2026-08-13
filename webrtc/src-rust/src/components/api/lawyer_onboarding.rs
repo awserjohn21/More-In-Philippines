@@ -291,11 +291,11 @@ pub async fn approve_lawyer(
 /// reject) — firm-wide vetting is their job; erasing accounts is not.
 ///
 /// Delegates to `account_lifecycle::hard_delete_account`, which refuses (409
-/// `ACCOUNT_HAS_HISTORY`) when the lawyer filed or was assigned support tickets, and otherwise
-/// lets migration 022's cascades remove everything the account owns. The previous version
-/// hand-deleted the `rooms` row and asserted every other FK was already CASCADE or SET NULL;
-/// that was true when written but stopped being true once migrations 007–013 landed the
-/// `NO ACTION` FKs, at which point this handler became just as broken as `delete_tech_admin`.
+/// `ACCOUNT_HAS_HISTORY`) when the lawyer filed a support ticket, and otherwise lets migration
+/// 022's cascades remove everything the account owns. The previous version hand-deleted the
+/// `rooms` row and asserted every other FK was already CASCADE or SET NULL; that was true when
+/// written but stopped being true once migrations 007–013 landed the `NO ACTION` FKs, at which
+/// point this handler was silently broken until 022 fixed it.
 pub async fn delete_lawyer(
     req: HttpRequest,
     pool: web::Data<PgPool>,
@@ -321,10 +321,7 @@ pub async fn delete_lawyer(
     })?
     .ok_or_else(|| ApiError::NotFound("User not found".into()))?;
 
-    // Lawyers have no Head concept, so this only ever exercises the self-removal half of the
-    // shared guard -- `target_is_head: false` keeps this call site consistent with the other
-    // two removal paths rather than duplicating the self-check inline.
-    check_removal_guards(row.id, claims.user_id, false)?;
+    check_removal_guards(row.id, claims.user_id)?;
 
     hard_delete_account(pool.get_ref(), row.id, &npub, &claims).await?;
 

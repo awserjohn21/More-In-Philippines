@@ -1,10 +1,11 @@
 /**
- * Silent re-authentication for the three Host personas, using the nsec kept in localStorage.
+ * Silent re-authentication for the Host personas, using the nsec kept in localStorage.
  *
  * These roles can't use `POST /api/login/refresh` yet (it only accepts `X-Auth-Context` of
  * `lawyer` or `client`), so when their access token expires `ProtectedRoute` re-runs a full
- * challenge-response in the background instead of bouncing them to a login page. Replaces three
- * byte-identical files that differed only in the role string and endpoint.
+ * challenge-response in the background instead of bouncing them to a login page. Replaces
+ * byte-identical files that differed only in the role string and endpoint. (Originally three
+ * personas -- Tech Admin was removed in issue #272 / AD-100.)
  *
  * Two properties worth preserving:
  *
@@ -22,11 +23,10 @@ import { API_URL } from "../../config/api";
 import { getNamespacedAccountInfo } from "./AuthContext";
 import { performNostrLogin, signerFromNsec } from "./nostrLogin";
 
-export type SilentRole = "super_admin" | "tech_admin" | "paralegal";
+export type SilentRole = "super_admin" | "paralegal";
 
 const ENDPOINTS: Record<SilentRole, string> = {
   super_admin: "/api/login/verify_super_admin",
-  tech_admin: "/api/login/verify_tech_admin",
   paralegal: "/api/login/verify_paralegal",
 };
 
@@ -35,9 +35,10 @@ const ENDPOINTS: Record<SilentRole, string> = {
  * the server keeps one challenge per npub, so the second request would overwrite the first and
  * both would fail.
  *
- * Keyed by role rather than a single module-level boolean: the three separate files each had
- * their own flag, so the guard was per-role by accident. A shared boolean would be a
- * regression, blocking a legitimate concurrent re-auth for a different persona.
+ * Keyed by role rather than a single module-level boolean: the separate per-role files this
+ * module replaced each had their own flag, so the guard was per-role by accident. A shared
+ * boolean would be a regression, blocking a legitimate concurrent re-auth for a different
+ * persona.
  */
 const inProgress = new Set<SilentRole>();
 

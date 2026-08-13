@@ -1,7 +1,6 @@
-//! Paralegal authentication: Nostr challenge-response login only. Unlike Tech Admin,
-//! Paralegal accounts are never self-registered -- they exist only via
-//! `POST /api/invites/redeem` (see `api::user_invites`), so there is no signup handler here
-//! and no "head" concept (mirrors Tech Admin login minus `create_jwt_with_head`).
+//! Paralegal authentication: Nostr challenge-response login only. Paralegal accounts are never
+//! self-registered -- they exist only via `POST /api/invites/redeem` (see `api::user_invites`),
+//! so there is no signup handler here.
 
 use actix_web::{web, HttpResponse};
 

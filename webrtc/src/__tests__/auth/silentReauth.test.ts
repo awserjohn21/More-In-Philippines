@@ -31,7 +31,7 @@ describe("silentLogin", () => {
   });
 
   it("re-signs with the stored nsec and returns the new session on success", async () => {
-    setNamespacedAccountInfo("tech_admin", { nsec: "nsec1secret" });
+    setNamespacedAccountInfo("paralegal", { nsec: "nsec1secret" });
     mockPerformNostrLogin.mockResolvedValue({
       status: "ok",
       token: "fresh-token",
@@ -39,7 +39,7 @@ describe("silentLogin", () => {
       approval_status: "approved",
     });
 
-    const result = await silentLogin("tech_admin");
+    const result = await silentLogin("paralegal");
 
     expect(result).toEqual({
       token: "fresh-token",
@@ -48,7 +48,7 @@ describe("silentLogin", () => {
     });
     expect(mockPerformNostrLogin).toHaveBeenCalledTimes(1);
     const call = mockPerformNostrLogin.mock.calls[0][0];
-    expect(call.endpoint).toContain("/api/login/verify_tech_admin");
+    expect(call.endpoint).toContain("/api/login/verify_paralegal");
     // Must use a client that bypasses apiClient's 401 interceptor, or a failed re-auth would
     // recurse into another refresh attempt.
     expect(call.http).not.toBe(undefined);
@@ -72,7 +72,7 @@ describe("silentLogin", () => {
 
   it("guards concurrent re-auth per role, not globally", async () => {
     setNamespacedAccountInfo("super_admin", { nsec: "nsec1secret" });
-    setNamespacedAccountInfo("tech_admin", { nsec: "nsec1secret" });
+    setNamespacedAccountInfo("paralegal", { nsec: "nsec1secret" });
 
     let resolveSuperAdmin: (v: unknown) => void;
     mockPerformNostrLogin.mockImplementationOnce(
@@ -83,7 +83,7 @@ describe("silentLogin", () => {
     );
     mockPerformNostrLogin.mockResolvedValueOnce({
       status: "ok",
-      token: "tech-admin-token",
+      token: "paralegal-token",
       npub: "npub1abc",
       approval_status: "approved",
     });
@@ -91,9 +91,9 @@ describe("silentLogin", () => {
     const superAdminPromise = silentLogin("super_admin");
     // A concurrent re-auth for a *different* role must proceed rather than being blocked by
     // the in-flight super_admin call — the guard used to be one shared boolean by accident of
-    // the three original files being separate modules.
-    const techAdminResult = await silentLogin("tech_admin");
-    expect(techAdminResult?.token).toBe("tech-admin-token");
+    // the original per-role files being separate modules.
+    const paralegalResult = await silentLogin("paralegal");
+    expect(paralegalResult?.token).toBe("paralegal-token");
 
     resolveSuperAdmin!({ status: "ok", token: "super-admin-token", npub: "npub1abc" });
     const superAdminResult = await superAdminPromise;

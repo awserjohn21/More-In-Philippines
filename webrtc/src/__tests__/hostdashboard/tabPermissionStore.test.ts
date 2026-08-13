@@ -36,14 +36,14 @@ describe('useTabPermissionState', () => {
   });
 
   it('filters out a tab key outside the ceiling for the active role even if the server returns it', async () => {
-    setActiveAuthContext('tech_admin');
+    setActiveAuthContext('paralegal');
     // `accounts` is super_admin-only under TAB_ELIGIBILITY -- a stale/tampered server response
-    // including it for tech_admin must never leak into the client-visible tabKeys.
-    mockedApi.get.mockResolvedValue({ data: { tab_keys: ['tickets', 'accounts'] } });
+    // including it for paralegal must never leak into the client-visible tabKeys.
+    mockedApi.get.mockResolvedValue({ data: { tab_keys: ['lawyers', 'accounts'] } });
 
     await useTabPermissionState.getState().load();
 
-    expect(useTabPermissionState.getState().tabKeys).toEqual(['tickets']);
+    expect(useTabPermissionState.getState().tabKeys).toEqual(['lawyers']);
   });
 
   it('does not fire a second request while one is already in flight', async () => {

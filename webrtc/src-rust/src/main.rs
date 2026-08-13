@@ -41,16 +41,9 @@ use crate::components::api::lawyer_onboarding::{
 use crate::components::api::superadmin_screening::{
     approve_screening, get_screening, list_screenings, reject_screening,
 };
-use crate::components::api::support_tickets::{
-    claim_ticket, create_ticket, escalate_ticket, get_escalation_history, get_ticket, list_tickets,
-    reassign_ticket, resolve_ticket, unclaim_ticket, update_ticket_due_date,
-};
+use crate::components::api::support_tickets::create_ticket;
 use crate::components::api::tab_permissions::{
     get_my_tab_permissions, get_tab_permissions, update_tab_permissions,
-};
-use crate::components::api::tech_admin_onboarding::{
-    approve_tech_admin, delete_tech_admin, get_tech_admin_detail, list_pending_tech_admins,
-    list_tech_admins, reject_tech_admin, set_head_tech_admin,
 };
 use crate::components::api::user_invites::{
     create_invite, get_invite, list_invites, redeem_invite, revoke_invite,
@@ -70,7 +63,6 @@ use crate::components::authentication::super_admin_auth::{
 use crate::components::authentication::tab_guard::{
     require_tab_certifications, require_tab_lawyers, require_tab_schedule,
 };
-use crate::components::authentication::tech_admin_auth::verify_tech_admin_login;
 use crate::components::authentication::unified_auth::verify_unified_login;
 
 use crate::components::api::affidavit_screening::{
@@ -84,23 +76,31 @@ use crate::components::database::database_admin::{
     approve_request, fetch_approvals, get_data, get_user_info, get_user_room, reject_request,
 };
 use crate::components::database::database_query::{
-    add_booked_slot, add_unavailable_slot, cancel_unavailable_slot, confirm_booking,
-    decline_booking, get_all_unavailable_slots, get_approved_lawyers_resources, get_booking_by_id,
-    get_lawyer_unavailable_slots, get_lawyers, get_my_bookings, get_my_unavailable_slots,
-    get_rooms, get_user_bookings_from_a_lawyer, get_users_table, join_room, leave_room,
-    log_location, release_slot, reserve_slot, store_probono_docs, update_unavailable_slot,
+    add_booked_slot, add_unavailable_slot, assign_task, cancel_unavailable_slot, confirm_booking,
+    create_admin_calendar_event, decline_booking, delete_admin_calendar_event,
+    get_admin_calendar_events, get_all_unavailable_slots, get_approved_lawyers_resources,
+    get_booking_by_id, get_lawyer_unavailable_slots, get_lawyers, get_my_bookings,
+    get_my_unavailable_slots, get_paralegal_resources, get_rooms, get_user_bookings_from_a_lawyer,
+    get_users_table, join_room, leave_room, log_location, release_slot, reserve_slot,
+    store_probono_docs, update_admin_calendar_event, update_task_status, update_unavailable_slot,
 };
 
 use crate::components::api::aws::{
     get_geocode_address, get_pro_bono_upload_url, get_upload_url, sign_url,
 };
+use crate::components::api::host_github_config::{
+    get_host_github_config, update_host_github_config,
+};
 use crate::components::services::affidavit_processor::start_affidavit_worker;
 use crate::components::services::approval_cache::ApprovalCache;
+use crate::components::services::github_issue_outbox::start_github_issue_outbox_worker;
+use crate::components::services::host_github_config_cache::{
+    start_host_github_config_refresher, HostGithubConfigCache,
+};
 use crate::components::services::log_ring_buffer;
 use crate::components::services::screening_inference::GemmaOnnxClient;
 use crate::components::services::screening_processor::start_screening_worker;
 use crate::components::services::tab_access_cache::{start_tab_access_refresher, TabAccessCache};
-use crate::components::services::ticket_sla_worker::start_sla_worker;
 
 /// Health check endpoint. Returns 200 with body "ok".
 /// Used by the docker-compose backend healthcheck (`curl /health`) to gate startup.
@@ -246,9 +246,26 @@ async fn main() -> std::io::Result<()> {
         }
     }
 
-    // Ticket SLA flagging worker — visual-only, no external client to load, so it's
-    // unconditional unlike the ML workers above.
-    start_sla_worker(pool.clone());
+    // In-memory snapshot of the singleton `host_github_config` row -- the Host's own
+    // dashboard-configured GitHub repo/token for operationally-targeted tickets. Built once
+    // here, same "fail fast on a real DB error, but an unconfigured repo is a normal state"
+    // posture as `TabAccessCache` above. Reload failure on a missing/unset config is expected
+    // (a fresh deployment hasn't configured this yet) -- only a genuine `sqlx::Error` panics.
+    let host_github_config_cache = web::Data::new(HostGithubConfigCache::new());
+    host_github_config_cache
+        .reload(&pool)
+        .await
+        .expect("failed to load host_github_config into the cache");
+    start_host_github_config_refresher(host_github_config_cache.clone(), pool.clone());
+
+    // GitHub issue outbox worker: files every support ticket as a GitHub issue in the
+    // background, routing each one to either the maintainer repo (env-configured) or this
+    // deployment's Host repo (`host_github_config_cache`, dashboard-configured) based on the
+    // ticket's `target_repo`. Runs unconditionally now -- unlike before the maintainer/host
+    // split, it no longer self-disables when the maintainer env vars are unset, since it still
+    // needs to service Host-targeted tickets either way; each row resolves its own config at
+    // delivery time and stays `pending` if that one isn't configured yet.
+    start_github_issue_outbox_worker(pool.clone(), host_github_config_cache.clone());
 
     // In-memory snapshot of `persona_tab_permissions`, backing the `tab_decision` authorization
     // check. Built ONCE here (not inside the app factory) and cloned as an `Arc` into every
@@ -347,6 +364,7 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::new(chat_key.clone()))
             .app_data(web::Data::new(pool.clone()))
             .app_data(tab_access_cache.clone())
+            .app_data(host_github_config_cache.clone())
             .app_data(approval_cache.clone())
             // Raised from the 2 MB default to accommodate base64-encoded ticket-escalation
             // screenshots stored directly in PostgreSQL (support_tickets.rs, up to
@@ -413,7 +431,7 @@ async fn main() -> std::io::Result<()> {
                     // Lawyer Onboarding ("Investigation of Lawyer", including affidavit review,
                     // which is part of this same detail view). Gated by the `lawyers` tab
                     // authorization matrix (persona_tab_permissions), bounded by the
-                    // super_admin/tech_admin/paralegal ceiling -- see
+                    // super_admin/paralegal ceiling -- see
                     // `authentication::tab_guard::tab_decision`. This is a REAL authorization
                     // boundary, not merely sidebar visibility.
                     .service(
@@ -485,12 +503,21 @@ async fn main() -> std::io::Result<()> {
                             .route("", web::get().to(get_tab_permissions))
                             .route("", web::put().to(update_tab_permissions)),
                     )
+                    // Host-editable GitHub integration config for operational (Host-targeted)
+                    // ticket routing -- see services::host_github_config_cache.
+                    .service(
+                        web::scope("/superadmin/host_github_config")
+                            .wrap(from_fn(require_super_admin_role))
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("", web::get().to(get_host_github_config))
+                            .route("", web::put().to(update_host_github_config)),
+                    )
                     .service(
                         web::resource("/tab_permissions/me")
                             .wrap(from_fn(bearer_auth_middleware))
                             .route(web::get().to(get_my_tab_permissions)),
                     )
-                    // Structured audit log (gated tech_admin/super_admin inline in the handler)
+                    // Structured audit log (gated paralegal/super_admin inline in the handler)
                     .service(
                         web::resource("/audit_logs")
                             .wrap(from_fn(bearer_auth_middleware))
@@ -547,13 +574,7 @@ async fn main() -> std::io::Result<()> {
                         "/login/verify_super_admin",
                         web::post().to(verify_super_admin_login),
                     )
-                    // Tech Admin Authentication — self-registration removed; account
-                    // creation is invite-only via POST /api/invites/redeem.
-                    .route(
-                        "/login/verify_tech_admin",
-                        web::post().to(verify_tech_admin_login),
-                    )
-                    // Paralegal Authentication — invite-only, same as Tech Admin.
+                    // Paralegal Authentication — invite-only via POST /api/invites/redeem.
                     .route(
                         "/login/verify_paralegal",
                         web::post().to(verify_paralegal_login),
@@ -584,56 +605,17 @@ async fn main() -> std::io::Result<()> {
                     // AI Chat
                     .route("/ai_chat", web::post().to(handle_chat))
                     .route("/log_location", web::post().to(log_location)) // intentional: doc comment says no auth required
-                    // Tech Admin — Onboarding review, roster, Head handoff
-                    // Protected routes (require a valid Bearer token, enforced by middleware);
-                    // per-route role checks (tech_admin/head/super_admin) still happen inline in the handlers.
-                    // Nested inside this /api scope (not a sibling) — actix tries services in
-                    // registration order and a Scope claims any request matching its prefix, so a
-                    // sibling "/api/techadmin" scope registered after this one would never be reached.
-                    .service(
-                        web::scope("/techadmin")
-                            .wrap(from_fn(bearer_auth_middleware))
-                            .route("/pending", web::get().to(list_pending_tech_admins))
-                            .route(
-                                "/pending/{npub}/approve",
-                                web::post().to(approve_tech_admin),
-                            )
-                            .route("/pending/{npub}/reject", web::post().to(reject_tech_admin))
-                            .route(
-                                "/pending/{npub}/delete",
-                                web::delete().to(delete_tech_admin),
-                            )
-                            .route("/pending/{npub}", web::get().to(get_tech_admin_detail))
-                            .route("/roster", web::get().to(list_tech_admins))
-                            .route("/{npub}/set-head", web::post().to(set_head_tech_admin)),
-                    )
-                    // Support Tickets
-                    // Protected routes (require a valid Bearer token, enforced by middleware);
-                    // per-route role checks (lawyer/tech_admin/head/super_admin) still happen inline in the handlers.
-                    // Rate-limited: universal escalation (Part 7) opens create_ticket to every
-                    // authenticated role, so this scope needs a flood guard it didn't need
-                    // while filing was lawyer/super_admin only.
+                    // Support Tickets — filing only. There is no more in-platform board
+                    // (claim/unclaim/resolve/reassign/escalate/due-date) or Tech Admin role to
+                    // operate it (issue #272 / AD-100); every ticket is filed as a GitHub issue
+                    // in the background by `services::github_issue_outbox`. Rate-limited:
+                    // universal escalation opens create_ticket to every authenticated role, so
+                    // this scope needs a flood guard.
                     .service(
                         web::scope("/tickets")
                             .wrap(Governor::new(&ticket_governor_conf))
                             .wrap(from_fn(bearer_auth_middleware))
-                            .route("", web::post().to(create_ticket))
-                            .route("", web::get().to(list_tickets))
-                            // `\d+` constraint: actix path segments never match across `/`, so
-                            // this cannot shadow "/{id}/claim" et al. regardless of registration
-                            // order — the constraint just keeps a non-numeric id a clean JSON
-                            // 404 instead of actix's plain-text Path-extractor 400.
-                            .route("/{id:\\d+}", web::get().to(get_ticket))
-                            .route("/{id}/claim", web::post().to(claim_ticket))
-                            .route("/{id}/unclaim", web::post().to(unclaim_ticket))
-                            .route("/{id}/resolve", web::post().to(resolve_ticket))
-                            .route("/{id}/reassign", web::post().to(reassign_ticket))
-                            .route("/{id}/escalate", web::post().to(escalate_ticket))
-                            .route("/{id}/due-date", web::patch().to(update_ticket_due_date))
-                            .route(
-                                "/{id}/escalation-history",
-                                web::get().to(get_escalation_history),
-                            ),
+                            .route("", web::post().to(create_ticket)),
                     ),
             )
             // NOTE: the top-level `/sign_lawyer` route (a second, unauthenticated
@@ -665,12 +647,59 @@ async fn main() -> std::io::Result<()> {
                             )
                             .service(
                                 // Backs the `schedule` tab -- gated by the tab authorization
-                                // matrix, bounded by the ceiling (see `tab_guard`).
+                                // matrix, bounded by the ceiling (see `tab_guard`). The
+                                // `/schedule/*` sub-scope backs the Admin Calendar (Host
+                                // events/task-assignment, Paralegal own-calendar/task-status) --
+                                // within-tab authorization for those (who can edit/delete which
+                                // row) is enforced per-handler by `calendar_task_guard`, since
+                                // `require_tab_schedule` only answers "is this role on this tab
+                                // at all", not "can this caller touch this specific row".
                                 web::scope("/admin")
                                     .wrap(from_fn(require_tab_schedule))
                                     .route(
                                         "/all_unavailable_slots",
                                         web::get().to(get_all_unavailable_slots),
+                                    )
+                                    .service(
+                                        web::scope("/schedule")
+                                            .route(
+                                                "/paralegal_resources",
+                                                web::get().to(get_paralegal_resources),
+                                            )
+                                            // GET and POST on the same literal path must share
+                                            // one `web::resource` — two separate `.route()`
+                                            // calls on an identical path register as two
+                                            // distinct resources, and actix's router matches
+                                            // path before method, so the second registration
+                                            // would shadow the first rather than adding a method.
+                                            .service(
+                                                web::resource("/events")
+                                                    .route(web::get().to(get_admin_calendar_events))
+                                                    .route(
+                                                        web::post().to(create_admin_calendar_event),
+                                                    ),
+                                            )
+                                            .route("/tasks", web::post().to(assign_task))
+                                            .service(
+                                                web::scope("/events/{id}")
+                                                    .service(
+                                                        web::resource("")
+                                                            .route(
+                                                                web::patch().to(
+                                                                    update_admin_calendar_event,
+                                                                ),
+                                                            )
+                                                            .route(
+                                                                web::delete().to(
+                                                                    delete_admin_calendar_event,
+                                                                ),
+                                                            ),
+                                                    )
+                                                    .route(
+                                                        "/status",
+                                                        web::patch().to(update_task_status),
+                                                    ),
+                                            ),
                                     ),
                             )
                             // Bookings — full route inventory (recorded per review request):

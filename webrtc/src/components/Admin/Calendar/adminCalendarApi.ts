@@ -1,0 +1,71 @@
+import api from "../../Utils/apiClient";
+
+/** A row from `GET /db_api/admin/schedule/events` — see `AdminCalendarEvent` (Rust). */
+export interface AdminCalendarEventResponse {
+  id: number;
+  owner_user_id: number;
+  assignee_user_id: number | null;
+  created_by_user_id: number;
+  start_time: string;
+  end_time: string;
+  status: "active" | "cancelled";
+  event_type: "unavailable" | "note" | "task";
+  task_status: "pending" | "in_progress" | "done" | null;
+  title: string | null;
+  description: string | null;
+  reason: string | null;
+}
+
+export type TaskStatus = "pending" | "in_progress" | "done";
+
+export async function fetchAdminCalendarEvents(scope: "own" | "all"): Promise<AdminCalendarEventResponse[]> {
+  const { data } = await api.get<AdminCalendarEventResponse[]>("/db_api/admin/schedule/events", {
+    params: { scope },
+  });
+  return data;
+}
+
+export interface NewOwnEventBody {
+  start_time: string;
+  end_time: string;
+  title: string;
+  description?: string;
+}
+
+/** Host or Paralegal creating their own personal event (not a task assignment). */
+export async function createOwnEvent(body: NewOwnEventBody): Promise<{ id: number }> {
+  const { data } = await api.post<{ id: number }>("/db_api/admin/schedule/events", body);
+  return data;
+}
+
+export interface AssignTaskBody {
+  assignee_user_id: number;
+  start_time: string;
+  end_time: string;
+  title: string;
+  description?: string;
+}
+
+export async function assignTask(body: AssignTaskBody): Promise<{ id: number }> {
+  const { data } = await api.post<{ id: number }>("/db_api/admin/schedule/tasks", body);
+  return data;
+}
+
+export interface UpdateAdminCalendarEventBody {
+  start_time?: string;
+  end_time?: string;
+  title?: string;
+  description?: string;
+}
+
+export async function updateAdminCalendarEvent(id: number, body: UpdateAdminCalendarEventBody): Promise<void> {
+  await api.patch(`/db_api/admin/schedule/events/${id}`, body);
+}
+
+export async function deleteAdminCalendarEvent(id: number): Promise<void> {
+  await api.delete(`/db_api/admin/schedule/events/${id}`);
+}
+
+export async function updateTaskStatus(id: number, task_status: TaskStatus): Promise<void> {
+  await api.patch(`/db_api/admin/schedule/events/${id}/status`, { task_status });
+}

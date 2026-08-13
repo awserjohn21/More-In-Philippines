@@ -24,17 +24,9 @@ jest.mock('../../components/SuperAdmin/IndigencyScreening/PendingScreeningsList'
   __esModule: true,
   default: () => <div>Indigency Screening pane</div>,
 }));
-jest.mock('../../components/TechAdmin/TechAdminDashboard', () => ({
-  __esModule: true,
-  default: () => <div>Tickets pane</div>,
-}));
-jest.mock('../../components/Admin/Calendar/LawyerScheduleOverview', () => ({
+jest.mock('../../components/Admin/Calendar/AdminCalendar', () => ({
   __esModule: true,
   default: () => <div>Schedule pane</div>,
-}));
-jest.mock('../../components/TechAdmin/TicketDeadlineCalendar', () => ({
-  __esModule: true,
-  default: () => <div>Calendar pane</div>,
 }));
 jest.mock('../../components/SuperAdmin/Accounts/CreateInvitePage', () => ({
   __esModule: true,

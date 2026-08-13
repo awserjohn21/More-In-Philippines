@@ -1,5 +1,6 @@
 //! Authentication: signup, JWT (create/verify/refresh), challenge, Nostr signature verification, lawyer/client login, ID verification.
 
+pub mod calendar_task_guard;
 pub mod chat_auth;
 pub mod client_auth;
 pub mod global_auth;
@@ -7,5 +8,4 @@ pub mod lawyer_auth;
 pub mod paralegal_auth;
 pub mod super_admin_auth;
 pub mod tab_guard;
-pub mod tech_admin_auth;
 pub mod unified_auth;

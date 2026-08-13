@@ -170,10 +170,6 @@ pub struct Claims {
     pub token_type: String,
     /// Unique identifier for the token.
     pub jti: Option<String>,
-    /// Whether the subject is the Head Tech Admin. Defaults to `false` on deserialization
-    /// so tokens issued before this field existed still decode.
-    #[serde(default)]
-    pub is_head: bool,
     /// Snapshot of `users.approval_status` ('pending' | 'approved' | 'rejected') at the
     /// time the token was minted. This is advisory, not a security boundary: it can go
     /// stale between issuance and expiry if approval changes mid-session. Only
@@ -203,8 +199,6 @@ pub struct LoginUserRow {
     pub npub: String,
     pub is_lawyer: bool,
     pub is_super_admin: bool,
-    pub is_tech_admin: bool,
-    pub is_head_tech_admin: bool,
     pub is_paralegal: bool,
     pub approval_status: String,
     pub rejection_feedback: Option<String>,

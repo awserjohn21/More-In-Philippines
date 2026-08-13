@@ -22,7 +22,7 @@ interface TabPermissionRow {
 /** The two roles this editor can actually configure. `super_admin` is rendered as a read-only
  * "Always" indicator (see CONFIGURABLE_ROLES's absence of it) -- it's eligible for every tab
  * and the server rejects disabling it, so a checkbox there would be permanently dead. */
-const CONFIGURABLE_ROLES: readonly AuthContextRole[] = ["tech_admin", "paralegal"];
+const CONFIGURABLE_ROLES: readonly AuthContextRole[] = ["paralegal"];
 
 type Matrix = Record<TabKey, Partial<Record<AuthContextRole, boolean>>>;
 type EligibleMap = Record<TabKey, Partial<Record<AuthContextRole, boolean>>>;
@@ -141,7 +141,6 @@ function TabPermissionsEditor() {
             <TableRow>
               <TableCell>Tab</TableCell>
               <TableCell align="center">Super Admin</TableCell>
-              <TableCell align="center">Tech Admin</TableCell>
               <TableCell align="center">Paralegal</TableCell>
             </TableRow>
           </TableHead>

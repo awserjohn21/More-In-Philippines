@@ -26,7 +26,7 @@ use crate::components::services::badge_generator::generate_badge_image;
 
 /// The closed set of badge types, mirrored by the DB
 /// `account_badges_badge_type_check` constraint. Validated before any insert.
-pub const VALID_BADGE_TYPES: &[&str] = &["lawyer", "tech_admin", "paralegal", "super_admin"];
+pub const VALID_BADGE_TYPES: &[&str] = &["lawyer", "paralegal", "super_admin"];
 
 /// Issue the badge only if the account has no active badge yet (lazy issuance).
 ///
@@ -63,9 +63,9 @@ pub async fn attempt_account_badge(pool: &PgPool, npub: &str, badge_type: &str) 
     }
 
     // Resolve a display name best-effort across the sources that actually hold
-    // one server-side (lawyers → latest affidavit submission; tech_admin /
-    // paralegal → admin_persona_profiles). End-users / super admins have no
-    // stored name, so the npub is the fallback identity on the card.
+    // one server-side (lawyers → latest affidavit submission; paralegal →
+    // admin_persona_profiles). Super admins have no stored name, so the npub
+    // is the fallback identity on the card.
     let row = match sqlx::query!(
         r#"
         SELECT

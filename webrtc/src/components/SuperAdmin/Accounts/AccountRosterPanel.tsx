@@ -5,35 +5,32 @@ import {
 import api, { extractApiError, extractApiErrorCode } from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
 
-/** One approved Tech Admin or Paralegal, from the role-agnostic account-admin roster. */
+/** One approved Paralegal, from the account-admin roster. */
 interface AccountRosterItem {
   user_id: number;
   npub: string;
-  /** `"tech_admin"` or `"paralegal"` — drives which controls apply (only tech admins can hold Head). */
-  persona: "tech_admin" | "paralegal";
-  is_head_tech_admin: boolean;
+  /** Always `"paralegal"` -- kept as a field (rather than a boolean) so this component needs
+   * no shape change if a second invite-created persona is ever added back. */
+  persona: "paralegal";
   full_name: string | null;
   department: string | null;
   deactivated_at: string | null;
 }
 
 const PERSONA_LABEL: Record<AccountRosterItem["persona"], string> = {
-  tech_admin: "Tech Admin",
   paralegal: "Paralegal",
 };
 
 /**
- * Super-Admin-only account administration for Tech Admins and Paralegals: deactivate
- * (reversible — signs the account out, blocks login, keeps every record intact), reactivate,
- * and permanently delete (refused for any account with activity history — the backend offers
- * "deactivate instead" via the 409 `ACCOUNT_HAS_HISTORY` code).
+ * Super-Admin-only account administration for Paralegals: deactivate (reversible — signs the
+ * account out, blocks login, keeps every record intact), reactivate, and permanently delete
+ * (refused for any account with activity history — the backend offers "deactivate instead" via
+ * the 409 `ACCOUNT_HAS_HISTORY` code).
  *
- * This used to be tech-admin-only and live inside `TechAdminDashboard.tsx` (a throwaway POC
- * component), which meant paralegals had no removal path at all and a Head Tech Admin — who
- * the backend does authorize for tech-admin removal — saw no controls because the old roster
- * endpoint was Super-Admin-only. Moving it here, generalized across both personas, fixes both:
- * this panel is reachable only via the `accounts` tab, which is Super-Admin-only in the tab
- * eligibility ceiling, so the gate now matches who can actually act on it.
+ * This used to also cover Tech Admins, including a Head-handoff requirement before removal;
+ * that role and its Head concept were removed entirely (issue #272 / AD-100). This panel is
+ * reachable only via the `accounts` tab, which is Super-Admin-only in the tab eligibility
+ * ceiling.
  */
 function AccountRosterPanel() {
   const [roster, setRoster] = useState<AccountRosterItem[]>([]);
@@ -95,15 +92,14 @@ function AccountRosterPanel() {
 
   return (
     <Card sx={{ p: 2, mt: 3 }}>
-      <Typography variant="h6" sx={{ mb: 0.5 }}>Tech Admins &amp; Paralegals</Typography>
+      <Typography variant="h6" sx={{ mb: 0.5 }}>Paralegals</Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
         Deactivating signs the account out and blocks login while keeping every record intact.
-        Deletion is permanent and is refused for any account with activity history. The Head
-        Tech Admin must be handed off (Tech Admin dashboard) before their account can be removed.
+        Deletion is permanent and is refused for any account with activity history.
       </Typography>
       {loading && <CircularProgress size={20} />}
       {!loading && roster.length === 0 && (
-        <Typography variant="body2" color="text.secondary">No approved Tech Admins or Paralegals.</Typography>
+        <Typography variant="body2" color="text.secondary">No approved Paralegals.</Typography>
       )}
       <Stack spacing={1}>
         {roster.map((r) => (
@@ -119,7 +115,6 @@ function AccountRosterPanel() {
               <Typography variant="caption" color="text.secondary" sx={{ fontFamily: "monospace" }}>{r.npub}</Typography>
               <Chip size="small" label={PERSONA_LABEL[r.persona]} sx={{ ml: 1 }} />
               {r.department && <Chip size="small" label={r.department} sx={{ ml: 1 }} />}
-              {r.is_head_tech_admin && <Chip size="small" color="primary" label="Head" sx={{ ml: 1 }} />}
               {r.deactivated_at && <Chip size="small" color="warning" label="Deactivated" sx={{ ml: 1 }} />}
             </Box>
             <Stack direction="row" spacing={1}>
@@ -132,7 +127,6 @@ function AccountRosterPanel() {
                   size="small"
                   variant="outlined"
                   color="warning"
-                  disabled={r.is_head_tech_admin}
                   onClick={() => setAccountActive(r.npub, false)}
                 >
                   Deactivate
@@ -142,7 +136,6 @@ function AccountRosterPanel() {
                 size="small"
                 variant="text"
                 color="error"
-                disabled={r.is_head_tech_admin}
                 onClick={() => deleteAccount(r.npub)}
               >
                 Delete
