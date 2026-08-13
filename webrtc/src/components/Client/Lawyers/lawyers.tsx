@@ -22,6 +22,7 @@ import {
   Divider,
 } from '@mui/material';
 import { keyframes } from '@mui/system';
+import type { Theme } from '@mui/material/styles';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import ClearIcon from '@mui/icons-material/Clear';
 import MyLocationIcon from '@mui/icons-material/MyLocation';
@@ -63,14 +64,16 @@ const CARD_SX = {
   border: "1px solid",
   borderColor: "divider",
   borderRadius: 3,
-  boxShadow: "0 2px 12px rgba(0,0,0,0.06)",
+  bgcolor: "brand.card",
+  boxShadow: (theme: Theme) => theme.shadows[3],
   height: "100%",
   display: "flex",
   flexDirection: "column",
   overflow: "hidden",
-  transition: "box-shadow 180ms ease, transform 180ms ease",
+  transition: "box-shadow 180ms ease, transform 180ms ease, border-color 180ms ease",
   "&:hover": {
-    boxShadow: "0 12px 24px rgba(15,23,42,0.10)",
+    boxShadow: (theme: Theme) => theme.shadows[8],
+    borderColor: "primary.main",
     transform: "translateY(-2px)",
   },
 } as const;
@@ -401,6 +404,7 @@ const LawyersPage: React.FC = () => {
             size="large"
             fullWidth
             onClick={() => handleSelectLawyer(lawyer)}
+            sx={{ borderRadius: 5, textTransform: "uppercase", letterSpacing: "0.08em", fontWeight: 700 }}
           >
             Book Appointment
           </Button>
@@ -431,25 +435,15 @@ const LawyersPage: React.FC = () => {
         </Toolbar>
       </AppBar>
 
-      <Box sx={{ bgcolor: "grey.50", minHeight: "100vh", py: { xs: 5, md: 7 } }}>
+      <Box sx={{ bgcolor: "background.default", minHeight: "100vh", py: { xs: 5, md: 7 } }}>
         <Container maxWidth="lg">
 
           {/* Page header */}
           <Box sx={{ mb: 4 }}>
-            <Typography
-              variant="caption"
-              sx={{
-                fontWeight: 600,
-                textTransform: "uppercase",
-                letterSpacing: 0.5,
-                color: "text.secondary",
-                display: "block",
-                mb: 0.75,
-              }}
-            >
+            <Typography variant="overline" color="primary.main" sx={{ display: "block", mb: 0.75 }}>
               Legal Directory
             </Typography>
-            <Typography variant="h5" sx={{ fontWeight: 700, mb: 1 }}>
+            <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "2.25rem", color: "text.primary", mb: 1 }}>
               Available Lawyers
             </Typography>
             <Typography variant="body2" color="text.secondary" sx={{ maxWidth: 500, lineHeight: 1.7 }}>
@@ -485,15 +479,7 @@ const LawyersPage: React.FC = () => {
             <Box sx={{ mb: 5 }}>
               <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 1 }}>
                 <MyLocationIcon sx={{ fontSize: 16, color: "primary.main" }} />
-                <Typography
-                  variant="caption"
-                  sx={{
-                    fontWeight: 600,
-                    textTransform: "uppercase",
-                    letterSpacing: 0.5,
-                    color: "primary.main",
-                  }}
-                >
+                <Typography variant="overline" color="primary.main">
                   Near You
                 </Typography>
                 {locationAccuracy !== null && (
@@ -505,7 +491,7 @@ const LawyersPage: React.FC = () => {
                   />
                 )}
               </Stack>
-              <Typography variant="h6" sx={{ fontWeight: 700, mb: 1 }}>
+              <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.5rem", color: "text.primary", mb: 1 }}>
                 We've found lawyers around your area
               </Typography>
               <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
@@ -525,7 +511,7 @@ const LawyersPage: React.FC = () => {
           {/* Location filter */}
           <Box
             sx={{
-              bgcolor: "background.paper",
+              bgcolor: "brand.surface2",
               border: "1px solid",
               borderColor: "divider",
               borderRadius: 3,
@@ -533,17 +519,7 @@ const LawyersPage: React.FC = () => {
               mb: 4,
             }}
           >
-            <Typography
-              variant="caption"
-              sx={{
-                fontWeight: 600,
-                textTransform: "uppercase",
-                letterSpacing: 0.5,
-                color: "text.secondary",
-                display: "block",
-                mb: 2,
-              }}
-            >
+            <Typography variant="overline" color="text.secondary" sx={{ display: "block", mb: 2 }}>
               Filter by Location
             </Typography>
 
@@ -655,7 +631,7 @@ const LawyersPage: React.FC = () => {
           {/* Empty */}
           {!isLoading && !fetchError && displayedLawyers.length === 0 && (
             <Box sx={{ textAlign: "center", py: 10 }}>
-              <Typography variant="h6" sx={{ fontWeight: 600, mb: 1 }}>
+              <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.5rem", color: "text.primary", mb: 1 }}>
                 {hasFilter ? `No lawyers found in ${filterSummary}` : "No lawyers available"}
               </Typography>
               <Typography variant="body2" color="text.secondary" sx={{ mb: hasFilter ? 2 : 0 }}>
@@ -664,7 +640,13 @@ const LawyersPage: React.FC = () => {
                   : "Please check back later for available appointments."}
               </Typography>
               {hasFilter && (
-                <Button variant="outlined" size="small" onClick={clearFilters} sx={{ mt: 1 }}>
+                <Button
+                  variant="outlined"
+                  color="inherit"
+                  size="small"
+                  onClick={clearFilters}
+                  sx={{ mt: 1, borderRadius: 5, textTransform: "uppercase", letterSpacing: "0.08em", fontSize: "0.78rem" }}
+                >
                   Clear filters
                 </Button>
               )}
@@ -675,7 +657,7 @@ const LawyersPage: React.FC = () => {
           {!isLoading && !fetchError && displayedLawyers.length > 0 && (
             <>
               {hasFilter && (
-                <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 2.5 }}>
+                <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.35rem", color: "text.primary", mb: 2.5 }}>
                   All Lawyers
                 </Typography>
               )}
