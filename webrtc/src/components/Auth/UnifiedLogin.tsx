@@ -174,7 +174,7 @@ function UnifiedLogin() {
           background: "radial-gradient(circle at 28% 22%, #EEE1CE 0%, #DCC4A2 55%, #C7A984 100%)",
         }}
       >
-        <Card sx={{ maxWidth: 460, width: "100%", borderRadius: 3, boxShadow: "0 20px 50px rgba(0,0,0,0.18)" }}>
+        <Card sx={{ maxWidth: 600, width: "100%", borderRadius: 3, boxShadow: "0 20px 50px rgba(0,0,0,0.18)" }}>
           <CardContent sx={{ p: { xs: 3, sm: 5 } }}>{children}</CardContent>
         </Card>
       </Box>
