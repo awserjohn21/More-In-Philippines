@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import {
   Box,
   Container,
@@ -11,8 +11,6 @@ import {
   Button,
   Skeleton,
   Alert,
-  AppBar,
-  Toolbar,
   Stack,
   IconButton,
   Autocomplete,
@@ -23,7 +21,6 @@ import {
 } from '@mui/material';
 import { keyframes } from '@mui/system';
 import type { Theme } from '@mui/material/styles';
-import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import ClearIcon from '@mui/icons-material/Clear';
 import MyLocationIcon from '@mui/icons-material/MyLocation';
 import PlaceIcon from '@mui/icons-material/Place';
@@ -32,6 +29,7 @@ import { nip19 } from "nostr-tools";
 import * as geohash from 'ngeohash';
 import api from '../../Utils/apiClient';
 import { useGeolocation } from '../../Utils/useGeolocation';
+import AppTopBar from '../AppTopBar';
 
 
 interface PlaceType {
@@ -418,22 +416,7 @@ const LawyersPage: React.FC = () => {
 
   return (
     <>
-      <AppBar
-        position="sticky"
-        elevation={0}
-        sx={{ bgcolor: "background.paper", borderBottom: "1px solid", borderColor: "divider" }}
-      >
-        <Toolbar sx={{ gap: 1 }}>
-          <Button
-            component={Link}
-            to="/"
-            startIcon={<ArrowBackIcon />}
-            sx={{ color: "text.secondary", textTransform: "none", fontWeight: 500 }}
-          >
-            Auto Drafter
-          </Button>
-        </Toolbar>
-      </AppBar>
+      <AppTopBar activeTab="home" />
 
       <Box sx={{ bgcolor: "background.default", minHeight: "100vh", py: { xs: 5, md: 7 } }}>
         <Container maxWidth="lg">
