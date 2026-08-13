@@ -45,6 +45,8 @@ function Profile() {
     const [btcpayUrl, setBtcpayUrl] = useState("");
     const [btcpayStoreId, setBtcpayStoreId] = useState("");
     const [btcpayConfigured, setBtcpayConfigured] = useState(false);
+    const [nwcConfigured, setNwcConfigured] = useState(false);
+    const [bolt12Offer, setBolt12Offer] = useState("");
     const [bio, setBio] = useState("");
     const [lawyerId, setLawyerId] = useState<number | null>(null);
     const [isLawyer, setIsLawyer] = useState(false);
@@ -65,6 +67,8 @@ function Profile() {
                 setBtcpayUrl(user.btcpay_url ?? "");
                 setBtcpayStoreId(user.btcpay_store_id ?? "");
                 setBtcpayConfigured(Boolean(user.btcpay_configured));
+                setNwcConfigured(Boolean(user.nwc_configured));
+                setBolt12Offer(user.bolt12_offer ?? "");
 
                 const userNpub = db_result.data.user.npub;
                 setNpub(userNpub);
@@ -219,6 +223,9 @@ function Profile() {
                                 btcpayStoreId={btcpayStoreId}
                                 setBtcpayStoreId={setBtcpayStoreId}
                                 btcpayConfigured={btcpayConfigured}
+                                nwcConfigured={nwcConfigured}
+                                bolt12Offer={bolt12Offer}
+                                setBolt12Offer={setBolt12Offer}
                                 isLawyer={isLawyer}
                                 consultationFee={consultationFee}
                                 setConsultationFee={setConsultationFee}

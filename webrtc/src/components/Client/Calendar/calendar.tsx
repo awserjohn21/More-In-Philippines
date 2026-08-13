@@ -11,8 +11,6 @@ import {
 } from "date-fns";
 import axios from "axios";
 import api from "../../Utils/apiClient";
-import { useNostrState } from "../../States/NostrStates";
-import { uploadMedia } from "../../Utils/mediaUpload";
 import styles from "./Calendar.module.css";
 import type { UnavailableSlotsWithNpub, UnavailableSlot } from "./NostrCalendar";
 import { fetchLawyerNostrCalendarEvents } from "./NostrCalendar";
@@ -21,7 +19,8 @@ import { readPendingPayment, clearPendingPayment, isPendingPaymentStale, type Pe
 import { notifyLawyer, bookingDmBody } from "./notifyLawyer";
 import { useChat } from "../../../hooks/useChat";
 import { nip19 } from "nostr-tools";
-import { CHAT_TRANSPORT, PAYWALL_SERVER_URL } from "../../../config/api";
+import { CHAT_TRANSPORT } from "../../../config/api";
+import { paywallFetch } from "../../Utils/paywallClient";
 import OnchainPaymentModal from "./OnchainPaymentModal";
 import { showAlert } from "../../Utils/AlertContext";
 import AppCalendar from "../../Calendar/AppCalendar";
@@ -151,6 +150,7 @@ export default function Calendar() {
   const [error, setError] = useState<string | null>(null);
   const [bookingsLoading, setBookingsLoading] = useState(false);
   const [bookingsError, setBookingsError] = useState<string | null>(null);
+  const [bookingsNeedsLogin, setBookingsNeedsLogin] = useState(false);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [step, setStep] = useState<PaymentStep>('payment-choice');
   const [resumePayment, setResumePayment] = useState<PendingPayment | null>(null);
@@ -190,6 +190,7 @@ export default function Calendar() {
     if (!lawyerId) return;
     setBookingsLoading(true);
     setBookingsError(null);
+    setBookingsNeedsLogin(false);
 
     try {
       const response = await api.get(`/db_api/get_my_bookings/${lawyerId}`);
@@ -203,8 +204,12 @@ export default function Calendar() {
 
       setMyBookings(upcoming);
     } catch (err) {
-      setBookingsError(err instanceof Error ? err.message : "Failed to load bookings");
-      console.error(err);
+      if (axios.isAxiosError(err) && err.response?.status === 401) {
+        setBookingsNeedsLogin(true);
+      } else {
+        setBookingsError(err instanceof Error ? err.message : "Failed to load bookings");
+        console.error(err);
+      }
     } finally {
       setBookingsLoading(false);
     }
@@ -243,8 +248,9 @@ export default function Calendar() {
             lawyer_id: parseInt(rec.lawyerId, 10),
             start_time: rec.slotStartISO,
             end_time: rec.slotEndISO,
-            ...(rec.paymentTier ? { payment_tier: rec.paymentTier } : {}),
-            ...(rec.lightningPaymentHash ? { lightning_payment_hash: rec.lightningPaymentHash } : {}),
+            // invoice_id backs the `invoices` table only — on-chain's rec.invoiceId points
+            // at the separate btcpay_onchain_payments table, so it's never sent here.
+            ...(rec.method === "lightning" ? { invoice_id: rec.invoiceId } : {}),
             ...(rec.paymentProofKey ? { payment_proof_key: rec.paymentProofKey } : {}),
           });
         } catch (e) {
@@ -280,11 +286,11 @@ export default function Calendar() {
       return;
     }
 
-    const url = rec.method === "lightning"
-      ? `${PAYWALL_SERVER_URL}/check-payment?invoice_id=${rec.invoiceId}`
-      : `${PAYWALL_SERVER_URL}/check-onchain-payment?payment_id=${rec.invoiceId}`;
+    const path = rec.method === "lightning"
+      ? `/check-payment?invoice_id=${rec.invoiceId}`
+      : `/check-onchain-payment?payment_id=${rec.invoiceId}`;
     try {
-      const res = await fetch(url);
+      const res = await paywallFetch(path);
       const data = await res.json();
       if (data.paid === true) {
         const taken = await bookNow();
@@ -509,7 +515,7 @@ export default function Calendar() {
     const userNsec = accountInfo.nsec;
 
     if (!userNsec) {
-      showAlert("You must log in using your Nostr private key first.", "warning");
+      navigate(`/login?redirect=${encodeURIComponent(pathname)}&role=client`);
       return;
     }
 
@@ -563,18 +569,14 @@ export default function Calendar() {
     if (isClientViewer) fetchMyBookings();
   };
 
-  const uploadProBonoS3 = async (file: File) => {
+  /** Uploads a pro-bono document via the presigned upload flow — always goes to the
+   * platform's managed cloud storage, never a user-configurable Blossom server. */
+  const uploadProBono = async (file: File) => {
     const fileType = file.type || "application/pdf";
     const res = await api.post(`/api/pro_bono_upload`, { file_type: fileType });
     const { upload_url, file_key } = res.data;
     await axios.put(upload_url, file, { headers: { "Content-Type": fileType } });
     return file_key;
-  };
-
-  /** Uploads a pro-bono document to the user's configured media server (Blossom by default). */
-  const uploadProBono = async (file: File) => {
-    const { serverType } = useNostrState.getState();
-    return serverType === "s3" ? uploadProBonoS3(file) : uploadMedia(file);
   };
 
   const handleSubmitProBono = async (e: React.FormEvent) => {
@@ -1160,6 +1162,18 @@ export default function Calendar() {
                 <Box sx={{ p: 2 }}>
                   <Skeleton variant="rounded" height={56} sx={{ mb: 1 }} />
                   <Skeleton variant="rounded" height={56} />
+                </Box>
+              ) : bookingsNeedsLogin ? (
+                <Box sx={{ p: 3, textAlign: "center" }}>
+                  <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+                    Log in to view and manage your scheduled consultations.
+                  </Typography>
+                  <Button
+                    variant="contained"
+                    onClick={() => navigate(`/login?redirect=${encodeURIComponent(pathname)}&role=client`)}
+                  >
+                    Log in to book a consultation
+                  </Button>
                 </Box>
               ) : bookingsError ? (
                 <Box sx={{ p: 2 }}>

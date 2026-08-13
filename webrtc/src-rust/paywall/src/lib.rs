@@ -3,6 +3,7 @@
 //
 // The module structure mirrors `src/main.rs`.
 
+pub mod auth;
 pub mod config;
 pub mod database;
 pub mod encrypt;

@@ -1,5 +1,5 @@
 // src/handlers/probono.rs
-use actix_web::{get, post, web, HttpResponse, Responder};
+use actix_web::{get, post, web, HttpRequest, HttpResponse, Responder, ResponseError};
 use chrono::{DateTime, Datelike, Utc};
 use serde_json::json;
 use sqlx::Row;
@@ -13,9 +13,24 @@ use crate::utils::{
 
 #[post("/generate-monthly-probono-code")]
 pub async fn generate_monthly_probono_code(
+    http_req: HttpRequest,
     db: web::Data<Database>,
     req: web::Json<GenerateMonthlyProBonoRequest>,
 ) -> impl Responder {
+    let claims = match crate::auth::check_auth_bearer(&http_req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
+    // Only the lawyer themselves can mint a code attributed to their own account —
+    // previously `lawyer_id` was trusted straight from the request body, so anyone
+    // (unauthenticated) could generate a redeemable code for any lawyer.
+    if claims.role != "lawyer" || claims.user_id != req.lawyer_id {
+        return HttpResponse::Forbidden().json(json!({
+            "error": "You can only generate codes for your own account.",
+            "code": "NOT_OWNER"
+        }));
+    }
+
     if req.valid_month < 1 || req.valid_month > 12 {
         return HttpResponse::BadRequest().json(json!({
             "error": "Month must be between 1 and 12"
@@ -78,9 +93,23 @@ pub async fn generate_monthly_probono_code(
 
 #[get("/lawyer-monthly-probono-codes/{lawyer_id}")]
 pub async fn get_lawyer_monthly_probono_codes(
+    http_req: HttpRequest,
     db: web::Data<Database>,
     lawyer_id: web::Path<i32>,
 ) -> impl Responder {
+    let claims = match crate::auth::check_auth_bearer(&http_req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
+    // This returns raw, still-redeemable code strings — previously unauthenticated,
+    // so anyone could harvest and redeem a lawyer's code ahead of the intended client.
+    if claims.user_id != *lawyer_id {
+        return HttpResponse::Forbidden().json(json!({
+            "error": "You can only view your own codes.",
+            "code": "NOT_OWNER"
+        }));
+    }
+
     let codes = sqlx::query_as::<
         _,
         (
@@ -145,11 +174,18 @@ pub async fn get_lawyer_monthly_probono_codes(
 
 #[post("/validate-monthly-probono-code")]
 pub async fn validate_monthly_probono_code(
+    http_req: HttpRequest,
     db: web::Data<Database>,
     req: web::Json<ValidateMonthlyProBonoRequest>,
 ) -> impl Responder {
+    let claims = match crate::auth::check_auth_bearer(&http_req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
     let code = req.code.trim();
-    let user_id = req.user_id;
+    // Derived from the token, not the request body — otherwise any caller could probe
+    // whether an arbitrary other user has already used a pro-bono code this month.
+    let user_id = claims.user_id;
 
     if !validate_hex_string(code, 64) {
         return HttpResponse::BadRequest().json(ValidateMonthlyProBonoResponse {
@@ -282,27 +318,32 @@ pub async fn validate_monthly_probono_code(
 
 #[post("/use-monthly-probono-code")]
 pub async fn use_monthly_probono_code(
+    http_req: HttpRequest,
     db: web::Data<Database>,
     req: web::Json<serde_json::Value>,
 ) -> impl Responder {
+    let claims = match crate::auth::check_auth_bearer(&http_req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
+    // user_id is derived from the token, never trusted from the body — this endpoint
+    // mutates state (burns a code, records usage), so a client-supplied user_id would
+    // let anyone burn someone else's valid code or fabricate a usage record.
+    let user_id = claims.user_id;
+
     let code_id = req
         .get("code_id")
         .and_then(|v| v.as_i64())
         .map(|v| v as i32);
-    let user_id = req
-        .get("user_id")
-        .and_then(|v| v.as_i64())
-        .map(|v| v as i32);
     let booking_id = req
         .get("booking_id")
-        .and_then(|v| v.as_i64())
-        .map(|v| v as i32);
+        .and_then(|v| v.as_i64());
 
-    let (code_id, user_id) = match (code_id, user_id) {
-        (Some(c), Some(u)) => (c, u),
-        _ => {
+    let code_id = match code_id {
+        Some(c) => c,
+        None => {
             return HttpResponse::BadRequest().json(json!({
-                "error": "code_id and user_id required"
+                "error": "code_id required"
             }))
         }
     };
@@ -320,6 +361,44 @@ pub async fn use_monthly_probono_code(
             }));
         }
     };
+
+    // If a booking_id is supplied, it must actually be this caller's own booking with
+    // this same lawyer — otherwise a valid code could be redeemed against a fabricated
+    // or someone else's booking_id, since `lawyer_time_slots` is never checked here
+    // otherwise. `lawyer_time_slots.id` is bigint; the caller sends it as a JSON number.
+    if let Some(booking_id) = booking_id {
+        let booking = sqlx::query(
+            "SELECT client_id, lawyer_id FROM lawyer_time_slots WHERE id = $1",
+        )
+        .bind(booking_id)
+        .fetch_optional(&db.pool)
+        .await;
+
+        match booking {
+            Ok(Some(row)) => {
+                let booking_client_id: Option<i64> = row.get("client_id");
+                let booking_lawyer_id: i64 = row.get("lawyer_id");
+                if booking_client_id != Some(user_id as i64)
+                    || booking_lawyer_id != lawyer_id as i64
+                {
+                    return HttpResponse::Forbidden().json(json!({
+                        "error": "This booking does not belong to you and this lawyer.",
+                        "code": "NOT_OWNER"
+                    }));
+                }
+            }
+            Ok(None) => {
+                return HttpResponse::BadRequest().json(json!({ "error": "Booking not found" }));
+            }
+            Err(e) => {
+                eprintln!("❌ Failed to verify booking ownership: {:?}", e);
+                return HttpResponse::InternalServerError()
+                    .json(json!({ "error": "Database error" }));
+            }
+        }
+    }
+
+    let booking_id = booking_id.map(|b| b as i32);
 
     let now = chrono::Utc::now();
     let current_month = now.month() as i32;
@@ -414,9 +493,23 @@ pub async fn use_monthly_probono_code(
 
 #[get("/user-probono-usage/{user_id}")]
 pub async fn get_user_probono_usage(
+    http_req: HttpRequest,
     db: web::Data<Database>,
     user_id: web::Path<i32>,
 ) -> impl Responder {
+    let claims = match crate::auth::check_auth_bearer(&http_req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
+    // Self-scoped: this is a client's own redemption history, not a lookup tool for
+    // other users' pro-bono usage.
+    if claims.user_id != *user_id {
+        return HttpResponse::Forbidden().json(json!({
+            "error": "You can only view your own usage history.",
+            "code": "NOT_OWNER"
+        }));
+    }
+
     let usage = sqlx::query(
         r#"
         SELECT 

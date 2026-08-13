@@ -10,30 +10,22 @@ import RefreshIcon from "@mui/icons-material/Refresh";
 import UploadFileIcon from "@mui/icons-material/UploadFile";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
-import { PAYWALL_SERVER_URL } from "../../../config/api";
 import api from "../../Utils/apiClient";
 import { extractApiError } from "../../Utils/apiClient";
-import { useNostrState } from "../../States/NostrStates";
-import { uploadMedia } from "../../Utils/mediaUpload";
+import { paywallFetch } from "../../Utils/paywallClient";
 
 interface PresignedUploadResponse {
   upload_url: string;
   file_key: string;
 }
 
-/** Uploads a payment-proof screenshot via the presigned S3 flow, same pattern as
- * uploadScreeningImage in src/components/Screening/screeningApi.ts. */
-async function uploadPaymentProofS3(file: File): Promise<string> {
+/** Uploads a payment-proof screenshot via the presigned upload flow — always goes to
+ * the platform's managed cloud storage, never a user-configurable Blossom server. */
+async function uploadPaymentProof(file: File): Promise<string> {
   const fileType = file.type || "image/jpeg";
   const uploadRes = await api.post<PresignedUploadResponse>("/api/pro_bono_upload", { file_type: fileType });
   await axios.put(uploadRes.data.upload_url, file, { headers: { "Content-Type": fileType } });
   return uploadRes.data.file_key;
-}
-
-/** Uploads a payment-proof screenshot to the user's configured media server (Blossom by default). */
-async function uploadPaymentProof(file: File): Promise<string> {
-  const { serverType } = useNostrState.getState();
-  return serverType === "s3" ? uploadPaymentProofS3(file) : uploadMedia(file);
 }
 
 
@@ -54,6 +46,12 @@ interface LightningInvoiceResponse {
   payment_method: string,
   address: string,
   lightning_payment_hash: string;
+  total_amount_sats: number;
+  // Reusable BOLT12 offer, if the lawyer has one configured — a supplementary way to
+  // pay, decoupled from payment_method's verification tier above.
+  bolt12_offer: string | null;
+  // QR for bolt12_offer above; shown as the primary QR when present.
+  bolt12_qr_svg: string | null;
 }
 
 
@@ -66,6 +64,11 @@ export interface Props {
   // has uploaded successfully. Parent still switches to 'return' view, but the booking
   // lands awaiting lawyer review instead of an auto-confirmed payment.
   onProofSubmitted: (invoiceId: number, proofKey: string) => void;
+  // Alternative to onPaid for a client who paid via the BOLT12 offer instead of the
+  // invoice's own BOLT11. Parent must record this distinctly (payment_tier:
+  // "nwc_offer_match") rather than reusing whatever tier the original invoice had —
+  // it's a weaker, heuristic match that must not bypass lawyer review.
+  onOfferPaid: (invoiceId: number) => void;
   onError: (msg: string) => void;
   onBack: () => void;
 }
@@ -74,7 +77,7 @@ const POLL_MS = 4000;
 
 /** Modal for booking a slot: Lightning invoice (QR/verify) or Pro Bono code; fetches user, invoice, validates and books. */
 export default function LightningPaymentModal({
-  lawyerId, onInvoiceCreated, onPaid, onProofSubmitted, onError, onBack,
+  lawyerId, onInvoiceCreated, onPaid, onProofSubmitted, onOfferPaid, onError, onBack,
 }: Props ) {
   const [inv, setInv] = useState<LightningInvoiceResponse | null>(null);
   const [copied, setCopied] = useState(false);
@@ -83,6 +86,12 @@ export default function LightningPaymentModal({
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const [uploadingProof, setUploadingProof] = useState(false);
   const [proofError, setProofError] = useState<string | null>(null);
+  const [offerCopied, setOfferCopied] = useState(false);
+  const [checkingOffer, setCheckingOffer] = useState(false);
+  const [offerError, setOfferError] = useState<string | null>(null);
+  // Which QR/flow is primary: BOLT12 offer (default, when the lawyer has one) or BOLT11
+  // (the fallback a client can switch to via "Not working? Pay with BOLT11 instead").
+  const [viewMode, setViewMode] = useState<"bolt12" | "bolt11">("bolt12");
 
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const paidRef = useRef(false);
@@ -93,7 +102,7 @@ export default function LightningPaymentModal({
   const stopPoll = () => { if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; } };
 
   const checkOnce = useCallback(async (invoiceId: number) => {
-    const res = await fetch(`${PAYWALL_SERVER_URL}/check-payment?invoice_id=${invoiceId}`);
+    const res = await paywallFetch(`/check-payment?invoice_id=${invoiceId}`);
     const data = await res.json();
     if (data.paid === true && !paidRef.current) { paidRef.current = true; stopPoll(); onPaid(invoiceId); }
     else if (data.expired === true) { stopPoll(); onError("This Lightning invoice expired. Please start again."); }
@@ -106,7 +115,7 @@ export default function LightningPaymentModal({
         // Dedupe: create the request once; both StrictMode invocations await it.
         if (!invoiceReqRef.current) {
           invoiceReqRef.current = (async () => {
-            const res = await fetch(`${PAYWALL_SERVER_URL}/generate-invoice?lawyer_id=${lawyerId}`);
+            const res = await paywallFetch(`/generate-invoice?lawyer_id=${lawyerId}`);
             if (!res.ok) throw new Error((await res.json()).error || "Failed to create invoice");
             return res.json() as Promise<LightningInvoiceResponse>;
           })();
@@ -139,9 +148,11 @@ export default function LightningPaymentModal({
     setChecking(true);
     setConfirmError(null);
     try {
-      const res = await fetch(
-        `${PAYWALL_SERVER_URL}/confirm-manual-payment?invoice_id=${inv.id}&preimage=${encodeURIComponent(preimage.trim())}`
-      );
+      const res = await paywallFetch("/confirm-manual-payment", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ invoice_id: inv.id, preimage: preimage.trim() }),
+      });
       const data = await res.json();
       if (res.ok && data.paid === true && !paidRef.current) {
         paidRef.current = true; stopPoll(); onPaid(inv.id);
@@ -152,6 +163,29 @@ export default function LightningPaymentModal({
       setConfirmError("Network error — please try again.");
     } finally {
       setChecking(false);
+    }
+  };
+
+  // BOLT12 offer: best-effort confirmation via the lawyer's NWC connection (amount +
+  // time-window heuristic match — see /confirm-offer-payment). Only works when the
+  // lawyer has NWC configured; the caller falls back to the manual/screenshot UX
+  // (already rendered below) if this reports no match.
+  const confirmOfferPayment = async () => {
+    if (!inv) return;
+    setCheckingOffer(true);
+    setOfferError(null);
+    try {
+      const res = await paywallFetch(`/confirm-offer-payment?invoice_id=${inv.id}`);
+      const data = await res.json();
+      if (data.paid === true && !paidRef.current) {
+        paidRef.current = true; stopPoll(); onOfferPaid(inv.id);
+      } else {
+        setOfferError(data.reason || "No matching payment found yet. Try again in a moment, or use the invoice above instead.");
+      }
+    } catch {
+      setOfferError("Network error — please try again.");
+    } finally {
+      setCheckingOffer(false);
     }
   };
 
@@ -194,6 +228,9 @@ export default function LightningPaymentModal({
           This lawyer's wallet doesn't support instant Lightning confirmation, so pay this on-chain
           Bitcoin address instead — it goes directly to the lawyer, not through MIL - Online.
         </Alert>
+        <Typography variant="subtitle2" align="center">
+          Consultation fee: {inv.total_amount_sats.toLocaleString()} sats
+        </Typography>
         <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1, p: 2, textAlign: "center" }}>
           {inv.qr_svg
             ? <div dangerouslySetInnerHTML={{ __html: inv.qr_svg }} />
@@ -235,10 +272,24 @@ export default function LightningPaymentModal({
   }
 
   const isManualConfirm = inv.payment_method === "lud16_manual_confirm";
+  // nip57_zap_verify auto-confirms via a relay-published zap receipt, but that receipt
+  // can be slow/flaky to arrive from a custodial wallet's backend. Some wallets (e.g.
+  // Wallet of Satoshi, under an "advanced" section) expose the payment preimage even
+  // without full manual-confirm-tier support, so offer it here as a supplementary
+  // alternative alongside the auto-check — not a replacement for it. Reuses the same
+  // /confirm-manual-payment endpoint and confirmManualPayment() as lud16_manual_confirm:
+  // that endpoint only checks verify_url/lawyer_invoice/user_payment_hash shape (which a
+  // nip57_zap row already satisfies) and validates against lawyer_payment_hash, which
+  // nip57_zap rows also set — no backend change needed.
+  const isNip57Zap = inv.payment_method === "nip57_zap_verify";
+  const hasBolt12 = Boolean(inv.bolt12_offer && inv.bolt12_qr_svg);
+  const showBolt12 = hasBolt12 && viewMode === "bolt12";
 
   return (
       <Stack spacing={2}>
-      {isManualConfirm ? (
+      {showBolt12 ? (
+        <Alert severity="info">Scan with a BOLT12-compatible wallet, or open the offer in your wallet.</Alert>
+      ) : isManualConfirm ? (
         <Alert severity="warning">
           Pay the invoice below, then paste the payment preimage from your wallet to confirm.
           Most wallets show it after a payment completes (e.g. LND's "payment details" screen,
@@ -248,35 +299,75 @@ export default function LightningPaymentModal({
         <Alert severity="info">Scan with any Lightning wallet, or open the invoice in your wallet.</Alert>
       )}
 
+      <Typography variant="subtitle2">
+        Consultation fee: <strong>{inv.total_amount_sats.toLocaleString()} sats</strong>
+      </Typography>
+      {showBolt12 && (
+        <Typography variant="caption"> Enter this amount in your wallet when paying via the offer</Typography>
+      )}
+
       <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1, p: 2, textAlign: "center" }}>
-        {inv.qr_svg
-          ? <div dangerouslySetInnerHTML={{ __html: inv.qr_svg }} />
-          : <Alert severity="warning">QR unavailable — use the invoice string or "Open in wallet".</Alert>}
+        {showBolt12
+          ? <div dangerouslySetInnerHTML={{ __html: inv.bolt12_qr_svg! }} />
+          : inv.qr_svg
+            ? <div dangerouslySetInnerHTML={{ __html: inv.qr_svg }} />
+            : <Alert severity="warning">QR unavailable — use the invoice string or "Open in wallet".</Alert>}
       </Box>
-      <TextField
-        label="Lightning Invoice — click to copy" value={inv.bolt11} fullWidth size="small"
-        onClick={() => { navigator.clipboard.writeText(inv.bolt11); setCopied(true); setTimeout(() => setCopied(false), 1500); }}
-        title="Click to copy"
-        sx={{ cursor: "pointer", "& .MuiInputBase-root, & input": { cursor: "pointer" } }}
-        slotProps={{
-          htmlInput: {
-            readOnly: true, style: { fontFamily: "monospace", fontSize: "0.72rem", cursor: "pointer" },
-          },
-          input: {
-            readOnly: true,
-            endAdornment: (
-              <InputAdornment position="end">
-                {copied ? <CheckCircleIcon color="success" /> : <ContentCopyIcon fontSize="small" color="action" />}
-              </InputAdornment>
-            ),
-          },
-        }}
-      />
+      {showBolt12 ? (
+        <TextField
+          label="BOLT12 offer — click to copy" value={inv.bolt12_offer!} fullWidth size="small"
+          onClick={() => { navigator.clipboard.writeText(inv.bolt12_offer!); setOfferCopied(true); setTimeout(() => setOfferCopied(false), 1500); }}
+          title="Click to copy"
+          sx={{ cursor: "pointer", "& .MuiInputBase-root, & input": { cursor: "pointer" } }}
+          slotProps={{
+            htmlInput: {
+              readOnly: true, style: { fontFamily: "monospace", fontSize: "0.72rem", cursor: "pointer" },
+            },
+            input: {
+              readOnly: true,
+              endAdornment: (
+                <InputAdornment position="end">
+                  {offerCopied ? <CheckCircleIcon color="success" /> : <ContentCopyIcon fontSize="small" color="action" />}
+                </InputAdornment>
+              ),
+            },
+          }}
+        />
+      ) : (
+        <TextField
+          label="Lightning Invoice — click to copy" value={inv.bolt11} fullWidth size="small"
+          onClick={() => { navigator.clipboard.writeText(inv.bolt11); setCopied(true); setTimeout(() => setCopied(false), 1500); }}
+          title="Click to copy"
+          sx={{ cursor: "pointer", "& .MuiInputBase-root, & input": { cursor: "pointer" } }}
+          slotProps={{
+            htmlInput: {
+              readOnly: true, style: { fontFamily: "monospace", fontSize: "0.72rem", cursor: "pointer" },
+            },
+            input: {
+              readOnly: true,
+              endAdornment: (
+                <InputAdornment position="end">
+                  {copied ? <CheckCircleIcon color="success" /> : <ContentCopyIcon fontSize="small" color="action" />}
+                </InputAdornment>
+              ),
+            },
+          }}
+        />
+      )}
       <Stack spacing={1}>
-        <Button variant="outlined" startIcon={<OpenInNewIcon />} component="a" href={`lightning:${inv.bolt11}`}>
+        <Button variant="outlined" startIcon={<OpenInNewIcon />} component="a"
+          href={showBolt12 ? `lightning:${inv.bolt12_offer}` : `lightning:${inv.bolt11}`}>
           Open in wallet
         </Button>
-        {isManualConfirm ? (
+        {showBolt12 ? (
+          <>
+            {offerError && <Alert severity="warning" sx={{ fontSize: "0.85rem" }}>{offerError}</Alert>}
+            <Button variant="contained" onClick={confirmOfferPayment} disabled={checkingOffer}
+              startIcon={checkingOffer ? <CircularProgress size={16} color="inherit" /> : <RefreshIcon />}>
+              {checkingOffer ? "Checking…" : "I've paid via the offer — check now"}
+            </Button>
+          </>
+        ) : isManualConfirm ? (
           <>
             <TextField
               label="Payment preimage (hex)" value={preimage} fullWidth size="small"
@@ -306,11 +397,47 @@ export default function LightningPaymentModal({
             </Button>
           </>
         ) : (
-          <Button variant="contained" onClick={manualCheck} disabled={checking}
-            startIcon={checking ? <CircularProgress size={16} color="inherit" /> : <RefreshIcon />}>
-            {checking ? "Checking…" : "I've paid — check now"}
-          </Button>
+          <>
+            <Button variant="contained" onClick={manualCheck} disabled={checking}
+              startIcon={checking ? <CircularProgress size={16} color="inherit" /> : <RefreshIcon />}>
+              {checking ? "Checking…" : "I've paid — check now"}
+            </Button>
+
+            {isNip57Zap && (
+              <>
+                <Divider>or</Divider>
+                <Alert severity="info" sx={{ fontSize: "0.85rem" }}>
+                  Verification runs automatically in the background, but if it's slow to
+                  pick up your payment, some wallets (e.g. Wallet of Satoshi, under the
+                  payment's "advanced" details) show a preimage you can paste here instead.
+                </Alert>
+                <TextField
+                  label="Payment preimage (hex)" value={preimage} fullWidth size="small"
+                  onChange={(e) => setPreimage(e.target.value)}
+                  placeholder="64-character hex string from your wallet"
+                  sx={{ "& input": { fontFamily: "monospace", fontSize: "0.8rem" } }}
+                />
+                {confirmError && <Alert severity="error">{confirmError}</Alert>}
+                <Button variant="outlined" color="warning" onClick={confirmManualPayment}
+                  disabled={checking || !preimage.trim()}
+                  startIcon={checking ? <CircularProgress size={16} color="inherit" /> : <CheckCircleIcon />}>
+                  {checking ? "Confirming…" : "I've paid — confirm with preimage"}
+                </Button>
+              </>
+            )}
+          </>
         )}
+
+        {hasBolt12 && (
+          <>
+            <Divider>or</Divider>
+            <Button variant="text" color="inherit" size="small"
+              onClick={() => setViewMode(showBolt12 ? "bolt11" : "bolt12")}>
+              {showBolt12 ? "Not working? Pay with BOLT11 instead" : "Back to BOLT12 offer"}
+            </Button>
+          </>
+        )}
+
         <Button variant="text" color="inherit" onClick={() => { stopPoll(); onBack(); }}>Back</Button>
       </Stack>
     </Stack>

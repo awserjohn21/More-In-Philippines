@@ -255,16 +255,25 @@ pub async fn reserve_slot(
         ApiError::Db(e)
     })?;
 
-    // Claim the slot as a 15-minute hold. ON CONFLICT against the partial unique index
-    // makes this a no-op if someone already holds/booked it.
+    // Claim the slot as a hold sized to the payment method's own expiry window: on-chain
+    // BTCPay checkouts are valid for 24 hours, Lightning invoices for 30 minutes. ON
+    // CONFLICT against the partial unique index makes this a no-op if someone already
+    // holds/booked it.
+    let hold_duration = if slot.payment_method.as_deref() == Some("onchain") {
+        chrono::Duration::hours(24)
+    } else {
+        chrono::Duration::minutes(30)
+    };
+    let reserved_until = chrono::Utc::now() + hold_duration;
+
     let inserted = sqlx::query!(
         "INSERT INTO public.lawyer_time_slots
             (lawyer_id, client_id, start_time, end_time, status, reserved_until, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, 'pending', now() + interval '15 minutes', now(), now())
+         VALUES ($1, $2, $3, $4, 'pending', $5, now(), now())
          ON CONFLICT (lawyer_id, start_time, end_time) WHERE status IN ('booked', 'pending')
          DO NOTHING
          RETURNING id",
-        slot.lawyer_id as i64, client_id, slot.start_time, slot.end_time
+        slot.lawyer_id as i64, client_id, slot.start_time, slot.end_time, reserved_until
     )
     .fetch_optional(&mut *tx)
     .await
@@ -667,7 +676,7 @@ pub async fn add_booked_slot(
     .await;
 
     match lawyer_check {
-        Ok(Some(_)) => {} // Lawyer exists and is a lawyer
+        Ok(Some(_)) => {}
         Ok(None) => {
             return Err(ApiError::NotFound(
                 "Lawyer not found or user is not a lawyer".into(),
@@ -679,11 +688,56 @@ pub async fn add_booked_slot(
         }
     }
 
-    // Only the lud16_manual_confirm tier's proof is a client-submitted preimage rather
-    // than something the server independently verified (LUD-21/BTCPay are already
-    // server-polled) — so only that tier lands as attorney_confirmed = false, requiring
-    // the lawyer to explicitly review and accept before it counts as booked.
-    let auto_confirmed = slot.payment_tier.as_deref() != Some("lud16_manual_confirm");
+    // Authoritative confirmation: derive payment_tier/lightning_payment_hash from a paid,
+    // owned invoice row — never from the request body. No invoice_id (the pro-bono path)
+    // means no tier is trusted at all, so it always lands attorney_confirmed = false.
+    let (payment_tier, lightning_payment_hash): (Option<String>, Option<String>) =
+        match slot.invoice_id {
+            Some(invoice_id) => {
+                let invoice = sqlx::query!(
+                    "SELECT lawyer_id, client_id, paid, payment_tier, lawyer_payment_hash
+                     FROM invoices WHERE id = $1",
+                    invoice_id
+                )
+                .fetch_optional(pool.get_ref())
+                .await
+                .map_err(|e| {
+                    error!(error = ?e, "failed to look up invoice");
+                    ApiError::Db(e)
+                })?
+                .ok_or_else(|| ApiError::NotFound("Invoice not found".into()))?;
+
+                if invoice.lawyer_id != slot.lawyer_id as i32 {
+                    return Err(ApiError::Forbidden(
+                        "Invoice does not belong to this lawyer".into(),
+                    ));
+                }
+                if invoice.client_id != Some(client_id) {
+                    return Err(ApiError::Forbidden(
+                        "Invoice does not belong to this caller".into(),
+                    ));
+                }
+                if !invoice.paid.unwrap_or(false) {
+                    return Err(ApiError::BadRequest("Invoice has not been paid".into()));
+                }
+
+                (invoice.payment_tier, invoice.lawyer_payment_hash)
+            }
+            None => (None, None),
+        };
+
+    // Allowlist, not a blocklist: only tiers the server independently verified itself
+    // land as attorney_confirmed = true. Everything else — including a missing tier —
+    // defaults to requiring the lawyer's explicit review.
+    let auto_confirmed = matches!(
+        payment_tier.as_deref(),
+        Some("lud21_direct")
+            | Some("nwc_verify")
+            | Some("nip57_zap_verify")
+            | Some("lawyer_btcpay_lightning_fallback")
+            | Some("lawyer_onchain_fallback")
+    );
+
 
     let mut tx = pool.begin().await.map_err(|e| {
         error!(error = ?e, "failed to begin booking tx");
@@ -696,7 +750,7 @@ pub async fn add_booked_slot(
         "UPDATE public.lawyer_time_slots
          SET status = 'booked', reserved_until = NULL, updated_at = now(),
              attorney_confirmed = $5, payment_tier = $6, lightning_payment_hash = $7,
-             payment_proof_key = $8
+             payment_proof_key = $8, invoice_id = $9
          WHERE lawyer_id = $1 AND start_time = $2 AND end_time = $3
            AND client_id = $4 AND status = 'pending'
          RETURNING id",
@@ -705,15 +759,20 @@ pub async fn add_booked_slot(
         slot.end_time,
         client_id,
         auto_confirmed,
-        slot.payment_tier,
-        slot.lightning_payment_hash,
-        slot.payment_proof_key
+        payment_tier,
+        lightning_payment_hash,
+        slot.payment_proof_key,
+        slot.invoice_id
     )
     .fetch_optional(&mut *tx)
     .await
     .map_err(|e| {
         error!(error = ?e, "failed to promote hold");
-        ApiError::Db(e)
+        if is_unique_violation(&e) {
+            ApiError::Conflict("This invoice has already been used for a booking".into())
+        } else {
+            ApiError::Db(e)
+        }
     })?;
 
     if promoted.is_some() {
@@ -750,7 +809,6 @@ pub async fn add_booked_slot(
     }
 
     // Fallback (no hold — e.g. pro-bono path that skipped reserve, or hold swept away).
-    // Clear any expired hold on this exact slot, then insert atomically.
     sqlx::query!(
         "UPDATE public.lawyer_time_slots
          SET status = 'cancelled', updated_at = now()
@@ -770,25 +828,21 @@ pub async fn add_booked_slot(
     let inserted = sqlx::query!(
         "INSERT INTO public.lawyer_time_slots
             (lawyer_id, client_id, start_time, end_time, status, attorney_confirmed,
-             payment_tier, lightning_payment_hash, payment_proof_key, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, 'booked', $5, $6, $7, $8, now(), now())
+             payment_tier, lightning_payment_hash, payment_proof_key, invoice_id, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, 'booked', $5, $6, $7, $8, $9, now(), now())
          ON CONFLICT (lawyer_id, start_time, end_time) WHERE status IN ('booked', 'pending')
          DO NOTHING
          RETURNING id",
-        slot.lawyer_id as i64,
-        client_id,
-        slot.start_time,
-        slot.end_time,
-        auto_confirmed,
-        slot.payment_tier,
-        slot.lightning_payment_hash,
-        slot.payment_proof_key
+        slot.lawyer_id as i64, client_id, slot.start_time, slot.end_time,
+        auto_confirmed, payment_tier, lightning_payment_hash, slot.payment_proof_key,
+        slot.invoice_id
     )
     .fetch_optional(&mut *tx)
     .await
     .map_err(|e| {
         error!(error = ?e, "failed to add booked slot");
-        ApiError::Db(e)
+        if is_unique_violation(&e) { ApiError::Conflict("This invoice has already been used for a booking".into()) }
+        else { ApiError::Db(e) }
     })?;
 
     tx.commit().await.map_err(|e| {
@@ -800,9 +854,15 @@ pub async fn add_booked_slot(
         Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))
     } else {
         Err(ApiError::Conflict(
-            "This slot was just taken. Please choose another time.".into(),
+            "This slot is no longer available.".into(),
         ))
     }
+}
+
+/// True if a Postgres error is a unique-constraint violation (SQLSTATE 23505) — used to
+/// turn the `ux_lawyer_time_slots_invoice_id` replay guard into a clean 409 instead of a 500.
+fn is_unique_violation(e: &sqlx::Error) -> bool {
+    matches!(e, sqlx::Error::Database(db_err) if db_err.code().as_deref() == Some("23505"))
 }
 
 /// Fetches all bookings made by the authenticated client with a specific lawyer.
