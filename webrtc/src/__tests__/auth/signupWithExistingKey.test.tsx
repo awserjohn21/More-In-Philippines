@@ -82,7 +82,7 @@ describe("CSignup — role chooser", () => {
 
     await user.click(screen.getByRole("button", { name: /looking for a lawyer/i }));
 
-    expect(screen.getByText(/full name/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/full name/i)).toBeInTheDocument();
     expect(usePendingKeyState.getState().npub).toBe("npub1abc");
   });
 
@@ -103,7 +103,7 @@ describe("CSignup — role chooser", () => {
 
     await user.click(screen.getByRole("button", { name: /looking for a lawyer/i }));
 
-    expect(screen.getByText(/full name/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/full name/i)).toBeInTheDocument();
   });
 });
 
