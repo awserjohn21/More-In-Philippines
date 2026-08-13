@@ -111,38 +111,6 @@ function Main() {
       <Routes>
         <Route path="/" element={<App />} />
         <Route path="/session/:room" element={<SessionPage />} />
-        <Route
-          path="/admin/calendar"
-          element={
-            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
-              <LawyerCalendar />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/admin/bookings"
-          element={
-            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
-              <BookingRequestsPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/admin/bookings/:id"
-          element={
-            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
-              <BookingDetailPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path='/payment/return'
-          element={
-            <ProtectedRoute fallbackPath='/login' allowedRoles={["client"]}>
-              <PaymentReturn />
-            </ProtectedRoute>
-          }
-        />
         {/* Legacy per-role login paths. Kept as redirects rather than deleted: they are the
             `fallbackPath` of ~13 ProtectedRoute call sites plus tabCatalog/SuperAdminMain, and
             are bookmarked. Retargeting those strings to /login is a separate cleanup. */}
@@ -153,43 +121,10 @@ function Main() {
         />
         <Route path='/feed' element={<Feed />} />
         {/* <Route path='/admin' element={<AdminMain />} /> */}
-        <Route path='/lawyers/:lawyerId/bookings' element={<Calendar />} />
         <Route path='/lawyers' element={<LawyersPage />} />
         {/* <Route path='/admin/dashboard' element={<AdminMain />} /> */}
         {/* <Route path='/admin/verification' element={<Verification />} /> */}
 
-        <Route
-          path="/admin/verification"
-          element={
-            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]}>
-              <Verification />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/admin/dashboard"
-          element={
-            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
-              <AdminMain />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/admin/profile"
-          element={
-            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]}>
-              <Profile />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/profile"
-          element={
-            <ProtectedRoute fallbackPath='/admin' allowedRoles={["client", "lawyer"]}>
-              <Profile />
-            </ProtectedRoute>
-          }
-        />
 
         {/* Account badge — self-scoped; any badged role sees their own badge. No "client"
             here: the end-user badge was removed 2026-07-24 (self-registration vouches for
@@ -206,51 +141,11 @@ function Main() {
           }
         />
 
-        <Route
-          path="/admin/approvals"
-          element={
-            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
-              <ApprovalRequests />
-            </ProtectedRoute>
-          }
-        />
 
         {/* <Route path='/signup/credsverification' element={<Step1 />} />
           <Route path='/signup/idverification' element={<Step2 />} />
           <Route path='/signup/faceverification' element={<Step3 />} /> */}
 
-        <Route
-          path='/home'
-          element={
-            <ProtectedRoute fallbackPath='/login' allowedRoles={["client"]}>
-              <CHome />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path='/screening/certificate-indigency'
-          element={
-            <ProtectedRoute fallbackPath='/login' allowedRoles={["client"]}>
-              <CertificateScreeningPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path='/lawyer/screening'
-          element={
-            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
-              <LawyerScreeningQueuePage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path='/admin/messages'
-          element={
-            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
-              <LawyerMessages />
-            </ProtectedRoute>
-          }
-        />
         <Route
           path='/login'
           element={
@@ -536,26 +431,10 @@ function Main() {
             }
           />
           <Route
-            path='/superadmin/lawyers/:npub'
-            element={
-              <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "paralegal"]}>
-                <LawyerReviewDetail />
-              </ProtectedRoute>
-            }
-          />
-          <Route
             path='/superadmin/screenings'
             element={
               <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "paralegal"]}>
                 <SuperAdminMain />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path='/superadmin/screenings/:id'
-            element={
-              <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "paralegal"]}>
-                <ScreeningReviewDetail />
               </ProtectedRoute>
             }
           />
