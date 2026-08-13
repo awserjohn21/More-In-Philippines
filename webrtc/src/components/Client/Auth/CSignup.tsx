@@ -1,6 +1,7 @@
-import { useState } from "react"
-import { Box, Button, Chip, Stack, TextField, Typography } from "@mui/material"
+import { useRef, useState } from "react"
+import { Avatar, Box, Button, Chip, Stack, TextField, Typography } from "@mui/material"
 import ChevronRightIcon from "@mui/icons-material/ChevronRight"
+import PersonIcon from "@mui/icons-material/Person"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 
 import AuthPageShell from "../../Auth/AuthPageShell"
@@ -22,6 +23,9 @@ const CSignup = () => {
     const [roleChosen, setRoleChosen] = useState<"client" | null>(null)
     const showChooser = roleChosen === null
 
+    const avatarInputRef = useRef<HTMLInputElement>(null)
+    const [avatarPreview, setAvatarPreview] = useState<string | null>(null)
+
     const handleInputChange = (key: string, event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
         setFormData(key, event.target.value);
     }
@@ -29,11 +33,8 @@ const CSignup = () => {
     const handleImageUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
         const file = event.target.files?.[0];
         if (file) {
-            const reader = new FileReader();
-            reader.onload = () => {
-                setProfileData('profilePic', file);
-            };
-            reader.readAsDataURL(file);
+            setProfileData('profilePic', file);
+            setAvatarPreview(URL.createObjectURL(file));
         }
     }
 
@@ -129,6 +130,25 @@ const CSignup = () => {
             </Typography>
 
             <Box component="form" onSubmit={verifyStep1}>
+                <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 1, mb: 3 }}>
+                    <Avatar
+                        src={avatarPreview || undefined}
+                        sx={{ width: 96, height: 96, border: "2px solid", borderColor: "primary.main", bgcolor: "brand.surface2" }}
+                    >
+                        {!avatarPreview && <PersonIcon sx={{ fontSize: 44, color: "text.secondary" }} />}
+                    </Avatar>
+                    <input ref={avatarInputRef} type="file" accept="image/*" hidden onChange={handleImageUpload} />
+                    <Button
+                        size="small"
+                        variant="outlined"
+                        color="inherit"
+                        onClick={() => avatarInputRef.current?.click()}
+                        sx={{ borderRadius: 5, textTransform: "none", fontSize: "0.75rem" }}
+                    >
+                        {avatarPreview ? "Change Photo" : "Add Photo (optional)"}
+                    </Button>
+                </Box>
+
                 <Stack spacing={2}>
                     <TextField
                         label="Full name"
@@ -145,22 +165,7 @@ const CSignup = () => {
                         value={formData.country}
                         onChange={(event) => handleInputChange('country', event)}
                     />
-
-                    <TextField
-                        label="Address"
-                        size="small"
-                        fullWidth
-                        value={formData.address}
-                        onChange={(event) => handleInputChange('address', event)}
-                    />
                 </Stack>
-
-                <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 2, mb: 0.75, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5 }}>
-                    Profile Picture (optional)
-                </Typography>
-                <Box component="input" type="file" accept="image/*"
-                    sx={{ width: "100%" }}
-                    onChange={handleImageUpload}/>
 
                 <Box sx={{ display: "flex", gap: 1.5, mt: 3 }}>
                     <Button
