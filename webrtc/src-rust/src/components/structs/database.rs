@@ -201,6 +201,69 @@ pub struct UpdateSlotRequest {
     pub event_type: Option<String>,
 }
 
+/// A row of the Admin Calendar's `/db_api/admin/schedule/events` response -- a superset of
+/// the fields `LawyerTimeSlot` uses for the lawyer-resource view, extended with the
+/// assignment fields from migration 048. The frontend derives edit affordances by comparing
+/// `owner_user_id`/`assignee_user_id`/`created_by_user_id` against the logged-in user's id
+/// rather than a server-sent flag, matching how `LawyerCalendar.tsx` already treats ownership
+/// as implicit.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct AdminCalendarEvent {
+    pub id: i64,
+    pub owner_user_id: i64,
+    pub assignee_user_id: Option<i64>,
+    pub created_by_user_id: i64,
+    pub start_time: DateTime<Utc>,
+    pub end_time: DateTime<Utc>,
+    pub status: String,
+    pub event_type: String,
+    pub task_status: Option<String>,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub reason: Option<String>,
+}
+
+/// Query params for `GET /db_api/admin/schedule/events`. `scope` is ignored for a paralegal
+/// caller (always forced to their own rows) and defaults to `"all"` for a Host.
+#[derive(Debug, Deserialize)]
+pub struct AdminCalendarEventsQuery {
+    pub scope: Option<String>,
+}
+
+/// Body for `POST /db_api/admin/schedule/events` -- a Host or Paralegal creating their own
+/// personal event on the Admin Calendar (not a task assignment -- see `NewTaskAssignmentRequest`
+/// for that). Always lands as `event_type = 'note'`: unlike a lawyer's calendar, Host/Paralegal
+/// events never block anything else, so the `unavailable` vs `note` distinction that matters for
+/// booking doesn't apply here.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct NewAdminEventRequest {
+    pub start_time: DateTime<Utc>,
+    pub end_time: DateTime<Utc>,
+    pub title: String,
+    pub description: Option<String>,
+}
+
+/// Body for `POST /db_api/admin/schedule/tasks` -- a Host assigning a task to a paralegal.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct NewTaskAssignmentRequest {
+    /// Must name an active paralegal -- validated by `calendar_task_guard::validate_assignee_is_paralegal`.
+    /// `i32` to match `users.id`'s column type; cast to `i64` when binding against
+    /// `calendar_events`'s bigint owner/assignee columns.
+    pub assignee_user_id: i32,
+    pub start_time: DateTime<Utc>,
+    pub end_time: DateTime<Utc>,
+    pub title: String,
+    pub description: Option<String>,
+}
+
+/// Body for `PATCH /db_api/admin/schedule/events/{id}/status`. `task_status` deliberately
+/// excludes `pending`/`in_progress`/`done` validation here -- the handler checks membership
+/// against the same three values the `calendar_events_task_status_check` CHECK enforces.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct TaskStatusUpdateRequest {
+    pub task_status: String,
+}
+
 /// Data for a lawyer updating their own Lightning payment settings.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct UpdatePaymentSettingsRequest {

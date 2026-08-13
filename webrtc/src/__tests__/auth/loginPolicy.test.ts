@@ -14,7 +14,6 @@ function response(overrides: Partial<UnifiedLoginResponse>): UnifiedLoginRespons
     npub: "npub1abc",
     token: "tok",
     approval_status: "approved",
-    is_head_tech_admin: false,
     rejection_feedback: null,
     ...overrides,
   };
@@ -45,8 +44,8 @@ describe("sanitizeRedirect", () => {
   });
 });
 
-describe("LOGIN_POLICIES — staff roles (super_admin, tech_admin, paralegal)", () => {
-  const staffRoles: LoginRole[] = ["super_admin", "tech_admin", "paralegal"];
+describe("LOGIN_POLICIES — staff roles (super_admin, paralegal)", () => {
+  const staffRoles: LoginRole[] = ["super_admin", "paralegal"];
 
   it.each(staffRoles)("%s + ok -> navigates to its ROLE_HOME", (role) => {
     const outcome = LOGIN_POLICIES[role].resolve(response({ role, status: "ok" }), {
@@ -78,13 +77,6 @@ describe("LOGIN_POLICIES — staff roles (super_admin, tech_admin, paralegal)", 
       { npub: "npub1abc", redirect: null }
     );
     expect(outcome).toEqual({ kind: "panel", panel: "rejected", message: "Account rejected" });
-  });
-
-  it("tech_admin persists is_head_tech_admin into accountInfoExtras", () => {
-    const extras = LOGIN_POLICIES.tech_admin.accountInfoExtras?.(
-      response({ role: "tech_admin", is_head_tech_admin: true })
-    );
-    expect(extras).toEqual({ isHeadTechAdmin: true });
   });
 
   it("super_admin and paralegal declare no accountInfoExtras", () => {
@@ -193,7 +185,6 @@ describe("LOGIN_POLICIES.client", () => {
 describe("ROLE_HOME", () => {
   it("routes every Host persona to /superadmin, not a hardcoded tab", () => {
     expect(ROLE_HOME.super_admin).toBe("/superadmin");
-    expect(ROLE_HOME.tech_admin).toBe("/superadmin");
     expect(ROLE_HOME.paralegal).toBe("/superadmin");
   });
 

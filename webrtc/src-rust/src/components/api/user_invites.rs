@@ -1,7 +1,11 @@
-//! Admin-provisioned account invites (Tech Admin / Paralegal). Super Admin ("Host") creates
-//! an invite; the invitee redeems it once, generating their own Nostr keypair client-side and
-//! landing immediately logged in. Raw tokens are 32-byte CSPRNG values, shown once in the
-//! invite link and never persisted -- only their SHA-256 hash lives in `user_invites`.
+//! Admin-provisioned account invites (Paralegal). Super Admin ("Host") creates an invite; the
+//! invitee redeems it once, generating their own Nostr keypair client-side and landing
+//! immediately logged in. Raw tokens are 32-byte CSPRNG values, shown once in the invite link
+//! and never persisted -- only their SHA-256 hash lives in `user_invites`.
+//!
+//! `invited_role` was `["tech_admin", "paralegal"]` before that role's removal (issue #272 /
+//! AD-100); kept as a validated set of one rather than a hardcoded literal so a future persona
+//! only needs a one-line change here.
 
 use actix_web::{web, HttpRequest, HttpResponse, Responder};
 use chrono::Utc;
@@ -27,7 +31,7 @@ use actix_web::cookie::{
     Cookie, SameSite,
 };
 
-const VALID_INVITED_ROLES: &[&str] = &["tech_admin", "paralegal"];
+const VALID_INVITED_ROLES: &[&str] = &["paralegal"];
 const TOKEN_BYTES: usize = 32;
 
 fn hash_token(raw_token: &str) -> String {
@@ -66,7 +70,7 @@ pub async fn create_invite(
 
     if !VALID_INVITED_ROLES.contains(&body.invited_role.as_str()) {
         return Err(ApiError::BadRequest(
-            "invited_role must be one of: tech_admin, paralegal".into(),
+            "invited_role must be paralegal".into(),
         ));
     }
 
@@ -285,19 +289,16 @@ pub async fn redeem_invite(
         );
     }
 
-    let is_tech_admin = invite.invited_role == "tech_admin";
     let is_paralegal = invite.invited_role == "paralegal";
 
     let user = sqlx::query!(
-        "INSERT INTO users (npub, is_tech_admin, is_paralegal, approval_status)
-         VALUES ($1, $2, $3, 'approved')
+        "INSERT INTO users (npub, is_paralegal, approval_status)
+         VALUES ($1, $2, 'approved')
          ON CONFLICT (npub) DO UPDATE SET
-            is_tech_admin = users.is_tech_admin OR EXCLUDED.is_tech_admin,
             is_paralegal = users.is_paralegal OR EXCLUDED.is_paralegal,
             approval_status = 'approved'
          RETURNING id, npub",
         body.npub,
-        is_tech_admin,
         is_paralegal
     )
     .fetch_one(&mut *tx)
@@ -425,11 +426,10 @@ pub async fn redeem_invite(
         }
     };
 
-    let refresh_cookie_name = if invite.invited_role == "paralegal" {
-        "refresh_token_paralegal"
-    } else {
-        "refresh_token_tech_admin"
-    };
+    let refresh_cookie_name =
+        crate::components::authentication::global_auth::refresh_cookie_name_for_role(
+            &invite.invited_role,
+        );
 
     let refresh_cookie = Cookie::build(refresh_cookie_name, refresh_token.clone())
         .path("/")

@@ -7,11 +7,11 @@ import { getActiveAuthContext } from "../Utils/AuthContext";
  *
  * There is deliberately no `end_user` entry: the end-user badge was removed
  * 2026-07-24 (a badge attests a vouched-for role, and self-registration vouches
- * for nothing). Badges cover the four vouched-for roles only.
+ * for nothing). Badges cover the three vouched-for roles only (Tech Admin was
+ * removed in issue #272 / AD-100).
  */
 export const BADGE_LABELS: Record<string, string> = {
     lawyer: "Verified Lawyer",
-    tech_admin: "Tech Admin",
     paralegal: "Paralegal",
     super_admin: "Super Admin",
 };
@@ -32,7 +32,6 @@ export const pendingBadgeMessage = (): string => {
     switch (getActiveAuthContext()) {
         case "lawyer":
             return "You don't have a badge yet. Your badge is issued once a Super Admin or Paralegal approves your application. Check back after approval.";
-        case "tech_admin":
         case "paralegal":
         case "super_admin":
             return "You don't have a badge yet. Staff badges are issued automatically — if this persists, contact your administrator.";

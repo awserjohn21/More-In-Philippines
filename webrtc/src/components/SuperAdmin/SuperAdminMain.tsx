@@ -14,14 +14,13 @@ import { useTabPermissionState } from "../States/TabPermissionStates";
 import { clearNamespacedAccountInfo, getActiveAuthContext, AuthContextRole } from "../Utils/AuthContext";
 import PendingLawyersList from "./LawyerOnboarding/PendingLawyersList";
 import PendingScreeningsList from "./IndigencyScreening/PendingScreeningsList";
-import TechAdminDashboard from "../TechAdmin/TechAdminDashboard";
-import LawyerScheduleOverview from "../Admin/Calendar/LawyerScheduleOverview";
-import TicketDeadlineCalendar from "../TechAdmin/TicketDeadlineCalendar";
+import AdminCalendar from "../Admin/Calendar/AdminCalendar";
 import CreateInvitePage from "./Accounts/CreateInvitePage";
 import AccountRosterPanel from "./Accounts/AccountRosterPanel";
 import ServerLogsPage from "./ServerLogs/ServerLogsPage";
 import TabPermissionsEditor from "./TabPermissions/TabPermissionsEditor";
 import ProfileBadge from "../ProfileSettings/components/ProfileBadge";
+import HostGithubConfigPanel from "./HostGithubConfig/HostGithubConfigPanel";
 import { TAB_ORDER, TAB_META, TabKey } from "./tabCatalog";
 
 /** Render closures for each tab's pane. Deliberately NOT part of `tabCatalog.tsx` (a leaf
@@ -30,9 +29,7 @@ import { TAB_ORDER, TAB_META, TabKey } from "./tabCatalog";
 const TAB_RENDERERS: Record<TabKey, () => React.ReactNode> = {
   lawyers: () => <PendingLawyersList />,
   certifications: () => <PendingScreeningsList />,
-  tickets: () => <TechAdminDashboard />,
-  schedule: () => <LawyerScheduleOverview />,
-  techadmin_calendar: () => <TicketDeadlineCalendar />,
+  schedule: () => <AdminCalendar />,
   // Invite creation + removal/deactivation live under the same tab: both are Super-Admin-only
   // privilege-delegation actions (creating an account vs. revoking one).
   accounts: () => (
@@ -44,17 +41,16 @@ const TAB_RENDERERS: Record<TabKey, () => React.ReactNode> = {
   logs: () => <ServerLogsPage />,
   tab_permissions: () => <TabPermissionsEditor />,
   badge: () => <ProfileBadge />,
+  github_config: () => <HostGithubConfigPanel />,
 };
 
 const ROLE_LABELS: Record<string, string> = {
   super_admin: "Super Admin Portal",
-  tech_admin: "Tech Admin Portal",
   paralegal: "Paralegal Portal",
 };
 
 const ROLE_LOGOUT_PATH: Record<string, string> = {
   super_admin: "/superadmin/login",
-  tech_admin: "/techadmin/login",
   paralegal: "/paralegal/login",
 };
 
@@ -68,7 +64,7 @@ function matchTabKey(pathname: string): TabKey | undefined {
 }
 
 /**
- * Shared "Host Dashboard" shell for Super Admin, Tech Admin, and Paralegal. Reads the
+ * Shared "Host Dashboard" shell for Super Admin and Paralegal. Reads the
  * `persona_tab_permissions` matrix (via the shared `useTabPermissionState` store) to decide
  * both which sidebar buttons render AND whether the current route's pane is granted — the
  * same array drives both, so they are structurally incapable of disagreeing. The matrix is a

@@ -74,7 +74,7 @@ pub async fn update_tab_permissions(
     for update in &body.updates {
         if !VALID_TAB_ROLES.contains(&update.role.as_str()) {
             return Err(ApiError::BadRequest(
-                "role must be one of: super_admin, tech_admin, paralegal".into(),
+                "role must be one of: super_admin, paralegal".into(),
             ));
         }
         if !VALID_TAB_KEYS.contains(&update.tab_key.as_str()) {

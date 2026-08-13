@@ -19,9 +19,9 @@ jest.mock('../../components/Utils/AlertContext', () => ({
 
 const mockedApi = api as unknown as { get: jest.Mock; put: jest.Mock };
 
-/** A full 27-row matrix mirroring migration 021's post-authoritative defaults. */
+/** A full matrix mirroring migration 045's post-tech_admin-removal defaults. */
 function seedRows() {
-  const roles = ['super_admin', 'tech_admin', 'paralegal'];
+  const roles = ['super_admin', 'paralegal'];
   const allTabs = [...CONFIGURABLE_TAB_KEYS, 'accounts', 'tab_permissions'];
   return roles.flatMap((role) =>
     allTabs.map((tab_key) => ({
@@ -61,7 +61,6 @@ describe('TabPermissionsEditor', () => {
     render(<TabPermissionsEditor />);
 
     expect(await screen.findByText('Lawyer Onboarding')).toBeInTheDocument();
-    expect(screen.getByText('Tech Admin')).toBeInTheDocument();
     expect(screen.getByText('Paralegal')).toBeInTheDocument();
     expect(screen.queryByText('lawyers')).not.toBeInTheDocument();
   });
@@ -74,13 +73,16 @@ describe('TabPermissionsEditor', () => {
     await screen.findByText('Lawyer Onboarding');
     const alwaysLabels = screen.getAllByText('Always');
     expect(alwaysLabels.length).toBe(CONFIGURABLE_TAB_KEYS.length);
-    // 14 checkboxes total: 7 configurable tabs x 2 configurable roles, zero for super_admin.
-    expect(screen.getAllByRole('checkbox')).toHaveLength(CONFIGURABLE_TAB_KEYS.length * 2);
+    // 5 checkboxes total: 5 configurable tabs x 1 configurable role (paralegal), zero for
+    // super_admin -- Tech Admin was removed as a configurable role (issue #272 / AD-100).
+    expect(screen.getAllByRole('checkbox')).toHaveLength(CONFIGURABLE_TAB_KEYS.length);
   });
 
-  it('submits exactly the 14 toggleable cells, none for super_admin, none for a dropped tab', async () => {
+  it('submits exactly the toggleable cells, none for super_admin, none for a dropped tab', async () => {
     mockedApi.get.mockResolvedValue({ data: seedRows() });
-    mockedApi.put.mockResolvedValue({ data: { status: 'ok', requested: 14, rows_affected: 14 } });
+    mockedApi.put.mockResolvedValue({
+      data: { status: 'ok', requested: CONFIGURABLE_TAB_KEYS.length, rows_affected: CONFIGURABLE_TAB_KEYS.length },
+    });
 
     render(<TabPermissionsEditor />);
     await screen.findByText('Lawyer Onboarding');
@@ -89,7 +91,7 @@ describe('TabPermissionsEditor', () => {
 
     await waitFor(() => expect(mockedApi.put).toHaveBeenCalledTimes(1));
     const [, body] = mockedApi.put.mock.calls[0];
-    expect(body.updates).toHaveLength(14);
+    expect(body.updates).toHaveLength(CONFIGURABLE_TAB_KEYS.length);
     expect(body.updates.every((u: { role: string }) => u.role !== 'super_admin')).toBe(true);
     expect(
       body.updates.every((u: { tab_key: string }) => !['accounts', 'tab_permissions'].includes(u.tab_key))
@@ -98,7 +100,9 @@ describe('TabPermissionsEditor', () => {
 
   it('re-fetches the matrix after a successful save', async () => {
     mockedApi.get.mockResolvedValue({ data: seedRows() });
-    mockedApi.put.mockResolvedValue({ data: { status: 'ok', requested: 14, rows_affected: 14 } });
+    mockedApi.put.mockResolvedValue({
+      data: { status: 'ok', requested: CONFIGURABLE_TAB_KEYS.length, rows_affected: CONFIGURABLE_TAB_KEYS.length },
+    });
 
     render(<TabPermissionsEditor />);
     await screen.findByText('Lawyer Onboarding');

@@ -17,6 +17,12 @@ export interface AppCalendarProps {
   events: AppCalendarEvent[];
   holidays?: PublicHoliday[];
   initialView?: string;
+  /** Explicit whitelist of view names for the header toolbar's `end` segment (e.g.
+   * `["dayGridMonth", "timeGridWeek"]`). When omitted, falls back to today's behavior: the
+   * full view set (including every resource view) if `resources` is passed, else the plain
+   * day/week/list set. Lets a caller offer a resource-timeline toggle without exposing every
+   * resource view, or restrict a role to Day/Week/Month with no resource view at all. */
+  availableViews?: string[];
   resources?: { id: string; title: string }[];
   businessHours?: { daysOfWeek: number[]; startTime: string; endTime: string }[];
   slotDuration?: string;
@@ -77,6 +83,7 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
   events,
   holidays = [],
   initialView,
+  availableViews,
   resources,
   slotDuration = "00:30:00",
   onSelectSlot,
@@ -114,6 +121,12 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
   };
 
   const resolvedInitialView = initialView ?? (mode === "view" ? "dayGridMonth" : "timeGridWeek");
+  const resolvedEnd = (
+    availableViews?.join(",") ??
+    (resources
+      ? "dayGridMonth,timeGridWeek,listWeek,resourceTimelineDay,resourceTimelineWeek,resourceTimelineMonth,resourceTimeGridDay,resourceTimeGridWeek"
+      : "dayGridMonth,timeGridWeek,listWeek")
+  );
 
   const holidayEvents = useMemo(() => holidaysToBackgroundEvents(holidays), [holidays]);
   const allEvents = useMemo(() => toLibraryEvents([...events, ...holidayEvents]), [events, holidayEvents]);
@@ -140,8 +153,21 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
         headerToolbar: {
           start: "prev,next today",
           center: "title",
-          end: resources ? "dayGridMonth,timeGridWeek,listWeek,resourceTimelineDay,resourceTimelineWeek,resourceTimelineMonth,resourceTimeGridDay,resourceTimeGridWeek" : "dayGridMonth,timeGridWeek,listWeek",
+          end: resolvedEnd,
         },
+        // Passed here too, not just via the `setOption` effects below: this whole mount is
+        // wrapped in an async IIFE (the `await destroyingRef.current` above yields a tick even
+        // on a totally fresh mount, since a ref starts out `null`, not undefined-and-skipped).
+        // That means React can — and on a fresh mount, does — run the `resources`/`events`
+        // `setOption` effects before this assignment lands, so `calendarRef.current` is still
+        // null and those calls silently no-op. `events` usually gets a harmless second update
+        // later (e.g. once holidays resolve) that papers over it, but a `resources` array that's
+        // fetched once and never touched again — exactly the resource-timeline case — never
+        // gets a second chance, leaving the calendar permanently created with an empty resource
+        // list. Seeding both here at construction time makes the first paint correct regardless
+        // of that timing.
+        resources: resources || [],
+        events: allEvents,
         timeZone: "UTC",
         selectable: mode === "book" || mode === "manage",
         // `eventStartEditable`/`eventDurationEditable` default to TRUE in @event-calendar/core and
@@ -238,6 +264,16 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
   useEffect(() => {
     calendarRef.current?.setOption("view", resolvedInitialView);
   }, [resolvedInitialView]);
+
+  // Update the offered view set on change — lets a caller flip between e.g. a Host's
+  // resource-toggle view set and a plain Day/Week/Month set without remounting the calendar.
+  useEffect(() => {
+    calendarRef.current?.setOption("headerToolbar", {
+      start: "prev,next today",
+      center: "title",
+      end: resolvedEnd,
+    });
+  }, [resolvedEnd]);
 
   // Update editable on mode change — all three editable flags must move together, for the
   // precedence reason documented at the createCalendar call above.

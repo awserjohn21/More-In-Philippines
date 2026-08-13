@@ -200,7 +200,7 @@ function Main() {
           element={
             <ProtectedRoute
               fallbackPath='/admin'
-              allowedRoles={["lawyer", "super_admin", "tech_admin", "paralegal"]}
+              allowedRoles={["lawyer", "super_admin", "paralegal"]}
             >
               <AccountBadgePage />
             </ProtectedRoute>
@@ -270,7 +270,7 @@ function Main() {
         />
         <Route path='/generatekey' element={<CGenerateKey />} />
 
-        {/* Host Dashboard shell — shared by Super Admin, Tech Admin, and Paralegal.
+        {/* Host Dashboard shell — shared by Super Admin and Paralegal.
             `persona_tab_permissions` is now a REAL authorization boundary, bounded by the
             `TAB_ELIGIBILITY` ceiling (see tabCatalog.tsx) — `allowedRoles` below is the ceiling
             (coarse defense-in-depth), and SuperAdminMain itself gates the pane against the
@@ -293,7 +293,7 @@ function Main() {
           element={
             <ProtectedRoute
               fallbackPath='/superadmin/login'
-              allowedRoles={["super_admin", "tech_admin", "paralegal"]}
+              allowedRoles={["super_admin", "paralegal"]}
             >
               <SuperAdminIndexRedirect />
             </ProtectedRoute>
@@ -330,14 +330,15 @@ function Main() {
             </ProtectedRoute>
           }
         />
-        {/* Tech Admin -- login only; the dashboard itself is the shared Host Dashboard shell
-            (see HOST_ROUTES above), not a standalone route. */}
+        {/* Tech Admin role was removed (issue #272 / AD-100); every converted account is now a
+            paralegal on the same Host Dashboard shell. Kept as a redirect for one release so a
+            bookmarked `/techadmin/login` doesn't 404. */}
         <Route path='/techadmin/login' element={<RedirectToLogin />} />
 
         {/* Paralegal — invite-only, no self-signup */}
         <Route path='/paralegal/login' element={<RedirectToLogin />} />
 
-        {/* Admin-provisioned account invites (Tech Admin / Paralegal) */}
+        {/* Admin-provisioned account invites (Paralegal) */}
         <Route path='/accept-invite' element={<AcceptInvitePage />} />
 
         {/* Every authenticated route lives under this layout route so the

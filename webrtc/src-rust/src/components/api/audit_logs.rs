@@ -1,6 +1,6 @@
 //! GET /api/audit_logs -- paginated, filterable read path for the structured audit log.
-//! Gated by the `logs` tab authorization matrix (bounded by the super_admin/tech_admin/
-//! paralegal ceiling), not a hardcoded role check -- see `authentication::tab_guard`.
+//! Gated by the `logs` tab authorization matrix (bounded by the super_admin/paralegal
+//! ceiling), not a hardcoded role check -- see `authentication::tab_guard`.
 
 use actix_web::{web, HttpRequest, HttpResponse};
 use sqlx::PgPool;

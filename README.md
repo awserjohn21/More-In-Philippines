@@ -17,18 +17,19 @@
 5. [💬 MLS/Marmot Encrypted Chat](#mls-chat)
 6. [🏅 Account Badges](#account-badges)
 7. [🗂️ Tab-Based Authorization](#tab-authorization)
-8. [🎫 Support Tickets & Audit Logging](#tickets-audit)
-9. [🤖 AI Screening (On-Device)](#ai-screening)
-10. [🔒 Security Design](#security-design)
+8. [📅 Admin Calendar & Task Assignment](#admin-calendar)
+9. [🎫 Support Tickets & Audit Logging](#tickets-audit)
+10. [🤖 AI Screening (On-Device)](#ai-screening)
+11. [🔒 Security Design](#security-design)
     * [🔑 Authentication](#authentication)
     * [🪪 Authorization](#authorization)
     * [🔁 Token Lifecycle & Rotation](#token-lifecycle-rotation)
     * [🗄️ Refresh Token Storage Strategy](#refresh-token-storage)
     * [🛡️ Security Principles Applied](#security-principles)
-11. [⚙️ Setup](#setup)
+12. [⚙️ Setup](#setup)
     * [✅ Prerequisites](#prerequisites)
     * [🚀 Installation](#installation)
-12. [🧪 Tests](#tests)
+13. [🧪 Tests](#tests)
     * [🔎 Overview](#tests-overview)
     * [🧪 Testing Prerequisites](#tests-prerequisites)
     * [👮 Postman](#postman-setup)
@@ -36,8 +37,8 @@
     * [🧪 Simulating CI with Act](#simulating-ci-with-act)
     * [🗄 Database Updates & SQLx Cache](#database-updates-sqlx-cache)
     * [📋 Testing Methods Summary](#testing-methods-summary)
-13. [🗂️ File Tree](#file-tree)
-14. [🧾 Version History](#version-history)
+14. [🗂️ File Tree](#file-tree)
+15. [🧾 Version History](#version-history)
 
 ---
 
@@ -55,9 +56,10 @@ Auto Drafter streamlines legal workflows by combining:
 - **In-session chat** — Sidebar chat during video/document sessions (server-readable, AES-256-GCM at rest — for compliance/audit, not E2E)
 - **1:1 client↔lawyer chat** — End-to-end encrypted via MLS/Marmot over Nostr relays (the backend never sees plaintext or ciphertext)
 - **Lawyer discovery & booking** — Public lawyer list, calendar, and booking (Lightning + on-chain payments)
-- **Multi-persona admin dashboard** — Super Admin, Tech Admin, and Paralegal share one dashboard shell, gated by a runtime tab-permissions matrix
+- **Multi-persona admin dashboard** — Super Admin and Paralegal share one dashboard shell, gated by a runtime tab-permissions matrix
+- **Admin Calendar & task assignment** — Super Admin assigns tasks to Paralegals with status tracking; Paralegals also manage their own personal calendar events
 - **Account lifecycle** — invite-only onboarding for staff roles, reversible deactivation, and hard deletion
-- **Support ticketing & audit logs** — universal issue escalation with SLA tracking, plus a structured audit trail for security/compliance events
+- **Support ticketing & audit logs** — universal issue escalation routed to either the MIL - Online maintainers' repo or this deployment's own Host-configured repo, plus a structured audit trail for security/compliance events
 - **Account badges** — server-issued platform badges for all vouched-for roles; lawyers additionally get a portable, Nostr-signed badge
 - **AI-assisted screening** — on-device ONNX inference (no external AI API) for certificate-of-indigency and lawyer-affidavit review, advisory only — a human still approves/rejects
 - **Nostr integration** — identity, lawyer profile storage, feed, and the MLS chat transport
@@ -212,14 +214,13 @@ Because profile data flows through relays, the publishing relay list and the rea
 
 ## 👥 Roles & Admin Personas
 
-MIL - Online has five roles. Three are staff/admin personas that share one dashboard shell (`SuperAdminMain.tsx`):
+MIL - Online has four roles. Two are staff/admin personas that share one dashboard shell (`SuperAdminMain.tsx`). (A fifth role, Tech Admin, existed until its removal — see [Escalation & Ticketing](CLAUDE.md#escalation--ticketing-support-ticket-system) in `CLAUDE.md`.)
 
 | Role | Account Creation | Dashboard | Key Responsibilities |
 |------|------------------|-----------|---------------------|
 | **End-user** | Self-register | Client home | Book lawyers, submit certificates of indigency |
 | **Lawyer** | Self-register or client upgrade | Lawyer home | Accept cases, edit collaborative documents, screen indigency certificates assigned to them |
 | **Super Admin** | DB-seeded only | Host Dashboard (all tabs) | Approve/reject lawyers, manage staff accounts, configure tab permissions, view audit logs |
-| **Tech Admin** | Super Admin invite only | Host Dashboard (tickets, calendar, logs) | Claim/resolve support tickets, escalate to maintainers |
 | **Paralegal** | Super Admin invite only | Host Dashboard (lawyers, certifications, schedule) | Firm-wide vetting of lawyer applications, affidavits, and indigency certifications |
 
 **Staff onboarding is invite-only**: Super Admin generates an invite link from `/superadmin/accounts`; the new hire opens it, generates their own Nostr keypair client-side, and lands logged in. Invite tokens expire after a configurable TTL (default one week) or can be revoked manually.
@@ -255,7 +256,7 @@ Full design write-up: `webrtc/docs/mls-chat-architecture.md`.
 
 ## 🏅 Account Badges
 
-Every vouched-for role (Contact Lawyer, Tech Admin, Paralegal, Super Admin) gets a server-authoritative **platform badge** — a DB record plus a generated JPEG. Contact Lawyers additionally get a **Nostr badge**: a Host-signed, relay-portable, addressable custom event, cryptographically verifiable against the issuing Host's key. Internal/staff roles are never broadcast to public relays. End-users do not get a badge.
+Every vouched-for role (Contact Lawyer, Paralegal, Super Admin) gets a server-authoritative **platform badge** — a DB record plus a generated JPEG. Contact Lawyers additionally get a **Nostr badge**: a Host-signed, relay-portable, addressable custom event, cryptographically verifiable against the issuing Host's key. Internal/staff roles are never broadcast to public relays. End-users do not get a badge, and neither does the now-removed Tech Admin role.
 
 Badge issuance is tied to existing account-lifecycle events (lawyer approval, invite redemption, first Super Admin login) and is best-effort/non-fatal — a badge failure never blocks the underlying account action.
 
@@ -267,7 +268,21 @@ Full spec: `lawyer-badge-architecture.md` (repo root).
 
 ## 🗂️ Tab-Based Authorization
 
-Super Admin, Tech Admin, and Paralegal share one dashboard shell (`SuperAdminMain.tsx`). Which tabs each role can use is governed by a runtime permissions matrix (`persona_tab_permissions`), editable from `/superadmin/permissions` — this is a **real backend authorization source**, not just sidebar visibility. The matrix can only *restrict* access, never grant beyond a hard, code-defined eligibility ceiling, and Super Admin is unconditionally granted every tab it's eligible for (anti-lockout, enforced in code and by a DB constraint).
+Super Admin and Paralegal share one dashboard shell (`SuperAdminMain.tsx`). Which tabs each role can use is governed by a runtime permissions matrix (`persona_tab_permissions`), editable from `/superadmin/permissions` — this is a **real backend authorization source**, not just sidebar visibility. The matrix can only *restrict* access, never grant beyond a hard, code-defined eligibility ceiling, and Super Admin is unconditionally granted every tab it's eligible for (anti-lockout, enforced in code and by a DB constraint).
+
+---
+
+<a id="admin-calendar"></a>
+
+## 📅 Admin Calendar & Task Assignment
+
+The Host Dashboard's `schedule` tab (`AdminCalendar.tsx`) supports three kinds of `calendar_events` rows, distinguished by `event_type`:
+
+- **`unavailable`** — a lawyer's blocked-off slots (read-only in this view; see [Roles & Admin Personas](#roles-personas)).
+- **`note`** — a personal event a Paralegal creates for their own calendar.
+- **`task`** — work a Super Admin assigns to a specific Paralegal, carrying a `task_status` (`pending` / `in_progress` / `done`) that the assignee updates via `TaskStatusControl.tsx`.
+
+Edit rights are enforced server-side (`authentication::calendar_task_guard`), not just hidden in the UI: a Paralegal may edit/delete only their own non-task rows, and a Super Admin may edit/delete only tasks *they* created — a Host can never touch a Paralegal's personal event, and a Paralegal can never touch another Paralegal's row. `assignee_user_id` is validated against active, approved Paralegal accounts before a task can be created (`validate_assignee_is_paralegal`). "Not yours" and "doesn't exist" both collapse to a 404, so the endpoint can't be used to probe for other users' row IDs.
 
 ---
 
@@ -276,8 +291,8 @@ Super Admin, Tech Admin, and Paralegal share one dashboard shell (`SuperAdminMai
 ## 🎫 Support Tickets & Audit Logging
 
 - **Universal escalation**: any authenticated role can file a support ticket (title, body, severity) via a floating "Report an Issue" widget, with auto-collected diagnostic context (browser/OS, route, recent console errors).
-- **SLA tracking**: urgent tickets are flagged if unresolved past a configurable age threshold (visual-only, no auto-escalation).
-- **Audit log**: a structured, fire-and-forget event log (`audit_logs`) tracks security/operational events (login failures, invite creation/redemption, permission changes, ticket escalations), queryable from `GET /api/audit_logs` (Tech Admin/Super Admin only).
+- **Dual-repo GitHub routing**: every ticket is filed as a GitHub issue to one of two repos, chosen by `target_repo` (`maintainer` or `host`). `maintainer` (the MIL - Online developers' own repo) stays env-var-configured (`HOST_GITHUB_TOKEN` / `HOST_GITHUB_REPO_URL`) since it's the same for every deployment. `host` — a deployment-specific repo for operational issues (DB down, payments failing) — is configured per-Host from the dashboard (`HostGithubConfigPanel.tsx`, `PUT /api/superadmin/host_github_config`), with the API token stored encrypted at rest and never readable back through the API. The reporter can pick a target repo explicitly in the escalation widget; if omitted, the server suggests one from a fixed security-keyword allowlist (`guess_target_repo`), defaulting to `maintainer`.
+- **Audit log**: a structured, fire-and-forget event log (`audit_logs`) tracks security/operational events (login failures, invite creation/redemption, permission changes, Host GitHub config updates, GitHub issue filing), queryable from `GET /api/audit_logs` (Paralegal/Super Admin only).
 
 ---
 
@@ -499,13 +514,18 @@ BTCPAY_STORE_ID=<btcpay-store-id>
 PLATFORM_WALLET=<lawyer-lnurl-or-lightning-address>
 PLATFORM_FEE_PERCENTAGE=10
 
-# Ticket escalation (optional — falls back to logging if unset)
-MAINTAINER_GITHUB_TOKEN=<github-token>
-MAINTAINER_ESCALATION_REPO=<owner/repo>
+# GitHub issue outbox — every support ticket is filed as a GitHub issue (optional;
+# the worker self-disables if unset). These two vars are the MAINTAINER repo only; a
+# deployment's own Host repo is configured separately from the Super Admin dashboard
+# (see Support Tickets & Audit Logging below), not via env vars. MAINTAINER_GITHUB_TOKEN
+# is still read as a deprecated fallback for HOST_GITHUB_TOKEN, for one release.
+HOST_GITHUB_TOKEN=<github-token>
+HOST_GITHUB_REPO_URL=<owner/repo-or-full-url>
 
 # Optional tunables (defaults documented in CLAUDE.md / code)
-# INVITE_TOKEN_TTL_HOURS, TAB_ACCESS_REFRESH_SECS, SLA_WORKER_POLL_MS,
-# SLA_URGENT_AGE_SECS, SCREENING_*_WORKER_POLL_MS, AFFIDAVIT_*_WORKER_POLL_MS
+# INVITE_TOKEN_TTL_HOURS, TAB_ACCESS_REFRESH_SECS, GITHUB_OUTBOX_POLL_MS,
+# GITHUB_OUTBOX_BATCH, GITHUB_OUTBOX_MAX_ATTEMPTS, SCREENING_*_WORKER_POLL_MS,
+# AFFIDAVIT_*_WORKER_POLL_MS
 ```
 
 ---
@@ -770,7 +790,7 @@ act --version
 
 You can use Postman to manually test and explore the API endpoints. The project provides ready-to-use Postman files:
 
-- **Collections:** `webrtc/postman/collections/*.json` (one file per route domain — auth, tickets, tech_admin, etc.)
+- **Collections:** `webrtc/postman/collections/*.json` (one file per route domain — auth, tickets, invites, etc.)
 - **Environment:** `webrtc/postman/environment.json`
 
 #### Importing Collections & Environment
@@ -990,11 +1010,11 @@ MIL-Online/
     │   │   ├── Video/             # VideoConference, WebRTC
     │   │   ├── Quill/             # QuillEditor (Yjs)
     │   │   ├── Chat/              # Chat sidebar
-    │   │   ├── Admin/             # Sidebar, Calendar, Auth, Approvals
+    │   │   ├── Admin/             # Sidebar, Calendar (AdminCalendar.tsx + task assignment), Auth, Approvals
     │   │   ├── Client/            # Home, Lawyers, Calendar, Auth
     │   │   ├── Feed/              # Nostr feed integration
     │   │   ├── Screening/         # Lawyer screening / affidavit checks
-    │   │   ├── SuperAdmin/        # Shared Host Dashboard shell (Super Admin/Tech Admin/Paralegal)
+    │   │   ├── SuperAdmin/        # Shared Host Dashboard shell (Super Admin/Paralegal), incl. HostGithubConfig/ panel
     │   │   ├── Badge/             # AccountBadgePage.tsx
     │   │   ├── ProfileSettings/   # User profile configuration
     │   │   ├── (mlsEngine.ts, mlsEngineShared.ts, mlsChatSocket.ts, mlsTransport.ts, mlsStateCache.ts — MLS chat)
@@ -1027,10 +1047,12 @@ MIL-Online/
 ## 🧾 Version History
 
 ### Unreleased
-- **Account lifecycle** — reversible deactivation and hard deletion, generalized from lawyers to Paralegals/Tech Admins
+- **Admin Calendar & task assignment** — Super Admin assigns tasks to Paralegals with status tracking (`pending`/`in_progress`/`done`); Paralegals also manage their own personal calendar events; edit rights enforced server-side per-row, not just in the UI
+- **Dual-repo GitHub ticket routing** — tickets route to either the maintainers' repo (env-configured) or a per-deployment Host repo (dashboard-configured, encrypted token at rest), replacing the earlier single-repo GitHub issue outbox
+- **Account lifecycle** — reversible deactivation and hard deletion, generalized from lawyers to Paralegals
 - **Account badges** — platform badges (all vouched-for roles) + Nostr-signed badges (lawyers), superseding the lawyer-only `lawyer_badges`
 - **Tab-based authorization** — `persona_tab_permissions` promoted from sidebar visibility to a real backend authorization source, with a hard eligibility ceiling and anti-lockout guarantees for Super Admin
-- **Support ticketing & audit logs** — universal escalation widget, SLA flagging, structured audit trail
+- **Support ticketing & audit logs** — universal escalation widget, structured audit trail
 - **AI screening** — on-device ONNX inference for indigency certificates and lawyer affidavits
 - **Chat** — 1:1 client↔lawyer chat migrated to end-to-end encrypted MLS/Marmot (superseding an earlier Nostr DM design)
 - **Paywall** — Lightning forwarding retry loop for missed payments
