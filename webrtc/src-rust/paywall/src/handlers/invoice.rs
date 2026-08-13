@@ -12,7 +12,7 @@ use crate::handlers::btcpay_onchain::lawyer_btcpay_client;
 use crate::models::*;
 use crate::services::{
     btcpay as btcpay_service, invoice as invoice_service, nip57 as nip57_service,
-    nwc as nwc_service,
+    nwc as nwc_service, zap_providers,
 };
 use lightning_invoice::Invoice;
 use std::str::FromStr;
@@ -38,6 +38,45 @@ async fn persist_or_fail(
         })));
     }
     Ok(())
+}
+
+/// Builds the InvoiceResponse for the "nothing auto-mintable worked" last resort: no
+/// bolt11/qr/address, but bolt12_offer (if the lawyer has one — independent of the
+/// LNURL/BTCPay chain that just failed) and the external zap page both still surface,
+/// so the client always has some way to pay and the modal falls straight into manual
+/// proof review instead of a hard error.
+fn zap_only_invoice_response(
+    invoice_id: i32,
+    wallet: String,
+    consultation_fee_sats: i32,
+    total_amount_sats: i32,
+    bolt12_offer: Option<String>,
+    external_zap_provider: Option<String>,
+    external_zap_url: Option<String>,
+) -> HttpResponse {
+    let bolt12_qr_svg = bolt12_offer.as_ref().map(|offer| {
+        QrCode::new(offer.as_bytes())
+            .map(|c| c.render::<svg::Color>().min_dimensions(220, 220).build())
+            .unwrap_or_default()
+    });
+
+    HttpResponse::Ok().json(InvoiceResponse {
+        id: invoice_id,
+        checkout_url: String::new(),
+        bolt11: String::new(),
+        qr_svg: String::new(),
+        wallet,
+        message: "Automatic invoicing isn't available for this wallet right now — pay externally and submit proof.".to_string(),
+        consultation_fee_sats,
+        total_amount_sats,
+        payment_method: "external_zap_only".to_string(),
+        address: String::new(),
+        lightning_payment_hash: String::new(),
+        bolt12_offer,
+        bolt12_qr_svg,
+        external_zap_url,
+        external_zap_provider,
+    })
 }
 
 /// Marks an invoice paid or reports failure without deletion - retries the next poll
@@ -170,12 +209,32 @@ pub async fn generate_invoice(
 
     let invoice_id: i32 = row.get("id");
 
+    // Lawyer's own wallet provider's public pay/zap page, if lightning_contact is a lud16
+    // address on an allowlisted domain (see services::zap_providers) — computed once up
+    // front since it's used both as a last-resort fallback when every auto-mintable path
+    // below fails outright, and always exposed in the final response as a standing "pay
+    // externally" option regardless of which tier below succeeded.
+    let (zap_provider, zap_url) = match zap_providers::external_zap_url(&lawyer_wallet) {
+        Some((provider, url)) => (Some(provider), Some(url)),
+        None => (None, None),
+    };
+
     // Try DIRECT (non-custodial) first: mint the BOLT11 on the LAWYER's own wallet via
     // LNURL and, if it supports LUD-21 `verify`, let the client pay it directly. Money
     // settles straight to the lawyer — no platform hop, no forwarding.
-    let zap_recipient = lawyer_pubkey_hex
-        .as_deref()
-        .map(|hex| (&config.nostr_zapper_keys, hex));
+    //
+    // Only build a zap request (and pay for the Nostr relay round-trip that requires —
+    // resolve_relays connects to a live relay with up to a 5s+5s timeout) when the NIP-57
+    // tier could actually end up being used. NWC takes priority over nip57_zap_verify in
+    // the match below, so a lawyer with NWC already configured would never reach it —
+    // skip the relay lookup entirely for them rather than paying its latency for nothing.
+    let zap_recipient = if nwc_connection_enc.is_some() {
+        None
+    } else {
+        lawyer_pubkey_hex
+            .as_deref()
+            .map(|hex| (&config.nostr_zapper_keys, hex))
+    };
 
     let direct = btcpay_service::lnurl_request_invoice(
         &config.http_client,
@@ -445,6 +504,35 @@ pub async fn generate_invoice(
             let btcpay = match lawyer_btcpay_client(&db, lawyer_id).await {
                 Ok(client) => client,
                 Err(resp) => {
+                    // The lawyer's BTCPay store is unusable too (bad URL, private/loopback
+                    // address, unreachable, etc.) — with LNURL already having failed above,
+                    // there's no auto-mintable path left at all. Rather than hard-failing,
+                    // fall back to the lud16 provider's own zap page if one is known, so the
+                    // client still has SOME way to pay (manually confirmed via screenshot
+                    // proof, since nothing here can be auto-verified).
+                    if zap_url.is_some() {
+                        if let Err(resp2) = persist_or_fail(
+                            &db,
+                            invoice_id,
+                            sqlx::query(
+                                "UPDATE invoices SET forwarded_to_lawyer = TRUE, payment_tier = 'external_zap_only' WHERE id = $1",
+                            )
+                            .bind(invoice_id),
+                        )
+                        .await
+                        {
+                            return resp2;
+                        }
+                        return zap_only_invoice_response(
+                            invoice_id,
+                            lawyer_wallet.clone(),
+                            consultation_fee_sats,
+                            total_amount_sats,
+                            bolt12_offer.clone(),
+                            zap_provider.clone(),
+                            zap_url.clone(),
+                        );
+                    }
                     sqlx::query("DELETE FROM invoices WHERE id = $1")
                         .bind(invoice_id)
                         .execute(&db.pool)
@@ -512,6 +600,32 @@ pub async fn generate_invoice(
                     {
                         Ok(result) => result,
                         Err(e3) => {
+                            // Lightning AND on-chain both failed on the lawyer's own BTCPay
+                            // store — LNURL already failed too, so nothing auto-mintable
+                            // exists at all. Same last-resort zap fallback as above.
+                            if zap_url.is_some() {
+                                if let Err(resp) = persist_or_fail(
+                                    &db,
+                                    invoice_id,
+                                    sqlx::query(
+                                        "UPDATE invoices SET forwarded_to_lawyer = TRUE, payment_tier = 'external_zap_only' WHERE id = $1",
+                                    )
+                                    .bind(invoice_id),
+                                )
+                                .await
+                                {
+                                    return resp;
+                                }
+                                return zap_only_invoice_response(
+                                    invoice_id,
+                                    lawyer_wallet.clone(),
+                                    consultation_fee_sats,
+                                    total_amount_sats,
+                                    bolt12_offer.clone(),
+                                    zap_provider.clone(),
+                                    zap_url.clone(),
+                                );
+                            }
                             sqlx::query("DELETE FROM invoices WHERE id = $1")
                                 .bind(invoice_id)
                                 .execute(&db.pool)
@@ -595,6 +709,8 @@ pub async fn generate_invoice(
         lightning_payment_hash,
         bolt12_offer,
         bolt12_qr_svg,
+        external_zap_url: zap_url,
+        external_zap_provider: zap_provider,
     })
 }
 

@@ -38,7 +38,11 @@ pub async fn fetch_relay_list(pubkey_hex: &str) -> Result<Vec<String>, String> {
     let pubkey = PublicKey::from_str(pubkey_hex)
         .map_err(|e| format!("Invalid pubkey '{}': {}", pubkey_hex, e))?;
 
-    let opts = Options::new().connection_timeout(Some(Duration::from_secs(5)));
+    // This is a best-effort hedge (see resolve_relays doc comment below), not a hard
+    // requirement — it runs synchronously inside invoice generation, so keep its
+    // worst case bounded well under the old 5s+5s (10s) rather than making every
+    // client wait that long just to fall back to DEFAULT_RELAYS anyway.
+    let opts = Options::new().connection_timeout(Some(Duration::from_secs(2)));
     let client = Client::with_opts(Keys::generate(), opts);
     client
         .add_relay(DEFAULT_RELAYS[0])
@@ -49,7 +53,7 @@ pub async fn fetch_relay_list(pubkey_hex: &str) -> Result<Vec<String>, String> {
     let filter = Filter::new().kind(Kind::RelayList).author(pubkey).limit(1);
 
     let result = client
-        .get_events_of(vec![filter], Some(Duration::from_secs(5)))
+        .get_events_of(vec![filter], Some(Duration::from_secs(2)))
         .await
         .map_err(|e| format!("Failed to fetch relay list: {}", e));
 

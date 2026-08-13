@@ -52,6 +52,13 @@ interface LightningInvoiceResponse {
   bolt12_offer: string | null;
   // QR for bolt12_offer above; shown as the primary QR when present.
   bolt12_qr_svg: string | null;
+  // Lawyer's own wallet provider's public pay/zap page (e.g. https://getalby.com/name),
+  // only set when the lawyer's lightning address is on an allowlisted domain. Payment
+  // there settles outside MIL - Online entirely, so it can't be auto-verified — the UI
+  // routes straight to manual proof review instead of polling.
+  external_zap_url: string | null;
+  // Display name of the provider above (e.g. "Alby"), for UI copy.
+  external_zap_provider: string | null;
 }
 
 
@@ -89,9 +96,10 @@ export default function LightningPaymentModal({
   const [offerCopied, setOfferCopied] = useState(false);
   const [checkingOffer, setCheckingOffer] = useState(false);
   const [offerError, setOfferError] = useState<string | null>(null);
-  // Which QR/flow is primary: BOLT12 offer (default, when the lawyer has one) or BOLT11
-  // (the fallback a client can switch to via "Not working? Pay with BOLT11 instead").
-  const [viewMode, setViewMode] = useState<"bolt12" | "bolt11">("bolt12");
+  // Which QR/flow is primary: BOLT12 offer (default, when the lawyer has one), BOLT11
+  // (the fallback a client can switch to via "Not working? Pay with BOLT11 instead"), or
+  // "zap" — the lawyer's own wallet provider's public pay page, opened externally.
+  const [viewMode, setViewMode] = useState<"bolt12" | "bolt11" | "zap">("bolt12");
 
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const paidRef = useRef(false);
@@ -123,8 +131,15 @@ export default function LightningPaymentModal({
         const data = await invoiceReqRef.current;
         if (cancelled) return;
         setInv(data);
+        // No bolt11/bolt12 could be auto-mintable for this wallet at all — the zap page
+        // (if the lawyer's lud16 address has one) is the only option left, so load
+        // straight into it instead of a bolt11/bolt12 view that has nothing to show.
+        if (!data.bolt11 && !data.bolt12_offer && data.external_zap_url) setViewMode("zap");
         onInvoiceCreated(data.id, data.payment_method, data.lightning_payment_hash);   // let parent persist booking context + this id
-        pollRef.current = setInterval(() => checkOnce(data.id).catch(() => {}), POLL_MS);
+        // Nothing to auto-poll when there's no bolt11/address at all (external_zap_only).
+        if (data.bolt11 || data.address) {
+          pollRef.current = setInterval(() => checkOnce(data.id).catch(() => {}), POLL_MS);
+        }
       } catch (e) {
         invoiceReqRef.current = null;   // genuine failure — allow a fresh retry next mount
         if (!cancelled) onError(e instanceof Error ? e.message : "Failed to create invoice");
@@ -284,6 +299,51 @@ export default function LightningPaymentModal({
   const isNip57Zap = inv.payment_method === "nip57_zap_verify";
   const hasBolt12 = Boolean(inv.bolt12_offer && inv.bolt12_qr_svg);
   const showBolt12 = hasBolt12 && viewMode === "bolt12";
+  const hasZap = Boolean(inv.external_zap_url && inv.external_zap_provider);
+
+  // Zap view: the lawyer's own wallet provider hosts a public pay page (e.g.
+  // getalby.com/name). Payment there settles entirely outside MIL - Online, so unlike
+  // the bolt11/bolt12 views above there's nothing to auto-poll or preimage-check —
+  // this reuses the manual screenshot-proof UI only (same handleProofFileChange /
+  // uploadPaymentProof / onProofSubmitted as the lud16_manual_confirm tier).
+  if (hasZap && viewMode === "zap") {
+    return (
+      <Stack spacing={2}>
+        <Alert severity="warning">
+          This opens {inv.external_zap_provider}&apos;s own payment page in a new tab — payment
+          happens outside MIL - Online and can&apos;t be verified automatically. After paying,
+          come back here and upload a screenshot so the lawyer can confirm your booking.
+        </Alert>
+        <Typography variant="subtitle2">
+          Consultation fee: <strong>{inv.total_amount_sats.toLocaleString()} sats</strong>
+        </Typography>
+        <Button variant="contained" startIcon={<OpenInNewIcon />} component="a"
+          href={inv.external_zap_url!} target="_blank" rel="noopener noreferrer">
+          Open {inv.external_zap_provider} to pay
+        </Button>
+
+        <Divider>or</Divider>
+
+        {proofError && <Alert severity="error">{proofError}</Alert>}
+        <Button variant="outlined" color="warning" component="label" disabled={uploadingProof}
+          startIcon={uploadingProof ? <CircularProgress size={16} color="inherit" /> : <UploadFileIcon />}>
+          {uploadingProof ? "Uploading…" : "Upload payment screenshot"}
+          <input type="file" accept="image/*" hidden onChange={handleProofFileChange} />
+        </Button>
+
+        {Boolean(inv.bolt11 || hasBolt12) && (
+          <>
+            <Divider>or</Divider>
+            <Button variant="text" color="inherit" size="small"
+              onClick={() => setViewMode(hasBolt12 ? "bolt12" : "bolt11")}>
+              Back to invoice payment
+            </Button>
+          </>
+        )}
+        <Button variant="text" color="inherit" onClick={() => { stopPoll(); onBack(); }}>Back</Button>
+      </Stack>
+    );
+  }
 
   return (
       <Stack spacing={2}>
@@ -434,6 +494,15 @@ export default function LightningPaymentModal({
             <Button variant="text" color="inherit" size="small"
               onClick={() => setViewMode(showBolt12 ? "bolt11" : "bolt12")}>
               {showBolt12 ? "Not working? Pay with BOLT11 instead" : "Back to BOLT12 offer"}
+            </Button>
+          </>
+        )}
+
+        {hasZap && (
+          <>
+            <Divider>or</Divider>
+            <Button variant="text" color="inherit" size="small" onClick={() => setViewMode("zap")}>
+              Or pay via {inv.external_zap_provider} instead
             </Button>
           </>
         )}
