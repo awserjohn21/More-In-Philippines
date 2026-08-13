@@ -152,6 +152,13 @@ function App() {
               // Keep the Log In pill visible in the bar; hamburger opens the nav links.
               <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
                 <Button
+                  variant="outlined"
+                  onClick={() => navigate('/signup')}
+                  sx={{ textTransform: 'uppercase', fontWeight: 600, fontSize: '0.72rem', letterSpacing: '0.06em', borderRadius: 999, px: 2, minHeight: 40 }}
+                >
+                  Sign Up
+                </Button>
+                <Button
                   variant="contained"
                   onClick={() => navigate('/login')}
                   sx={{ textTransform: 'uppercase', fontWeight: 600, fontSize: '0.72rem', letterSpacing: '0.06em', borderRadius: 999, px: 2, minHeight: 40 }}
@@ -174,6 +181,13 @@ function App() {
                 </Button>
                 <Button onClick={() => navigate('/admin')} sx={{ color: 'text.secondary', textTransform: 'uppercase', fontWeight: 500, fontSize: '0.78rem', letterSpacing: '0.08em' }}>
                   For firms
+                </Button>
+                <Button
+                  variant="outlined"
+                  onClick={() => navigate('/signup')}
+                  sx={{ textTransform: 'uppercase', fontWeight: 600, fontSize: '0.78rem', letterSpacing: '0.08em', borderRadius: 999, px: 2.5 }}
+                >
+                  Sign Up
                 </Button>
                 <Button
                   variant="contained"
@@ -213,8 +227,11 @@ function App() {
               </ListItemButton>
             </ListItem>
           </List>
-          <Box sx={{ px: 2, pt: 1 }}>
-            <Button fullWidth variant="contained" onClick={() => navigate('/login')} sx={{ textTransform: 'none', fontWeight: 600, borderRadius: 999 }}>
+          <Box sx={{ px: 2, pt: 1, display: 'flex', flexDirection: 'column', gap: 1 }}>
+            <Button fullWidth variant="outlined" onClick={() => { setDrawerOpen(false); navigate('/signup'); }} sx={{ textTransform: 'none', fontWeight: 600, borderRadius: 999 }}>
+              Sign Up
+            </Button>
+            <Button fullWidth variant="contained" onClick={() => { setDrawerOpen(false); navigate('/login'); }} sx={{ textTransform: 'none', fontWeight: 600, borderRadius: 999 }}>
               Log In
             </Button>
           </Box>
