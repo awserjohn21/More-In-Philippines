@@ -4,46 +4,41 @@ import { alpha, keyframes } from "@mui/material/styles";
 import BalanceIcon from "@mui/icons-material/Balance";
 import ArrowBackIosNewIcon from "@mui/icons-material/ArrowBackIosNew";
 
-// Matches theme.ts's light-mode brand.gold/goldBright and primary.main — hardcoded
-// rather than read via useTheme() because every auth page renders under the app's
-// root lightTheme regardless of the user's dark-mode preference (that toggle only
-// applies inside AuthenticatedThemeProvider, post-login), and reading through
-// useTheme() here would crash any test that renders this shell without a full
-// ThemeProvider (several auth tests render bare, relying on MUI's default theme).
+// Matches theme.ts's light-mode brand.gold — hardcoded rather than read via
+// useTheme() because every auth page renders under the app's root lightTheme
+// regardless of the user's dark-mode preference (that toggle only applies inside
+// AuthenticatedThemeProvider, post-login), and reading through useTheme() here
+// would crash any test that renders this shell without a full ThemeProvider
+// (several auth tests render bare, relying on MUI's default theme).
 const GOLD = "#A9752A";
-const GOLD_BRIGHT = "#E7B84F";
-const TERRACOTTA = "#8C5C46";
-const SAGE = "#5FA97F";
 
-// Slow, gentle drift for the ambient background orbs — three different paths/
-// durations so they don't feel mechanically synced. Kept to translate+opacity
-// (no blur filter, which repaints far more expensively) and disabled entirely
-// under prefers-reduced-motion via each orb's own sx below.
-const driftA = keyframes`
-  0%, 100% { transform: translate(0, 0) scale(1); }
-  50%      { transform: translate(4%, -6%) scale(1.08); }
+// Each hairline drifts along its own rotated axis — the rotation is baked into
+// every keyframe step (not left as a static transform alongside an animated
+// one) since a CSS `transform` animation replaces the whole property, not just
+// the piece that changes. Four distinct angles/speeds/delays give the parallax
+// read (slower + fainter = further back) rather than four lines moving in lockstep.
+const hairlineDrift = (angleDeg: number, travel: number) => keyframes`
+  0%, 100% { transform: translate(${-travel}%, ${-travel * 0.35}%) rotate(${angleDeg}deg); }
+  50%      { transform: translate(${travel}%, ${travel * 0.35}%) rotate(${angleDeg}deg); }
 `;
-const driftB = keyframes`
-  0%, 100% { transform: translate(0, 0) scale(1); }
-  50%      { transform: translate(-5%, 5%) scale(1.05); }
-`;
-const driftC = keyframes`
-  0%, 100% { transform: translate(0, 0) scale(1); }
-  50%      { transform: translate(3%, 4%) scale(1.1); }
-`;
-const breathe = keyframes`
-  0%, 100% { opacity: 0.55; }
-  50%      { opacity: 1; }
-`;
+
+type Hairline = { top: string; angle: number; travel: number; opacity: number; duration: string; delay: string };
+
+const HAIRLINES: Hairline[] = [
+  { top: "18%", angle: -8, travel: 5, opacity: 0.22, duration: "34s", delay: "0s" },
+  { top: "42%", angle: 4, travel: 4, opacity: 0.16, duration: "40s", delay: "-6s" },
+  { top: "64%", angle: -4, travel: 6, opacity: 0.2, duration: "30s", delay: "-14s" },
+  { top: "83%", angle: 7, travel: 5, opacity: 0.14, duration: "44s", delay: "-9s" },
+];
 
 /**
  * Shared header + warm-gradient body + centered card for every unauthenticated auth
  * screen (login, signup). Extracted from UnifiedLogin so the two pages can't drift
  * visually — the same dark header and gradient must appear on both.
  *
- * The body carries a few large, soft, slow-drifting color washes (in the same
- * gold/terracotta/sage hues used elsewhere in the theme) behind the card, for
- * a subtle sense of life without competing with the form itself.
+ * The body carries a few faint, slow-drifting gold hairlines behind the card — a
+ * quiet nod to the Balance icon / ledger-line motif rather than a purely abstract
+ * effect, at different depths/speeds for a subtle parallax feel.
  */
 export default function AuthPageShell({
   children,
@@ -52,25 +47,6 @@ export default function AuthPageShell({
   children: React.ReactNode;
   maxWidth?: number;
 }) {
-  const orbSx = (
-    color: string,
-    size: number,
-    position: { top?: string; bottom?: string; left?: string; right?: string },
-    animation: ReturnType<typeof keyframes>,
-    duration: string,
-  ) => ({
-    position: "absolute" as const,
-    width: size,
-    height: size,
-    borderRadius: "50%",
-    background: `radial-gradient(circle, ${alpha(color, 0.4)} 0%, ${alpha(color, 0)} 70%)`,
-    animation: `${animation} ${duration} ease-in-out infinite`,
-    willChange: "transform",
-    pointerEvents: "none" as const,
-    "@media (prefers-reduced-motion: reduce)": { animation: "none" },
-    ...position,
-  });
-
   return (
     <Box sx={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>
       <Box
@@ -129,21 +105,26 @@ export default function AuthPageShell({
           background: "radial-gradient(circle at 28% 22%, #EEE1CE 0%, #DCC4A2 55%, #C7A984 100%)",
         }}
       >
-        {/* Ambient color washes — slow-drifting, theme-matched (gold/terracotta/sage),
-            purely decorative and behind the card (zIndex 0 vs. the card's implicit 1). */}
-        <Box sx={orbSx(GOLD, 420, { top: "-8%", left: "-6%" }, driftA, "22s")} />
-        <Box sx={orbSx(TERRACOTTA, 360, { bottom: "-10%", right: "-4%" }, driftB, "26s")} />
-        <Box sx={orbSx(SAGE, 300, { top: "55%", left: "62%" }, driftC, "19s")} />
-        <Box
-          sx={{
-            position: "absolute",
-            inset: 0,
-            background: `radial-gradient(circle at 72% 78%, ${alpha(GOLD_BRIGHT, 0.35)} 0%, transparent 60%)`,
-            animation: `${breathe} 9s ease-in-out infinite alternate`,
-            pointerEvents: "none",
-            "@media (prefers-reduced-motion: reduce)": { animation: "none" },
-          }}
-        />
+        {/* Fine gold hairlines, slow parallax drift — purely decorative, behind the
+            card (zIndex 0 vs. the card's explicit 1). */}
+        {HAIRLINES.map((line, i) => (
+          <Box
+            key={i}
+            sx={{
+              position: "absolute",
+              top: line.top,
+              left: "-30%",
+              width: "160%",
+              height: "1px",
+              background: `linear-gradient(90deg, transparent 0%, ${alpha(GOLD, line.opacity)} 50%, transparent 100%)`,
+              animation: `${hairlineDrift(line.angle, line.travel)} ${line.duration} ease-in-out infinite`,
+              animationDelay: line.delay,
+              willChange: "transform",
+              pointerEvents: "none",
+              "@media (prefers-reduced-motion: reduce)": { animation: "none" },
+            }}
+          />
+        ))}
 
         <Card sx={{ position: "relative", zIndex: 1, maxWidth, width: "100%", borderRadius: 3, boxShadow: "0 20px 50px rgba(0,0,0,0.18)" }}>
           <CardContent sx={{ p: { xs: 3, sm: 5 } }}>{children}</CardContent>
