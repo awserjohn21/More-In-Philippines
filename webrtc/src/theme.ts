@@ -187,7 +187,11 @@ export function buildTheme(mode: ThemeMode): Theme {
             goldBright: '#E7B84F',
             surface2: '#1C3138',
             surfaceRaise: '#274149',
-            sage: '#1A342B',       // pro-bono/community surface
+            // Translucent wash rather than a flat block, so it reads as a soft tint over
+            // whatever it sits on (bg.default in Gain, bg.paper in Profile settings) instead
+            // of one solid colour mismatched against either. Also improves the text.secondary
+            // AA gap over the previous solid attempt — see progress log §B5.
+            sage: alpha('#5FA97F', 0.20),
           }
         : {
             desk: '#E2D2BF',       // outermost ground
@@ -197,10 +201,7 @@ export function buildTheme(mode: ThemeMode): Theme {
             goldBright: '#E7B84F',
             surface2: '#F1E5D8',
             surfaceRaise: '#EBDCCB',
-            sage: '#C3DEBA',       // pro-bono/community surface — more saturated true-sage green
-                                    // than the original #DDE4D3 (reads as "dull" per feedback);
-                                    // note this widens the existing text.secondary AA gap
-                                    // slightly (4.04 -> 3.63) — see progress log §B5.
+            sage: alpha('#5FA97F', 0.22),
           },
     },
 
