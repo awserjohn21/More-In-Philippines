@@ -94,6 +94,10 @@ some trouble to guarantee the system is never left with zero Heads, and letting 
 deleted directly would walk around it). Extracting it as a plain function made it independently
 unit-testable and stopped the checks being copy-pasted inline at each call site.
 
+> **Superseded by [Tech Admin role removal](#tech-admin-role-removal-issue-272--ad-100-migration-045)
+> below.** `tech_admin_onboarding.rs` no longer exists, and `check_removal_guards` dropped its
+> third parameter — there is no more Head concept to guard against.
+
 ## Role-agnostic account administration
 
 `api::account_admin` (mounted at `/api/superadmin/accounts`, Super-Admin-only) generalizes what
@@ -106,6 +110,9 @@ gate (`ensure_account_active`) had nothing that could ever set `deactivated_at` 
 `DELETE /api/techadmin/pending/{npub}/delete` still exists separately, tech-admin-only,
 Head-or-Super-Admin-guarded — it's the Head's own pending-queue tool for rejecting a bogus
 application, distinct from Super-Admin-only account administration.
+
+> **Superseded**: the entire `/api/techadmin` scope, including this endpoint, is gone — see
+> [Tech Admin role removal](#tech-admin-role-removal-issue-272--ad-100-migration-045) below.
 
 The roster/deactivate/reactivate/delete controls live in the frontend under
 `SuperAdmin/Accounts/` (`AccountRosterPanel.tsx`, rendered alongside `CreateInvitePage.tsx` under
@@ -149,6 +156,7 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `023` | teammate-a-dev | `023_slot_reservation_holds.sql` |
 | `024` | ann-dev | `024_user_activity_timestamps.sql` |
 | `025` | teammate-d-dev (calendar audit) | `025_calendar_event_title_description.sql` — adds `title`/`description` to `calendar_events` |
+| `048, 049` | teammate-d-dev (admin calendar) | `048_calendar_events_task_assignment.sql`, `049_calendar_events_task_status_check.sql` — assignee/creator columns and task-status CHECKs on `calendar_events`, backing Host-assigned paralegal tasks (047 was the highest claimed number at the time of this allocation) |
 
 Anyone adding a migration should check #253's comments first and post their own claim in the
 established format before creating the file.
@@ -167,6 +175,14 @@ conflict — #243's change would be silently dropped rather than merged. #243 al
 `user_invites.rs`, all of which this work also touched; those conflicts are ordinary line edits
 and merge fine. The rename should land as its own mechanical commit once #243 merges.
 
+> **Merge-conflict watch, updated by the Tech Admin removal work (issue #272 / AD-100):** that
+> work **deletes** `tech_admin_auth.rs` outright and edits `global_auth.rs`,
+> `super_admin_auth.rs`, `paralegal_auth.rs`, and `user_invites.rs` — the same four files #243
+> touches. If #272's branch merges before #243, #243's edits to `tech_admin_auth.rs` become a
+> modify/delete conflict (git will ask whether to keep or discard the file — discard it, the
+> role is gone) and its edits to the other four files need re-review against the removal, not a
+> blind rebase. Coordinate before merging either.
+
 **What the eventual rename covers:** ~64 user-visible strings ("Super Admin" → "Host" in page
 headings, button labels, error messages) and ~286 identifiers/filenames — `SuperAdminMain.tsx` →
 `HostMain.tsx`, the `SuperAdmin/` directory → `Host/`, `require_super_admin_role` →
@@ -180,9 +196,9 @@ history follows.
   `src/components/Utils/AuthContext.ts` — the derived localStorage key `accountInfo.super_admin`
   already exists in every logged-in Host's browser. Renaming either silently orphans that
   session data.
-- `users.is_super_admin`, the `role` claim in every issued JWT (`Claims.role`,
-  `create_jwt`/`create_jwt_with_head`), and every `role IN ('super_admin', ...)` DB `CHECK`
-  constraint (first introduced in migration `013_persona_tab_permissions.sql`).
+- `users.is_super_admin`, the `role` claim in every issued JWT (`Claims.role`, `create_jwt`), and
+  every `role IN ('super_admin', ...)` DB `CHECK` constraint (first introduced in migration
+  `013_persona_tab_permissions.sql`).
 - The `/api/superadmin/*` backend path prefix and the `/superadmin/*` frontend route prefix —
   client/server and bookmark contracts.
 - `TAB_ELIGIBILITY` in `structs/tab_permissions.rs` (Rust) and `tabCatalog.tsx` (frontend) — here
@@ -192,3 +208,78 @@ history follows.
 Changing any of the above would require a data migration (rewriting live rows and every issued
 JWT's expected value) and would sign out every currently logged-in user, for no functional gain.
 Each of these locations carries an inline comment pointing back to this section.
+
+## Tech Admin role removal (issue #272 / AD-100, migration 045)
+
+Removed the Tech Admin role, its self-registration/invite-onboarding tooling
+(`tech_admin_onboarding.rs`, `tech_admin_auth.rs`), and the entire in-platform ticket board
+(claim/unclaim/resolve/reassign/escalate/due-date, `TechAdminDashboard.tsx`,
+`TicketDeadlineCalendar.tsx`, `ticket_sla_worker`). GitHub is now the only place a filed ticket
+gets worked; a new background outbox worker (`services::github_issue_outbox` +
+`services::github_issue`, the latter `git mv`'d from `services::escalation_deliverer`) files
+every `support_tickets` row as a GitHub issue.
+
+### Migration number: `045`
+
+Claimed in issue #253's cross-branch registry (see the "Later allocation" section above for how
+that registry works). At claim time `044` was already taken on another in-flight branch; this
+branch's own highest number was `040`. Confirm the next free number there before reusing `045` —
+`ls db/migrations/` is not authoritative.
+
+### Account-conversion strategy
+
+Every existing `tech_admin` account, unredeemed invite, and badge is **converted to `paralegal`**,
+never deleted or deactivated — they keep a working Host Dashboard login, just without the removed
+ticket-board tabs. This was a deliberate choice among three options (deactivate, convert, hard
+delete); convert was picked because these are real staff who did nothing wrong — the *role*
+became obsolete, not the person. `045_remove_tech_admin_role.sql`, in order: rewrites
+`users.is_tech_admin` → `is_paralegal` (excluding `is_super_admin` rows, so the seeded Super
+Admin/Head fixture doesn't pick up a spurious paralegal flag), rewrites `user_invites` /
+`admin_persona_profiles` / `account_badges` / `support_tickets.reporter_role` the same way, *then*
+narrows each CHECK constraint — data conversion always precedes the CHECK it feeds, since a
+narrowed CHECK validates every existing row, not just new ones.
+
+### Why `Claims.is_head` was safe to remove outright
+
+Unlike most of this migration's DB-column removals, `Claims.is_head` (the JWT claim, not a DB
+column) could be deleted from the struct entirely rather than left as a permanently-`false`
+dead field. Two things made that safe to verify quickly: `Claims` derives plain `Deserialize`
+with no `deny_unknown_fields`, so a token minted before this change that still carries
+`"is_head": true` decodes fine — serde silently ignores the unknown key. And a repo-wide grep
+for `.is_head` (not `.is_head_tech_admin`) turned up exactly two readers,
+`tech_admin_onboarding::require_head_tech_admin` and `support_tickets::resolve_ticket`'s
+Head-override branch — both deleted in this same change. No session breaks and nobody is forced
+to log out; the only observable effect is that a legacy Head token stops conferring Head powers,
+which is the point. `create_jwt_with_head` was folded back into `create_jwt` for the same reason.
+
+### The `HISTORY_PROBES` knock-on
+
+`account_lifecycle::HISTORY_PROBES` (see the "two-tier model" section above) previously included
+`support_tickets.assignee_tech_admin_id`, `support_tickets.escalated_by_tech_admin_id`, and
+`ticket_escalation_history.escalated_by_tech_admin_id` — all three dropped by 045 (the last one's
+whole table is dropped). Removing them from `HISTORY_PROBES` without touching migration 022
+(frozen history) required extending the drift-guard test's own `DELIBERATE_EXCLUSIONS` list
+instead — exactly the escape hatch that test's doc comment already prescribes for "this SET NULL
+FK is safe to stop probing," now with three real entries and a comment naming 045 as the reason.
+
+### A CI-breaking bug this work found (and fixed) in its own migration
+
+`045`'s reference implementation was first written as a single `BEGIN; … COMMIT;` transaction,
+matching migration `022`'s style. Live-testing the full replay CI's `code-quality` job performs
+(load `dump.sql`, then replay every `db/migrations/*.sql` on top, solely so `cargo sqlx prepare`
+has a live schema) against a real `postgres:16` container surfaced a real bug: because `dump.sql`
+already reflects `045`'s end state before the replay even starts, `045`'s own later statements
+(a backfill `UPDATE` reading `escalation_reference_url`, already dropped) legitimately hit
+`undefined_column` on replay — and because the whole migration was one transaction, that one
+failure rolled back everything before it in the same file, including section A's `is_tech_admin`
+drop. The replay-scratch schema `cargo sqlx prepare` type-checks against ended up silently still
+carrying `users.is_tech_admin`. Fixed by **not** wrapping `045` in one transaction (each
+statement commits independently, matching most other migrations' style — `022` is the outlier,
+not the norm) and wrapping the one statement that can legitimately hit an already-dropped column
+in a `DO $$ … EXCEPTION WHEN undefined_column THEN NULL; END $$;` guard. Re-verified against a
+fresh `postgres:16` container after the fix: zero errors from `045`'s own replay, and the final
+schema state matches `dump.sql` exactly. `022` itself still errors on replay for an analogous
+reason (it references `support_tickets.assignee_tech_admin_id`, gone by the time it replays) —
+that failure is harmless there specifically because `dump.sql`'s own mirror of `022` already
+established everything the migration-file replay would have re-established, so nothing is
+actually lost; it just means `022`'s replay is a confirmed no-op rather than confirmed useless.

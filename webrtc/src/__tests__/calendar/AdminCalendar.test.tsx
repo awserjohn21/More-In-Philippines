@@ -1,0 +1,241 @@
+import React from "react";
+import { render, screen, waitFor, cleanup, fireEvent } from "@testing-library/react";
+
+// AppCalendar pulls in @event-calendar/core (Svelte ESM, unparseable under Jest — see
+// AppCalendar.test.tsx). AdminCalendar doesn't need real calendar-library behavior here: it
+// only needs to know what AppCalendar was asked to render (events/resources) and to be able to
+// simulate a click by invoking the captured onEventClick/onSelectSlot callbacks directly.
+let lastAppCalendarProps: any = null;
+jest.mock("../../components/Calendar/AppCalendar", () => ({
+  __esModule: true,
+  default: (props: any) => {
+    lastAppCalendarProps = props;
+    return <div data-testid="app-calendar" />;
+  },
+}));
+
+jest.mock("../../components/Calendar/useHolidays", () => ({
+  __esModule: true,
+  useHolidays: () => ({ holidays: [], onVisibleRangeChange: jest.fn() }),
+}));
+
+const mockFetchAdminCalendarEvents = jest.fn();
+const mockCreateOwnEvent = jest.fn();
+const mockAssignTask = jest.fn();
+const mockUpdateAdminCalendarEvent = jest.fn();
+const mockDeleteAdminCalendarEvent = jest.fn();
+const mockUpdateTaskStatus = jest.fn();
+jest.mock("../../components/Admin/Calendar/adminCalendarApi", () => ({
+  __esModule: true,
+  fetchAdminCalendarEvents: (...args: unknown[]) => mockFetchAdminCalendarEvents(...args),
+  createOwnEvent: (...args: unknown[]) => mockCreateOwnEvent(...args),
+  assignTask: (...args: unknown[]) => mockAssignTask(...args),
+  updateAdminCalendarEvent: (...args: unknown[]) => mockUpdateAdminCalendarEvent(...args),
+  deleteAdminCalendarEvent: (...args: unknown[]) => mockDeleteAdminCalendarEvent(...args),
+  updateTaskStatus: (...args: unknown[]) => mockUpdateTaskStatus(...args),
+}));
+
+const mockFetchParalegalResources = jest.fn();
+jest.mock("../../components/Admin/Calendar/paralegalResources", () => ({
+  __esModule: true,
+  fetchParalegalResources: (...args: unknown[]) => mockFetchParalegalResources(...args),
+}));
+
+const mockFetchLawyerResources = jest.fn();
+jest.mock("../../components/Admin/Calendar/lawyerResources", () => ({
+  __esModule: true,
+  fetchLawyerResources: (...args: unknown[]) => mockFetchLawyerResources(...args),
+}));
+
+jest.mock("../../components/Utils/apiClient", () => ({
+  __esModule: true,
+  default: { get: jest.fn(() => Promise.resolve({ data: [] })) },
+  extractApiError: () => "error",
+}));
+
+let activeRole: "super_admin" | "paralegal" = "super_admin";
+let currentUserId: number | null = 1;
+jest.mock("../../components/Utils/AuthContext", () => ({
+  __esModule: true,
+  getActiveAuthContext: () => activeRole,
+  getCurrentUserId: () => currentUserId,
+}));
+
+jest.mock("../../components/States/AuthStates", () => ({
+  __esModule: true,
+  useTokenState: (selector: (state: { accessToken: string | null }) => unknown) =>
+    selector({ accessToken: "fake-token" }),
+}));
+
+import AdminCalendar from "../../components/Admin/Calendar/AdminCalendar";
+import type { AdminCalendarEventResponse } from "../../components/Admin/Calendar/adminCalendarApi";
+
+function makeEvent(overrides: Partial<AdminCalendarEventResponse>): AdminCalendarEventResponse {
+  return {
+    id: 1,
+    owner_user_id: 2,
+    assignee_user_id: null,
+    created_by_user_id: 2,
+    start_time: "2026-04-01T09:00:00Z",
+    end_time: "2026-04-01T10:00:00Z",
+    status: "active",
+    event_type: "note",
+    task_status: null,
+    title: "Some event",
+    description: null,
+    reason: null,
+    ...overrides,
+  };
+}
+
+afterEach(() => {
+  cleanup();
+  jest.clearAllMocks();
+  lastAppCalendarProps = null;
+});
+
+describe("AdminCalendar", () => {
+  it("paralegal sees only their own calendar, no resource toggle, restricted to day/week/month views", async () => {
+    activeRole = "paralegal";
+    currentUserId = 2;
+    mockFetchAdminCalendarEvents.mockResolvedValue([]);
+
+    render(<AdminCalendar />);
+
+    expect(screen.getByText("My Calendar")).toBeInTheDocument();
+    expect(screen.queryByText("Paralegals")).not.toBeInTheDocument();
+    expect(screen.queryByText("Lawyers")).not.toBeInTheDocument();
+
+    await waitFor(() => expect(mockFetchAdminCalendarEvents).toHaveBeenCalledWith("own"));
+    expect(lastAppCalendarProps.resources).toBeUndefined();
+    expect(lastAppCalendarProps.availableViews).toEqual(["dayGridMonth", "timeGridWeek", "timeGridDay"]);
+  });
+
+  it("host sees the three-way segmented control and defaults to their own calendar", async () => {
+    activeRole = "super_admin";
+    currentUserId = 1;
+    mockFetchAdminCalendarEvents.mockResolvedValue([]);
+
+    render(<AdminCalendar />);
+
+    expect(screen.getByText("Admin Calendar")).toBeInTheDocument();
+    expect(screen.getByText("My Calendar")).toBeInTheDocument();
+    expect(screen.getByText("Paralegals")).toBeInTheDocument();
+    expect(screen.getByText("Lawyers")).toBeInTheDocument();
+
+    await waitFor(() => expect(mockFetchAdminCalendarEvents).toHaveBeenCalledWith("own"));
+  });
+
+  it("host's Paralegals view fetches paralegal resources and all-scope events with resource views offered", async () => {
+    activeRole = "super_admin";
+    currentUserId = 1;
+    mockFetchParalegalResources.mockResolvedValue([{ id: "2", title: "npub1parale..." }]);
+    mockFetchAdminCalendarEvents.mockResolvedValue([]);
+
+    const { getByText } = render(<AdminCalendar />);
+    fireEvent.click(getByText("Paralegals"));
+
+    // Wait for the post-fetch re-render (mount of the mocked AppCalendar), not just the fetch
+    // call itself — the fetch resolves a tick before React commits the resulting state update.
+    await waitFor(() => expect(lastAppCalendarProps).not.toBeNull());
+    expect(mockFetchAdminCalendarEvents).toHaveBeenCalledWith("all");
+    expect(mockFetchParalegalResources).toHaveBeenCalled();
+    expect(lastAppCalendarProps.resources).toEqual([{ id: "2", title: "npub1parale..." }]);
+    expect(lastAppCalendarProps.availableViews).toEqual(
+      expect.arrayContaining(["resourceTimelineWeek", "dayGridMonth"])
+    );
+  });
+
+  it("host viewing a paralegal's own personal event in the Paralegals view gets no edit/delete affordance", async () => {
+    activeRole = "super_admin";
+    currentUserId = 1;
+    mockFetchParalegalResources.mockResolvedValue([{ id: "2", title: "npub1parale..." }]);
+    const personalEvent = makeEvent({ id: 10, owner_user_id: 2, created_by_user_id: 2, event_type: "note" });
+    mockFetchAdminCalendarEvents.mockResolvedValue([personalEvent]);
+
+    const { getByText } = render(<AdminCalendar />);
+    fireEvent.click(getByText("Paralegals"));
+    // Wait for the post-fetch re-render (mount of the mocked AppCalendar), not just the fetch
+    // call itself — the fetch resolves a tick before React commits the resulting state update.
+    await waitFor(() => expect(lastAppCalendarProps).not.toBeNull());
+    expect(mockFetchAdminCalendarEvents).toHaveBeenCalledWith("all");
+
+    lastAppCalendarProps.onEventClick({
+      eventId: "event-10",
+      title: "Personal Event",
+      start: new Date("2026-04-01T09:00:00Z"),
+      end: new Date("2026-04-01T10:00:00Z"),
+      extendedProps: { raw: personalEvent },
+    });
+
+    expect(await screen.findByText("Personal Event")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /edit/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /delete/i })).not.toBeInTheDocument();
+  });
+
+  it("host viewing a task they created in the Paralegals view gets edit/delete affordance", async () => {
+    activeRole = "super_admin";
+    currentUserId = 1;
+    mockFetchParalegalResources.mockResolvedValue([{ id: "2", title: "npub1parale..." }]);
+    const task = makeEvent({
+      id: 11,
+      owner_user_id: 2,
+      assignee_user_id: 2,
+      created_by_user_id: 1,
+      event_type: "task",
+      task_status: "pending",
+      title: "Assigned Task",
+    });
+    mockFetchAdminCalendarEvents.mockResolvedValue([task]);
+
+    const { getByText } = render(<AdminCalendar />);
+    fireEvent.click(getByText("Paralegals"));
+    // Wait for the post-fetch re-render (mount of the mocked AppCalendar), not just the fetch
+    // call itself — the fetch resolves a tick before React commits the resulting state update.
+    await waitFor(() => expect(lastAppCalendarProps).not.toBeNull());
+    expect(mockFetchAdminCalendarEvents).toHaveBeenCalledWith("all");
+
+    lastAppCalendarProps.onEventClick({
+      eventId: "event-11",
+      title: "Assigned Task",
+      start: new Date("2026-04-01T09:00:00Z"),
+      end: new Date("2026-04-01T10:00:00Z"),
+      extendedProps: { raw: task },
+    });
+
+    expect(await screen.findByText("Assigned Task")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /edit/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /delete/i })).toBeInTheDocument();
+  });
+
+  it("paralegal sees a status control (not edit/delete) on a task assigned to them", async () => {
+    activeRole = "paralegal";
+    currentUserId = 2;
+    const task = makeEvent({
+      id: 12,
+      owner_user_id: 2,
+      assignee_user_id: 2,
+      created_by_user_id: 1,
+      event_type: "task",
+      task_status: "pending",
+      title: "My Task",
+    });
+    mockFetchAdminCalendarEvents.mockResolvedValue([task]);
+
+    render(<AdminCalendar />);
+    await waitFor(() => expect(mockFetchAdminCalendarEvents).toHaveBeenCalledWith("own"));
+
+    lastAppCalendarProps.onEventClick({
+      eventId: "event-12",
+      title: "My Task",
+      start: new Date("2026-04-01T09:00:00Z"),
+      end: new Date("2026-04-01T10:00:00Z"),
+      extendedProps: { raw: task },
+    });
+
+    expect(await screen.findByText("My Task")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /edit/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /delete/i })).not.toBeInTheDocument();
+    expect(screen.getByText("Task Status")).toBeInTheDocument();
+  });
+});

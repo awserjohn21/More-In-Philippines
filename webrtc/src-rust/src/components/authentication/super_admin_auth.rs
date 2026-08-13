@@ -47,8 +47,8 @@ pub async fn require_super_admin_role(
 // `require_super_admin_or_paralegal` was removed: `/superadmin/lawyers`, `/superadmin/screenings`,
 // and the admin schedule-overview endpoint are now gated by the tab authorization matrix
 // (`authentication::tab_guard::require_tab_lawyers` / `require_tab_certifications` /
-// `require_tab_schedule`), which is a strict superset check (super_admin + paralegal + the
-// newly-eligible tech_admin, bounded by the ceiling) rather than a hardcoded two-role list.
+// `require_tab_schedule`), which is a strict superset check (super_admin + paralegal, bounded
+// by the ceiling) rather than a hardcoded two-role list.
 
 /// Verifies a Super Admin login request.
 ///

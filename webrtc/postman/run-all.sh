@@ -21,9 +21,11 @@ docker compose --env-file .env.test up -d --wait test-db backend
 for collection in postman/collections/*.json; do
   name="$(basename "$collection")"
   echo "==> Running $name"
-  # tickets.json fires ~35 requests at the real, unmodified /api/tickets rate limiter
-  # (1 req/sec refill past its burst of 20) -- pace requests to match so the suite
-  # exercises production's actual limiter instead of tripping it via Newman's speed.
+  # tickets.json fires a handful of requests at the real, unmodified /api/tickets rate
+  # limiter (1 req/sec refill past its burst of 20) -- pace requests to match so the
+  # suite exercises production's actual limiter instead of tripping it via Newman's
+  # speed. Comfortably under the burst since the ticket board was removed (issue #272 /
+  # AD-100), but the pacing is cheap and worth keeping.
   delay_ms=1
   if [ "$name" = "tickets.json" ]; then
     delay_ms=1000

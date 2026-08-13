@@ -135,19 +135,6 @@ pub fn create_jwt(
     token_type: TokenType,
     approval_status: String,
 ) -> Result<String, jsonwebtoken::errors::Error> {
-    create_jwt_with_head(npub, user_id, role, token_type, approval_status, false)
-}
-
-/// Same as [`create_jwt`], but also encodes whether the subject is the Head Tech Admin.
-/// Route guards read `Claims.is_head` directly instead of round-tripping to the DB.
-pub fn create_jwt_with_head(
-    npub: String,
-    user_id: i32,
-    role: String,
-    token_type: TokenType,
-    approval_status: String,
-    is_head: bool,
-) -> Result<String, jsonwebtoken::errors::Error> {
     dotenv().ok();
     let jwt_secret_key = jwt_secret();
 
@@ -175,7 +162,6 @@ pub fn create_jwt_with_head(
             "access" => None,
             _ => Some(Uuid::new_v4().to_string()),
         },
-        is_head,
         approval_status,
         exp: expiration,
     };
@@ -329,13 +315,16 @@ pub fn verify_signature(event: &NostrEventPayload, sig_hex: &str) -> bool {
 ///
 /// Previously `logout_user` only distinguished `lawyer` vs. everything-else-is-`client`,
 /// so a Super Admin logout cleared `refresh_token_client` (a no-op) and left
-/// `refresh_token_super_admin` behind. Fixed here with an explicit arm per role, covering
-/// the newly added Tech Admin role too.
+/// `refresh_token_super_admin` behind. Fixed here with an explicit arm per role.
+///
+/// The `tech_admin` arm was removed with that role (issue #272 / AD-100). A browser that
+/// logged in before that removal may still be carrying a stale `refresh_token_tech_admin`
+/// cookie -- it's inert (nothing can ever request `X-Auth-Context: tech_admin` anymore, see
+/// the allowlist below), so it's left to expire on its own rather than actively cleared.
 pub fn refresh_cookie_name_for_role(role: &str) -> &'static str {
     match role {
         "lawyer" => "refresh_token_lawyer",
         "super_admin" => "refresh_token_super_admin",
-        "tech_admin" => "refresh_token_tech_admin",
         "paralegal" => "refresh_token_paralegal",
         _ => "refresh_token_client",
     }
@@ -634,7 +623,7 @@ pub async fn refresh_token(
     // fallback would otherwise map garbage silently to `refresh_token_client`) so this fails
     // loud on an unrecognized role instead of guessing.
     let refresh_cookie_name = match auth_context.as_deref() {
-        Some(role @ ("lawyer" | "client" | "super_admin" | "tech_admin" | "paralegal")) => {
+        Some(role @ ("lawyer" | "client" | "super_admin" | "paralegal")) => {
             refresh_cookie_name_for_role(role)
         }
         _ => {
@@ -759,42 +748,27 @@ pub async fn refresh_token(
     let npub = claims.sub.clone();
     let role = claims.role.clone();
 
-    // Re-read approval_status AND is_head_tech_admin fresh from the DB (rather than carrying
-    // over the old token's values) so neither stays stale for a full refresh-token lifetime
-    // (30 days) when both can instead be refreshed every access-token rotation. Re-reading
-    // is_head_tech_admin also means a Head handoff takes effect within one access-token TTL
-    // instead of requiring the outgoing Head to log out.
-    //
-    // Prior to widening `X-Auth-Context` to accept staff roles above, this row only mattered
-    // for lawyer/client, neither of which has `is_head_tech_admin`, so it was safe for this
-    // query to fetch approval_status alone and for the two `create_jwt` calls below to always
-    // encode `is_head: false`. Now that tech_admin can refresh too, that default would
-    // silently downgrade a Head Tech Admin to a non-Head on every token rotation -- fixed by
-    // fetching both columns and using `create_jwt_with_head`.
-    let row = sqlx::query!(
-        "SELECT approval_status, is_head_tech_admin FROM users WHERE id = $1",
-        user_id
-    )
-    .fetch_optional(pool.get_ref())
-    .await
-    .map_err(|e| {
-        error!(error = ?e, user_id, "[AUTH] db error while refreshing approval status");
-        ApiError::Db(e)
-    })?;
+    // Re-read approval_status fresh from the DB (rather than carrying over the old token's
+    // value) so it doesn't stay stale for a full refresh-token lifetime (30 days) when it can
+    // instead be refreshed every access-token rotation.
+    let row = sqlx::query!("SELECT approval_status FROM users WHERE id = $1", user_id)
+        .fetch_optional(pool.get_ref())
+        .await
+        .map_err(|e| {
+            error!(error = ?e, user_id, "[AUTH] db error while refreshing approval status");
+            ApiError::Db(e)
+        })?;
 
     let approval_status = row
-        .as_ref()
-        .map(|r| r.approval_status.clone())
+        .map(|r| r.approval_status)
         .unwrap_or_else(|| claims.approval_status.clone());
-    let is_head_tech_admin = row.map(|r| r.is_head_tech_admin).unwrap_or(false);
 
-    let new_access = create_jwt_with_head(
+    let new_access = create_jwt(
         npub.clone(),
         user_id,
         role.clone(),
         crate::components::enums::auth::TokenType::Access,
         approval_status.clone(),
-        is_head_tech_admin,
     )
     .map_err(|e| {
         error!(error = ?e, user_id, "[AUTH] failed to create access token");
@@ -802,13 +776,12 @@ pub async fn refresh_token(
     })?;
 
     // Rotate refresh token: create new refresh JWT with new JTI
-    let new_refresh = create_jwt_with_head(
+    let new_refresh = create_jwt(
         npub.clone(),
         user_id,
         role.clone(),
         crate::components::enums::auth::TokenType::Refresh,
         approval_status,
-        is_head_tech_admin,
     )
     .map_err(|e| {
         error!(error = ?e, user_id, "[AUTH] failed to create refresh token");

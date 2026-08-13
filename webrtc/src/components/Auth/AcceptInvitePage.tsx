@@ -18,14 +18,13 @@ interface InviteMetadata {
 }
 
 const ROLE_LABELS: Record<string, string> = {
-  tech_admin: "Tech Admin",
   paralegal: "Paralegal",
 };
 
 /**
  * Public invite-acceptance page (/accept-invite?token=...). Generates a Nostr keypair
- * client-side (same pattern as the old TechAdminSignup.tsx) — the private key never
- * leaves the browser. On redemption, populates the token store AND writes the nsec to
+ * client-side (same pattern as the old, now-removed TechAdminSignup.tsx) — the private key
+ * never leaves the browser. On redemption, populates the token store AND writes the nsec to
  * namespaced localStorage so ProtectedRoute's silent re-auth has something to re-sign
  * with at the next access-token expiry.
  */

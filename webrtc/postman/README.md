@@ -28,7 +28,7 @@ what "done right" looks like, so nobody has to rediscover them the hard way agai
 ## 1. Where tests live
 
 One collection file per domain, under `postman/collections/` — `auth.json`,
-`tickets.json`, `tech_admin.json`, etc. Each one lines up with a `web::scope(...)`
+`tickets.json`, `invites.json`, etc. Each one lines up with a `web::scope(...)`
 block in `src-rust/src/main.rs`.
 
 **Adding routes to something that already exists?**
@@ -50,19 +50,19 @@ block in `src-rust/src/main.rs`.
 
 Examples:
 ```
-401 - no token on techadmin pending list
-403 - non-head tech_admin forbidden on techadmin approve
-404 - approve nonexistent tech admin
-409 - tech_admin B cannot claim already-claimed ticket
-200 - head tech admin approves tech admin
+401 - no token on tickets create
+403 - non-super_admin cannot update tab_permissions
+404 - get invite metadata for bogus token
+409 - cannot delete an account with activity history
+200 - paralegal fetches own tab_keys
 ```
 
 Setup steps that create fixture data via the real API follow their own pattern, and
 always come in pairs:
 
 ```
-setup - create tech_admin invite (detail)
-setup - redeem tech_admin invite (detail)
+setup - create paralegal invite (detail)
+setup - redeem paralegal invite (detail)
 ```
 
 ## 3. How auth works in tests
@@ -77,8 +77,7 @@ signs its own JWT locally. Every collection reuses the same boilerplate; only th
     const payload = {
         sub: '[redacted]',
         user_id: 30,
-        role: 'tech_admin',
-        // is_head: false,  // only include where the handler checks claims.is_head
+        role: 'lawyer',
         exp: Math.floor(Date.now() / 1000) + 3600,
         token_type: 'access'
     };
@@ -125,16 +124,16 @@ Add a row to the fixtures block at the bottom of `db/dump.sql`:
 -- ============================================================
 -- Postman/Newman test fixtures: several postman/collections/*.json
 -- prerequest scripts forge JWTs for these exact (npub, user_id) pairs to get
--- deterministic super_admin/tech_admin/paralegal auth without a real login
--- flow. These rows must exist so FK-constrained writes (user_invites,
+-- deterministic super_admin/paralegal auth without a real login flow. These
+-- rows must exist so FK-constrained writes (user_invites,
 -- persona_tab_permissions, etc.) succeed against those fixed ids.
 -- ============================================================
 
-INSERT INTO public.users (id, npub, is_super_admin, is_tech_admin, is_head_tech_admin, is_paralegal, approval_status)
+INSERT INTO public.users (id, npub, is_super_admin, is_paralegal, approval_status)
 VALUES
-  (1, 'npub1superadmintest0000000000000000000000000000000000000000', true, true, true, false, 'approved'),
-  (2, 'npub1paralegaltest00000000000000000000000000000000000000000', false, false, false, true, 'approved'),
-  (99, 'npub1techadmintest000000000000000000000000000000000000000000', false, true, false, false, 'approved')
+  (1, 'npub1superadmintest0000000000000000000000000000000000000000', true, false, 'approved'),
+  (2, 'npub1paralegaltest00000000000000000000000000000000000000000', false, true, 'approved'),
+  (99, 'npub1techadmintest000000000000000000000000000000000000000000', false, true, 'approved')
 ON CONFLICT (id) DO NOTHING;
 ```
 
@@ -149,12 +148,11 @@ sequence stays consistent.
   `npub1testfixtureboguslookingstring` will likely fail validation with a 400 the
   moment it's used somewhere real (e.g. redeeming an invite). Generate a real value —
   don't hand-type one.
-- **Watch for DB-level uniqueness rules.** Some flags can only be `true` for one row
-  ever (e.g. `is_head_tech_admin`, enforced by `uq_users_single_head_tech_admin`).
-  Before copying a flag into your fixture row, check whether the handler's
-  authorization check actually reads that DB column, or just the JWT claim. If it's
-  the JWT, you don't need to set the DB flag — and forcing it anyway can crash the
-  whole test database on startup.
+- **Watch for DB-level uniqueness rules** on any flag a future migration adds with a
+  partial unique index. Before copying a flag into your fixture row, check whether
+  the handler's authorization check actually reads that DB column, or just the JWT
+  claim. If it's the JWT, you don't need to set the DB flag — and forcing it anyway
+  can crash the whole test database on startup.
 
 ## 5. Keep the DB schema and dump.sql in sync
 

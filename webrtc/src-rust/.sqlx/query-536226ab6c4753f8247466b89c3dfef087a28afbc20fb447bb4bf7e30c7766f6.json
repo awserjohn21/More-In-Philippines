@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE support_tickets SET github_delivery_status = 'pending' WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "536226ab6c4753f8247466b89c3dfef087a28afbc20fb447bb4bf7e30c7766f6"
+}

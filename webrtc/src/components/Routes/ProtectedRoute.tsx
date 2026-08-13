@@ -10,7 +10,7 @@ interface ProtectedRouteProps {
   children: React.ReactElement;
   fallbackPath?: string;
   condition?: boolean;
-  allowedRoles?: Array<"client" | "lawyer" | "super_admin" | "tech_admin" | "paralegal">;
+  allowedRoles?: Array<"client" | "lawyer" | "super_admin" | "paralegal">;
   /**
    * When true, a "lawyer" role also requires Super Admin approval, read from
    * `verify_bearer`'s `approval_status` (the JWT snapshot). This is a routing hint only —
@@ -46,7 +46,6 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
           | "client"
           | "lawyer"
           | "super_admin"
-          | "tech_admin"
           | "paralegal"
           | undefined;
         if (allowedRoles && role && !allowedRoles.includes(role)) {
@@ -60,14 +59,9 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
         setIsAuth(true);
       } catch {
         if (cancelled) return;
-        // For super_admin/tech_admin/paralegal: attempt silent re-auth using stored nsec
-        // before giving up.
+        // For super_admin/paralegal: attempt silent re-auth using stored nsec before giving up.
         const activeContext = getActiveAuthContext();
-        if (
-          activeContext === "super_admin" ||
-          activeContext === "tech_admin" ||
-          activeContext === "paralegal"
-        ) {
+        if (activeContext === "super_admin" || activeContext === "paralegal") {
           const result = await silentLogin(activeContext);
           if (cancelled) return;
           if (result) {

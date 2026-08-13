@@ -4,7 +4,7 @@
 //! Redaction by convention, matching the rest of the codebase: `details` carries only ids,
 //! roles, counts, and non-secret context. NEVER put the nsec, session/JWT tokens, refresh
 //! tokens, raw invite tokens/hashes, or full document bodies in `details` or `message` --
-//! `audit_logs` is readable by tech_admin/super_admin via `GET /api/audit_logs`.
+//! `audit_logs` is readable by paralegal/super_admin via `GET /api/audit_logs`.
 
 use serde_json::Value;
 use sqlx::PgPool;
