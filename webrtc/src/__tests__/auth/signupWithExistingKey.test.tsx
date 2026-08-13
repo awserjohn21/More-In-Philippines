@@ -63,7 +63,7 @@ describe("CSignup — role chooser", () => {
     expect(screen.getByText(/create an account/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /looking for a lawyer/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /i am a lawyer/i })).toBeInTheDocument();
-    expect(screen.queryByText(/^name$/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/full name/i)).not.toBeInTheDocument();
   });
 
   it("shows the chooser when a pending key is present too, not the name form", () => {
@@ -72,7 +72,7 @@ describe("CSignup — role chooser", () => {
 
     expect(screen.getByRole("button", { name: /looking for a lawyer/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /i am a lawyer/i })).toBeInTheDocument();
-    expect(screen.queryByText(/^name$/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/full name/i)).not.toBeInTheDocument();
   });
 
   it("dismisses the chooser into the name form on 'Looking for a lawyer', keeping the pending key", async () => {
@@ -82,7 +82,7 @@ describe("CSignup — role chooser", () => {
 
     await user.click(screen.getByRole("button", { name: /looking for a lawyer/i }));
 
-    expect(screen.getByText(/^name$/i)).toBeInTheDocument();
+    expect(screen.getByText(/full name/i)).toBeInTheDocument();
     expect(usePendingKeyState.getState().npub).toBe("npub1abc");
   });
 
@@ -103,7 +103,7 @@ describe("CSignup — role chooser", () => {
 
     await user.click(screen.getByRole("button", { name: /looking for a lawyer/i }));
 
-    expect(screen.getByText(/^name$/i)).toBeInTheDocument();
+    expect(screen.getByText(/full name/i)).toBeInTheDocument();
   });
 });
 

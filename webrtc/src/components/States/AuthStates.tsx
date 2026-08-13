@@ -23,7 +23,8 @@ export const useLoginState = create<LoginType>((set) => ({
 export const useRegisterState = create<RegisterType>((set) => ({
     formData: {
         name: "",
-        profile: File
+        country: "",
+        address: "",
     },
     setFormData: (key, value) => set((state) => ({
         formData: {
@@ -31,7 +32,7 @@ export const useRegisterState = create<RegisterType>((set) => ({
             [key]: value
         }
     })),
-    clearFormData: () => set({ formData: { name: "" } })
+    clearFormData: () => set({ formData: { name: "", country: "", address: "" } })
 }))
 
 /** Zustand store for profile form (profilePic) and setters/clear. */

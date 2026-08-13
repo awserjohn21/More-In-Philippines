@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { Box, Typography } from "@mui/material"
+import { Box, Button, Chip, TextField, Typography } from "@mui/material"
 import ChevronRightIcon from "@mui/icons-material/ChevronRight"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 
@@ -116,33 +116,78 @@ const CSignup = () => {
         )
     }
 
-    return(
-        <AuthPageShell>
-            <Box
-                component="form"
-                onSubmit={verifyStep1}
-                sx={{ display: "flex", flexDirection: "column", alignItems: "center" }}
-            >
-                <h1>Create Account</h1>
-                {joiningSession && (
-                    <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center", mb: 3 }}>
-                        You’re creating a client account to join a private session.
-                    </Typography>
-                )}
-                <label>Name</label>
-                <Box component="input" type="text"
-                    sx={{ mb: 2, p: 1, width: "100%" }}
-                    value={formData.name}
-                    onChange={(event: React.ChangeEvent<HTMLInputElement>) => handleInputChange('name', event)}/>
+    const fieldLabelSx = {
+        display: "block", textTransform: "uppercase", letterSpacing: "0.1em",
+        color: "text.secondary", fontWeight: 600, fontSize: "0.7rem", mb: 0.75, mt: 2,
+    };
 
-                <label>Profile Picture</label>
+    return(
+        <AuthPageShell maxWidth={480}>
+            <Chip label="CLIENT" size="small" variant="outlined" color="info" sx={{ mb: 2, fontWeight: 600, letterSpacing: "0.05em" }} />
+            <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "2rem", color: "text.primary", mb: 0.5 }}>
+                Sign up
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+                {joiningSession
+                    ? "You’re creating a client account to join a private session."
+                    : "Tell us who you are — we'll generate your Nostr keys next."}
+            </Typography>
+
+            <Box component="form" onSubmit={verifyStep1}>
+                <Typography sx={fieldLabelSx}>Full Name</Typography>
+                <TextField
+                    fullWidth
+                    placeholder="Juan Dela Cruz"
+                    value={formData.name}
+                    onChange={(event) => handleInputChange('name', event)}
+                />
+
+                <Typography sx={fieldLabelSx}>Country</Typography>
+                <TextField
+                    fullWidth
+                    placeholder="Philippines"
+                    value={formData.country}
+                    onChange={(event) => handleInputChange('country', event)}
+                />
+
+                <Typography sx={fieldLabelSx}>Address</Typography>
+                <TextField
+                    fullWidth
+                    placeholder="Street, City"
+                    value={formData.address}
+                    onChange={(event) => handleInputChange('address', event)}
+                />
+
+                <Typography sx={fieldLabelSx}>Profile Picture (optional)</Typography>
                 <Box component="input" type="file" accept="image/*"
-                    sx={{ mb: 2, p: 1, width: "100%" }}
+                    sx={{ width: "100%" }}
                     onChange={handleImageUpload}/>
 
-                <button type="submit">Next</button>
+                <Box sx={{ display: "flex", gap: 1.5, mt: 3 }}>
+                    <Button
+                        variant="outlined"
+                        color="inherit"
+                        onClick={() => setRoleChosen(null)}
+                        sx={{ borderRadius: 5, textTransform: "uppercase", letterSpacing: "0.08em", fontSize: "0.78rem", px: 3 }}
+                    >
+                        Back
+                    </Button>
+                    <Button
+                        type="submit"
+                        variant="contained"
+                        fullWidth
+                        sx={{ borderRadius: 5, textTransform: "uppercase", letterSpacing: "0.08em", fontWeight: 700 }}
+                    >
+                        Generate keys →
+                    </Button>
+                </Box>
             </Box>
-            <Link to="/admin">Already have an account?</Link>
+
+            <Box sx={{ mt: 2.5, textAlign: "center" }}>
+                <Link to="/login" style={{ color: "inherit", textDecoration: "none" }}>
+                    <Typography variant="body2" color="text.secondary">Back to Log in</Typography>
+                </Link>
+            </Box>
         </AuthPageShell>
     )
 }
