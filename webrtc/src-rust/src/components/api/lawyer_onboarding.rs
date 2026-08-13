@@ -9,6 +9,7 @@ use crate::components::services::account_lifecycle::{check_removal_guards, hard_
 use crate::components::services::approval_cache::ApprovalCache;
 use crate::components::services::badge_issuance::attempt_account_badge;
 use crate::components::services::nostr_badge::publish_lawyer_badge;
+use crate::components::services::storage;
 use crate::components::structs::auth::{
     AffidavitSubmissionHistoryItem, PendingLawyerItem, ReviewLawyerRequest,
 };
@@ -24,7 +25,7 @@ use crate::components::structs::auth::{
 async fn resolve_image_key(key: &Option<String>) -> Option<String> {
     match key.as_deref() {
         Some(k) if k.starts_with("data:") => Some(k.to_string()),
-        Some(k) if !k.is_empty() => presign_document_key(k).await.ok(),
+        Some(k) if !k.is_empty() => presign_document_key(k, storage::identity_bucket()).await.ok(),
         _ => None,
     }
 }

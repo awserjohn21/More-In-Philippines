@@ -9,6 +9,7 @@ use tracing::{error, info, warn};
 
 use super::screening_inference::{InferenceClient, InferenceOutcome};
 use crate::components::api::aws::presign_document_key;
+use crate::components::services::storage;
 
 const POLL_MS: u64 = 2_000;
 const TIMEOUT_SECS: u64 = 90;
@@ -121,7 +122,7 @@ async fn process_one<C: InferenceClient>(
     }
 
     let result: Result<InferenceOutcome, String> = async {
-        let url = presign_document_key(&certificate_key)
+        let url = presign_document_key(&certificate_key, storage::document_bucket())
             .await
             .map_err(|e| format!("presign: {e}"))?;
         tokio::time::timeout(

@@ -12,6 +12,7 @@ use super::screening_inference::{
     InferenceOutcome, SealDetectionResult,
 };
 use crate::components::api::aws::presign_document_key;
+use crate::components::services::storage;
 
 // ── Compliance output ─────────────────────────────────────────────────────────
 
@@ -269,7 +270,7 @@ pub async fn run_affidavit_screening<C: InferenceClient>(
     } else {
         // ── AWS S3 path (active when credentials are configured) ──────────────
         // 1. Get presigned URL for the affidavit scan from S3.
-        let presigned_url = presign_document_key(affidavit_key)
+        let presigned_url = presign_document_key(affidavit_key, storage::identity_bucket())
             .await
             .map_err(|e| InferenceError::ImageFetch(format!("presign: {e}")))?;
         // 2. Download image bytes.
