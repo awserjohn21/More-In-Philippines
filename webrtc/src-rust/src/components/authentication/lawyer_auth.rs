@@ -676,6 +676,26 @@ pub async fn verify_id(
 }
 
 
+/// Derives a bare domain (no scheme, no port, no path) from `FRONTEND_BASE_URL`
+/// for the signed lawyer badge's "Domain:" tag — e.g. `https://autodrafter.com`
+/// becomes `autodrafter.com`. Falls back to the same default host used for
+/// invite-link generation (`user_invites.rs`) when the env var isn't set, so a
+/// local dev run still gets a sensible value instead of a hardcoded placeholder.
+fn frontend_domain() -> String {
+    let base_url = std::env::var("FRONTEND_BASE_URL")
+        .unwrap_or_else(|_| "https://localhost:5173".to_string());
+    base_url
+        .trim_start_matches("https://")
+        .trim_start_matches("http://")
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .to_string()
+}
+
 /// Digitally signs lawyer metadata for Nostr.
 ///
 /// Hashes the custom metadata, adds attestation and other tags, and sets the event kind to 10777.
@@ -732,7 +752,7 @@ pub async fn sign_lawyer(
     // Add the domain which it was verified
     metadata.tags.push(vec![
         "Domain:".to_string(),
-        "localhost.test".to_string(),
+        frontend_domain(),
     ]);
 
     // Add the attestation tag
