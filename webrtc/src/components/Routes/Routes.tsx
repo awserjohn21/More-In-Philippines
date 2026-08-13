@@ -30,7 +30,6 @@ import AccountBadgePage from '../Badge/AccountBadgePage';
 import CertificateScreeningPage from '../Screening/CertificateScreeningPage';
 import LawyerScreeningQueuePage from '../Screening/LawyerScreeningQueuePage';
 import LawyerMessages from '../Admin/Messages/LawyerMessages';
-import TechAdminDashboard from '../TechAdmin/TechAdminDashboard';
 import ClientsPage from '../Admin/Clients/ClientsPage';
 import CounselPage from '../Admin/Counsel/CounselPage';
 import GainPage from '../Admin/Gain/GainPage';
@@ -561,14 +560,6 @@ function Main() {
             }
           />
           <Route
-            path='/superadmin/tickets'
-            element={
-              <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "tech_admin"]}>
-                <SuperAdminMain />
-              </ProtectedRoute>
-            }
-          />
-          <Route
             path='/superadmin/schedule'
             element={
               <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "paralegal"]}>
@@ -587,7 +578,7 @@ function Main() {
           <Route
             path='/superadmin/logs'
             element={
-              <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "tech_admin"]}>
+              <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "paralegal"]}>
                 <SuperAdminMain />
               </ProtectedRoute>
             }
@@ -597,22 +588,6 @@ function Main() {
             element={
               <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin"]}>
                 <SuperAdminMain />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path='/techadmin/calendar'
-            element={
-              <ProtectedRoute fallbackPath='/techadmin/login' allowedRoles={["tech_admin", "super_admin"]}>
-                <SuperAdminMain />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path='/techadmin/dashboard'
-            element={
-              <ProtectedRoute fallbackPath='/techadmin/login' allowedRoles={["tech_admin"]}>
-                <TechAdminDashboard />
               </ProtectedRoute>
             }
           />
