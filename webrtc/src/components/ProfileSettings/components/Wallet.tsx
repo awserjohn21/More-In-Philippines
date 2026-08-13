@@ -4,13 +4,14 @@ import BoltIcon from "@mui/icons-material/Bolt";
 import StorefrontIcon from "@mui/icons-material/Storefront";
 import LinkIcon from "@mui/icons-material/Link";
 import KeyIcon from "@mui/icons-material/Key";
+import HubIcon from "@mui/icons-material/Hub";
 import CurrencyBitcoinIcon from "@mui/icons-material/CurrencyBitcoin";
 import { publishMetadata } from "../../Utils/NostrUtilsMan";
 import { publishMetadataExtension } from "../../Utils/NostrUtilsExt";
 import { fetchMetadata, convertToHex } from "../../Utils/NostrUtilsGlobal";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
-import { PAYWALL_SERVER_URL } from "../../../config/api";
+import { paywallFetch } from "../../Utils/paywallClient";
 
 interface Props {
   npub: string;
@@ -26,6 +27,10 @@ interface Props {
   // Whether an encrypted API key is already stored server-side. The key itself is
   // never sent back to the client, so this drives the "configured" hint/placeholder.
   btcpayConfigured: boolean;
+  // Same "configured" convention as btcpayConfigured, for the NWC connection string.
+  nwcConfigured: boolean;
+  bolt12Offer: string;
+  setBolt12Offer: (v: string) => void;
 }
 
 /** Wallet/payments tab: lud16 address (all users) + on-chain payout wallet & consultation fee (lawyers). */
@@ -41,11 +46,16 @@ export default function WalletSettings({
   btcpayStoreId,
   setBtcpayStoreId,
   btcpayConfigured,
+  nwcConfigured,
+  bolt12Offer,
+  setBolt12Offer,
 }: Props) {
   const [saving, setSaving] = useState(false);
   // Write-only: the stored key is never returned, so this stays empty on load. A non-empty
   // value means the lawyer is (re)setting the key; empty means "leave the stored key as-is".
   const [btcpayApiKey, setBtcpayApiKey] = useState("");
+  // Same write-only convention as btcpayApiKey.
+  const [nwcConnection, setNwcConnection] = useState("");
 
   const handleSave = async () => {
     setSaving(true);
@@ -77,12 +87,15 @@ export default function WalletSettings({
       // On-chain address is DB-only (no Nostr equivalent).
       if (isLawyer) {
         const trimmedKey = btcpayApiKey.trim();
+        const trimmedNwc = nwcConnection.trim();
         await api.patch("/db_api/user/payment_settings", {
           lightning_contact: address,
           consultation_fee_sats: consultationFee ?? undefined,
           btcpay_url: btcpayUrl.trim() || undefined,
           btcpay_store_id: btcpayStoreId.trim() || undefined,
           btcpay_api_key: trimmedKey || undefined,
+          nwc_connection: trimmedNwc || undefined,
+          bolt12_offer: bolt12Offer.trim() || undefined,
         });
       }
 
@@ -97,7 +110,7 @@ export default function WalletSettings({
         try {
           const params = new URLSearchParams({ address });
           if (consultationFee) params.set("amount_sats", String(consultationFee));
-          const res = await fetch(`${PAYWALL_SERVER_URL}/probe-lnurl?${params.toString()}`);
+          const res = await paywallFetch(`/probe-lnurl?${params.toString()}`);
           const probe = await res.json();
           if (!probe.resolves) {
             showAlert(
@@ -123,7 +136,7 @@ export default function WalletSettings({
       // write-only), so skip when the field is empty but a key is already stored.
       if (isLawyer && btcpayUrl.trim() && btcpayStoreId.trim() && btcpayApiKey.trim()) {
         try {
-          const res = await fetch(`${PAYWALL_SERVER_URL}/probe-btcpay`, {
+          const res = await paywallFetch(`/probe-btcpay`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -136,6 +149,32 @@ export default function WalletSettings({
           if (!probe.reachable) {
             showAlert(
               `Saved — but your BTCPay store couldn't be verified: ${probe.reason || "unreachable"}. On-chain client payments may fail until this is fixed.`,
+              "warning",
+            );
+          }
+        } catch {
+          // Best-effort only; a probe failure must never affect the save.
+        }
+      }
+
+      // Non-blocking NWC probe (lawyers only): only when a connection string was
+      // entered this session (write-only, same reasoning as the BTCPay API key probe).
+      if (isLawyer && nwcConnection.trim()) {
+        try {
+          const res = await paywallFetch(`/probe-nwc`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ nwc_connection: nwcConnection.trim() }),
+          });
+          const probe = await res.json();
+          if (!probe.reachable) {
+            showAlert(
+              `Saved — but your NWC connection couldn't be verified: ${probe.reason || "unreachable"}. Automatic Lightning confirmation via NWC may not work until this is fixed.`,
+              "warning",
+            );
+          } else if (!probe.supports_lookup_invoice) {
+            showAlert(
+              "Saved. Warning: this NWC connection can't call lookup_invoice, so it can't be used to confirm payments. Grant a connection scoped to at least lookup_invoice.",
               "warning",
             );
           }
@@ -276,7 +315,78 @@ export default function WalletSettings({
           </>
         )}
 
-        
+        {isLawyer && (
+          <>
+            <Divider sx={{ my: 1 }} />
+            <Typography variant="caption"
+              sx={{ fontWeight: 800, fontSize: 20, letterSpacing: 0.5, color: "text.primary", display: "block" }}>
+              Nostr Wallet Connect (NWC)
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
+              Optional. Lets MIL - Online confirm Lightning payments automatically even if your
+              wallet doesn't support instant confirmation (LUD-21) — without needing a whole
+              separate BTCPay store. Works with Alby Hub, Mutiny, Coinos, and other NWC-capable
+              wallets. Grant a read-only connection scoped to <code>lookup_invoice</code> only —
+              never share a connection that can also <code>pay_invoice</code>.
+            </Typography>
+
+            <TextField
+              label="NWC connection string"
+              type="password"
+              value={nwcConnection}
+              onChange={(e) => setNwcConnection(e.target.value)}
+              size="small"
+              fullWidth
+              placeholder={nwcConfigured ? "•••••••• (connection configured — leave blank to keep)" : "nostr+walletconnect://..."}
+              helperText={
+                nwcConfigured
+                  ? "A connection is already stored. Enter a new one only to replace it; leave blank to keep the current one."
+                  : "Stored encrypted; never shown again after saving."
+              }
+              slotProps={{
+                input: {
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <HubIcon fontSize="small" color="warning" />
+                    </InputAdornment>
+                  ),
+                },
+              }}
+            />
+
+            <Divider sx={{ my: 1 }} />
+            <Typography variant="caption"
+              sx={{ fontWeight: 800, fontSize: 20, letterSpacing: 0.5, color: "text.primary", display: "block" }}>
+              BOLT12 offer
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
+              Optional. A reusable Lightning offer for wallets that support paying BOLT12
+              directly, advertised alongside the invoice above as an alternate way to pay. This
+              doesn't affect automatic payment confirmation — payments made via this offer still
+              rely on NWC matching (if configured) or manual confirmation, since MIL - Online can't
+              see the invoice your wallet generates for it.
+            </Typography>
+
+            <TextField
+              label="BOLT12 offer"
+              placeholder="lno1..."
+              value={bolt12Offer}
+              onChange={(e) => setBolt12Offer(e.target.value)}
+              size="small"
+              fullWidth
+              slotProps={{
+                input: {
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <CurrencyBitcoinIcon fontSize="small" color="warning" />
+                    </InputAdornment>
+                  ),
+                },
+              }}
+            />
+          </>
+        )}
+
         {isLawyer && (
           <>
           <Divider sx={{ my: 3 }} />

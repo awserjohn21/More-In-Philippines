@@ -366,9 +366,12 @@ async fn main() -> std::io::Result<()> {
             .app_data(tab_access_cache.clone())
             .app_data(host_github_config_cache.clone())
             .app_data(approval_cache.clone())
-            // Raised from the 2 MB default to accommodate base64-encoded images stored
-            // directly in PostgreSQL while AWS S3 is disabled. Revert to a lower limit
-            // (e.g. 512 KB) once S3 is re-enabled and keys replace raw image data.
+            // Raised from the 2 MB default to accommodate base64-encoded ticket-escalation
+            // screenshots stored directly in PostgreSQL (support_tickets.rs, up to
+            // MAX_SCREENSHOT_BYTES ~3 MB raw + base64/JSON overhead) — a permanent design
+            // choice, not an AWS-outage workaround. Affidavit/pro-bono/screening/payment-proof
+            // uploads no longer send inline base64 (they use presigned S3-family uploads), so
+            // this limit exists solely for the ticket-escalation flow now.
             .app_data(
                 web::JsonConfig::default()
                     .limit(10 * 1024 * 1024)
@@ -389,7 +392,15 @@ async fn main() -> std::io::Result<()> {
                     // No Authorization and Authentication middleware (as of the moment)
                     .route("/upload", web::post().to(get_upload_url))
                     .route("/pro_bono_upload", web::post().to(get_pro_bono_upload_url))
-                    .route("/get_document", web::post().to(sign_url))
+                    // Presigns a GET for a caller-supplied S3 key with no ownership check —
+                    // bearer auth alone doesn't fully close that (any authenticated caller can
+                    // still request any key), but it kills the anonymous document-key oracle
+                    // this endpoint used to be. See CLAUDE.md security review notes.
+                    .service(
+                        web::resource("/get_document")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route(web::post().to(sign_url)),
+                    )
                     // Chat (WebSocket-backed DMs) — REST read paths, auth enforced by middleware.
                     // `require_chat_participant` restricts this to clients and *approved*
                     // lawyers: pending/rejected lawyers hold a full lawyer-role token by
