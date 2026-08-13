@@ -82,7 +82,7 @@ export default function CounselPage() {
   return (
     <Box sx={{ minHeight: "100vh", bgcolor: "background.default", display: "flex", flexDirection: "column" }}>
       <Box sx={{ flex: 1, overflowY: "auto" }}>
-        <Container maxWidth={false} sx={{ maxWidth: 1100, py: { xs: 3, md: 4 } }}>
+        <Container maxWidth={false} sx={{ maxWidth: 1320, py: { xs: 3, md: 4 } }}>
           <Box sx={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 2, flexWrap: "wrap" }}>
             <Box>
               <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "2rem", fontWeight: 500 }}>
@@ -111,7 +111,7 @@ export default function CounselPage() {
           />
 
           {loading ? (
-            <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(330px,1fr))", gap: 2.25 }}>
+            <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(340px,1fr))", gap: 3.5 }}>
               {[0, 1, 2].map((i) => <Skeleton key={i} variant="rectangular" height={312} sx={{ borderRadius: 1 }} />)}
             </Box>
           ) : filtered.length === 0 ? (
@@ -119,10 +119,10 @@ export default function CounselPage() {
               No colleagues match that search.
             </Typography>
           ) : (
-            <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(330px,1fr))", gap: 2.25 }}>
+            <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(340px,1fr))", gap: 3.5 }}>
               {filtered.map((c) => (
-                <AccentCard key={c.id} hoverLift sx={{ minHeight: 312 }}>
-                  <CardContent sx={{ display: "flex", flexDirection: "column", gap: 1.75, flex: 1 }}>
+                <AccentCard key={c.id} hoverLift sx={{ minHeight: 330 }}>
+                  <CardContent sx={{ display: "flex", flexDirection: "column", gap: 2, flex: 1, p: 2.75 }}>
                     <Box
                       sx={{
                         width: 64,

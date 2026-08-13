@@ -1,4 +1,4 @@
-import { createTheme, Theme } from '@mui/material/styles';
+import { alpha, createTheme, Theme } from '@mui/material/styles';
 import { Shadows } from '@mui/material/styles';
 
 export type ThemeMode = 'light' | 'dark';
@@ -197,7 +197,10 @@ export function buildTheme(mode: ThemeMode): Theme {
             goldBright: '#E7B84F',
             surface2: '#F1E5D8',
             surfaceRaise: '#EBDCCB',
-            sage: '#DDE4D3',       // pro-bono/community surface
+            sage: '#C3DEBA',       // pro-bono/community surface — more saturated true-sage green
+                                    // than the original #DDE4D3 (reads as "dull" per feedback);
+                                    // note this widens the existing text.secondary AA gap
+                                    // slightly (4.04 -> 3.63) — see progress log §B5.
           },
     },
 
@@ -252,6 +255,25 @@ export function buildTheme(mode: ThemeMode): Theme {
         styleOverrides: {
           root: {
             borderRadius: 6,
+          },
+          // MUI's own "standard" variant derives its bg/text colour by darkening/
+          // lightening `palette[severity].light` (see @mui/material/Alert/Alert.js).
+          // Our `.light` tokens are intentionally low-alpha rgba strings for tinted
+          // borders/backgrounds elsewhere in the app, and that alpha survives MUI's
+          // darken/lighten unchanged — so every standard Alert rendered at ~12%
+          // opacity, text included, nearly invisible against a non-white page.
+          // Compute real, visible colours from `.main`/`.dark` instead.
+          standard: ({ theme, ownerState }) => {
+            const severity = ownerState.severity ?? ownerState.color;
+            const palette = severity && severity in theme.palette
+              ? (theme.palette as unknown as Record<string, { main: string; dark: string }>)[severity]
+              : undefined;
+            if (!palette) return {};
+            return {
+              backgroundColor: alpha(palette.main, isDark ? 0.18 : 0.12),
+              color: isDark ? palette.main : palette.dark,
+              '& .MuiAlert-icon': { color: palette.main },
+            };
           },
         },
       },
