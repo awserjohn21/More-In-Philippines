@@ -1,7 +1,9 @@
 import { useState } from "react"
-import { Box, Button, Stack, Typography } from "@mui/material"
+import { Box, Typography } from "@mui/material"
+import ChevronRightIcon from "@mui/icons-material/ChevronRight"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 
+import AuthPageShell from "../../Auth/AuthPageShell"
 import { useRegisterState, useProfileState, usePendingKeyState } from "../../States/AuthStates"
 import { showAlert } from "../../Utils/AlertContext";
 
@@ -14,12 +16,11 @@ const CSignup = () => {
     const {formData, setFormData} = useRegisterState((state) => state)
     const {setFormData: setProfileData} = useProfileState((state) => state)
     const pendingKeyNpub = usePendingKeyState((state) => state.npub)
-    // A key that failed login with USER_NOT_FOUND lands here carrying that key rather than
-    // an ordinary blank signup visit — ask which account type it should become before
-    // showing the (client-only) form below. Dismissed once the user picks Client; picking
-    // Lawyer navigates away entirely, so it never needs to be un-dismissed.
-    const [chooserDismissed, setChooserDismissed] = useState(false)
-    const showChooser = pendingKeyNpub !== null && !chooserDismissed
+    // The role picker is now the entry point for every new signup, not just the pending-key
+    // handoff — mirrors login's own unification (UnifiedLogin), since otherwise a visitor
+    // had to already know whether to land on /signup (client) or /admin/signup (lawyer).
+    const [roleChosen, setRoleChosen] = useState<"client" | null>(null)
+    const showChooser = roleChosen === null
 
     const handleInputChange = (key: string, event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
         setFormData(key, event.target.value);
@@ -52,65 +53,97 @@ const CSignup = () => {
     }
 
     if (showChooser) {
+        const goToLawyerSignup = () =>
+            navigate(redirect ? `/admin/signup?redirect=${encodeURIComponent(redirect)}` : "/admin/signup");
+
+        const optionRowSx = {
+            display: "flex", alignItems: "center", gap: 2, textAlign: "left" as const,
+            border: "1px solid", borderColor: "divider", borderRadius: 2, p: 2,
+            bgcolor: "action.hover", cursor: "pointer", width: "100%", font: "inherit",
+            "&:hover": { borderColor: "primary.main" },
+        };
+        const avatarSx = {
+            width: 44, height: 44, borderRadius: 2, display: "flex", alignItems: "center",
+            justifyContent: "center", fontFamily: '"Cormorant Garamond", serif', fontSize: "1.3rem",
+            flexShrink: 0,
+        };
+
         return (
-            <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh" }}>
-                <Box sx={{ border: "1px solid", borderColor: "text.primary", borderRadius: 1, p: 4, maxWidth: 420 }}>
-                    <h1>Create Account</h1>
-                    <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-                        That key isn't registered on MIL - Online yet. Which kind of account should it become?
-                    </Typography>
-                    <Stack spacing={2}>
-                        <Button variant="contained" onClick={() => setChooserDismissed(true)}>
-                            Sign up as Client
-                        </Button>
-                        <Button
-                            variant="outlined"
-                            color="inherit"
-                            onClick={() =>
-                                navigate(redirect ? `/admin/signup?redirect=${encodeURIComponent(redirect)}` : "/admin/signup")
-                            }
-                        >
-                            Sign up as Lawyer
-                        </Button>
-                    </Stack>
-                    <Box sx={{ mt: 3 }}>
-                        <Link to="/login">Already have an account?</Link>
+            <AuthPageShell maxWidth={480}>
+                <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "2rem", color: "text.primary", mb: 0.5 }}>
+                    Create an account
+                </Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
+                    {pendingKeyNpub
+                        ? "That key isn't registered on MIL - Online yet. How will you be using MIL - Online?"
+                        : "How will you be using MIL - Online?"}
+                </Typography>
+
+                <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+                    <Box component="button" type="button" onClick={() => setRoleChosen("client")} sx={optionRowSx}>
+                        <Box sx={{ ...avatarSx, bgcolor: "brand.surface2", color: "text.secondary" }}>C</Box>
+                        <Box sx={{ flex: 1, minWidth: 0 }}>
+                            <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.1rem" }}>
+                                Looking for a lawyer
+                            </Typography>
+                            <Typography variant="body2" color="text.secondary">
+                                Book consultations and track your matters.
+                            </Typography>
+                        </Box>
+                        <ChevronRightIcon sx={{ color: "text.disabled", flexShrink: 0 }} />
+                    </Box>
+
+                    <Box component="button" type="button" onClick={goToLawyerSignup} sx={optionRowSx}>
+                        <Box sx={{ ...avatarSx, bgcolor: "primary.light", color: "primary.dark" }}>L</Box>
+                        <Box sx={{ flex: 1, minWidth: 0 }}>
+                            <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.1rem" }}>
+                                I am a lawyer
+                            </Typography>
+                            <Typography variant="body2" color="text.secondary">
+                                Draft, review, and file for your clients.
+                            </Typography>
+                        </Box>
+                        <ChevronRightIcon sx={{ color: "text.disabled", flexShrink: 0 }} />
                     </Box>
                 </Box>
-            </Box>
+
+                <Box sx={{ mt: 3, textAlign: "center" }}>
+                    <Link to="/login" style={{ color: "inherit", textDecoration: "none" }}>
+                        <Typography variant="body2" color="text.secondary">Back to Log in</Typography>
+                    </Link>
+                </Box>
+            </AuthPageShell>
         )
     }
 
     return(
-        <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh" }}>
-            <Box sx={{ border: "1px solid", borderColor: "text.primary", borderRadius: 1, p: 4 }}>
-                <Box
-                    component="form"
-                    onSubmit={verifyStep1}
-                    sx={{ display: "flex", flexDirection: "column", alignItems: "center" }}
-                >
-                    <h1>Create Account</h1>
-                    {joiningSession && (
-                        <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center", mb: 3 }}>
-                            You’re creating a client account to join a private session.
-                        </Typography>
-                    )}
-                    <label>Name</label>
-                    <Box component="input" type="text"
-                        sx={{ mb: 2, p: 1, width: "100%" }}
-                        value={formData.name}
-                        onChange={(event: React.ChangeEvent<HTMLInputElement>) => handleInputChange('name', event)}/>
+        <AuthPageShell>
+            <Box
+                component="form"
+                onSubmit={verifyStep1}
+                sx={{ display: "flex", flexDirection: "column", alignItems: "center" }}
+            >
+                <h1>Create Account</h1>
+                {joiningSession && (
+                    <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center", mb: 3 }}>
+                        You’re creating a client account to join a private session.
+                    </Typography>
+                )}
+                <label>Name</label>
+                <Box component="input" type="text"
+                    sx={{ mb: 2, p: 1, width: "100%" }}
+                    value={formData.name}
+                    onChange={(event: React.ChangeEvent<HTMLInputElement>) => handleInputChange('name', event)}/>
 
-                    <label>Profile Picture</label>
-                    <Box component="input" type="file" accept="image/*"
-                        sx={{ mb: 2, p: 1, width: "100%" }}
-                        onChange={handleImageUpload}/>
+                <label>Profile Picture</label>
+                <Box component="input" type="file" accept="image/*"
+                    sx={{ mb: 2, p: 1, width: "100%" }}
+                    onChange={handleImageUpload}/>
 
-                    <button type="submit">Next</button>
-                </Box>
-                <Link to="/admin">Already have an account?</Link>
+                <button type="submit">Next</button>
             </Box>
-        </Box>
+            <Link to="/admin">Already have an account?</Link>
+        </AuthPageShell>
     )
 }
 
