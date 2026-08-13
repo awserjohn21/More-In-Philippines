@@ -7,16 +7,16 @@ import {
   Card,
   CardContent,
   CircularProgress,
-  Divider,
   IconButton,
   InputAdornment,
-  Stack,
   TextField,
   Typography,
 } from "@mui/material";
 import Visibility from "@mui/icons-material/Visibility";
 import VisibilityOff from "@mui/icons-material/VisibilityOff";
 import ExtensionIcon from "@mui/icons-material/Extension";
+import BalanceIcon from "@mui/icons-material/Balance";
+import ArrowBackIosNewIcon from "@mui/icons-material/ArrowBackIosNew";
 
 import { extractApiError, extractApiErrorCode } from "../Utils/apiClient";
 import { showAlert } from "../Utils/AlertContext";
@@ -120,19 +120,64 @@ function UnifiedLogin() {
   };
 
   const cardWrapper = (children: React.ReactNode) => (
-    <Box
-      sx={{
-        minHeight: "100vh",
-        bgcolor: "grey.50",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        p: 2,
-      }}
-    >
-      <Card sx={{ maxWidth: 440, width: "100%", boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }}>
-        <CardContent sx={{ p: { xs: 3, sm: 4 } }}>{children}</CardContent>
-      </Card>
+    <Box sx={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>
+      <Box
+        sx={{
+          bgcolor: "text.primary",
+          color: "background.paper",
+          px: { xs: 2, sm: 4 },
+          py: 2,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          flexShrink: 0,
+        }}
+      >
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+          <BalanceIcon sx={{ fontSize: 26 }} />
+          <Box>
+            <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.15rem", letterSpacing: "0.1em", lineHeight: 1.2 }}>
+              AUTO DRAFTER
+            </Typography>
+            <Typography variant="caption" sx={{ letterSpacing: "0.2em", opacity: 0.65, display: "block", fontSize: "0.62rem" }}>
+              SECURE SIGN IN
+            </Typography>
+          </Box>
+        </Box>
+        <Button
+          component={Link}
+          to="/"
+          variant="outlined"
+          size="small"
+          startIcon={<ArrowBackIosNewIcon sx={{ fontSize: "0.7rem !important" }} />}
+          sx={{
+            color: "inherit",
+            borderColor: "rgba(255,255,255,0.35)",
+            borderRadius: 5,
+            textTransform: "uppercase",
+            fontSize: "0.7rem",
+            letterSpacing: "0.08em",
+            "&:hover": { borderColor: "rgba(255,255,255,0.6)", bgcolor: "rgba(255,255,255,0.06)" },
+          }}
+        >
+          Back to site
+        </Button>
+      </Box>
+
+      <Box
+        sx={{
+          flex: 1,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          p: 2,
+          background: "radial-gradient(circle at 28% 22%, #EEE1CE 0%, #DCC4A2 55%, #C7A984 100%)",
+        }}
+      >
+        <Card sx={{ maxWidth: 460, width: "100%", borderRadius: 3, boxShadow: "0 20px 50px rgba(0,0,0,0.18)" }}>
+          <CardContent sx={{ p: { xs: 3, sm: 5 } }}>{children}</CardContent>
+        </Card>
+      </Box>
     </Box>
   );
 
@@ -154,13 +199,13 @@ function UnifiedLogin() {
 
   return cardWrapper(
     <>
-      <Typography variant="h5" sx={{ fontWeight: 600, mb: 0.5 }}>
-        Sign in to MIL - Online
+      <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "2rem", color: "text.primary", mb: 0.5 }}>
+        Log in
       </Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
         {redirect?.startsWith("/session/")
-          ? "Log in to join the private session."
-          : "Enter your secret key or use a Nostr browser extension."}
+          ? "Please enter your NSEC to join the private session."
+          : "Please enter your NSEC to log in."}
       </Typography>
 
       {error && (
@@ -198,71 +243,80 @@ function UnifiedLogin() {
           void runLogin(() => signerFromNsec(nsec));
         }}
       >
-        <Stack spacing={2.5}>
-          <TextField
-            label="Secret Key (nsec)"
-            fullWidth
-            type={showNsec ? "text" : "password"}
-            value={nsec}
-            onChange={(e) => setNsec(e.target.value)}
-            disabled={loading}
-            slotProps={{
-              input: {
-                endAdornment: (
-                  <InputAdornment position="end">
-                    <IconButton
-                      onClick={() => setShowNsec((prev) => !prev)}
-                      edge="end"
-                      size="small"
-                      aria-label={showNsec ? "Hide secret key" : "Show secret key"}
-                    >
-                      {showNsec ? (
-                        <VisibilityOff fontSize="small" />
-                      ) : (
-                        <Visibility fontSize="small" />
-                      )}
-                    </IconButton>
-                  </InputAdornment>
-                ),
-              },
-            }}
-          />
-          <Button
-            type="submit"
-            variant="contained"
-            size="large"
-            fullWidth
-            disabled={loading || nsec.trim().length === 0}
-            startIcon={loading ? <CircularProgress size={18} color="inherit" /> : undefined}
-          >
-            {loading ? "Signing in…" : "Sign in"}
-          </Button>
-          <Divider>
-            <Typography variant="caption" color="text.secondary">
-              or
-            </Typography>
-          </Divider>
-          <Button
-            variant="outlined"
-            size="large"
-            fullWidth
-            disabled={loading}
-            startIcon={<ExtensionIcon />}
-            onClick={() => void runLogin(signerFromExtension)}
-          >
-            Use Extension (NIP-07)
-          </Button>
-        </Stack>
+        <Typography
+          variant="caption"
+          sx={{ display: "block", textTransform: "uppercase", letterSpacing: "0.1em", color: "text.secondary", fontWeight: 600, mb: 0.75 }}
+        >
+          NSEC
+        </Typography>
+        <TextField
+          placeholder="nsec1…"
+          fullWidth
+          type={showNsec ? "text" : "password"}
+          value={nsec}
+          onChange={(e) => setNsec(e.target.value)}
+          disabled={loading}
+          slotProps={{
+            // The "NSEC" caption above is a plain Typography, not a real <label>, since the
+            // mockup places it outside MUI's floating-label treatment. aria-label keeps the
+            // field genuinely accessible (a placeholder alone isn't an accessible name).
+            htmlInput: { "aria-label": "Secret Key (nsec)" },
+            input: {
+              endAdornment: (
+                <InputAdornment position="end">
+                  <IconButton
+                    onClick={() => setShowNsec((prev) => !prev)}
+                    edge="end"
+                    size="small"
+                    aria-label={showNsec ? "Hide secret key" : "Show secret key"}
+                  >
+                    {showNsec ? (
+                      <VisibilityOff fontSize="small" />
+                    ) : (
+                      <Visibility fontSize="small" />
+                    )}
+                  </IconButton>
+                </InputAdornment>
+              ),
+            },
+          }}
+        />
+        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1, mb: 3 }}>
+          Your key signs in locally and never leaves this device. Your role is resolved automatically.
+        </Typography>
+        <Button
+          type="submit"
+          variant="contained"
+          fullWidth
+          disabled={loading || nsec.trim().length === 0}
+          startIcon={loading ? <CircularProgress size={18} color="inherit" /> : undefined}
+          sx={{ py: 1.4, borderRadius: 5, textTransform: "uppercase", letterSpacing: "0.1em", fontWeight: 700 }}
+        >
+          {loading ? "Logging in…" : "Log in"}
+        </Button>
       </Box>
 
-      <Box sx={{ mt: 3, textAlign: "center" }}>
+      <Box sx={{ mt: 2.5, textAlign: "center" }}>
+        <Button
+          variant="text"
+          size="small"
+          disabled={loading}
+          startIcon={<ExtensionIcon fontSize="small" />}
+          onClick={() => void runLogin(signerFromExtension)}
+          sx={{ textTransform: "none", color: "text.secondary" }}
+        >
+          Use a Nostr browser extension instead
+        </Button>
+      </Box>
+
+      <Box sx={{ mt: 2, textAlign: "center" }}>
         <Typography variant="body2" color="text.secondary">
-          No account?{" "}
+          New here?{" "}
           <Link
             to={redirect ? `/signup?redirect=${encodeURIComponent(redirect)}` : "/signup"}
-            style={{ color: "inherit" }}
+            style={{ color: "inherit", fontWeight: 600 }}
           >
-            Sign up here
+            Create an account →
           </Link>
         </Typography>
       </Box>
