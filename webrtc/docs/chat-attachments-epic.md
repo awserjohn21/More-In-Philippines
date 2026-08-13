@@ -30,6 +30,7 @@ parity with VD, without reopening AD-65's shipped transport/persistence work.
   backend can check "is this uploader one of our users?" against the live `users` table, and
   that MIL - Offline already authenticates against this same backend with no separate
   integration contract needed.
+- **The GCS storage layer already exists — extend it, don't re-invent it.** `src-rust/src/components/services/storage.rs` (merged from `main`) already builds an S3-compatible client against GCS's interop endpoint (custom `endpoint_url` + `force_path_style(true)` + HMAC credentials, selected purely by env var) and already exposes `media_bucket()`/`document_bucket()`/`public_url()`. `webrtc/.env` already carries live credentials and a bucket earmarked for this feature, `STORAGE_MESSAGING_BUCKET=autovisiondrafter-messaging-001`. M5 adds one `messaging_bucket()` accessor to this file; it does not introduce a new storage abstraction. This also matches existing house policy (CLAUDE.md): sensitive documents always go through this S3-compatible layer, never the user-facing Blossom/S3 toggle in `Servers.tsx`.
 - **Never invent an attachment envelope.** Use mdk's `create_imeta_tag`/`parse_imeta_tag`
   (Marmot's adopted `encrypted-media` spec, `mip04` in `mdk-core` 0.8). This is a cross-repo
   wire-format contract with VD-mobile, not an internal implementation detail.
@@ -84,6 +85,7 @@ We need to let clients and lawyers attach files to their private chat so that a 
 - Sub-tickets M1–M7; see the build order above. M5 (the Blossom endpoints) is the only one touching `src-rust`, and M2/M5 are parallelisable.
 - Built on Marmot's adopted `encrypted-media` spec, already implemented upstream in `mdk-core` 0.8 behind its `mip04` feature flag. This closes an item AD-65 deliberately deferred — that epic's own M1 notes recorded the media crates as already non-optional in our wasm bundle, which is exactly why enabling them now adds no new dependencies. It also retires the risk logged in `chat-marmot-feasibility-plan.md` ("media files may complicate the WebAssembly build, so we turn them off for now"). Our vendored storage layer already persists the media keys.
 - No third-party media server is being introduced: our existing Rust backend gains four Blossom endpoints and becomes the storage gatekeeper itself, matching how the `block/buzz` reference architecture works. Both implementations management originally named were evaluated and don't fit (one is hosted SaaS, the other a desktop app with local-only storage).
+- The GCS storage layer for this is already in place: `services/storage.rs` (from `main`) already does GCS-interop config, and `.env` already has live credentials plus a bucket earmarked for this feature (`STORAGE_MESSAGING_BUCKET`). M5 extends that file rather than building storage from scratch.
 - Cross-platform: the attachment format is a cross-repo contract with VD-mobile, which already pins the same `mdk-core` version. Bump both together — drift fails closed rather than corrupting data, but it still breaks the feature.
 - Office and OpenDocument types need a second code path: `mdk-core`'s MIME allowlist rejects docx/xlsx/pptx/odt, so those go through its `application/octet-stream` escape hatch with our own magic-byte validation. MP4 *is* on the allowlist.
 - **⚠️ Separate blocker, not in this epic:** MLS has no multi-device support today, so one account signed into both the webapp and VD-mobile will break chat generally — not just attachments. Needs its own spike against Marmot's `features/multi-device.md` before both clients are used concurrently.
@@ -188,9 +190,12 @@ We need our own server to be the gatekeeper for stored files, so only our users 
 - [ ] The bucket is not publicly readable, downloads are served through the backend rather than redirected to storage, and no endpoint allows listing or enumerating blobs.
 - [ ] Oversized uploads are refused before the body is read, and uploads are rate-limited per user.
 ## 📜 Notes
-- No new dependencies. `aws-sdk-s3` + `aws-config` (point at `https://storage.googleapis.com` with a GCS HMAC key), `secp256k1`/`sha2`/`hex`, and `actix-governor` are all already in `src-rust/Cargo.toml`.
+- No new dependencies, and the storage layer already exists — `src-rust/src/components/services/storage.rs` (merged from `main`) already provides `build_client()` with GCS-interop config (custom endpoint + path-style + HMAC creds), `media_bucket()`, `document_bucket()` and `public_url()`. Reuse it; do not add a parallel `BlobStore` abstraction. `webrtc/.env` already has live GCS credentials and a bucket provisioned for this feature: `STORAGE_MESSAGING_BUCKET=autovisiondrafter-messaging-001`.
+- Add a `messaging_bucket()` accessor for that var (mirroring the existing `media`/`documents` fields and accessors), then propagate the new var to `.env.example`, `docker-compose.yaml`, and CLAUDE.md's backend-env list — the first two already enumerate the other `STORAGE_*` vars, so an omission here is silent.
+- ⚠️ Fix a latent env-parsing bug in `storage.rs` while here — this ticket is what makes it bite. `docker-compose.yaml` passes every var as `${STORAGE_…:-}`, which sets an **empty string**, not an unset var. `std::env::var` returns `Ok("")` for that, so `unwrap_or_else` never fires and `if let Ok(endpoint)` succeeds: in CI, `media_bucket()` becomes `""` rather than `"autodrafter"`. Dormant today only because no Postman collection exercises the upload endpoints — this ticket adds one that will. Guard every read with `.ok().filter(|s| !s.is_empty())`, applied to the existing accessors too, not just the new one.
+- CI needs a storage target: there is no MinIO service in `docker-compose.yaml` and `.env.test` has no `STORAGE_*` at all. Add a local-filesystem branch used when no endpoint is configured, so `blossom.json` can round-trip a blob in CI without network or secrets.
 - Reuse `authentication::global_auth::verify_signature` (`global_auth.rs:227`) — it is kind-agnostic NIP-01 verification, so it validates a kind-24242 event as-is. Layer the BUD-11 checks on top (kind, `created_at`, `expiration`, `t` verb, `x` hash, `server` tag).
-- Put storage behind a `BlobStore` trait with a local-filesystem impl for dev and CI. The GCS design is not final, so nothing above that layer should know the backend.
+- Sensitive documents already must not use the user-facing Blossom/S3 toggle in `Servers.tsx` (CLAUDE.md, house policy). Chat attachments follow that existing rule — the messaging bucket is config-fixed, never user-selected.
 - The conversation-scoped download check is a deliberate deviation from BUD-01, which mandates open reads and permissive CORS. Document it in-code so nobody "fixes" it back — it also means third-party Blossom clients cannot read our blobs, which is intended.
 - Do not accept BUD-11's server-wide read grant; require a per-blob `x` tag.
 - Stream the body; `JsonConfig` does not govern a raw `PUT`, so set a per-route `PayloadConfig` and hash while streaming. The server sees ciphertext, so its cap is the plaintext cap plus the 16-byte AEAD tag.
@@ -233,14 +238,17 @@ Before any real client document goes through this, we need evidence that attachm
 - [ ] Attachments verified in all four directions: web→web, web→mobile, mobile→web, mobile→mobile, each surviving a reload or app restart.
 - [ ] Negative tests pass: unauthenticated download refused; download by a third party who is not in the conversation refused; oversized upload refused; a file renamed to `.docx` whose bytes are not a document refused.
 - [ ] Confirmed by inspection that the uploaded body is ciphertext, that no filename appears in the upload authorization, and that the storage bucket is not publicly readable.
+- [ ] The review records which of the house storage design's Problem-B mitigations (uniform bucket-level access, Cloud Audit Logs, CMEK, narrow superadmin IAM) were actually applied to the messaging bucket, rather than assumed.
 - [ ] A written security review is signed off before the feature is enabled for any real client.
 ## 📜 Notes
 - Add a `verify:mls-media` script alongside the existing `verify:mls-relay` family — two engines, real relays, real server, assert byte-identical plaintext. Live-network, so not part of `npm test`.
 - The reload test is the one most likely to regress: this codebase has already shipped and fixed a history-disappears-on-reload bug (`webrtc/docs/persistence-explained.txt`).
 - Known gap to state explicitly in the review, not to fix here: MLS has no multi-device support, so one account signed into both apps at once will break chat generally. Needs its own spike against Marmot's `features/multi-device.md`.
 - Also record in the review: blob existence, size and upload time remain visible to our own server (an audit log we now own and must protect), and mirroring is deliberately disabled.
+- State explicitly that chat attachments are immune to the house storage design's "Problem B" (broad superadmin `storage.objects.get` making private documents readable) because the stored bytes are ciphertext the server holds no key for — unlike every other path on that storage map (pro-bono proof, screening evidence, payment proof, lawyer ID/affidavit). It is the strongest argument for this design, and it generalises to those other paths if they ever adopt E2E encryption.
 ## 📚 Resources
 - webrtc/docs/mls-chat-architecture.md §3 (known gaps)
+- webrtc/docs/mil-online-storage-architecture.md (house storage design; Problem B)
 - Marmot multi-device: https://github.com/marmot-protocol/marmot/blob/master/features/multi-device.md
 ```
 
