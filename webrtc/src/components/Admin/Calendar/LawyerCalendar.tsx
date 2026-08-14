@@ -424,9 +424,13 @@ const LawyerCalendar: React.FC = () => {
     // still hardcoded-hex and shared with AdminCalendar.tsx (widening or re-theming
     // those classes directly would also change that unrelated page). The module's
     // modal/form classes are untouched and still used below for the Create/Edit modal.
-    <Box sx={{ bgcolor: 'background.default', minHeight: '100vh' }}>
-      <Box sx={{ maxWidth: '90rem', mx: 'auto', px: { xs: 2, sm: 3 }, py: { xs: 3, sm: 4 } }}>
-        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 4, flexWrap: 'wrap', gap: 2 }}>
+    // height (not minHeight) pinned to the viewport minus LawyerTopBar's fixed 74px —
+    // lets the calendar body scroll internally (below) while the header and legend
+    // stay on-screen, instead of the whole page growing past the viewport and pushing
+    // the legend below the fold.
+    <Box sx={{ bgcolor: 'background.default', height: 'calc(100vh - 74px)', display: 'flex', flexDirection: 'column' }}>
+      <Box sx={{ maxWidth: '90rem', mx: 'auto', width: '100%', px: { xs: 2, sm: 3 }, py: { xs: 3, sm: 4 }, display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3, flexWrap: 'wrap', gap: 2, flexShrink: 0 }}>
           <Box>
             <Typography variant="overline" color="text.secondary" sx={{ display: 'block' }}>
               My Calendar
@@ -447,19 +451,25 @@ const LawyerCalendar: React.FC = () => {
         </Box>
 
         {loading ? (
-          <Box sx={{ bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: 3, boxShadow: 1, p: 3, mb: 4 }}>
+          <Box sx={{ bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: 3, boxShadow: 1, p: 3, mb: 3, flexShrink: 0 }}>
             Loading calendar...
           </Box>
         ) : (
           // Two-column body — month grid + 320px day rail — per the Lawyer View brief's
           // §4 Schedule tab spec. Purpose-built (LawyerMonthGrid), deliberately not the
           // shared AppCalendar widget, which other consumers keep with their own specs.
+          // flex:1 + its own overflow-y scroll keeps this the only part of the page that
+          // scrolls, so the header above and the legend below always stay on-screen.
           <Box
             sx={{
               display: 'grid',
               gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1fr) 320px' },
               gap: 2.75,
               alignItems: 'start',
+              flex: 1,
+              minHeight: 0,
+              overflowY: 'auto',
+              mb: 2,
             }}
           >
             <LawyerMonthGrid
@@ -866,7 +876,7 @@ const LawyerCalendar: React.FC = () => {
 
         {/* Legend — themed via sx (not the shared .legend* CSS classes, which are
             hardcoded-hex and unused by any other consumer, confirmed via grep). */}
-        <Box sx={{ display: 'flex', gap: 4, justifyContent: 'center', p: 2, bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: 2 }}>
+        <Box sx={{ display: 'flex', gap: 4, justifyContent: 'center', p: 2, bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: 2, flexShrink: 0 }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, fontSize: '0.875rem', color: 'text.secondary' }}>
             <Box sx={{ width: 16, height: 16, borderRadius: 0.5, bgcolor: 'error.light', border: '1px solid', borderColor: 'error.main' }} />
             <span>Booked</span>
