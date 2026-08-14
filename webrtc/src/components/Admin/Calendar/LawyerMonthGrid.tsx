@@ -97,8 +97,12 @@ export default function LawyerMonthGrid({
   const today = new Date();
 
   return (
-    <Box sx={{ bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: 3, boxShadow: 1, p: { xs: 1.5, sm: 2 } }}>
-      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.5 }}>
+    // height: '100%' + this being a grid item in a `stretch`-aligned row
+    // (LawyerCalendar.tsx) lets the calendar grow to match the right column's
+    // (day rail + Holidays box) real height, rather than sitting shorter than it —
+    // the day-cell grid below is what actually absorbs the extra space.
+    <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column', bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: 3, boxShadow: 1, p: { xs: 1.5, sm: 2 } }}>
+      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.5, flexShrink: 0 }}>
         <IconButton
           onClick={() => setViewMonth((m) => new Date(m.getFullYear(), m.getMonth() - 1, 1))}
           sx={{ width: 38, height: 38, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}
@@ -116,7 +120,7 @@ export default function LawyerMonthGrid({
         </IconButton>
       </Box>
 
-      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 0.75, mb: 0.75 }}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 0.75, mb: 0.75, flexShrink: 0 }}>
         {WEEKDAY_LABELS.map((wd) => (
           <Typography key={wd} align="center" variant="caption" color="text.disabled" sx={{ textTransform: 'uppercase', letterSpacing: '0.1em', fontSize: '0.7rem' }}>
             {wd}
@@ -124,7 +128,7 @@ export default function LawyerMonthGrid({
         ))}
       </Box>
 
-      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 0.75 }}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gridAutoRows: '1fr', gap: 0.75, flex: 1 }}>
         {cells.map((date, i) => {
           if (!date) return <Box key={i} sx={{ minHeight: 78 }} />;
 
@@ -252,7 +256,7 @@ export default function LawyerMonthGrid({
         })}
       </Box>
 
-      <Box sx={{ display: 'flex', gap: 3, flexWrap: 'wrap', alignItems: 'center', mt: 1.5, pt: 1.25, borderTop: '1px solid', borderColor: 'divider' }}>
+      <Box sx={{ display: 'flex', gap: 3, flexWrap: 'wrap', alignItems: 'center', mt: 1.5, pt: 1.25, borderTop: '1px solid', borderColor: 'divider', flexShrink: 0 }}>
         {([
           { label: 'Booked', tone: 'sage' as Tone },
           { label: 'Unavailable', tone: 'muted' as Tone },
@@ -321,7 +325,32 @@ export function LawyerDayDetailRail({
       {/* Fixed-size once the day's event list is long enough to need it, rather than
           letting the card grow without bound — this is what was overlapping the
           Holidays card below on busy days. */}
-      <Box sx={{ mt: 2, display: 'flex', flexDirection: 'column', gap: 1.25, maxHeight: 360, overflowY: 'auto', pr: 0.5 }}>
+      <Box
+        sx={{
+          mt: 2,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 1.25,
+          maxHeight: 360,
+          overflowY: 'auto',
+          pr: 0.5,
+          // Themed scrollbar — Firefox via scrollbar-width/-color, Chromium/Safari
+          // via the ::-webkit-scrollbar pseudo-elements (no standard property covers
+          // both). A thin, low-contrast thumb that only darkens on hover, rather than
+          // the browser's default full-saturation scrollbar clashing with the theme.
+          scrollbarWidth: 'thin',
+          scrollbarColor: (t) => `${alpha(t.palette.text.primary, 0.22)} transparent`,
+          '&::-webkit-scrollbar': { width: 6 },
+          '&::-webkit-scrollbar-track': { background: 'transparent' },
+          '&::-webkit-scrollbar-thumb': {
+            backgroundColor: (t) => alpha(t.palette.text.primary, 0.22),
+            borderRadius: 3,
+          },
+          '&::-webkit-scrollbar-thumb:hover': {
+            backgroundColor: (t) => alpha(t.palette.text.primary, 0.36),
+          },
+        }}
+      >
         {holiday && (
           <Box
             sx={{

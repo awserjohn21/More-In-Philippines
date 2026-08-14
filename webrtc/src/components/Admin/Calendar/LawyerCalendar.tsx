@@ -463,14 +463,18 @@ const LawyerCalendar: React.FC = () => {
           // Two-column body — month grid + 320px day rail — per the Lawyer View brief's
           // §4 Schedule tab spec. Purpose-built (LawyerMonthGrid), deliberately not the
           // shared AppCalendar widget, which other consumers keep with their own specs.
-          // No scroll container here — each column sizes to its own natural content
-          // height; only LawyerDayDetailRail's own event list scrolls internally.
+          // No scroll container here — LawyerDayDetailRail's own event list is the
+          // only thing that scrolls internally. alignItems:'stretch' (grid's default,
+          // set explicitly since it was previously overridden to 'start') lets
+          // LawyerMonthGrid grow to match the right column's (rail + Holidays box)
+          // real height instead of sitting shorter than it — its own day-cell grid
+          // absorbs the extra space via flex:1 + gridAutoRows:'1fr'.
           <Box
             sx={{
               display: 'grid',
               gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1fr) 320px' },
               gap: 2,
-              alignItems: 'start',
+              alignItems: 'stretch',
               mb: 1.5,
             }}
           >
