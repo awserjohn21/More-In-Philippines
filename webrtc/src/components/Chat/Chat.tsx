@@ -2,8 +2,9 @@ import { useState, useEffect, useRef } from "react";
 import { useParams } from "react-router-dom";
 import * as Y from "yjs";
 import { WebsocketProvider } from "y-websocket";
+import { Box, IconButton, InputBase, Typography } from "@mui/material";
+import SendIcon from "@mui/icons-material/Send";
 import { WS_URL_YJS } from "../../config/api";
-import "../css/Chat.css";
 
 interface Message {
   id: number;
@@ -90,31 +91,99 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange }: ChatSidebarProps) =
 
   return (
     <>
-      {/* Messages */}
-      <div className="chat-messages">
-        {messages.map((msg) => (
-          <div key={msg.id} className={`chat-message ${msg.sender === userName ? "sent" : "received"}`}>
-            <div className="message-bubble">
-              <strong>{msg.sender}:</strong> {msg.text}
-            </div>
-          </div>
-        ))}
-      </div>
+      {/* Thread. Own messages sit right-aligned in an accented frame, others read as
+          plain left-aligned text — per the room reference. No encryption badge is
+          rendered: the reference's "END-TO-END ENCRYPTED" pill is false for this
+          transport (plain Yjs over WSS), and the header's "Privileged & confidential"
+          already carries the honest claim. */}
+      <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 1.5, py: 1.5, display: "flex", flexDirection: "column", gap: 1.5 }}>
+        {messages.length === 0 ? (
+          <Typography variant="body2" color="text.disabled" sx={{ textAlign: "center", py: 3 }}>
+            No messages yet.
+          </Typography>
+        ) : (
+          messages.map((msg) => {
+            const isOwn = msg.sender === userName;
+            return (
+              <Box key={msg.id} sx={{ display: "flex", flexDirection: "column", alignItems: isOwn ? "flex-end" : "flex-start" }}>
+                <Box sx={{ display: "flex", alignItems: "baseline", gap: 0.75, mb: 0.25 }}>
+                  <Typography variant="caption" sx={{ fontWeight: 600, color: isOwn ? "success.main" : "text.secondary" }}>
+                    {isOwn ? "You" : msg.sender}
+                  </Typography>
+                  {/* `id` is the send-time Date.now(), so it doubles as the timestamp. */}
+                  <Typography variant="caption" color="text.disabled" sx={{ fontSize: "0.65rem" }}>
+                    {new Date(msg.id).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+                  </Typography>
+                </Box>
+                <Box
+                  sx={{
+                    maxWidth: "85%",
+                    px: isOwn ? 1.25 : 0,
+                    py: isOwn ? 1 : 0,
+                    borderRadius: 1.5,
+                    ...(isOwn && {
+                      bgcolor: "brand.surfaceRaise",
+                      border: "1px solid",
+                      borderColor: "divider",
+                      borderRightColor: "success.main",
+                      borderRightWidth: 2,
+                    }),
+                  }}
+                >
+                  <Typography variant="body2" sx={{ color: "text.primary", overflowWrap: "anywhere", lineHeight: 1.5 }}>
+                    {msg.text}
+                  </Typography>
+                </Box>
+              </Box>
+            );
+          })
+        )}
+      </Box>
 
-      {/* Message Input */}
-      <div className="chat-input-container">
-        <input
-          type="text"
-          className="chat-input"
+      {/* Composer */}
+      <Box
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          gap: 1,
+          p: 1.25,
+          borderTop: "1px solid",
+          borderColor: "divider",
+          bgcolor: "brand.surface2",
+        }}
+      >
+        <InputBase
+          fullWidth
           placeholder="Message the room..."
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && sendMessage()}
+          sx={{
+            px: 1.5,
+            py: 0.75,
+            borderRadius: 1.5,
+            bgcolor: "background.paper",
+            border: "1px solid",
+            borderColor: "divider",
+            color: "text.primary",
+            fontSize: "0.875rem",
+            "&.Mui-focused": { borderColor: "success.main" },
+          }}
         />
-        <button className="chat-send-btn" onClick={sendMessage}>
-          Send
-        </button>
-      </div>
+        <IconButton
+          onClick={sendMessage}
+          disabled={!input.trim()}
+          sx={{
+            bgcolor: "success.main",
+            color: "success.contrastText",
+            borderRadius: 1.5,
+            "&:hover": { bgcolor: "success.dark" },
+            "&.Mui-disabled": { bgcolor: "brand.surfaceRaise", color: "text.disabled" },
+          }}
+        >
+          <SendIcon fontSize="small" />
+        </IconButton>
+      </Box>
     </>
   );
 };
