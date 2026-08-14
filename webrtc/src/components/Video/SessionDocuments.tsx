@@ -33,6 +33,17 @@ interface SessionDocumentsProps {
   /** Currently presented document id, owned by the room so the stage can render it. */
   presentedId?: number | null;
   onPresentChange?: (doc: SessionDoc | null) => void;
+  /**
+   * Whether this participant may author documents (create and edit). Clients are
+   * read-only so the lawyer keeps editorial control of the record; they can still
+   * download and present what exists.
+   *
+   * UI-level only. Session documents live in a Yjs array synced over y-websocket
+   * with no server-side authorisation, so this hides the affordance — it does not
+   * enforce anything against a modified client. Real enforcement needs the
+   * documents to move behind the backend, which is Stage 6 phase 4 work.
+   */
+  canAuthor?: boolean;
 }
 
 /** Serif-on-parchment, per the brief: the compose sheet and the presented page are
@@ -74,7 +85,7 @@ const downloadDoc = (doc: SessionDoc) => {
  * across sessions in the same room; they are session documents by intent, not
  * yet by enforcement.
  */
-export default function SessionDocuments({ userName, presentedId, onPresentChange }: SessionDocumentsProps) {
+export default function SessionDocuments({ userName, presentedId, onPresentChange, canAuthor = true }: SessionDocumentsProps) {
   const { room } = useParams();
   const [docs, setDocs] = useState<SessionDoc[]>([]);
   const [composing, setComposing] = useState<SessionDoc | "new" | null>(null);
@@ -126,19 +137,23 @@ export default function SessionDocuments({ userName, presentedId, onPresentChang
 
   return (
     <Box>
-      <Button
-        fullWidth
-        variant="outlined"
-        startIcon={<AddIcon />}
-        onClick={() => openCompose("new")}
-        sx={{ textTransform: "none", mb: 1.5 }}
-      >
-        Create a document
-      </Button>
+      {canAuthor && (
+        <Button
+          fullWidth
+          variant="outlined"
+          startIcon={<AddIcon />}
+          onClick={() => openCompose("new")}
+          sx={{ textTransform: "none", mb: 1.5 }}
+        >
+          Create a document
+        </Button>
+      )}
 
       {docs.length === 0 ? (
         <Typography variant="body2" color="text.secondary">
-          Documents made during this session appear here and can be downloaded.
+          {canAuthor
+            ? "Documents made during this session appear here and can be downloaded."
+            : "Documents your lawyer creates during this session appear here to download."}
         </Typography>
       ) : (
         <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
@@ -165,11 +180,15 @@ export default function SessionDocuments({ userName, presentedId, onPresentChang
                     {isPresented ? "Presenting" : doc.author}
                   </Typography>
                 </Box>
-                <Tooltip title="Edit">
-                  <IconButton size="small" onClick={() => openCompose(doc)}>
-                    <EditOutlinedIcon sx={{ fontSize: 16 }} />
-                  </IconButton>
-                </Tooltip>
+                {/* Gated with Create: hiding one but not the other would still let a
+                    client rewrite the lawyer's document, which defeats the point. */}
+                {canAuthor && (
+                  <Tooltip title="Edit">
+                    <IconButton size="small" onClick={() => openCompose(doc)}>
+                      <EditOutlinedIcon sx={{ fontSize: 16 }} />
+                    </IconButton>
+                  </Tooltip>
+                )}
                 <Tooltip title="Download">
                   <IconButton size="small" onClick={() => downloadDoc(doc)}>
                     <DownloadIcon sx={{ fontSize: 16 }} />

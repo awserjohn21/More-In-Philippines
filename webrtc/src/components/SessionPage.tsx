@@ -498,6 +498,10 @@ function SessionPage() {
                 userName={username}
                 presentedId={presentedDoc?.id ?? null}
                 onPresentChange={presentDocument}
+                // Lawyer authors the session record; the client can download and
+                // present what exists but not create or edit it. UI-level only —
+                // see the prop's own note on why this isn't enforcement.
+                canAuthor={role === "admin"}
               />
             }
             roster={{
