@@ -1,16 +1,15 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { Box, Button, Typography } from '@mui/material';
 import api from "../../Utils/apiClient";
 import { extractApiError } from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
 import { getNamespacedAccountInfo } from "../../Utils/AuthContext";
 import styles from './LawyerCalendar.module.css';
 import { type CalendarEvent, fetchNostrCalendarEvents, publishCalendarEvent } from './NostrCalendar';
-import AppCalendar from '../../Calendar/AppCalendar';
 import EventDetailModal from '../../Calendar/EventDetailModal';
-import { calendarEventToEvent } from '../../Calendar/types';
-import { detectUserCountry, toRealUtcDate } from '../../Calendar/timezone';
+import { detectUserCountry } from '../../Calendar/timezone';
 import { useHolidays } from '../../Calendar/useHolidays';
-import type { AppCalendarEventClickInfo, AppCalendarEventDropInfo, AppCalendarEventResizeInfo } from '../../Calendar/calendarTypes';
+import LawyerMonthGrid, { LawyerDayDetailRail } from './LawyerMonthGrid';
 
 interface BookingResponse {
   id: number;
@@ -62,6 +61,8 @@ function markBookingPublished(id: number): void {
 const LawyerCalendar: React.FC = () => {
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [loading, setLoading] = useState(true);
+  /** Day the month grid has highlighted — drives the detail rail and prefills Create Event. */
+  const [viewSelectedDate, setViewSelectedDate] = useState<Date>(() => new Date());
   const [showAddModal, setShowAddModal] = useState(false);
   const [selectedStartDate, setSelectedStartDate] = useState<Date | null>(null);
   const [selectedEndDate, setSelectedEndDate] = useState<Date | null>(null);
@@ -72,6 +73,22 @@ const LawyerCalendar: React.FC = () => {
   /** Non-null when the Create modal is being reused to edit an existing event. */
   const [editingEventId, setEditingEventId] = useState<number | null>(null);
   const { holidays, onVisibleRangeChange } = useHolidays(detectUserCountry() ?? 'PH');
+
+  // useHolidays only fetches the mount year up front; this keeps years the lawyer
+  // navigates to populated too. The month grid owns its own view state, so key off
+  // the selected day — the one signal it does surface.
+  useEffect(() => {
+    onVisibleRangeChange(viewSelectedDate, viewSelectedDate);
+  }, [viewSelectedDate, onVisibleRangeChange]);
+
+  const upcomingHolidays = useMemo(() => {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    return holidays
+      .filter((h) => new Date(h.date) >= today)
+      .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
+      .slice(0, 5);
+  }, [holidays]);
 
   // Start time inputs
   const [startHour, setStartHour] = useState('09');
@@ -161,8 +178,6 @@ const LawyerCalendar: React.FC = () => {
     fetchAllCalendarEvents();
   }, []);
 
-  const appCalendarEvents = useMemo(() => events.map(calendarEventToEvent), [events]);
-
   // Convert 12-hour format to 24-hour format
   const convertTo24Hour = (hour: string, period: 'AM' | 'PM'): number => {
     let hourNum = parseInt(hour);
@@ -184,64 +199,27 @@ const LawyerCalendar: React.FC = () => {
     setPeriod(period);
   };
 
-  /** FullCalendar selection handler: prefills the modal's date/time fields from the dragged range. */
-  const handleSelectSlot = (start: Date, end: Date, allDay?: boolean) => {
-    // Convert from the library's fake-local Dates to real UTC Dates (boundary conversion)
-    const realStart = toRealUtcDate(start);
-    const realEnd = toRealUtcDate(end);
-
-    // Selecting a range always means "create", never "keep editing the previous event".
-    setEditingEventId(null);
-    setEventTitle('');
-    setEventDescription('');
-    setSelectedStartDate(realStart);
-
-    if (allDay) {
-      // For all-day selections, end is exclusive (library convention: Jul 20-24 inclusive → end = Jul 25 00:00)
-      // Undo the offset so the end-date field represents the last inclusive day
-      const inclusiveEnd = new Date(realEnd.getTime() - 86400000);
-      setSelectedEndDate(inclusiveEnd);
-      setIsWholeDay(true);
-    } else {
-      // For timed selections, end is already the real end instant
-      setSelectedEndDate(realEnd);
-      setIsWholeDay(false);
-      populateTimeFields(realStart, setStartHour, setStartMinute, setStartPeriod);
-      populateTimeFields(realEnd, setEndHour, setEndMinute, setEndPeriod);
-    }
-
-    setShowAddModal(true);
-  };
-
-  /** Calendar date click handler: open modal with a 1-hour default duration. */
-  const handleDateClick = (date: Date, allDay?: boolean) => {
-    const realDate = toRealUtcDate(date);
+  /**
+   * Open the Create modal prefilled for a given day. The month grid builds its cells as
+   * local Dates, so read local Y/M/D and re-express them as UTC — the same boundary the
+   * modal and the API both work in.
+   */
+  const openCreateModalFor = (day: Date) => {
+    const utcDate = new Date(Date.UTC(day.getFullYear(), day.getMonth(), day.getDate()));
 
     setEditingEventId(null);
     setEventTitle('');
     setEventDescription('');
-    setSelectedStartDate(realDate);
-    setSelectedEndDate(realDate);
-    setIsWholeDay(allDay ?? false);
-
-    if (allDay) {
-      // Whole day: reset times to defaults
-      setStartHour('09');
-      setStartMinute('00');
-      setStartPeriod('AM');
-      setEndHour('10');
-      setEndMinute('00');
-      setEndPeriod('AM');
-    } else {
-      // Timed click: populate with UTC time + 1 hour default
-      populateTimeFields(realDate, setStartHour, setStartMinute, setStartPeriod);
-
-      // End time = 1 hour later
-      const endDate = new Date(realDate);
-      endDate.setUTCHours(realDate.getUTCHours() + 1, realDate.getUTCMinutes(), 0, 0);
-      populateTimeFields(endDate, setEndHour, setEndMinute, setEndPeriod);
-    }
-
+    setSelectedStartDate(utcDate);
+    setSelectedEndDate(utcDate);
+    setIsWholeDay(false);
+    setEventType('unavailable');
+    setStartHour('09');
+    setStartMinute('00');
+    setStartPeriod('AM');
+    setEndHour('10');
+    setEndMinute('00');
+    setEndPeriod('AM');
     setShowAddModal(true);
   };
 
@@ -377,23 +355,22 @@ const LawyerCalendar: React.FC = () => {
    * nothing at all for the rest. Now every event opens a detail view; Edit/Delete are offered
    * only for the lawyer's own API-sourced rows (booked slots and Nostr mirrors are read-only).
    */
-  const handleEventClick = (info: AppCalendarEventClickInfo) => {
-    const status = info.extendedProps.status as string;
-    const source = (info.extendedProps.source as string) || 'api';
-    const eventType_ = (info.extendedProps.event_type as 'unavailable' | 'note') || 'unavailable';
+  const handleEventClick = (event: CalendarEvent) => {
+    const source = event.source ?? 'api';
+    const eventType_ = event.event_type || 'unavailable';
 
     setSelectedEvent({
-      eventId: info.extendedProps.eventId as number,
-      title: info.title || 'Event',
-      description:
-        (info.extendedProps.description as string | null) ||
-        (info.extendedProps.reason as string | null) ||
-        null,
-      // The library hands back fake-local Dates — convert at the boundary, as everywhere else.
-      start: toRealUtcDate(info.start),
-      end: toRealUtcDate(info.end),
-      canModify: status === 'unavailable' && source === 'api',
-      status,
+      eventId: event.id,
+      // `title` only exists on API rows created after migration 025; `reason` is the
+      // legacy label Nostr-sourced events still carry. Same fallback order as before.
+      title: event.title || event.reason || (eventType_ === 'note' ? 'Note' : 'Event'),
+      description: event.description || event.reason || null,
+      // Real ISO timestamps straight from the data layer — no fake-local Date to
+      // unwind here, unlike the AppCalendar path this replaced.
+      start: new Date(event.start_time),
+      end: new Date(event.end_time),
+      canModify: event.status === 'unavailable' && source === 'api',
+      status: event.status,
       eventType: eventType_,
     });
   };
@@ -441,121 +418,84 @@ const LawyerCalendar: React.FC = () => {
     }
   };
 
-  // Handle event drag-drop (reschedule)
-  const handleEventDrop = async (info: AppCalendarEventDropInfo) => {
-    const status = info.extendedProps.status as string;
-    const source = info.extendedProps.source as string || 'api';
-
-    // Only allow drag for unavailable events from the API
-    if (status !== 'unavailable' || source !== 'api') {
-      info.revert();
-      return;
-    }
-
-    try {
-      // Convert from the library's fake-local Dates to real UTC Dates (boundary conversion)
-      const realStart = toRealUtcDate(info.start);
-      const realEnd = toRealUtcDate(info.end);
-
-      const eventId = info.extendedProps.eventId as number;
-      await api.patch(`/db_api/unavailable_slot/${eventId}`, {
-        start_time: realStart.toISOString(),
-        end_time: realEnd.toISOString(),
-      });
-      // Mirror the new times into React state. Without this the PATCH persists but `events`
-      // keeps the old values, and the next setOption("events", …) push (any add/edit/delete)
-      // snaps the dragged event back to where it was until a refresh.
-      setEvents(prev => prev.map(e =>
-        e.id === eventId
-          ? { ...e, start_time: realStart.toISOString(), end_time: realEnd.toISOString() }
-          : e
-      ));
-      showAlert('Slot rescheduled successfully', 'success');
-    } catch (err) {
-      showAlert(extractApiError(err), 'danger');
-      console.error('[LawyerCalendar] Failed to reschedule slot:', err);
-      info.revert();
-    }
-  };
-
-  // Handle event resize (reschedule)
-  const handleEventResize = async (info: AppCalendarEventResizeInfo) => {
-    const status = info.extendedProps.status as string;
-    const source = info.extendedProps.source as string || 'api';
-
-    // Only allow resize for unavailable events from the API
-    if (status !== 'unavailable' || source !== 'api') {
-      info.revert();
-      return;
-    }
-
-    try {
-      // Convert from the library's fake-local Dates to real UTC Dates (boundary conversion)
-      const realStart = toRealUtcDate(info.start);
-      const realEnd = toRealUtcDate(info.end);
-
-      const eventId = info.extendedProps.eventId as number;
-      await api.patch(`/db_api/unavailable_slot/${eventId}`, {
-        start_time: realStart.toISOString(),
-        end_time: realEnd.toISOString(),
-      });
-      // Keep React state in sync with the persisted times — see handleEventDrop.
-      setEvents(prev => prev.map(e =>
-        e.id === eventId
-          ? { ...e, start_time: realStart.toISOString(), end_time: realEnd.toISOString() }
-          : e
-      ));
-      showAlert('Slot resized successfully', 'success');
-    } catch (err) {
-      showAlert(extractApiError(err), 'danger');
-      console.error('[LawyerCalendar] Failed to resize slot:', err);
-      info.revert();
-    }
-  };
-
   return (
-    <div className={styles.wrapper}>
-      <div className={styles.container}>
-        <div className={styles.header}>
-          <h1 className={styles.title}>My Calendar</h1>
-          <button
-            className={styles.addButton}
-            onClick={() => {
-              const now = new Date();
-              const utcDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-              setEditingEventId(null);
-              setEventTitle('');
-              setEventDescription('');
-              setSelectedStartDate(utcDate);
-              setSelectedEndDate(utcDate);
-              setEventType('unavailable');
-              setShowAddModal(true);
-            }}
+    // Outer chrome (wrapper/container/header/button/card) is themed via MUI `sx`
+    // rather than the shared LawyerCalendar.module.css classes — that CSS module is
+    // still hardcoded-hex and shared with AdminCalendar.tsx (widening or re-theming
+    // those classes directly would also change that unrelated page). The module's
+    // modal/form classes are untouched and still used below for the Create/Edit modal.
+    <Box sx={{ bgcolor: 'background.default', minHeight: '100vh' }}>
+      <Box sx={{ maxWidth: '90rem', mx: 'auto', px: { xs: 2, sm: 3 }, py: { xs: 3, sm: 4 } }}>
+        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 4, flexWrap: 'wrap', gap: 2 }}>
+          <Box>
+            <Typography variant="overline" color="text.secondary" sx={{ display: 'block' }}>
+              My Calendar
+            </Typography>
+            <Typography
+              sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontSize: '2.3rem', letterSpacing: '0.03em', color: 'text.primary', lineHeight: 1.15 }}
+            >
+              Schedule
+            </Typography>
+          </Box>
+          <Button
+            variant="contained"
+            onClick={() => openCreateModalFor(viewSelectedDate)}
+            sx={{ borderRadius: 5, textTransform: 'uppercase', letterSpacing: '0.08em', fontWeight: 700 }}
           >
             + Create Event
-          </button>
-        </div>
+          </Button>
+        </Box>
 
         {loading ? (
-          <div className={styles.calendarCard}>
-            <div className={styles.calendarCard}>
-              Loading calendar...
-            </div>
-          </div>
+          <Box sx={{ bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: 3, boxShadow: 1, p: 3, mb: 4 }}>
+            Loading calendar...
+          </Box>
         ) : (
-          <div className={styles.calendarCard}>
-            <AppCalendar
-              mode="manage"
-              events={appCalendarEvents}
+          // Two-column body — month grid + 320px day rail — per the Lawyer View brief's
+          // §4 Schedule tab spec. Purpose-built (LawyerMonthGrid), deliberately not the
+          // shared AppCalendar widget, which other consumers keep with their own specs.
+          <Box
+            sx={{
+              display: 'grid',
+              gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1fr) 320px' },
+              gap: 2.75,
+              alignItems: 'start',
+            }}
+          >
+            <LawyerMonthGrid
+              events={events}
               holidays={holidays}
-              onVisibleRangeChange={onVisibleRangeChange}
-              onSelectSlot={handleSelectSlot}
-              onDateClick={handleDateClick}
+              selectedDate={viewSelectedDate}
+              onSelectDate={setViewSelectedDate}
               onEventClick={handleEventClick}
-              onEventDrop={handleEventDrop}
-              onEventResize={handleEventResize}
             />
-          </div>
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.75 }}>
+              <LawyerDayDetailRail
+                selectedDate={viewSelectedDate}
+                events={events}
+                holidays={holidays}
+                onEventClick={handleEventClick}
+              />
+
+              {/* Real upcoming holidays — kept next to the calendar they actually block. */}
+              <Box sx={{ bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: 3, boxShadow: 1, p: '18px' }}>
+                <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: '1.2rem', mb: 1.5 }}>
+                  Upcoming Holidays
+                </Typography>
+                {upcomingHolidays.length > 0 ? (
+                  upcomingHolidays.map((holiday) => (
+                    <Typography key={`${holiday.date}-${holiday.localName}`} variant="body2" color="text.primary" sx={{ mb: 1 }}>
+                      {new Date(holiday.date).toLocaleDateString()} — {holiday.localName}
+                    </Typography>
+                  ))
+                ) : (
+                  <Typography variant="body2" color="text.secondary">
+                    No upcoming holidays in the next period
+                  </Typography>
+                )}
+              </Box>
+            </Box>
+          </Box>
         )}
 
         {/* Event Detail Modal — what clicking any event now opens */}
@@ -924,19 +864,20 @@ const LawyerCalendar: React.FC = () => {
           </div>
         )}
 
-        {/* Legend */}
-        <div className={styles.legend}>
-          <div className={styles.legendItem}>
-            <div className={`${styles.legendColor} ${styles.bookedColor}`}></div>
+        {/* Legend — themed via sx (not the shared .legend* CSS classes, which are
+            hardcoded-hex and unused by any other consumer, confirmed via grep). */}
+        <Box sx={{ display: 'flex', gap: 4, justifyContent: 'center', p: 2, bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: 2 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, fontSize: '0.875rem', color: 'text.secondary' }}>
+            <Box sx={{ width: 16, height: 16, borderRadius: 0.5, bgcolor: 'error.light', border: '1px solid', borderColor: 'error.main' }} />
             <span>Booked</span>
-          </div>
-          <div className={styles.legendItem}>
-            <div className={`${styles.legendColor} ${styles.unavailableColor}`}></div>
+          </Box>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, fontSize: '0.875rem', color: 'text.secondary' }}>
+            <Box sx={{ width: 16, height: 16, borderRadius: 0.5, bgcolor: 'action.selected', border: '1px solid', borderColor: 'divider' }} />
             <span>Unavailable</span>
-          </div>
-        </div>
-      </div>
-    </div>
+          </Box>
+        </Box>
+      </Box>
+    </Box>
   );
 };
 
