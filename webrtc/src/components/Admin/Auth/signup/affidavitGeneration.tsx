@@ -673,6 +673,11 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
                                 <PersonIcon sx={{ fontSize: 100, color: "primary.light" }} />
                             </Box>
                         </Box>
+                        <Alert severity="info" sx={{ mb: 2, width: "100%" }}>
+                            <strong>Before you begin:</strong> this step briefly flashes colors on your screen
+                            to confirm you're physically present. If you're sensitive to flashing lights,
+                            please use "Report an Issue" to request an alternative verification method.
+                        </Alert>
                         <Button fullWidth variant="contained" size="large" onClick={liveness.start} sx={{ py: 1.5 }}>
                             I'm Ready — Start Verification
                         </Button>
