@@ -166,6 +166,29 @@ describe('AffidavitGeneration — liveness phase (now runs after the scan upload
     expect(useAffidavitState.getState().formData.npub).toBe('npub1testlawyer');
   });
 
+  it('re-enables Submit automatically when the scan preview survives a remount without a local File', async () => {
+    // Simulates: pick a file, go Back to the ID step, then forward again — this
+    // component remounts (local `uploadFile` resets to null) but the store's
+    // preview survives. Without the fix, the preview alone made it look like a
+    // file was still selected while Submit stayed disabled, forcing a re-pick
+    // of a file that was already correctly chosen.
+    useAffidavitState.setState((state) => ({
+      formData: { ...state.formData, uploadedAffidavit: 'data:image/jpeg;base64,SCAN' },
+    }));
+
+    render(
+      <MemoryRouter>
+        <AffidavitGeneration onNext={jest.fn()} onPrev={jest.fn()} />
+      </MemoryRouter>
+    );
+
+    const submitButton = screen.getByRole('button', { name: 'Submit for Screening' });
+    await waitFor(() => expect(submitButton).toBeEnabled());
+
+    await userEvent.click(submitButton);
+    await waitFor(() => expect(mockedUploadAffidavitFile).toHaveBeenCalledWith(expect.any(File)));
+  });
+
   it('the upload phase\'s Back button goes to the previous outer step, since it is the first phase now', async () => {
     const onPrev = jest.fn();
     render(

@@ -12,6 +12,7 @@ import {
     isEyebrowsRaised,
     isSmiling,
     captureFaceDescriptor,
+    FaceDescriptorSample,
 } from "./LivenessUtils";
 import {
     FlashStepColor,
@@ -40,7 +41,7 @@ const DESCRIPTOR_CONTINUITY_THRESHOLD = 0.5;
 // Capture attempts allowed (per gesture-pass) before falling back to the
 // existing non-silent "retry" screen. Retries only re-run the descriptor +
 // flash capture step — the 3 gestures already passed are never re-asked for.
-const MAX_CONSECUTIVE_FAILURES = 3;
+const MAX_CONSECUTIVE_FAILURES = 2;
 
 /**
  * Runs the liveness-challenge state machine (model loading, 3 random challenges,
@@ -166,15 +167,38 @@ export function useLivenessChallenge() {
         //
         // A failure here doesn't mean the gestures were fake — lighting, a
         // stray blink, or a slow webcam can trip it too. So a retry only
-        // re-runs this capture step (new baseline + a freshly randomized flash
-        // sequence), never the 3 gestures already passed, and it says so out
-        // loud via `retrying` instead of silently resetting.
-        const attemptCapture = async (): Promise<boolean> => {
-            if (!realVideoRef.current || realVideoRef.current.readyState < 2) return false;
+        // re-runs the flash/capture step (a freshly randomized flash sequence),
+        // never the 3 gestures already passed, and it says so out loud via
+        // `retrying` instead of silently resetting.
+        //
+        // Crucially, a retry does NOT re-capture the baseline. Baseline is
+        // captured exactly once, tied to the instant the gestures were
+        // confirmed (see runVerificationPipeline). If a retry captured a fresh
+        // baseline instead, whatever is in front of the camera at that moment —
+        // which, after a failed attempt, could simply be the same prop an
+        // attacker swapped in and is still holding — would silently become the
+        // new "ground truth". That defeats continuity after exactly one retry:
+        // attempt 1 fails honestly (baseline = real face, final = swapped
+        // photo, mismatch), but attempt 2's "fresh" baseline would just be the
+        // photo again, matching its own final capture perfectly. Reusing the
+        // one original baseline across every retry closes that.
+        const attemptCapture = async (
+            baseline: FaceDescriptorSample,
+            attemptIndex: number
+        ): Promise<boolean> => {
+            if (attemptIndex === 0) {
+                setGetReadyPhase(true);
+                await delay(1500);
+                if (cancelled) return true;
+                setGetReadyPhase(false);
+            } else {
+                setRetrying(true);
+                await delay(900);
+                if (cancelled) return true;
+                setRetrying(false);
+            }
 
-            const baseline = await captureFaceDescriptor(realVideoRef.current);
-            if (cancelled) return true; // unmounting mid-attempt isn't a failure to report
-            if (!baseline) return false;
+            if (!realVideoRef.current || realVideoRef.current.readyState < 2) return false;
 
             if (!flashCanvasRef.current) {
                 flashCanvasRef.current = document.createElement("canvas");
@@ -262,22 +286,25 @@ export function useLivenessChallenge() {
         };
 
         const runVerificationPipeline = async () => {
-            // Show a 1.5s "get ready" overlay so the user can read the hold-still
-            // instruction before verification begins.
-            setGetReadyPhase(true);
-            await delay(1500);
+            if (!realVideoRef.current || realVideoRef.current.readyState < 2) {
+                setPhase("retry");
+                return;
+            }
+
+            // Captured exactly once, immediately, with nothing shown to the user
+            // first — this is the one frame every retry gets checked against.
+            // See attemptCapture's comment for why it must never be recaptured.
+            const baseline = await captureFaceDescriptor(realVideoRef.current);
             if (cancelled) return;
-            setGetReadyPhase(false);
+            if (!baseline) {
+                // No trustworthy anchor to check anything against — back to the
+                // full gesture challenge rather than a same-anchor retry.
+                setPhase("retry");
+                return;
+            }
 
             for (let attempt = 0; attempt < MAX_CONSECUTIVE_FAILURES; attempt++) {
-                if (attempt > 0) {
-                    setRetrying(true);
-                    await delay(900);
-                    if (cancelled) return;
-                    setRetrying(false);
-                }
-
-                const succeeded = await attemptCapture();
+                const succeeded = await attemptCapture(baseline, attempt);
                 if (cancelled) return;
 
                 if (succeeded) {

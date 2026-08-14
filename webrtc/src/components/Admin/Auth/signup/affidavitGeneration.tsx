@@ -87,6 +87,34 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
         }
     }, []);
 
+    // Re-derive the scan File on mount if the store already has one (e.g. the lawyer
+    // picked a file, went Back to the ID step, then forward again — this component
+    // remounts, so uploadFile resets to null, but formData.uploadedAffidavit survives
+    // in Zustand). Without this, the preview shows a file is selected while Submit
+    // stays disabled, forcing a re-pick of a file that was already correctly chosen.
+    // Same fetch(dataUrl) -> Blob technique handleSubmit already uses for the ID photo.
+    useEffect(() => {
+        if (phase !== "upload" || uploadFile || !formData.uploadedAffidavit) return;
+        let cancelled = false;
+
+        fetch(formData.uploadedAffidavit)
+            .then((r) => r.blob())
+            .then((blob) => {
+                if (cancelled) return;
+                const ext = blob.type === "image/png" ? "png" : "jpg";
+                setUploadFile(new File([blob], `affidavit_scan.${ext}`, { type: blob.type || "image/jpeg" }));
+            })
+            .catch((err) => {
+                console.error("[AffidavitGeneration] failed to restore the affidavit scan file:", err);
+                // Non-fatal: Submit just stays disabled, same as if nothing had been
+                // uploaded yet — the lawyer can still re-pick the file manually.
+            });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [phase, uploadFile, formData.uploadedAffidavit]);
+
     // Liveness photo captured — compress, keep it in client state for the Step 4
     // face-match, persist it server-side (npub is already known by this point from
     // account creation), then hand off to the outer flow — this is the last
