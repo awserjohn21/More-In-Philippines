@@ -13,6 +13,7 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
+import { alpha } from "@mui/material/styles";
 import AddIcon from "@mui/icons-material/Add";
 import DownloadIcon from "@mui/icons-material/Download";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
@@ -38,6 +39,18 @@ interface SessionDocumentsProps {
  *  a deliberate light island inside the dark room, not a theming mistake. */
 export const PARCHMENT = "#F7EDE4";
 export const PARCHMENT_INK = "#102D37";
+
+/** The compose sheet is a light parchment surface inside the always-dark room, so
+ *  MUI inputs inherit roomTheme's near-white text.primary and render illegibly on
+ *  it. The wrapper's `color` does not reach them — MUI sets input colour itself —
+ *  so the ink has to be applied to the input, placeholder and underline directly. */
+const parchmentFieldSx = {
+  "& .MuiInputBase-input": { color: PARCHMENT_INK },
+  "& .MuiInputBase-input::placeholder": { color: PARCHMENT_INK, opacity: 0.55 },
+  "& .MuiInput-underline:before": { borderBottomColor: alpha(PARCHMENT_INK, 0.42) },
+  "& .MuiInput-underline:hover:not(.Mui-disabled):before": { borderBottomColor: alpha(PARCHMENT_INK, 0.7) },
+  "& .MuiInput-underline:after": { borderBottomColor: PARCHMENT_INK },
+};
 
 const downloadDoc = (doc: SessionDoc) => {
   // Download is the only export path the brief allows, so it has to be a real
@@ -196,7 +209,7 @@ export default function SessionDocuments({ userName, presentedId, onPresentChang
               onChange={(e) => setDraftTitle(e.target.value)}
               fullWidth
               slotProps={{ htmlInput: { style: { fontFamily: '"Cormorant Garamond", serif', fontSize: "1.6rem" } } }}
-              sx={{ mb: 2 }}
+              sx={{ mb: 2, ...parchmentFieldSx }}
             />
             <TextField
               placeholder="Start typing — meeting notes, an engagement memo, terms agreed on the call…"
@@ -210,6 +223,7 @@ export default function SessionDocuments({ userName, presentedId, onPresentChang
                 input: { disableUnderline: true },
                 htmlInput: { style: { fontFamily: '"Cormorant Garamond", serif', fontSize: "1.05rem" } },
               }}
+              sx={parchmentFieldSx}
             />
           </DialogContent>
           <DialogActions sx={{ px: 3, pb: 2 }}>

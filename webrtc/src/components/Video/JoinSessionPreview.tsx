@@ -283,6 +283,9 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
               maxWidth: 640,
               aspectRatio: "16 / 10",
               borderRadius: 3,
+              // Matches the camera-on tile; without it the tile can bleed past its
+              // rounded corners and add to the dialog's scroll height.
+              overflow: "hidden",
               bgcolor: "rgba(251,243,234,0.08)",
               display: "flex",
               alignItems: "center",
@@ -294,11 +297,17 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
             </Avatar>
           </Box>
         )}
-        {!videoEnabled && (
-          <Typography variant="caption" sx={{ color: "rgba(251,243,234,0.6)" }}>
-            Camera is off
-          </Typography>
-        )}
+        {/* Always mounted, only its visibility toggles. Rendering it conditionally
+            made the content taller the moment the camera was switched off, which
+            pushed the dialog past its max height and popped a scrollbar in and out
+            on every toggle. Reserving the line keeps the height constant. */}
+        <Typography
+          variant="caption"
+          aria-hidden={videoEnabled}
+          sx={{ color: "rgba(251,243,234,0.6)", visibility: videoEnabled ? "hidden" : "visible" }}
+        >
+          Camera is off
+        </Typography>
         {permissionError && (
           <Typography variant="caption" color="error" sx={{ textAlign: "center" }}>
             {permissionError}
