@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { useNavigate } from "react-router-dom";
 import {
     Box,
     Container,
@@ -12,6 +13,7 @@ import {
     Tab,
     Typography,
 } from "@mui/material";
+import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import { FaFileAlt, FaCheck, FaTimes } from "react-icons/fa";
 import api from "../../Utils/apiClient";
 import { resolveDocumentUrl } from "../../Utils/documentViewer";
@@ -38,6 +40,7 @@ const STATUS_TABS: { key: StatusFilter; label: string; color: "warning" | "succe
 
 /** Admin page listing approval requests with approve/reject and document preview; filterable by status. */
 export default function ApprovalRequests() {
+    const navigate = useNavigate();
     const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
@@ -154,6 +157,16 @@ export default function ApprovalRequests() {
 
     return (
         <Container sx={{ py: 4 }}>
+            {/* This route is not one of LawyerTopBar's tabs, so the top bar offers no
+                way back to the dashboard from here. */}
+            <Button
+                startIcon={<ArrowBackIcon />}
+                onClick={() => navigate("/admin/dashboard")}
+                sx={{ mb: 2, textTransform: "none", color: "text.secondary" }}
+            >
+                Back to Dashboard
+            </Button>
+
             <Box sx={{ display: 'flex', alignItems: 'center', mb: 2 }}>
                 <FaFileAlt size={24} style={{ marginRight: 8 }} color="var(--mui-palette-primary-main, #1976d2)" />
                 <Typography variant="h5" sx={{ mb: 0 }}>Approval Requests</Typography>

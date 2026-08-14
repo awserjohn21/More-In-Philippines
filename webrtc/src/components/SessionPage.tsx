@@ -37,6 +37,11 @@ import { fetchMetadata, convertToHex } from "./Utils/NostrUtilsGlobal";
 import api from "./Utils/apiClient";
 import { getNamespacedAccountInfo } from "./Utils/AuthContext";
 import { readStoredUserName, writeStoredUserName, clearStoredUserName } from "./Utils/SessionUserName";
+// Owns the room shell's layout stylesheet. Chat.tsx used to import this, but it no
+// longer uses any of these classes after its MUI restyle — the live consumers are
+// this file (.session-shell), RoomPanel (.chat-sidebar) and VideoConference
+// (.knock-panel), so the room root is where it belongs.
+import "./css/Chat.css";
 
 /**
  * Main session page: name entry dialog, collaborative Quill editor, video conference, and chat.
