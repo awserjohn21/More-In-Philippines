@@ -26,7 +26,6 @@ use crate::components::structs::auth::{
     VerificationResponse, VerifyLoginRequest,
 };
 
-<<<<<<< HEAD
 /// Maximum total pixel count accepted for a decoded `/idp_verify` image, checked from the
 /// file's header before the full pixel decode — see [`decode_qr`]. A per-side dimension
 /// check isn't the right guard here: nothing about QR scanning cares about a single side in
@@ -41,7 +40,6 @@ const MAX_QR_IMAGE_PIXELS: u64 = 25_000_000;
 /// Whether the given user's account is Super-Admin-approved. Always hits the DB
 /// directly — see [`is_approved_lawyer_cached`] for the cached fast path used by
 /// the actual guards.
-=======
 /// Single source of truth for "is this user id an approved lawyer?".
 ///
 /// `is_lawyer = true` is part of the predicate, not just `approval_status`: a row that
@@ -58,7 +56,6 @@ const MAX_QR_IMAGE_PIXELS: u64 = 25_000_000;
 /// Returns `Ok(false)` for "definitively not approved" and `Err` for "couldn't tell";
 /// callers must keep those distinct (403 vs. 500) and never collapse an error into a
 /// deny-or-allow decision.
->>>>>>> origin/main
 pub async fn is_approved_lawyer(pool: &sqlx::PgPool, user_id: i32) -> Result<bool, sqlx::Error> {
     let status = sqlx::query_scalar!(
         "SELECT approval_status FROM users WHERE id = $1 AND is_lawyer = true",

@@ -92,7 +92,6 @@ use crate::components::api::aws::{
 use crate::components::api::host_github_config::{
     get_host_github_config, update_host_github_config,
 };
-use crate::components::services::affidavit_processor::start_affidavit_worker;
 use crate::components::services::approval_cache::ApprovalCache;
 use crate::components::services::github_issue_outbox::start_github_issue_outbox_worker;
 use crate::components::services::host_github_config_cache::{
@@ -102,7 +101,6 @@ use crate::components::services::log_ring_buffer;
 use crate::components::services::screening_inference::GemmaOnnxClient;
 use crate::components::services::screening_processor::{start_screening_worker, reconcile_stuck_screening_submissions};
 use crate::components::services::affidavit_processor::{start_affidavit_worker, reconcile_stuck_affidavit_submissions};
-use crate::components::services::ticket_sla_worker::start_sla_worker;
 use crate::components::services::challenge_sweeper::start_challenge_sweeper;
 use crate::components::services::tab_access_cache::{start_tab_access_refresher, TabAccessCache};
 
@@ -172,6 +170,29 @@ fn init_logging() {
         // exactly as it did with the builder's `.with_env_filter(...)`.
         .with(env_filter)
         .init();
+}
+
+/// Periodically cancels expired slot holds so abandoned checkouts free the slot.
+fn start_slot_hold_sweeper(pool: sqlx::PgPool) {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
+        loop {
+            interval.tick().await;
+            match sqlx::query!(
+                "UPDATE public.lawyer_time_slots SET status = 'cancelled', updated_at = now()
+                 WHERE status = 'pending' AND reserved_until < now()"
+            )
+            .execute(&pool)
+            .await
+            {
+                Ok(r) if r.rows_affected() > 0 => {
+                    tracing::info!(count = r.rows_affected(), "swept expired slot holds");
+                }
+                Ok(_) => {}
+                Err(e) => tracing::error!(err = ?e, "slot hold sweeper failed"),
+            }
+        }
+    });
 }
 
 /// Entry point: loads env, initializes WebSocket manager, DB pool, challenge store; mounts routes; starts HTTP or HTTPS server on 6969.
@@ -285,9 +306,6 @@ async fn main() -> std::io::Result<()> {
     // The single shutdown-signal listener is wired up below, once the HTTP server's
     // `ServerHandle` exists — it drives both this token and actix's own graceful stop.
 
-    // Ticket SLA flagging worker — visual-only, no external client to load, so it's
-    // unconditional unlike the ML workers above.
-    start_sla_worker(pool.clone());
     start_slot_hold_sweeper(pool.clone());
     // In-memory snapshot of the singleton `host_github_config` row -- the Host's own
     // dashboard-configured GitHub repo/token for operationally-targeted tickets. Built once
