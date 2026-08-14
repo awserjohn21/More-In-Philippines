@@ -252,15 +252,15 @@ export default function LawyerMonthGrid({
         })}
       </Box>
 
-      <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', mt: 2 }}>
+      <Box sx={{ display: 'flex', gap: 3, flexWrap: 'wrap', alignItems: 'center', mt: 3, pt: 2, borderTop: '1px solid', borderColor: 'divider' }}>
         {([
           { label: 'Booked', tone: 'sage' as Tone },
           { label: 'Unavailable', tone: 'muted' as Tone },
           { label: 'Note', tone: 'cerulean' as Tone },
         ]).map(({ label, tone }) => (
-          <Box key={label} sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-            <Box sx={{ width: 8, height: 8, borderRadius: 0.5, bgcolor: toneColor(tone) }} />
-            <Typography variant="caption" color="text.disabled" sx={{ fontSize: '0.68rem' }}>{label}</Typography>
+          <Box key={label} sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+            <Box sx={{ width: 12, height: 12, borderRadius: 0.75, bgcolor: toneColor(tone) }} />
+            <Typography variant="body2" color="text.secondary">{label}</Typography>
           </Box>
         ))}
       </Box>
