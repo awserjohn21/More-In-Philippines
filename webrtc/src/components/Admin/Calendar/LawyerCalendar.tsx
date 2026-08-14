@@ -425,9 +425,10 @@ const LawyerCalendar: React.FC = () => {
     // those classes directly would also change that unrelated page). The module's
     // modal/form classes are untouched and still used below for the Create/Edit modal.
     // height (not minHeight) pinned to the viewport minus LawyerTopBar's fixed 74px —
-    // lets the calendar body scroll internally (below) while the header and legend
-    // stay on-screen, instead of the whole page growing past the viewport and pushing
-    // the legend below the fold.
+    // lets the calendar body scroll internally (below) while the header stays
+    // on-screen, instead of the whole page growing past the viewport. LawyerMonthGrid
+    // renders its own 3-tone legend as part of the calendar body itself — this
+    // component no longer has a second, redundant legend below it.
     <Box sx={{ bgcolor: 'background.default', height: 'calc(100vh - 74px)', display: 'flex', flexDirection: 'column' }}>
       <Box sx={{ maxWidth: '90rem', mx: 'auto', width: '100%', px: { xs: 2, sm: 3 }, py: { xs: 3, sm: 4 }, display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
         <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3, flexWrap: 'wrap', gap: 2, flexShrink: 0 }}>
@@ -459,7 +460,7 @@ const LawyerCalendar: React.FC = () => {
           // §4 Schedule tab spec. Purpose-built (LawyerMonthGrid), deliberately not the
           // shared AppCalendar widget, which other consumers keep with their own specs.
           // flex:1 + its own overflow-y scroll keeps this the only part of the page that
-          // scrolls, so the header above and the legend below always stay on-screen.
+          // scrolls, so the header above always stays on-screen.
           <Box
             sx={{
               display: 'grid',
@@ -874,18 +875,6 @@ const LawyerCalendar: React.FC = () => {
           </div>
         )}
 
-        {/* Legend — themed via sx (not the shared .legend* CSS classes, which are
-            hardcoded-hex and unused by any other consumer, confirmed via grep). */}
-        <Box sx={{ display: 'flex', gap: 4, justifyContent: 'center', p: 2, bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: 2, flexShrink: 0 }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, fontSize: '0.875rem', color: 'text.secondary' }}>
-            <Box sx={{ width: 16, height: 16, borderRadius: 0.5, bgcolor: 'error.light', border: '1px solid', borderColor: 'error.main' }} />
-            <span>Booked</span>
-          </Box>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, fontSize: '0.875rem', color: 'text.secondary' }}>
-            <Box sx={{ width: 16, height: 16, borderRadius: 0.5, bgcolor: 'action.selected', border: '1px solid', borderColor: 'divider' }} />
-            <span>Unavailable</span>
-          </Box>
-        </Box>
       </Box>
     </Box>
   );

@@ -298,10 +298,12 @@ export function LawyerDayDetailRail({
   const holiday = holidayOn(selectedDate, holidays);
 
   return (
+    // Not position:sticky — the whole two-column body (month grid + this rail) now
+    // scrolls as a single region (LawyerCalendar.tsx), and a sticky element combined
+    // with an unbounded-height events list was exactly what caused this card to grow
+    // tall enough to paint over the Holidays card below it on a busy day.
     <Box
       sx={{
-        position: { md: 'sticky' },
-        top: { md: 84 },
         bgcolor: 'background.paper',
         border: '1px solid',
         borderColor: 'divider',
@@ -317,7 +319,10 @@ export function LawyerDayDetailRail({
         {dayEvents.length} consultation{dayEvents.length === 1 ? '' : 's'}
       </Typography>
 
-      <Box sx={{ mt: 2, display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+      {/* Fixed-size once the day's event list is long enough to need it, rather than
+          letting the card grow without bound — this is what was overlapping the
+          Holidays card below on busy days. */}
+      <Box sx={{ mt: 2, display: 'flex', flexDirection: 'column', gap: 1.25, maxHeight: 360, overflowY: 'auto', pr: 0.5 }}>
         {holiday && (
           <Box
             sx={{
