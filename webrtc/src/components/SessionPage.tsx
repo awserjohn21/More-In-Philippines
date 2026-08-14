@@ -83,8 +83,12 @@ function SessionPage() {
   const [noiseCancellation, setNoiseCancellation] = useState(true);
   const [voiceEnhancement, setVoiceEnhancement] = useState(true);
   const [showDeviceSettings, setShowDeviceSettings] = useState(false);
-  const [clientLobbyState, setClientLobbyState] = useState<"joining" | "waiting" | "admitted" | "denied" | "full">("joining");
+  const [clientLobbyState, setClientLobbyState] = useState<"joining" | "waiting" | "admitted" | "denied" | "full" | "unreachable">("joining");
   const [roomUserCount, setRoomUserCount] = useState(0);
+  // Bumped by the "unreachable" overlay's Retry button to force a full remount of
+  // VideoConference — a clean presence/PeerJS reconnect rather than reusing whatever
+  // half-dead state got it into "unreachable" in the first place.
+  const [sessionRetryKey, setSessionRetryKey] = useState(0);
   const [isCheckingCapacity, setIsCheckingCapacity] = useState(role !== "admin");
   const [clientAuthStatus, setClientAuthStatus] = useState<"pending" | "authenticated" | "unauthenticated">(
     role === "admin" || authContext === "client" ? "authenticated" : "pending"
@@ -471,6 +475,7 @@ function SessionPage() {
             {/* Video column */}
             <Box sx={{ flexGrow: isScreenSharing ? 3 : 1, flexShrink: 1, flexBasis: 0, minWidth: { xs: 0, lg: 320 }, transition: "flex-grow 0.35s ease" }}>
               <VideoConference
+                key={sessionRetryKey}
                 displayName={username}
                 cameraDeviceId={selectedCameraId}
                 micDeviceId={selectedMicId}
@@ -491,15 +496,29 @@ function SessionPage() {
         </Box>
       )}
 
-      {/* ── Full-screen lobby: client waiting, denied, or room full ─────────── */}
-      {role !== "admin" && (clientLobbyState === "waiting" || clientLobbyState === "denied" || clientLobbyState === "full") && (
+      {/* ── Full-screen lobby: connecting, waiting, denied, full, or unreachable ──
+           Gated on the same pre-conditions as the session-shell block below, so this can
+           only appear once VideoConference has actually had a chance to mount and attempt
+           a knock. clientLobbyState defaults to "joining" before VideoConference ever
+           mounts — without this gate, the overlay would paint over (and permanently hide)
+           the "Join Session" dialog on first render, so the user could never dismiss it
+           and VideoConference would never mount at all. ── */}
+      {role !== "admin" && !showModal && !isCheckingCapacity && clientAuthStatus !== "unauthenticated" && clientLobbyState !== "admitted" && (
         <Box sx={{
           position: "fixed", inset: 0, zIndex: 2000,
           bgcolor: "grey.900",
           display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
           gap: 3, p: 4,
         }}>
-          {clientLobbyState === "waiting" ? (
+          {clientLobbyState === "joining" ? (
+            <>
+              <LinearProgress sx={{ width: "50%", borderRadius: 1, mb: 1 }} />
+              <Typography variant="h5" sx={{ color: "common.white", fontWeight: 700 }}>
+                Connecting to session…
+              </Typography>
+              <Chip label={`Room ${room}`} size="small" sx={{ color: "grey.400", borderColor: "grey.600" }} variant="outlined" />
+            </>
+          ) : clientLobbyState === "waiting" ? (
             <>
               <LinearProgress sx={{ width: "50%", borderRadius: 1, mb: 1 }} />
               <Box sx={{ textAlign: "center" }}>
@@ -532,6 +551,37 @@ function SessionPage() {
               >
                 Go Back
               </Button>
+            </>
+          ) : clientLobbyState === "unreachable" ? (
+            <>
+              <Typography variant="h5" sx={{ color: "error.main", fontWeight: 700 }}>
+                Couldn't reach the session server
+              </Typography>
+              <Typography variant="body1" sx={{ color: "grey.400", textAlign: "center" }}>
+                Check your connection and try again. If this keeps happening, report an issue.
+              </Typography>
+              <Box sx={{ display: "flex", gap: 1.5 }}>
+                <Button
+                  variant="contained"
+                  color="primary"
+                  size="large"
+                  onClick={() => {
+                    setClientLobbyState("joining");
+                    setSessionRetryKey((k) => k + 1);
+                  }}
+                >
+                  Retry
+                </Button>
+                <Button
+                  variant="outlined"
+                  color="inherit"
+                  size="large"
+                  sx={{ color: "grey.400", borderColor: "grey.600" }}
+                  onClick={() => navigate("/home", { replace: true })}
+                >
+                  Go Back
+                </Button>
+              </Box>
             </>
           ) : (
             <>

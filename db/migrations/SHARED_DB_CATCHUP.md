@@ -93,10 +93,110 @@ psql "$SHARED" -c "select count(*) from public.persona_tab_permissions;"
 #    GET /api/audit_logs, GET /api/tab_permissions/me, POST /api/tickets
 ```
 
+## Follow-on set (018–022)
+
+This runbook was written for the 008–014 delta. Migrations **018–022** landed afterwards and are
+**not** covered by the loop above; apply them in numeric order once shared is caught up:
+
+```bash
+for f in db/migrations/0{18,19,20,21,22}_*.sql ; do
+  echo ">> applying $f"
+  psql "$SHARED" -v ON_ERROR_STOP=1 -f "$f" || { echo "FAILED at $f — stop, investigate"; break; }
+done
+```
+
+> **Numbering note:** these were originally cut as 015–019 directly off the 008–014 delta, but
+> that range collided with migrations independently in flight on `ann-dev` (015) and `teammate-a-dev`
+> (015, 016). This series was shifted up to 018–022 to clear both — see
+> `webrtc/docs/Change-Code-docs.md` for the full branch-by-branch allocation and the still-open
+> ann↔teammate-a collision at 015, which this repo does not resolve.
+
+Two of these need a word of warning:
+
+- **`021_tab_permissions_authoritative.sql`** flips `persona_tab_permissions` from sidebar-visibility
+  data into a real authorization source and adds a `CHECK` constraint. It force-closes every pair
+  outside the eligibility ceiling — a Host who had manually enabled `accounts` or `tab_permissions`
+  for tech_admin/paralegal will see that setting reverted (by design).
+- **`022_account_deletion_integrity.sql`** is **structural and partly destructive**. It rewrites
+  every FK referencing `public.users` (11 of which previously defaulted to `NO ACTION`), relaxes
+  three `NOT NULL` actor columns, and **deletes orphaned `refresh_tokens` rows** — those are
+  sessions belonging to accounts that no longer exist, and they must go before the new FK can be
+  validated. Anyone holding such a token is logged out. **Take the step-1 backup before running it.**
+
+Verify 022 landed correctly — expect `0`, then `2`:
+
+```bash
+psql "$SHARED" -c "select count(*) from pg_constraint
+  where contype='f' and confrelid='public.users'::regclass and confdeltype='a';"   -- NO ACTION leftovers
+psql "$SHARED" -c "select count(*) from information_schema.columns
+  where table_name='users' and column_name like 'deactivated%';"
+```
+
+## Follow-on: migration 045 (Tech Admin role removal, issue #272 / AD-100)
+
+**`045_remove_tech_admin_role.sql` is destructive — take a fresh backup before applying it,**
+even if step 1's backup from an earlier catch-up run is still around. It drops
+`users.is_tech_admin`/`is_head_tech_admin`, the `tech_admin_submissions` and
+`ticket_escalation_history` tables outright, and the entire ticket-board lifecycle on
+`support_tickets` (`status`, `assignee_tech_admin_id`, `escalated_by_tech_admin_id`,
+`escalation_*`, `resolution_notes`, `resolved_at`, `needs_attention`, `due_date`). Every existing
+`tech_admin` account, invite, and badge is converted to `paralegal` first — nothing is deleted at
+the account level, only the columns/tables the removed role and ticket board owned.
+
+```bash
+pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M)_pre045.dump
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/045_remove_tech_admin_role.sql
+```
+
+Verify: expect zero rows back from the first query (no `tech_admin` accounts survive
+unconverted) and `paralegal` counts to have grown correspondingly.
+
+```bash
+psql "$SHARED" -c "select count(*) from information_schema.columns
+  where table_name='users' and column_name='is_tech_admin';"   -- expect 0 (column gone)
+psql "$SHARED" -c "select count(*) from public.users where is_paralegal;"
+```
+
+`cargo sqlx prepare` must be re-run after applying 045 — it drops and adds columns that
+`query!`/`query_as!` call sites depend on.
+
+## Follow-on: migrations 048/049 (Admin Calendar task assignment)
+
+`048_calendar_events_task_assignment.sql` / `049_calendar_events_task_status_check.sql` add
+`assignee_user_id`, `created_by_user_id` (backfilled `NOT NULL`), and `task_status` to
+`calendar_events`, plus the widened `event_type` CHECK (adds `'task'`) and the task-status
+CHECKs. **Any backend pointed at a DB missing these columns will 500 on every endpoint that
+touches `calendar_events`** — including the pre-existing lawyer calendar endpoints
+(`add_unavailable_slot`, `all_unavailable_slots`), not just the new `/db_api/admin/schedule/*`
+routes, since `add_unavailable_slot`'s `INSERT` was updated to populate the new `NOT NULL`
+`created_by_user_id` column. Non-destructive (additive columns, existing rows backfilled) but
+apply both in order, same as any other pair here:
+
+```bash
+pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M)_pre048.dump
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/048_calendar_events_task_assignment.sql
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/049_calendar_events_task_status_check.sql
+```
+
+`cargo sqlx prepare` must be re-run after applying these against whatever DB `cargo sqlx
+prepare` was last run against, if that DB is the one being caught up here — the repo's own
+`.sqlx/` cache was already regenerated against a schema that includes 048/049, so this only
+matters if you're re-preparing locally, not for shared DB application itself.
+
+Verify:
+
+```bash
+psql "$SHARED" -c "select column_name from information_schema.columns
+  where table_name='calendar_events' and column_name in
+  ('assignee_user_id', 'created_by_user_id', 'task_status');"   -- expect 3 rows
+```
+
 ## Notes
 
-- **`.sqlx/` needs no regeneration.** The offline cache was built against the local DB, which already
-  has this schema, so `SQLX_OFFLINE=true cargo check` continues to pass. (No queries changed here.)
+- **`.sqlx/` needs no regeneration** *for the 008–014 set*. The offline cache was built against the
+  local DB, which already has this schema, so `SQLX_OFFLINE=true cargo check` continues to pass.
+  (No queries changed there.) **022 is different** — it changes column nullability that
+  `query_as`/`query!` call sites depend on, so `cargo sqlx prepare` must be re-run after applying it.
 - **`webrtc/db/dump.sql` (CI seed) is a separate task.** Per `webrtc/db/INSTRUCTIONS.md`, refresh it by
   re-`pg_dump`-ing shared *after* this catch-up, if/when the CI seed needs to reflect the new tables.
 - **`webrtc/db/006_attorney_confirmed.sql`** lives in the secondary `webrtc/db/` set rather than the

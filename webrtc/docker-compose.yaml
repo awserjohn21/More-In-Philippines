@@ -2,7 +2,10 @@ services:
   # 1. Database Service (Existing)
   test-db:
     image: postgres:16
-    container_name: auto_drafter_test_db
+    # No container_name: with self-hosted runners, multiple matrix legs can run concurrently
+    # on the same Docker daemon -- a fixed name collides across legs instead of each getting
+    # its own isolated container. COMPOSE_PROJECT_NAME (set per-leg in ci.yaml) gives each leg
+    # its own auto-namespaced containers/networks/volumes instead.
     # Port mapping is optional here, as the backend will connect via the internal network
     # - "5433:5432" 
     # ports:
@@ -27,9 +30,12 @@ services:
     build:
       context: . # Build context is the current directory (where Dockerfile.backend is)
       dockerfile: Dockerfile.backend
-    container_name: auto_drafter_backend
-    ports:
-      - "6969:6969" # Map a port to access the API from your host machine
+    # No host port mapping: Newman reaches this over the internal Docker network
+    # (http://backend:6969, see the newman service below), so nothing in CI needs the
+    # host-mapped port -- and a fixed one is the same cross-leg collision risk the test-db
+    # port fix addressed. For local `docker compose up`, exec into the container or add
+    # a `ports:` entry back temporarily if you need direct localhost access.
+    
     environment:
       # Inject the connection string using the service name as the host
       DATABASE_URL: ${DATABASE_URL}
@@ -41,7 +47,24 @@ services:
       # tight 2/sec-burst-10 default; only .env.test loosens this for the Newman auth suite.
       CHALLENGE_RATE_PER_SECOND: ${CHALLENGE_RATE_PER_SECOND:-}
       CHALLENGE_RATE_BURST: ${CHALLENGE_RATE_BURST:-}
+      # Object storage (uploads) — AWS creds are the default path; STORAGE_* vars are
+      # optional overrides for a non-AWS S3-compatible provider (GCS-interop/DO Spaces)
+      # or custom bucket names. All default to empty so `docker compose up` still works
+      # without any of them set.
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_REGION: ${AWS_REGION:-}
+      STORAGE_ENDPOINT_URL: ${STORAGE_ENDPOINT_URL:-}
+      STORAGE_REGION: ${STORAGE_REGION:-}
+      STORAGE_ACCESS_KEY_ID: ${STORAGE_ACCESS_KEY_ID:-}
+      STORAGE_SECRET_ACCESS_KEY: ${STORAGE_SECRET_ACCESS_KEY:-}
+      STORAGE_MEDIA_BUCKET: ${STORAGE_MEDIA_BUCKET:-}
+      STORAGE_DOCUMENT_BUCKET: ${STORAGE_DOCUMENT_BUCKET:-}
       # Any other necessary environment variables for your Rust server
+      #
+      # Deliberately NOT setting HOST_GITHUB_TOKEN / HOST_GITHUB_REPO_URL here: the
+      # GitHub issue outbox worker (services::github_issue_outbox) self-disables when
+      # they're unset, so CI never files real GitHub issues from a test run. Leave unset.
     depends_on:
       test-db:
         condition: service_healthy # Wait until the database passes its health check
@@ -57,7 +80,6 @@ services:
   # 3. Newman Testing Service (New)
   newman:
     image: postman/newman:alpine # Lightweight Newman image
-    container_name: auto_drafter_newman_tests
     command: >
       run /etc/newman/collections/${COLLECTION_FILE:-auth.json}
       --environment /etc/newman/environment.json

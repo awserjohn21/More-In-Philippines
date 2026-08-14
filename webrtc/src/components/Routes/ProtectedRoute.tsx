@@ -2,16 +2,15 @@ import React, { useEffect, useState } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import api from "../Utils/apiClient";
 import { getActiveAuthContext } from "../Utils/AuthContext";
-import { silentSuperAdminLogin } from "../Utils/superAdminSilentAuth";
-import { silentTechAdminLogin } from "../Utils/techAdminSilentAuth";
-import { silentParalegalLogin } from "../Utils/paralegalSilentAuth";
+import { silentLogin } from "../Utils/silentReauth";
 import { useTokenState } from "../States/AuthStates";
+import { useTabPermissionState } from "../States/TabPermissionStates";
 
 interface ProtectedRouteProps {
   children: React.ReactElement;
   fallbackPath?: string;
   condition?: boolean;
-  allowedRoles?: Array<"client" | "lawyer" | "super_admin" | "tech_admin" | "paralegal">;
+  allowedRoles?: Array<"client" | "lawyer" | "super_admin" | "paralegal">;
   /**
    * When true, a "lawyer" role also requires Super Admin approval, read from
    * `verify_bearer`'s `approval_status` (the JWT snapshot). This is a routing hint only —
@@ -47,7 +46,6 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
           | "client"
           | "lawyer"
           | "super_admin"
-          | "tech_admin"
           | "paralegal"
           | undefined;
         if (allowedRoles && role && !allowedRoles.includes(role)) {
@@ -61,26 +59,26 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
         setIsAuth(true);
       } catch {
         if (cancelled) return;
-        // For super_admin/tech_admin/paralegal: attempt silent re-auth using stored nsec
-        // before giving up.
+        // For super_admin/paralegal: attempt silent re-auth using stored nsec before giving up.
         const activeContext = getActiveAuthContext();
-        if (
-          activeContext === "super_admin" ||
-          activeContext === "tech_admin" ||
-          activeContext === "paralegal"
-        ) {
-          const result =
-            activeContext === "super_admin"
-              ? await silentSuperAdminLogin()
-              : activeContext === "tech_admin"
-              ? await silentTechAdminLogin()
-              : await silentParalegalLogin();
+        if (activeContext === "super_admin" || activeContext === "paralegal") {
+          const result = await silentLogin(activeContext);
           if (cancelled) return;
-          if (result && result.approval_status === "approved") {
+          if (result) {
             setAccessToken(result.token);
             setNpub(result.npub);
-            setIsAuth(true);
-            return;
+            // Silent re-auth mints a fresh token without going through `setAuthContext`, so
+            // the tab-permission store's subscription (which only fires on authContext/
+            // accessToken-cleared transitions) never sees this. Invalidate explicitly so a
+            // store left in `status: 'error'` from the expired token recovers instead of
+            // staying stuck until the user manually retries. Done unconditionally (before the
+            // approval check below) so it fires on every successful re-auth, not only ones
+            // that also happen to be approved.
+            useTabPermissionState.getState().invalidate();
+            if (!requireApproved || result.approval_status === "approved") {
+              setIsAuth(true);
+              return;
+            }
           }
         }
         setIsAuth(false);

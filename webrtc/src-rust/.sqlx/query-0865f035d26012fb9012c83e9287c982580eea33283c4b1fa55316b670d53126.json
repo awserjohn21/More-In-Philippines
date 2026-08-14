@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE support_tickets SET github_delivery_status = 'abandoned', github_last_error = $1\n         WHERE id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0865f035d26012fb9012c83e9287c982580eea33283c4b1fa55316b670d53126"
+}

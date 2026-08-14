@@ -17,7 +17,7 @@ import RefreshIcon from '@mui/icons-material/Refresh';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import ErrorIcon from '@mui/icons-material/Error';
-import { PAYWALL_SERVER_URL } from '../../../config/api';
+import { paywallFetch } from '../../Utils/paywallClient';
 import { showAlert } from '../../Utils/AlertContext';
 
 interface OnchainPaymentSuccessData {
@@ -137,7 +137,7 @@ export default function OnchainPaymentModal({
     setStep('loading');
     setError(null);
     try {
-      const response = await fetch(`${PAYWALL_SERVER_URL}/generate-onchain-payment`, {
+      const response = await paywallFetch(`/generate-onchain-payment`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ lawyer_id: parseInt(lawyerId) })
@@ -214,7 +214,7 @@ export default function OnchainPaymentModal({
 
   // Core fetch — accepts paymentId directly, never reads from state
   const doStatusCheck = async (paymentId: number): Promise<void> => {
-    const response = await fetch(`${PAYWALL_SERVER_URL}/check-onchain-payment?payment_id=${paymentId}`);
+    const response = await paywallFetch(`/check-onchain-payment?payment_id=${paymentId}`);
     if (!response.ok) throw new Error('Failed to check payment status');
     const data: PaymentStatusResponse = await response.json();
     await handleStatusData(data);
@@ -259,7 +259,7 @@ export default function OnchainPaymentModal({
   const fetchPreviousPayments = async () => {
     setLoadingHistory(true);
     try {
-      const response = await fetch(`${PAYWALL_SERVER_URL}/user-onchain-payments?lawyer_id=${lawyerId}&limit=1000`);
+      const response = await paywallFetch(`/user-onchain-payments?lawyer_id=${lawyerId}&limit=1000`);
       if (response.ok) {
         const payments: PaymentStatusResponse[] = await response.json();
         setPreviousPayments(payments);
@@ -278,7 +278,7 @@ export default function OnchainPaymentModal({
   const loadPaymentById = async (paymentId: number) => {
     setCameFromHistory(true);
     try {
-      const response = await fetch(`${PAYWALL_SERVER_URL}/check-onchain-payment?payment_id=${paymentId}`);
+      const response = await paywallFetch(`/check-onchain-payment?payment_id=${paymentId}`);
       if (response.ok) {
         const data: PaymentStatusResponse = await response.json();
         setPaymentDataSynced({

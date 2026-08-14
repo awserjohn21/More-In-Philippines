@@ -1,4 +1,5 @@
 // src/main.rs
+mod auth;
 mod config;
 mod database;
 mod encrypt;
@@ -102,7 +103,7 @@ async fn main() -> std::io::Result<()> {
         let cors = Cors::default()
             .allow_any_origin()
             .allowed_methods(vec!["GET", "POST", "DELETE"])
-            .allowed_headers(vec!["Content-Type"])
+            .allowed_headers(vec!["Content-Type", "Authorization"])
             .supports_credentials();
 
         App::new()
@@ -141,6 +142,8 @@ fn configure_routes(cfg: &mut web::ServiceConfig) {
         .service(invoice::check_payment)
         .service(invoice::confirm_manual_payment)
         .service(invoice::probe_lnurl)
+        .service(invoice::probe_nwc)
+        .service(invoice::confirm_offer_payment)
         // Monthly pro bono endpoints
         .service(probono::generate_monthly_probono_code)
         .service(probono::get_lawyer_monthly_probono_codes)

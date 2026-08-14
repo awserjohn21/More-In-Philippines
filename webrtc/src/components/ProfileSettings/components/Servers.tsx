@@ -65,8 +65,9 @@ function ServerSettings() {
         }}
       >
         <Typography variant="body2" color="text.secondary">
-          Controls where your files are stored. Auto Drafter now uses Blossom servers by
-          default; AWS S3 is still available if you prefer it.
+          Controls where your files are stored. Auto Drafter uses Blossom servers by
+          default; you may switch to private servers if you prefer. This only applies to
+          storage of profile and banners and does not affect file submissions.
         </Typography>
       </Box>
 

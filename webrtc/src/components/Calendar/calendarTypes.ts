@@ -12,6 +12,14 @@ export interface AppCalendarEvent {
   title?: string;
   allDay?: boolean;
   editable?: boolean;
+  /**
+   * Per-event override for resize only (drag stays governed by `editable`/mode). The library
+   * resolves resizability as `event.durationEditable ?? $eventDurationEditable ?? event.editable
+   * ?? $editable`, so this takes precedence over the calendar-wide setting. Use `false` for
+   * events that have a single instant, not a range — e.g. a ticket due date — where "resize"
+   * has no meaning distinct from a drag and would just be a confusing way to move the same value.
+   */
+  durationEditable?: boolean;
   /** "hidden" replaces FullCalendar's "none" for cancelled/invisible slots. */
   display?: "auto" | "background" | "hidden";
   backgroundColor?: string;
@@ -26,6 +34,15 @@ export interface AppCalendarSelectInfo {
 
 export interface AppCalendarEventClickInfo {
   eventId: string;
+  /**
+   * Title, start and end are forwarded so an event-detail modal can render the event without
+   * the consumer re-deriving them from its own state — which would go stale, since the
+   * calendar instance is created once and its handlers are ref-indirected, not re-created.
+   */
+  title?: string;
+  start: Date;
+  end: Date;
+  allDay?: boolean;
   extendedProps: Record<string, unknown>;
 }
 

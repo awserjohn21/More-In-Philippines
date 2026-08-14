@@ -1,5 +1,6 @@
+use crate::components::structs::auth::LawyerInfo;
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
-use chrono::{NaiveDate, DateTime, Utc};
 
 /// Information about a chat or conference room.
 #[derive(Serialize, Deserialize)]
@@ -11,7 +12,7 @@ pub struct RoomInfo {
     /// Number of users currently in the room.
     pub user_count: i32,
     /// Whether the room is currently active.
-    pub active: bool    
+    pub active: bool,
 }
 
 /// Generic data record information (e.g., tickets, cases).
@@ -32,7 +33,7 @@ pub struct DataInfo {
     /// ID of the lawyer assigned to this record.
     pub lawyer_id: Option<i32>,
     /// Date when the record was created.
-    pub created_at: Option<NaiveDate>
+    pub created_at: Option<NaiveDate>,
 }
 
 /// Representation of a basic calendar slot.
@@ -65,16 +66,26 @@ pub struct LawyerTimeSlot {
     pub end_time: DateTime<Utc>,
     /// Current status (e.g., "unavailable", "booked").
     pub status: String,
-    /// Optional reason for unavailability.
+    /// Optional reason for unavailability. Legacy free-text — it doubled as the display label
+    /// before `title` existed (migration 025); still written on create and read by the Nostr mirror.
     pub reason: Option<String>,
     /// Whether the lawyer has confirmed this booking (if status='booked').
     pub attorney_confirmed: bool,
     /// Event type for calendar_events rows: 'unavailable' or 'note'. None for lawyer_time_slots rows.
     pub event_type: Option<String>,
+    /// User-entered title for calendar_events rows. None for lawyer_time_slots rows (bookings have
+    /// no such column) and for pre-025 rows the backfill couldn't seed from `reason`.
+    pub title: Option<String>,
+    /// User-entered free-text description for calendar_events rows. None for lawyer_time_slots rows.
+    pub description: Option<String>,
+    /// Payment tier ('lightning' / 'onchain' / etc.) recorded at booking time. None for
+    /// calendar_events rows (bookings only).
     pub payment_tier: Option<String>,
+    /// Lightning payment hash used to verify settlement. None for calendar_events rows.
     pub lightning_payment_hash: Option<String>,
     /// S3 key for a client-submitted payment-proof screenshot (lud16_manual_confirm
-    /// fallback for wallets that never expose a preimage, e.g. Wallet of Satoshi).
+    /// fallback for wallets that never expose a preimage, e.g. Wallet of Satoshi). None for
+    /// calendar_events rows.
     pub payment_proof_key: Option<String>,
 }
 
@@ -106,16 +117,94 @@ pub struct NewUnavailableSlot {
     /// Status description.
     pub status: String,
     /// Event type: 'unavailable' (blocks booking) or 'note' (personal reminder).
-    pub event_type: Option<String>
+    pub event_type: Option<String>,
+    /// User-entered title shown on the calendar chip and in the event-detail modal.
+    pub title: Option<String>,
+    /// User-entered free-text description shown in the event-detail modal.
+    pub description: Option<String>,
 }
 
-/// Data for rescheduling an unavailability period.
+/// Data for editing an existing unavailability period or personal note.
+///
+/// Every field is optional so the event-detail modal's Edit can save text alone, times alone,
+/// or both. A body with all fields `None` is rejected as a bad request rather than issuing a
+/// no-op UPDATE. Times are validated post-COALESCE against the row's effective values, so
+/// moving only `start_time` past an untouched `end_time` is still caught.
 #[derive(Debug, Serialize, Deserialize)]
-pub struct RescheduleSlotRequest {
-    /// New start time.
+pub struct UpdateSlotRequest {
+    /// New start time, or `None` to leave it unchanged.
+    pub start_time: Option<DateTime<Utc>>,
+    /// New end time, or `None` to leave it unchanged.
+    pub end_time: Option<DateTime<Utc>>,
+    /// New title, or `None` to leave it unchanged.
+    pub title: Option<String>,
+    /// New description, or `None` to leave it unchanged.
+    pub description: Option<String>,
+    /// New event type ('unavailable' or 'note'), or `None` to leave it unchanged.
+    pub event_type: Option<String>,
+}
+
+/// A row of the Admin Calendar's `/db_api/admin/schedule/events` response -- a superset of
+/// the fields `LawyerTimeSlot` uses for the lawyer-resource view, extended with the
+/// assignment fields from migration 048. The frontend derives edit affordances by comparing
+/// `owner_user_id`/`assignee_user_id`/`created_by_user_id` against the logged-in user's id
+/// rather than a server-sent flag, matching how `LawyerCalendar.tsx` already treats ownership
+/// as implicit.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct AdminCalendarEvent {
+    pub id: i64,
+    pub owner_user_id: i64,
+    pub assignee_user_id: Option<i64>,
+    pub created_by_user_id: i64,
     pub start_time: DateTime<Utc>,
-    /// New end time.
     pub end_time: DateTime<Utc>,
+    pub status: String,
+    pub event_type: String,
+    pub task_status: Option<String>,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub reason: Option<String>,
+}
+
+/// Query params for `GET /db_api/admin/schedule/events`. `scope` is ignored for a paralegal
+/// caller (always forced to their own rows) and defaults to `"all"` for a Host.
+#[derive(Debug, Deserialize)]
+pub struct AdminCalendarEventsQuery {
+    pub scope: Option<String>,
+}
+
+/// Body for `POST /db_api/admin/schedule/events` -- a Host or Paralegal creating their own
+/// personal event on the Admin Calendar (not a task assignment -- see `NewTaskAssignmentRequest`
+/// for that). Always lands as `event_type = 'note'`: unlike a lawyer's calendar, Host/Paralegal
+/// events never block anything else, so the `unavailable` vs `note` distinction that matters for
+/// booking doesn't apply here.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct NewAdminEventRequest {
+    pub start_time: DateTime<Utc>,
+    pub end_time: DateTime<Utc>,
+    pub title: String,
+    pub description: Option<String>,
+}
+
+/// Body for `POST /db_api/admin/schedule/tasks` -- a Host assigning a task to a paralegal.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct NewTaskAssignmentRequest {
+    /// Must name an active paralegal -- validated by `calendar_task_guard::validate_assignee_is_paralegal`.
+    /// `i32` to match `users.id`'s column type; cast to `i64` when binding against
+    /// `calendar_events`'s bigint owner/assignee columns.
+    pub assignee_user_id: i32,
+    pub start_time: DateTime<Utc>,
+    pub end_time: DateTime<Utc>,
+    pub title: String,
+    pub description: Option<String>,
+}
+
+/// Body for `PATCH /db_api/admin/schedule/events/{id}/status`. `task_status` deliberately
+/// excludes `pending`/`in_progress`/`done` validation here -- the handler checks membership
+/// against the same three values the `calendar_events_task_status_check` CHECK enforces.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct TaskStatusUpdateRequest {
+    pub task_status: String,
 }
 
 /// Data for a lawyer updating their own Lightning payment settings.
@@ -137,6 +226,15 @@ pub struct UpdatePaymentSettingsRequest {
     /// BTCPay Greenfield API key (bearer secret). Write-only: encrypted at rest and never
     /// returned by the API. Omit (or send empty) to leave the stored key unchanged.
     pub btcpay_api_key: Option<String>,
+    /// Nostr Wallet Connect (NIP-47) connection string, scoped read-only to
+    /// `lookup_invoice`. Lets MIL - Online auto-confirm Lightning payments to this
+    /// lawyer's own wallet even when it doesn't support LUD-21 `verify`. Write-only:
+    /// encrypted at rest and never returned by the API. Omit (or send empty) to leave
+    /// the stored connection unchanged.
+    pub nwc_connection: Option<String>,
+    /// Reusable BOLT12 Lightning offer (`lno1...`), advertised alongside the BOLT11 as
+    /// an alternate way for clients to pay. Non-secret. Empty string clears it.
+    pub bolt12_offer: Option<String>,
 }
 
 /// Data for booking a new time slot with a lawyer.
@@ -154,6 +252,15 @@ pub struct NewBookedSlot {
     pub lightning_payment_hash: Option<String>,
     #[serde(default)]
     pub payment_proof_key: Option<String>,
+    /// Payment method chosen before reserving ("lightning" | "onchain"), used only to size
+    /// the hold TTL in `reserve_slot`. Not persisted as its own column.
+    #[serde(default)]
+    pub payment_method: Option<String>,
+    /// Paid invoice backing this booking. When present, `payment_tier`/`lightning_payment_hash`
+    /// are derived server-side from the invoice row instead of trusted from the request.
+    /// `None` only for the no-invoice pro-bono path, which always lands `attorney_confirmed = false`.
+    #[serde(default)]
+    pub invoice_id: Option<i32>,
 }
 
 /// Information about a request for lawyer approval.
@@ -172,7 +279,7 @@ pub struct RequestApproval {
     /// Date when the request was created.
     pub created_at: Option<NaiveDate>,
     /// Date when the request status was last updated.
-    pub updated_at:Option<NaiveDate>
+    pub updated_at: Option<NaiveDate>,
 }
 
 /// Payload for storing pro bono documentation.

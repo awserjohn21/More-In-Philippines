@@ -1,5 +1,5 @@
 // src/handlers/btcpay_onchain.rs  (replaces handlers/ldk_onchain.rs)
-use actix_web::{get, post, web, HttpResponse, Responder};
+use actix_web::{get, post, web, HttpRequest, HttpResponse, Responder, ResponseError};
 //use qrcode::{render::svg, QrCode};
 use serde_json::json;
 use sqlx::Row;
@@ -7,11 +7,8 @@ use sqlx::Row;
 use crate::database::Database;
 use crate::encrypt;
 use crate::services::btcpay::{
-    BtcPayClient,
-    BtcPayOnchainPayment,
-    create_btcpay_onchain_payment,
-    get_btcpay_onchain_payment,
-    update_btcpay_onchain_received,
+    create_btcpay_onchain_payment, get_btcpay_onchain_payment, update_btcpay_onchain_received,
+    BtcPayClient, BtcPayOnchainPayment,
 };
 
 /// Build a BTCPay client for a lawyer's OWN store from their stored credentials.
@@ -23,7 +20,10 @@ use crate::services::btcpay::{
 ///
 /// Returns a ready-to-use client, or an `HttpResponse` the caller can return verbatim if
 /// the lawyer hasn't configured on-chain payments or the key can't be decrypted.
-pub(crate) async fn lawyer_btcpay_client(db: &Database, lawyer_id: i64) -> Result<BtcPayClient, HttpResponse> {
+pub(crate) async fn lawyer_btcpay_client(
+    db: &Database,
+    lawyer_id: i64,
+) -> Result<BtcPayClient, HttpResponse> {
     let row = match sqlx::query(
         "SELECT btcpay_url, btcpay_store_id, btcpay_api_key_enc FROM users WHERE id = $1",
     )
@@ -48,7 +48,9 @@ pub(crate) async fn lawyer_btcpay_client(db: &Database, lawyer_id: i64) -> Resul
     let key_enc: Option<Vec<u8>> = row.try_get("btcpay_api_key_enc").ok().flatten();
 
     let (url, store_id, key_enc) = match (url, store_id, key_enc) {
-        (Some(u), Some(s), Some(k)) if !u.trim().is_empty() && !s.trim().is_empty() && !k.is_empty() => {
+        (Some(u), Some(s), Some(k))
+            if !u.trim().is_empty() && !s.trim().is_empty() && !k.is_empty() =>
+        {
             (u.trim().to_string(), s.trim().to_string(), k)
         }
         _ => {
@@ -58,6 +60,14 @@ pub(crate) async fn lawyer_btcpay_client(db: &Database, lawyer_id: i64) -> Resul
             })));
         }
     };
+
+    if let Err(reason) = crate::services::btcpay::validate_public_http_url(&url).await {
+        eprintln!("Rejected lawyer BTCPay URL for lawyer {}: {}", lawyer_id, reason);
+        return Err(HttpResponse::BadRequest().json(json!({
+            "error": "This lawyer's BTCPay URL is not reachable or not allowed.",
+            "code": "BTCPAY_URL_INVALID"
+        })));
+    }
 
     let enc_key = match encrypt::load_key() {
         Ok(k) => k,
@@ -86,9 +96,16 @@ pub(crate) async fn lawyer_btcpay_client(db: &Database, lawyer_id: i64) -> Resul
 
 #[post("/generate-onchain-payment")]
 pub async fn generate_onchain_payment(
+    req: HttpRequest,
     db: web::Data<Database>,
     query: web::Json<serde_json::Value>,
 ) -> impl Responder {
+    let claims = match crate::auth::check_auth_bearer(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
+    let client_id = claims.user_id as i64;
+
     let lawyer_id = match query.get("lawyer_id").and_then(|v| v.as_i64()) {
         Some(id) if id > 0 => id,
         _ => return HttpResponse::BadRequest().json(json!({"error": "Invalid lawyer_id"})),
@@ -97,23 +114,28 @@ pub async fn generate_onchain_payment(
     // Verify lawyer exists and grab the consultation fee. On-chain readiness is no longer
     // gated on onchain_address (dormant) — it's the lawyer's BTCPay store config, checked
     // when we build the per-lawyer client below.
-    let row = match sqlx::query(
-        "SELECT id, consultation_fee_sats FROM users WHERE id = $1",
-    )
-    .bind(lawyer_id)
-    .fetch_optional(&db.pool)
-    .await
+    let row = match sqlx::query("SELECT id, consultation_fee_sats FROM users WHERE id = $1")
+        .bind(lawyer_id)
+        .fetch_optional(&db.pool)
+        .await
     {
         Ok(Some(r)) => r,
-        Ok(None) => return HttpResponse::NotFound().json(json!({"error": "Lawyer not found", "code": "NOT_FOUND"})),
+        Ok(None) => {
+            return HttpResponse::NotFound()
+                .json(json!({"error": "Lawyer not found", "code": "NOT_FOUND"}))
+        }
         Err(e) => {
             eprintln!("DB error: {}", e);
-            return HttpResponse::InternalServerError().json(json!({"error": "Database error", "code": "DB_ERROR"}));
+            return HttpResponse::InternalServerError()
+                .json(json!({"error": "Database error", "code": "DB_ERROR"}));
         }
     };
 
     let consultation_fee_sats: i32 = row.try_get("consultation_fee_sats").unwrap_or(1000);
-    let return_url = query.get("return_url").and_then(|v| v.as_str()).map(|s| s.to_string());
+    let return_url = query
+        .get("return_url")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
 
     // Invoice is created on the LAWYER'S OWN store — funds go directly to them.
     let btcpay = match lawyer_btcpay_client(&db, lawyer_id).await {
@@ -123,8 +145,9 @@ pub async fn generate_onchain_payment(
 
     // BTCPay creates invoice + returns address in one flow
     let (btcpay_invoice_id, address, checkout_link) = match btcpay
-    .create_onchain_invoice(consultation_fee_sats, return_url.as_deref()
-    ).await {
+        .create_onchain_invoice(consultation_fee_sats, return_url.as_deref())
+        .await
+    {
         Ok(result) => result,
         Err(e) => {
             eprintln!("❌ BTCPay invoice creation failed: {}", e);
@@ -140,10 +163,13 @@ pub async fn generate_onchain_payment(
     let payment_id = match create_btcpay_onchain_payment(
         &db.pool,
         lawyer_id as i32,
+        client_id,
         btcpay_invoice_id.clone(),
         address.clone(),
         expires_at,
-    ).await {
+    )
+    .await
+    {
         Ok(id) => id,
         Err(e) => {
             eprintln!("❌ Failed to store payment: {}", e);
@@ -165,9 +191,16 @@ pub async fn generate_onchain_payment(
 
 #[get("/check-onchain-payment")]
 pub async fn check_onchain_payment(
+    req: HttpRequest,
     db: web::Data<Database>,
     query: web::Query<std::collections::HashMap<String, String>>,
 ) -> impl Responder {
+    let claims = match crate::auth::check_auth_bearer(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
+    let client_id = claims.user_id as i64;
+
     let payment_id: i32 = match query.get("payment_id").and_then(|v| v.parse().ok()) {
         Some(id) => id,
         None => return HttpResponse::BadRequest().json(json!({"error": "Invalid payment_id"})),
@@ -182,6 +215,16 @@ pub async fn check_onchain_payment(
         }
     };
 
+    // client_id is None only for rows created before this column existed (migration
+    // 046) — those age out within their 24h expiry window, so denying rather than
+    // guessing ownership is the safe default.
+    if payment.client_id != Some(client_id) {
+        return HttpResponse::Forbidden().json(json!({
+            "error": "You are not the owner of this payment.",
+            "code": "NOT_OWNER"
+        }));
+    }
+
     let now = chrono::Utc::now();
     let expired = now > payment.expires_at;
 
@@ -192,7 +235,10 @@ pub async fn check_onchain_payment(
         Err(resp) => return resp,
     };
 
-    match btcpay.check_onchain_invoice(&payment.btcpay_invoice_id).await {
+    match btcpay
+        .check_onchain_invoice(&payment.btcpay_invoice_id)
+        .await
+    {
         Ok(status) => {
             // If we have a payment, update DB and calculate fees
             if let (Some(txid), Some(amount_sats)) = (&status.txid, status.amount_sats) {
@@ -202,9 +248,15 @@ pub async fn check_onchain_payment(
                 // Update DB if new info
                 let is_settled = status.is_settled;
                 let _ = update_btcpay_onchain_received(
-                    &db.pool, payment.id, txid, amount_sats,
-                    platform_fee, lawyer_amount, is_settled,
-                ).await;
+                    &db.pool,
+                    payment.id,
+                    txid,
+                    amount_sats,
+                    platform_fee,
+                    lawyer_amount,
+                    is_settled,
+                )
+                .await;
 
                 let payment_status = if expired || status.invoice_status == "Expired" {
                     "expired"
@@ -267,57 +319,77 @@ pub async fn check_onchain_payment(
 
 #[get("/user-onchain-payments")]
 pub async fn get_user_onchain_payments(
+    req: HttpRequest,
     db: web::Data<Database>,
     query: web::Query<std::collections::HashMap<String, String>>,
 ) -> impl Responder {
+    let claims = match crate::auth::check_auth_bearer(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
+    let client_id = claims.user_id as i64;
+
     let lawyer_id: i32 = match query.get("lawyer_id").and_then(|v| v.parse().ok()) {
         Some(id) => id,
         None => return HttpResponse::BadRequest().json(json!({"error": "Missing lawyer_id"})),
     };
 
+    // Scoped to the caller's OWN payments to this lawyer — previously this returned the
+    // lawyer's 5 most recent payments from ANY client (address/amount/txid included),
+    // a cross-client leak. See migration 046_btcpay_onchain_client_binding.sql.
     let payments = sqlx::query_as::<_, BtcPayOnchainPayment>(
         r#"
-        SELECT id, lawyer_id, btcpay_invoice_id, address, txid,
+        SELECT id, lawyer_id, client_id, btcpay_invoice_id, address, txid,
                amount_received_sats, platform_fee_sats, lawyer_amount_sats,
                paid, forwarded, forward_txid, forward_error,
                forward_attempts, last_forward_attempt,
                created_at, paid_at, forwarded_at, expires_at
         FROM btcpay_onchain_payments
-        WHERE lawyer_id = $1
+        WHERE lawyer_id = $1 AND client_id = $2
         ORDER BY created_at DESC
         LIMIT 5
-        "#
+        "#,
     )
     .bind(lawyer_id)
+    .bind(client_id)
     .fetch_all(&db.pool)
     .await;
 
     match payments {
         Ok(rows) => {
             let now = chrono::Utc::now();
-            let response: Vec<serde_json::Value> = rows.into_iter().map(|p| {
-                let expired = now > p.expires_at;
-                let status = if p.forwarded { "forwarded" }
-                    else if p.paid && !expired { "paid" }
-                    else if p.txid.is_some() && !expired { "confirming" }
-                    else if expired { "expired" }
-                    else { "waiting" };
+            let response: Vec<serde_json::Value> = rows
+                .into_iter()
+                .map(|p| {
+                    let expired = now > p.expires_at;
+                    let status = if p.forwarded {
+                        "forwarded"
+                    } else if p.paid && !expired {
+                        "paid"
+                    } else if p.txid.is_some() && !expired {
+                        "confirming"
+                    } else if expired {
+                        "expired"
+                    } else {
+                        "waiting"
+                    };
 
-                json!({
-                    "payment_id": p.id,
-                    "address": p.address,
-                    "amount_received_sats": p.amount_received_sats,
-                    "platform_fee_sats": p.platform_fee_sats,
-                    "lawyer_amount_sats": p.lawyer_amount_sats,
-                    "paid": p.paid,
-                    "txid": p.txid,
-                    "forward_txid": p.forward_txid,
-                    "forward_error": p.forward_error,
-                    "status": status,
-                    "expired": expired,
-                    "expires_at": p.expires_at,
+                    json!({
+                        "payment_id": p.id,
+                        "address": p.address,
+                        "amount_received_sats": p.amount_received_sats,
+                        "platform_fee_sats": p.platform_fee_sats,
+                        "lawyer_amount_sats": p.lawyer_amount_sats,
+                        "paid": p.paid,
+                        "txid": p.txid,
+                        "forward_txid": p.forward_txid,
+                        "forward_error": p.forward_error,
+                        "status": status,
+                        "expired": expired,
+                        "expires_at": p.expires_at,
+                    })
                 })
-            }).collect();
+                .collect();
 
             HttpResponse::Ok().json(response)
         }
@@ -335,10 +407,29 @@ pub async fn get_user_onchain_payments(
 /// Always responds 200 with `{ reachable: bool, reason? }` — like `/probe-lnurl`, it warns
 /// non-blockingly so a save is never blocked by a probe failure.
 #[post("/probe-btcpay")]
-pub async fn probe_btcpay(body: web::Json<serde_json::Value>) -> impl Responder {
-    let url = body.get("btcpay_url").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-    let store_id = body.get("btcpay_store_id").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-    let api_key = body.get("btcpay_api_key").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+pub async fn probe_btcpay(req: HttpRequest, body: web::Json<serde_json::Value>) -> impl Responder {
+    if let Err(e) = crate::auth::check_auth_bearer(&req) {
+        return e.error_response();
+    }
+
+    let url = body
+        .get("btcpay_url")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let store_id = body
+        .get("btcpay_store_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let api_key = body
+        .get("btcpay_api_key")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
 
     if url.is_empty() || store_id.is_empty() || api_key.is_empty() {
         return HttpResponse::Ok().json(json!({
@@ -346,11 +437,8 @@ pub async fn probe_btcpay(body: web::Json<serde_json::Value>) -> impl Responder 
             "reason": "BTCPay URL, store ID, and API key are all required."
         }));
     }
-    if !(url.starts_with("http://") || url.starts_with("https://")) {
-        return HttpResponse::Ok().json(json!({
-            "reachable": false,
-            "reason": "BTCPay URL must start with http:// or https://."
-        }));
+    if let Err(reason) = crate::services::btcpay::validate_public_http_url(&url).await {
+        return HttpResponse::Ok().json(json!({ "reachable": false, "reason": reason }));
     }
 
     let client = BtcPayClient::new(url, api_key, store_id);

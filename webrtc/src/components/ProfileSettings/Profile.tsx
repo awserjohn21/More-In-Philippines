@@ -14,6 +14,7 @@ import WalletIcon from "@mui/icons-material/Wallet";
 import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
 import DescriptionIcon from "@mui/icons-material/Description";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
+import MilitaryTechIcon from "@mui/icons-material/MilitaryTech";
 
 import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal";
 import api from "../Utils/apiClient";
@@ -23,6 +24,7 @@ import NostrSettings from "./components/NostrSettings";
 import WalletSettings from "./components/Wallet";
 import ProBonoCodeManager from "./components/ProBonoCodeManager";
 import AffidavitStatus from "./components/AffidavitStatus";
+import ProfileBadge from "./components/ProfileBadge";
 
 const defaultBannerPic = "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTK1t1LCBqSBTxyrVY0xy_7fXXi9Sn1GdaSJQ&s";
 const defaultProfilePic = "https://www.pngall.com/wp-content/uploads/5/Profile-Male-PNG.png";
@@ -34,7 +36,7 @@ function Profile() {
     const navigate = useNavigate();
     const location = useLocation();
     const needsVerification = Boolean((location.state as any)?.openVerificationTab);
-    const [activeTab, setActiveTab] = useState(needsVerification ? 4 : 0);
+    const [activeTab, setActiveTab] = useState(needsVerification ? 5 : 0);
     const [npub, setNpub] = useState("");
     const [name, setName] = useState("");
     const [picture, setPicture] = useState<string | null>(null);
@@ -43,6 +45,8 @@ function Profile() {
     const [btcpayUrl, setBtcpayUrl] = useState("");
     const [btcpayStoreId, setBtcpayStoreId] = useState("");
     const [btcpayConfigured, setBtcpayConfigured] = useState(false);
+    const [nwcConfigured, setNwcConfigured] = useState(false);
+    const [bolt12Offer, setBolt12Offer] = useState("");
     const [bio, setBio] = useState("");
     const [lawyerId, setLawyerId] = useState<number | null>(null);
     const [isLawyer, setIsLawyer] = useState(false);
@@ -63,6 +67,8 @@ function Profile() {
                 setBtcpayUrl(user.btcpay_url ?? "");
                 setBtcpayStoreId(user.btcpay_store_id ?? "");
                 setBtcpayConfigured(Boolean(user.btcpay_configured));
+                setNwcConfigured(Boolean(user.nwc_configured));
+                setBolt12Offer(user.bolt12_offer ?? "");
 
                 const userNpub = db_result.data.user.npub;
                 setNpub(userNpub);
@@ -164,14 +170,24 @@ function Profile() {
                         scrollButtons="auto"
                         sx={{ borderBottom: 1, borderColor: "divider", px: 2 }}
                     >
-                        <Tab icon={<ManageAccountsIcon />} iconPosition="start" label="Account" sx={tabSx} />
-                        <Tab icon={<RouterIcon />} iconPosition="start" label="Nostr Settings" sx={tabSx} />
-                        <Tab icon={<WalletIcon />} iconPosition="start" label="Wallet" sx={tabSx} />
+                        <Tab value={0} icon={<ManageAccountsIcon />} iconPosition="start" label="Account" sx={tabSx} />
+                        <Tab value={1} icon={<RouterIcon />} iconPosition="start" label="Nostr Settings" sx={tabSx} />
+                        <Tab value={2} icon={<WalletIcon />} iconPosition="start" label="Wallet" sx={tabSx} />
+                        {/* Badge is lawyer-only: the end-user badge was removed 2026-07-24. Explicit
+                            `value`s below (matching the content panels' `activeTab === N` checks)
+                            keep every tab's identity fixed regardless of which earlier tabs are
+                            hidden for the current role — MUI Tabs otherwise derives an implicit
+                            value from position among rendered children, which breaks selection
+                            for a non-lawyer `needsVerification` client (Badge/Pro Bono both hidden,
+                            shifting Verification's positional index). */}
                         {isLawyer && (
-                            <Tab icon={<CalendarMonthIcon />} iconPosition="start" label="Pro Bono" sx={tabSx} />
+                            <Tab value={3} icon={<MilitaryTechIcon />} iconPosition="start" label="Badge" sx={tabSx} />
+                        )}
+                        {isLawyer && (
+                            <Tab value={4} icon={<CalendarMonthIcon />} iconPosition="start" label="Pro Bono" sx={tabSx} />
                         )}
                         {(isLawyer || needsVerification) && (
-                            <Tab icon={<DescriptionIcon />} iconPosition="start" label="Verification" sx={tabSx} />
+                            <Tab value={5} icon={<DescriptionIcon />} iconPosition="start" label="Verification" sx={tabSx} />
                         )}
                     </Tabs>
 
@@ -207,16 +223,20 @@ function Profile() {
                                 btcpayStoreId={btcpayStoreId}
                                 setBtcpayStoreId={setBtcpayStoreId}
                                 btcpayConfigured={btcpayConfigured}
+                                nwcConfigured={nwcConfigured}
+                                bolt12Offer={bolt12Offer}
+                                setBolt12Offer={setBolt12Offer}
                                 isLawyer={isLawyer}
                                 consultationFee={consultationFee}
                                 setConsultationFee={setConsultationFee}
 
                             />
                         )}
-                        {activeTab === 3 && isLawyer && lawyerId !== null && (
+                        {activeTab === 3 && isLawyer && <ProfileBadge />}
+                        {activeTab === 4 && isLawyer && lawyerId !== null && (
                             <ProBonoCodeManager lawyerId={lawyerId} />
                         )}
-                        {activeTab === 4 && (isLawyer || needsVerification) && (
+                        {activeTab === 5 && (isLawyer || needsVerification) && (
                             <AffidavitStatus npub={npub} />
                         )}
                     </Box>

@@ -17,6 +17,12 @@ export interface AppCalendarProps {
   events: AppCalendarEvent[];
   holidays?: PublicHoliday[];
   initialView?: string;
+  /** Explicit whitelist of view names for the header toolbar's `end` segment (e.g.
+   * `["dayGridMonth", "timeGridWeek"]`). When omitted, falls back to today's behavior: the
+   * full view set (including every resource view) if `resources` is passed, else the plain
+   * day/week/list set. Lets a caller offer a resource-timeline toggle without exposing every
+   * resource view, or restrict a role to Day/Week/Month with no resource view at all. */
+  availableViews?: string[];
   resources?: { id: string; title: string }[];
   businessHours?: { daysOfWeek: number[]; startTime: string; endTime: string }[];
   slotDuration?: string;
@@ -34,6 +40,20 @@ const DOT_COLOR: Record<AvailabilityLevel, string> = {
   yellow: "#eab308",
   red: "#ef4444",
 };
+
+/**
+ * Escapes text before it goes into an `html` string for the library's content callbacks.
+ * Event titles are user-entered (a lawyer's event title, a ticket's title), so interpolating
+ * them raw into `eventContent` would be a stored-XSS sink.
+ */
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
 
 /**
  * Translates app-owned events into the shape @event-calendar/core actually accepts.
@@ -63,6 +83,7 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
   events,
   holidays = [],
   initialView,
+  availableViews,
   resources,
   slotDuration = "00:30:00",
   onSelectSlot,
@@ -77,7 +98,35 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
   const calendarRef = useRef<EventCalendar | null>(null);
   const destroyingRef = useRef<Promise<void> | null>(null);
 
+  // The calendar instance is created once (see the mount effect below), so any callback passed
+  // directly into createCalendar would be frozen in that first render's closure and would read
+  // stale React state forever. Route every callback through a ref that each render refreshes.
+  const callbacksRef = useRef({
+    onSelectSlot,
+    onDateClick,
+    onEventClick,
+    onEventDrop,
+    onEventResize,
+    onVisibleRangeChange,
+    getDayAvailability,
+  });
+  callbacksRef.current = {
+    onSelectSlot,
+    onDateClick,
+    onEventClick,
+    onEventDrop,
+    onEventResize,
+    onVisibleRangeChange,
+    getDayAvailability,
+  };
+
   const resolvedInitialView = initialView ?? (mode === "view" ? "dayGridMonth" : "timeGridWeek");
+  const resolvedEnd = (
+    availableViews?.join(",") ??
+    (resources
+      ? "dayGridMonth,timeGridWeek,listWeek,resourceTimelineDay,resourceTimelineWeek,resourceTimelineMonth,resourceTimeGridDay,resourceTimeGridWeek"
+      : "dayGridMonth,timeGridWeek,listWeek")
+  );
 
   const holidayEvents = useMemo(() => holidaysToBackgroundEvents(holidays), [holidays]);
   const allEvents = useMemo(() => toLibraryEvents([...events, ...holidayEvents]), [events, holidayEvents]);
@@ -104,26 +153,51 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
         headerToolbar: {
           start: "prev,next today",
           center: "title",
-          end: resources ? "dayGridMonth,timeGridWeek,listWeek,resourceTimelineDay,resourceTimelineWeek,resourceTimelineMonth,resourceTimeGridDay,resourceTimeGridWeek" : "dayGridMonth,timeGridWeek,listWeek",
+          end: resolvedEnd,
         },
+        // Passed here too, not just via the `setOption` effects below: this whole mount is
+        // wrapped in an async IIFE (the `await destroyingRef.current` above yields a tick even
+        // on a totally fresh mount, since a ref starts out `null`, not undefined-and-skipped).
+        // That means React can — and on a fresh mount, does — run the `resources`/`events`
+        // `setOption` effects before this assignment lands, so `calendarRef.current` is still
+        // null and those calls silently no-op. `events` usually gets a harmless second update
+        // later (e.g. once holidays resolve) that papers over it, but a `resources` array that's
+        // fetched once and never touched again — exactly the resource-timeline case — never
+        // gets a second chance, leaving the calendar permanently created with an empty resource
+        // list. Seeding both here at construction time makes the first paint correct regardless
+        // of that timing.
+        resources: resources || [],
+        events: allEvents,
         timeZone: "UTC",
         selectable: mode === "book" || mode === "manage",
+        // `eventStartEditable`/`eventDurationEditable` default to TRUE in @event-calendar/core and
+        // are resolved BEFORE `editable` (see plugins/interaction/lib/events.js:
+        // `event.startEditable ?? $eventStartEditable ?? event.editable ?? $editable`). Leaving
+        // them unset made every non-background event draggable in every mode — including
+        // read-only ones, where the drop was silently discarded because no handler was wired.
+        // They must be set explicitly for `editable` to mean anything.
         editable: mode === "manage",
+        eventStartEditable: mode === "manage",
+        eventDurationEditable: mode === "manage",
         selectConstraint,
         select: (info) => {
-          onSelectSlot?.(info.start, info.end, info.allDay);
+          callbacksRef.current.onSelectSlot?.(info.start, info.end, info.allDay);
         },
         dateClick: (info) => {
-          onDateClick?.(info.date, info.allDay);
+          callbacksRef.current.onDateClick?.(info.date, info.allDay);
         },
         eventClick: (info) => {
-          onEventClick?.({
+          callbacksRef.current.onEventClick?.({
             eventId: String(info.event.id),
+            title: typeof info.event.title === "string" ? info.event.title : undefined,
+            start: info.event.start,
+            end: info.event.end,
+            allDay: info.event.allDay,
             extendedProps: info.event.extendedProps ?? {},
           });
         },
         eventDrop: (info) => {
-          onEventDrop?.({
+          callbacksRef.current.onEventDrop?.({
             eventId: String(info.event.id),
             start: info.event.start,
             end: info.event.end,
@@ -132,7 +206,7 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
           });
         },
         eventResize: (info) => {
-          onEventResize?.({
+          callbacksRef.current.onEventResize?.({
             eventId: String(info.event.id),
             start: info.event.start,
             end: info.event.end,
@@ -141,10 +215,11 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
           });
         },
         datesSet: (info) => {
-          onVisibleRangeChange?.(info.start, info.end);
+          callbacksRef.current.onVisibleRangeChange?.(info.start, info.end);
         },
         eventContent: (info) => {
-          const title = typeof info.event.title === "string" ? info.event.title : "";
+          // Titles are user-entered — escape before interpolating into raw HTML.
+          const title = escapeHtml(typeof info.event.title === "string" ? info.event.title : "");
           if (info.event.extendedProps?.isHoliday) {
             return { html: `<span class="${styles.holidayLabel}">${title}</span>` };
           }
@@ -155,7 +230,7 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
         // be rendered explicitly here, or every day cell would render blank.
         dayCellContent: (info) => {
           const dayNumber = info.date.getDate();
-          const level = getDayAvailability?.(info.date);
+          const level = callbacksRef.current.getDayAvailability?.(info.date);
           const dot = level
             ? `<div style="position: absolute; bottom: 2px; right: 2px; width: 8px; height: 8px; border-radius: 50%; background-color: ${DOT_COLOR[level]};"></div>`
             : "";
@@ -190,9 +265,22 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
     calendarRef.current?.setOption("view", resolvedInitialView);
   }, [resolvedInitialView]);
 
-  // Update editable on mode change
+  // Update the offered view set on change — lets a caller flip between e.g. a Host's
+  // resource-toggle view set and a plain Day/Week/Month set without remounting the calendar.
+  useEffect(() => {
+    calendarRef.current?.setOption("headerToolbar", {
+      start: "prev,next today",
+      center: "title",
+      end: resolvedEnd,
+    });
+  }, [resolvedEnd]);
+
+  // Update editable on mode change — all three editable flags must move together, for the
+  // precedence reason documented at the createCalendar call above.
   useEffect(() => {
     calendarRef.current?.setOption("editable", mode === "manage");
+    calendarRef.current?.setOption("eventStartEditable", mode === "manage");
+    calendarRef.current?.setOption("eventDurationEditable", mode === "manage");
     calendarRef.current?.setOption("selectable", mode === "book" || mode === "manage");
   }, [mode]);
 

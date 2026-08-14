@@ -191,7 +191,9 @@ pub async fn reject_screening(
     let notes = body.reviewer_notes.trim();
 
     if notes.is_empty() {
-        return Err(ApiError::BadRequest("reviewer_notes is required for rejection".into()));
+        return Err(ApiError::BadRequest(
+            "reviewer_notes is required for rejection".into(),
+        ));
     }
 
     let result = sqlx::query!(

@@ -18,6 +18,13 @@ on:
   pull_request:
     branches: [ main ]
 
+# Runs on the self-hosted runner fleet (4 instances registered with labels
+# self-hosted,linux,x64,ci-box -- see the runner setup docs). A pre-change copy of this file
+# targeting ubuntu-latest is kept at ci.yaml.bak for a quick manual revert if the fleet has
+# problems: `cp .github/workflows/ci.yaml.bak .github/workflows/ci.yaml`. Runner labels are
+# unaffected by the still-pending ghrunner migration (deferred pending admin access) --
+# whichever OS account ends up running the service, it registers with the same labels.
+
 # Cancel a branch/PR's older in-progress run when a new push supersedes it --
 # each matrix leg is billed as its own job, so stacked pushes to the same PR
 # were multiplying cost for runs that were already obsolete. Main is exempted
@@ -33,11 +40,10 @@ jobs:
   # ~14-19 minutes regardless of Postman collection size, meaning that fixed,
   # duplicated build cost (not test execution) was the dominant expense.
   build-backend:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted]  # TEMP diagnostic: dropped linux,ci-box to test label mismatch
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
       # Docker is already installed on ubuntu-latest,
       # but this ensures compose v2 is available
       - name: Set up Docker
@@ -63,10 +69,22 @@ jobs:
           path: backend-image.tar
           retention-days: 1
 
+      # auto_drafter_backend:ci is one fixed tag reused every run -- each new build replaces
+      # it, and the previous build's now-untagged layers become dangling instead of being
+      # deleted, growing unbounded on every commit (confirmed: 10GB/92% reclaimable on the
+      # server already). `until=1h` is a deliberate safety margin, not arbitrary: with up to
+      # 4 self-hosted runners, a different concurrent build-backend run could still be
+      # mid-build on this same shared Docker daemon, and an unqualified prune could remove
+      # layers it's relying on -- 1h is comfortably longer than a real build takes, so this
+      # can never touch a genuinely in-progress sibling run.
+      - name: Prune old dangling images
+        if: always()
+        run: docker image prune -f --filter "until=1h"
+
   integration-tests:
     needs: build-backend
     environment: LOCAL TESTING
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted]  # TEMP diagnostic: dropped linux,ci-box to test label mismatch
     strategy:
       fail-fast: false
       matrix:
@@ -78,13 +96,13 @@ jobs:
           - booking.json
           - chat.json
           - db_api.json
+          - host_github_config.json
           - invites.json
           - pro_bono.json
           - screening_submissions.json
           - superadmin_lawyer.json
           - superadmin_screening.json
           - tab_permissions.json
-          - tech_admin.json
           - tickets.json
 
     steps:
@@ -115,21 +133,40 @@ jobs:
       - name: Run integration tests (${{ matrix.collection }})
         env:
           COLLECTION_FILE: ${{ matrix.collection }}
-          # tickets.json fires ~35 requests at the real, unmodified /api/tickets rate
-          # limiter (1 req/sec refill past its burst of 20) -- pace requests to match
+          # tickets.json fires a handful of requests at the real, unmodified /api/tickets
+          # rate limiter (1 req/sec refill past its burst of 20) -- pace requests to match
           # so the suite exercises production's actual limiter instead of tripping it
-          # via Newman's speed. See postman/run-all.sh for the local-run equivalent.
+          # via Newman's speed. Comfortably under the burst since the ticket board was
+          # removed (issue #272 / AD-100), but the pacing costs only a few seconds and
+          # removing it is the kind of change that turns into a flaky-CI bug report six
+          # months later. See postman/run-all.sh for the local-run equivalent.
           NEWMAN_DELAY_MS: ${{ matrix.collection == 'tickets.json' && '1000' || '1' }}
+          # Unique per matrix leg per run -- self-hosted runners can run several legs
+          # concurrently on the same Docker daemon, so without this every leg's
+          # containers/networks/volumes would share the same default project name and
+          # collide with each other instead of staying isolated.
+          COMPOSE_PROJECT_NAME: ci-${{ github.run_id }}-${{ strategy.job-index }}
         run: |
           cd webrtc && docker compose up \
             --no-build \
             --abort-on-container-exit \
             --exit-code-from newman
 
+      # `docker compose up` stopping containers on exit does NOT remove the network it
+      # created -- on a shared self-hosted host, those pile up across every run (confirmed:
+      # exhausted Docker's entire address pool once already, "all predefined address pools
+      # have been fully subnetted"). `if: always()` so this runs even when the tests fail,
+      # since a failed leg leaks its network exactly the same as a passing one.
+      - name: Tear down this leg's Compose stack
+        if: always()
+        env:
+          COMPOSE_PROJECT_NAME: ci-${{ github.run_id }}-${{ strategy.job-index }}
+        run: cd webrtc && docker compose down -v --remove-orphans
+
   # Fast static analysis. Needs a throwaway DB solely to regenerate the sqlx
   # offline query cache -- no application code runs against it.
   code-quality:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted]  # TEMP diagnostic: dropped linux,ci-box to test label mismatch
     defaults:
       run:
         working-directory: webrtc/src-rust   # workspace root; fmt/clippy/test run here
@@ -142,23 +179,47 @@ jobs:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: postgres
         ports:
-          - 5432:5432
+          - 5432/tcp   # let Docker pick a free host port -- this machine already runs a real
+                       # Postgres server on 5432 for other work, so a hardcoded 5432:5432 here
+                       # collides with it instead of the throwaway CI container ever starting
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
 
-    env:
-      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # job.services.<id>.ports is only valid inside a step, not a job-level `env:` block --
+      # resolve it once here and export via $GITHUB_ENV so every later step in this job
+      # picks up the right dynamically-assigned port automatically.
+      - name: Resolve dynamic Postgres port
+        run: |
+          echo "PGPORT=${{ job.services.postgres.ports['5432'] }}" >> "$GITHUB_ENV"
+          echo "DATABASE_URL=postgres://postgres:postgres@localhost:${{ job.services.postgres.ports['5432'] }}/postgres" >> "$GITHUB_ENV"
+
       - name: Install system build deps
         run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev
         # the openssl crate needs these headers to compile
+
+      # code-quality and mls-wasm have no `needs:` between them, so with 4 self-hosted
+      # runners sharing one $HOME, both can invoke rustup at the same instant on two
+      # different runner instances -- a race on the shared ~/.cargo/~/.rustup that was
+      # observed to corrupt/transiently delete the rustup binary. Giving this job its own
+      # isolated CARGO_HOME/RUSTUP_HOME (inside its own unique workspace, not the shared
+      # server-wide path) removes the shared state entirely instead of just working around
+      # symptoms of the race. Costs a real toolchain install per run instead of reusing a
+      # pre-warmed global cache -- correctness over speed until this is proven stable.
+      - name: Ensure cargo/rustup are on PATH
+        run: |
+          echo "$RUNNER_TEMP/cargo-home/bin" >> "$GITHUB_PATH"
+          echo "CARGO_HOME=$RUNNER_TEMP/cargo-home" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$RUNNER_TEMP/rustup-home" >> "$GITHUB_ENV"
+
+      - name: Install rustup itself into the isolated CARGO_HOME
+        run: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain stable
 
       - name: Install pinned Rust toolchain + components
         run: rustup show
@@ -173,7 +234,9 @@ jobs:
         id: sqlx-cli-cache
         uses: actions/cache@v4
         with:
-          path: ~/.cargo/bin/cargo-sqlx
+          # CARGO_HOME is job-isolated (see "Ensure cargo/rustup are on PATH" above), so
+          # cargo install sqlx-cli lands here now, not the old shared ~/.cargo/bin.
+          path: ${{ runner.temp }}/cargo-home/bin/cargo-sqlx
           key: sqlx-cli-${{ runner.os }}-0.7.1
 
       - name: Install sqlx-cli
@@ -228,10 +291,24 @@ jobs:
   # in-wasm round-trip smoke check, so the wasm build + getrandom/openmls-js
   # feature wiring can't silently break. Independent of the Rust backend job.
   mls-wasm:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted]  # TEMP diagnostic: dropped linux,ci-box to test label mismatch
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      # Same shared-state race as code-quality: mls-wasm has no `needs:` on any other job,
+      # so it can invoke rustup at the same instant as code-quality on a different runner
+      # instance, racing on the shared ~/.cargo/~/.rustup. Isolating CARGO_HOME/RUSTUP_HOME
+      # to this job's own workspace removes the shared state instead of working around
+      # symptoms of the race.
+      - name: Ensure cargo/rustup are on PATH
+        run: |
+          echo "$RUNNER_TEMP/cargo-home/bin" >> "$GITHUB_PATH"
+          echo "CARGO_HOME=$RUNNER_TEMP/cargo-home" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$RUNNER_TEMP/rustup-home" >> "$GITHUB_ENV"
+
+      - name: Install rustup itself into the isolated CARGO_HOME
+        run: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain stable
 
       - name: Add wasm32 target
         run: rustup target add wasm32-unknown-unknown
@@ -281,9 +358,9 @@ jobs:
         run: npm run verify:mls-stale-welcome
 
       # Guards the M2 persistence work: an engine's exported snapshot, fed
-      # into a brand-new engine (simulating a page reload discarding the old
-      # one), must still decrypt a message sent afterwards by a peer who was
-      # never reloaded -- the real-world case, not just metadata surviving.
+      # into a brand-new engine (simulating a page reload discarding the one),
+      # must still decrypt a message sent afterwards by a peer who was never
+      # reloaded -- the real-world case, not just metadata surviving.
       - name: Verify snapshot reload round-trip
         working-directory: webrtc
         run: npm run verify:mls-reload

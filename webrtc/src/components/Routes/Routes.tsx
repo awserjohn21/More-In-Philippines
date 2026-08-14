@@ -1,13 +1,14 @@
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
 import GuestOnlyRoute from './GuestOnlyRoute';
+import RedirectToLogin from './RedirectToLogin';
+import UnifiedLogin from '../Auth/UnifiedLogin';
+import { ROLE_HOME } from '../Auth/loginPolicy';
 import ProtectedRoute from './ProtectedRoute';
 import App from '../../App';
 import SessionPage from '../SessionPage';
-import Login from '../Admin/Auth/login';
 import AdminMain from '../Admin/AdminMain';
 import Signup from '../Admin/Auth/signup/signup';
 import Verification from '../Admin/Auth/verification/verifcation';
-import CLogin from '../Client/Auth/CLogin';
 import CSignup from '../Client/Auth/CSignup';
 import CGenerateKey from '../Client/Auth/CGenerateKey';
 import CHome from '../Client/Home';
@@ -19,19 +20,17 @@ import LawyerCalendar from '../Admin/Calendar/LawyerCalendar';
 import BookingRequestsPage from '../Admin/Calendar/BookingRequestsPage';
 import BookingDetailPage from '../Admin/Calendar/BookingDetailPage';
 import ApprovalRequests from '../Admin/Approvals/ApprovalRequestsPage';
-import BugReportPage from '../Admin/BugReporting/BugReportPage';
 import Profile from '../ProfileSettings/Profile';
+import AccountBadgePage from '../Badge/AccountBadgePage';
 import CertificateScreeningPage from '../Screening/CertificateScreeningPage';
 import LawyerScreeningQueuePage from '../Screening/LawyerScreeningQueuePage';
 import LawyerMessages from '../Admin/Messages/LawyerMessages';
-import SuperAdminLogin from '../SuperAdmin/Auth/SuperAdminLogin';
 import SuperAdminMain from '../SuperAdmin/SuperAdminMain';
+import SuperAdminIndexRedirect from '../SuperAdmin/SuperAdminIndexRedirect';
 import LawyerReviewDetail from '../SuperAdmin/LawyerOnboarding/LawyerReviewDetail';
 import ScreeningReviewDetail from '../SuperAdmin/IndigencyScreening/ScreeningReviewDetail';
-import DebugCreateTicket from '../SuperAdmin/DebugTools/DebugCreateTicket';
-import TechAdminLogin from '../TechAdmin/Auth/TechAdminLogin';
-import TechAdminDashboard from '../TechAdmin/TechAdminDashboard';
-import ParalegalLogin from '../Paralegal/Auth/ParalegalLogin';
+import TabGuard from './TabGuard';
+import { HOST_ROUTES, TAB_ELIGIBILITY } from '../SuperAdmin/tabCatalog';
 import AcceptInvitePage from '../Auth/AcceptInvitePage';
 // import Step1 from '../components/Auth/credsVerification';
 // import Step2 from '../components/Auth/idVerification';
@@ -71,13 +70,17 @@ function Main() {
           }
         />
         <Route
-          path="/admin"
+          path='/payment/return'
           element={
-            <GuestOnlyRoute fallbackPath='/admin/dashboard'>
-              <Login />
-            </GuestOnlyRoute>
+            <ProtectedRoute fallbackPath='/login' allowedRoles={["client"]}>
+              <PaymentReturn />
+            </ProtectedRoute>
           }
         />
+        {/* Legacy per-role login paths. Kept as redirects rather than deleted: they are the
+            `fallbackPath` of ~13 ProtectedRoute call sites plus tabCatalog/SuperAdminMain, and
+            are bookmarked. Retargeting those strings to /login is a separate cleanup. */}
+        <Route path="/admin" element={<RedirectToLogin />} />
         <Route
           path="/admin/signup"
           element={<Signup />}
@@ -85,12 +88,6 @@ function Main() {
         <Route path='/feed' element={<Feed />} />
         {/* <Route path='/admin' element={<AdminMain />} /> */}
         <Route path='/lawyers/:lawyerId/bookings' element={<Calendar />} />
-        <Route path='/payment/return' element={
-          <ProtectedRoute fallbackPath='/login' allowedRoles={["client"]}>
-            <PaymentReturn />
-          </ProtectedRoute>
-        }
-/>
         <Route path='/lawyers' element={<LawyersPage />} />
         {/* <Route path='/admin/dashboard' element={<AdminMain />} /> */}
         {/* <Route path='/admin/verification' element={<Verification />} /> */}
@@ -128,20 +125,26 @@ function Main() {
           }
         />
 
+        {/* Account badge — self-scoped; any badged role sees their own badge. No "client"
+            here: the end-user badge was removed 2026-07-24 (self-registration vouches for
+            nothing), so plain clients have no badge to see. */}
         <Route
-          path="/admin/approvals"
+          path="/badge"
           element={
-            <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
-              <ApprovalRequests />
+            <ProtectedRoute
+              fallbackPath='/admin'
+              allowedRoles={["lawyer", "super_admin", "paralegal"]}
+            >
+              <AccountBadgePage />
             </ProtectedRoute>
           }
         />
 
         <Route
-          path="/admin/bug-report"
+          path="/admin/approvals"
           element={
             <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
-              <BugReportPage />
+              <ApprovalRequests />
             </ProtectedRoute>
           }
         />
@@ -185,8 +188,8 @@ function Main() {
         <Route
           path='/login'
           element={
-            <GuestOnlyRoute fallbackPath='/home'>
-              <CLogin />
+            <GuestOnlyRoute roleFallbacks={ROLE_HOME} fallbackPath='/'>
+              <UnifiedLogin />
             </GuestOnlyRoute>
           }
         />
@@ -200,114 +203,67 @@ function Main() {
         />
         <Route path='/generatekey' element={<CGenerateKey />} />
 
-        {/* Host Dashboard shell — shared by Super Admin, Tech Admin, and Paralegal.
-            Tab visibility per role is Host-configurable at runtime (tab_permissions);
-            route access here is the outer gate, backend guards are the real boundary. */}
-        <Route path='/superadmin/login' element={<SuperAdminLogin />} />
+        {/* Host Dashboard shell — shared by Super Admin and Paralegal.
+            `persona_tab_permissions` is now a REAL authorization boundary, bounded by the
+            `TAB_ELIGIBILITY` ceiling (see tabCatalog.tsx) — `allowedRoles` below is the ceiling
+            (coarse defense-in-depth), and SuperAdminMain itself gates the pane against the
+            live matrix (the fine-grained, Host-configurable check), so the two can't drift.
+
+            The `/superadmin/*` path prefix and the `"super_admin"` role string below are both
+            frozen wire values, kept even though the product/UI term is "Host" — see
+            webrtc/docs/Change-Code-docs.md ("Super Admin vs Host"). */}
+        <Route path='/superadmin/login' element={<RedirectToLogin />} />
         <Route
-          path='/superadmin/lawyers'
+          path='/superadmin'
           element={
-            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "paralegal"]}>
-              <SuperAdminMain />
+            <ProtectedRoute
+              fallbackPath='/superadmin/login'
+              allowedRoles={["super_admin", "paralegal"]}
+            >
+              <SuperAdminIndexRedirect />
             </ProtectedRoute>
           }
         />
+        {HOST_ROUTES.map(({ path, tabKey, fallbackPath }) => (
+          <Route
+            key={path}
+            path={path}
+            element={
+              <ProtectedRoute fallbackPath={fallbackPath} allowedRoles={[...TAB_ELIGIBILITY[tabKey]]}>
+                <SuperAdminMain />
+              </ProtectedRoute>
+            }
+          />
+        ))}
         <Route
           path='/superadmin/lawyers/:npub'
           element={
-            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "paralegal"]}>
-              <LawyerReviewDetail />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path='/superadmin/screenings'
-          element={
-            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "paralegal"]}>
-              <SuperAdminMain />
+            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={[...TAB_ELIGIBILITY.lawyers]}>
+              <TabGuard tabKey='lawyers'>
+                <LawyerReviewDetail />
+              </TabGuard>
             </ProtectedRoute>
           }
         />
         <Route
           path='/superadmin/screenings/:id'
           element={
-            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "paralegal"]}>
-              <ScreeningReviewDetail />
+            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={[...TAB_ELIGIBILITY.certifications]}>
+              <TabGuard tabKey='certifications'>
+                <ScreeningReviewDetail />
+              </TabGuard>
             </ProtectedRoute>
           }
         />
-        <Route
-          path='/superadmin/debug-create-ticket'
-          element={
-            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin"]}>
-              <DebugCreateTicket />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path='/superadmin/tickets'
-          element={
-            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "tech_admin"]}>
-              <SuperAdminMain />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path='/superadmin/schedule'
-          element={
-            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "paralegal"]}>
-              <SuperAdminMain />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path='/superadmin/accounts'
-          element={
-            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin"]}>
-              <SuperAdminMain />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path='/superadmin/logs'
-          element={
-            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "tech_admin"]}>
-              <SuperAdminMain />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path='/superadmin/permissions'
-          element={
-            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin"]}>
-              <SuperAdminMain />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path='/techadmin/calendar'
-          element={
-            <ProtectedRoute fallbackPath='/techadmin/login' allowedRoles={["tech_admin", "super_admin"]}>
-              <SuperAdminMain />
-            </ProtectedRoute>
-          }
-        />
-
-        {/* Tech Admin */}
-        <Route path='/techadmin/login' element={<TechAdminLogin />} />
-        <Route
-          path='/techadmin/dashboard'
-          element={
-            <ProtectedRoute fallbackPath='/techadmin/login' allowedRoles={["tech_admin"]}>
-              <TechAdminDashboard />
-            </ProtectedRoute>
-          }
-        />
+        {/* Tech Admin role was removed (issue #272 / AD-100); every converted account is now a
+            paralegal on the same Host Dashboard shell. Kept as a redirect for one release so a
+            bookmarked `/techadmin/login` doesn't 404. */}
+        <Route path='/techadmin/login' element={<RedirectToLogin />} />
 
         {/* Paralegal — invite-only, no self-signup */}
-        <Route path='/paralegal/login' element={<ParalegalLogin />} />
+        <Route path='/paralegal/login' element={<RedirectToLogin />} />
 
-        {/* Admin-provisioned account invites (Tech Admin / Paralegal) */}
+        {/* Admin-provisioned account invites (Paralegal) */}
         <Route path='/accept-invite' element={<AcceptInvitePage />} />
 
       </Routes>

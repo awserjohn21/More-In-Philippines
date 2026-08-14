@@ -1,9 +1,13 @@
-//! Admin-provisioned account invites (Tech Admin / Paralegal). Super Admin ("Host") creates
-//! an invite; the invitee redeems it once, generating their own Nostr keypair client-side and
-//! landing immediately logged in. Raw tokens are 32-byte CSPRNG values, shown once in the
-//! invite link and never persisted -- only their SHA-256 hash lives in `user_invites`.
+//! Admin-provisioned account invites (Paralegal). Super Admin ("Host") creates an invite; the
+//! invitee redeems it once, generating their own Nostr keypair client-side and landing
+//! immediately logged in. Raw tokens are 32-byte CSPRNG values, shown once in the invite link
+//! and never persisted -- only their SHA-256 hash lives in `user_invites`.
+//!
+//! `invited_role` was `["tech_admin", "paralegal"]` before that role's removal (issue #272 /
+//! AD-100); kept as a validated set of one rather than a hardcoded literal so a future persona
+//! only needs a one-line change here.
 
-use actix_web::{web, HttpResponse};
+use actix_web::{web, HttpRequest, HttpResponse, Responder};
 use chrono::Utc;
 use nostr::nips::nip19::FromBech32;
 use rand::RngCore;
@@ -11,11 +15,13 @@ use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use tracing::error;
 
-use crate::components::authentication::global_auth::{ create_jwt, extract_jti};
+use crate::components::authentication::global_auth::{
+    check_auth_bearer, create_jwt, error_response, extract_jti,
+};
 use crate::components::enums::auth::TokenType;
 use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
-use crate::components::structs::auth::Claims;
+use crate::components::services::badge_issuance::attempt_account_badge;
 use crate::components::structs::user_invites::{
     CreateInviteRequest, InviteItem, InviteMetadata, RedeemInviteRequest,
 };
@@ -25,7 +31,7 @@ use actix_web::cookie::{
     Cookie, SameSite,
 };
 
-const VALID_INVITED_ROLES: &[&str] = &["tech_admin", "paralegal"];
+const VALID_INVITED_ROLES: &[&str] = &["paralegal"];
 const TOKEN_BYTES: usize = 32;
 
 fn hash_token(raw_token: &str) -> String {
@@ -56,13 +62,15 @@ fn invite_link_base() -> String {
 
 /// POST /api/superadmin/invites — create a new invite. Super Admin ("Host") only.
 pub async fn create_invite(
-    claims: Claims,
+    req: HttpRequest,
     pool: web::Data<PgPool>,
     body: web::Json<CreateInviteRequest>,
 ) -> Result<HttpResponse, ApiError> {
+    let claims = check_auth_bearer(&req)?;
+
     if !VALID_INVITED_ROLES.contains(&body.invited_role.as_str()) {
         return Err(ApiError::BadRequest(
-            "invited_role must be one of: tech_admin, paralegal".into(),
+            "invited_role must be paralegal".into(),
         ));
     }
 
@@ -117,23 +125,29 @@ pub async fn create_invite(
 
 /// GET /api/superadmin/invites — list outstanding invites. Metadata + status only; the
 /// raw token is unrecoverable by design once issued.
-pub async fn list_invites(pool: web::Data<PgPool>) -> Result<HttpResponse, ApiError> {
-    let items = sqlx::query_as::<_, InviteItem>(
+pub async fn list_invites(pool: web::Data<PgPool>) -> impl Responder {
+    let result = sqlx::query_as::<_, InviteItem>(
         "SELECT id, invited_role, full_name, department, status, expires_at, used_at, created_at
          FROM user_invites ORDER BY created_at DESC",
     )
     .fetch_all(pool.get_ref())
-    .await
-    .map_err(|e| {
-        error!(error = ?e, "[INVITES] failed to list invites");
-        ApiError::Db(e)
-    })?;
+    .await;
 
-    Ok(HttpResponse::Ok().json(items))
+    match result {
+        Ok(items) => HttpResponse::Ok().json(items),
+        Err(e) => {
+            error!(error = ?e, "[INVITES] failed to list invites");
+            error_response(
+                actix_web::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "DB error",
+                "DB_ERROR",
+            )
+        }
+    }
 }
 
 /// POST /api/superadmin/invites/{id}/revoke
-pub async fn revoke_invite(pool: web::Data<PgPool>, path: web::Path<i64>) -> Result<HttpResponse, ApiError> {
+pub async fn revoke_invite(pool: web::Data<PgPool>, path: web::Path<i64>) -> impl Responder {
     let invite_id = path.into_inner();
 
     let result = sqlx::query!(
@@ -141,22 +155,29 @@ pub async fn revoke_invite(pool: web::Data<PgPool>, path: web::Path<i64>) -> Res
         invite_id
     )
     .execute(pool.get_ref())
-    .await
-    .map_err(|e| {
-        error!(error = ?e, "[INVITES] failed to revoke invite");
-        ApiError::Db(e)
-    })?;
+    .await;
 
-    if result.rows_affected() == 0 {
-        return Err(ApiError::NotFound("Invite not found or not pending".into()));
+    match result {
+        Ok(r) if r.rows_affected() == 0 => error_response(
+            actix_web::http::StatusCode::NOT_FOUND,
+            "Invite not found or not pending",
+            "NOT_FOUND",
+        ),
+        Ok(_) => HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })),
+        Err(e) => {
+            error!(error = ?e, "[INVITES] failed to revoke invite");
+            error_response(
+                actix_web::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "DB error",
+                "DB_ERROR",
+            )
+        }
     }
-
-    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))
 }
 
 /// GET /api/invites/{token} — public. Resolves invite metadata for the accept-invite page.
 /// Errors stay generic; 32-byte random tokens make enumeration infeasible regardless.
-pub async fn get_invite(pool: web::Data<PgPool>, path: web::Path<String>) -> Result<HttpResponse, ApiError> {
+pub async fn get_invite(pool: web::Data<PgPool>, path: web::Path<String>) -> impl Responder {
     let raw_token = path.into_inner();
     let token_hash = hash_token(&raw_token);
 
@@ -165,26 +186,36 @@ pub async fn get_invite(pool: web::Data<PgPool>, path: web::Path<String>) -> Res
         token_hash
     )
     .fetch_optional(pool.get_ref())
-    .await
-    .map_err(|e| {
-        error!(error = ?e, "[INVITES] failed to fetch invite metadata");
-        ApiError::Db(e)
-    })?;
+    .await;
 
-    let row = result.ok_or_else(|| ApiError::NotFound("Invite not found".into()))?;
-
-    let status = if row.status == "pending" && row.expires_at < Utc::now() {
-        "expired".to_string()
-    } else {
-        row.status
-    };
-
-    Ok(HttpResponse::Ok().json(InviteMetadata {
-        invited_role: row.invited_role,
-        full_name: row.full_name,
-        status,
-        expires_at: row.expires_at,
-    }))
+    match result {
+        Ok(Some(row)) => {
+            let status = if row.status == "pending" && row.expires_at < Utc::now() {
+                "expired".to_string()
+            } else {
+                row.status
+            };
+            HttpResponse::Ok().json(InviteMetadata {
+                invited_role: row.invited_role,
+                full_name: row.full_name,
+                status,
+                expires_at: row.expires_at,
+            })
+        }
+        Ok(None) => error_response(
+            actix_web::http::StatusCode::NOT_FOUND,
+            "Invite not found",
+            "NOT_FOUND",
+        ),
+        Err(e) => {
+            error!(error = ?e, "[INVITES] failed to fetch invite metadata");
+            error_response(
+                actix_web::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "DB error",
+                "DB_ERROR",
+            )
+        }
+    }
 }
 
 /// POST /api/invites/redeem — public, single-use under row lock. Client has already
@@ -192,19 +223,28 @@ pub async fn get_invite(pool: web::Data<PgPool>, path: web::Path<String>) -> Res
 pub async fn redeem_invite(
     pool: web::Data<PgPool>,
     body: web::Json<RedeemInviteRequest>,
-) -> Result<HttpResponse, ApiError> {
+) -> impl Responder {
     if nostr::PublicKey::from_bech32(&body.npub).is_err() {
-        return Err(ApiError::InvalidNpub(
-            "npub is not a well-formed Nostr public key".into(),
-        ));
+        return error_response(
+            actix_web::http::StatusCode::BAD_REQUEST,
+            "npub is not a well-formed Nostr public key",
+            "INVALID_NPUB",
+        );
     }
 
     let token_hash = hash_token(&body.token);
 
-    let mut tx = pool.begin().await.map_err(|e| {
-        error!(error = ?e, "[INVITES] failed to start redemption transaction");
-        ApiError::Db(e)
-    })?;
+    let mut tx = match pool.begin().await {
+        Ok(t) => t,
+        Err(e) => {
+            error!(error = ?e, "[INVITES] failed to start redemption transaction");
+            return error_response(
+                actix_web::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "DB error",
+                "DB_ERROR",
+            );
+        }
+    };
 
     let invite = sqlx::query!(
         "SELECT id, invited_role, full_name, department, status, expires_at
@@ -212,46 +252,71 @@ pub async fn redeem_invite(
         token_hash
     )
     .fetch_optional(&mut *tx)
-    .await
-    .map_err(|e| {
-        error!(error = ?e, "[INVITES] failed to fetch invite for redemption");
-        ApiError::Db(e)
-    })?
-    .ok_or_else(|| ApiError::NotFound("Invite not found".into()))?;
+    .await;
+
+    let invite = match invite {
+        Ok(Some(row)) => row,
+        Ok(None) => {
+            return error_response(
+                actix_web::http::StatusCode::NOT_FOUND,
+                "Invite not found",
+                "NOT_FOUND",
+            )
+        }
+        Err(e) => {
+            error!(error = ?e, "[INVITES] failed to fetch invite for redemption");
+            return error_response(
+                actix_web::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "DB error",
+                "DB_ERROR",
+            );
+        }
+    };
 
     if invite.status != "pending" {
-        return Err(ApiError::InviteNotPending(
-            "Invite has already been used or is no longer valid".into(),
-        ));
+        return error_response(
+            actix_web::http::StatusCode::GONE,
+            "Invite has already been used or is no longer valid",
+            "INVITE_NOT_PENDING",
+        );
     }
 
     if invite.expires_at < Utc::now() {
-        return Err(ApiError::Conflict("Invite has expired".into()));
+        return error_response(
+            actix_web::http::StatusCode::GONE,
+            "Invite has expired",
+            "INVITE_EXPIRED",
+        );
     }
 
-    let is_tech_admin = invite.invited_role == "tech_admin";
     let is_paralegal = invite.invited_role == "paralegal";
 
     let user = sqlx::query!(
-        "INSERT INTO users (npub, is_tech_admin, is_paralegal, approval_status)
-         VALUES ($1, $2, $3, 'approved')
+        "INSERT INTO users (npub, is_paralegal, approval_status)
+         VALUES ($1, $2, 'approved')
          ON CONFLICT (npub) DO UPDATE SET
-            is_tech_admin = users.is_tech_admin OR EXCLUDED.is_tech_admin,
             is_paralegal = users.is_paralegal OR EXCLUDED.is_paralegal,
             approval_status = 'approved'
          RETURNING id, npub",
         body.npub,
-        is_tech_admin,
         is_paralegal
     )
     .fetch_one(&mut *tx)
-    .await
-    .map_err(|e| {
-        error!(error = ?e, "[INVITES] failed to create user during redemption");
-        ApiError::Internal("Failed to redeem invite".into())
-    })?;
+    .await;
 
-    sqlx::query!(
+    let user = match user {
+        Ok(u) => u,
+        Err(e) => {
+            error!(error = ?e, "[INVITES] failed to create user during redemption");
+            return error_response(
+                actix_web::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to redeem invite",
+                "REDEEM_FAILED",
+            );
+        }
+    };
+
+    if let Err(e) = sqlx::query!(
         "INSERT INTO admin_persona_profiles (user_id, role, full_name, department)
          VALUES ($1, $2, $3, $4)",
         user.id,
@@ -261,26 +326,45 @@ pub async fn redeem_invite(
     )
     .execute(&mut *tx)
     .await
-    .map_err(|e| {
+    {
         error!(error = ?e, user_id = user.id, "[INVITES] failed to insert admin persona profile");
-        ApiError::Internal("Failed to redeem invite".into())
-    })?;
+        return error_response(
+            actix_web::http::StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to redeem invite",
+            "REDEEM_FAILED",
+        );
+    }
 
-    sqlx::query!(
+    if let Err(e) = sqlx::query!(
         "UPDATE user_invites SET status = 'used', used_at = NOW() WHERE id = $1",
         invite.id
     )
     .execute(&mut *tx)
     .await
-    .map_err(|e| {
+    {
         error!(error = ?e, "[INVITES] failed to mark invite used");
-        ApiError::Internal("Failed to redeem invite".into())
-    })?;
+        return error_response(
+            actix_web::http::StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to redeem invite",
+            "REDEEM_FAILED",
+        );
+    }
 
-    tx.commit().await.map_err(|e| {
+    if let Err(e) = tx.commit().await {
         error!(error = ?e, "[INVITES] failed to commit redemption");
-        ApiError::Internal("Failed to redeem invite".into())
-    })?;
+        return error_response(
+            actix_web::http::StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to redeem invite",
+            "REDEEM_FAILED",
+        );
+    }
+
+    // Issue the platform badge for the freshly-created Tech Admin / Paralegal
+    // (best-effort, non-fatal). The invite token itself is the gate — Super Admin
+    // issued it — and `invited_role` is a server-validated closed enum, so the
+    // badge_type is never client-supplied. Runs after commit so the persona
+    // profile (name) the badge reads is visible.
+    attempt_account_badge(pool.get_ref(), &user.npub, &invite.invited_role).await;
 
     log_event(
         pool.get_ref(),
@@ -297,33 +381,55 @@ pub async fn redeem_invite(
     )
     .await;
 
-    let access_token = create_jwt(
+    let access_token = match create_jwt(
         user.npub.clone(),
         user.id,
         invite.invited_role.clone(),
         TokenType::Access,
         "approved".to_string(),
-    )
-    .map_err(|_| ApiError::Internal("Failed to create access token".into()))?;
+    ) {
+        Ok(t) => t,
+        Err(_) => {
+            return error_response(
+                actix_web::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to create access token",
+                "TOKEN_CREATION_FAILED",
+            )
+        }
+    };
 
-    let refresh_token = create_jwt(
+    let refresh_token = match create_jwt(
         user.npub.clone(),
         user.id,
         invite.invited_role.clone(),
         TokenType::Refresh,
         "approved".to_string(),
-    )
-    .map_err(|_| ApiError::Internal("Failed to create refresh token".into()))?;
-
-    let jti = extract_jti(&refresh_token)
-        .await
-        .ok_or_else(|| ApiError::Internal("Failed to extract JTI".into()))?;
-
-    let refresh_cookie_name = if invite.invited_role == "paralegal" {
-        "refresh_token_paralegal"
-    } else {
-        "refresh_token_tech_admin"
+    ) {
+        Ok(t) => t,
+        Err(_) => {
+            return error_response(
+                actix_web::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to create refresh token",
+                "REFRESH_TOKEN_CREATION_FAILED",
+            )
+        }
     };
+
+    let jti = match extract_jti(&refresh_token).await {
+        Some(j) => j,
+        None => {
+            return error_response(
+                actix_web::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to extract JTI",
+                "REFRESH_TOKEN_JTI_FAILED",
+            )
+        }
+    };
+
+    let refresh_cookie_name =
+        crate::components::authentication::global_auth::refresh_cookie_name_for_role(
+            &invite.invited_role,
+        );
 
     let refresh_cookie = Cookie::build(refresh_cookie_name, refresh_token.clone())
         .path("/")
@@ -336,7 +442,7 @@ pub async fn redeem_invite(
     let expiration = Utc::now() + chrono::Duration::days(30);
     let created_at = Utc::now();
 
-    sqlx::query!(
+    if let Err(e) = sqlx::query!(
         "INSERT INTO refresh_tokens (user_id, token_hash, created_at, expires_at)
          VALUES ($1, $2, $3, $4)
          ON CONFLICT (user_id)
@@ -348,12 +454,16 @@ pub async fn redeem_invite(
     )
     .execute(pool.get_ref())
     .await
-    .map_err(|e| {
+    {
         error!(error = ?e, user_id = user.id, "[INVITES] failed to store refresh token");
-        ApiError::Db(e)
-    })?;
+        return error_response(
+            actix_web::http::StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to store refresh token",
+            "REFRESH_TOKEN_STORE_FAILED",
+        );
+    }
 
-    Ok(HttpResponse::Ok()
+    HttpResponse::Ok()
         .cookie(refresh_cookie)
         .json(serde_json::json!({
             "status": "ok",
@@ -361,5 +471,5 @@ pub async fn redeem_invite(
             "role": invite.invited_role,
             "token": access_token,
             "approval_status": "approved",
-        })))
+        }))
 }

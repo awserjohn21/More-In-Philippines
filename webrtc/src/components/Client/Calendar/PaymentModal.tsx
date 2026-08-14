@@ -15,8 +15,8 @@ import VolunteerActivismIcon from "@mui/icons-material/VolunteerActivism";
 import btcpayLogo from "../../../assets/btcpay-server.png";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import ErrorIcon from "@mui/icons-material/Error";
-import { PAYWALL_SERVER_URL } from "../../../config/api";
 import api from "../../Utils/apiClient";
+import { paywallFetch } from "../../Utils/paywallClient";
 import { PendingPayment, persistPendingPayment, updatePendingPayment, clearPendingPayment, type PaymentMethod } from "./pendingPayment";
 import { notifyLawyer, bookingDmBody } from "./notifyLawyer";
 import LightningPaymentModal from "./LightningPaymentModal";
@@ -243,7 +243,7 @@ export default function PaymentModal({
         setErrorMessage("");
 
         try {
-        const response = await fetch(`${PAYWALL_SERVER_URL}/validate-monthly-probono-code`, {
+        const response = await paywallFetch(`/validate-monthly-probono-code`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -281,7 +281,7 @@ export default function PaymentModal({
         await bookSlot();
         confirmedRef.current = true;
 
-        await fetch(`${PAYWALL_SERVER_URL}/use-monthly-probono-code`, {
+        await paywallFetch(`/use-monthly-probono-code`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -371,6 +371,7 @@ export default function PaymentModal({
                 lawyer_id: parseInt(lawyerId, 10),
                 start_time: ctxStartISO,
                 end_time: ctxEndISO,
+                payment_method: isOnchain ? "onchain" : "lightning",
             });
             if (res.data?.status === "already_booked") {
                 setErrorMessage("You've already booked this time slot.");
@@ -401,6 +402,17 @@ export default function PaymentModal({
     };
 
     const onLightningPaid = (invoiceId: number) => { confirmedRef.current = true; setReturnCtx(buildCtx('lightning', invoiceId)); setStep('return'); };
+
+    // Alternative to onLightningPaid for a client who paid via the lawyer's BOLT12
+    // offer instead of the invoice's own BOLT11. This is a heuristic (amount + time
+    // window) match, not an exact payment_hash one, so it must be recorded as its own
+    // tier — overriding whatever tier the original invoice had — rather than reusing
+    // lightningMetaRef.current.paymentTier as-is, which would misreport the weaker
+    // guarantee as the original (possibly auto-confirming) tier.
+    const onLightningOfferPaid = (invoiceId: number) => {
+        lightningMetaRef.current = { ...lightningMetaRef.current, paymentTier: "nwc_offer_match" };
+        onLightningPaid(invoiceId);
+    };
 
     // Alternative to onLightningPaid for lud16_manual_confirm: a payment-proof screenshot
     // was uploaded instead of a preimage. The booking still lands awaiting lawyer review
@@ -461,7 +473,7 @@ export default function PaymentModal({
         stopOnchainPoll();
         onchainPollRef.current = setInterval(async () => {
         try {
-            const r = await fetch(`${PAYWALL_SERVER_URL}/check-onchain-payment?payment_id=${paymentId}`);
+            const r = await paywallFetch(`/check-onchain-payment?payment_id=${paymentId}`);
             const s: OnchainStatusResponse & { forward_error?: string } = await r.json();
             if (typeof s.forward_error === 'string') setOnchainForwardError(s.forward_error);
             if (s.txid) {
@@ -494,7 +506,7 @@ export default function PaymentModal({
     try {
         // IMPORTANT: do NOT pass a /payment/return redirect for the new tab — the ORIGINAL
         // tab is the single source of truth for booking, avoiding a cross-tab double-book.
-        const res = await fetch(`${PAYWALL_SERVER_URL}/generate-onchain-payment`, {
+        const res = await paywallFetch(`/generate-onchain-payment`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ lawyer_id: parseInt(lawyerId) }),
         });
@@ -723,6 +735,7 @@ export default function PaymentModal({
                 onInvoiceCreated={onLightningInvoice}
                 onPaid={onLightningPaid}
                 onProofSubmitted={onLightningProofSubmitted}
+                onOfferPaid={onLightningOfferPaid}
                 onError={(m) => { setErrorMessage(m); setStep("error"); }}
                 onBack={() => {
                     paymentStartedRef.current = false;

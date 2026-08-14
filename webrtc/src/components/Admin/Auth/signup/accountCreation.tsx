@@ -14,12 +14,12 @@ import BadgeIcon from "@mui/icons-material/Badge";
 import axios from "axios";
 import { API_URL } from "../../../../config/api";
 import { generateSecretKey, getPublicKey, nip19 } from "nostr-tools";
-import { useAffidavitState, useIdState } from "../../../States/AuthStates";
+import { useAffidavitState, useIdState, usePendingKeyState } from "../../../States/AuthStates";
 import { CountryOption, COUNTRIES } from "../../../Utils/countries";
-import { publishBadge, publishMetadata } from "../../../Utils/NostrUtilsMan";
+import { publishMetadata } from "../../../Utils/NostrUtilsMan";
+import { publishMetadataExtension } from "../../../Utils/NostrUtilsExt";
 import { showAlert } from "../../../Utils/AlertContext";
 import { extractApiError } from "../../../Utils/apiClient";
-import { getNamespacedAccountInfo, clearNamespacedAccountInfo } from "../../../Utils/AuthContext";
 
 type Phase = "intro" | "details" | "keys";
 type KeyPhase = "idle" | "generating" | "complete";
@@ -48,16 +48,12 @@ const requirements = [
 const AccountCreation = () => {
     const { formData, setFormData, clearFormData: clearAffidavitData } = useAffidavitState((state) => state);
     const { clearFormData: clearIdData } = useIdState((state) => state);
-
-    // Set by the lawyer login page when a signature already proved ownership of
-    // a Nostr key (manual nsec or NIP-07 extension) but the npub isn't a
-    // registered lawyer yet — reuse that key instead of minting a new one.
-    const existingAccountInfo = getNamespacedAccountInfo("lawyer") as {
-        pubkey?: string;
-        nsec?: string;
-        signerType?: string;
-    };
-    const hasExistingKey = Boolean(existingAccountInfo.pubkey);
+    // A key handed off from the unified login page after a USER_NOT_FOUND — register *this*
+    // key instead of minting a new one out from under the user. `nsec` is absent for an
+    // extension-sourced key, so the profile-metadata publish below signs through the
+    // extension instead.
+    const pendingKey = usePendingKeyState((state) => state);
+    const hasPendingKey = pendingKey.npub !== null;
 
     const [phase, setPhase] = useState<Phase>("intro");
     const [keyPhase, setKeyPhase] = useState<KeyPhase>("idle");
@@ -96,23 +92,16 @@ const AccountCreation = () => {
         setKeyPhase("generating");
         runGenStages();
 
-        let pubkeyHex: string;
-        let newNsec: string;
         let newNpub: string;
-
-        if (hasExistingKey && existingAccountInfo.pubkey) {
-            // Already proved ownership of this key during the failed lawyer
-            // login attempt — reuse it rather than generating a second, unrelated
-            // identity. nsec is only present if they logged in via manual nsec
-            // entry; extension (NIP-07) logins never expose it to us.
-            pubkeyHex = existingAccountInfo.pubkey;
-            newNpub = nip19.npubEncode(pubkeyHex);
-            newNsec = existingAccountInfo.nsec ?? "";
+        let newNsec: string; // "" for a pending nip-07 key — there is no private key to show
+        if (hasPendingKey) {
+            newNpub = pendingKey.npub!;
+            newNsec = pendingKey.nsec ?? "";
         } else {
             const privateKey = generateSecretKey();
-            pubkeyHex = getPublicKey(privateKey);
+            const publicKey = getPublicKey(privateKey);
             newNsec = nip19.nsecEncode(privateKey);
-            newNpub = nip19.npubEncode(pubkeyHex);
+            newNpub = nip19.npubEncode(publicKey);
         }
 
         try {
@@ -126,37 +115,40 @@ const AccountCreation = () => {
 
             setFormData("npub", newNpub);
 
-            if (newNsec) {
-                try {
-                    const badge = await axios.post(`${API_URL}/api/badge`, {
-                        content: "",
-                        kind: 10777,
-                        created_at: Math.floor(Date.now() / 1000),
-                        pubkey: pubkeyHex,
-                        tags: [],
-                    });
+            // The verified-lawyer badge (kind 10777) is NO LONGER published here.
+            // A badge attests that the platform has vouched for this account, so it
+            // must only be issued once a Super Admin / Paralegal approves the
+            // application — issuance now happens server-side from the approval
+            // chokepoint. Publishing it at signup would broadcast an
+            // MIL-Online-attested lawyer claim for an unvetted account.
+            // Only the public profile metadata (kind 0) is published now.
+            try {
+                // A pending nip-07 key has no private key here to sign with directly —
+                // sign through the same extension the user logged in with instead, same as
+                // every other extension-signed publish in the app.
+                if (newNsec) {
                     await publishMetadata(newNsec, {
                         displayName: formData.fullName,
                         address: formData.address,
                         country: formData.country,
                     });
-                    await publishBadge(newNsec, badge.data);
-                } catch (postSignupErr) {
-                    console.error("[AccountCreation] post-signup publishing failed:", postSignupErr);
-                    showAlert(
-                        "Account created, but badge/profile publishing failed. You can still continue — this can be retried later from your profile.",
-                        "warning"
-                    );
+                } else {
+                    await publishMetadataExtension({
+                        displayName: formData.fullName,
+                        address: formData.address,
+                        country: formData.country,
+                    });
                 }
-            } else {
-                // Existing key came from a NIP-07 extension login — we never have
-                // its nsec, so we can't sign the badge/metadata events locally.
-                // Same as the failure case above, this can be retried from profile.
-                console.warn("[AccountCreation] no nsec available for existing key; skipping badge/profile publish.");
+            } catch (postSignupErr) {
+                console.error("[AccountCreation] profile publishing failed:", postSignupErr);
                 showAlert(
-                    "Account verified as a lawyer. Badge/profile publishing can be set up later from your profile.",
-                    "info"
+                    "Account created, but profile publishing failed. You can still continue — this can be retried later from your profile.",
+                    "warning"
                 );
+            }
+
+            if (hasPendingKey) {
+                usePendingKeyState.getState().clearPendingKey();
             }
 
             // This is now the last step — nothing downstream needs the captured
@@ -164,7 +156,6 @@ const AccountCreation = () => {
             // held in this component's own local state below).
             clearAffidavitData();
             clearIdData();
-            if (hasExistingKey) clearNamespacedAccountInfo("lawyer");
 
             setNpub(newNpub);
             setNsec(newNsec);
@@ -292,16 +283,16 @@ const AccountCreation = () => {
                         </Box>
                         <Box sx={{ textAlign: "center" }}>
                             <Typography variant="h5" sx={{ fontWeight: 600, mb: 0.75 }}>
-                                {hasExistingKey ? "Verify as a Lawyer" : "Generate Your Keys"}
+                                {hasPendingKey ? "Register Your Key" : "Generate Your Keys"}
                             </Typography>
                             <Typography variant="body2" color="text.secondary">
-                                {hasExistingKey
-                                    ? "You're already using a Nostr key — we'll verify your existing account as a lawyer, no new key needed."
+                                {hasPendingKey
+                                    ? "The key you signed in with isn't registered yet — we'll create your lawyer account with it."
                                     : "MIL - Online uses Nostr — a decentralized protocol. Your keys are generated locally and never stored on our servers."}
                             </Typography>
                         </Box>
                         <Button fullWidth variant="contained" size="large" onClick={handleSignup} sx={{ textTransform: "none", fontWeight: 600, borderRadius: 2 }}>
-                            {hasExistingKey ? "Verify Account" : "Generate Keys"}
+                            {hasPendingKey ? "Register" : "Generate Keys"}
                         </Button>
                     </Stack>
                 )}
@@ -318,9 +309,7 @@ const AccountCreation = () => {
                     <Stack spacing={2.5}>
                         <Alert severity="success" icon={<CheckCircleIcon />}>
                             <AlertTitle>Account Created</AlertTitle>
-                            {nsec
-                                ? "Save your keys above — you'll need them to log back in."
-                                : "Your account is now verified as a lawyer — log back in the same way you did before."}
+                            Save your keys above — you'll need them to log back in.
                         </Alert>
 
                         <Box>
@@ -335,7 +324,7 @@ const AccountCreation = () => {
                             </Box>
                         </Box>
 
-                        {nsec && (
+                        {nsec ? (
                             <Box>
                                 <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5 }}>
                                     Your Private Key (nsec)
@@ -353,6 +342,10 @@ const AccountCreation = () => {
                                     Save your nsec somewhere safe. It cannot be recovered if lost.
                                 </Alert>
                             </Box>
+                        ) : (
+                            <Typography variant="body2" color="text.secondary">
+                                Your private key stays in your Nostr extension — it was never shared with this page.
+                            </Typography>
                         )}
 
                         <Divider />

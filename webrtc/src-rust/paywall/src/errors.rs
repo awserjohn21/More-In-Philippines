@@ -13,6 +13,9 @@ pub enum AppError {
         #[source]
         source: sqlx::Error,
     },
+
+    #[error("Unauthorized: {0}")]
+    Unauthorized(String),
 }
 
 impl ResponseError for AppError {
@@ -21,6 +24,7 @@ impl ResponseError for AppError {
             AppError::Db(_) | AppError::Setup { .. } => {
                 (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR")
             }
+            AppError::Unauthorized(_) => (StatusCode::UNAUTHORIZED, "UNAUTHORIZED"),
         };
         HttpResponse::build(status).json(serde_json::json!({
             "error": self.to_string(),

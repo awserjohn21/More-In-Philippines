@@ -18,19 +18,13 @@ interface InviteMetadata {
 }
 
 const ROLE_LABELS: Record<string, string> = {
-  tech_admin: "Tech Admin",
   paralegal: "Paralegal",
-};
-
-const DASHBOARD_PATH_BY_ROLE: Record<string, string> = {
-  tech_admin: "/superadmin/tickets",
-  paralegal: "/superadmin/lawyers",
 };
 
 /**
  * Public invite-acceptance page (/accept-invite?token=...). Generates a Nostr keypair
- * client-side (same pattern as the old TechAdminSignup.tsx) — the private key never
- * leaves the browser. On redemption, populates the token store AND writes the nsec to
+ * client-side (same pattern as the old, now-removed TechAdminSignup.tsx) — the private key
+ * never leaves the browser. On redemption, populates the token store AND writes the nsec to
  * namespaced localStorage so ProtectedRoute's silent re-auth has something to re-sign
  * with at the next access-token expiry.
  */
@@ -94,8 +88,9 @@ function AcceptInvitePage() {
   };
 
   const goToDashboard = () => {
-    const role = metadata?.invited_role ?? "tech_admin";
-    navigate(DASHBOARD_PATH_BY_ROLE[role] ?? "/");
+    // Route through the index redirect rather than a hardcoded per-role path: it lands on
+    // whichever tab is actually enabled, which survives the Host changing the matrix defaults.
+    navigate("/superadmin");
   };
 
   return (

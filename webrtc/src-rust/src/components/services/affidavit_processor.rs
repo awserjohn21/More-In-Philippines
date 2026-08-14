@@ -8,8 +8,8 @@ use sqlx::PgPool;
 use tokio_util::sync::CancellationToken;
 use tracing::{error, info, warn};
 
-use super::screening_inference::InferenceClient;
 use super::affidavit_inference::run_affidavit_screening;
+use super::screening_inference::InferenceClient;
 
 const POLL_MS:             u64 = 2_000;
 const TIMEOUT_SECS:        u64 = 240;
@@ -18,9 +18,9 @@ const MAX_REQUEUE_ATTEMPTS: i32 = 3;
 
 #[derive(sqlx::FromRow)]
 struct AffidavitRow {
-    id:            i64,
+    id: i64,
     affidavit_key: String,
-    full_name:     String,
+    full_name: String,
 }
 
 #[derive(sqlx::FromRow)]
@@ -77,11 +77,17 @@ pub fn start_affidavit_worker<C: InferenceClient + 'static>(
     shutdown: CancellationToken,
 ) -> tokio::task::JoinHandle<()> {
     let poll_ms = std::env::var("AFFIDAVIT_WORKER_POLL_MS")
-        .ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(POLL_MS);
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(POLL_MS);
     let timeout_secs = std::env::var("AFFIDAVIT_INFERENCE_TIMEOUT_SECS")
-        .ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(TIMEOUT_SECS);
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(TIMEOUT_SECS);
     let max_concurrency = std::env::var("AFFIDAVIT_MAX_CONCURRENCY")
-        .ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(MAX_CONCURRENCY);
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(MAX_CONCURRENCY);
 
     tokio::spawn(async move {
         worker_loop(pool, client, poll_ms, timeout_secs, max_concurrency, shutdown).await;
@@ -89,21 +95,24 @@ pub fn start_affidavit_worker<C: InferenceClient + 'static>(
 }
 
 async fn worker_loop<C: InferenceClient + 'static>(
-    pool:            PgPool,
-    client:          Arc<C>,
-    poll_ms:         u64,
-    timeout_secs:    u64,
+    pool: PgPool,
+    client: Arc<C>,
+    poll_ms: u64,
+    timeout_secs: u64,
     max_concurrency: u32,
     shutdown:        CancellationToken,
 ) {
-    info!("[affidavit] worker started (poll={}ms, timeout={}s, concurrency={})",
-          poll_ms, timeout_secs, max_concurrency);
+    info!(
+        "[affidavit] worker started (poll={}ms, timeout={}s, concurrency={})",
+        poll_ms, timeout_secs, max_concurrency
+    );
     loop {
         if shutdown.is_cancelled() {
             info!("[affidavit] shutdown requested — worker exiting (no in-flight submission to drain)");
             break;
         }
         match dequeue_and_process(&pool, &client, timeout_secs, max_concurrency).await {
+
             // dequeue_and_process awaits every spawned job to completion before returning,
             // so reaching here means nothing is in flight — safe to sleep/re-check or exit.
             Ok(0) => {
@@ -131,9 +140,9 @@ async fn worker_loop<C: InferenceClient + 'static>(
 }
 
 async fn dequeue_and_process<C: InferenceClient + 'static>(
-    pool:            &PgPool,
-    client:          &Arc<C>,
-    timeout_secs:    u64,
+    pool: &PgPool,
+    client: &Arc<C>,
+    timeout_secs: u64,
     max_concurrency: u32,
 ) -> Result<u32, sqlx::Error> {
     let rows: Vec<AffidavitRow> = sqlx::query_as(
@@ -148,28 +157,40 @@ async fn dequeue_and_process<C: InferenceClient + 'static>(
     .fetch_all(pool)
     .await?;
 
-    if rows.is_empty() { return Ok(0); }
+    if rows.is_empty() {
+        return Ok(0);
+    }
     let count = rows.len() as u32;
 
     let mut handles = Vec::with_capacity(rows.len());
     for row in rows {
-        let pool_c   = pool.clone();
+        let pool_c = pool.clone();
         let client_c = Arc::clone(client);
         handles.push(tokio::spawn(async move {
-            process_one(pool_c, client_c, row.id, row.affidavit_key, row.full_name, timeout_secs).await;
+            process_one(
+                pool_c,
+                client_c,
+                row.id,
+                row.affidavit_key,
+                row.full_name,
+                timeout_secs,
+            )
+            .await;
         }));
     }
-    for h in handles { let _ = h.await; }
+    for h in handles {
+        let _ = h.await;
+    }
     Ok(count)
 }
 
 async fn process_one<C: InferenceClient>(
-    pool:          PgPool,
-    client:        Arc<C>,
-    id:            i64,
+    pool: PgPool,
+    client: Arc<C>,
+    id: i64,
     affidavit_key: String,
-    full_name:     String,
-    timeout_secs:  u64,
+    full_name: String,
+    timeout_secs: u64,
 ) {
     // Write processing_state = 'running' and pre-populate compliance_fields with all
     // 9 fields set to JSON null. The frontend polls this and renders an amber "Checking…"
@@ -283,14 +304,16 @@ async fn mark_failed(pool: &PgPool, id: i64, cause: &str) {
     .execute(pool)
     .await;
 
-    if let Err(e) = res { error!("[affidavit] id={id} mark_failed DB error: {e}"); }
+    if let Err(e) = res {
+        error!("[affidavit] id={id} mark_failed DB error: {e}");
+    }
 }
 
 fn sanitize_label(raw: &str) -> String {
     match raw.trim() {
-        "affidavit_compliant"     => "affidavit_compliant".into(),
+        "affidavit_compliant" => "affidavit_compliant".into(),
         "affidavit_non_compliant" => "affidavit_non_compliant".into(),
-        "affidavit_unreadable"    => "affidavit_unreadable".into(),
-        _                         => "unknown".into(),
+        "affidavit_unreadable" => "affidavit_unreadable".into(),
+        _ => "unknown".into(),
     }
 }

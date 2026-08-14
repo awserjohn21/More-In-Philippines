@@ -16,6 +16,7 @@ tokio = { version = "1", features = ["full"] }
 rand = "0.8"
 env_logger = "0.11"
 urlencoding = "2.1"
+url = "2"
 bech32 = "0.9"
 regex = "1.12.2"
 chrono = { version = "0.4", features = ["serde"] }
@@ -28,3 +29,6 @@ sqlx = { version = "0.7", features = ["runtime-tokio-native-tls", "postgres", "m
 thiserror = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
+nwc = "0.35"
+nostr-sdk = { version = "0.30", default-features = false, features = ["nip57"] }
+jsonwebtoken = { version = "11.0.0", default-features = false, features = ["rust_crypto"] }
