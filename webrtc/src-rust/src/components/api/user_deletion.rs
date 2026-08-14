@@ -173,7 +173,8 @@ pub async fn delete_user_cascade(
     })?;
 
     if split_payment_sessions_exists {
-        sqlx::query!("DELETE FROM split_payment_sessions WHERE lawyer_id = $1", user_id)
+        sqlx::query("DELETE FROM split_payment_sessions WHERE lawyer_id = $1")
+        .bind(user_id)
         .execute(&mut **tx)
         .await
         .map_err(|e| {
