@@ -1541,6 +1541,101 @@ pub async fn probe_nwc(req: HttpRequest, body: web::Json<serde_json::Value>) -> 
     }
 }
 
+/// PROBE WALLET MATCH — save-time consistency check for whether a lawyer's NWC
+/// connection actually controls the same wallet as their lightning address. Chains
+/// `probe_lnurl` and `probe_nwc`'s underlying calls: mint a disposable invoice via the
+/// lud16 address, then ask the NWC wallet if it recognizes that exact invoice. `Ok(_)`
+/// either way (settled or not — it's never actually paid) means the SAME wallet minted
+/// it; `Err` means either a genuine mismatch or a transient NWC problem (relay hiccup,
+/// wrong scope, wallet down) — nwc_lookup_invoice can't cleanly distinguish those, so
+/// this is always a non-blocking, advisory 200 response, same shape as its siblings —
+/// never gates the actual Save.
+#[post("/probe-wallet-match")]
+pub async fn probe_wallet_match(
+    req: HttpRequest,
+    config: web::Data<Config>,
+    body: web::Json<serde_json::Value>,
+) -> impl Responder {
+    if let Err(e) = crate::auth::check_auth_bearer(&req) {
+        return e.error_response();
+    }
+
+    let address = body
+        .get("lightning_contact")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let connection = body
+        .get("nwc_connection")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let amount_sats: i32 = body
+        .get("amount_sats")
+        .and_then(|v| v.as_i64())
+        .filter(|a| *a > 0)
+        .unwrap_or(1000) as i32;
+
+    if address.is_empty() || connection.is_empty() {
+        return HttpResponse::Ok().json(json!({
+            "matches": false,
+            "stage": None::<String>,
+            "reason": "Both a lightning address and an NWC connection are required to test.",
+        }));
+    }
+
+    // Stage 1: mint a disposable invoice via the lud16 address — same call probe_lnurl
+    // already makes, zap_recipient: None since this is a probe, not a real booking. Also
+    // surfaces "amount outside LNURL limits" at save-time instead of only at booking-time.
+    let inv = match btcpay_service::lnurl_request_invoice(
+        &config.http_client,
+        &address,
+        amount_sats,
+        None,
+    )
+    .await
+    {
+        Ok(inv) => inv,
+        Err(e) => {
+            return HttpResponse::Ok().json(json!({
+                "matches": false,
+                "stage": "lnurl",
+                "reason": "Your lightning address couldn't mint a test invoice — fix that first.",
+                "detail": e,
+            }))
+        }
+    };
+
+    let payment_hash = match Invoice::from_str(&inv.pr) {
+        Ok(parsed) => parsed.payment_hash().to_string(),
+        Err(e) => {
+            return HttpResponse::Ok().json(json!({
+                "matches": false,
+                "stage": "lnurl",
+                "reason": "Got an invoice back, but couldn't parse it.",
+                "detail": e.to_string(),
+            }))
+        }
+    };
+
+    // Stage 2: ask the NWC wallet if it recognizes that exact invoice.
+    match nwc_service::nwc_lookup_invoice(&connection, &payment_hash).await {
+        Ok(_) => HttpResponse::Ok().json(json!({
+            "matches": true,
+            "stage": None::<String>,
+            "reason": None::<String>,
+        })),
+        Err(e) => HttpResponse::Ok().json(json!({
+            "matches": false,
+            "stage": "nwc",
+            "reason": "This NWC connection doesn't appear to recognize invoices from your lightning address — double-check they're the same wallet.",
+            "detail": e,
+        })),
+    }
+}
+
 /// CONFIRM OFFER PAYMENT — best-effort confirmation for a client who paid via the
 /// lawyer's BOLT12 offer instead of the invoice's own BOLT11. Unlike every other tier,
 /// there is no payment_hash to key on here: paying a BOLT12 offer makes the CLIENT's
