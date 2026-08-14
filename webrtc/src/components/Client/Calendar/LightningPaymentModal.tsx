@@ -8,6 +8,9 @@ import {
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import RefreshIcon from "@mui/icons-material/Refresh";
 import UploadFileIcon from "@mui/icons-material/UploadFile";
+import ImageIcon from "@mui/icons-material/Image";
+import PictureAsPdfIcon from "@mui/icons-material/PictureAsPdf";
+import InsertDriveFileIcon from "@mui/icons-material/InsertDriveFile";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import api from "../../Utils/apiClient";
@@ -17,6 +20,29 @@ import { paywallFetch } from "../../Utils/paywallClient";
 interface PresignedUploadResponse {
   upload_url: string;
   file_key: string;
+}
+
+function fileTypeIcon(fileType: string) {
+  if (fileType === "application/pdf") return <PictureAsPdfIcon color="action" />;
+  if (fileType.startsWith("image/")) return <ImageIcon color="action" />;
+  return <InsertDriveFileIcon color="action" />;
+}
+
+/** Read-only horizontal preview of the currently-selected proof file: an icon for its
+ * type plus its name, or "No file selected". Does not open the file picker itself —
+ * pair it with the existing upload Button. */
+function ProofFilePreview({ file, uploading }: { file: File | null; uploading: boolean }) {
+  return (
+    <Box sx={{
+      display: "flex", alignItems: "center", gap: 1.5, px: 1.5, py: 3,
+      border: 1, borderColor: "divider", borderRadius: 1,
+    }}>
+      {uploading ? <CircularProgress size={20} /> : file ? fileTypeIcon(file.type) : <UploadFileIcon color="disabled" sx={{ fontSize: 3}} />}
+      <Typography variant="body2" color={file ? "text.primary" : "text.secondary"} noWrap sx={{ flexGrow: 1, minWidth: 0 }}>
+        {uploading ? "Uploading…" : file ? file.name : "No file selected"}
+      </Typography>
+    </Box>
+  );
 }
 
 /** Uploads a payment-proof screenshot via the presigned upload flow — always goes to
@@ -29,7 +55,7 @@ async function uploadPaymentProof(file: File): Promise<string> {
 }
 
 
-interface LightningInvoiceResponse {
+export interface LightningInvoiceResponse {
   id: number;
   checkout_url: string,
   bolt11: string,
@@ -65,7 +91,14 @@ interface LightningInvoiceResponse {
 
 export interface Props {
   lawyerId: string;
-  onInvoiceCreated: (invoiceId: number, paymentMethod: string, lightningPaymentHash: string) => void, // parent persists pendingPayment with this id
+  // When set, reopens directly into this cached invoice (from a prior generate-invoice
+  // call) instead of minting a new one — generate-invoice has no lookup-by-id, so a
+  // page reload must resume from what was already persisted, not re-fetch.
+  resumeInvoice?: { invoice: LightningInvoiceResponse; viewMode?: "bolt12" | "bolt11" | "zap" };
+  // Fires whenever the invoice/bolt11/bolt12/zap sub-view changes, so the parent can
+  // persist it — a reload should resume into the same sub-view the client left off on.
+  onViewModeChange?: (mode: "bolt12" | "bolt11" | "zap") => void;
+  onInvoiceCreated: (invoiceId: number, paymentMethod: string, lightningPaymentHash: string, invoice: LightningInvoiceResponse) => void, // parent persists pendingPayment with this id
   onPaid: (invoiceId: number) => void;            // → parent switches to 'return' view
   // Alternative to onPaid for lud16_manual_confirm: fires once a payment-proof screenshot
   // has uploaded successfully. Parent still switches to 'return' view, but the booking
@@ -84,7 +117,7 @@ const POLL_MS = 4000;
 
 /** Modal for booking a slot: Lightning invoice (QR/verify) or Pro Bono code; fetches user, invoice, validates and books. */
 export default function LightningPaymentModal({
-  lawyerId, onInvoiceCreated, onPaid, onProofSubmitted, onOfferPaid, onError, onBack,
+  lawyerId, resumeInvoice, onViewModeChange, onInvoiceCreated, onPaid, onProofSubmitted, onOfferPaid, onError, onBack,
 }: Props ) {
   const [inv, setInv] = useState<LightningInvoiceResponse | null>(null);
   const [copied, setCopied] = useState(false);
@@ -93,6 +126,7 @@ export default function LightningPaymentModal({
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const [uploadingProof, setUploadingProof] = useState(false);
   const [proofError, setProofError] = useState<string | null>(null);
+  const [proofFile, setProofFile] = useState<File | null>(null);
   const [offerCopied, setOfferCopied] = useState(false);
   const [checkingOffer, setCheckingOffer] = useState(false);
   const [offerError, setOfferError] = useState<string | null>(null);
@@ -120,6 +154,18 @@ export default function LightningPaymentModal({
     let cancelled = false;
     (async () => {
       try {
+        // Resuming a reload: reopen against the invoice already cached in pendingPayment,
+        // never re-mint one — generate-invoice has no lookup-by-id, so calling it again
+        // here would create a brand-new, unrelated invoice.
+        if (resumeInvoice) {
+          const data = resumeInvoice.invoice;
+          setInv(data);
+          setViewMode(resumeInvoice.viewMode ?? (!data.bolt11 && !data.bolt12_offer && data.external_zap_url ? "zap" : "bolt12"));
+          if (data.bolt11 || data.address) {
+            pollRef.current = setInterval(() => checkOnce(data.id).catch(() => {}), POLL_MS);
+          }
+          return;
+        }
         // Dedupe: create the request once; both StrictMode invocations await it.
         if (!invoiceReqRef.current) {
           invoiceReqRef.current = (async () => {
@@ -135,7 +181,7 @@ export default function LightningPaymentModal({
         // (if the lawyer's lud16 address has one) is the only option left, so load
         // straight into it instead of a bolt11/bolt12 view that has nothing to show.
         if (!data.bolt11 && !data.bolt12_offer && data.external_zap_url) setViewMode("zap");
-        onInvoiceCreated(data.id, data.payment_method, data.lightning_payment_hash);   // let parent persist booking context + this id
+        onInvoiceCreated(data.id, data.payment_method, data.lightning_payment_hash, data);   // let parent persist booking context + this id
         // Nothing to auto-poll when there's no bolt11/address at all (external_zap_only).
         if (data.bolt11 || data.address) {
           pollRef.current = setInterval(() => checkOnce(data.id).catch(() => {}), POLL_MS);
@@ -146,7 +192,25 @@ export default function LightningPaymentModal({
       }
     })();
     return () => { cancelled = true; stopPoll(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lawyerId, checkOnce, onError, onInvoiceCreated]);
+
+  // Report sub-view changes so the parent can persist which one to resume into.
+  useEffect(() => { onViewModeChange?.(viewMode); }, [viewMode, onViewModeChange]);
+
+  // Resuming into BOLT12: unlike bolt11/bolt12's own poll, a BOLT12-offer payment is
+  // never auto-detected — even in the normal, non-reload flow the client has to click
+  // "I've paid via the offer — check now" themselves. On resume, try it once
+  // automatically so a reload doesn't cost the client a payment they already made and
+  // just hadn't clicked to confirm yet.
+  const autoOfferCheckRef = useRef(false);
+  useEffect(() => {
+    if (!resumeInvoice || !inv || autoOfferCheckRef.current) return;
+    if (viewMode !== "bolt12" || !inv.bolt12_offer) return;
+    autoOfferCheckRef.current = true;
+    void confirmOfferPayment();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resumeInvoice, inv, viewMode]);
 
   const manualCheck = async () => {
     if (!inv) return;
@@ -211,6 +275,7 @@ export default function LightningPaymentModal({
     const file = e.target.files?.[0];
     e.target.value = ""; // allow re-selecting the same file later
     if (!inv || !file) return;
+    setProofFile(file);
     setUploadingProof(true);
     setProofError(null);
     try {
@@ -322,21 +387,22 @@ export default function LightningPaymentModal({
           Open {inv.external_zap_provider} to pay
         </Button>
 
-        <Divider>or</Divider>
-
+        <Divider></Divider>
+        <Typography variant="subtitle1"><strong>Payment Proof</strong></Typography>
         {proofError && <Alert severity="error">{proofError}</Alert>}
+        <ProofFilePreview file={proofFile} uploading={uploadingProof} />
         <Button variant="outlined" color="warning" component="label" disabled={uploadingProof}
           startIcon={uploadingProof ? <CircularProgress size={16} color="inherit" /> : <UploadFileIcon />}>
-          {uploadingProof ? "Uploading…" : "Upload payment screenshot"}
+          {uploadingProof ? "Uploading…" : proofFile ? "Change payment screenshot" : "Upload payment screenshot"}
           <input type="file" accept="image/*" hidden onChange={handleProofFileChange} />
         </Button>
 
         {Boolean(inv.bolt11 || hasBolt12) && (
           <>
             <Divider>or</Divider>
-            <Button variant="text" color="inherit" size="small"
+            <Button variant="outlined" color="inherit" size="small"
               onClick={() => setViewMode(hasBolt12 ? "bolt12" : "bolt11")}>
-              Back to invoice payment
+              Pay with invoice payment instead
             </Button>
           </>
         )}
@@ -450,11 +516,12 @@ export default function LightningPaymentModal({
               and confirm your booking.
             </Alert>
             {proofError && <Alert severity="error">{proofError}</Alert>}
-            <Button variant="outlined" color="warning" component="label" disabled={uploadingProof}
-              startIcon={uploadingProof ? <CircularProgress size={16} color="inherit" /> : <UploadFileIcon />}>
-              {uploadingProof ? "Uploading…" : "Upload payment screenshot"}
-              <input type="file" accept="image/*" hidden onChange={handleProofFileChange} />
-            </Button>
+            <ProofFilePreview file={proofFile} uploading={uploadingProof} />
+        <Button variant="outlined" color="warning" component="label" disabled={uploadingProof}
+          startIcon={uploadingProof ? <CircularProgress size={16} color="inherit" /> : <UploadFileIcon />}>
+          {uploadingProof ? "Uploading…" : proofFile ? "Change payment screenshot" : "Upload payment screenshot"}
+          <input type="file" accept="image/*" hidden onChange={handleProofFileChange} />
+        </Button>
           </>
         ) : (
           <>
@@ -491,18 +558,17 @@ export default function LightningPaymentModal({
         {hasBolt12 && (
           <>
             <Divider>or</Divider>
-            <Button variant="text" color="inherit" size="small"
+            <Button variant="outlined" color="inherit" size="small"
               onClick={() => setViewMode(showBolt12 ? "bolt11" : "bolt12")}>
-              {showBolt12 ? "Not working? Pay with BOLT11 instead" : "Back to BOLT12 offer"}
+              {showBolt12 ? "Not Working? Pay with BOLT11 instead" : "Back to BOLT12 offer"}
             </Button>
           </>
         )}
 
         {hasZap && (
           <>
-            <Divider>or</Divider>
-            <Button variant="text" color="inherit" size="small" onClick={() => setViewMode("zap")}>
-              Or pay via {inv.external_zap_provider} instead
+            <Button variant="contained" color="warning" size="small" onClick={() => setViewMode("zap")}>
+              pay manually via {inv.external_zap_provider} zap instead
             </Button>
           </>
         )}

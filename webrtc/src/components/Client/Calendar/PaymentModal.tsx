@@ -17,9 +17,9 @@ import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import ErrorIcon from "@mui/icons-material/Error";
 import api from "../../Utils/apiClient";
 import { paywallFetch } from "../../Utils/paywallClient";
-import { PendingPayment, persistPendingPayment, updatePendingPayment, clearPendingPayment, type PaymentMethod } from "./pendingPayment";
+import { PendingPayment, persistPendingPayment, updatePendingPayment, clearPendingPayment, isLightningResumable, type PaymentMethod } from "./pendingPayment";
 import { notifyLawyer, bookingDmBody } from "./notifyLawyer";
-import LightningPaymentModal from "./LightningPaymentModal";
+import LightningPaymentModal, { type LightningInvoiceResponse } from "./LightningPaymentModal";
 import PaymentReturnView from "./PaymentReturnView";
 
 
@@ -199,8 +199,23 @@ export default function PaymentModal({
             startOnchainPoll(resume.invoiceId);   // re-watch the same payment; no new one, no new tab
             return () => stopOnchainPoll();
         }
-        // Lightning: the QR can't be rebuilt (5-min TTL, row deleted on expiry, no bolt11
-        // endpoint), so go straight to settle-or-expire.
+        // Lightning with a cached invoice: reopen straight into it, same as onchain above
+        // — reusing the already-cached invoice, never calling reserve_slot/generate-invoice
+        // again. Applies to every sub-tier (bolt11/bolt12/zap/manual-confirm), not just the
+        // ones that can never auto-resolve — a dropped record leaves the hold intact but no
+        // UI left to finish paying or manually re-check a BOLT12-offer match.
+        if (resume.method === "lightning" && isLightningResumable(resume)) {
+            setIsProBono(false); setIsOnchain(false);
+            lightningMetaRef.current = {
+                paymentTier: resume.paymentTier,
+                lightningPaymentHash: resume.lightningPaymentHash,
+                paymentProofKey: resume.paymentProofKey,
+            };
+            setStep("lightning");
+            return;
+        }
+        // No cached invoice to resume against (legacy record, or caching failed) — nothing
+        // to render, so go straight to settle-or-expire.
         setReturnCtx(resume); setStep("return");
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [isOpen, resume]);
@@ -393,12 +408,19 @@ export default function PaymentModal({
         };
 
     // LIGHTNING: persist for resume when the invoice id arrives, then on paid → return view
-    const onLightningInvoice = (invoiceId: number, paymentMethod: string, lightningPaymentHash: string) => {
+    const onLightningInvoice = (invoiceId: number, paymentMethod: string, lightningPaymentHash: string, invoice: LightningInvoiceResponse) => {
         lightningMetaRef.current = {
             paymentTier: paymentMethod,
             lightningPaymentHash: lightningPaymentHash || undefined,
         };
-        persistPendingPayment(buildCtx('lightning', invoiceId));
+        persistPendingPayment({ ...buildCtx('lightning', invoiceId), lightningInvoice: invoice });
+    };
+
+    // Cache which sub-view (invoice vs. external zap page) the client is on, so a reload
+    // resumes into the same one — e.g. switching back via "Pay with invoice payment
+    // instead" means the next reload resumes into the invoice view again, not zap.
+    const onLightningViewModeChange = (mode: "bolt12" | "bolt11" | "zap") => {
+        updatePendingPayment(lawyerId, { viewMode: mode });
     };
 
     const onLightningPaid = (invoiceId: number) => { confirmedRef.current = true; setReturnCtx(buildCtx('lightning', invoiceId)); setStep('return'); };
@@ -732,6 +754,12 @@ export default function PaymentModal({
             {step === "lightning" && (
             <LightningPaymentModal
                 lawyerId={lawyerId}
+                resumeInvoice={
+                    resume?.method === "lightning" && isLightningResumable(resume) && resume.lightningInvoice
+                        ? { invoice: resume.lightningInvoice, viewMode: resume.viewMode }
+                        : undefined
+                }
+                onViewModeChange={onLightningViewModeChange}
                 onInvoiceCreated={onLightningInvoice}
                 onPaid={onLightningPaid}
                 onProofSubmitted={onLightningProofSubmitted}
