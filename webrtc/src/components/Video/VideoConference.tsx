@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useParams } from "react-router-dom";
 import Peer from "peerjs";
 import { v4 as uuidv4 } from "uuid";
@@ -80,6 +81,20 @@ interface VideoChatProps {
   /** Control-bar buttons for the room panel, owned by SessionPage. */
   onOpenPanel?: (tab: "chat" | "people") => void;
   panelUnreadCount?: number;
+  /** Band-3 element of SessionPage's 3-band shell. When set, the controls bar
+   *  renders into it through a portal instead of sitting inline under the video
+   *  column — that yields the spec's real full-width control band without lifting
+   *  mic/cam/share/hand/layout state (~15 values) out of this component, which is
+   *  the interface change the plan flagged as the expensive part. React context
+   *  and event bubbling both follow portals, so behaviour is unchanged. */
+  controlsContainer?: HTMLElement | null;
+}
+
+/** Renders the controls bar into the shell's control band when one exists, and
+ *  inline (the pre-band card treatment) when it does not — e.g. during lobby,
+ *  before SessionPage mounts the band. */
+function ControlsHost({ container, children }: { container?: HTMLElement | null; children: React.ReactNode }) {
+  return container ? createPortal(children, container) : <>{children}</>;
 }
 
 /** Snapshot of the roster-relevant state VideoConference owns, mirrored out so
@@ -287,6 +302,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
   onRemoteDocPresented,
   onOpenPanel,
   panelUnreadCount = 0,
+  controlsContainer,
 }) => {
   const theme = useTheme();
   const { room } = useParams();
@@ -1722,10 +1738,14 @@ const VideoChat: React.FC<VideoChatProps> = ({
       )}
 
       {/* ── Controls bar ───────────────────────────────────────── */}
+      <ControlsHost container={controlsContainer}>
       <Box sx={{
         display: "flex", alignItems: "center", flexWrap: { xs: "wrap", sm: "nowrap" }, gap: 1,
-        bgcolor: "background.paper", borderRadius: 2, py: { xs: 1.5, sm: 1 }, px: { xs: 2, sm: 1.5 },
-        boxShadow: "0 2px 12px rgba(0,0,0,0.06)",
+        // In the shell band it fills the band and lets the band own the chrome;
+        // standalone it keeps the original card so the lobby view is unchanged.
+        ...(controlsContainer
+          ? { width: "100%", height: "100%", px: { xs: 2, sm: 3 }, justifyContent: "center" }
+          : { bgcolor: "background.paper", borderRadius: 2, py: { xs: 1.5, sm: 1 }, px: { xs: 2, sm: 1.5 }, boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }),
         "@media (prefers-reduced-motion: reduce)": { transition: "none" },
       }}>
         {/* Elapsed time, sitting with Leave Call / End Session. The value comes from
@@ -1864,6 +1884,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
           </Button>
         )}
       </Box>
+      </ControlsHost>
 
       {/* Participant roster now lives in the room panel's People tab
           (SessionPage → RoomPanel → ParticipantRoster); this component mirrors

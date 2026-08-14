@@ -101,6 +101,9 @@ function SessionPage() {
   const clearYjsContent = useQuillState((state) => state.clearYjsContent);
 
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  /** Band 3 of the shell. Held in state (not a ref) so VideoConference re-renders
+   *  once the node exists and its portal can target it. */
+  const [controlsBand, setControlsBand] = useState<HTMLElement | null>(null);
   const isInCall =
     !showModal &&
     !isCheckingCapacity &&
@@ -602,9 +605,30 @@ function SessionPage() {
                 onRemoteDocPresented={setPresentedDoc}
                 panelUnreadCount={chatUnread}
                 onOpenPanel={(tab) => { setPanelTab(tab); setIsChatOpen(true); }}
+                controlsContainer={controlsBand}
               />
             </Box>
           </Box>
+
+          {/* ── Band 3: control bar (82px) ────────────────────────── */}
+          {/* Gated on isInCall, not just the shell's own condition: the shell also
+              renders during waiting/denied/full, and without this the band would
+              mount (and claim 82px) behind the lobby overlay. When it is absent
+              VideoConference falls back to rendering its bar inline, as before. */}
+          {isInCall && (
+            <Box
+              ref={setControlsBand}
+              sx={{
+                height: 82,
+                flexShrink: 0,
+                display: "flex",
+                alignItems: "center",
+                bgcolor: "background.paper",
+                borderTop: "1px solid",
+                borderColor: "divider",
+              }}
+            />
+          )}
         </Box>
       )}
 
