@@ -1744,27 +1744,34 @@ const VideoChat: React.FC<VideoChatProps> = ({
         // In the shell band it fills the band and lets the band own the chrome;
         // standalone it keeps the original card so the lobby view is unchanged.
         ...(controlsContainer
-          ? { width: "100%", height: "100%", px: { xs: 2, sm: 3 }, justifyContent: "center" }
+          ? { width: "100%", height: "100%", px: { xs: 2, sm: 3 } }
           : { bgcolor: "background.paper", borderRadius: 2, py: { xs: 1.5, sm: 1 }, px: { xs: 2, sm: 1.5 }, boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }),
         "@media (prefers-reduced-motion: reduce)": { transition: "none" },
       }}>
-        {/* Elapsed time, sitting with Leave Call / End Session. The value comes from
-            SessionPage so this and the header band can never disagree. */}
-        {elapsedSeconds !== undefined && (
-          <Typography
-            variant="caption"
-            sx={{
-              color: "text.secondary", fontWeight: 600,
-              mr: { xs: 0, sm: "auto" },
-              fontVariantNumeric: "tabular-nums", minWidth: "3ch",
-            }}
-          >
-            {formatElapsed(elapsedSeconds)}
-          </Typography>
-        )}
+        {/* Three equal zones (left timer / centre controls / right actions). The
+            side zones are both flex:1, so the centre group lands dead-centre in the
+            bar no matter how wide either side is — which is what keeps the lawyer's
+            bar reading identically to the client's despite the extra End Session
+            button. Previously the icons were pushed left by whatever sat to their
+            right, so the two roles saw visibly different control layouts. */}
+        <Box sx={{ display: "flex", alignItems: "center", flex: { sm: 1 }, minWidth: 0 }}>
+          {/* Elapsed time. The value comes from SessionPage so this and the header
+              band can never disagree. */}
+          {elapsedSeconds !== undefined && (
+            <Typography
+              variant="caption"
+              sx={{
+                color: "text.secondary", fontWeight: 600,
+                fontVariantNumeric: "tabular-nums", minWidth: "3ch",
+              }}
+            >
+              {formatElapsed(elapsedSeconds)}
+            </Typography>
+          )}
+        </Box>
 
         {/* Icon buttons + quality dot — flex:1 on mobile spreads them evenly (Fitts's Law). */}
-        <Box sx={{ display: "flex", gap: 1, alignItems: "center", flex: { xs: 1, sm: 0 }, justifyContent: { xs: "space-around", sm: "flex-start" } }}>
+        <Box sx={{ display: "flex", gap: 1, alignItems: "center", flex: { xs: 1, sm: "0 0 auto" }, justifyContent: { xs: "space-around", sm: "center" } }}>
           <Tooltip title={isMuted ? "Unmute" : "Mute"}>
             <IconButton onClick={toggleMute} size="medium" sx={{ color: isMuted ? "error.main" : "text.primary", bgcolor: isMuted ? "error.light" : "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isMuted ? "error.light" : "action.selected" } }}>
               {isMuted ? <MicOffIcon /> : <MicIcon />}
@@ -1852,13 +1859,20 @@ const VideoChat: React.FC<VideoChatProps> = ({
           )}
         </Box>
 
+        {/* Right zone — session-exit actions. flex:1 mirrors the left zone so the
+            centre group stays centred; both buttons keep their own handlers. */}
+        <Box sx={{
+          display: "flex", alignItems: "center", gap: 1,
+          flex: { sm: 1 }, justifyContent: { sm: "flex-end" },
+          width: { xs: "100%", sm: "auto" }, mt: { xs: 0.5, sm: 0 },
+        }}>
         <Button
           variant="contained" color="error" size="large" startIcon={<CallEndIcon />}
           onClick={async () => {
             const confirmed = await showConfirm("Leave call?", "This will disconnect you from the session.", "Leave Call", "Cancel");
             if (confirmed) onEndCall();
           }}
-          sx={{ width: { xs: "100%", sm: "auto" }, mt: { xs: 0.5, sm: 0 }, ml: { xs: 0, sm: 1 } }}
+          sx={{ width: { xs: "100%", sm: "auto" }, flexShrink: 0 }}
         >
           Leave Call
         </Button>
@@ -1878,11 +1892,12 @@ const VideoChat: React.FC<VideoChatProps> = ({
                 onEndCall();
               }
             }}
-            sx={{ width: { xs: "100%", sm: "auto" }, mt: { xs: 0.5, sm: 0 }, ml: { xs: 0, sm: 0.5 } }}
+            sx={{ width: { xs: "100%", sm: "auto" }, flexShrink: 0 }}
           >
             End Session
           </Button>
         )}
+        </Box>
       </Box>
       </ControlsHost>
 
