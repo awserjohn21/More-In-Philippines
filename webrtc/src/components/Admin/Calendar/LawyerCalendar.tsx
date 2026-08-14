@@ -434,14 +434,14 @@ const LawyerCalendar: React.FC = () => {
     // (capped at maxHeight:360) scrolls on its own now; everything else just grows
     // to its natural content height, and the page scrolls normally if it's tall.
     <Box sx={{ bgcolor: 'background.default', minHeight: '100vh' }}>
-      <Box sx={{ maxWidth: '90rem', mx: 'auto', px: { xs: 2, sm: 3 }, py: { xs: 3, sm: 4 } }}>
-        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3, flexWrap: 'wrap', gap: 2 }}>
+      <Box sx={{ maxWidth: '90rem', mx: 'auto', px: { xs: 2, sm: 3 }, py: { xs: 2, sm: 2.5 } }}>
+        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2, flexWrap: 'wrap', gap: 2 }}>
           <Box>
             <Typography variant="overline" color="text.secondary" sx={{ display: 'block' }}>
               My Calendar
             </Typography>
             <Typography
-              sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontSize: '2.3rem', letterSpacing: '0.03em', color: 'text.primary', lineHeight: 1.15 }}
+              sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontSize: '2rem', letterSpacing: '0.03em', color: 'text.primary', lineHeight: 1.15 }}
             >
               Schedule
             </Typography>
@@ -469,9 +469,9 @@ const LawyerCalendar: React.FC = () => {
             sx={{
               display: 'grid',
               gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1fr) 320px' },
-              gap: 2.75,
+              gap: 2,
               alignItems: 'start',
-              mb: 2,
+              mb: 1.5,
             }}
           >
             <LawyerMonthGrid
@@ -481,7 +481,7 @@ const LawyerCalendar: React.FC = () => {
               onSelectDate={setViewSelectedDate}
               onEventClick={handleEventClick}
             />
-            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.75 }}>
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
               <LawyerDayDetailRail
                 selectedDate={viewSelectedDate}
                 events={events}
