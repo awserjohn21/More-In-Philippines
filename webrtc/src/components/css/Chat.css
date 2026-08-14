@@ -4,6 +4,10 @@
 	   Single source of truth: the panel width, the shell's padding-right, and the
 	   knock-panel offset all derive from it. */
 	--session-chat-width: 320px;
+	/* Band heights of the room shell (SessionPage). The panel belongs to band 2,
+	   so it is inset by these rather than spanning the viewport — see .chat-sidebar. */
+	--session-header-h: 52px;
+	--session-controls-h: 82px;
 }
 
 .session-shell {
@@ -13,11 +17,16 @@
 
 .chat-sidebar {
 	position: fixed;
-	top: 0;
+	/* Inset to band 2 of the shell. This was `top: 0; height: 100vh`, which spanned
+	   the whole viewport and painted over the 52px header band — the "panel leaking
+	   to the top of the page" report — and, once band 3 landed, over the control bar
+	   too. The panel is a body-band surface per the shell spec, not an overlay of
+	   the entire room. */
+	top: var(--session-header-h);
+	bottom: var(--session-controls-h);
 	right: 0;
 	width: var(--session-chat-width);
 	max-width: 100vw;
-	height: 100vh;
 	/* No background here — RoomPanel sets `bgcolor: background.paper` via sx so the
 	   panel follows the room's dark theme. A hardcoded #fff here was a latent
 	   conflict that only stayed invisible because emotion's injected styles happen

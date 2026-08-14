@@ -55,9 +55,11 @@ export default function RoomPanel({
         aria-label="Open panel"
         sx={{
           position: "fixed",
-          top: 0,
+          // Same band-2 inset as the panel itself (see .chat-sidebar) — a rail
+          // spanning the viewport would cover the header and control bands.
+          top: "var(--session-header-h)",
+          bottom: "var(--session-controls-h)",
           right: 0,
-          height: "100vh",
           width: 30,
           zIndex: 1999,
           border: "none",
