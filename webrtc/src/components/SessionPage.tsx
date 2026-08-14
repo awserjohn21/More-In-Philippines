@@ -478,6 +478,7 @@ function SessionPage() {
             activeTab={panelTab}
             onTabChange={setPanelTab}
             onClose={() => setIsChatOpen(false)}
+            onOpen={() => setIsChatOpen(true)}
             unreadCount={chatUnread}
             chatContent={
               <ChatSidebar

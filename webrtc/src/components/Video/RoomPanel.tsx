@@ -9,6 +9,9 @@ interface RoomPanelProps {
   activeTab: RoomPanelTab;
   onTabChange: (tab: RoomPanelTab) => void;
   onClose: () => void;
+  /** Reopens the panel from the collapsed rail. Without it the rail is not
+   *  rendered, and closing hides the panel entirely as before. */
+  onOpen?: () => void;
   /** Chat's existing markup, passed through unchanged — the panel owns where it
    *  renders, not how it looks. Restyling chat is sequenced separately. */
   chatContent: React.ReactNode;
@@ -32,6 +35,7 @@ export default function RoomPanel({
   activeTab,
   onTabChange,
   onClose,
+  onOpen,
   chatContent,
   docsContent,
   sessionDocs,
@@ -39,6 +43,53 @@ export default function RoomPanel({
   unreadCount = 0,
 }: RoomPanelProps) {
   return (
+    <>
+    {/* Collapsed rail — the reference's 30px `PANEL` tab. Closing the panel leaves
+        this behind rather than hiding the surface entirely, so there is always a
+        visible way back in. Sits under the panel's own z-index so the open panel
+        covers it during the slide transition. */}
+    {!open && onOpen && (
+      <Box
+        component="button"
+        onClick={onOpen}
+        aria-label="Open panel"
+        sx={{
+          position: "fixed",
+          top: 0,
+          right: 0,
+          height: "100vh",
+          width: 30,
+          zIndex: 1999,
+          border: "none",
+          borderLeft: "1px solid",
+          borderColor: "divider",
+          bgcolor: "background.paper",
+          color: "text.secondary",
+          cursor: "pointer",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          p: 0,
+          font: "inherit",
+          "&:hover": { bgcolor: "brand.surface2", color: "text.primary" },
+        }}
+      >
+        <Typography
+          variant="caption"
+          sx={{
+            writingMode: "vertical-rl",
+            transform: "rotate(180deg)",
+            letterSpacing: "0.28em",
+            fontSize: "0.62rem",
+            textTransform: "uppercase",
+          }}
+        >
+          Panel
+          {unreadCount > 0 && ` · ${unreadCount > 99 ? "99+" : unreadCount}`}
+        </Typography>
+      </Box>
+    )}
+
     <Box
       className={`chat-sidebar ${open ? "open" : ""}`}
       sx={{
@@ -120,5 +171,6 @@ export default function RoomPanel({
         </Box>
       )}
     </Box>
+    </>
   );
 }
