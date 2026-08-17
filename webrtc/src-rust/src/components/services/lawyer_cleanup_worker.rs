@@ -113,8 +113,6 @@ async fn sweep(pool: &PgPool, inactive_days: i64) -> Result<usize, sqlx::Error> 
         SELECT u.id FROM users u
          WHERE u.is_lawyer = true
            AND u.is_super_admin = false
-           AND u.is_tech_admin = false
-           AND u.is_head_tech_admin = false
            AND u.is_paralegal = false
            AND u.previously_approved = false
            AND u.approval_status IN ('pending', 'rejected')
@@ -191,8 +189,6 @@ async fn sweep(pool: &PgPool, inactive_days: i64) -> Result<usize, sqlx::Error> 
              WHERE u.id = $1
                AND u.is_lawyer = true
                AND u.is_super_admin = false
-               AND u.is_tech_admin = false
-               AND u.is_head_tech_admin = false
                AND u.is_paralegal = false
                AND u.previously_approved = false
                AND u.approval_status IN ('pending', 'rejected')
@@ -291,8 +287,6 @@ async fn reserve_breaker_budget(
         SELECT COUNT(*) as "count!" FROM users u
          WHERE u.is_lawyer = true
            AND u.is_super_admin = false
-           AND u.is_tech_admin = false
-           AND u.is_head_tech_admin = false
            AND u.is_paralegal = false
            AND u.previously_approved = false
            AND u.approval_status IN ('pending', 'rejected')

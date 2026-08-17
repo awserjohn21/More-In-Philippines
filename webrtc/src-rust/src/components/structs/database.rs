@@ -1,4 +1,3 @@
-use crate::components::structs::auth::LawyerInfo;
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 

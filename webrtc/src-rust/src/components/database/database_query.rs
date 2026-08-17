@@ -1,15 +1,13 @@
 use actix_web::{web, HttpRequest, HttpResponse, Responder};
-use serde::Deserialize;
-
 use crate::components::authentication::calendar_task_guard::{
     authorize_calendar_event_edit, validate_assignee_is_paralegal, CalendarEventOwnership,
 };
 use crate::components::authentication::global_auth::{check_auth_bearer, claims_from_req};
 use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
-use crate::components::structs::auth::{Claims, LawyerInfo, LawyerWithSpecialization, UserInfo};
+use crate::components::structs::auth::{LawyerInfo, LawyerWithSpecialization, UserInfo};
 use crate::components::structs::database::{
-    AdminCalendarEvent, AdminCalendarEventsQuery, CalendarSlot, LawyerNpub, LawyerTimeSlot,
+    AdminCalendarEvent, AdminCalendarEventsQuery, LawyerNpub, LawyerTimeSlot,
     LawyerTimeSlotWithNpub, NewAdminEventRequest, NewBookedSlot, NewTaskAssignmentRequest,
     NewUnavailableSlot, ProBonoDocs, RoomInfo, TaskStatusUpdateRequest, UpdateSlotRequest,
 };

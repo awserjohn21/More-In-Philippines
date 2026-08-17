@@ -28,64 +28,45 @@ use crate::components::structs::auth::ChallengeStore;
 use crate::components::websockets::chat::{ws_dm, ChatManager};
 use crate::components::websockets::video_conference::{
     get_room_occupancy, reconcile_room_presence_on_startup, ws_index, WebSocketManager};
-use crate::components::authentication::global_auth::{get_challenge, logout_user, register_user, verify_bearer, refresh_token, bearer_auth_middleware, jwt_secret};
+use crate::components::authentication::global_auth::{
+    bearer_auth_middleware, get_challenge, logout_user, refresh_token, register_user, verify_bearer,
+};
 use crate::components::authentication::client_auth::verify_login;
-use crate::components::authentication::lawyer_auth::{verify_lawyer_login, promote_user, verify_id, sign_lawyer, require_approved_lawyer_role, require_lawyer_role};
+use crate::components::authentication::lawyer_auth::{
+    promote_user, require_approved_lawyer_role, require_lawyer_role, verify_id, verify_lawyer_login,
+};
 use crate::components::authentication::chat_auth::require_chat_participant;
-use crate::components::authentication::super_admin_auth::{verify_super_admin_login, require_super_admin_role, require_super_admin_or_paralegal};
-use crate::components::authentication::tech_admin_auth::verify_tech_admin_login;
+use crate::components::authentication::super_admin_auth::{
+    require_super_admin_role, verify_super_admin_login,
+};
 use crate::components::authentication::paralegal_auth::verify_paralegal_login;
-use crate::components::api::lawyer_onboarding::{list_pending, get_detail, approve_lawyer, reject_lawyer, delete_lawyer};
-use crate::components::api::tech_admin_onboarding::{
-    list_pending_tech_admins, get_tech_admin_detail, approve_tech_admin, reject_tech_admin,
-    delete_tech_admin, list_tech_admins, set_head_tech_admin,
+use crate::components::authentication::tab_guard::{
+    require_tab_certifications, require_tab_lawyers, require_tab_schedule,
+};
+use crate::components::authentication::unified_auth::verify_unified_login;
+use crate::components::api::lawyer_onboarding::{
+    approve_lawyer, delete_lawyer, get_detail, list_pending, reject_lawyer,
 };
 
 use crate::components::api::account_admin::{
     deactivate_account_admin, delete_account_admin, list_accounts, reactivate_account_admin,
 };
 use crate::components::api::approval_status::{get_approval_status, get_my_approval_status};
-use crate::components::api::badge::get_lawyer_badge;
+use crate::components::api::badge::{get_account_badge, get_lawyer_badge};
 use crate::components::api::user_invites::{
-    create_invite, list_invites, revoke_invite, get_invite, redeem_invite,
+    create_invite, get_invite, list_invites, redeem_invite, revoke_invite,
 };
 use crate::components::api::lawyer_cleanup_settings::{
     get_lawyer_cleanup_status, toggle_lawyer_cleanup,
 };
 use crate::components::api::tab_permissions::{
-    get_tab_permissions, update_tab_permissions, get_my_tab_permissions,
+    get_my_tab_permissions, get_tab_permissions, update_tab_permissions,
 };
 use crate::components::api::audit_logs::list_audit_logs;
-use crate::components::api::badge::{get_account_badge, get_lawyer_badge};
-use crate::components::api::lawyer_onboarding::{
-    approve_lawyer, delete_lawyer, get_detail, list_pending, reject_lawyer,
-};
 use crate::components::api::superadmin_screening::{
     approve_screening, get_screening, list_screenings, reject_screening,
 };
 use crate::components::api::support_tickets::create_ticket;
-use crate::components::api::tab_permissions::{
-    get_my_tab_permissions, get_tab_permissions, update_tab_permissions,
-};
-use crate::components::api::user_invites::{
-    create_invite, get_invite, list_invites, redeem_invite, revoke_invite,
-};
-use crate::components::authentication::chat_auth::require_chat_participant;
-use crate::components::authentication::client_auth::verify_login;
-use crate::components::authentication::global_auth::{
-    bearer_auth_middleware, get_challenge, logout_user, refresh_token, register_user, verify_bearer,
-};
-use crate::components::authentication::lawyer_auth::{
-    promote_user, require_approved_lawyer_role, verify_id, verify_lawyer_login,
-};
-use crate::components::authentication::paralegal_auth::verify_paralegal_login;
-use crate::components::authentication::super_admin_auth::{
-    require_super_admin_role, verify_super_admin_login,
-};
-use crate::components::authentication::tab_guard::{
-    require_tab_certifications, require_tab_lawyers, require_tab_schedule,
-};
-use crate::components::authentication::unified_auth::verify_unified_login;
 
 use crate::components::api::affidavit_screening::{
     create_affidavit_submission, get_affidavit_submission, list_affidavit_submissions,
@@ -96,6 +77,7 @@ use crate::components::api::screening::{
 };
 use crate::components::database::database_admin::{
     approve_request, fetch_approvals, get_data, get_user_info, get_user_room, reject_request,
+    update_payment_settings, update_practice_areas,
 };
 use crate::components::database::database_query::{
     add_booked_slot, add_unavailable_slot, assign_task, cancel_unavailable_slot, confirm_booking,
@@ -106,10 +88,6 @@ use crate::components::database::database_query::{
     get_users_table, join_room, leave_room, log_location, release_slot, reserve_slot,
     store_probono_docs, update_admin_calendar_event, update_task_status, update_unavailable_slot,
 };
-use crate::components::database::database_query::{leave_room, join_room, get_rooms, get_users_table, get_lawyers, log_location, get_lawyer_unavailable_slots, get_my_unavailable_slots, add_unavailable_slot, add_booked_slot, reserve_slot, release_slot, get_user_bookings_from_a_lawyer, update_unavailable_slot, cancel_unavailable_slot, get_my_bookings, get_booking_by_id, confirm_booking, decline_booking, store_probono_docs, get_approved_lawyers_resources, get_all_unavailable_slots};
-use crate::components::database::database_admin::{get_user_room, get_user_info, get_data, fetch_approvals, approve_request, reject_request, update_payment_settings, update_practice_areas};
-use crate::components::api::screening::{create_screening_submission, list_screening_submissions, update_screening_decision};
-use crate::components::api::affidavit_screening::{create_affidavit_submission, list_affidavit_submissions, get_affidavit_submission, update_selfie_key};
 
 use crate::components::api::aws::{
     get_geocode_address, get_pro_bono_upload_url, get_upload_url, sign_url,

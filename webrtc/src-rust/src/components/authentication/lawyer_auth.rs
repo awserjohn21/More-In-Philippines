@@ -1,4 +1,4 @@
-use actix_web::{http::StatusCode, web, HttpMessage, HttpRequest, HttpResponse};
+use actix_web::{http::StatusCode, web, HttpMessage, HttpRequest, HttpResponse, ResponseError};
 
 use bardecoder::default_decoder;
 use base64::{engine::general_purpose, Engine as _};
@@ -8,7 +8,6 @@ use reqwest::Client;
 use scraper::{Html, Selector};
 use serde_json::json;
 use sqlx::PgPool;
-use tracing::{debug, error, warn};
 use std::time::Duration as StdDuration;
 use tracing::{debug, error, warn};
 
@@ -705,191 +704,15 @@ pub async fn verify_id(
 // issuance is now driven entirely server-side from the approval chokepoint
 // (`approve_lawyer` → `services::nostr_badge::publish_lawyer_badge`), where the
 // event is Host-authored and signed with the Host operator key.
-
-// `verify_attribute`, `hash_metadata`, `sign_hash`, and `create_secp` were removed
-// 2026-07-27: dead code orphaned by the `sign_lawyer` removal above — nothing in
-// the codebase called them (confirmed: no route registration, no other caller),
-// and no verifier endpoint has ever consumed their AUTODRAFTER_SECRET-signature
-// check. Badge verification does not need an MIL-Online-hosted endpoint at all —
-// the Nostr layer is verified by checking the event's own signature against the
-// issuing Host's key (see `services::nostr_badge`), not by asking this server.
-/// Derives a bare domain (no scheme, no port, no path) from `FRONTEND_BASE_URL`
-/// for the signed lawyer badge's "Domain:" tag — e.g. `https://autodrafter.com`
-/// becomes `autodrafter.com`. Falls back to the same default host used for
-/// invite-link generation (`user_invites.rs`) when the env var isn't set, so a
-/// local dev run still gets a sensible value instead of a hardcoded placeholder.
-fn frontend_domain() -> String {
-    let base_url = std::env::var("FRONTEND_BASE_URL")
-        .unwrap_or_else(|_| "https://localhost:5173".to_string());
-    base_url
-        .trim_start_matches("https://")
-        .trim_start_matches("http://")
-        .split('/')
-        .next()
-        .unwrap_or("")
-        .split(':')
-        .next()
-        .unwrap_or("")
-        .to_string()
-}
-
-/// Digitally signs lawyer metadata for Nostr.
-///
-/// Hashes the custom metadata, adds attestation and other tags, and sets the event kind to 10777.
-pub async fn sign_lawyer(
-    mut event: web::Json<NostrEventPayload>,
-) -> Result<HttpResponse, ApiError> {
-    // Verify jwt token
-    // let claims = match check_auth(&req) {
-    //     Ok(claims) => claims,
-    //     Err(resp) => return resp, // Unauthorized if token is missing/invalid
-    // };
-
-    debug!(event = ?event, "received event");
-
-    // Add is_lawyer attribute to tags
-    // if let Err(e) = event.add_as_lawyer() {
-    //     return HttpResponse::BadRequest().body(format!("Error adding lawyer metadata: {}", e));
-    // }
-
-    // CustomMetadata for signing the needed properties
-    let mut metadata = event
-        .to_custom_metadata_struct_with_sig()
-        .map_err(|e| {
-            error!(err = %e, "Error converting metadata in sign_lawyer");
-            ApiError::BadRequest("Invalid event metadata structure".into())
-        })?
-        .0;
-
-    let message_digest = hash_metadata(&metadata).map_err(|e| {
-        error!(error = ?e, "error serializing custom metadata");
-        ApiError::Internal("Error serializing custom metadata".into())
-    })?;
-
-    let signature = sign_hash(&message_digest).map_err(|err| {
-        error!(error = %err, "signing failed");
-        ApiError::Internal("Signing failed".into())
-    })?;
-
-    let signature_string = hex::encode(signature.serialize());
-
-    // Add the verified_by tag (npub who verified)
-    metadata.tags.push(vec![
-        "verified_by".to_string(),
-        "npub1q4eg9xkd2mck5wkk90dhwrmw0pqxd503rtqhdak4z9ejjr74sgnsksx0f9".to_string(),
-    ]);
-
-    // Add the is_lawyer tag (verified lawyer)
-    metadata.tags.push(vec![
-        "attr".to_string(),
-        "is_lawyer".to_string(),
-        "true".to_string()
-    ]);
-
-    // Add the domain which it was verified
-    metadata.tags.push(vec![
-        "Domain:".to_string(),
-        frontend_domain(),
-    ]);
-
-    // Add the attestation tag
-    metadata.tags.push(vec![
-        "attestation".to_string(),
-        "autodrafter_signature".to_string(),
-        signature_string,
-    ]);
-
-    // Add the attributes and attestation tags on the event struct
-    event.tags = metadata.tags;
-    event.kind = 10777;
-
-    // Respond to the client
-    Ok(HttpResponse::Ok().json(event))
-}
-
-/// Verifies the attestation signature on a lawyer metadata event.
-///
-/// Checks the signature against the AUTODRAFTER_SECRET's public key.
-pub async fn verify_attribute(
-    _req: HttpRequest,
-    event: web::Json<NostrEventPayload>,
-) -> Result<HttpResponse, ApiError> {
-    let (metadata, signature_string) = event
-        .to_custom_metadata_struct_with_sig()
-        .map_err(|e| {
-            error!(err = %e, "Error converting metadata in verify_attribute.");
-            ApiError::BadRequest("Invalid event metadata structure".into())
-        })?;
-
-    let metadata_digest = hash_metadata(&metadata).map_err(|e| {
-        error!(error = ?e, "error serializing custom metadata");
-        ApiError::Internal("Error serializing custom metadata".into())
-    })?;
-
-    let (secp, key_pair) = create_secp().map_err(|err| {
-        error!(error = %err, "AUTODRAFTER_SECRET invalid");
-        ApiError::Internal("Server signing key is misconfigured".into())
-    })?;
-
-    let signature = secp256k1::schnorr::Signature::from_str(&signature_string)
-        .map_err(|e| {
-            error!(err = %e, "Error extracting signature");
-            ApiError::BadRequest("Invalid signature format".into())
-        })?;
-    let (autodrafter_pubkey, _) = XOnlyPublicKey::from_keypair(&key_pair);
-
-    match secp.verify_schnorr(&signature, &metadata_digest, &autodrafter_pubkey) {
-        Ok(_) => Ok(HttpResponse::Ok().body("OK")),
-        Err(e) => {
-            error!(error = %e, "signature verification failed");
-            Err(ApiError::Internal("Signature verification failed".into()))
-        }
-    }
-}
-
-/// Hashes custom metadata for signing.
-///
-/// Serializes the metadata to JSON and returns a SHA256 digest.
-fn hash_metadata(metadata: &CustomMetadata) -> Result<Message, Box<dyn std::error::Error>> {
-    let metadata_string = match serde_json::to_string(metadata) {
-        Ok(string) => string,
-        Err(e) => return Err(Box::new(e)),
-    };
-
-    // println!("metadata: {}", metadata_string);
-
-    // Create digest from the metadata
-    let hashed_metadata: [u8; 32] = Sha256::digest(metadata_string.as_bytes()).into();
-    Ok(Message::from_digest(hashed_metadata))
-}
-
-/// Signs a message digest with the internal secret key.
-fn sign_hash(message_digest: &Message) -> Result<secp256k1::schnorr::Signature, String> {
-    let (secp, key_pair) = create_secp()?;
-
-    // Sign digest
-    Ok(secp.sign_schnorr(&message_digest, &key_pair))
-}
-
-/// Creates a Secp256k1 context and loads the keypair from environment variables.
-fn create_secp() -> Result<(Secp256k1<All>, Keypair), String> {
-    let secp = Secp256k1::new();
-
-    let key_pair = {
-        // Setup key in .env
-        let sk_string = std::env::var("AUTODRAFTER_SECRET")
-            .map_err(|_| "AUTODRAFTER_SECRET is not set".to_string())?;
-        let sk_str = sk_string.as_str();
-
-        let sk = match SecpSecretKey::from_str(sk_str) {
-            Ok(sk) => sk,
-            Err(e) => return Err(format!("AUTODRAFTER_SECRET is not a valid secp256k1 secret key: {e}")),
-        };
-
-        Keypair::from_secret_key(&secp, &sk)
-    };
-    Ok((secp, key_pair))
-}
+//
+// `verify_attribute`, `hash_metadata`, `sign_hash`, `create_secp`, and
+// `frontend_domain` were removed along with it: dead code orphaned by the
+// `sign_lawyer` removal above — nothing in the codebase called them (confirmed:
+// no route registration, no other caller), and no verifier endpoint has ever
+// consumed their AUTODRAFTER_SECRET-signature check. Badge verification does not
+// need an MIL-Online-hosted endpoint at all — the Nostr layer is verified by
+// checking the event's own signature against the issuing Host's key (see
+// `services::nostr_badge`), not by asking this server.
 
 #[cfg(test)]
 mod ibp_verification_tests {

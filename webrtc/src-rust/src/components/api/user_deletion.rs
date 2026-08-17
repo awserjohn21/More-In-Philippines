@@ -42,30 +42,6 @@ pub async fn delete_user_cascade(
         ApiError::Db(e)
     })?;
 
-    sqlx::query!("DELETE FROM ticket_escalation_history WHERE escalated_by_tech_admin_id = $1", user_id)
-    .execute(&mut **tx)
-    .await
-    .map_err(|e| {
-        error!(error = ?e, user_id, "Failed to delete ticket_escalation_history");
-        ApiError::Db(e)
-    })?;
-
-    sqlx::query!("UPDATE support_tickets SET assignee_tech_admin_id = NULL WHERE assignee_tech_admin_id = $1", user_id)
-    .execute(&mut **tx)
-    .await
-    .map_err(|e| {
-        error!(error = ?e, user_id, "Failed to nullify asignee_tech_admin_id on support_tickets");
-        ApiError::Db(e)
-    })?;
-
-    sqlx::query!("UPDATE support_tickets SET escalated_by_tech_admin_id = NULL WHERE escalated_by_tech_admin_id = $1", user_id)
-    .execute(&mut **tx)
-    .await
-    .map_err(|e| {
-        error!(error = ?e, user_id, "Failed to nullify escalated_by_tech_admin_id on support_tickets");
-        ApiError::Db(e)
-    })?;
-
     sqlx::query!("DELETE FROM admin_persona_profiles WHERE user_id = $1", user_id)
     .execute(&mut **tx)
     .await
@@ -95,14 +71,6 @@ pub async fn delete_user_cascade(
     .await
     .map_err(|e| {
         error!(error = ?e, user_id, "Failed to update audit_logs");
-        ApiError::Db(e)
-    })?;
-
-    sqlx::query!("DELETE FROM tech_admin_submissions WHERE tech_admin_id = $1", user_id)
-    .execute(&mut **tx)
-    .await
-    .map_err(|e| {
-        error!(error = ?e, user_id, "Failed to delete tech_admin_submissions");
         ApiError::Db(e)
     })?;
 
