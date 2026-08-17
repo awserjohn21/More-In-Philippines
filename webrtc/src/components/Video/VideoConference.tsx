@@ -1757,7 +1757,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
       {/* ── Controls bar ───────────────────────────────────────── */}
       <ControlsHost container={controlsContainer}>
       <Box sx={{
-        display: "flex", alignItems: "center", flexWrap: { xs: "wrap", sm: "nowrap" }, gap: 1,
+        // No wrapping any more: on phones every control is a circular icon, so the
+        // whole bar fits one row. Wrapping only existed for the full-width text
+        // exit buttons, which no longer render at that width.
+        display: "flex", alignItems: "center", flexWrap: "nowrap", gap: { xs: 0.5, sm: 1 },
         // In the shell band it fills the band and lets the band own the chrome;
         // standalone it keeps the original card so the lobby view is unchanged.
         ...(controlsContainer
@@ -1903,42 +1906,89 @@ const VideoChat: React.FC<VideoChatProps> = ({
         </Box>
 
         {/* Right zone — session-exit actions. flex:1 mirrors the left zone so the
-            centre group stays centred; both buttons keep their own handlers. */}
+            centre group stays centred; both actions keep their own handlers. */}
         <Box sx={{
           display: "flex", alignItems: "center", gap: 1,
           flex: { sm: 1 }, justifyContent: { sm: "flex-end" },
-          width: { xs: "100%", sm: "auto" }, mt: { xs: 0.5, sm: 0 },
         }}>
-        <Button
-          variant="contained" color="error" size="large" startIcon={<CallEndIcon />}
-          onClick={async () => {
-            const confirmed = await showConfirm("Leave call?", "This will disconnect you from the session.", "Leave Call", "Cancel");
-            if (confirmed) onEndCall();
-          }}
-          sx={{ width: { xs: "100%", sm: "auto" }, flexShrink: 0 }}
-        >
-          Leave Call
-        </Button>
+        {/* On phones these become circular icons matching the rest of the bar. As
+            full-width text buttons they wrapped onto their own row, which is what
+            made the phone bar read as two stacked strips rather than one control
+            bar. Same handlers and same confirm dialogs either way — only the
+            presentation differs, and the dialogs still carry the wording, so the
+            destructive action is never a bare unlabelled tap. */}
+        {isPhone ? (
+          <>
+            <Tooltip title="Leave call">
+              <IconButton
+                aria-label="Leave call"
+                onClick={async () => {
+                  const confirmed = await showConfirm("Leave call?", "This will disconnect you from the session.", "Leave Call", "Cancel");
+                  if (confirmed) onEndCall();
+                }}
+                sx={{ p: 1.5, flexShrink: 0, bgcolor: "error.main", color: "error.contrastText", "&:hover": { bgcolor: "error.dark" } }}
+              >
+                <CallEndIcon />
+              </IconButton>
+            </Tooltip>
 
-        {role === "admin" && (
-          <Button
-            variant="outlined" color="error" size="large" startIcon={<GavelIcon />}
-            onClick={async () => {
-              const confirmed = await showConfirm(
-                "End session for all?",
-                "This will immediately end the session for every participant. This cannot be undone.",
-                "End Session",
-                "Cancel",
-              );
-              if (confirmed) {
-                socketRef.current?.send(JSON.stringify({ type: "end-session", room, peerId: localPeerId }));
-                onEndCall();
-              }
-            }}
-            sx={{ width: { xs: "100%", sm: "auto" }, flexShrink: 0 }}
-          >
-            End Session
-          </Button>
+            {role === "admin" && (
+              <Tooltip title="End session for all">
+                <IconButton
+                  aria-label="End session for all"
+                  onClick={async () => {
+                    const confirmed = await showConfirm(
+                      "End session for all?",
+                      "This will immediately end the session for every participant. This cannot be undone.",
+                      "End Session",
+                      "Cancel",
+                    );
+                    if (confirmed) {
+                      socketRef.current?.send(JSON.stringify({ type: "end-session", room, peerId: localPeerId }));
+                      onEndCall();
+                    }
+                  }}
+                  sx={{ p: 1.5, flexShrink: 0, color: "error.main", border: "1px solid", borderColor: "error.main", "&:hover": { bgcolor: "error.light" } }}
+                >
+                  <GavelIcon />
+                </IconButton>
+              </Tooltip>
+            )}
+          </>
+        ) : (
+          <>
+            <Button
+              variant="contained" color="error" size="large" startIcon={<CallEndIcon />}
+              onClick={async () => {
+                const confirmed = await showConfirm("Leave call?", "This will disconnect you from the session.", "Leave Call", "Cancel");
+                if (confirmed) onEndCall();
+              }}
+              sx={{ flexShrink: 0 }}
+            >
+              Leave Call
+            </Button>
+
+            {role === "admin" && (
+              <Button
+                variant="outlined" color="error" size="large" startIcon={<GavelIcon />}
+                onClick={async () => {
+                  const confirmed = await showConfirm(
+                    "End session for all?",
+                    "This will immediately end the session for every participant. This cannot be undone.",
+                    "End Session",
+                    "Cancel",
+                  );
+                  if (confirmed) {
+                    socketRef.current?.send(JSON.stringify({ type: "end-session", room, peerId: localPeerId }));
+                    onEndCall();
+                  }
+                }}
+                sx={{ flexShrink: 0 }}
+              >
+                End Session
+              </Button>
+            )}
+          </>
         )}
         </Box>
       </Box>
