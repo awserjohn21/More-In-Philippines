@@ -27,6 +27,7 @@ import api from '../Utils/apiClient';
 import { useGeolocation } from '../Utils/useGeolocation';
 import { DEFAULT_RELAYS } from '../Utils/NostrUtilsGlobal';
 import JoinSessionPreview from '../Video/JoinSessionPreview';
+import { useMyConsultations } from './useMyConsultations';
 
 // ── Types (Client View data contracts) ────────────────────────────────────
 // Practice-area filtering is UI-only for now — the backend has no per-lawyer
@@ -165,13 +166,17 @@ export const SEED_CONSULTATIONS: Consultation[] = [
 
 // ── Placeholder Components (unstyled, structure only) ───────────────────────
 
-/** Upcoming consultation ribbon — fixed teal brand bar, doesn't invert in dark mode (matches the top bar). */
-function UpcomingRibbon() {
+/** Upcoming consultation ribbon — fixed teal brand bar, doesn't invert in dark mode (matches the top bar).
+ *  Shows only when the client has a real booking that's ready to join right now (started, or starting
+ *  within a few minutes, and not yet ended) — never a booking that's merely scheduled for some later day.
+ *  `consultation` is already the single soonest-ready one; CHome computes that from the shared
+ *  useMyConsultations hook, same real data source as the full Consultations page. */
+function UpcomingRibbon({ consultation }: { consultation: Consultation | null }) {
   const [previewOpen, setPreviewOpen] = useState(false);
-  if (!SEED_CONSULTATIONS.length || SEED_CONSULTATIONS[0].status !== 'ready') {
+  if (!consultation) {
     return null;
   }
-  const cons = SEED_CONSULTATIONS[0];
+  const cons = consultation;
   return (
     <Box
       data-testid="upcoming-ribbon"
@@ -649,6 +654,14 @@ function CHome() {
   // Track which lawyer room is being joined for preview dialog
   const [previewLawyer, setPreviewLawyer] = useState<Lawyer | null>(null);
 
+  // Real bookings for the ribbon below — same source and shape the full
+  // Consultations page uses, so "ready to join" agrees in both places.
+  const { consultations: myConsultations } = useMyConsultations();
+  const upNextConsultation = useMemo(
+    () => myConsultations.find((c) => c.status === 'ready') ?? null,
+    [myConsultations]
+  );
+
   // Only a location area hash is requested — raw coordinates never leave
   // useGeolocation's callback scope and are never stored/sent to the server.
   const { status: locationStatus, geohash: clientGeohash } = useGeolocation();
@@ -821,7 +834,7 @@ function CHome() {
       {/* Main Content */}
       <Container maxWidth="lg" sx={{ py: 4, flex: 1 }}>
         {/* Upcoming Consultation Ribbon */}
-        <UpcomingRibbon />
+        <UpcomingRibbon consultation={upNextConsultation} />
 
         {/* Section: Choose your Counsel */}
         <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1.5, mb: 3 }}>

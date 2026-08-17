@@ -124,6 +124,9 @@ describe('Client home dashboard', () => {
       if (url === '/db_api/lawyers') {
         return Promise.resolve({ data: FIXTURE_LAWYERS.map(l => ({ id: l.id, npub: l.npub })) });
       }
+      if (url === '/db_api/my_client_bookings') {
+        return Promise.resolve({ data: [] });
+      }
       return Promise.reject(new Error(`unexpected url: ${url}`));
     });
   });
@@ -197,6 +200,27 @@ describe('Client home dashboard', () => {
   });
 
   it('shows the upcoming consultation ribbon when a ready consultation exists', async () => {
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/db_api/user') {
+        return Promise.resolve({ data: { user: { npub: 'npub1client', display_name: 'Alice' } } });
+      }
+      if (url === '/db_api/lawyers') {
+        return Promise.resolve({ data: FIXTURE_LAWYERS.map(l => ({ id: l.id, npub: l.npub })) });
+      }
+      if (url === '/db_api/my_client_bookings') {
+        const now = Date.now();
+        return Promise.resolve({
+          data: [{
+            id: 1, lawyer_id: 1, lawyer_npub: 'npub1sarah',
+            start_time: new Date(now - 2 * 60_000).toISOString(),
+            end_time: new Date(now + 40 * 60_000).toISOString(),
+            status: 'booked', reason: null, attorney_confirmed: true,
+          }],
+        });
+      }
+      return Promise.reject(new Error(`unexpected url: ${url}`));
+    });
+
     renderHome();
 
     const ribbon = await screen.findByTestId('upcoming-ribbon');
