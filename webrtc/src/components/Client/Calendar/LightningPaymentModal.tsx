@@ -37,7 +37,7 @@ function ProofFilePreview({ file, uploading }: { file: File | null; uploading: b
       display: "flex", alignItems: "center", gap: 1.5, px: 1.5, py: 3,
       border: 1, borderColor: "divider", borderRadius: 1,
     }}>
-      {uploading ? <CircularProgress size={20} /> : file ? fileTypeIcon(file.type) : <UploadFileIcon color="disabled" sx={{ fontSize: 3}} />}
+      {uploading ? <CircularProgress size={20} /> : file ? fileTypeIcon(file.type) : <UploadFileIcon color="disabled" fontSize="large" />}
       <Typography variant="body2" color={file ? "text.primary" : "text.secondary"} noWrap sx={{ flexGrow: 1, minWidth: 0 }}>
         {uploading ? "Uploading…" : file ? file.name : "No file selected"}
       </Typography>
@@ -555,23 +555,26 @@ export default function LightningPaymentModal({
           </>
         )}
 
-        {hasBolt12 && (
+        {(hasBolt12 || hasZap) && (
           <>
-            <Divider>or</Divider>
-            <Button variant="outlined" color="inherit" size="small"
-              onClick={() => setViewMode(showBolt12 ? "bolt11" : "bolt12")}>
-              {showBolt12 ? "Not Working? Pay with BOLT11 instead" : "Back to BOLT12 offer"}
-            </Button>
+          <Divider>or</Divider>
+          <Stack direction="row" spacing={1} sx={{width: "100%"}}>
+            {hasBolt12 && (
+                <Button variant="outlined" color="inherit" size="small"
+                  sx={{ flex: 1, py: 2}}
+                  onClick={() => setViewMode(showBolt12 ? "bolt11" : "bolt12")}>
+                  {showBolt12 ? "Pay with BOLT11" : "Back to BOLT12 offer"}
+                </Button>
+            )}
+            {hasZap && (
+                <Button variant="contained" color="warning" size="small" sx={{ flex: 1, py: 2 }} onClick={() => setViewMode("zap")}>
+                  pay manually via {inv.external_zap_provider} zap
+                </Button>
+            )}
+            </Stack>
           </>
         )}
 
-        {hasZap && (
-          <>
-            <Button variant="contained" color="warning" size="small" onClick={() => setViewMode("zap")}>
-              pay manually via {inv.external_zap_provider} zap instead
-            </Button>
-          </>
-        )}
 
         <Button variant="text" color="inherit" onClick={() => { stopPoll(); onBack(); }}>Back</Button>
       </Stack>
