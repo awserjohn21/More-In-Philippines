@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM tech_admin_submissions WHERE tech_admin_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "25b30aac757400aa9df5bdd5552b87bb05e71998b63ff5009924948e464cc019"
+}

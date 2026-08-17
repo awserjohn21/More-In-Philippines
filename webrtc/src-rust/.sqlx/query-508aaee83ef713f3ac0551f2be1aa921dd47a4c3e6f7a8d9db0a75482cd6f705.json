@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM lawyer_time_slots WHERE lawyer_id = $1 OR client_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "508aaee83ef713f3ac0551f2be1aa921dd47a4c3e6f7a8d9db0a75482cd6f705"
+}

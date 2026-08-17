@@ -156,7 +156,6 @@ const AccountCreation = () => {
             // held in this component's own local state below).
             clearAffidavitData();
             clearIdData();
-
             setNpub(newNpub);
             setNsec(newNsec);
             setGenProgress(100);

@@ -1,4 +1,4 @@
-import { SimplePool, nip19, kinds, type Event } from "nostr-tools";
+import { SimplePool, nip19, kinds } from "nostr-tools";
 import { Relay, Filter } from 'nostr-tools';
 
 import { useNostrState } from "../States/NostrStates";
@@ -60,44 +60,23 @@ interface Metadata {
   // Add other fields as needed
 }
 
-/** Fetches kind-0 metadata for pubkey from relays; returns parsed metadata or null. */
+/** Fetches kind-0 metadata for pubkey across all relays; returns the newest event's content by created_at, or null. */
 export const fetchMetadata = async (pubkey: string): Promise<any | null> => {
   const relays = getRelays();
-  return new Promise((resolve, reject) => {
-    try {
-      const sub = pool.subscribeMany(
-        relays,
-        {
-          kinds: [kinds.Metadata],
-          authors: [pubkey],
-          limit: 1,
-        },
-        {
-          onevent(event: Event, relayUrl?: string) {
-            console.log(`✅ Received event from relay: ${relayUrl}`);
-            try {
-              const metadata: Metadata = JSON.parse(event.content);
-              resolve(metadata);
-              sub.close();
-            } catch (err) {
-              console.error("Failed to parse metadata", err);
-              resolve(null);
-            }
-          },
-          oneose(relayUrl?: string) {
-            console.log(`🔒 End of stream from relay: ${relayUrl}`);
-            setTimeout(() => {
-              sub.close();
-              resolve(null);
-            }, 1000);
-          },
-        }
-      );
-    } catch (error) {
-      console.error("Failed to connect to relay", error);
-      reject(error);
-    }
+  const event = await pool.get(relays, {
+    kinds: [kinds.Metadata],
+    authors: [pubkey],
+    limit: 1,
   });
+
+  if (!event) return null;
+
+  try {
+    return JSON.parse(event.content) as Metadata;
+  } catch (err) {
+    console.error("Failed to parse metadata", err);
+    return null;
+  }
 };
 
 /** Fetches the `r`-tag values from a pubkey's most recent event of the given kind. */

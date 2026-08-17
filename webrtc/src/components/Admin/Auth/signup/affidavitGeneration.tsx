@@ -4,7 +4,7 @@ import { jsPDF } from "jspdf";
 import {
     Box, Typography, Button, Stack, LinearProgress,
     TextField, CircularProgress, Alert, AlertTitle, Divider, Fade,
-    Stepper, Step, StepLabel, Card, CardContent,
+    Stepper, Step, StepLabel, Card, CardContent, Autocomplete,
 } from "@mui/material";
 import UploadFileIcon from "@mui/icons-material/UploadFile";
 import DownloadIcon from "@mui/icons-material/Download";
@@ -19,12 +19,13 @@ import { API_URL } from "../../../../config/api";
 
 import { SignupProps } from "../../../Props/SignupProps";
 
-import { COUNTRIES } from "../../../Utils/countries";
+import { COUNTRIES, CountryOption } from "../../../Utils/countries";
 import { useAffidavitState, useIdState } from "../../../States/AuthStates";
-import { uploadAffidavitFile, createAffidavitSubmission } from "../../../Screening/affidavitApi";
+import { uploadAffidavitFile } from "../../../Screening/affidavitApi";
 import { extractApiError } from "../../../Utils/apiClient";
 import { compressImage, IMAGE_LIMITS } from "../../../Utils/imageUtils";
 import { useLivenessChallenge, cameraErrorMessages } from "../../../Utils/livenessChallenge";
+import LivenessFlashOverlay from "../../../Utils/LivenessFlashOverlay";
 import { Camera } from "react-camera-pro";
 
 type Phase = "form" | "generating" | "preview" | "liveness" | "upload" | "submitting";
@@ -85,6 +86,34 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
             setFormData("npub", urlNpub);
         }
     }, []);
+
+    // Re-derive the scan File on mount if the store already has one (e.g. the lawyer
+    // picked a file, went Back to the ID step, then forward again — this component
+    // remounts, so uploadFile resets to null, but formData.uploadedAffidavit survives
+    // in Zustand). Without this, the preview shows a file is selected while Submit
+    // stays disabled, forcing a re-pick of a file that was already correctly chosen.
+    // Same fetch(dataUrl) -> Blob technique handleSubmit already uses for the ID photo.
+    useEffect(() => {
+        if (phase !== "upload" || uploadFile || !formData.uploadedAffidavit) return;
+        let cancelled = false;
+
+        fetch(formData.uploadedAffidavit)
+            .then((r) => r.blob())
+            .then((blob) => {
+                if (cancelled) return;
+                const ext = blob.type === "image/png" ? "png" : "jpg";
+                setUploadFile(new File([blob], `affidavit_scan.${ext}`, { type: blob.type || "image/jpeg" }));
+            })
+            .catch((err) => {
+                console.error("[AffidavitGeneration] failed to restore the affidavit scan file:", err);
+                // Non-fatal: Submit just stays disabled, same as if nothing had been
+                // uploaded yet — the lawyer can still re-pick the file manually.
+            });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [phase, uploadFile, formData.uploadedAffidavit]);
 
     // Liveness photo captured — compress, keep it in client state for the Step 4
     // face-match, persist it server-side (npub is already known by this point from
@@ -179,6 +208,7 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
         }
         setError("");
 
+        const isPH = formData.country === "Philippines";
         const doc = new jsPDF({ unit: "mm", format: "a4" });
         const pageW = 210;
         const margin = 15;
@@ -233,7 +263,9 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
 
         doc.text("1.", numX, y);
         const c1Lines = doc.splitTextToSize(
-            "I am the person identified above as evidenced by my Integrated Bar of the Philippines ID:",
+            isPH
+                ? "I am the person identified above as evidenced by my Integrated Bar of the Philippines ID:"
+                : "I am the person identified above as evidenced by my lawyer/bar identification card:",
             clauseW
         );
         doc.text(c1Lines, clauseX, y, { align: "justify", maxWidth: clauseW });
@@ -251,7 +283,9 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
         y += imgH + 5;
 
         const clauseBodies = [
-            "I am a duly and currently admitted, active, in-good-standing, and licensed lawyer/attorney-at-law, authorized to practice law in my country. This can be publicly verified through the registry in IBP.",
+            isPH
+                ? "I am a duly and currently admitted, active, in-good-standing, and licensed lawyer/attorney-at-law, authorized to practice law in my country. This can be publicly verified through the registry in IBP."
+                : "I am a duly and currently admitted, active, in-good-standing, and licensed lawyer/attorney-at-law, authorized to practice law in my country. This can be publicly verified through my country's applicable bar or law society registry.",
             "I execute this Affidavit for the sole purpose that any concerned person or entity may verify my status as a licensed lawyer, and specifically for purposes of representation in relation to the matter described below, including for cross-border or international use.",
             "I declare under oath (or affirmation) that the statements/attachments in this Affidavit are true and correct/genuine to the best of my knowledge and belief.",
         ];
@@ -264,7 +298,7 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
 
         const today = new Date().toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
         const closingLines = doc.splitTextToSize(
-            `IN WITNESS WHEREOF, I signed this Affidavit on ${today} at ${formData.address}, Philippines.`,
+            `IN WITNESS WHEREOF, I signed this Affidavit on ${today} at ${formData.address}, ${formData.country}.`,
             clauseW
         );
         doc.text(closingLines, clauseX, y, { align: "justify", maxWidth: clauseW });
@@ -278,7 +312,7 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
         y += 10;
 
         const swornLines = doc.splitTextToSize(
-            `SUBSCRIBED AND SWORN to before me on ${today} in the Philippines, who is personally known to me or who has the above identification.`,
+            `SUBSCRIBED AND SWORN to before me on ${today} at ${formData.address}, ${formData.country}, who is personally known to me or who has the above identification.`,
             clauseW
         );
         doc.text(swornLines, clauseX, y, { align: "justify", maxWidth: clauseW });
@@ -335,7 +369,13 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
             return;
         }
 
+        // The submission is created later, in faceVerification — make sure the store
+        // carries the npub by then, falling back to the URL param. Without it that
+        // submission would be created unlinked (no lawyer_id), which skips both the
+        // ownership check and the three-attempt cap.
         const npub = formData.npub || searchParams.get("npub") || "";
+        if (npub && npub !== formData.npub) setFormData("npub", npub);
+
         setError("");
         setPhase("submitting");
 
@@ -360,23 +400,16 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
                 throw new Error(`ID card upload failed: ${extractApiError(err)}`);
             }
 
-            try {
-                const submission = await createAffidavitSubmission({
-                    npub: npub || undefined,
-                    affidavit_key: affidavitKey,
-                    id_card_key: idCardKey,
-                    full_name: formData.fullName,
-                    country: formData.country,
-                    address: formData.address,
-                    lawyer_registry_website: formData.lawyerRegistryWebsite || undefined,
-                });
-                setFormData("submissionId", submission.id);
-            } catch (err) {
-                throw new Error(`Screening submission failed: ${extractApiError(err)}`);
-            }
+            // Deliberately does NOT create the submission yet — only stashes the
+            // uploaded keys for faceVerification.tsx to submit once the face match
+            // passes. Creating it here (as this used to) meant failing liveness left
+            // behind a real row that started AI screening, showed "being reviewed" on
+            // the Verification tab, and burned one of the three allowed attempts.
+            setFormData("affidavitKey", affidavitKey);
+            setFormData("idCardKey", idCardKey);
 
-            // Scan is uploaded and the submission exists — now capture the liveness/
-            // face-match photo before handing off to the outer flow.
+            // Files are uploaded — now capture the liveness/face-match photo. The
+            // submission is created at the end of face verification.
             setPhase("liveness");
         } catch (err: unknown) {
             console.error("Affidavit submission failed:", err);
@@ -444,6 +477,10 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
 
     return (
         <Box sx={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", bgcolor: "grey.50", p: 2 }}>
+            {/* Full-viewport flash for the liveness color-reflectance check — must
+                cover the real screen (not just the camera preview) since the point
+                is to physically illuminate the user's face, not tint the video. */}
+            <LivenessFlashOverlay flashColor={liveness.flashColor} />
             <Box sx={{
                 width: "100%",
                 maxWidth: 560,
@@ -467,15 +504,25 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
                 {phase === "form" && (
                     <Stack spacing={2.5}>
                         <Box sx={{ display: "flex", alignItems: "center", gap: 1, p: 1.5, bgcolor: "grey.50", borderRadius: 2 }}>
-                            {COUNTRIES.find(c => c.label === formData.country)?.flag && (
-                                <span style={{ fontSize: "1.3em", lineHeight: 1 }}>
-                                    {COUNTRIES.find(c => c.label === formData.country)?.flag}
-                                </span>
-                            )}
                             <Typography variant="body2">
-                                {formData.fullName || "—"} · {formData.country || "—"}
+                                {formData.fullName || "—"}
                             </Typography>
                         </Box>
+
+                        <Autocomplete<CountryOption>
+                            options={COUNTRIES}
+                            value={COUNTRIES.find(c => c.label === formData.country) ?? null}
+                            onChange={(_, val) => setFormData("country", val?.label ?? "")}
+                            getOptionLabel={(opt) => opt.label}
+                            isOptionEqualToValue={(opt, val) => opt.label === val.label}
+                            renderOption={(props, opt) => (
+                                <li {...props} key={opt.label}>
+                                    <span style={{ marginRight: 8, fontSize: "1.2em" }}>{opt.flag}</span>
+                                    {opt.label}
+                                </li>
+                            )}
+                            renderInput={(params) => <TextField {...params} label="Country" size="small" fullWidth />}
+                        />
 
                         <TextField
                             label="Address"
@@ -626,6 +673,11 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
                                 <PersonIcon sx={{ fontSize: 100, color: "primary.light" }} />
                             </Box>
                         </Box>
+                        <Alert severity="info" sx={{ mb: 2, width: "100%" }}>
+                            <strong>Before you begin:</strong> this step briefly flashes colors on your screen
+                            to confirm you're physically present. If you're sensitive to flashing lights,
+                            please use "Report an Issue" to request an alternative verification method.
+                        </Alert>
                         <Button fullWidth variant="contained" size="large" onClick={liveness.start} sx={{ py: 1.5 }}>
                             I'm Ready — Start Verification
                         </Button>
@@ -653,6 +705,9 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
                                     {[0, 1, 2].map((i) => <Step key={i}><StepLabel /></Step>)}
                                 </Stepper>
 
+                                {/* The flash overlay deliberately covers this preview, so the colour
+                                    washes over the lawyer's own face on screen — see
+                                    LivenessFlashOverlay for why that costs nothing physically. */}
                                 <Box sx={{ width: 220, height: 220, borderRadius: "50%", overflow: "hidden", border: "4px solid", borderColor: liveness.challengeFeedback === "pass" ? "success.main" : "primary.main", transition: "border-color 0.2s", mb: 2 }}>
                                     <Camera ref={liveness.videoRef} facingMode="user" aspectRatio={1} errorMessages={cameraErrorMessages} />
                                 </Box>
@@ -661,6 +716,10 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
                                     {liveness.isVerified
                                         ? liveness.getReadyPhase
                                             ? "Get ready!"
+                                            : liveness.retrying
+                                            ? "One more check — hold still…"
+                                            : liveness.flashColor
+                                            ? "Verifying…"
                                             : liveness.countdown !== null
                                             ? `Taking photo in ${liveness.countdown}…`
                                             : "Processing photo…"

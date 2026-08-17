@@ -13,6 +13,16 @@ pub mod message_crypto;
 pub mod nostr_badge;
 pub mod screening_inference;
 pub mod screening_processor;
+<<<<<<< HEAD
 pub mod challenge_sweeper;
 pub mod tab_access_cache;
 pub mod storage;
+=======
+pub mod escalation_deliverer;
+pub mod ticket_sla_worker;
+pub mod lawyer_cleanup_worker;
+pub mod audit_log;
+pub mod challenge_sweeper;
+pub mod lawyer_scraper;
+pub mod lawyer_verification_worker;
+>>>>>>> lawyer_bugs
