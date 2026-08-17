@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "DELETE FROM split_payment_sessions WHERE lawyer_id = $1",
+  "query": "DELETE FROM rooms WHERE room_id = $1",
   "describe": {
     "columns": [],
     "parameters": {
@@ -10,5 +10,5 @@
     },
     "nullable": []
   },
-  "hash": "917c1f48c8872cbe192fe5bd0fa57e13e8697b7cf18f0ee48f78346bdc8dcc96"
+  "hash": "beb864c4074a26724263220d460341540348c552a2f48fb3e6bd99f725638ba0"
 }
