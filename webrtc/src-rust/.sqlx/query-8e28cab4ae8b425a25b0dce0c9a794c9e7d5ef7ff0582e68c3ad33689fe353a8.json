@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT lawyer_id FROM affidavit_screening_submissions\n         WHERE selfie_key = $1 OR affidavit_key = $1 OR id_card_key = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "lawyer_id",
+        "type_info": "Int4"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "8e28cab4ae8b425a25b0dce0c9a794c9e7d5ef7ff0582e68c3ad33689fe353a8"
+}

@@ -95,7 +95,26 @@ impl Database {
         setup_query(
             pool,
             "adding last_forward_attempt column",
-            "ALTER TABLE invoices ADD COLUMN IF NOT EXISTS last_forward_attempt TIMESTAMP",
+            "ALTER TABLE invoices ADD COLUMN IF NOT EXISTS last_forward_attempt TIMESTAMPTZ",
+        )
+        .await?;
+        // Idempotent migration for a pre-existing table (mirrors
+        // db/migrations/043_invoices_last_forward_attempt_utc.sql) so a running dev
+        // environment picks up the timestamptz conversion without a manual step.
+        setup_query(
+            pool,
+            "migrating invoices.last_forward_attempt to UTC",
+            r#"
+            DO $$
+            BEGIN
+                IF (SELECT data_type FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = 'invoices' AND column_name = 'last_forward_attempt')
+                   = 'timestamp without time zone' THEN
+                    ALTER TABLE invoices
+                        ALTER COLUMN last_forward_attempt TYPE timestamptz USING last_forward_attempt AT TIME ZONE 'UTC';
+                END IF;
+            END $$;
+            "#,
         )
         .await?;
         // Partial index for the forwarder's hot query (analogous to idx_btcpay_forward_ready).

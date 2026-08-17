@@ -31,10 +31,14 @@ pub async fn get_user_info(claims: Claims, pool: web::Data<sqlx::PgPool>) -> imp
     // BTCPay store config for the Wallet tab. Fetched separately so UserInfo (used by
     // several other endpoints) stays untouched. The API key itself is NEVER returned —
     // only a `btcpay_configured` boolean derived from whether an encrypted key exists.
+    // Same pattern for the NWC connection (`nwc_configured`); `bolt12_offer` is
+    // non-secret and returned as-is.
     let btcpay = sqlx::query!(
         r#"SELECT btcpay_url,
                   btcpay_store_id,
-                  (btcpay_api_key_enc IS NOT NULL) AS "btcpay_configured!"
+                  (btcpay_api_key_enc IS NOT NULL) AS "btcpay_configured!",
+                  (nwc_connection_enc IS NOT NULL) AS "nwc_configured!",
+                  bolt12_offer
            FROM users WHERE npub = $1"#,
         claims.sub
     )
@@ -45,12 +49,14 @@ pub async fn get_user_info(claims: Claims, pool: web::Data<sqlx::PgPool>) -> imp
         ApiError::Db(e)
     })?;
 
-    // Merge the BTCPay fields onto the serialized UserInfo without changing its struct.
+    // Merge the BTCPay/NWC fields onto the serialized UserInfo without changing its struct.
     let mut user_json = serde_json::to_value(&user).unwrap_or_else(|_| serde_json::json!({}));
     if let Some(obj) = user_json.as_object_mut() {
         obj.insert("btcpay_url".into(), serde_json::json!(btcpay.btcpay_url));
         obj.insert("btcpay_store_id".into(), serde_json::json!(btcpay.btcpay_store_id));
         obj.insert("btcpay_configured".into(), serde_json::json!(btcpay.btcpay_configured));
+        obj.insert("nwc_configured".into(), serde_json::json!(btcpay.nwc_configured));
+        obj.insert("bolt12_offer".into(), serde_json::json!(btcpay.bolt12_offer));
     }
 
     Ok(HttpResponse::Ok().json(serde_json::json!({ "user": user_json })))
@@ -129,6 +135,23 @@ pub async fn update_payment_settings(
         }
     }
 
+    // Reusable BOLT12 offer: non-secret, plain. Empty clears it.
+    let bolt12_offer = body
+        .bolt12_offer
+        .as_ref()
+        .map(|o| o.trim().to_string())
+        .filter(|o| !o.is_empty());
+
+    if let Some(o) = &bolt12_offer {
+        if !o.starts_with("lno1") {
+            return HttpResponse::BadRequest().json(serde_json::json!({
+                "error": "That doesn't look like a BOLT12 offer (should start with 'lno1').",
+                "code": "INVALID_BOLT12_OFFER",
+                "details": {}
+            }));
+        }
+    }
+
     // API key is a bearer secret: encrypt at rest (AES-256-GCM) as `nonce || ciphertext`.
     // Write-only — an omitted/empty key leaves the stored value untouched (COALESCE below),
     // so saving other settings never wipes a previously configured key.
@@ -171,6 +194,55 @@ pub async fn update_payment_settings(
         None => None,
     };
 
+    // Same write-only, encrypt-at-rest treatment as the BTCPay API key above — an
+    // omitted/empty connection string leaves the stored value untouched (COALESCE).
+    let nwc_connection_enc: Option<Vec<u8>> = match body
+        .nwc_connection
+        .as_ref()
+        .map(|k| k.trim())
+        .filter(|k| !k.is_empty())
+    {
+        Some(conn_plain) => {
+            let enc_key = match message_crypto::load_key() {
+                Ok(k) => k,
+                Err(e) => {
+                    error!(error = ?e, "CHAT_ENCRYPTION_KEY unavailable; cannot encrypt NWC connection");
+                    return HttpResponse::InternalServerError().json(serde_json::json!({
+                        "error": "Server is misconfigured for storing secrets.",
+                        "code": "CRYPTO_KEY_UNAVAILABLE",
+                        "details": {}
+                    }));
+                }
+            };
+            match message_crypto::encrypt_message(&enc_key, conn_plain) {
+                Ok((ciphertext, nonce)) => {
+                    let mut enc = nonce;
+                    enc.extend_from_slice(&ciphertext);
+                    Some(enc)
+                }
+                Err(e) => {
+                    error!(error = ?e, "failed to encrypt NWC connection");
+                    return HttpResponse::InternalServerError().json(serde_json::json!({
+                        "error": "Failed to secure the NWC connection string.",
+                        "code": "CRYPTO_ENCRYPT_FAILED",
+                        "details": {}
+                    }));
+                }
+            }
+        }
+        None => None,
+    };
+
+    // lightning_contact / btcpay_url / btcpay_store_id / bolt12_offer are all
+    // unconditional-set-on-empty by design, NOT COALESCE'd: Wallet.tsx's own helper
+    // text documents "leave it empty" as the intentional way to clear the Lightning
+    // address, and "leave them empty to disable both" for the BTCPay url/store pair —
+    // COALESCE-ing these would silently make that documented clear-via-empty UX
+    // impossible (a lawyer clearing the field and saving would find the old value
+    // still active). Only the two write-only SECRETS below (btcpay_api_key_enc,
+    // nwc_connection_enc) are COALESCE'd — for those, omitted/empty is the ONLY way to
+    // say "keep existing", since the plaintext is never echoed back to the client for
+    // a masked field to distinguish "untouched" from "intentionally cleared".
     let result = sqlx::query!(
         "UPDATE users
          SET lightning_contact = $1,
@@ -178,8 +250,10 @@ pub async fn update_payment_settings(
              onchain_address = COALESCE($3, onchain_address),
              btcpay_url = $4,
              btcpay_store_id = $5,
-             btcpay_api_key_enc = COALESCE($6, btcpay_api_key_enc)
-         WHERE id = $7
+             btcpay_api_key_enc = COALESCE($6, btcpay_api_key_enc),
+             nwc_connection_enc = COALESCE($7, nwc_connection_enc),
+             bolt12_offer = $8
+         WHERE id = $9
          RETURNING id",
         lightning_contact,
         body.consultation_fee_sats,
@@ -187,6 +261,8 @@ pub async fn update_payment_settings(
         btcpay_url,
         btcpay_store_id,
         btcpay_api_key_enc,
+        nwc_connection_enc,
+        bolt12_offer,
         claims.user_id
     )
     .fetch_optional(pool.get_ref())

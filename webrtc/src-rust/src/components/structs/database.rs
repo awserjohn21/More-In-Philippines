@@ -283,6 +283,15 @@ pub struct UpdatePaymentSettingsRequest {
     /// BTCPay Greenfield API key (bearer secret). Write-only: encrypted at rest and never
     /// returned by the API. Omit (or send empty) to leave the stored key unchanged.
     pub btcpay_api_key: Option<String>,
+    /// Nostr Wallet Connect (NIP-47) connection string, scoped read-only to
+    /// `lookup_invoice`. Lets MIL - Online auto-confirm Lightning payments to this
+    /// lawyer's own wallet even when it doesn't support LUD-21 `verify`. Write-only:
+    /// encrypted at rest and never returned by the API. Omit (or send empty) to leave
+    /// the stored connection unchanged.
+    pub nwc_connection: Option<String>,
+    /// Reusable BOLT12 Lightning offer (`lno1...`), advertised alongside the BOLT11 as
+    /// an alternate way for clients to pay. Non-secret. Empty string clears it.
+    pub bolt12_offer: Option<String>,
 }
 
 /// Data for booking a new time slot with a lawyer.
@@ -300,6 +309,15 @@ pub struct NewBookedSlot {
     pub lightning_payment_hash: Option<String>,
     #[serde(default)]
     pub payment_proof_key: Option<String>,
+    /// Payment method chosen before reserving ("lightning" | "onchain"), used only to size
+    /// the hold TTL in `reserve_slot`. Not persisted as its own column.
+    #[serde(default)]
+    pub payment_method: Option<String>,
+    /// Paid invoice backing this booking. When present, `payment_tier`/`lightning_payment_hash`
+    /// are derived server-side from the invoice row instead of trusted from the request.
+    /// `None` only for the no-invoice pro-bono path, which always lands `attorney_confirmed = false`.
+    #[serde(default)]
+    pub invoice_id: Option<i32>,
 }
 
 /// Information about a request for lawyer approval.

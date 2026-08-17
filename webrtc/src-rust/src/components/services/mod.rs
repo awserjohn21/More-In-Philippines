@@ -14,3 +14,4 @@ pub mod nostr_badge;
 pub mod screening_inference;
 pub mod screening_processor;
 pub mod tab_access_cache;
+pub mod storage;

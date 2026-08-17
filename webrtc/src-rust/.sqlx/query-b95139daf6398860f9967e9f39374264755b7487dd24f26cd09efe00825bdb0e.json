@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT client_id, lawyer_id FROM screening_submissions WHERE certificate_key = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "client_id",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 1,
+        "name": "lawyer_id",
+        "type_info": "Int4"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "b95139daf6398860f9967e9f39374264755b7487dd24f26cd09efe00825bdb0e"
+}

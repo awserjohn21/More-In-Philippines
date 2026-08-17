@@ -2,8 +2,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Typography, Button, CircularProgress, Alert, Stack, Box, LinearProgress } from "@mui/material";
 import CheckCircleOutlinedIcon from '@mui/icons-material/CheckCircleOutlined';
-import { PAYWALL_SERVER_URL } from "../../../config/api";
 import api from "../../Utils/apiClient";
+import { paywallFetch } from "../../Utils/paywallClient";
 import { updatePendingPayment, clearPendingPayment, type PendingPayment } from "./pendingPayment";
 import { notifyLawyer, bookingDmBody, onchainHireDmBody } from "./notifyLawyer";
 
@@ -27,6 +27,7 @@ export default function PaymentReturnView({
   const [message, setMessage] = useState("Confirming your payment…");
   const completedRef = useRef(false);
   const bookingRef = useRef(false);
+  const bookOkRef = useRef<boolean | null>(null);
 
   // The screenshot-proof sub-path of lud16_manual_confirm has nothing for the paywall
   // server to cryptographically confirm (no preimage was ever submitted), so check-payment
@@ -39,9 +40,9 @@ export default function PaymentReturnView({
 
   useEffect(() => {
     let cancelled = false; let polls = 0;
-    const checkUrl = pending.method === "lightning"
-      ? `${PAYWALL_SERVER_URL}/check-payment?invoice_id=${pending.invoiceId}`
-      : `${PAYWALL_SERVER_URL}/check-onchain-payment?payment_id=${pending.invoiceId}`;
+    const checkPath = pending.method === "lightning"
+      ? `/check-payment?invoice_id=${pending.invoiceId}`
+      : `/check-onchain-payment?payment_id=${pending.invoiceId}`;
 
     const bookSlot = async (): Promise<boolean> => {
       if (pending.isHire || pending.booked || !pending.slotStartISO || !pending.slotEndISO || bookingRef.current) {
@@ -56,8 +57,10 @@ export default function PaymentReturnView({
             start_time: new Date(pending.slotStartISO).toISOString(),
             end_time: new Date(pending.slotEndISO).toISOString(),
             lawyer_id: parseInt(pending.lawyerId, 10),
-            ...(pending.paymentTier ? { payment_tier: pending.paymentTier } : {}),
-            ...(pending.lightningPaymentHash ? { lightning_payment_hash: pending.lightningPaymentHash } : {}),
+            // invoice_id backs the `invoices` table only — on-chain's pending.invoiceId
+            // points at the separate btcpay_onchain_payments table, so it's never sent
+            // here; on-chain bookings land pending lawyer review, same as before.
+            ...(pending.method === "lightning" ? { invoice_id: pending.invoiceId } : {}),
             ...(pending.paymentProofKey ? { payment_proof_key: pending.paymentProofKey } : {}),
           }).then(() => "ok" as const),
           new Promise<typeof timedOut>((r) => setTimeout(() => r(timedOut), 8000)),
@@ -72,34 +75,47 @@ export default function PaymentReturnView({
       // across React StrictMode's double effect-invoke; bookingRef guards the POST.
       if (!completedRef.current) {
         completedRef.current = true;
-        await bookSlot();
-        if (pending.lawyerNpub) {
-          const body = pending.isHire
-            ? onchainHireDmBody({ amountSats: data?.amount_received_sats, txid: data?.txid })
-            : bookingDmBody({ timeSlotDisplay: pending.timeSlotDisplay, selectedDateISO: pending.selectedDateISO });
-          void notifyLawyer(pending.lawyerNpub, body).catch((e) => console.error("notifyLawyer failed on return:", e));
+        bookOkRef.current = await bookSlot();
+        if (bookOkRef.current) {
+          if (pending.lawyerNpub) {
+            const body = pending.isHire
+              ? onchainHireDmBody({ amountSats: data?.amount_received_sats, txid: data?.txid })
+              : bookingDmBody({ timeSlotDisplay: pending.timeSlotDisplay, selectedDateISO: pending.selectedDateISO });
+            void notifyLawyer(pending.lawyerNpub, body).catch((e) => console.error("notifyLawyer failed on return:", e));
+          }
+          clearPendingPayment(pending.lawyerId);
         }
-        clearPendingPayment(pending.lawyerId);
       }
       // ALWAYS surface success — never gate on the per-run `cancelled` flag. Under
       // StrictMode the first (immediately-cancelled) run wins the completedRef race, so
       // gating here left the live run to early-return and success was never shown
       // (permanent spinner). setState after a real unmount is a safe no-op in React 18.
+      // pro-bono/hire paths never call bookSlot (it short-circuits to true), so treat null as booked.
+      const booked = bookOkRef.current ?? true;
       setState("success");
-      setMessage(pending.isHire ? "Payment confirmed — you've hired this lawyer." : "Payment confirmed and your slot is booked.");
+      setMessage(
+        booked
+          ? (pending.isHire ? "Payment confirmed — you've hired this lawyer." : "Payment confirmed and your slot is booked.")
+          : "Payment confirmed — finalizing your booking. If this doesn't resolve shortly, please contact support."
+      );
     };
 
     const awaitLawyerReview = async () => {
       if (!completedRef.current) {
         completedRef.current = true;
-        await bookSlot();
-        if (pending.lawyerNpub) {
+        bookOkRef.current = await bookSlot();
+        if (bookOkRef.current && pending.lawyerNpub) {
           void notifyLawyer(pending.lawyerNpub, bookingDmBody({
             timeSlotDisplay: pending.timeSlotDisplay, selectedDateISO: pending.selectedDateISO,
           })).catch((e) => console.error("notifyLawyer failed on return:", e));
         }
       }
       if (cancelled) return;
+      if (bookOkRef.current === false) {
+        setState("error");
+        setMessage("We couldn't confirm your booking after payment. Please contact support before trying again.");
+        return;
+      }
       setState("awaiting_lawyer");
       setMessage("Screenshot submitted — waiting for the lawyer to review and confirm your booking.");
 
@@ -140,7 +156,7 @@ export default function PaymentReturnView({
     const poll = async () => {
       polls += 1;
       try {
-        const res = await fetch(checkUrl); const data = await res.json();
+        const res = await paywallFetch(checkPath); const data = await res.json();
         if (data.paid === true) { await complete(data); return; }
         if (data.expired === true) { if (cancelled) return; clearPendingPayment(pending.lawyerId); setState("expired"); setMessage("This payment expired before it was confirmed."); return; }
       } catch (e) { console.error("PaymentReturn poll error:", e); }

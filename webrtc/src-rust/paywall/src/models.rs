@@ -40,6 +40,12 @@ pub struct InvoiceResponse {
     //specific row if lightning goes to on-chain fallback
     pub address: String,
     pub lightning_payment_hash: String, // from invoices.lawyer_payment_hash
+    // Reusable BOLT12 offer, if the lawyer has one configured — a supplementary way to
+    // pay, decoupled from the verification tiers above (see users.bolt12_offer).
+    pub bolt12_offer: Option<String>,
+    // QR for bolt12_offer above, shown as the PRIMARY QR when present (bolt11's QR
+    // becomes the fallback).
+    pub bolt12_qr_svg: Option<String>,
 }
 
 // ==================== Monthly Pro Bono Models ====================
@@ -79,6 +85,11 @@ pub struct MonthlyProBonoCode {
 pub struct ValidateMonthlyProBonoRequest {
     pub code: String,
     pub lawyer_id: i32,
+    /// Deliberately unused server-side — the handler derives the caller's identity from
+    /// the bearer token instead, so a client can't probe another user's monthly-usage
+    /// status by supplying an arbitrary id here. Kept only so older frontend builds that
+    /// still send it deserialize without a body-shape change.
+    #[allow(dead_code)]
     pub user_id: i32,
 }
 

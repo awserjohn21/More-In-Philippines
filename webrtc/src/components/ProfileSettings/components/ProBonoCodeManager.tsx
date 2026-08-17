@@ -18,7 +18,7 @@ import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import CheckIcon from "@mui/icons-material/Check";
 import InboxIcon from "@mui/icons-material/Inbox";
 import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
-import { PAYWALL_SERVER_URL } from "../../../config/api";
+import { paywallFetch } from "../../Utils/paywallClient";
 
 interface MonthlyProBonoCode {
   id: number;
@@ -64,7 +64,7 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
     setLoading(true);
     setError("");
     try {
-      const response = await fetch(`${PAYWALL_SERVER_URL}/lawyer-monthly-probono-codes/${lawyerId}`);
+      const response = await paywallFetch(`/lawyer-monthly-probono-codes/${lawyerId}`);
       if (!response.ok) throw new Error("Failed to fetch codes");
       const data = await response.json();
       setCodes(data);
@@ -81,7 +81,7 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
     setError("");
     setSuccessMessage("");
     try {
-      const response = await fetch(`${PAYWALL_SERVER_URL}/generate-monthly-probono-code`, {
+      const response = await paywallFetch(`/generate-monthly-probono-code`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
