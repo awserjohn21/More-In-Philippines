@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, within, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { ThemeProvider } from '@mui/material';
 
@@ -16,16 +16,23 @@ jest.mock('react-router-dom', () => {
   };
 });
 
-// Consultations.tsx imports shared pieces from Home.tsx, which statically
-// imports nostr-tools/DEFAULT_RELAYS for its own roster fetch — these need
-// mocking even though this page never exercises that code path itself,
-// otherwise the module fails to load (same ESM transform issue as HomeRoomsState.test.tsx).
+// Captured so a test can simulate a resolved Nostr profile arriving mid-enrichment —
+// subscribeMany's real signature takes an onevent/oneose handler object as its third arg.
+let capturedHandlers: { onevent?: (ev: { pubkey: string; content: string }) => void; oneose?: () => void } | null = null;
+
 jest.mock('nostr-tools', () => ({
   SimplePool: jest.fn().mockImplementation(() => ({
-    subscribeMany: jest.fn().mockReturnValue({ close: jest.fn() }),
+    subscribeMany: jest.fn().mockImplementation((_relays, _filter, handlers) => {
+      capturedHandlers = handlers;
+      return { close: jest.fn() };
+    }),
     close: jest.fn(),
   })),
-  nip19: { decode: jest.fn().mockReturnValue({ type: 'npub', data: 'pubkey' }) },
+  nip19: {
+    // Every mock npub below decodes to a distinct fake pubkey so enrichment events
+    // can be matched back to the right booking.
+    decode: jest.fn((npub: string) => ({ type: 'npub', data: `pk-${npub}` })),
+  },
 }));
 
 jest.mock('../../components/Utils/NostrUtilsGlobal', () => ({
@@ -72,23 +79,50 @@ const renderPage = () =>
     </ThemeProvider>
   );
 
+/** One ready (started 2 min ago, ends in 40), one upcoming (2 days out), one
+ *  completed (5 days ago) — computed off the real clock at test time rather than
+ *  hardcoded dates, since ConsultationsPage classifies status from Date.now(). */
+function makeBookings() {
+  const now = Date.now();
+  const iso = (ms: number) => new Date(ms).toISOString();
+  return [
+    {
+      id: 1, lawyer_id: 1, lawyer_npub: 'npub1sarah',
+      start_time: iso(now - 2 * 60_000), end_time: iso(now + 40 * 60_000),
+      status: 'booked', reason: null, attorney_confirmed: true,
+    },
+    {
+      id: 2, lawyer_id: 3, lawyer_npub: 'npub1michelle',
+      start_time: iso(now + 2 * 86_400_000), end_time: iso(now + 2 * 86_400_000 + 30 * 60_000),
+      status: 'booked', reason: null, attorney_confirmed: true,
+    },
+    {
+      id: 3, lawyer_id: 2, lawyer_npub: 'npub1james',
+      start_time: iso(now - 5 * 86_400_000), end_time: iso(now - 5 * 86_400_000 + 45 * 60_000),
+      status: 'booked', reason: null, attorney_confirmed: false,
+    },
+  ];
+}
+
 describe('Consultations (Bookings) page', () => {
   beforeEach(() => {
     mockNavigate.mockReset();
+    capturedHandlers = null;
     sessionStorage.clear();
     mockedApi.get.mockImplementation((url: string) => {
       if (url === '/db_api/user') {
         return Promise.resolve({ data: { user: { npub: 'npub1client', display_name: 'Alice' } } });
       }
       if (url === '/db_api/lawyers') return Promise.resolve({ data: [] });
+      if (url === '/db_api/my_client_bookings') return Promise.resolve({ data: makeBookings() });
       return Promise.reject(new Error(`unexpected url: ${url}`));
     });
   });
 
-  it('shows stat tiles reflecting the seed consultations', async () => {
+  it('shows stat tiles reflecting real bookings, classified by real start/end times', async () => {
     renderPage();
 
-    // Seed data: 1 ready, 1 upcoming, 1 completed -> Scheduled=2, Ready now=1, Completed=1.
+    // 1 ready (in progress), 1 upcoming, 1 completed -> Scheduled=2, Ready now=1, Completed=1.
     const scheduledTile = await screen.findByTestId('stat-tile-Scheduled');
     expect(within(scheduledTile).getByText('2')).toBeInTheDocument();
 
@@ -101,22 +135,56 @@ describe('Consultations (Bookings) page', () => {
     expect(screen.getByTestId('stat-tile-Consult hours')).toBeInTheDocument();
   });
 
-  it('shows the UpNext card for the ready consultation', async () => {
+  it('shows the UpNext card for the in-progress consultation, with a placeholder name before enrichment resolves', async () => {
     renderPage();
 
     const upNext = await screen.findByTestId('upnext-card');
     expect(within(upNext).getByText('Ready to join')).toBeInTheDocument();
-    expect(within(upNext).getByText('Sarah Martinez')).toBeInTheDocument();
+    // No Nostr event has arrived yet — shortened npub placeholder, not a fabricated name.
+    expect(within(upNext).getByText('npub1sar…sarah')).toBeInTheDocument();
+  });
+
+  it('replaces the placeholder with the real display name once Nostr metadata resolves', async () => {
+    renderPage();
+    const upNext = await screen.findByTestId('upnext-card');
+
+    expect(capturedHandlers).not.toBeNull();
+    capturedHandlers!.onevent?.({
+      pubkey: 'pk-npub1sarah',
+      content: JSON.stringify({ display_name: 'Sarah Martinez' }),
+    });
+
+    // The same ready consultation renders in both the UpNext card and the Scheduled
+    // list's ConsultationCard, so scope the query to just one to avoid a real
+    // ambiguous-match failure (both correctly update — this isn't testing that).
+    await waitFor(() => {
+      expect(within(upNext).getByText('Sarah Martinez')).toBeInTheDocument();
+    });
   });
 
   it('lists scheduled and past consultations in their own sections', async () => {
     renderPage();
 
     const scheduledSection = await screen.findByTestId('scheduled-section');
-    expect(within(scheduledSection).getByText('Michelle Williams')).toBeInTheDocument();
+    expect(within(scheduledSection).getByText('npub1mic…helle')).toBeInTheDocument();
 
     const pastSection = screen.getByTestId('past-section');
-    expect(within(pastSection).getByText('James Chen')).toBeInTheDocument();
+    expect(within(pastSection).getByText('npub1jam…james')).toBeInTheDocument();
   });
 
+  it('shows an error and no stale data when the bookings fetch fails', async () => {
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/db_api/user') {
+        return Promise.resolve({ data: { user: { npub: 'npub1client', display_name: 'Alice' } } });
+      }
+      if (url === '/db_api/lawyers') return Promise.resolve({ data: [] });
+      if (url === '/db_api/my_client_bookings') return Promise.reject(new Error('network error'));
+      return Promise.reject(new Error(`unexpected url: ${url}`));
+    });
+
+    renderPage();
+
+    expect(await screen.findByText(/could not load your consultations/i)).toBeInTheDocument();
+    expect(screen.queryByTestId('upnext-card')).not.toBeInTheDocument();
+  });
 });

@@ -80,9 +80,10 @@ use crate::components::database::database_query::{
     create_admin_calendar_event, decline_booking, delete_admin_calendar_event,
     get_admin_calendar_events, get_all_unavailable_slots, get_approved_lawyers_resources,
     get_booking_by_id, get_lawyer_unavailable_slots, get_lawyers, get_my_bookings,
-    get_my_unavailable_slots, get_paralegal_resources, get_rooms, get_user_bookings_from_a_lawyer,
-    get_users_table, join_room, leave_room, log_location, release_slot, reserve_slot,
-    store_probono_docs, update_admin_calendar_event, update_task_status, update_unavailable_slot,
+    get_my_client_bookings, get_my_unavailable_slots, get_paralegal_resources, get_rooms,
+    get_user_bookings_from_a_lawyer, get_users_table, join_room, leave_room, log_location,
+    release_slot, reserve_slot, store_probono_docs, update_admin_calendar_event,
+    update_task_status, update_unavailable_slot,
 };
 
 use crate::components::api::aws::{
@@ -743,6 +744,11 @@ async fn main() -> std::io::Result<()> {
                                 "/get_my_bookings/{lawyer_id}",
                                 web::get().to(get_user_bookings_from_a_lawyer),
                             )
+                            // Client's own bookings across every lawyer, self-scoped from claims
+                            // (mirrors /lawyer_bookings' pattern on the client side) — backs the
+                            // "my consultations" list get_my_bookings/{lawyer_id} above can't,
+                            // since that route is scoped to a single lawyer.
+                            .route("/my_client_bookings", web::get().to(get_my_client_bookings))
                             .route("/user", web::get().to(get_user_info))
                             .route("/rooms", web::get().to(get_rooms))
                             .route("/user_room", web::get().to(get_user_room))
