@@ -17,9 +17,15 @@ import {
   DialogContent,
   DialogContentText,
   DialogActions,
+  Menu,
+  MenuItem,
+  ListItemIcon,
+  ListItemText,
   useTheme,
+  useMediaQuery,
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
+import MoreHorizIcon from "@mui/icons-material/MoreHoriz";
 import MicIcon from "@mui/icons-material/Mic";
 import MicOffIcon from "@mui/icons-material/MicOff";
 import VideocamIcon from "@mui/icons-material/Videocam";
@@ -308,6 +314,11 @@ const VideoChat: React.FC<VideoChatProps> = ({
   controlsContainer,
 }) => {
   const theme = useTheme();
+  // Phone breakpoint from the mobile spec (≤640px), matching the CSS media queries
+  // in Chat.css so the sheet, the hidden rail and this bar all switch together.
+  const isPhone = useMediaQuery("(max-width:640px)");
+  // Overflow menu for the controls the phone bar demotes. Desktop never opens it.
+  const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null);
   const { room } = useParams();
 
   const {
@@ -1800,29 +1811,37 @@ const VideoChat: React.FC<VideoChatProps> = ({
             </IconButton>
           </Tooltip>
 
-          <Tooltip title={handRaised ? "Lower hand" : "Raise hand"}>
-            <IconButton
-              onClick={toggleRaiseHand}
-              size="medium"
-              sx={{ color: handRaised ? "warning.main" : "text.primary", bgcolor: handRaised ? "warning.light" : "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: handRaised ? "warning.light" : "action.selected" } }}
-            >
-              {handRaised ? <PanToolIcon /> : <PanToolOutlinedIcon />}
-            </IconButton>
-          </Tooltip>
+          {/* Demoted into the More menu on phones, per the mobile spec's reduced bar
+              (Mic/Cam/Share/Chat/Leave + More). Still reachable, one tap deeper. */}
+          {!isPhone && (
+            <Tooltip title={handRaised ? "Lower hand" : "Raise hand"}>
+              <IconButton
+                onClick={toggleRaiseHand}
+                size="medium"
+                sx={{ color: handRaised ? "warning.main" : "text.primary", bgcolor: handRaised ? "warning.light" : "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: handRaised ? "warning.light" : "action.selected" } }}
+              >
+                {handRaised ? <PanToolIcon /> : <PanToolOutlinedIcon />}
+              </IconButton>
+            </Tooltip>
+          )}
 
           {onOpenPanel && (
             <>
-              <Tooltip title="People">
-                <IconButton
-                  onClick={() => onOpenPanel("people")}
-                  size="medium"
-                  sx={{ color: "text.primary", bgcolor: "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: "action.selected" } }}
-                >
-                  <Badge badgeContent={participantList.length} color="primary" max={99}>
-                    <PeopleOutlinedIcon />
-                  </Badge>
-                </IconButton>
-              </Tooltip>
+              {/* Chat survives on the phone bar, People demotes — the spec's reduced
+                  set names Chat specifically, and both open the same panel. */}
+              {!isPhone && (
+                <Tooltip title="People">
+                  <IconButton
+                    onClick={() => onOpenPanel("people")}
+                    size="medium"
+                    sx={{ color: "text.primary", bgcolor: "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: "action.selected" } }}
+                  >
+                    <Badge badgeContent={participantList.length} color="primary" max={99}>
+                      <PeopleOutlinedIcon />
+                    </Badge>
+                  </IconButton>
+                </Tooltip>
+              )}
 
               <Tooltip title="Chat">
                 <IconButton
@@ -1840,7 +1859,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
           {/* Gallery/speaker toggle — disabled while screen sharing, since that
               already forces its own spotlight layout regardless of this state. */}
-          {!isSharingScreen && remotePeerIds.length > 0 && (
+          {!isPhone && !isSharingScreen && remotePeerIds.length > 0 && (
             <Tooltip title={layoutMode === "gallery" ? "Switch to speaker view" : "Switch to gallery view"}>
               <IconButton
                 onClick={() => setLayoutMode((m) => (m === "gallery" ? "speaker" : "gallery"))}
@@ -1852,11 +1871,29 @@ const VideoChat: React.FC<VideoChatProps> = ({
             </Tooltip>
           )}
 
-          <Tooltip title="Device settings">
-            <IconButton onClick={() => setShowSettings(true)} size="medium" sx={{ color: "text.primary", bgcolor: "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: "action.selected" } }}>
-              <SettingsIcon />
-            </IconButton>
-          </Tooltip>
+          {!isPhone && (
+            <Tooltip title="Device settings">
+              <IconButton onClick={() => setShowSettings(true)} size="medium" sx={{ color: "text.primary", bgcolor: "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: "action.selected" } }}>
+                <SettingsIcon />
+              </IconButton>
+            </Tooltip>
+          )}
+
+          {/* More — phone-only overflow holding everything the reduced bar demotes.
+              Rendered inside the same centre zone so the bar stays balanced. */}
+          {isPhone && (
+            <Tooltip title="More">
+              <IconButton
+                onClick={(e) => setMoreAnchor(e.currentTarget)}
+                size="medium"
+                aria-label="More controls"
+                aria-haspopup="true"
+                sx={{ color: "text.primary", bgcolor: "action.hover", p: 1.5, "&:hover": { bgcolor: "action.selected" } }}
+              >
+                <MoreHorizIcon />
+              </IconButton>
+            </Tooltip>
+          )}
 
           {remotePeerIds.length > 0 && (
             <Tooltip title={qualityLabel[connQuality]}>
@@ -1906,6 +1943,47 @@ const VideoChat: React.FC<VideoChatProps> = ({
         </Box>
       </Box>
       </ControlsHost>
+
+      {/* Overflow for the phone bar's demoted controls. Rendered outside ControlsHost
+          so the Menu portals from the document root rather than from inside the
+          control band, which would clip it against the band's 82px height. */}
+      <Menu
+        anchorEl={moreAnchor}
+        open={Boolean(moreAnchor)}
+        onClose={() => setMoreAnchor(null)}
+        anchorOrigin={{ vertical: "top", horizontal: "center" }}
+        transformOrigin={{ vertical: "bottom", horizontal: "center" }}
+      >
+        <MenuItem onClick={() => { setMoreAnchor(null); toggleRaiseHand(); }}>
+          <ListItemIcon>
+            {handRaised
+              ? <PanToolIcon fontSize="small" sx={{ color: "warning.main" }} />
+              : <PanToolOutlinedIcon fontSize="small" />}
+          </ListItemIcon>
+          <ListItemText>{handRaised ? "Lower hand" : "Raise hand"}</ListItemText>
+        </MenuItem>
+
+        {onOpenPanel && (
+          <MenuItem onClick={() => { setMoreAnchor(null); onOpenPanel("people"); }}>
+            <ListItemIcon><PeopleOutlinedIcon fontSize="small" /></ListItemIcon>
+            <ListItemText>People ({participantList.length})</ListItemText>
+          </MenuItem>
+        )}
+
+        {!isSharingScreen && remotePeerIds.length > 0 && (
+          <MenuItem onClick={() => { setMoreAnchor(null); setLayoutMode((m) => (m === "gallery" ? "speaker" : "gallery")); }}>
+            <ListItemIcon>
+              {layoutMode === "gallery" ? <ViewSidebarIcon fontSize="small" /> : <GridViewIcon fontSize="small" />}
+            </ListItemIcon>
+            <ListItemText>{layoutMode === "gallery" ? "Speaker view" : "Gallery view"}</ListItemText>
+          </MenuItem>
+        )}
+
+        <MenuItem onClick={() => { setMoreAnchor(null); setShowSettings(true); }}>
+          <ListItemIcon><SettingsIcon fontSize="small" /></ListItemIcon>
+          <ListItemText>Device settings</ListItemText>
+        </MenuItem>
+      </Menu>
 
       {/* Participant roster now lives in the room panel's People tab
           (SessionPage → RoomPanel → ParticipantRoster); this component mirrors
