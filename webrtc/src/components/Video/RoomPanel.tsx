@@ -1,6 +1,10 @@
+import { useRef, useState } from "react";
 import { Box, IconButton, Tab, Tabs, Tooltip, Typography } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import ParticipantRoster, { type ParticipantRosterProps } from "./ParticipantRoster";
+
+/** Past this many pixels of downward drag, releasing dismisses the sheet. */
+const DISMISS_THRESHOLD_PX = 96;
 
 export type RoomPanelTab = "chat" | "people" | "docs";
 
@@ -42,6 +46,18 @@ export default function RoomPanel({
   roster,
   unreadCount = 0,
 }: RoomPanelProps) {
+  // Drag-to-dismiss for the mobile bottom sheet. Touch-only and scoped to the
+  // grabber, so it cannot interfere with scrolling inside the panel's content or
+  // with the desktop side-drawer (where the grabber is not rendered at all).
+  const dragStartY = useRef<number | null>(null);
+  const [dragOffset, setDragOffset] = useState(0);
+
+  const endDrag = () => {
+    if (dragOffset > DISMISS_THRESHOLD_PX) onClose();
+    dragStartY.current = null;
+    setDragOffset(0);
+  };
+
   return (
     <>
     {/* Collapsed rail — the reference's 30px `PANEL` tab. Closing the panel leaves
@@ -105,6 +121,14 @@ export default function RoomPanel({
         flexDirection: "column",
         borderLeft: "1px solid",
         borderColor: "divider",
+        // Live drag feedback. Only set while actually dragging, because an inline
+        // transform overrides the stylesheet's — which is translateX on desktop and
+        // translateY on mobile — and clobbering that at rest would break the slide
+        // animation in both directions.
+        ...(dragOffset > 0 && {
+          transform: `translateY(${dragOffset}px)`,
+          transition: "none",
+        }),
       }}
     >
       {/* Bottom-sheet grabber. Phone-only: on desktop the panel is a side drawer
@@ -112,6 +136,14 @@ export default function RoomPanel({
           the sheet opens and closes from the control bar and the close button;
           real drag-to-dismiss is not wired up. */}
       <Box
+        onTouchStart={(e) => { dragStartY.current = e.touches[0].clientY; }}
+        onTouchMove={(e) => {
+          if (dragStartY.current === null) return;
+          // Downward only — dragging up must not lift the sheet past its docked edge.
+          setDragOffset(Math.max(0, e.touches[0].clientY - dragStartY.current));
+        }}
+        onTouchEnd={endDrag}
+        onTouchCancel={endDrag}
         sx={{
           display: { xs: "flex", sm: "none" },
           "@media (min-width: 641px)": { display: "none" },
@@ -119,6 +151,12 @@ export default function RoomPanel({
           pt: 1,
           pb: 0.5,
           flexShrink: 0,
+          // The grab area is deliberately taller than the visible bar so the target
+          // clears 44px; touchAction stops the browser scrolling the page instead.
+          minHeight: 44,
+          alignItems: "center",
+          touchAction: "none",
+          cursor: "grab",
         }}
       >
         <Box sx={{ width: 36, height: 4, borderRadius: 2, bgcolor: "text.disabled", opacity: 0.6 }} />

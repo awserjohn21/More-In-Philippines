@@ -242,7 +242,13 @@ const ThumbnailTile = React.memo(({
   );
   return (
     <Box sx={{
-      position: "relative", flex: "0 0 clamp(90px, 13vw, 150px)", aspectRatio: "16/9",
+      position: "relative",
+      // 96px filmstrip tiles on phones, per the mobile spec; the fluid clamp keeps
+      // its existing behaviour above that width (13vw would collapse to ~47px on a
+      // phone and clamp to 90px, so this is a small, deliberate bump to spec).
+      flex: "0 0 clamp(90px, 13vw, 150px)",
+      "@media (max-width: 640px)": { flex: "0 0 96px" },
+      aspectRatio: "16/9",
       bgcolor: "brand.surface2", borderRadius: 1.5, overflow: "hidden",
       ...(isLocal ? { outline: "2px solid", outlineColor: "primary.main", outlineOffset: "1px" } : {}),
       transition: "opacity 240ms ease",
@@ -1603,7 +1609,11 @@ const VideoChat: React.FC<VideoChatProps> = ({
         // SPEAKER MODE (design brief §3) — focused tile (pinned, else the active
         // speaker) + a column of everyone else. Only reachable when nobody is
         // screen sharing, so it can never interact with the block above.
-        <Box sx={{ display: "flex", gap: 1 }}>
+        // Stacks on phones so the side column becomes a horizontal filmstrip under
+        // the focused tile — a 200px column would take over half a 360px screen.
+        // sx-only: the render tree is identical at every width, so this is not the
+        // conditional-render class of change that produced the f7d8203 regression.
+        <Box sx={{ display: "flex", flexDirection: { xs: "column", sm: "row" }, gap: 1 }}>
           <Box sx={{
             position: "relative", flex: 1, minWidth: 0, aspectRatio: "16/9",
             bgcolor: "brand.surface2", borderRadius: 2, overflow: "hidden",
@@ -1664,7 +1674,16 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
           {/* Right column — everyone except whoever is focused. Reuses the same
               ThumbnailTile the sharing layout already relies on. */}
-          <Box sx={{ width: 200, flexShrink: 0, display: "flex", flexDirection: "column", gap: 1, overflowY: "auto" }}>
+          <Box sx={{
+            width: { xs: "100%", sm: 200 },
+            flexShrink: 0,
+            display: "flex",
+            flexDirection: { xs: "row", sm: "column" },
+            gap: 1,
+            overflowY: { xs: "visible", sm: "auto" },
+            overflowX: { xs: "auto", sm: "visible" },
+            pb: { xs: 0.5, sm: 0 },
+          }}>
             {!isFocusedLocal && (
               <ThumbnailTile
                 id={localPeerId} isLocal
