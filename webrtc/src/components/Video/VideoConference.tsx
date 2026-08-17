@@ -183,7 +183,10 @@ const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isActi
   );
   return (
     <Box sx={{
-      position: "relative", flex: "1 1 160px", minWidth: 0,
+      position: "relative",
+      // Single-column gallery below 640px per the mobile spec — a 160px basis
+      // otherwise packs two tiles per row on a phone and neither is legible.
+      flex: { xs: "1 1 100%", sm: "1 1 160px" }, minWidth: 0,
       aspectRatio: "16/9", bgcolor: "brand.surface2", borderRadius: 2, overflow: "hidden",
       animation: "tile-enter 320ms cubic-bezier(0.34,1.56,0.64,1)",
       "@keyframes tile-enter": {
@@ -213,7 +216,7 @@ const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isActi
         <IconButton
           size="small"
           onClick={() => onTogglePin(peerId)}
-          sx={{ position: "absolute", top: 8, right: 8, zIndex: 3, bgcolor: "rgba(0,0,0,0.45)", color: isPinned ? "primary.light" : "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
+          sx={{ position: "absolute", top: 8, right: 8, zIndex: 3, bgcolor: "rgba(0,0,0,0.45)", "@media (max-width: 640px)": { width: 44, height: 44 }, color: isPinned ? "primary.light" : "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
         >
           {isPinned ? <PushPinIcon fontSize="small" /> : <PushPinOutlinedIcon fontSize="small" />}
         </IconButton>
@@ -1640,7 +1643,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
                 <IconButton
                   size="small"
                   onClick={() => setPinnedPeerId(null)}
-                  sx={{ position: "absolute", top: 8, right: 8, zIndex: 3, bgcolor: "rgba(0,0,0,0.45)", color: "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
+                  sx={{ position: "absolute", top: 8, right: 8, zIndex: 3, bgcolor: "rgba(0,0,0,0.45)", "@media (max-width: 640px)": { width: 44, height: 44 }, color: "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
                 >
                   <PushPinIcon fontSize="small" />
                 </IconButton>
@@ -1677,7 +1680,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
         <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
           {/* Local tile */}
           <Box sx={{
-            position: "relative", flex: "1 1 160px", minWidth: 0,
+            position: "relative",
+      // Single-column gallery below 640px per the mobile spec — a 160px basis
+      // otherwise packs two tiles per row on a phone and neither is legible.
+      flex: { xs: "1 1 100%", sm: "1 1 160px" }, minWidth: 0,
             aspectRatio: "16/9", bgcolor: "brand.surface2", borderRadius: 2, overflow: "hidden",
             outline: "2px solid", outlineColor: "primary.main", outlineOffset: "2px",
           }}>
@@ -1714,7 +1720,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
               <IconButton
                 size="small"
                 onClick={() => setPinnedPeerId((prev) => (prev === localPeerId ? null : localPeerId))}
-                sx={{ position: "absolute", top: 8, right: 8, zIndex: 3, bgcolor: "rgba(0,0,0,0.45)", color: pinnedPeerId === localPeerId ? "primary.light" : "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
+                sx={{ position: "absolute", top: 8, right: 8, zIndex: 3, bgcolor: "rgba(0,0,0,0.45)", "@media (max-width: 640px)": { width: 44, height: 44 }, color: pinnedPeerId === localPeerId ? "primary.light" : "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
               >
                 {pinnedPeerId === localPeerId ? <PushPinIcon fontSize="small" /> : <PushPinOutlinedIcon fontSize="small" />}
               </IconButton>

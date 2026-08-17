@@ -69,3 +69,31 @@
 		right: calc(var(--session-chat-width) + 16px);
 	}
 }
+
+/* ── Mobile: the panel becomes a bottom sheet (Stage 6 phase 6) ───────────────
+   Below 640px a 320px right-hand drawer eats most of the viewport width, so the
+   panel docks to the bottom edge and slides up rather than in from the right.
+   Height sits inside the brief's 60-85vh band. This block follows the 991px one
+   above so it wins on phones; tablets keep the side drawer. */
+@media (max-width: 640px) {
+	.chat-sidebar {
+		top: auto;
+		bottom: 0;
+		left: 0;
+		right: 0;
+		width: 100%;
+		max-width: 100%;
+		height: 78vh;
+		max-height: 85vh;
+		border-left: none;
+		border-top-left-radius: 16px;
+		border-top-right-radius: 16px;
+		box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.5);
+		/* Slide up from the bottom edge, not in from the right. */
+		transform: translateY(100%);
+	}
+
+	.chat-sidebar.open {
+		transform: translateY(0);
+	}
+}

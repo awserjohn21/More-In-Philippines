@@ -62,6 +62,10 @@ export default function RoomPanel({
           right: 0,
           width: 30,
           zIndex: 1999,
+          // The panel is a bottom sheet below 640px (see Chat.css), so a right-edge
+          // rail has nothing to pull open. The control bar's Chat/People buttons are
+          // the way back in on phones.
+          "@media (max-width: 640px)": { display: "none" },
           border: "none",
           borderLeft: "1px solid",
           borderColor: "divider",
@@ -103,6 +107,23 @@ export default function RoomPanel({
         borderColor: "divider",
       }}
     >
+      {/* Bottom-sheet grabber. Phone-only: on desktop the panel is a side drawer
+          and a horizontal handle would read as a stray divider. Presentational —
+          the sheet opens and closes from the control bar and the close button;
+          real drag-to-dismiss is not wired up. */}
+      <Box
+        sx={{
+          display: { xs: "flex", sm: "none" },
+          "@media (min-width: 641px)": { display: "none" },
+          justifyContent: "center",
+          pt: 1,
+          pb: 0.5,
+          flexShrink: 0,
+        }}
+      >
+        <Box sx={{ width: 36, height: 4, borderRadius: 2, bgcolor: "text.disabled", opacity: 0.6 }} />
+      </Box>
+
       <Box sx={{ display: "flex", alignItems: "center", borderBottom: "1px solid", borderColor: "divider", pr: 1 }}>
         <Tabs
           value={activeTab}
