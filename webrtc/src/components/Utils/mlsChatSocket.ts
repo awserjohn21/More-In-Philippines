@@ -4,12 +4,11 @@ import { convertToHex, fetchDmRelays, DEFAULT_RELAYS } from "./NostrUtilsGlobal"
 import { getNamespacedAccountInfo } from "./AuthContext";
 import type { MlsSession } from "./mlsEngine";
 import { getSharedMlsSession, ensureOwnKeyPackagePublished } from "./mlsEngineShared";
+import { getSharedInbox, type SharedInbox } from "./mlsInboxShared";
 import {
   fetchPeerKeyPackage,
   sendWelcome,
   sendGroupMessage,
-  openInbox,
-  type Inbox,
 } from "./mlsTransport";
 
 /**
@@ -58,7 +57,9 @@ export class MlsChatSocket {
   private ownSk: Uint8Array | null = null;
   private ownPubkeyHex: string | null = null;
   private session: MlsSession | null = null;
-  private inbox: Inbox | null = null;
+  private sharedInbox: SharedInbox | null = null;
+  private unregisterWelcome: (() => void) | null = null;
+  private unregisterGroup: (() => void) | null = null;
   private relays: string[] = [];
   private groupId: string | null = null;
   private opened = false;
@@ -156,26 +157,21 @@ export class MlsChatSocket {
       return;
     }
 
-    this.inbox = openInbox(
-      session,
-      ownPubkeyHex,
-      this.ownSk as Uint8Array,
-      this.relays,
-      {
-        onMessage: (m) => {
-          log("group message received", m);
-          this.handlers.onMessage?.(this.toChatMessage(m));
-        },
-        onGroupJoined: (g) => {
-          log("joined group via welcome", g.mlsGroupId);
-          this.markReady(g.mlsGroupId);
-        },
-        onError: (code) => {
-          log("inbox error", code);
-          this.handlers.onError?.(code);
-        },
+    this.sharedInbox = getSharedInbox(session, ownPubkeyHex, this.ownSk as Uint8Array, this.relays);
+    // Every welcome this user's shared inbox sees is broadcast to every open
+    // socket's welcome listener (the underlying join only ever runs once,
+    // regardless of listener count — see mlsInboxShared.ts) — so this checks
+    // group membership before accepting a welcome as its own, same as the
+    // restored-snapshot check below.
+    this.unregisterWelcome = this.sharedInbox.registerWelcomeListener({
+      onGroupJoined: (g) => {
+        void this.acceptWelcomeIfMine(session, ownPubkeyHex, g.mlsGroupId);
       },
-    );
+      onError: (code) => {
+        log("inbox error", code);
+        this.handlers.onError?.(code);
+      },
+    });
 
     // A group with this peer may already exist in a restored snapshot (AD-65
     // M2) -- e.g. this exact chat, from before a reload. `this.groupId` is
@@ -206,6 +202,25 @@ export class MlsChatSocket {
       return members.size === 2 && members.has(ownPubkeyHex) && members.has(this.peerPubkeyHex as string);
     });
     return match?.mlsGroupId ?? null;
+  }
+
+  /**
+   * Called for every welcome the shared inbox sees, not just ones addressed to
+   * this socket's peer (see the comment where the welcome listener is
+   * registered in `setup`). Confirms `mlsGroupId`'s membership is actually
+   * `{own, this peer}` before accepting it — otherwise every open room-chat
+   * line would react to every other line's welcome.
+   */
+  private async acceptWelcomeIfMine(session: MlsSession, ownPubkeyHex: string, mlsGroupId: string): Promise<void> {
+    if (this.closed || this.groupId) {
+      return; // already resolved (e.g. found via restored snapshot, or another welcome already claimed)
+    }
+    const match = await this.findExistingGroupWithPeer(session, ownPubkeyHex);
+    if (match !== mlsGroupId) {
+      return; // this welcome belongs to a different open line
+    }
+    log("joined group via welcome", mlsGroupId);
+    this.markReady(mlsGroupId);
   }
 
   /**
@@ -288,8 +303,7 @@ export class MlsChatSocket {
       if (fetched && !stale) {
         const group = await this.session.createGroup(fetched.eventJson, this.relays);
         log("group created", group.mlsGroupId);
-        this.markReady(group.mlsGroupId);
-        await this.inbox?.refresh(); // subscribe to the new group's message feed
+        this.markReady(group.mlsGroupId); // registers this group's listener + refreshes the shared inbox
         // Welcomes carry the group's ratchet tree and are large — a single relay
         // rejection (e.g. size limit) would leave the peer unable to join, so
         // retry until at least one relay accepts, checking the real result.
@@ -317,10 +331,23 @@ export class MlsChatSocket {
   }
 
   private markReady(groupId: string): void {
-    if (this.closed) {
+    if (this.closed || this.groupId === groupId) {
       return;
     }
     this.groupId = groupId;
+    if (this.sharedInbox && !this.unregisterGroup) {
+      this.unregisterGroup = this.sharedInbox.registerGroupListener(groupId, {
+        onMessage: (m) => {
+          log("group message received", m);
+          this.handlers.onMessage?.(this.toChatMessage(m));
+        },
+        onError: (code) => {
+          log("inbox error", code);
+          this.handlers.onError?.(code);
+        },
+      });
+      void this.sharedInbox.refresh();
+    }
     if (!this.opened) {
       this.opened = true;
       this.handlers.onOpen?.();
@@ -402,7 +429,8 @@ export class MlsChatSocket {
 
   close(): void {
     this.closed = true;
-    this.inbox?.close();
+    this.unregisterWelcome?.();
+    this.unregisterGroup?.();
     this.handlers.onClose?.();
   }
 }

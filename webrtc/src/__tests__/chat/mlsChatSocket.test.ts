@@ -1,9 +1,18 @@
 /**
- * MlsChatSocket contract tests (AD-65 / M5). The wasm engine + relay transport
- * are mocked (the real crypto+relay flow is covered by `npm run verify:mls-relay`);
+ * MlsChatSocket contract tests (AD-65 / M5, updated for the room-chat
+ * migration's shared-inbox fix). The wasm engine + relay transport are
+ * mocked (the real crypto+relay flow is covered by `npm run verify:mls-relay`);
  * these assert MlsChatSocket drives the ChatSocketHandlers contract correctly:
  * NIP-07 rejection, the deterministic-initiator handshake, onMessage mapping,
  * queued-send-then-flush, and teardown.
+ *
+ * `MlsChatSocket` no longer calls `mlsTransport`'s `openInbox` directly — it
+ * goes through the shared per-user inbox (`mlsInboxShared.ts`, added to fix
+ * cross-talk/duplicate-processing when several conversations are open
+ * concurrently, as pairwise room-chat fan-out requires). These tests mock
+ * `mlsInboxShared` directly so they exercise MlsChatSocket's own contract in
+ * isolation; the shared inbox's own routing logic has its own test file,
+ * `mlsInboxShared.test.ts`.
  */
 jest.mock("../../components/Utils/mlsEngine", () => ({
 	createEngine: jest.fn(),
@@ -13,7 +22,10 @@ jest.mock("../../components/Utils/mlsTransport", () => ({
 	fetchPeerKeyPackage: jest.fn(async () => null),
 	sendWelcome: jest.fn(async () => true),
 	sendGroupMessage: jest.fn(async () => true),
-	openInbox: jest.fn(),
+}));
+jest.mock("../../components/Utils/mlsInboxShared", () => ({
+	getSharedInbox: jest.fn(),
+	resetSharedInbox: jest.fn(),
 }));
 jest.mock("../../components/Utils/AuthContext", () => ({
 	getNamespacedAccountInfo: jest.fn(),
@@ -39,11 +51,11 @@ import {
 	fetchPeerKeyPackage,
 	sendWelcome,
 	sendGroupMessage,
-	openInbox,
 } from "../../components/Utils/mlsTransport";
+import { getSharedInbox } from "../../components/Utils/mlsInboxShared";
 import { getNamespacedAccountInfo } from "../../components/Utils/AuthContext";
 import { fetchDmRelays } from "../../components/Utils/NostrUtilsGlobal";
-import type { InboxHandlers } from "../../components/Utils/mlsTransport";
+import type { GroupListenerHandlers, WelcomeListenerHandlers } from "../../components/Utils/mlsInboxShared";
 import type { ChatSocketHandlers } from "../../components/Utils/chatSocket";
 
 const flush = async () => {
@@ -76,7 +88,6 @@ const makeSession = (ownHex: string) => ({
 	exportSnapshot: jest.fn(async () => "snapshot-hex"),
 });
 
-let inboxHandlers: Required<InboxHandlers>;
 const makeHandlers = (): ChatSocketHandlers => ({
 	onOpen: jest.fn(),
 	onClose: jest.fn(),
@@ -85,6 +96,14 @@ const makeHandlers = (): ChatSocketHandlers => ({
 	onError: jest.fn(),
 });
 
+// Captured from whatever the socket under test registers with the (mocked)
+// shared inbox — mirrors what the real mlsInboxShared would route to.
+let welcomeHandlers: WelcomeListenerHandlers | undefined;
+let groupHandlersByGroupId: Map<string, GroupListenerHandlers>;
+let registerGroupListener: jest.Mock;
+let registerWelcomeListener: jest.Mock;
+let refreshMock: jest.Mock;
+
 beforeEach(() => {
 	jest.clearAllMocks();
 	// mlsEngineShared caches the engine + key-package-publish per nsec across
@@ -92,10 +111,24 @@ beforeEach(() => {
 	// createEngine/publishKeyPackage mocks actually get exercised, instead of
 	// silently reusing whatever a prior test's shared engine already resolved.
 	resetSharedMlsEngine();
-	(openInbox as jest.Mock).mockImplementation((...args: unknown[]) => {
-		inboxHandlers = args[4] as Required<InboxHandlers>;
-		return { refresh: jest.fn(async () => {}), close: jest.fn() };
+
+	welcomeHandlers = undefined;
+	groupHandlersByGroupId = new Map();
+	refreshMock = jest.fn(async () => {});
+	registerGroupListener = jest.fn((mlsGroupId: string, handlers: GroupListenerHandlers) => {
+		groupHandlersByGroupId.set(mlsGroupId, handlers);
+		return jest.fn();
 	});
+	registerWelcomeListener = jest.fn((handlers: WelcomeListenerHandlers) => {
+		welcomeHandlers = handlers;
+		return jest.fn();
+	});
+	(getSharedInbox as jest.Mock).mockReturnValue({
+		registerGroupListener,
+		registerWelcomeListener,
+		refresh: refreshMock,
+	});
+
 	(getNamespacedAccountInfo as jest.Mock).mockReturnValue({ signerType: "nsec", nsec: "nsec1xxx" });
 });
 
@@ -123,6 +156,7 @@ test("initiator (smaller pubkey) fetches peer key package, creates group, sends 
 		["wss://relay.one", "wss://default"],
 	);
 	expect(handlers.onOpen).toHaveBeenCalledTimes(1);
+	expect(registerGroupListener).toHaveBeenCalledWith("group-1", expect.any(Object));
 });
 
 test("a brand-new account (no published relay list) still gets DEFAULT_RELAYS, not just the peer's relays", async () => {
@@ -142,8 +176,9 @@ test("a brand-new account (no published relay list) still gets DEFAULT_RELAYS, n
 	expect(fetchPeerKeyPackage).toHaveBeenCalledWith("hexPEER", ["wss://peer-relay", "wss://default"]);
 });
 
-test("non-initiator (larger pubkey) waits and opens on inbox onGroupJoined", async () => {
-	(createEngine as jest.Mock).mockResolvedValue(makeSession("zzz")); // own "zzz" > "hexPEER" => non-initiator
+test("non-initiator (larger pubkey) waits and opens once its welcome's group membership is confirmed", async () => {
+	const session = makeSession("zzz"); // own "zzz" > "hexPEER" => non-initiator
+	(createEngine as jest.Mock).mockResolvedValue(session);
 	const handlers = makeHandlers();
 	new MlsChatSocket("npubPEER", handlers);
 	await flush();
@@ -151,17 +186,55 @@ test("non-initiator (larger pubkey) waits and opens on inbox onGroupJoined", asy
 	expect(fetchPeerKeyPackage).not.toHaveBeenCalled();
 	expect(handlers.onOpen).not.toHaveBeenCalled();
 
-	inboxHandlers.onGroupJoined({ mlsGroupId: "group-1" });
+	// The shared inbox broadcasts every welcome to every registered listener —
+	// acceptWelcomeIfMine confirms membership (own+peer) before accepting one
+	// as its own, so the fake session must reflect the post-join group.
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "group-1", nostrGroupId: "ng1", name: "Direct message", memberPubkeys: ["zzz", "hexPEER"] },
+	]);
+	welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "group-1" });
+	await flush();
+
 	expect(handlers.onOpen).toHaveBeenCalledTimes(1);
+	expect(registerGroupListener).toHaveBeenCalledWith("group-1", expect.any(Object));
 });
 
-test("maps an incoming MLS message to a ChatMessage", async () => {
-	(createEngine as jest.Mock).mockResolvedValue(makeSession("zzz"));
+test("ignores a welcome for a group that isn't actually this peer's (belongs to a different open room-chat line)", async () => {
+	// The shared inbox broadcasts onGroupJoined to every open line, not just
+	// the one it's actually for — this is what stops a room-chat line from
+	// reacting to a different line's welcome.
+	const session = makeSession("zzz"); // non-initiator
+	(createEngine as jest.Mock).mockResolvedValue(session);
 	const handlers = makeHandlers();
 	new MlsChatSocket("npubPEER", handlers);
 	await flush();
 
-	inboxHandlers.onMessage({ id: "evt1", sender: "hexPEER", content: "hi", createdAt: 1700000000 });
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "someone-elses-group", nostrGroupId: "ng2", name: "x", memberPubkeys: ["zzz", "hexOTHERPEER"] },
+	]);
+	welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "someone-elses-group" });
+	await flush();
+
+	expect(handlers.onOpen).not.toHaveBeenCalled();
+	expect(registerGroupListener).not.toHaveBeenCalled();
+});
+
+test("maps an incoming MLS message to a ChatMessage", async () => {
+	const session = makeSession("zzz");
+	// Group already present at setup (as if restored from a snapshot) so the
+	// socket becomes ready via the existing-group check, registering a group
+	// listener we can then feed a message through directly.
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "group-1", nostrGroupId: "ng1", name: "Direct message", memberPubkeys: ["zzz", "hexPEER"] },
+	]);
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+	await flush();
+
+	const groupHandlers = groupHandlersByGroupId.get("group-1");
+	expect(groupHandlers).toBeDefined();
+	groupHandlers!.onMessage?.({ id: "evt1", sender: "hexPEER", content: "hi", createdAt: 1700000000 });
 	expect(handlers.onMessage).toHaveBeenCalledWith({
 		id: "evt1",
 		conversation_id: -1,
@@ -172,7 +245,7 @@ test("maps an incoming MLS message to a ChatMessage", async () => {
 });
 
 test("send before the group is ready queues, then flushes on ready", async () => {
-	const session = makeSession("aaa");
+	const session = makeSession("aaa"); // initiator ("aaa" < "hexPEER")
 	(createEngine as jest.Mock).mockResolvedValue(session);
 	(fetchPeerKeyPackage as jest.Mock).mockResolvedValue(null); // handshake stalls -> not ready
 	const handlers = makeHandlers();
@@ -183,8 +256,14 @@ test("send before the group is ready queues, then flushes on ready", async () =>
 	expect(socket.send("queued")).toBe(true);
 	expect(session.createMessage).not.toHaveBeenCalled();
 
-	inboxHandlers.onGroupJoined({ mlsGroupId: "group-1" }); // becomes ready
+	// Force readiness via the welcome path instead (as if a restored snapshot
+	// or race let the peer's welcome arrive before our own initiator fetch).
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "group-1", nostrGroupId: "ng1", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "group-1" });
 	await flush();
+
 	expect(session.createMessage).toHaveBeenCalledWith("group-1", "queued");
 	expect(sendGroupMessage).toHaveBeenCalled();
 });
@@ -207,7 +286,7 @@ test("retries publishing its own key package until a relay actually accepts it, 
 	await Promise.resolve();
 
 	expect(calls).toBe(4); // 3 rejections + the accepted attempt, then it stops
-	expect(openInbox).toHaveBeenCalled(); // only proceeds once the publish actually succeeded
+	expect(getSharedInbox).toHaveBeenCalled(); // only proceeds once the publish actually succeeded
 	jest.useRealTimers();
 });
 
@@ -296,13 +375,13 @@ test("setup retries after a thrown error (e.g. a transient relay failure) instea
 
 	await jest.advanceTimersByTimeAsync(0); // flush microtasks (mlsEngineShared awaits the cache lookup first)
 	expect(handlers.onError).toHaveBeenCalledWith("MLS_SETUP_FAILED");
-	expect(openInbox).not.toHaveBeenCalled();
+	expect(getSharedInbox).not.toHaveBeenCalled();
 
 	await jest.advanceTimersByTimeAsync(3000);
 	await jest.advanceTimersByTimeAsync(0);
 
 	expect(calls).toBe(2);
-	expect(openInbox).toHaveBeenCalled(); // second attempt succeeded
+	expect(getSharedInbox).toHaveBeenCalled(); // second attempt succeeded
 	jest.useRealTimers();
 });
 
@@ -334,17 +413,21 @@ test("a relay-resolution failure after the engine already exists does NOT recrea
 	await Promise.resolve();
 
 	expect(engineCalls).toBe(1); // engine creation never re-ran
-	expect(openInbox).toHaveBeenCalled(); // and setup completed once relays resolved
+	expect(getSharedInbox).toHaveBeenCalled(); // and setup completed once relays resolved
 	jest.useRealTimers();
 });
 
-test("close tears down the inbox and fires onClose", async () => {
+test("close unregisters from the shared inbox and fires onClose", async () => {
 	(createEngine as jest.Mock).mockResolvedValue(makeSession("zzz"));
 	const handlers = makeHandlers();
 	const socket = new MlsChatSocket("npubPEER", handlers);
 	await flush();
+
+	const unregisterWelcome = registerWelcomeListener.mock.results[0]?.value;
 	socket.close();
+
 	expect(handlers.onClose).toHaveBeenCalled();
+	expect(unregisterWelcome).toHaveBeenCalled();
 });
 
 test("opening a second conversation reuses the shared engine and does not republish the key package", async () => {
@@ -363,6 +446,9 @@ test("opening a second conversation reuses the shared engine and does not republ
 
 	expect(createEngine).toHaveBeenCalledTimes(1);
 	expect(publishKeyPackage).toHaveBeenCalledTimes(1);
+	// Each conversation registers its own welcome listener against the (shared,
+	// mocked) inbox rather than opening a second real inbox.
+	expect(registerWelcomeListener).toHaveBeenCalledTimes(2);
 });
 
 test("recognizes a group with this peer already restored from a snapshot, instead of creating a redundant one", async () => {

@@ -151,7 +151,17 @@ export async function ensureOwnKeyPackagePublished(nsec: string, relays: string[
   }
 }
 
-/** Drop the shared engine (e.g. on logout) so the next login starts clean. */
+/**
+ * Drop the shared engine (e.g. on logout) so the next login starts clean.
+ * Also drops the shared relay inbox (mlsInboxShared.ts) — it's keyed to this
+ * same identity and would otherwise keep listening for the just-logged-out
+ * user. Dynamically imported for the same reason as `npubFromNsec`'s
+ * nostr-tools import above: mlsInboxShared imports mlsTransport, which pulls
+ * in real nostr-tools at module scope — a static import here would drag that
+ * into every caller of this function, including logout-only callers that
+ * otherwise never touch relay code.
+ */
 export function resetSharedMlsEngine(): void {
   shared = null;
+  void import("./mlsInboxShared").then(({ resetSharedInbox }) => resetSharedInbox());
 }

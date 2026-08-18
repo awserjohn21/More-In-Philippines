@@ -187,7 +187,10 @@ export async function sendGroupMessage(
 }
 
 export interface InboxHandlers {
-  onMessage?: (msg: { id: string; sender: string; content: string; createdAt: number }) => void;
+  /** `nostrGroupId` is the relay-visible `#h` tag value the message arrived on —
+   * callers that multiplex several groups (see mlsInboxShared.ts) use it to
+   * route to the right conversation without needing a second lookup. */
+  onMessage?: (msg: { id: string; sender: string; content: string; createdAt: number }, nostrGroupId: string) => void;
   onGroupJoined?: (info: { mlsGroupId: string }) => void;
   onError?: (code: string) => void;
 }
@@ -222,10 +225,11 @@ export function openInbox(
   const onGroupMessage = async (e: NostrEvent) => {
     if (seen.has(e.id)) return;
     seen.add(e.id);
+    const nostrGroupId = e.tags.find((t) => t[0] === "h")?.[1] ?? "";
     try {
       const res = await session.processMessage(JSON.stringify(e));
       console.debug("[mls] group message event processed", res.type);
-      if (res.type === "message") handlers.onMessage?.(res);
+      if (res.type === "message") handlers.onMessage?.(res, nostrGroupId);
     } catch {
       console.debug("[mls] group message event failed to process", e.id);
       handlers.onError?.("PROCESS_FAILED");
