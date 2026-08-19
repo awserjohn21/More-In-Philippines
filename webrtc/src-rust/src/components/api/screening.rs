@@ -158,7 +158,6 @@ pub async fn update_screening_decision(
     path: web::Path<i64>,
     payload: web::Json<UpdateDecisionRequest>,
 ) -> Result<HttpResponse, ApiError> {
-
     if claims.role != "lawyer" {
         return Err(ApiError::Forbidden(
             "Only lawyers can update screening decisions".into(),

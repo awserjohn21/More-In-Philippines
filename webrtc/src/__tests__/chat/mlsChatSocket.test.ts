@@ -71,7 +71,7 @@ const makeSession = (ownHex: string) => ({
 		async (): Promise<{ mlsGroupId: string; nostrGroupId: string; name: string; memberPubkeys: string[] }[]> => [],
 	),
 	getMessages: jest.fn(
-		async (): Promise<{ id: string; sender: string; content: string; createdAt: number }[]> => [],
+		async (): Promise<{ id: string; sender: string; content: string; tags: string[][]; createdAt: number }[]> => [],
 	),
 	exportSnapshot: jest.fn(async () => "snapshot-hex"),
 });
@@ -161,7 +161,7 @@ test("maps an incoming MLS message to a ChatMessage", async () => {
 	new MlsChatSocket("npubPEER", handlers);
 	await flush();
 
-	inboxHandlers.onMessage({ id: "evt1", sender: "hexPEER", content: "hi", createdAt: 1700000000 });
+	inboxHandlers.onMessage({ id: "evt1", sender: "hexPEER", content: "hi", tags: [], createdAt: 1700000000 });
 	expect(handlers.onMessage).toHaveBeenCalledWith({
 		id: "evt1",
 		conversation_id: -1,
@@ -395,7 +395,7 @@ test("replays message history via onHistory when a restored group is recognized 
 		{ mlsGroupId: "restored-group-1", nostrGroupId: "ng1", name: "Direct message", memberPubkeys: ["aaa", "hexPEER"] },
 	]);
 	session.getMessages.mockResolvedValue([
-		{ id: "evt1", sender: "hexPEER", content: "before reload", createdAt: 1700000000 },
+		{ id: "evt1", sender: "hexPEER", content: "before reload", tags: [], createdAt: 1700000000 },
 	]);
 	(createEngine as jest.Mock).mockResolvedValue(session);
 	const handlers = makeHandlers();

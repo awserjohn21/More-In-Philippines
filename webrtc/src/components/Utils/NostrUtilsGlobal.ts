@@ -27,6 +27,23 @@ export function getServers(): string[] {
   return DEFAULT_SERVERS;
 }
 
+/**
+ * Returns the user's actively-nominated Blossom server (AD-101 M8), or `null` if they haven't
+ * configured one -- distinct from `getServers()`, which falls back to `DEFAULT_SERVERS`, a
+ * hardcoded default nobody actually chose. Chat attachments should route to a nominated server
+ * only when this returns non-null; otherwise they go to our own default `CHAT_BLOSSOM_URL`
+ * (M2's original, still-baseline behavior). Also `null` when the user has switched
+ * `serverType` away from `"blossom"` (e.g. back to S3) -- that switch is a statement they don't
+ * want Blossom used for their media at all, chat attachments included.
+ */
+export function getNominatedServer(): string | null {
+  const state = useNostrState.getState();
+  if (state.serverType !== "blossom") return null;
+  const backup = JSON.parse(localStorage.getItem("servers") || "[]");
+  const servers = state.servers.length > 0 ? state.servers : backup;
+  return servers.length > 0 ? servers[0] : null;
+}
+
 /** Fetches the list of relays from the Nostr state or localStorage. */
 function getRelays(): string[] {
   const state = useNostrState.getState();

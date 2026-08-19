@@ -738,7 +738,6 @@ pub async fn add_booked_slot(
             | Some("lawyer_onchain_fallback")
     );
 
-
     let mut tx = pool.begin().await.map_err(|e| {
         error!(error = ?e, "failed to begin booking tx");
         ApiError::Db(e)

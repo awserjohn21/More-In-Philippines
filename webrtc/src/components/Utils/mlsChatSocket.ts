@@ -1,8 +1,8 @@
 import { nip19 } from "nostr-tools";
-import type { ChatMessage, ChatSocketHandlers } from "./chatSocket";
+import { parseImetaTag, type ChatAttachment, type ChatMessage, type ChatSocketHandlers } from "./chatSocket";
 import { convertToHex, fetchDmRelays, DEFAULT_RELAYS } from "./NostrUtilsGlobal";
 import { getNamespacedAccountInfo } from "./AuthContext";
-import type { MlsSession } from "./mlsEngine";
+import type { EncryptedAttachment, MlsSession } from "./mlsEngine";
 import { getSharedMlsSession, ensureOwnKeyPackagePublished } from "./mlsEngineShared";
 import {
   fetchPeerKeyPackage,
@@ -63,7 +63,7 @@ export class MlsChatSocket {
   private groupId: string | null = null;
   private opened = false;
   private closed = false;
-  private pending: string[] = [];
+  private pending: Array<{ text: string; attachments?: ChatAttachment[] }> = [];
 
   constructor(peerNpub: string, handlers: ChatSocketHandlers) {
     this.handlers = handlers;
@@ -328,7 +328,7 @@ export class MlsChatSocket {
     if (this.pending.length > 0) {
       const queued = this.pending;
       this.pending = [];
-      queued.forEach((text) => this.publish(text));
+      queued.forEach(({ text, attachments }) => this.publish(text, attachments));
     }
     void this.loadHistory(groupId);
   }
@@ -357,22 +357,35 @@ export class MlsChatSocket {
     }
   }
 
-  private toChatMessage(m: { id: string; sender: string; content: string; createdAt: number }): ChatMessage {
+  private toChatMessage(m: { id: string; sender: string; content: string; tags: string[][]; createdAt: number }): ChatMessage {
+    const attachments = m.tags
+      .filter((t) => t[0] === "imeta")
+      .map(parseImetaTag)
+      .filter((a): a is ChatAttachment => a !== null);
     return {
       id: m.id,
       conversation_id: -1,
       sender_user_id: m.sender,
       body: m.content,
       created_at: new Date(m.createdAt * 1000).toISOString(),
+      ...(attachments.length > 0 ? { attachments } : {}),
     };
   }
 
-  private publish(text: string): void {
+  /**
+   * `tagsJson` wraps each attachment's already-built `imeta` tag (itself a JSON array of
+   * strings, `imetaTagJson`) into the outer JSON-array-of-tags `createMessage` expects --
+   * `imetaTag()` returns one tag's worth of values, not the outer wrapper.
+   */
+  private publish(text: string, attachments?: ChatAttachment[]): void {
     if (!this.session || !this.groupId) {
       return;
     }
+    const tagsJson = attachments?.length
+      ? JSON.stringify(attachments.map((a) => JSON.parse(a.imetaTagJson)))
+      : "[]";
     this.session
-      .createMessage(this.groupId, text)
+      .createMessage(this.groupId, text, tagsJson)
       .then((event) => sendGroupMessage(event, this.relays))
       .then((ok) => {
         if (!ok) {
@@ -385,19 +398,55 @@ export class MlsChatSocket {
   /**
    * Queue the message if the group handshake hasn't completed yet (flushed on
    * ready), otherwise publish immediately. Returns false only for empty/unusable
-   * state, mirroring ChatSocket.send.
+   * state, mirroring ChatSocket.send. `attachments` alone (empty `body`) is valid --
+   * an attachment-only message is a normal case (M4), not an error.
    */
-  send(body: string): boolean {
+  send(body: string, attachments?: ChatAttachment[]): boolean {
     const text = body.trim();
-    if (!text || !this.session) {
+    if ((!text && !attachments?.length) || !this.session) {
       return false;
     }
     if (!this.groupId) {
-      this.pending.push(text);
+      this.pending.push({ text, attachments });
       return true;
     }
-    this.publish(text);
+    this.publish(text, attachments);
     return true;
+  }
+
+  /**
+   * Encrypts `bytes` against this conversation's active MLS group (AD-101 M4) so the compose
+   * UI can upload it to Blossom -- this class holds no Blossom-transport code itself, so the
+   * caller uploads the returned ciphertext and then calls `buildImetaTag` once it knows the
+   * blob's URL, to get the tag to pass into `send()`. Throws if the group handshake hasn't
+   * completed yet; callers should gate the attach button on `status === "open"`, same as
+   * sending text.
+   */
+  async encryptForUpload(
+    bytes: Uint8Array,
+    mime: string,
+    filename: string,
+    maxSizeBytes: number,
+  ): Promise<{ attachment: EncryptedAttachment; buildImetaTag: (url: string) => Promise<string> }> {
+    if (!this.session || !this.groupId) {
+      throw new Error("MLS group is not ready yet");
+    }
+    const session = this.session;
+    const groupId = this.groupId;
+    const attachment = await session.encryptAttachment(groupId, bytes, mime, filename, maxSizeBytes);
+    return { attachment, buildImetaTag: (url: string) => session.imetaTag(groupId, attachment, url) };
+  }
+
+  /**
+   * Decrypts a downloaded Blossom blob against this conversation's active MLS group
+   * (AD-101 M4). `imetaTagJson` is a {@link ChatAttachment.imetaTagJson} value, i.e. the exact
+   * tag the message carried.
+   */
+  async decryptDownload(imetaTagJson: string, ciphertext: Uint8Array): Promise<Uint8Array> {
+    if (!this.session || !this.groupId) {
+      throw new Error("MLS group is not ready yet");
+    }
+    return this.session.decryptAttachment(this.groupId, imetaTagJson, ciphertext);
   }
 
   close(): void {

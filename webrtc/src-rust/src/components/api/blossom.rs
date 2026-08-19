@@ -1,0 +1,534 @@
+//! Blossom endpoints for encrypted chat attachments (AD-101 M5).
+//!
+//! Our Actix backend *is* the Blossom server here (option 8 in the plan) -- these routes serve
+//! BUD-01/02/06 and a BUD-04 mirror `PUT /media/mirror`, deliberately not BUD-05 (media
+//! transcode, would destroy the AEAD), 09, or 12. Auth is a signed kind-24242 event, not a JWT
+//! -- see `authentication::blossom_auth`. `GET` is authenticated *and* conversation-scoped,
+//! a deliberate deviation from BUD-01's open-read default -- do not "fix" this back to spec.
+
+use actix_web::{http::Method, http::StatusCode, web, HttpRequest, HttpResponse};
+use futures_util::StreamExt;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use sqlx::PgPool;
+use std::time::Duration;
+use tracing::{error, warn};
+
+use crate::components::api::chat::get_or_create_conversation;
+use crate::components::authentication::blossom_auth::{
+    authorize_blossom_request, hex_pubkey_to_npub, tag_value,
+};
+use crate::components::errors::ApiError;
+use crate::components::services::blossom_store;
+use crate::components::structs::auth::Claims;
+
+/// Ciphertext is plaintext + a 16-byte AEAD tag, so the server's cap is the largest client-side
+/// tier (50 MB for mp4, per the Policy section) plus a small safety margin -- not the bare 25 MB
+/// most attachments are capped at. Per-type policy itself is enforced client-side (M4); this is
+/// only the backstop against a client that skips that check.
+const MAX_UPLOAD_BYTES: usize = 50 * 1024 * 1024 + 4096;
+
+/// Builds a JSON `{error, code}` body (this repo's mandated shape) *and* sets `X-Reason`
+/// (what a spec-conformant Blossom client expects) on the same response -- see the plan's note
+/// that these two conventions conflict and both should be emitted.
+fn blossom_error(status: StatusCode, message: &str, code: &str) -> HttpResponse {
+    HttpResponse::build(status)
+        .insert_header(("X-Reason", message.to_string()))
+        .json(serde_json::json!({ "error": message, "code": code }))
+}
+
+/// This server's own `host` (host:port as the client sees it), matching the `.host`-based
+/// `server` tag the frontend signs -- see `blossomAuth.ts`.
+fn our_host(req: &HttpRequest) -> String {
+    req.connection_info().host().to_string()
+}
+
+fn base_url(req: &HttpRequest) -> String {
+    let conn = req.connection_info();
+    format!("{}://{}", conn.scheme(), conn.host())
+}
+
+/// Strips a `.ext` suffix some clients append to the sha256 in a `GET`/`HEAD` path -- the
+/// extension is a client-side MIME hint only; storage is keyed on the bare hash.
+fn strip_extension(sha256_ext: &str) -> &str {
+    sha256_ext.split('.').next().unwrap_or(sha256_ext)
+}
+
+/// Resolves the conversation a chat upload belongs to from its signed `p` tag (the recipient's
+/// hex pubkey) -- required, not optional. Without it the blob would only ever be fetchable by
+/// the uploader themselves, since the conversation-scoped `GET` check has nothing to scope by.
+async fn resolve_conversation(
+    pool: &PgPool,
+    uploader_user_id: i32,
+    tags: &[Vec<String>],
+) -> Result<i64, ApiError> {
+    let peer_hex = tag_value(tags, "p").ok_or_else(|| {
+        ApiError::BadRequest("Upload auth event missing p (recipient) tag".into())
+    })?;
+    let peer_npub = hex_pubkey_to_npub(peer_hex)?;
+
+    let peer = sqlx::query!("SELECT id FROM users WHERE npub = $1", peer_npub)
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(|| ApiError::BadRequest("Upload p tag names an unknown user".into()))?;
+
+    get_or_create_conversation(pool, uploader_user_id, peer.id)
+        .await
+        .map_err(ApiError::Db)
+}
+
+/// Records a newly-stored blob. Idempotent on `sha256` -- a client retrying a failed upload (or
+/// our own mirror re-pulling one already mirrored) is not an error, since content-addressing
+/// means the same hash is always the same bytes (AD-101: MIP-04's per-encryption nonce makes a
+/// genuine cross-user collision cryptographically implausible).
+async fn record_blob(
+    pool: &PgPool,
+    sha256: &str,
+    size_bytes: i64,
+    uploader_user_id: i32,
+    conversation_id: i64,
+) -> Result<(), ApiError> {
+    sqlx::query!(
+        "INSERT INTO blobs (sha256, size_bytes, mime_type, uploader_user_id, conversation_id)
+         VALUES ($1, $2, 'application/octet-stream', $3, $4)
+         ON CONFLICT (sha256) DO NOTHING",
+        sha256,
+        size_bytes,
+        uploader_user_id,
+        conversation_id,
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// `HEAD /media/upload` -- BUD-06 preflight. Reads the size the client intends to upload from
+/// `X-Content-Length` (BUD-06's own header, distinct from the real `Content-Length` of this
+/// bodyless HEAD request) and rejects early if it's over the cap, so an oversized file fails
+/// fast instead of after a full upload.
+pub async fn preflight_upload(req: HttpRequest) -> HttpResponse {
+    let claimed_size = req
+        .headers()
+        .get("X-Content-Length")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<usize>().ok());
+
+    match claimed_size {
+        Some(size) if size > MAX_UPLOAD_BYTES => blossom_error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "File too large",
+            "PAYLOAD_TOO_LARGE",
+        ),
+        _ => HttpResponse::Ok().finish(),
+    }
+}
+
+/// `PUT /media/upload` -- BUD-02. Streams the body while hashing (never buffers the whole
+/// request before checking size), authorizes via the signed kind-24242 event, resolves the
+/// conversation from the event's `p` tag, and writes the blob into `messaging_bucket()`.
+pub async fn upload_blob(
+    req: HttpRequest,
+    mut payload: web::Payload,
+    pool: web::Data<PgPool>,
+) -> Result<HttpResponse, ApiError> {
+    let content_length = req
+        .headers()
+        .get(actix_web::http::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<usize>().ok());
+
+    let content_length = match content_length {
+        Some(len) => len,
+        None => {
+            return Ok(blossom_error(
+                StatusCode::LENGTH_REQUIRED,
+                "Content-Length is required",
+                "LENGTH_REQUIRED",
+            ))
+        }
+    };
+
+    if content_length > MAX_UPLOAD_BYTES {
+        return Ok(blossom_error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "File too large",
+            "PAYLOAD_TOO_LARGE",
+        ));
+    }
+
+    let mut hasher = Sha256::new();
+    let mut bytes = Vec::with_capacity(content_length);
+
+    while let Some(chunk) = payload.next().await {
+        let chunk =
+            chunk.map_err(|e| ApiError::BadRequest(format!("Error reading upload body: {e}")))?;
+        if bytes.len() + chunk.len() > MAX_UPLOAD_BYTES {
+            return Ok(blossom_error(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "File too large",
+                "PAYLOAD_TOO_LARGE",
+            ));
+        }
+        hasher.update(&chunk);
+        bytes.extend_from_slice(&chunk);
+    }
+
+    let sha_hex = hex::encode(hasher.finalize());
+    let host = our_host(&req);
+
+    let auth =
+        authorize_blossom_request(&req, pool.get_ref(), "upload", Some(&sha_hex), &host).await?;
+    let conversation_id = resolve_conversation(pool.get_ref(), auth.user_id, &auth.tags).await?;
+
+    blossom_store::put_blob(&sha_hex, bytes.clone())
+        .await
+        .map_err(|e| {
+            error!(error = ?e, sha256 = %sha_hex, "[blossom] failed to store uploaded blob");
+            ApiError::Internal("Failed to store blob".into())
+        })?;
+
+    record_blob(
+        pool.get_ref(),
+        &sha_hex,
+        bytes.len() as i64,
+        auth.user_id,
+        conversation_id,
+    )
+    .await?;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "url": format!("{}/media/{}", base_url(&req), sha_hex),
+        "sha256": sha_hex,
+        "size": bytes.len(),
+    })))
+}
+
+/// `GET`/`HEAD /media/{sha256_ext}`. Authenticated and conversation-scoped -- refuses a caller
+/// who isn't the uploader or the uploader's peer in the conversation the blob belongs to, and
+/// refuses a withdrawn blob (lifecycle, AD-101 Phase 6) even though the underlying storage
+/// object still exists.
+pub async fn get_blob(
+    req: HttpRequest,
+    path: web::Path<String>,
+    pool: web::Data<PgPool>,
+) -> Result<HttpResponse, ApiError> {
+    let sha_hex = strip_extension(&path).to_string();
+    let host = our_host(&req);
+
+    let auth =
+        authorize_blossom_request(&req, pool.get_ref(), "get", Some(&sha_hex), &host).await?;
+
+    let row = sqlx::query!(
+        "SELECT uploader_user_id, conversation_id, withdrawn_at FROM blobs WHERE sha256 = $1",
+        sha_hex
+    )
+    .fetch_optional(pool.get_ref())
+    .await?
+    .ok_or_else(|| ApiError::NotFound("Blob not found".into()))?;
+
+    if row.withdrawn_at.is_some() {
+        return Err(ApiError::NotFound("Blob is no longer available".into()));
+    }
+
+    let allowed = if auth.user_id == row.uploader_user_id {
+        true
+    } else if let Some(conversation_id) = row.conversation_id {
+        sqlx::query!(
+            "SELECT 1 AS present FROM conversations
+             WHERE id = $1 AND (user_a_id = $2 OR user_b_id = $2)",
+            conversation_id,
+            auth.user_id
+        )
+        .fetch_optional(pool.get_ref())
+        .await?
+        .is_some()
+    } else {
+        false
+    };
+
+    if !allowed {
+        return Err(ApiError::Forbidden(
+            "You are not a participant of the conversation this blob belongs to".into(),
+        ));
+    }
+
+    let bytes = blossom_store::get_blob(&sha_hex)
+        .await
+        .map_err(|e| {
+            error!(error = ?e, sha256 = %sha_hex, "[blossom] failed to read blob from storage");
+            ApiError::Internal("Failed to read blob".into())
+        })?
+        .ok_or_else(|| ApiError::NotFound("Blob not found in storage".into()))?;
+
+    let mut response = HttpResponse::Ok();
+    response
+        .content_type("application/octet-stream")
+        // Deliberate BUD-01 deviation: no `Access-Control-Allow-Origin: *`, and no caching --
+        // see "Blobs readable by hash" in the plan's threat model.
+        .insert_header(("Cache-Control", "private, no-store"));
+
+    if req.method() == Method::HEAD {
+        return Ok(response
+            .insert_header(("Content-Length", bytes.len()))
+            .finish());
+    }
+
+    Ok(response.body(bytes))
+}
+
+#[derive(Deserialize)]
+pub struct MirrorRequestBody {
+    pub url: String,
+}
+
+/// `PUT /media/mirror` -- BUD-04, pull direction only. Fetches `body.url` (a nominated
+/// third-party server, per AD-101 Phase 6/M8) and writes the result into our own storage, so
+/// every attachment ends up in our bucket regardless of which server a user picked.
+///
+/// SSRF-guarded: resolves the target host's DNS and rejects loopback/link-local/private-range
+/// addresses, and follows no redirects at all (simpler and strictly safer than validating each
+/// hop). This is a hard prerequisite of pull-based mirroring, not optional hardening -- our
+/// backend is fetching a URL an ordinary, unvetted user supplied.
+pub async fn mirror_blob(
+    req: HttpRequest,
+    body: web::Json<MirrorRequestBody>,
+    pool: web::Data<PgPool>,
+) -> Result<HttpResponse, ApiError> {
+    let host = our_host(&req);
+
+    // Hash isn't known until after the fetch, so auth doesn't check `x` here -- we read the
+    // claimed hash from the event's own tags and verify the fetched bytes against it below.
+    let auth = authorize_blossom_request(&req, pool.get_ref(), "upload", None, &host).await?;
+    let claimed_sha = tag_value(&auth.tags, "x")
+        .ok_or_else(|| ApiError::BadRequest("Mirror auth event missing x tag".into()))?
+        .to_lowercase();
+    let conversation_id = resolve_conversation(pool.get_ref(), auth.user_id, &auth.tags).await?;
+
+    // A retried mirror (our own resilience retries, or a repeat call from the client) for a
+    // blob we already have is a no-op, not an error -- skip the fetch entirely.
+    if blossom_store::blob_exists(&claimed_sha)
+        .await
+        .unwrap_or(false)
+    {
+        let size_bytes = sqlx::query_scalar!(
+            "SELECT size_bytes FROM blobs WHERE sha256 = $1",
+            claimed_sha
+        )
+        .fetch_optional(pool.get_ref())
+        .await?
+        .unwrap_or(0);
+        record_blob(
+            pool.get_ref(),
+            &claimed_sha,
+            size_bytes,
+            auth.user_id,
+            conversation_id,
+        )
+        .await?;
+        return Ok(HttpResponse::Ok().json(serde_json::json!({
+            "url": format!("{}/media/{}", base_url(&req), claimed_sha),
+            "sha256": claimed_sha,
+        })));
+    }
+
+    let target = url::Url::parse(&body.url)
+        .map_err(|_| ApiError::BadRequest("Invalid mirror target URL".into()))?;
+    assert_safe_mirror_target(&target).await?;
+
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| ApiError::Internal(format!("Failed to build mirror HTTP client: {e}")))?;
+
+    let response = client.get(target.clone()).send().await.map_err(|e| {
+        warn!(error = ?e, url = %target, "[blossom] mirror fetch failed");
+        ApiError::BadRequest("Could not fetch the mirror target".into())
+    })?;
+
+    if !response.status().is_success() {
+        return Err(ApiError::BadRequest(format!(
+            "Mirror target responded with {}",
+            response.status()
+        )));
+    }
+
+    let mut bytes = Vec::new();
+    let mut stream = response.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk
+            .map_err(|e| ApiError::BadRequest(format!("Error reading mirror response: {e}")))?;
+        if bytes.len() + chunk.len() > MAX_UPLOAD_BYTES {
+            return Err(ApiError::BadRequest(
+                "Mirror target response too large".into(),
+            ));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+
+    let actual_sha = hex::encode(Sha256::digest(&bytes));
+    if actual_sha != claimed_sha {
+        return Err(ApiError::BadRequest(
+            "Mirrored bytes do not match the expected hash".into(),
+        ));
+    }
+
+    blossom_store::put_blob(&actual_sha, bytes.clone())
+        .await
+        .map_err(|e| {
+            error!(error = ?e, sha256 = %actual_sha, "[blossom] failed to store mirrored blob");
+            ApiError::Internal("Failed to store mirrored blob".into())
+        })?;
+
+    record_blob(
+        pool.get_ref(),
+        &actual_sha,
+        bytes.len() as i64,
+        auth.user_id,
+        conversation_id,
+    )
+    .await?;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "url": format!("{}/media/{}", base_url(&req), actual_sha),
+        "sha256": actual_sha,
+        "size": bytes.len(),
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct VerifyServerBody {
+    pub server: String,
+}
+
+/// `POST /api/blossom/verify_server` -- add-time verification for a user-nominated Blossom
+/// server (AD-101 M8/Phase 6). JWT-authed (not Blossom kind-24242): this is a settings-time
+/// diagnostic, not a Blossom protocol operation, so it uses the same auth as the rest of the
+/// account/settings API.
+///
+/// Runs the check from *our* infrastructure, not the browser's -- a client-side ping proves the
+/// wrong thing, since the network path that matters is the one `PUT /media/mirror` will actually
+/// use later. SSRF-guarded with the same host/IP check as the mirror endpoint, since this is
+/// also an outbound request to a URL an ordinary, unvetted user supplied.
+///
+/// Scoped to a BUD-06 `HEAD /upload` preflight reachability check, not a full upload+mirror
+/// rehearsal -- the latter would need either a synthetic self-conversation (this platform's
+/// `conversations` table has no concept of one) or a second, non-persisting variant of the
+/// mirror-fetch path, for meaningfully more surface than this endpoint's actual job (proving the
+/// server exists, resolves safely, and answers Blossom's own preflight route) requires. A fuller
+/// rehearsal is a reasonable follow-up if a nominated server starts failing real uploads despite
+/// passing this check.
+///
+/// The preflight request carries no Blossom auth token -- confirmed live against
+/// `blossom.primal.net`, a real server that answers `HEAD /upload` with `401` when
+/// unauthenticated. We structurally cannot sign one on the user's behalf (private keys never
+/// leave the client, house policy), so `401`/`403` are treated as a *pass*: either one proves
+/// the server exists, runs Blossom-like software, and recognizes the `/upload` route -- it only
+/// couldn't check a signature we didn't send. Only a genuinely broken/absent route (404, 5xx) or
+/// an unreachable host fails this check.
+pub async fn verify_nominated_server(
+    _claims: Claims,
+    body: web::Json<VerifyServerBody>,
+) -> Result<HttpResponse, ApiError> {
+    let server = body.server.trim().trim_end_matches('/').to_string();
+    let target = url::Url::parse(&server)
+        .map_err(|_| ApiError::BadRequest("That doesn't look like a valid URL".into()))?;
+
+    if target.scheme() != "https" {
+        return Err(ApiError::BadRequest(
+            "Nominated servers must use HTTPS".into(),
+        ));
+    }
+
+    assert_safe_mirror_target(&target).await?;
+
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(5))
+        .build()
+        .map_err(|e| ApiError::Internal(format!("Failed to build verification client: {e}")))?;
+
+    let upload_url = format!("{server}/upload");
+    let response = client
+        .head(&upload_url)
+        .header("X-Content-Length", "1024")
+        .send()
+        .await
+        .map_err(|e| {
+            warn!(error = ?e, url = %upload_url, "[blossom] nominated server preflight unreachable");
+            ApiError::BadRequest(
+                "Could not reach that server's upload endpoint".into(),
+            )
+        })?;
+
+    let status = response.status();
+    let acceptable = status.is_success()
+        || status == reqwest::StatusCode::UNAUTHORIZED
+        || status == reqwest::StatusCode::FORBIDDEN;
+    if !acceptable {
+        return Err(ApiError::BadRequest(format!(
+            "That server rejected the preflight check (status {status})"
+        )));
+    }
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "ok": true })))
+}
+
+/// Resolves `url`'s host via DNS and rejects loopback/link-local/private/unspecified/multicast
+/// addresses. Checked against the *resolved* IP, not the hostname string, so `localhost`,
+/// `127.0.0.1`, a bare private IP, or a hostname that merely resolves to one are all caught the
+/// same way. Combined with refusing all redirects (see caller), this is what makes fetching a
+/// user-supplied URL safe to do from our own infrastructure.
+async fn assert_safe_mirror_target(url: &url::Url) -> Result<(), ApiError> {
+    if url.scheme() != "http" && url.scheme() != "https" {
+        return Err(ApiError::BadRequest(
+            "Mirror target must be http or https".into(),
+        ));
+    }
+
+    let host = url
+        .host_str()
+        .ok_or_else(|| ApiError::BadRequest("Mirror target has no host".into()))?;
+    let port = url.port_or_known_default().unwrap_or(443);
+
+    let addrs = tokio::net::lookup_host((host, port))
+        .await
+        .map_err(|_| ApiError::BadRequest("Could not resolve mirror target host".into()))?;
+
+    let mut resolved_any = false;
+    for addr in addrs {
+        resolved_any = true;
+        if is_disallowed_ip(&addr.ip()) {
+            return Err(ApiError::BadRequest(
+                "Mirror target resolves to a disallowed address".into(),
+            ));
+        }
+    }
+
+    if !resolved_any {
+        return Err(ApiError::BadRequest(
+            "Mirror target host did not resolve".into(),
+        ));
+    }
+
+    Ok(())
+}
+
+fn is_disallowed_ip(ip: &std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+        }
+        std::net::IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (v6.segments()[0] & 0xfe00) == 0xfc00 // unique local, fc00::/7
+                || (v6.segments()[0] & 0xffc0) == 0xfe80 // link-local, fe80::/10
+        }
+    }
+}

@@ -187,7 +187,7 @@ export async function sendGroupMessage(
 }
 
 export interface InboxHandlers {
-  onMessage?: (msg: { id: string; sender: string; content: string; createdAt: number }) => void;
+  onMessage?: (msg: { id: string; sender: string; content: string; tags: string[][]; createdAt: number }) => void;
   onGroupJoined?: (info: { mlsGroupId: string }) => void;
   onError?: (code: string) => void;
 }

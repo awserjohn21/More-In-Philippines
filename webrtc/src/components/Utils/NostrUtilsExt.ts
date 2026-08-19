@@ -1,7 +1,7 @@
 import { SimplePool } from "nostr-tools";
-import { sha256 } from "@noble/hashes/sha256";
 import axios from "axios";
 import { showAlert } from "./AlertContext";
+import { buildBlossomAuth, sha256Hex } from "./blossomAuth";
 
 import { useNostrState } from "../States/NostrStates";
 import { PublishMetadataOptions } from "./NostrUtilsMan";
@@ -234,32 +234,14 @@ export const uploadBlossomExt = async (file: File) => {
     const fileBytes = new Uint8Array(await file.arrayBuffer());
 
     // Compute SHA-256 hash
-    const sha = sha256(fileBytes);
-    const shaHex = Array.from(sha)
-      .map((b) => b.toString(16).padStart(2, "0"))
-      .join("");
+    const shaHex = sha256Hex(fileBytes);
 
     // Get Nostr pubkey via NIP-07
     const pubkey = await window.nostr.getPublicKey();
-    const created_at = Math.floor(Date.now() / 1000);
-    const expiration = created_at + 3600;
 
-    // Build unsigned event
-    const unsignedEvent = {
-      kind: 24242,
-      pubkey,
-      created_at,
-      content: `Upload ${file.name}`,
-      tags: [
-        ["t", "upload"],
-        ["x", shaHex],
-        ["expiration", expiration.toString()],
-      ],
-    };
-
-    // Sign with nos2x
-    const signedEvent = await window.nostr.signEvent(unsignedEvent);
-    const authHeader = btoa(JSON.stringify(signedEvent));
+    const authHeader = await buildBlossomAuth("upload", shaHex, blossomUrl, pubkey, (draft) =>
+      window.nostr.signEvent(draft),
+    );
 
     // Upload to Blossom endpoint
     const response = await axios.put(blossomUrl, file, {

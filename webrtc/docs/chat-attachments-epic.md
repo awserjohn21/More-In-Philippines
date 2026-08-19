@@ -54,11 +54,32 @@ parity with VD, without reopening AD-65's shipped transport/persistence work.
 - **Size caps: 25 MB general, 50 MB for MP4.** Driven by Blossom having no resumable/chunked
   upload at all (one request, one failure restarts from zero) and by WASM memory pressure on
   mobile browsers — not by storage capacity, which is not the binding constraint.
-- **Open items, not resolved by this epic:** the blob retention period and whether deleting a
-  chat message deletes its attachment (blocks M5's closure — GCS lifecycle policy is the actual
-  enforcement mechanism for a destruction obligation, not the chat UI); and MLS's lack of
-  multi-device support, which this epic's own scenario (one account, two apps) will surface but
-  which is a pre-existing gap in the whole chat, not something to fix here.
+- **Retention and deletion: decided, with one design question still open.** The messaging bucket
+  carries a **6-month unlocked retention policy** (CMEK, 7-day soft delete). While a retention
+  policy is in force GCS will not delete or replace an object, so **message deletion means
+  *blocking*, not destruction** — which is a remedy the Philippine DPA IRR §34 names in its own
+  right, alongside removal and destruction. Keep the policy **unlocked** (a locked policy can only
+  ever be extended). Against sector norms 6 months is *short*, not long — US bar guidance sits at
+  5–7 years, UK at 6+, and CPRA Canon III §56 imposes a **turn-over** duty on termination, not a
+  destruction one — so the risk to watch is under-retention against professional duty, not
+  over-retention. Two obligations follow that the current design lacks: make blocking *real*
+  (tombstone the blob row so the authenticated `GET` refuses it, don't just stop rendering it), and
+  **record disposal as evidence**, which ISO/IEC 27002:2022 A.8.10 expects. A written **disposition
+  authority** (record class → retention → disposition action → destruction method) is also required
+  by ISO 15489 / A.5.33 and does not yet exist; an infra default is not a decision on record.
+- **⚠️ Open design question, decide before M1 freezes the wasm surface: per-attachment content
+  keys.** Today MIP-04 derives each file key from the group's *epoch* exporter secret, so
+  cryptographic erasure is epoch-granular — destroying one file's key destroys every attachment
+  from that epoch. A per-file random key wrapped under the epoch secret would give a discrete,
+  loggable destruction event, and our client-side-only encryption satisfies NIST SP 800-88's
+  central precondition for Cryptographic Erase (plaintext never written to the media) unusually
+  cleanly. **But it deviates from mdk's `imeta` format and therefore from the cross-repo contract
+  with VD**, so it is a joint decision with that team, not a unilateral M5 change. Without it we
+  fail OWASP Top 10 Privacy Risks **P6** on its "or upon request" limb. Note ASVS does *not* require
+  deletion-on-demand (4.0.3 §8.3.2 was dropped in 5.0's V14); cite P6 for that, and ASVS §14.2.7
+  (L3) for scheduled retention-based deletion, which the lifecycle rule arguably satisfies.
+- **Open item not resolved by this epic:** MLS's lack of multi-device support, which this epic's own
+  scenario (one account, two apps) will surface but which is a pre-existing gap in the whole chat.
 
 ## Build order
 
@@ -89,7 +110,8 @@ We need to let clients and lawyers attach files to their private chat so that a 
 - Cross-platform: the attachment format is a cross-repo contract with VD-mobile, which already pins the same `mdk-core` version. Bump both together — drift fails closed rather than corrupting data, but it still breaks the feature.
 - Office and OpenDocument types need a second code path: `mdk-core`'s MIME allowlist rejects docx/xlsx/pptx/odt, so those go through its `application/octet-stream` escape hatch with our own magic-byte validation. MP4 *is* on the allowlist.
 - **⚠️ Separate blocker, not in this epic:** MLS has no multi-device support today, so one account signed into both the webapp and VD-mobile will break chat generally — not just attachments. Needs its own spike against Marmot's `features/multi-device.md` before both clients are used concurrently.
-- **TBD for management:** blob retention period, and whether deleting a chat message should delete the underlying file. Needed before M5 can close, because storage lifecycle policy — not the chat UI — is what actually enforces document destruction.
+- **Retention decided:** 6-month unlocked policy on the messaging bucket, so message deletion means *blocking* rather than destruction — a remedy the Philippine DPA IRR §34 names in its own right. Against sector norms (US 5–7 years, UK 6+, CPRA Canon III §56's turn-over duty) 6 months is short, so the risk to watch is under-retention against professional duty, not over-retention. Still owed: a written disposition authority, disposal logging, and a real tombstone.
+- **Still open, decide before M1 freezes the wasm surface:** whether to adopt per-attachment content keys so cryptographic erasure is per-file instead of per-epoch. Deviates from mdk's `imeta` format, so it's a joint decision with the VD team.
 ## 📚 Resources
 - Predecessor epic: docs/chat-marmot-epic.md (AD-65), which deferred media
 - Existing chat architecture: docs/mls-chat-architecture.md
@@ -202,7 +224,10 @@ We need our own server to be the gatekeeper for stored files, so only our users 
 - Blossom expects bare status codes plus an optional `X-Reason` header, which conflicts with the repo's mandated `{error, code, details}` JSON. Emit both and comment why.
 - `blobs` table must be mirrored into `webrtc/db/dump.sql` as well as a migration — CI loads only `dump.sql`. Check the allocation table in `webrtc/docs/Change-Code-docs.md` before claiming a migration number.
 - Postman's sandbox can't do Schnorr signing, so pre-compute fixture auth events and cover the negative cases (expired, wrong verb, wrong hash, unknown pubkey, wrong conversation) in Rust unit tests.
-- Blocked on management: retention period, and whether deleting a message deletes the blob. GCS lifecycle policy is the real enforcement mechanism, not Blossom's advisory `DELETE`.
+- Retention is decided: 6-month **unlocked** policy on the messaging bucket, CMEK, 7-day soft delete. While a retention policy is in force GCS refuses to delete or replace an object, so a Blossom `DELETE` fails and **message deletion means blocking, not destruction**. Do not implement a blob-delete cascade, and do not lock the policy (a locked policy can only be extended).
+- **Make blocking real, not cosmetic:** on message delete, tombstone the `blobs` row so the conversation-scoped `GET` refuses it. Otherwise "deleted" means "still fetchable by anyone holding the hash who is still in the conversation."
+- **Log disposal as evidence** — ISO/IEC 27002:2022 A.8.10 expects deletion events to be recorded. Write an `audit_logs` entry on tombstone and on lifecycle expiry (timestamp, object hash, actor). Adding a new audit category requires updating the `CHECK` constraint in **both** the migration and `dump.sql`, or the write is silently dropped.
+- Bucket name is `autovisiondrafter-messaging-001` per `.env` (authoritative), not the diagram's `autodrafter-messaging`.
 ## 📚 Resources
 - .github/instructions/error-handling.md, webrtc/postman/README.md
 - GCS S3 interoperability: https://docs.cloud.google.com/storage/docs/interoperability
@@ -246,6 +271,8 @@ Before any real client document goes through this, we need evidence that attachm
 - Known gap to state explicitly in the review, not to fix here: MLS has no multi-device support, so one account signed into both apps at once will break chat generally. Needs its own spike against Marmot's `features/multi-device.md`.
 - Also record in the review: blob existence, size and upload time remain visible to our own server (an audit log we now own and must protect), and mirroring is deliberately disabled.
 - State explicitly that chat attachments are immune to the house storage design's "Problem B" (broad superadmin `storage.objects.get` making private documents readable) because the stored bytes are ciphertext the server holds no key for — unlike every other path on that storage map (pro-bono proof, screening evidence, payment proof, lawyer ID/affidavit). It is the strongest argument for this design, and it generalises to those other paths if they ever adopt E2E encryption.
+- Record the retention/deletion posture and its basis: deletion is *blocking* (DPA IRR §34), retention is a 6-month unlocked policy, disposal is logged (ISO/IEC 27002:2022 A.8.10), and a written disposition authority exists (ISO 15489 / A.5.33). Note the compliance-readability question is already settled by house design — `README.md` documents the in-session chat as *"server-readable… for compliance/audit, not E2E"*, and firm-reviewable documents have their own presign path — so E2E here is deliberate, not an oversight to "fix".
+- **Do not over-claim in the write-up:** frame cryptographic erasure (if adopted) as a *destruction method* per NIST SP 800-88 / ISO 27040 / A.8.10 over ciphertext that never existed in plaintext, **not** as satisfying DPA §34 / GDPR Art. 17 erasure — no regulator has held that, and the EDPB declined to confirm it when asked directly. Verify NPC Circular 2023-06's "encryption as electronic disposal" clause against the signed PDF before citing it. ISO control text is copyrighted, so quote from a purchased copy in any audit-facing document rather than from summaries.
 ## 📚 Resources
 - webrtc/docs/mls-chat-architecture.md §3 (known gaps)
 - webrtc/docs/mil-online-storage-architecture.md (house storage design; Problem B)
@@ -256,9 +283,14 @@ Before any real client document goes through this, we need evidence that attachm
 
 ## Downstream / open items
 
-- **Blocked on management** for M5's closure: blob retention period, and whether deleting a
-  chat message deletes the underlying file. GCS lifecycle policy — not the chat UI — is the
-  actual enforcement mechanism for a document-destruction obligation.
+- **Retention: answered** — 6-month unlocked policy on the messaging bucket, so deletion means
+  *blocking*, not destruction (DPA IRR §34's own term). Still owed: a written **disposition
+  authority** (ISO 15489 / 27002 A.5.33), disposal logging (A.8.10), and a real tombstone so
+  blocking isn't cosmetic. See the Ground rules for the full position.
+- **Still open — decide before M1:** whether to move to **per-attachment content keys** so
+  cryptographic erasure works per-file rather than per-epoch. It deviates from mdk's `imeta`
+  format, so it is a joint call with the VD team. Without it we fail OWASP Privacy Risk P6's
+  "or upon request" limb.
 - MLS multi-device support is a pre-existing gap in the whole chat (`mls-chat-architecture.md`
   §3), not something this epic fixes, but M7's four-direction interop testing is exactly the
   scenario that would surface it if a real account were ever signed into both apps at once.
@@ -267,3 +299,83 @@ Before any real client document goes through this, we need evidence that attachm
   needs application-level chunking (split into N blobs, manifest across multiple `imeta` tags)
   as its own ticket — Blossom has no chunked/resumable upload to build on.
 - Sub-ticket numbers (M1–M7) get GitHub `AD-101`-prefixed issue numbers at issue-creation time.
+
+
+---
+```mermaid
+flowchart TB
+    subgraph Clients["Clients"]
+        WebApp["Web App (Browser)<br/>mls-wasm via wasm-bindgen"]
+        VDMobile["MIL - Offline (Tauri, mobile)<br/>native mdk-core, no wasm bridge"]
+    end
+
+    subgraph MLS["Client-side MLS/MIP-04 encryption (messaging only)"]
+        direction TB
+        MipEnc["ChaCha20-Poly1305, key = HKDF-SHA256(group exporter secret)<br/>independent of the group's own AES-128-GCM MLS ciphersuite"]
+    end
+
+    subgraph Backend["MIL - Online Rust Backend (src-rust, Actix)"]
+        Presign["Presign endpoints<br/>get_upload_url / get_pro_bono_upload_url /<br/>get_identity_upload_url / sign_url"]
+        PresignAuth["Auth per bucket:<br/>- media: unauthenticated, long-lived (public-designated content only)<br/>- document/identity: JWT + DB-row ownership check<br/>(resolve_document_access)"]
+        BlossomEP["Blossom endpoints (AD-101, M5 — new)<br/>PUT /media/upload · GET /media/{sha256_ext} · HEAD /media/upload"]
+        BlossomAuth["Auth: signed Nostr kind:24242 event (BUD-02/11)<br/>+ conversation-membership check (conversations table)<br/>— deviates from spec's open-read default, intentionally"]
+        BlobStore["BlobStore trait → aws-sdk-s3 pointed at storage.googleapis.com<br/>(backend streams bytes itself — never presigns this bucket)"]
+    end
+
+    subgraph GCS["Google Cloud Storage — asia-southeast1, Autoclass, Uniform access, no allUsers anywhere"]
+        Media["autodrafter-media<br/>Google-managed key · no retention lock · 7d soft delete"]
+        Document["autodrafter-document<br/>CMEK: document-bucket-key · 6mo unlocked retention · 7d soft delete"]
+        Identity["autodrafter-identity<br/>CMEK: identity-bucket-key · 6mo unlocked retention · 7d soft delete"]
+        Messaging["autodrafter-messaging<br/>CMEK: messaging-bucket-key · 6mo unlocked retention · 7d soft delete<br/>content-addressed (sha256 keys, opaque MIP-04 ciphertext)"]
+    end
+
+    subgraph KMS["Cloud KMS — autodrafter-keyring (asia-southeast1, Software, Symmetric ENCRYPT_DECRYPT)"]
+        K1["document-bucket-key"]
+        K2["identity-bucket-key"]
+        K3["messaging-bucket-key"]
+    end
+
+    SA["IAM: autodrafter-storage-prod service account<br/>Storage Object Admin on all 4 buckets — the ONLY principal with any bucket access<br/>(org's Domain Restricted Sharing policy blocks allUsers entirely)"]
+
+    WebApp -- "profile/banner, pro-bono, ID uploads" --> Presign
+    VDMobile -. "same presign flow" .-> Presign
+    Presign --> PresignAuth
+    PresignAuth -- "mints short-lived presigned PUT/GET" --> WebApp
+    WebApp -- "direct PUT/GET via presigned URL" --> Media
+    WebApp -- "direct PUT/GET via presigned URL" --> Document
+    WebApp -- "direct PUT/GET via presigned URL" --> Identity
+
+    WebApp --> MipEnc
+    VDMobile --> MipEnc
+    MipEnc -- "ciphertext + kind:24242 auth event" --> BlossomEP
+    BlossomEP --> BlossomAuth
+    BlossomAuth -- "verified" --> BlobStore
+    BlobStore -- "stream ciphertext bytes" --> Messaging
+
+    SA -.-> Media
+    SA -.-> Document
+    SA -.-> Identity
+    SA -.-> Messaging
+
+    K1 -.->|CMEK| Document
+    K2 -.->|CMEK| Identity
+    K3 -.->|CMEK| Messaging
+```
+
+### Notes against the diagram
+
+Kept as supplied by the architecture owner; three corrections apply when implementing rather than
+editing their boxes:
+
+1. **Messaging bucket name** — the diagram says `autodrafter-messaging`; the live value in
+   `webrtc/.env` is **`autovisiondrafter-messaging-001`**, which is authoritative. Use that.
+2. **Identity bucket name** — the diagram says `autodrafter-identity` (correct spelling); `.env`
+   has `STORAGE_IDENTITY_BUCKET=autodrafter-idenity` (misspelled). A real mismatch, outside AD-101
+   scope, worth its own one-line issue. Nothing reads that var yet, and
+   `get_identity_upload_url` does not exist — the identity path is designed but unbuilt.
+3. **"BlobStore trait"** is conceptual. `src-rust/src/components/services/storage.rs` already does
+   exactly what that box describes (aws-sdk-s3 against `storage.googleapis.com`, path-style, HMAC
+   creds); M5 extends it with a `messaging_bucket()` accessor rather than adding a new trait.
+
+`resolve_document_access` (`api/aws.rs:165`) does exist — the presign-auth box describes today's
+code accurately.

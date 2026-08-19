@@ -88,6 +88,9 @@ use crate::components::database::database_query::{
 use crate::components::api::aws::{
     get_geocode_address, get_pro_bono_upload_url, get_upload_url, sign_url,
 };
+use crate::components::api::blossom::{
+    get_blob, mirror_blob, preflight_upload, upload_blob, verify_nominated_server,
+};
 use crate::components::api::host_github_config::{
     get_host_github_config, update_host_github_config,
 };
@@ -386,6 +389,20 @@ async fn main() -> std::io::Result<()> {
                 "/ws/rooms/{room_id}/occupancy",
                 web::get().to(get_room_occupancy),
             )
+            // Blossom endpoints for encrypted chat attachments (AD-101 M5). Root-level, not
+            // under /api -- Blossom clients (including our own frontend's `CHAT_BLOSSOM_URL`)
+            // build URLs by appending the path directly to the server's base URL. Auth is a
+            // signed kind-24242 event per request (see `authentication::blossom_auth`), not a
+            // JWT, so this scope is deliberately NOT wrapped with `bearer_auth_middleware`.
+            .service(
+                web::scope("/media")
+                    .app_data(web::PayloadConfig::new(50 * 1024 * 1024 + 4096))
+                    .route("/upload", web::put().to(upload_blob))
+                    .route("/upload", web::head().to(preflight_upload))
+                    .route("/mirror", web::put().to(mirror_blob))
+                    .route("/{sha256_ext}", web::get().to(get_blob))
+                    .route("/{sha256_ext}", web::head().to(get_blob)),
+            )
             // API routes
             .service(
                 web::scope("/api")
@@ -421,6 +438,19 @@ async fn main() -> std::io::Result<()> {
                             )
                             .route("/conversations/{id}/messages", web::get().to(list_messages))
                             .route("/conversations/{id}/read", web::post().to(mark_read)),
+                    )
+                    // Add-time verification for a user-nominated Blossom server (AD-101 M8).
+                    // Deliberately NOT under `require_chat_participant` above -- nominating a
+                    // server is available to any authenticated role (Servers.tsx is a shared
+                    // settings screen, not chat-specific), so this only needs plain bearer auth.
+                    // Deliberately NOT nested under `/chat` either, even though it's chat-related
+                    // in purpose: Actix's scope middleware matches on path *prefix*, so a
+                    // `/chat/blossom/...` route here would still run the `/chat` scope's
+                    // `require_chat_participant` wrap above before ever reaching this one.
+                    .service(
+                        web::scope("/blossom")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("/verify_server", web::post().to(verify_nominated_server)),
                     )
                     // Every route below this point under `/superadmin/*` keeps that path
                     // prefix even though the product/UI term is "Host" (see CLAUDE.md) -- it's

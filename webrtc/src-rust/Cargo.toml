@@ -29,6 +29,10 @@ tokio = { version = "1", features = ["full"] }
 
 # OTHER Dependencies
 reqwest = { version = "0.12", features = ["json", "stream"] }
+# Already resolved transitively (reqwest depends on it); declared explicitly so
+# `api/blossom.rs` (AD-101 M5, the mirror endpoint's SSRF-safe target parsing) can use it
+# directly rather than reaching into a dependency's dependency.
+url = "2.5"
 dotenv = "0.15"
 warp = "0.3"
 futures = "0.3"

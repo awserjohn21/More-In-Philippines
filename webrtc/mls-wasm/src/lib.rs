@@ -12,10 +12,11 @@
 
 use wasm_bindgen::prelude::*;
 
+use mdk_core::encrypted_media::{MediaProcessingOptions, MediaReference};
 use mdk_core::messages::MessageProcessingResult;
 use mdk_core::prelude::*;
 use nostr::event::builder::EventBuilder;
-use nostr::{Event, EventId, Keys, Kind, RelayUrl, UnsignedEvent};
+use nostr::{Event, EventId, Keys, Kind, RelayUrl, Tag, UnsignedEvent};
 use serde_json::json;
 use storage::MdkMemoryStorage;
 
@@ -208,13 +209,28 @@ impl MlsEngine {
         Ok(json!({ "mlsGroupId": group_id_hex(&welcome.mls_group_id) }).to_string())
     }
 
-    /// Encrypt a chat message (kind 9) into the group. Returns the MLS message
-    /// event (JSON) to publish to relays.
+    /// Encrypt a chat message (kind 9) into the group. `tags_json` is a JSON
+    /// array of Nostr tags (e.g. `[["imeta", "url ...", "m ...", ...]]`) to
+    /// attach to the INNER rumor -- not the outer kind:445 wrapper, which
+    /// `mdk.create_message`'s own (unused here) third argument controls.
+    /// Pass `"[]"` for a plain text message. Returns the MLS message event
+    /// (JSON) to publish to relays.
     #[wasm_bindgen(js_name = createMessage)]
-    pub fn create_message(&self, mls_group_id: &str, text: &str) -> Result<String, JsError> {
+    pub fn create_message(
+        &self,
+        mls_group_id: &str,
+        text: &str,
+        tags_json: &str,
+    ) -> Result<String, JsError> {
         let group_id = group_id_from_hex(mls_group_id)?;
-        let rumor =
-            EventBuilder::new(Kind::Custom(KIND_CHAT_MESSAGE), text).build(self.keys.public_key());
+        let tags: Vec<Tag> = if tags_json.is_empty() {
+            Vec::new()
+        } else {
+            serde_json::from_str(tags_json).map_err(err)?
+        };
+        let rumor = EventBuilder::new(Kind::Custom(KIND_CHAT_MESSAGE), text)
+            .tags(tags)
+            .build(self.keys.public_key());
         let event = self
             .mdk
             .create_message(&group_id, rumor, None)
@@ -223,8 +239,8 @@ impl MlsEngine {
     }
 
     /// Process an incoming MLS event (JSON). For an application (chat) message,
-    /// returns `{ type: "message", sender, content, createdAt }`; for control
-    /// traffic (commits/proposals) returns `{ type: "control" }`.
+    /// returns `{ type: "message", sender, content, tags, createdAt }`; for
+    /// control traffic (commits/proposals) returns `{ type: "control" }`.
     #[wasm_bindgen(js_name = processMessage)]
     pub fn process_message(&self, message_event_json: &str) -> Result<String, JsError> {
         let event: Event = serde_json::from_str(message_event_json).map_err(err)?;
@@ -235,6 +251,7 @@ impl MlsEngine {
                 "id": m.id.to_hex(),
                 "sender": m.pubkey.to_hex(),
                 "content": m.content,
+                "tags": m.tags,
                 "createdAt": m.created_at.as_secs(),
             }),
             _ => json!({ "type": "control" }),
@@ -271,12 +288,15 @@ impl MlsEngine {
         Ok(json!(groups).to_string())
     }
 
-    /// List decrypted messages in a group as `[{ id, sender, content, createdAt }]`.
+    /// List decrypted messages in a group as
+    /// `[{ id, sender, content, tags, createdAt }]`.
     ///
     /// `id` is the message's real event id (hex) — needed so the JS side can
     /// give each history entry a stable identity for React keys and the
     /// dedup logic in `useChat.mergeMessage`, same as `processMessage`'s
-    /// live-message path already provides.
+    /// live-message path already provides. `tags` is included so an
+    /// attachment's `imeta` tag survives history replay after a reload, not
+    /// just the live receive path (AD-101 M1).
     #[wasm_bindgen(js_name = getMessages)]
     pub fn get_messages(&self, mls_group_id: &str) -> Result<String, JsError> {
         let group_id = group_id_from_hex(mls_group_id)?;
@@ -290,12 +310,132 @@ impl MlsEngine {
                     "id": m.id.to_hex(),
                     "sender": m.pubkey.to_hex(),
                     "content": m.content,
+                    "tags": m.tags,
                     "createdAt": m.created_at.as_secs(),
                 })
             })
             .collect();
         Ok(json!(messages).to_string())
     }
+
+    /// Encrypt a file for upload to Blossom (AD-101 M1). Derives the file key
+    /// from this group's MIP-04 exporter secret at the CURRENT epoch, so the
+    /// resulting `imeta` tag is only decryptable while that epoch's secret is
+    /// retained (see `find_message_epoch_by_tag_content` on the storage side
+    /// for how a receiver later resolves the right historical epoch).
+    ///
+    /// `generate_blurhash` is deliberately forced off: mdk 0.8 still emits a
+    /// blurhash for migration compatibility, but the current Marmot spec
+    /// forbids it in `encrypted-media-v2` because a blurhash leaks the
+    /// plaintext's rough appearance. Thumbhash is kept.
+    #[wasm_bindgen(js_name = encryptAttachment)]
+    pub fn encrypt_attachment(
+        &self,
+        mls_group_id: &str,
+        bytes: &[u8],
+        mime_type: &str,
+        filename: &str,
+        max_file_size: usize,
+    ) -> Result<EncryptedAttachment, JsError> {
+        let group_id = group_id_from_hex(mls_group_id)?;
+        let options = MediaProcessingOptions {
+            sanitize_exif: true,
+            generate_blurhash: false,
+            generate_thumbhash: true,
+            max_file_size: Some(max_file_size),
+            ..MediaProcessingOptions::default()
+        };
+        let upload = self
+            .mdk
+            .media_manager(group_id)
+            .encrypt_for_upload_with_options(bytes, mime_type, filename, &options)
+            .map_err(err)?;
+        Ok(EncryptedAttachment { upload })
+    }
+
+    /// Decrypt a downloaded Blossom blob (AD-101 M1). `imeta_tag_json` is the
+    /// JSON array form of the `imeta` tag as carried on the message (i.e. one
+    /// entry of that message's `tags`, matching what `processMessage` /
+    /// `getMessages` now return). Verifies the AEAD tag and the plaintext
+    /// SHA-256 internally; tries the epoch-hint path first via the stored
+    /// message's `x` field, matching mdk's own `decrypt_from_download`.
+    #[wasm_bindgen(js_name = decryptAttachment)]
+    pub fn decrypt_attachment(
+        &self,
+        mls_group_id: &str,
+        imeta_tag_json: &str,
+        ciphertext: &[u8],
+    ) -> Result<Vec<u8>, JsError> {
+        let group_id = group_id_from_hex(mls_group_id)?;
+        let tag_values: Vec<String> = serde_json::from_str(imeta_tag_json).map_err(err)?;
+        let tag = Tag::parse(tag_values).map_err(err)?;
+        let manager = self.mdk.media_manager(group_id);
+        let reference: MediaReference = manager.parse_imeta_tag(&tag).map_err(err)?;
+        manager
+            .decrypt_from_download(ciphertext, &reference)
+            .map_err(err)
+    }
+
+    /// Builds the `imeta` tag (JSON array of strings) for a just-encrypted
+    /// attachment, once the caller knows where the ciphertext was actually
+    /// uploaded. Delegates to mdk's own `create_imeta_tag` rather than
+    /// reformatting the fields by hand, so the wire format can never drift
+    /// from what `decryptAttachment`/`parse_imeta_tag` expect.
+    #[wasm_bindgen(js_name = imetaTag)]
+    pub fn imeta_tag(
+        &self,
+        mls_group_id: &str,
+        attachment: &EncryptedAttachment,
+        url: &str,
+    ) -> Result<String, JsError> {
+        let group_id = group_id_from_hex(mls_group_id)?;
+        let tag = self
+            .mdk
+            .media_manager(group_id)
+            .create_imeta_tag(&attachment.upload, url);
+        serde_json::to_value(&tag).map(|v| v.to_string()).map_err(err)
+    }
+}
+
+/// Wraps mdk's `EncryptedMediaUpload` for the wasm boundary: the ciphertext
+/// crosses as a real `Uint8Array` (not base64-in-JSON), everything else as
+/// JSON metadata, and the `imeta` tag is built on demand once the caller
+/// knows the blob's uploaded URL.
+#[wasm_bindgen]
+pub struct EncryptedAttachment {
+    upload: mdk_core::encrypted_media::EncryptedMediaUpload,
+}
+
+#[wasm_bindgen]
+impl EncryptedAttachment {
+    /// The encrypted bytes to PUT to Blossom.
+    #[wasm_bindgen(getter)]
+    pub fn ciphertext(&self) -> Vec<u8> {
+        self.upload.encrypted_data.clone()
+    }
+
+    /// Hex-encoded SHA-256 of the ciphertext -- the Blossom content address
+    /// (`x` tag on the BUD-11 upload auth event).
+    #[wasm_bindgen(js_name = ciphertextSha256)]
+    pub fn ciphertext_sha256(&self) -> String {
+        hex::encode(self.upload.encrypted_hash)
+    }
+
+    /// Non-secret metadata (sizes, mime type, dimensions, thumbhash) as JSON,
+    /// for UI use before the `imeta` tag exists.
+    #[wasm_bindgen(js_name = metaJson)]
+    pub fn meta_json(&self) -> String {
+        json!({
+            "mimeType": self.upload.mime_type,
+            "filename": self.upload.filename,
+            "originalSize": self.upload.original_size,
+            "encryptedSize": self.upload.encrypted_size,
+            "dimensions": self.upload.dimensions,
+            "thumbhash": self.upload.thumbhash,
+        })
+        .to_string()
+    }
+
 }
 
 #[cfg(test)]
@@ -319,7 +459,7 @@ mod tests {
         let welcome = group["welcomeRumors"][0].as_str().unwrap().to_owned();
 
         // Alice sends a message before Bob has joined.
-        let message_event = alice.create_message(&group_id, "Hi Bob!").unwrap();
+        let message_event = alice.create_message(&group_id, "Hi Bob!", "[]").unwrap();
 
         // Bob joins and decrypts.
         bob.join_group(&welcome, "").unwrap();
@@ -346,7 +486,7 @@ mod tests {
         let group_id = group["mlsGroupId"].as_str().unwrap().to_owned();
         let welcome = group["welcomeRumors"][0].as_str().unwrap().to_owned();
 
-        let message_event = alice.create_message(&group_id, "Hi Bob!").unwrap();
+        let message_event = alice.create_message(&group_id, "Hi Bob!", "[]").unwrap();
         bob.join_group(&welcome, "").unwrap();
         let processed = bob.process_message(&message_event).unwrap();
         let processed: serde_json::Value = serde_json::from_str(&processed).unwrap();
@@ -420,6 +560,104 @@ mod tests {
             groups.as_array().unwrap().len(),
             2,
             "bob must be in both groups, not just the first"
+        );
+    }
+
+    // AD-101 M1: core attachment round trip -- encrypt, build the imeta tag,
+    // parse it back, decrypt, and recover byte-identical plaintext.
+    #[test]
+    fn encrypt_decrypt_attachment_round_trip() {
+        let relays = vec!["ws://localhost:8080".to_owned()];
+        let alice = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+
+        let bob_kp = bob.create_key_package(relays.clone()).unwrap();
+        let group = alice.create_group(&bob_kp, relays).unwrap();
+        let group: serde_json::Value = serde_json::from_str(&group).unwrap();
+        let group_id = group["mlsGroupId"].as_str().unwrap().to_owned();
+
+        let plaintext = b"a small fake pdf, just for the round trip";
+        let attachment = alice
+            .encrypt_attachment(&group_id, plaintext, "application/pdf", "doc.pdf", 25_000_000)
+            .unwrap();
+        assert_ne!(
+            attachment.ciphertext(),
+            plaintext,
+            "encryption must actually change the bytes"
+        );
+
+        let imeta_tag_json = alice
+            .imeta_tag(&group_id, &attachment, "https://blossom.example/blob")
+            .unwrap();
+        // imetaTag returns the tag as a JSON array of strings (mirroring how
+        // processMessage/getMessages already emit tags), so it round-trips
+        // straight into decryptAttachment without extra wrapping.
+        let decrypted = alice
+            .decrypt_attachment(&group_id, &imeta_tag_json, &attachment.ciphertext())
+            .unwrap();
+        assert_eq!(decrypted, plaintext);
+    }
+
+    // AD-101 M1: the epoch-hint path. Encrypt+send an attachment, advance the
+    // group epoch further (self_update + merge, mirroring mdk's own
+    // `advance_epochs` test helper), then decrypt using a key derived at an
+    // OLDER epoch than the group's current one -- this only succeeds if
+    // decryptAttachment resolves the historical exporter secret via the
+    // stored message's epoch hint rather than assuming "current epoch".
+    #[test]
+    fn decrypt_attachment_after_epoch_advance() {
+        let relays = vec!["ws://localhost:8080".to_owned()];
+        let alice = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+
+        let bob_kp = bob.create_key_package(relays.clone()).unwrap();
+        let group = alice.create_group(&bob_kp, relays).unwrap();
+        let group: serde_json::Value = serde_json::from_str(&group).unwrap();
+        let group_id = group["mlsGroupId"].as_str().unwrap().to_owned();
+        let group_id_typed = group_id_from_hex(&group_id).unwrap();
+
+        // mdk-core only PERSISTS an epoch's MIP-04 exporter secret at the
+        // moment it merges INTO that epoch (`merge_pending_commit`). The
+        // epoch produced by `create_group`'s own initial commit is never
+        // persisted on the creator's side (only a peer who *receives* and
+        // processes a commit caches that commit's resulting epoch). Advance
+        // once before sending so the send epoch's secret is actually cached
+        // and available for the later historical lookup -- this mirrors
+        // real usage, where a fresh group either receives a peer commit or
+        // rotates via self-update long before real attachment traffic.
+        alice.mdk.self_update(&group_id_typed).unwrap();
+        alice.mdk.merge_pending_commit(&group_id_typed).unwrap();
+
+        let plaintext = b"attachment sent before the epoch moved on";
+        let attachment = alice
+            .encrypt_attachment(&group_id, plaintext, "application/pdf", "doc.pdf", 25_000_000)
+            .unwrap();
+        let imeta_tag_json = alice
+            .imeta_tag(&group_id, &attachment, "https://blossom.example/blob")
+            .unwrap();
+
+        // Send the imeta tag as a real chat message so mdk records this
+        // attachment's source epoch against a stored message -- that record
+        // is exactly what the epoch-hint lookup searches.
+        let tags_json = json!([serde_json::from_str::<Vec<String>>(&imeta_tag_json).unwrap()])
+            .to_string();
+        alice
+            .create_message(&group_id, "", &tags_json)
+            .unwrap();
+
+        // Advance the epoch twice more, same pattern as mdk-core's own
+        // `advance_epochs` helper in encrypted_media/manager.rs tests.
+        for _ in 0..2 {
+            alice.mdk.self_update(&group_id_typed).unwrap();
+            alice.mdk.merge_pending_commit(&group_id_typed).unwrap();
+        }
+
+        let decrypted = alice
+            .decrypt_attachment(&group_id, &imeta_tag_json, &attachment.ciphertext())
+            .unwrap();
+        assert_eq!(
+            decrypted, plaintext,
+            "decryption must still succeed after the group epoch has moved on"
         );
     }
 }

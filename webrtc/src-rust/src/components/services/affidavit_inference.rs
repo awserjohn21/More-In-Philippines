@@ -277,10 +277,14 @@ pub async fn run_affidavit_screening<C: InferenceClient>(
             .await
             .map_err(|e| InferenceError::ImageFetch(e.to_string()))?
             .error_for_status()
-            .map_err(|e| InferenceError::ImageFetch(format!(
-                "S3 fetch failed: HTTP {}",
-                e.status().map(|s| s.as_u16().to_string()).unwrap_or_else(|| "unknown".into())
-            )))?
+            .map_err(|e| {
+                InferenceError::ImageFetch(format!(
+                    "S3 fetch failed: HTTP {}",
+                    e.status()
+                        .map(|s| s.as_u16().to_string())
+                        .unwrap_or_else(|| "unknown".into())
+                ))
+            })?
             .bytes()
             .await
             .map_err(|e| InferenceError::ImageFetch(e.to_string()))?

@@ -490,7 +490,9 @@ pub async fn ws_dm(
         })?;
     if !allowed {
         warn!(user_id = claims.user_id, role = %claims.role, "[chat-ws] websocket rejected: chat access denied");
-        return Err(ApiError::Forbidden("You are not authorized to use chat.".to_string()));
+        return Err(ApiError::Forbidden(
+            "You are not authorized to use chat.".to_string(),
+        ));
     }
 
     let my_user_id = claims.user_id;

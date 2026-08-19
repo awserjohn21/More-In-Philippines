@@ -148,5 +148,25 @@ export const useNostrState = create<
                 await publishServerList(accountInfo.nsec as string, updated);
             }
         },
+
+        makeServerPreferred: async (server: string) => {
+            const { servers } = get();
+            const updated = [server, ...servers.filter((s) => s !== server)];
+
+            set({ servers: updated });
+            localStorage.setItem("servers", JSON.stringify(updated));
+
+            // Same signer-type branch as addServer/removeServer -- the bug this fixes (AD-101
+            // M8) was this action calling the NIP-07-only publish path unconditionally, which
+            // silently did nothing for an nsec user. MLS chat requires nsec login, so every
+            // chat user hit this.
+            const accountInfo = getNamespacedAccountInfo();
+            if (accountInfo.signerType === "nip-07") {
+                await publishServerListExt(updated);
+            } else {
+                const { publishServerList } = await import("../Utils/NostrUtilsMan");
+                await publishServerList(accountInfo.nsec as string, updated);
+            }
+        },
     };
 });

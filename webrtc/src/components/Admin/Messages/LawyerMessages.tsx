@@ -12,6 +12,9 @@ import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import ForumOutlinedIcon from "@mui/icons-material/ForumOutlined";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { useChat } from "../../../hooks/useChat";
+import type { ChatAttachment } from "../../Utils/chatSocket";
+import { AttachmentPicker, type AttachmentPickerHandle } from "../../Chat/AttachmentPicker";
+import { AttachmentBubble } from "../../Chat/AttachmentBubble";
 
 const AVATAR_COLORS = ["#1e3a5f", "#0f766e", "#6d28d9", "#b45309", "#be123c", "#0369a1"];
 /** Background poll cadence so unread counts / new conversations stay fresh. */
@@ -95,13 +98,15 @@ export default function LawyerMessages() {
   const [mobileView, setMobileView] = useState<"list" | "thread">("list");
 
   const [replyText, setReplyText] = useState("");
+  const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
+  const attachmentPickerRef = useRef<AttachmentPickerHandle>(null);
 
   const threadRef = useRef<HTMLDivElement>(null);
 
   const activeConv = conversations.find((c) => c.peerNpub === selectedNpub) ?? null;
 
   // Live thread for the selected conversation (history + realtime over WebSocket).
-  const { messages, status, sendMessage, retryMessage, resolvedPeerId } = useChat(
+  const { messages, status, sendMessage, retryMessage, resolvedPeerId, prepareAttachment, decryptAttachment } = useChat(
     selectedNpub,
     activeConv?.peerUserId ?? null,
   );
@@ -141,6 +146,13 @@ export default function LawyerMessages() {
     }
   }, [selectedNpub, messages]);
 
+  // Switching conversations must not carry attachments encrypted against the previous peer's
+  // MLS group over to this one.
+  useEffect(() => {
+    attachmentPickerRef.current?.clear();
+    setPendingAttachments([]);
+  }, [selectedNpub]);
+
   // ── select conversation ────────────────────────────────────────────────────
 
   const selectConversation = useCallback(async (conv: Conversation) => {
@@ -170,9 +182,12 @@ export default function LawyerMessages() {
 
   const handleSend = () => {
     const text = replyText.trim();
-    if (!text || status !== "open") return;
-    if (sendMessage(text)) {
+    if ((!text && pendingAttachments.length === 0) || status !== "open") return;
+    if (attachmentPickerRef.current?.hasPending()) return;
+    if (sendMessage(text, pendingAttachments.length > 0 ? pendingAttachments : undefined)) {
       setReplyText("");
+      setPendingAttachments([]);
+      attachmentPickerRef.current?.clear();
     }
   };
 
@@ -459,7 +474,14 @@ export default function LawyerMessages() {
                       wordBreak: "break-word",
                     }}
                   >
-                    <Typography variant="body2">{msg.body}</Typography>
+                    {msg.attachments && msg.attachments.length > 0 && (
+                      <Stack spacing={0.75} sx={{ mb: msg.body ? 0.75 : 0 }}>
+                        {msg.attachments.map((att) => (
+                          <AttachmentBubble key={att.imetaTagJson} attachment={att} decryptAttachment={decryptAttachment} />
+                        ))}
+                      </Stack>
+                    )}
+                    {msg.body && <Typography variant="body2">{msg.body}</Typography>}
                     <Typography
                       variant="caption"
                       sx={{
@@ -526,37 +548,47 @@ export default function LawyerMessages() {
             borderTop: "1px solid",
             borderColor: "divider",
             bgcolor: "background.paper",
-            display: "flex",
-            alignItems: "flex-end",
-            gap: 1,
           }}
         >
-          <TextField
-            multiline
-            maxRows={4}
-            value={replyText}
-            onChange={(e) => setReplyText(e.target.value)}
-            placeholder="Reply to client…"
-            variant="outlined"
-            size="small"
-            fullWidth
-            disabled={status === "unavailable"}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                handleSend();
+          <Stack direction="row" sx={{ alignItems: "flex-end", gap: 1 }}>
+            <AttachmentPicker
+              ref={attachmentPickerRef}
+              peerNpub={selectedNpub ?? ""}
+              disabled={status !== "open"}
+              prepareAttachment={prepareAttachment}
+              onAttachmentsChange={setPendingAttachments}
+            />
+            <TextField
+              multiline
+              maxRows={4}
+              value={replyText}
+              onChange={(e) => setReplyText(e.target.value)}
+              placeholder="Reply to client…"
+              variant="outlined"
+              size="small"
+              fullWidth
+              disabled={status === "unavailable"}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  handleSend();
+                }
+              }}
+              sx={{ "& .MuiOutlinedInput-root": { borderRadius: 2, bgcolor: "grey.50" } }}
+            />
+            <IconButton
+              color="primary"
+              onClick={handleSend}
+              disabled={
+                (!replyText.trim() && pendingAttachments.length === 0) ||
+                status !== "open" ||
+                (attachmentPickerRef.current?.hasPending() ?? false)
               }
-            }}
-            sx={{ "& .MuiOutlinedInput-root": { borderRadius: 2, bgcolor: "grey.50" } }}
-          />
-          <IconButton
-            color="primary"
-            onClick={handleSend}
-            disabled={!replyText.trim() || status !== "open"}
-            sx={{ mb: 0.25 }}
-          >
-            {status === "connecting" ? <CircularProgress size={20} /> : <SendIcon />}
-          </IconButton>
+              sx={{ mb: 0.25 }}
+            >
+              {status === "connecting" ? <CircularProgress size={20} /> : <SendIcon />}
+            </IconButton>
+          </Stack>
         </Box>
       </Box>
     );
