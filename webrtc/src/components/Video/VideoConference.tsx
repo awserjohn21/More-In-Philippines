@@ -856,6 +856,16 @@ const VideoChat: React.FC<VideoChatProps> = ({
       if (type === "room-full") {
         clearKnockRetry();
         clearJoiningTimeout();
+        // The host is never turned away from their own room. Acting on this as
+        // admin set lobbyState "full", which fails the render gate below and
+        // unmounts the entire session UI — video AND the control bar — while
+        // SessionPage shows no lobby overlay for admins, so the lawyer was left
+        // with a blank room and no explanation. Only ever a server-side
+        // occupancy bug when it reaches a host, so log it rather than act on it.
+        if (role === "admin") {
+          console.warn("[presence] ignoring room-full addressed to the host");
+          return;
+        }
         setLobbyState("full");
         intentionalCloseRef.current = true;
         ws?.close();

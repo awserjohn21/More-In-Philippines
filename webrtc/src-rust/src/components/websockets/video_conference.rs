@@ -435,6 +435,68 @@ impl Handler<RegisterSession> for WebSocketManager {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
 
+        // Reap peers whose WebSocket actor is gone before counting occupancy.
+        //
+        // `already_in_room` below is a peerId lookup, but PeerJS issues a NEW peerId on
+        // every reconnect — so a rejoining person is never recognised as themselves.
+        // Their previous entry lingers, keeps consuming a slot, and after MAX_ROOM_USERS
+        // rejoins the room is permanently "full" for everyone, the host included (the
+        // host then gets `room-full` and loses their own room). Reaping on liveness
+        // reclaims those slots precisely — unlike matching on display_name, it never
+        // evicts a live participant who happens to share a name with someone else.
+        let stale_peers: Vec<(String, String)> = rooms
+            .get(&msg.room_id)
+            .map(|room| {
+                room.iter()
+                    .filter(|(peer_id, _)| {
+                        sessions
+                            .get(*peer_id)
+                            .map(|addr| !addr.connected())
+                            .unwrap_or(true)
+                    })
+                    .map(|(peer_id, name)| (peer_id.clone(), name.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        if !stale_peers.is_empty() {
+            if let Some(room) = rooms.get_mut(&msg.room_id) {
+                for (peer_id, _) in &stale_peers {
+                    room.remove(peer_id);
+                }
+            }
+            for (peer_id, _) in &stale_peers {
+                sessions.remove(peer_id);
+                warn!(
+                    peer_id = peer_id,
+                    room_id = msg.room_id,
+                    "[presence] reaped stale peer with a closed socket"
+                );
+            }
+            // Tell whoever is still here, so the ghost's tile and roster row disappear.
+            let survivors: Vec<String> = rooms
+                .get(&msg.room_id)
+                .map(|r| r.keys().cloned().collect())
+                .unwrap_or_default();
+            for (peer_id, name) in &stale_peers {
+                for survivor in &survivors {
+                    if let Some(addr) = sessions.get(survivor) {
+                        let _ = addr.try_send(WebRTCMessage {
+                            from: peer_id.clone(),
+                            to: Some(survivor.clone()),
+                            room_id: msg.room_id.clone(),
+                            content: json!({
+                                "type": "user-left",
+                                "from": peer_id,
+                                "displayName": name
+                            })
+                            .to_string(),
+                        });
+                    }
+                }
+            }
+        }
+
         // Get existing peers BEFORE adding the new user
         let existing_peers: Vec<(String, String)> = rooms
             .get(&msg.room_id)
