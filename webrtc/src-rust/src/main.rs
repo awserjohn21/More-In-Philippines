@@ -74,6 +74,7 @@ use crate::components::api::screening::{
 };
 use crate::components::database::database_admin::{
     approve_request, fetch_approvals, get_data, get_user_info, get_user_room, reject_request,
+    update_payment_settings,
 };
 use crate::components::database::database_query::{
     add_booked_slot, add_unavailable_slot, assign_task, cancel_unavailable_slot, confirm_booking,
@@ -750,6 +751,18 @@ async fn main() -> std::io::Result<()> {
                             // since that route is scoped to a single lawyer.
                             .route("/my_client_bookings", web::get().to(get_my_client_bookings))
                             .route("/user", web::get().to(get_user_info))
+                            // The lawyer's own Lightning/BTCPay payout settings. The
+                            // handler existed and was owner-scoped, but was never
+                            // registered — so Wallet.tsx's PATCH 404'd, users
+                            // .lightning_contact stayed NULL, and every booking invoice
+                            // failed with 422 LAWYER_NO_LIGHTNING_CONTACT. Lawyer-gated
+                            // on an inner scope so bearer_auth_middleware (wrapped
+                            // outside) has populated claims before the guard reads them.
+                            .service(
+                                web::scope("/user/payment_settings")
+                                    .wrap(from_fn(require_approved_lawyer_role))
+                                    .route("", web::patch().to(update_payment_settings)),
+                            )
                             .route("/rooms", web::get().to(get_rooms))
                             .route("/user_room", web::get().to(get_user_room))
                             .route("/data", web::get().to(get_data))
