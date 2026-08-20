@@ -18,22 +18,18 @@ import {
   Chip,
   LinearProgress,
   Divider,
-  AppBar,
-  Toolbar,
-  useTheme,
 } from '@mui/material';
 import { keyframes } from '@mui/system';
 import type { Theme } from '@mui/material/styles';
 import ClearIcon from '@mui/icons-material/Clear';
 import MyLocationIcon from '@mui/icons-material/MyLocation';
 import PlaceIcon from '@mui/icons-material/Place';
-import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import { SimplePool } from "nostr-tools";
 import { nip19 } from "nostr-tools";
 import * as geohash from 'ngeohash';
 import api from '../../Utils/apiClient';
 import { useGeolocation } from '../../Utils/useGeolocation';
-import Logomark from '../../Misc/Logomark';
+import PublicNav from '../../Misc/PublicNav';
 
 
 interface PlaceType {
@@ -97,7 +93,6 @@ const CONTENT_SX = {
  *  and are never stored in state, logged with coords, or sent to the server. */
 const LawyersPage: React.FC = () => {
   const navigate = useNavigate();
-  const theme = useTheme();
   const [lawyers, setLawyers] = useState<Lawyer[]>([]);
   const { status: locationStatus, geohash: clientGeohash, accuracyMeters: locationAccuracy } = useGeolocation();
   const [isLoading, setIsLoading] = useState(true);
@@ -421,36 +416,11 @@ const LawyersPage: React.FC = () => {
 
   return (
     <>
-      {/* Top bar matches the landing page's nav (App.tsx) rather than the logged-in
-          portal's dark AppTopBar — this route sits outside ClientLayout (Routes.tsx)
-          and is reached directly from that nav's "Browse Attorneys" link, on the
-          same fixed light theme (see main.tsx), so the bar should read as a
-          continuation of it, not a jump into different chrome. Content stays
-          minimal per the earlier request: just the brand mark and a way back,
-          none of the landing nav's marketing links. */}
-      <AppBar
-        position="sticky"
-        elevation={0}
-        sx={{
-          bgcolor: 'rgba(247,237,228,0.86)',
-          backdropFilter: 'blur(8px)',
-          borderBottom: '1px solid',
-          borderColor: 'divider',
-        }}
-      >
-        <Container maxWidth="lg">
-          <Toolbar disableGutters sx={{ justifyContent: 'space-between', minHeight: { xs: 60, md: 68 } }}>
-            <Logomark color={theme.palette.text.primary} />
-            <IconButton
-              aria-label="Back"
-              onClick={() => navigate(-1)}
-              sx={{ color: 'text.primary', border: '1px solid', borderColor: 'divider', borderRadius: '10px' }}
-            >
-              <ArrowBackIcon sx={{ fontSize: 20 }} />
-            </IconButton>
-          </Toolbar>
-        </Container>
-      </AppBar>
+      {/* Same nav as the landing page (App.tsx) — this route sits outside
+          ClientLayout (Routes.tsx) and is reached directly from that nav's
+          "Browse Attorneys" link, on the same fixed light theme (main.tsx),
+          so it carries the exact same bar rather than separate chrome. */}
+      <PublicNav />
 
       {/* Outer ground uses brand.desk (the landing page's outermost background
           token) instead of background.default, so the page reads as the same

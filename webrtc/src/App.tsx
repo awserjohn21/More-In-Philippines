@@ -1,8 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  AppBar,
-  Toolbar,
   Box,
   Container,
   Typography,
@@ -11,29 +9,18 @@ import {
   Card,
   CardContent,
   IconButton,
-  Drawer,
-  List,
-  ListItem,
-  ListItemButton,
-  ListItemText,
   Divider,
   useTheme,
-  useMediaQuery,
 } from '@mui/material';
 import BalanceIcon from '@mui/icons-material/Balance';
-import MenuIcon from '@mui/icons-material/Menu';
 import FactCheckOutlinedIcon from '@mui/icons-material/FactCheckOutlined';
 import VolunteerActivismOutlinedIcon from '@mui/icons-material/VolunteerActivismOutlined';
 import GavelOutlinedIcon from '@mui/icons-material/GavelOutlined';
 import api from './components/Utils/apiClient';
 import CounselCarousel from './components/Client/Lawyers/CounselCarousel';
 import Logomark from './components/Misc/Logomark';
-
-const NAV_LINKS = [
-  { label: 'Counsel', anchor: '#counsel' },
-  { label: 'Principles', anchor: '#product' },
-  { label: 'How It Works', anchor: '#how' },
-];
+import PublicNav from './components/Misc/PublicNav';
+import { goToAnchor } from './components/Misc/anchorNav';
 
 const PILLARS = [
   {
@@ -89,9 +76,7 @@ const SECTION_H2_SIZE = 'clamp(2rem, 4vw, 3.2rem)';
 function App() {
   const navigate = useNavigate();
   const theme = useTheme();
-  const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   const [checking, setChecking] = useState(true);
-  const [drawerOpen, setDrawerOpen] = useState(false);
 
   useEffect(() => {
     const checkSession = async () => {
@@ -109,12 +94,18 @@ function App() {
     checkSession();
   }, [navigate]);
 
-  if (checking) return null;
+  // Scrolls to a section named in the URL hash once the page has actually
+  // rendered — needed when the hash arrives from PublicNav navigating here
+  // from another page (e.g. /lawyers), not just a same-page anchor click.
+  useEffect(() => {
+    if (!checking && window.location.hash) {
+      requestAnimationFrame(() => {
+        document.querySelector(window.location.hash)?.scrollIntoView({ behavior: 'smooth' });
+      });
+    }
+  }, [checking]);
 
-  const goAnchor = (anchor: string) => {
-    setDrawerOpen(false);
-    document.querySelector(anchor)?.scrollIntoView({ behavior: 'smooth' });
-  };
+  if (checking) return null;
 
   const onDark = theme.palette.background.default; // cream, for text on ink surfaces
   const onDarkDim = 'rgba(247,237,228,0.66)';
@@ -123,112 +114,7 @@ function App() {
 
   return (
     <Box sx={{ bgcolor: 'brand.desk', minHeight: '100vh' }}>
-      {/* ── Sticky nav ─────────────────────────────────────────────── */}
-      <AppBar
-        position="sticky"
-        elevation={0}
-        sx={{
-          bgcolor: 'rgba(247,237,228,0.86)',
-          backdropFilter: 'blur(8px)',
-          borderBottom: '1px solid',
-          borderColor: 'divider',
-        }}
-      >
-        <Container maxWidth="lg">
-          <Toolbar disableGutters sx={{ justifyContent: 'space-between', minHeight: { xs: 60, md: 68 } }}>
-            <Box sx={{ cursor: 'pointer' }} onClick={() => goAnchor('#counsel')}>
-              <Logomark color={theme.palette.text.primary} />
-            </Box>
-
-            {isMobile ? (
-              // Keep the Log In pill visible in the bar; hamburger opens the nav links.
-              <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-                <Button
-                  variant="outlined"
-                  onClick={() => navigate('/signup')}
-                  sx={{ textTransform: 'uppercase', fontWeight: 600, fontSize: '0.72rem', letterSpacing: '0.06em', borderRadius: 999, px: 2, minHeight: 40 }}
-                >
-                  Sign Up
-                </Button>
-                <Button
-                  variant="contained"
-                  onClick={() => navigate('/login')}
-                  sx={{ textTransform: 'uppercase', fontWeight: 600, fontSize: '0.72rem', letterSpacing: '0.06em', borderRadius: 999, px: 2, minHeight: 40 }}
-                >
-                  Log In
-                </Button>
-                <IconButton aria-label="Open menu" onClick={() => setDrawerOpen(true)} sx={{ color: 'text.primary' }}>
-                  <MenuIcon />
-                </IconButton>
-              </Stack>
-            ) : (
-              <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-                {NAV_LINKS.map((l) => (
-                  <Button key={l.label} onClick={() => goAnchor(l.anchor)} sx={{ color: 'text.secondary', textTransform: 'uppercase', fontWeight: 500, fontSize: '0.78rem', letterSpacing: '0.08em' }}>
-                    {l.label}
-                  </Button>
-                ))}
-                <Button onClick={() => navigate('/lawyers')} sx={{ color: 'text.secondary', textTransform: 'uppercase', fontWeight: 500, fontSize: '0.78rem', letterSpacing: '0.08em' }}>
-                  Browse Attorneys
-                </Button>
-                <Button onClick={() => navigate('/admin')} sx={{ color: 'text.secondary', textTransform: 'uppercase', fontWeight: 500, fontSize: '0.78rem', letterSpacing: '0.08em' }}>
-                  For firms
-                </Button>
-                <Button
-                  variant="outlined"
-                  onClick={() => navigate('/signup')}
-                  sx={{ textTransform: 'uppercase', fontWeight: 600, fontSize: '0.78rem', letterSpacing: '0.08em', borderRadius: 999, px: 2.5 }}
-                >
-                  Sign Up
-                </Button>
-                <Button
-                  variant="contained"
-                  onClick={() => navigate('/login')}
-                  sx={{ textTransform: 'uppercase', fontWeight: 600, fontSize: '0.78rem', letterSpacing: '0.08em', borderRadius: 999, px: 2.5 }}
-                >
-                  Log In
-                </Button>
-              </Stack>
-            )}
-          </Toolbar>
-        </Container>
-      </AppBar>
-
-      <Drawer anchor="right" open={drawerOpen} onClose={() => setDrawerOpen(false)}>
-        <Box sx={{ width: 260, pt: 2 }} role="presentation">
-          <Box sx={{ px: 2, pb: 1 }}>
-            <Logomark color={theme.palette.text.primary} />
-          </Box>
-          <Divider />
-          <List>
-            {NAV_LINKS.map((l) => (
-              <ListItem key={l.label} disablePadding>
-                <ListItemButton onClick={() => goAnchor(l.anchor)}>
-                  <ListItemText primary={l.label} />
-                </ListItemButton>
-              </ListItem>
-            ))}
-            <ListItem disablePadding>
-              <ListItemButton onClick={() => { setDrawerOpen(false); navigate('/lawyers'); }}>
-                <ListItemText primary="Browse Attorneys" />
-              </ListItemButton>
-            </ListItem>
-            <ListItem disablePadding>
-              <ListItemButton onClick={() => { setDrawerOpen(false); navigate('/admin'); }}>
-                <ListItemText primary="For firms" />
-              </ListItemButton>
-            </ListItem>
-          </List>
-          <Box sx={{ px: 2, pt: 1, display: 'flex', flexDirection: 'column', gap: 1 }}>
-            <Button fullWidth variant="outlined" onClick={() => { setDrawerOpen(false); navigate('/signup'); }} sx={{ textTransform: 'none', fontWeight: 600, borderRadius: 999 }}>
-              Sign Up
-            </Button>
-            <Button fullWidth variant="contained" onClick={() => { setDrawerOpen(false); navigate('/login'); }} sx={{ textTransform: 'none', fontWeight: 600, borderRadius: 999 }}>
-              Log In
-            </Button>
-          </Box>
-        </Box>
-      </Drawer>
+      <PublicNav />
 
       {/* ── Hero / counsel storefront (full-height, oversized display) ── */}
       <Box
@@ -387,9 +273,9 @@ function App() {
                   Explore
                 </Typography>
                 <Stack spacing={1} sx={{ alignItems: 'flex-start' }}>
-                  <Button onClick={() => goAnchor('#product')} sx={{ color: onDarkDim, textTransform: 'none', p: 0, minWidth: 0 }}>Principles</Button>
-                  <Button onClick={() => goAnchor('#counsel')} sx={{ color: onDarkDim, textTransform: 'none', p: 0, minWidth: 0 }}>Counsel</Button>
-                  <Button onClick={() => goAnchor('#how')} sx={{ color: onDarkDim, textTransform: 'none', p: 0, minWidth: 0 }}>How It Works</Button>
+                  <Button onClick={() => goToAnchor(navigate, '#product')} sx={{ color: onDarkDim, textTransform: 'none', p: 0, minWidth: 0 }}>Principles</Button>
+                  <Button onClick={() => goToAnchor(navigate, '#counsel')} sx={{ color: onDarkDim, textTransform: 'none', p: 0, minWidth: 0 }}>Counsel</Button>
+                  <Button onClick={() => goToAnchor(navigate, '#how')} sx={{ color: onDarkDim, textTransform: 'none', p: 0, minWidth: 0 }}>How It Works</Button>
                 </Stack>
               </Box>
               <Box>
