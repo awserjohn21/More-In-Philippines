@@ -18,18 +18,21 @@ import {
   Chip,
   LinearProgress,
   Divider,
+  AppBar,
+  Toolbar,
 } from '@mui/material';
 import { keyframes } from '@mui/system';
 import type { Theme } from '@mui/material/styles';
 import ClearIcon from '@mui/icons-material/Clear';
 import MyLocationIcon from '@mui/icons-material/MyLocation';
 import PlaceIcon from '@mui/icons-material/Place';
+import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import BalanceIcon from '@mui/icons-material/Balance';
 import { SimplePool } from "nostr-tools";
 import { nip19 } from "nostr-tools";
 import * as geohash from 'ngeohash';
 import api from '../../Utils/apiClient';
 import { useGeolocation } from '../../Utils/useGeolocation';
-import AppTopBar from '../AppTopBar';
 
 
 interface PlaceType {
@@ -416,7 +419,25 @@ const LawyersPage: React.FC = () => {
 
   return (
     <>
-      <AppTopBar activeTab="home" />
+      {/* Minimal top bar for this page only — no tabs, notifications, or avatar
+          menu, just the brand mark and a way back. Not AppTopBar: this route
+          sits outside ClientLayout (Routes.tsx), so it owns its own bar rather
+          than reusing the persistent, tab-carrying one other Client View pages share. */}
+      <AppBar
+        position="sticky"
+        sx={{ bgcolor: '#102D37', color: '#F7EDE4', height: 74, justifyContent: 'center', zIndex: (t) => t.zIndex.drawer + 1 }}
+      >
+        <Toolbar sx={{ height: 74, minHeight: '74px !important', justifyContent: 'space-between' }}>
+          <BalanceIcon sx={{ fontSize: 22 }} />
+          <IconButton
+            aria-label="Back"
+            onClick={() => navigate(-1)}
+            sx={{ color: '#F7EDE4', border: '1px solid rgba(255,255,255,0.2)', borderRadius: '10px' }}
+          >
+            <ArrowBackIcon sx={{ fontSize: 20 }} />
+          </IconButton>
+        </Toolbar>
+      </AppBar>
 
       <Box sx={{ bgcolor: "background.default", minHeight: "100vh", py: { xs: 5, md: 7 } }}>
         <Container maxWidth="lg">
