@@ -717,7 +717,11 @@ pub async fn add_booked_slot(
                         "Invoice does not belong to this caller".into(),
                     ));
                 }
-                if !invoice.paid.unwrap_or(false) {
+                // The lud16_manual_confirm screenshot-proof sub-path never sets invoices.paid —
+                // there's no automated verification for it, only the lawyer's own review of the
+                // uploaded screenshot. A payment_proof_key on the request is that proof, so it
+                // stands in for the paid check instead of requiring it.
+                if slot.payment_proof_key.is_none() && !invoice.paid.unwrap_or(false) {
                     return Err(ApiError::BadRequest("Invoice has not been paid".into()));
                 }
 
@@ -728,15 +732,20 @@ pub async fn add_booked_slot(
 
     // Allowlist, not a blocklist: only tiers the server independently verified itself
     // land as attorney_confirmed = true. Everything else — including a missing tier —
-    // defaults to requiring the lawyer's explicit review.
-    let auto_confirmed = matches!(
-        payment_tier.as_deref(),
-        Some("lud21_direct")
-            | Some("nwc_verify")
-            | Some("nip57_zap_verify")
-            | Some("lawyer_btcpay_lightning_fallback")
-            | Some("lawyer_onchain_fallback")
-    );
+    // defaults to requiring the lawyer's explicit review. A payment_proof_key always
+    // forces manual review regardless of the invoice's tier: it means the client's wallet
+    // couldn't be auto-verified through that tier's normal channel (e.g. paid via the
+    // external-zap page instead of the tracked bolt11), so payment_tier here reflects what
+    // the invoice COULD have auto-verified, not what actually happened for this booking.
+    let auto_confirmed = slot.payment_proof_key.is_none()
+        && matches!(
+            payment_tier.as_deref(),
+            Some("lud21_direct")
+                | Some("nwc_verify")
+                | Some("nip57_zap_verify")
+                | Some("lawyer_btcpay_lightning_fallback")
+                | Some("lawyer_onchain_fallback")
+        );
 
 
     let mut tx = pool.begin().await.map_err(|e| {
