@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useParams } from "react-router-dom";
-import Peer from "peerjs";
+import Peer, { type MediaConnection } from "peerjs";
 import { v4 as uuidv4 } from "uuid";
 import {
   Box,
@@ -172,6 +172,67 @@ interface ThumbnailTileProps {
   remoteMuted?: boolean;
 }
 
+// Tile geometry for the gallery grid. Tiles used to be sized by width alone
+// (flex-basis + aspect-ratio), so their height was whatever the aspect ratio
+// implied and nothing bounded it: alone in a room the single tile grew to the
+// full column width and overflowed the stage band vertically, while with several
+// participants they split the row by width and left the band's spare height
+// unused. Fitting to both dimensions fixes the two symptoms at once.
+const TILE_GAP_PX = 8;      // theme.spacing(1), matching the container's gap
+const STAGE_GUTTER_PX = 24; // the stage band's own bottom padding (p: 3)
+const MIN_TILE_WIDTH_PX = 200;
+const TILE_ASPECT = 16 / 9;
+
+/** Widest tile that lets `count` 16:9 tiles fit inside availW × availH. */
+const fitTiles = (count: number, availW: number, availH: number) => {
+  let tileWidth = 0;
+  for (let cols = 1; cols <= count; cols++) {
+    const rows = Math.ceil(count / cols);
+    const byWidth = (availW - TILE_GAP_PX * (cols - 1)) / cols;
+    const byHeight = ((availH - TILE_GAP_PX * (rows - 1)) / rows) * TILE_ASPECT;
+    tileWidth = Math.max(tileWidth, Math.min(byWidth, byHeight));
+  }
+  // Never shrink below legibility; the container scrolls instead.
+  return Math.max(Math.floor(tileWidth), MIN_TILE_WIDTH_PX);
+};
+
+/**
+ * Space the gallery may occupy. Width comes from the element (it never depends on
+ * the tiles, which are laid out inside it), height from the gap between the
+ * element's top edge and whatever bounds it below — the controls band when the
+ * session shell provides one, the viewport otherwise. Deliberately not the
+ * element's own height, which is content-driven in the stacked layout and would
+ * feed straight back into the tile size it is used to compute.
+ */
+const useAvailableTileSpace = (deps: unknown[], bottomBoundary: HTMLElement | null) => {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [space, setSpace] = useState({ width: 0, height: 0 });
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      const width = rect.width;
+      const floor = bottomBoundary?.getBoundingClientRect().top ?? window.innerHeight;
+      const height = floor - rect.top - STAGE_GUTTER_PX;
+      setSpace((prev) =>
+        Math.abs(prev.width - width) < 1 && Math.abs(prev.height - height) < 1
+          ? prev
+          : { width, height },
+      );
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    window.addEventListener("resize", measure);
+    return () => { observer.disconnect(); window.removeEventListener("resize", measure); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [...deps, bottomBoundary]);
+
+  return [ref, space] as const;
+};
+
 interface RemoteGridTileProps {
   peerId: string;
   attachVideoRef: (id: string, el: HTMLVideoElement | null) => void;
@@ -180,9 +241,18 @@ interface RemoteGridTileProps {
   isPinned: boolean;
   onTogglePin: (peerId: string) => void;
   remoteMuted: boolean;
+  // False until a MediaConnection actually delivers a stream for this peer. A tile
+  // is created the moment the presence server announces someone, which is well
+  // before (and sometimes instead of) any media arriving — without this the two
+  // cases render identically as a black rectangle, and a broken link is
+  // indistinguishable from a slow one.
+  hasStream: boolean;
+  // Explicit fitted width in px (see fitTiles). Null on phones, where the mobile
+  // spec keeps one full-width tile per row.
+  tileWidth: number | null;
 }
 
-const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isActiveSpeaker, isPinned, onTogglePin, remoteMuted }: RemoteGridTileProps) => {
+const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isActiveSpeaker, isPinned, onTogglePin, remoteMuted, hasStream, tileWidth }: RemoteGridTileProps) => {
   const videoRef = useCallback(
     (el: HTMLVideoElement | null) => attachVideoRef(peerId, el),
     [peerId, attachVideoRef],
@@ -192,7 +262,8 @@ const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isActi
       position: "relative",
       // Single-column gallery below 640px per the mobile spec — a 160px basis
       // otherwise packs two tiles per row on a phone and neither is legible.
-      flex: { xs: "1 1 100%", sm: "1 1 160px" }, minWidth: 0,
+      ...(tileWidth ? { flex: `0 0 ${tileWidth}px` } : { flex: { xs: "1 1 100%", sm: "1 1 160px" } }),
+      minWidth: 0,
       aspectRatio: "16/9", bgcolor: "brand.surface2", borderRadius: 2, overflow: "hidden",
       animation: "tile-enter 320ms cubic-bezier(0.34,1.56,0.64,1)",
       "@keyframes tile-enter": {
@@ -206,6 +277,18 @@ const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isActi
         autoPlay playsInline muted={remoteMuted}
         style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
       />
+      {!hasStream && (
+        <Box sx={{
+          position: "absolute", inset: 0, display: "flex", gap: 1,
+          flexDirection: "column", alignItems: "center", justifyContent: "center",
+          bgcolor: "brand.surface2",
+        }}>
+          <CircularProgress size={22} thickness={5} sx={{ color: "text.disabled" }} />
+          <Typography variant="caption" sx={{ color: "text.secondary" }}>
+            Connecting…
+          </Typography>
+        </Box>
+      )}
       <NameBar>
         <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
           {displayName}
@@ -428,6 +511,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // Holds the MediaStream for each remote peer so it can be re-attached when
   // video elements remount during layout switches (grid ↔ spotlight).
   const streamRegistryRef = useRef<Map<string, MediaStream>>(new Map());
+  // Render-visible mirror of streamRegistryRef's keys — see attachStream.
+  const [streamedPeerIds, setStreamedPeerIds] = useState<Set<string>>(new Set());
   const spotlightContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Quality polling
@@ -458,6 +543,13 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const presenceReconnectTimerRef = useRef<number | null>(null);
   const presenceReconnectAttemptsRef = useRef(0);
   const connectPresenceRef = useRef<(() => void) | null>(null);
+  // PeerJS rebuild bookkeeping. `teardownRef` stops a scheduled rebuild from
+  // resurrecting a peer after the effect has already torn everything down —
+  // otherwise leaving the room could leave an orphan Peer connected.
+  const peerRetriesRef = useRef(0);
+  const peerRebuildTimerRef = useRef<number | null>(null);
+  const teardownRef = useRef(false);
+  const retryMediaLinkRef = useRef<(() => void) | null>(null);
 
   // Keep spotlight ref in sync for use inside ws closure.
   useEffect(() => { spotlightPeerIdRef.current = spotlightPeerId; }, [spotlightPeerId]);
@@ -725,8 +817,38 @@ const VideoChat: React.FC<VideoChatProps> = ({
     knockCountRef.current = knockRequests.length;
   }, [knockRequests.length, role]);
 
-  const callPeerIfReady = (peerId: string, stream: MediaStream) => {    if (!peerRef.current || !peerReadyRef.current) { pendingPeerIdsRef.current.add(peerId); return; }
-    if (Object.keys(peerRef.current.connections || {}).includes(peerId)) return;
+  // A MediaConnection sitting in peer.connections is not proof of a working link:
+  // peerjs keeps the entry until it is explicitly closed, so a peer whose socket
+  // died leaves a corpse behind. Treating that corpse as "already connected" is
+  // what left a remote tile permanently black — the presence server re-announced
+  // the peer (new-user), but the dedupe below skipped the re-dial. Reap the dead
+  // ones and report whether any usable connection remains.
+  const DEAD_ICE_STATES = ["failed", "closed", "disconnected"];
+  const hasLiveConnectionTo = (peerId: string): boolean => {
+    const existing = (peerRef.current?.connections?.[peerId] ?? []) as MediaConnection[];
+    let live = false;
+    for (const conn of existing) {
+      const pc = conn.peerConnection;
+      const usable =
+        conn.open &&
+        (!pc ||
+          (!DEAD_ICE_STATES.includes(pc.connectionState) &&
+            !DEAD_ICE_STATES.includes(pc.iceConnectionState)));
+      if (usable) live = true;
+      else {
+        // Drop its listeners first: the close handler removes the peer from the
+        // roster and tile list, which is right for a departure but wrong here —
+        // we are discarding a corpse and re-dialing the same person immediately.
+        conn.removeAllListeners?.();
+        conn.close();
+      }
+    }
+    return live;
+  };
+
+  const callPeerIfReady = (peerId: string, stream: MediaStream) => {
+    if (!peerRef.current || !peerReadyRef.current) { pendingPeerIdsRef.current.add(peerId); return; }
+    if (hasLiveConnectionTo(peerId)) return;
 
     const callStream = screenTrackRef.current
       ? new MediaStream([screenTrackRef.current, ...stream.getAudioTracks()])
@@ -795,6 +917,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
     setPeers({});
     intentionalCloseRef.current = false;
     presenceReconnectAttemptsRef.current = 0;
+    teardownRef.current = false;
+    peerRetriesRef.current = 0;
 
     // Non-admins start in "joining" with no server response yet. If nothing arrives
     // within a reasonable window (dead presence socket, unreachable backend), stop
@@ -882,6 +1006,18 @@ const VideoChat: React.FC<VideoChatProps> = ({
         const snapshot = msg.participants || {};
         clearParticipants();
         Object.entries(snapshot).forEach(([peerId, name]) => { upsertParticipant(peerId, name || "Participant"); });
+        // The snapshot is the only authoritative roster we get, but it used to feed
+        // participants alone — so anyone it named whose `new-user` we missed (or who
+        // arrived while our peer was down) got a roster row and no tile at all. Dial
+        // them the same way new-user does; callPeerIfReady parks them if we aren't
+        // ready yet, and no-ops when a live connection already exists.
+        Object.keys(snapshot).forEach((peerId) => {
+          if (peerId === openPeerIdRef.current) return;
+          setRemotePeerIds((ids) => Array.from(new Set([...ids, peerId])));
+          const stream = localStreamRef.current;
+          if (!stream || !peerReadyRef.current) { pendingPeerIdsRef.current.add(peerId); return; }
+          callPeerIfReady(peerId, stream);
+        });
         if (joinRetryTimerRef.current && Object.keys(snapshot).length > 1) {
           window.clearInterval(joinRetryTimerRef.current);
           joinRetryTimerRef.current = null;
@@ -961,6 +1097,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
         });
         pendingPeerIdsRef.current.delete(from);
         streamRegistryRef.current.delete(from);
+        setStreamedPeerIds((prev) => {
+          if (!prev.has(from)) return prev;
+          const next = new Set(prev); next.delete(from); return next;
+        });
         removeSpeakerAnalyser(from);
         return;
       }
@@ -1070,49 +1210,87 @@ const VideoChat: React.FC<VideoChatProps> = ({
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
 
-    const myPeerId = uuidv4();
-    setLocalPeerId(myPeerId);
-    openPeerIdRef.current = myPeerId;
-    upsertParticipant(myPeerId, displayName || "Participant");
+    // Logged once per Peer so a report of the banner below identifies its own
+    // cause: nearly every signaling failure here is the peer server being down or
+    // addressed wrongly, and the resolved host/port/secure triple settles that
+    // immediately (VITE_WS_URL_PEER is easy to point at the wrong scheme or host).
+    console.info("🔗 PeerJS signaling target", { ...PEER_CONFIG });
 
-    const peer = new Peer(myPeerId, { ...PEER_CONFIG, debug: 0 });
-    peerRef.current = peer;
+    const MAX_PEER_REBUILDS = 3;
+    // createPeer and rebuildPeer are mutually recursive — a peer's error handler
+    // triggers a rebuild, and a rebuild creates a peer — so both are function
+    // declarations, which hoist, rather than const arrows that would not.
 
-    peer.on("open", (id) => {
-      if (id !== myPeerId) console.warn("⚠️ PeerJS id mismatch", { expected: myPeerId, actual: id });
-      peerReadyRef.current = true;
-      setMediaLinkError(null);
-      trySendJoin();
-      const readyStream = localStreamRef.current;
-      if (readyStream) {
-        pendingPeerIdsRef.current.forEach((peerId) => callPeerIfReady(peerId, readyStream));
-        pendingPeerIdsRef.current.clear();
-      }
-    });
+    // The whole Peer, rebuildable. PeerJS destroys a peer outright when signaling
+    // fails before it ever opened (_abort -> destroy when _lastServerId is null),
+    // and a destroyed peer can never be revived — reconnect() throws on it. So a
+    // single bad moment used to strand the room permanently: peerReadyRef stayed
+    // false, every participant parked in pendingPeerIdsRef, and no code path
+    // anywhere built a replacement. Now failure means a fresh Peer with a fresh id.
+    function createPeer() {
+      const myPeerId = uuidv4();
+      setLocalPeerId(myPeerId);
+      openPeerIdRef.current = myPeerId;
+      upsertParticipant(myPeerId, displayName || "Participant");
 
-    // Without this handler, a failed/blocked PeerJS signaling connection (the
-    // common mobile case — cert not trusted, TURN blocked, network flip) is
-    // silently swallowed by eventemitter3: peerReadyRef never becomes true,
-    // callPeerIfReady parks every peer in pendingPeerIdsRef forever, and the
-    // roster shows both participants while video shows neither, with no error
-    // anywhere.
-    peer.on("error", (err: Error & { type?: string }) => {
-      console.error("🛑 PeerJS error", err);
-      if (err.type === "network" || err.type === "server-error" || err.type === "socket-error") {
+      const peer = new Peer(myPeerId, { ...PEER_CONFIG, debug: 0 });
+      peerRef.current = peer;
+
+      peer.on("open", (id) => {
+        if (id !== myPeerId) console.warn("⚠️ PeerJS id mismatch", { expected: myPeerId, actual: id });
+        peerReadyRef.current = true;
+        peerRetriesRef.current = 0;
+        setMediaLinkError(null);
+        trySendJoin();
+        const readyStream = localStreamRef.current;
+        if (readyStream) {
+          pendingPeerIdsRef.current.forEach((peerId) => callPeerIfReady(peerId, readyStream));
+          pendingPeerIdsRef.current.clear();
+        }
+      });
+
+      // Without this handler, a failed/blocked PeerJS signaling connection (the
+      // common mobile case — cert not trusted, TURN blocked, network flip) is
+      // silently swallowed by eventemitter3: peerReadyRef never becomes true,
+      // callPeerIfReady parks every peer in pendingPeerIdsRef forever, and the
+      // roster shows both participants while video shows neither, with no error
+      // anywhere.
+      peer.on("error", (err: Error & { type?: string }) => {
+        console.error("🛑 PeerJS error", err);
+        const type = err.type ?? "unknown";
+        // `network` is the recoverable one: peerjs only disconnects, keeping
+        // _lastServerId, so the `disconnected` handler's reconnect() genuinely
+        // restores this same peer and re-emits "open". Everything else here is
+        // terminal for this Peer object — either it was destroyed outright (any
+        // abort before the first open) or its id is now burnt on the server
+        // (unavailable-id), which reconnecting with the same id cannot fix.
+        if (type === "network") {
+          peerReadyRef.current = false;
+          setMediaLinkError(`Video connection interrupted (${type}) — reconnecting…`);
+          return;
+        }
+        if (["server-error", "socket-error", "socket-closed", "unavailable-id"].includes(type)) {
+          peerReadyRef.current = false;
+          rebuildPeer(type);
+        }
+      });
+      peer.on("disconnected", () => {
         peerReadyRef.current = false;
-        setMediaLinkError("Video connection unavailable — you may not see or be seen by other participants.");
-      }
-    });
-    peer.on("disconnected", () => {
-      peerReadyRef.current = false;
-      // PeerJS's own signaling reconnect — distinct from our presence-socket
-      // reconnect above. Safe to call even if peer.destroy() is about to run
-      // during unmount; PeerJS no-ops reconnect() on a destroyed peer.
-      peer.reconnect();
-    });
-    peer.on("close", () => { peerReadyRef.current = false; });
+        // PeerJS's own signaling reconnect — distinct from our presence-socket
+        // reconnect above. Both guards are load-bearing: destroy() emits
+        // "disconnected" on its way out (before setting _destroyed), and
+        // reconnect() throws rather than no-oping once a peer is destroyed.
+        if (peer.destroyed || teardownRef.current) return;
+        try {
+          peer.reconnect();
+        } catch (e) {
+          console.warn("⚠️ PeerJS reconnect refused, rebuilding", e);
+          rebuildPeer("reconnect-refused");
+        }
+      });
+      peer.on("close", () => { peerReadyRef.current = false; });
 
-    peer.on("call", (call) => {
+      peer.on("call", (call) => {
       const cleanupCall = () => {
         setRemotePeerIds((ids) => ids.filter((id) => id !== call.peer));
         setPeers((prev) => { const next = { ...prev }; delete next[call.peer]; return next; });
@@ -1145,7 +1323,45 @@ const VideoChat: React.FC<VideoChatProps> = ({
         }
       };
       waitForLocalStream();
-    });
+      });
+    }
+
+    // Replace a dead Peer with a new one, bounded so a peer server that is simply
+    // down doesn't spin. The abandoned peerId is left for the presence server's
+    // liveness reap to clear (see RegisterSession) — it is already built for
+    // exactly this, since PeerJS mints a new id per rejoin anyway.
+    function rebuildPeer(reason: string) {
+      if (teardownRef.current) return;
+      if (peerRetriesRef.current >= MAX_PEER_REBUILDS) {
+        setMediaLinkError(
+          `Video connection unavailable (${reason}) — reconnecting failed ${MAX_PEER_REBUILDS} times. Use Retry, or rejoin the session.`
+        );
+        return;
+      }
+      const attempt = (peerRetriesRef.current += 1);
+      const delay = 1000 * 2 ** (attempt - 1);
+      setMediaLinkError(
+        `Video connection unavailable (${reason}) — retrying (${attempt}/${MAX_PEER_REBUILDS})…`
+      );
+      try { peerRef.current?.destroy(); } catch (e) { console.debug("peer already destroyed", e); }
+      peerRef.current = null;
+      window.clearTimeout(peerRebuildTimerRef.current ?? undefined);
+      peerRebuildTimerRef.current = window.setTimeout(() => {
+        if (teardownRef.current) return;
+        createPeer();
+      }, delay);
+    }
+    // Exposed so the banner's Retry button can force an immediate attempt.
+    retryMediaLinkRef.current = () => {
+      peerRetriesRef.current = 0;
+      window.clearTimeout(peerRebuildTimerRef.current ?? undefined);
+      try { peerRef.current?.destroy(); } catch (e) { console.debug("peer already destroyed", e); }
+      peerRef.current = null;
+      setMediaLinkError("Reconnecting video…");
+      createPeer();
+    };
+
+    createPeer();
 
     // No-media mode: user opted out of camera+mic via RecoveryFallback. Skip acquisition.
     if (noMediaMode) {
@@ -1252,6 +1468,13 @@ const VideoChat: React.FC<VideoChatProps> = ({
       document.removeEventListener("visibilitychange", onVisibilityChange);
       connectPresenceRef.current = null;
       intentionalCloseRef.current = true;
+      // Before destroying the peer: destroy() emits "disconnected", and without
+      // this flag that handler would try to reconnect (or schedule a rebuild) on
+      // the way out, leaving an orphan Peer behind after the user left the room.
+      teardownRef.current = true;
+      retryMediaLinkRef.current = null;
+      if (peerRebuildTimerRef.current) { window.clearTimeout(peerRebuildTimerRef.current); peerRebuildTimerRef.current = null; }
+      peerRetriesRef.current = 0;
       screenTrackRef.current?.stop(); screenTrackRef.current = null;
       cameraStreamRef.current = null;
       enhanceCleanupRef.current?.(); enhanceCleanupRef.current = null;
@@ -1371,6 +1594,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
   const attachStream = (peerId: string, stream: MediaStream) => {
     streamRegistryRef.current.set(peerId, stream);
+    // The registry is a ref, so tiles can't react to it — mirror membership into
+    // state so a tile can drop its "Connecting…" overlay the moment media lands.
+    setStreamedPeerIds((prev) => (prev.has(peerId) ? prev : new Set(prev).add(peerId)));
     const tryAttach = () => {
       const videoEl = videoRefs.current?.[peerId];
       if (videoEl) {
@@ -1422,6 +1648,18 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const participantList = Object.entries(participants);
   const isLocalSpotlighted = spotlightPeerId === localPeerId;
 
+  // Gallery tile geometry — recomputed when the tile count changes, and by the
+  // observer/resize listener inside the hook when the window or column does.
+  const galleryTileCount = remotePeerIds.length + 1;
+  const [galleryRef, gallerySpace] = useAvailableTileSpace(
+    [galleryTileCount, isPhone],
+    controlsContainer ?? null,
+  );
+  const galleryTileWidth =
+    isPhone || gallerySpace.width <= 0 || gallerySpace.height <= 0
+      ? null
+      : fitTiles(galleryTileCount, gallerySpace.width, gallerySpace.height);
+
   const togglePinFromRoster = useCallback((peerId: string) => {
     setPinnedPeerId((prev) => (prev === peerId ? null : peerId));
     setLayoutMode("speaker");
@@ -1468,7 +1706,22 @@ const VideoChat: React.FC<VideoChatProps> = ({
       {/* ── Main session UI — only shown when admitted ─────────── */}
       {(lobbyState === "admitted" || lobbyState === "joining") && (        <>
       {cameraError && !showRecoveryFallback && <Alert severity="error" sx={{ mb: 1 }}>{cameraError}</Alert>}
-      {mediaLinkError && <Alert severity="warning" sx={{ mb: 1 }} onClose={() => setMediaLinkError(null)}>{mediaLinkError}</Alert>}
+      {/* Dismissal alone left the user with nothing to do about it; Retry rebuilds
+          the PeerJS peer from scratch, which is what actually clears this state. */}
+      {mediaLinkError && (
+        <Alert
+          severity="warning"
+          sx={{ mb: 1 }}
+          onClose={() => setMediaLinkError(null)}
+          action={
+            <Button color="inherit" size="small" onClick={() => retryMediaLinkRef.current?.()}>
+              Retry
+            </Button>
+          }
+        >
+          {mediaLinkError}
+        </Alert>
+      )}
 
       {/* ── Remote audio unmute prompt — mobile browsers block unmuted autoplay,
            so remote tiles attach muted and this single tap unmutes them all ── */}
@@ -1741,13 +1994,28 @@ const VideoChat: React.FC<VideoChatProps> = ({
         </Box>
       ) : (
         // GRID MODE
-        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
+        <Box
+          ref={galleryRef}
+          sx={{
+            display: "flex", flexWrap: "wrap", gap: 1,
+            // Centring is what turns spare space into breathing room around the
+            // tiles instead of a dead band underneath them.
+            justifyContent: "center", alignContent: "center",
+            flex: 1, minHeight: 0,
+            // Phones keep the scrolling single column of the mobile spec. Wider
+            // layouts fit the grid to the space, so this rarely engages — but
+            // tiles bottom out at MIN_TILE_WIDTH_PX, and a scrollbar beats
+            // clipping a participant when even that can't fit.
+            ...(isPhone ? {} : { overflowY: "auto" }),
+          }}
+        >
           {/* Local tile */}
           <Box sx={{
             position: "relative",
       // Single-column gallery below 640px per the mobile spec — a 160px basis
       // otherwise packs two tiles per row on a phone and neither is legible.
-      flex: { xs: "1 1 100%", sm: "1 1 160px" }, minWidth: 0,
+      ...(galleryTileWidth ? { flex: `0 0 ${galleryTileWidth}px` } : { flex: { xs: "1 1 100%", sm: "1 1 160px" } }),
+      minWidth: 0,
             aspectRatio: "16/9", bgcolor: "brand.surface2", borderRadius: 2, overflow: "hidden",
             outline: "2px solid", outlineColor: "primary.main", outlineOffset: "2px",
           }}>
@@ -1802,6 +2070,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
               isPinned={pinnedPeerId === peerId}
               onTogglePin={(id) => setPinnedPeerId((prev) => (prev === id ? null : id))}
               remoteMuted={remoteAudioMuted}
+              hasStream={streamedPeerIds.has(peerId)}
+              tileWidth={galleryTileWidth}
             />
           ))}
         </Box>
