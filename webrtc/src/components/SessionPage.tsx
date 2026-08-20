@@ -104,6 +104,12 @@ function SessionPage() {
 
   const { handleEndCall } = useEndCall();
   const clearYjsContent = useQuillState((state) => state.clearYjsContent);
+  const selectedQuill = useQuillState((state) => state.selectedQuill);
+  // Whether the stage has any document to show at all — a presented session
+  // document, or (legacy path) a case file actually pulled into the shared
+  // editor via AdminSidebar. Neither existing yet means no document column;
+  // the stage is video-only until one does.
+  const hasStageDocument = Boolean(presentedDoc) || Boolean(selectedQuill);
 
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   /** Band 3 of the shell. Held in state (not a ref) so VideoConference re-renders
@@ -566,32 +572,41 @@ function SessionPage() {
               p: { xs: 2, sm: 3 },
             }}
           >
-            {/* Editor column */}
-            <Box sx={{ flexGrow: isScreenSharing ? 1 : 2, flexShrink: 1, flexBasis: 0, minWidth: 0, transition: "flex-grow 0.35s ease" }}>
-              {presentedDoc ? (
-                <Box sx={{ bgcolor: PARCHMENT, color: PARCHMENT_INK, borderRadius: 2, p: 4, height: { xs: "50vh", lg: "75vh" }, overflowY: "auto" }}>
-                  <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1 }}>
-                    <Typography variant="caption" sx={{ flex: 1, letterSpacing: "0.18em", opacity: 0.7 }}>
-                      main-dev LAW · PRIVILEGED &amp; CONFIDENTIAL
+            {/* Editor column — only rendered once there's an actual document to show.
+                Per the room's design brief (§5's governing rule), the stage carries no
+                document by default; one only appears once presented (sessionDocs) or,
+                for the legacy case-file path, once a file has actually been pulled into
+                the shared editor (selectedQuill). Previously QuillEditor rendered
+                unconditionally as the fallback, so an always-on empty editor occupied
+                half the stage in every session regardless of whether anyone had created
+                or presented anything. */}
+            {hasStageDocument && (
+              <Box sx={{ flexGrow: isScreenSharing ? 1 : 2, flexShrink: 1, flexBasis: 0, minWidth: 0, transition: "flex-grow 0.35s ease" }}>
+                {presentedDoc ? (
+                  <Box sx={{ bgcolor: PARCHMENT, color: PARCHMENT_INK, borderRadius: 2, p: 4, height: { xs: "50vh", lg: "75vh" }, overflowY: "auto" }}>
+                    <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1 }}>
+                      <Typography variant="caption" sx={{ flex: 1, letterSpacing: "0.18em", opacity: 0.7 }}>
+                        main-dev LAW · PRIVILEGED &amp; CONFIDENTIAL
+                      </Typography>
+                      <Button size="small" onClick={() => presentDocument(null)} sx={{ color: PARCHMENT_INK, textTransform: "none" }}>
+                        Stop presenting
+                      </Button>
+                    </Box>
+                    <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "2rem", mt: 1 }}>
+                      {presentedDoc.title}
                     </Typography>
-                    <Button size="small" onClick={() => presentDocument(null)} sx={{ color: PARCHMENT_INK, textTransform: "none" }}>
-                      Stop presenting
-                    </Button>
+                    <Typography variant="caption" sx={{ opacity: 0.7 }}>{presentedDoc.author}</Typography>
+                    <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.05rem", mt: 2, whiteSpace: "pre-wrap" }}>
+                      {presentedDoc.body || "This document is empty."}
+                    </Typography>
                   </Box>
-                  <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "2rem", mt: 1 }}>
-                    {presentedDoc.title}
-                  </Typography>
-                  <Typography variant="caption" sx={{ opacity: 0.7 }}>{presentedDoc.author}</Typography>
-                  <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.05rem", mt: 2, whiteSpace: "pre-wrap" }}>
-                    {presentedDoc.body || "This document is empty."}
-                  </Typography>
-                </Box>
-              ) : (
-                <QuillEditor />
-              )}
-            </Box>
+                ) : (
+                  <QuillEditor />
+                )}
+              </Box>
+            )}
 
-            {/* Video column */}
+            {/* Video column — takes the full stage when no document is up. */}
             <Box sx={{ flexGrow: isScreenSharing ? 3 : 1, flexShrink: 1, flexBasis: 0, minWidth: { xs: 0, lg: 320 }, transition: "flex-grow 0.35s ease" }}>
               <VideoConference
                 key={sessionRetryKey}
