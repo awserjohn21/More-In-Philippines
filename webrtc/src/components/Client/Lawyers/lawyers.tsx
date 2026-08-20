@@ -422,12 +422,14 @@ const LawyersPage: React.FC = () => {
           so it carries the exact same bar rather than separate chrome. */}
       <PublicNav />
 
-      {/* Outer ground uses brand.desk (the landing page's outermost background
-          token) instead of background.default, so the page reads as the same
-          theme as the storefront it's reached from — everything below (cards,
-          filters, listing) already draws from the same shared theme tokens and
-          needed no further changes. */}
-      <Box sx={{ bgcolor: "brand.desk", minHeight: "100vh", py: { xs: 5, md: 7 } }}>
+      {/* brand.band, not brand.desk — this page's whole point is the lawyer
+          cards (bgcolor: brand.card, near-white), and brand.desk is the
+          theme's deepest/most saturated parchment tone, which competed with
+          them rather than setting them off. brand.band is the same token the
+          landing page itself uses behind its own Card grid (the Pillars
+          section, id="product") specifically to let brand.card surfaces read
+          as the elevated, attention-getting layer — same pattern, applied here. */}
+      <Box sx={{ bgcolor: "brand.band", minHeight: "100vh", py: { xs: 5, md: 7 } }}>
         <Container maxWidth="lg">
 
           {/* Page header */}
