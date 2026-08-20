@@ -84,7 +84,7 @@ function CreateInvitePage() {
       showAlert("Invite revoked", "success");
       loadInvites();
     } catch (err) {
-      showAlert(extractApiError(err), "error");
+      showAlert(extractApiError(err), "danger");
     }
   };
 
