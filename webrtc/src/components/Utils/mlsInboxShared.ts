@@ -101,6 +101,7 @@ export function getSharedInbox(
     newEntry.inbox = openInbox(session, ownPubkeyHex, ownSecretKey, relays, {
       onMessage: (m, nostrGroupId) => {
         const mlsGroupId = newEntry.nostrToMls.get(nostrGroupId);
+        log(`routing message: nostrGroupId=${short(nostrGroupId)} -> mlsGroupId=${mlsGroupId ? short(mlsGroupId) : "(unknown)"}`);
         if (!mlsGroupId) {
           log("message for unrecognized group dropped (no listener)");
           return;

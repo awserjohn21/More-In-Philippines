@@ -252,16 +252,25 @@ export class MlsChatSocket {
    * registered in `setup`). Confirms `mlsGroupId`'s membership is actually
    * `{own, this peer}` before accepting it — otherwise every open room-chat
    * line would react to every other line's welcome.
+   *
+   * A welcome for a DIFFERENT group id than the one we already resolved is
+   * not a duplicate — it means the peer restarted their session (e.g. a page
+   * reload) and created a brand-new group, since room lines never resume a
+   * prior conversation (see `resumeExisting`). Dropping it here would leave
+   * this socket listening on a group the peer has abandoned, forever unaware
+   * a fresh one exists — messages the peer sends afterward would be accepted
+   * by relays but never reach us. So a same-peer welcome for a new group id
+   * always wins over whatever group we were previously on.
    */
   private async acceptWelcomeIfMine(session: MlsSession, ownPubkeyHex: string, mlsGroupId: string): Promise<void> {
-    if (this.closed || this.groupId) {
-      return; // already resolved (e.g. found via restored snapshot, or another welcome already claimed)
+    if (this.closed || this.groupId === mlsGroupId) {
+      return; // closed, or already on this exact group
     }
     const isMine = await this.groupMatchesPeer(session, ownPubkeyHex, mlsGroupId);
     if (!isMine) {
       return; // this welcome belongs to a different open line
     }
-    log("joined group via welcome", mlsGroupId);
+    log(this.groupId ? "peer restarted — switching to new group via welcome" : "joined group via welcome", mlsGroupId);
     this.markReady(mlsGroupId);
   }
 
@@ -395,6 +404,15 @@ export class MlsChatSocket {
   private markReady(groupId: string): void {
     if (this.closed || this.groupId === groupId) {
       return;
+    }
+    // Switching away from a previously-resolved group (peer restarted and
+    // welcomed us into a new one) — drop the stale listener first, or the
+    // guard below would see `unregisterGroup` already set and skip
+    // registering the new group entirely, leaving us listening to nothing
+    // the peer still sends to.
+    if (this.unregisterGroup) {
+      this.unregisterGroup();
+      this.unregisterGroup = null;
     }
     this.groupId = groupId;
     if (this.sharedInbox && !this.unregisterGroup) {

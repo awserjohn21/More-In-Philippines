@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { jwtDecode } from 'jwt-decode';
 import { LoginType, RegisterType, IdType, SignupType, ProfileType, TokenType, AffidavitType, PendingKeyType } from './AuthTypes';
 import { getActiveAuthContext, setActiveAuthContext } from '../Utils/AuthContext';
 
@@ -124,12 +125,29 @@ export const usePendingKeyState = create<PendingKeyType>((set) => ({
     clearPendingKey: () => set({ npub: null, nsec: null, signerType: null }),
 }))
 
+/**
+ * Decodes the npub out of an access token's `sub` claim (unverified — a UI convenience,
+ * same stance as `getCurrentUserId`). The backend always puts npub in `sub` (see
+ * `global_auth.rs`), so this lets `setAccessToken` alone keep `npub` in sync even when
+ * the caller doesn't separately call `setNpub` — e.g. `apiClient.ts`'s silent 401-refresh
+ * path, which only ever mints a new access token, not a fresh login response.
+ */
+const decodeNpubFromToken = (token: string | null): string | null => {
+    if (!token) return null;
+    try {
+        const claims = jwtDecode<{ sub?: string }>(token);
+        return claims.sub ?? null;
+    } catch {
+        return null;
+    }
+};
+
 /** In-memory auth store: access token only (not persisted). Used for Bearer auth and refresh. */
 export const useTokenState = create<TokenType>((set) => ({
     accessToken: null,
     npub: null,
     authContext: getActiveAuthContext(),
-    setAccessToken: (token) => set({ accessToken: token }),
+    setAccessToken: (token) => set({ accessToken: token, npub: decodeNpubFromToken(token) }),
     setNpub: (npub) => set({ npub }),
     setAuthContext: (context) => {
         setActiveAuthContext(context);

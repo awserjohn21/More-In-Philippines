@@ -338,6 +338,12 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const openPeerIdRef = useRef<string | null>(null);
   const peerReadyRef = useRef(false);
   const hasSentJoinRef = useRef(false);
+  // `npub` itself can't be read directly inside connectPresence's ws.onopen/interval
+  // closures — those are bound once when the presence effect (re)runs and never see
+  // a later render's updated `npub` (e.g. once the post-reload token refresh resolves
+  // and decodes it). Reading through this ref instead means trySendJoin/forceSendJoin
+  // always see the current value, however stale the enclosing closure is.
+  const npubRef = useRef<string | null>(npub);
   const pendingPeerIdsRef = useRef<Set<string>>(new Set());
   const joinRetryTimerRef = useRef<number | null>(null);
   const speakerAnalysersRef = useRef<Map<string, { analyser: AnalyserNode; ctx: AudioContext; data: Uint8Array }>>(new Map());
@@ -360,6 +366,23 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
   // Keep spotlight ref in sync for use inside ws closure.
   useEffect(() => { spotlightPeerIdRef.current = spotlightPeerId; }, [spotlightPeerId]);
+
+  // Keep npubRef in sync, and re-announce ourselves once npub resolves after
+  // the initial join already went out — e.g. right after a page reload, the
+  // presence socket typically connects and sends "join" before the token
+  // refresh has decoded npub, so the room (and every other participant's
+  // roster) is stuck seeing us with no npub until something re-announces it.
+  // The backend treats a repeat "join" for an already-registered peerId as an
+  // update, not a new participant, and re-broadcasts it to everyone else —
+  // see `RegisterSession` in video_conference.rs.
+  useEffect(() => {
+    const hadNpub = npubRef.current;
+    npubRef.current = npub;
+    if (!hadNpub && npub && hasSentJoinRef.current) {
+      forceSendJoin();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [npub]);
 
   // Attach the screen capture stream to localVideoRef after the spotlight element
   // mounts. Setting srcObject synchronously in startScreenShare targets the old
@@ -607,7 +630,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
     if (hasSentJoinRef.current || !room || !openPeerIdRef.current || !wsReadyRef.current) return;
     const ws = socketRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    ws.send(JSON.stringify({ type: "join", room, peerId: openPeerIdRef.current, displayName: displayName || "Participant", role: role || undefined, npub }));
+    ws.send(JSON.stringify({ type: "join", room, peerId: openPeerIdRef.current, displayName: displayName || "Participant", role: role || undefined, npub: npubRef.current }));
     hasSentJoinRef.current = true;
   };
 
@@ -615,14 +638,14 @@ const VideoChat: React.FC<VideoChatProps> = ({
     if (!room || !openPeerIdRef.current || !wsReadyRef.current) return;
     const ws = socketRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    ws.send(JSON.stringify({ type: "join", room, peerId: openPeerIdRef.current, displayName: displayName || "Participant", role: role || undefined, npub }));
+    ws.send(JSON.stringify({ type: "join", room, peerId: openPeerIdRef.current, displayName: displayName || "Participant", role: role || undefined, npub: npubRef.current }));
   };
 
   const trySendKnock = () => {
     if (!room || !openPeerIdRef.current) return;
     const ws = socketRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    ws.send(JSON.stringify({ type: "knock", room, peerId: openPeerIdRef.current, displayName: displayName || "Participant", npub }));
+    ws.send(JSON.stringify({ type: "knock", room, peerId: openPeerIdRef.current, displayName: displayName || "Participant", npub: npubRef.current }));
   };
 
   // Stop retrying the client (non-admin) knock — called as soon as lobbyState

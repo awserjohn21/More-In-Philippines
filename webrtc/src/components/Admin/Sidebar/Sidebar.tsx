@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { Button, Offcanvas, Card } from "react-bootstrap";
-import { useNavigate } from "react-router-dom";
 import api from "../../Utils/apiClient";
 
 import { useQuillState } from "../../States/QuillStates";
@@ -8,7 +7,6 @@ import { useQuillState } from "../../States/QuillStates";
 
 /** Admin offcanvas sidebar: fetches documents from API and sets selected Quill doc on card click. */
 const AdminSidebar = () => {
-  const navigate = useNavigate();
   const [show, setShow] = useState(false);
   const [data, setData] = useState<any>(null);
 
@@ -21,7 +19,13 @@ const AdminSidebar = () => {
     setShow(false); // close sidebar
   };
 
-  /** Fetches document list from API on mount; redirects to /admin on auth error. */
+  /**
+   * Fetches document list from API on mount. This sidebar is embedded inside a live
+   * video session (SessionPage), not a standalone admin page — a fetch failure here
+   * (e.g. the access token not having refreshed yet right after a page reload) must
+   * never navigate the admin away from an active session, so we just leave the
+   * document list empty and let the sidebar render without it.
+   */
   useEffect(() => {
     const fetchData = async () => {
       try {
@@ -29,8 +33,7 @@ const AdminSidebar = () => {
       console.log("data_result", data_result.data);
       setData(data_result.data);
       } catch (error) {
-          console.error("Not Authenticated", error)
-          navigate("/admin");
+          console.error("AdminSidebar: failed to load documents", error);
       }
   }
   fetchData();
