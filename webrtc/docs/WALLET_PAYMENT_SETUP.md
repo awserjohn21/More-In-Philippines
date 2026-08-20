@@ -225,6 +225,22 @@ All payment logic is owned by the **paywall server on :8084**; the frontend call
 
 > LUD-21 `verify` is now the **live** confirmation mechanism for direct Lightning invoices (goal #3), no custom node required. The `/verify-payment` preimage step from older docs remains removed. `/ack-attorney-paid` belonged to the now-**obsolete** two-invoice split (it acknowledged the attorney leg while the fee leg gated release) and is not a goal; refund/pull-payment logic, if kept at all, applies only to the custodial fallback.
 
+**Fuller direct-tier picture — `generate_invoice` actually probes three direct confirmation methods, in this fixed order** ([`invoice.rs:247-496`](../src-rust/paywall/src/handlers/invoice.rs#L247-L496)), before falling back to the custodial path described above:
+
+1. **`lud21_direct`** — lawyer's LNURL wallet advertises LUD-21 `verify` (the "Direct" path documented above).
+2. **`nwc_verify`** — only reached if (1) doesn't match; requires the lawyer has a Nostr Wallet Connect (NIP-47) connection configured. Preferred over (3) because NIP-47 is end-to-end encrypted.
+3. **`nip57_zap_verify`** — only reached if (1) and (2) both fail/aren't configured; confirms via a NIP-57 Lightning zap.
+
+### Privacy note — NIP-57 zap fallback tier only
+
+The zap **request** (kind 9734) is NIP-04 encrypted (`private_zap_request`, [`nip57.rs:138-166`](../src-rust/paywall/src/services/nip57.rs#L138-L166)) — its message content is a static, generic string ("MIL - Online consultation payment") with no booking ID, room ID, client npub, or case detail ever attached, and no `e` (event) tag is added. However, this tier has a residual, currently-accepted gap:
+
+- The request's `relays` tag ([`nip57.rs:22-28`](../src-rust/paywall/src/services/nip57.rs#L22-L28), `resolve_relays`) still points at public well-known relays (damus, nos.lol, snort, primal, nostr.band) — there is no private/auth-gated relay infra set up yet.
+- That tag tells the **lawyer's own LNURL/wallet server** (not MIL - Online) where to publish the zap **receipt** (kind 9735) once payment settles. MIL - Online only reads the receipt back (`find_zap_receipt`) — it doesn't control the receipt's content or where it's published.
+- The receipt is a plaintext event containing the `bolt11` invoice (which reveals the **payment amount**) and the lawyer's pubkey (already public). **No client identity, booking ID, or case data is exposed** — only amount + lawyer pubkey.
+
+**Accepted as good enough for now** because: (a) this tier is strictly last-resort — a lawyer only reaches it if their wallet supports neither LUD-21 verify nor NWC; (b) no sensitive client/booking data leaks, only the amount; (c) lawyers who configure NWC or an LUD-21-capable wallet avoid public relays entirely. If private relay infrastructure is stood up later, point `resolve_relays()` at it instead of `DEFAULT_RELAYS` to close this gap for the remaining fallback tier.
+
 ---
 
 ## Step 5 — What happens after confirmation
@@ -255,6 +271,7 @@ Two things happen; note the booking is driven by the **client's browser**, not a
 3. ~~Booking isn't atomic.~~ **Resolved — via a different mechanism than originally planned here.** Idempotency is achieved through a unique constraint on `(lawyer_id, start_time, end_time)` scoped to `status IN ('booked','pending')` (see Step 5 above), not `payment_session_id`. Migration `003_split_payment_atomicity.sql` — which adds `uq_lawyer_time_slots_payment_session`, a unique index on `payment_session_id` — **is** present in `dump.sql` today (contradicting this doc's earlier claim it was missing), but current code never reads or writes `payment_session_id` in the booking path — the index exists in schema but is unused, not a dangling reference to missing code. No further action required for atomicity itself; the unused index could be dropped in a future schema-hygiene pass, but that's a nice-to-have, not a blocker.
 4. **24-hour access grant not implemented (goal #5).** Payment does not yet create an explicit time-boxed access token/session.
 5. **Latent bug:** the legacy `OnchainPaymentModal` (Hire flow) still expects a `qr_svg` field that `/generate-onchain-payment` no longer returns — its inline QR renders blank (copyable address still works).
+6. **NIP-57 zap fallback tier — accepted, not fully private.** See [Privacy note](#privacy-note--nip-57-zap-fallback-tier-only) under Step 4. The zap request is encrypted and carries no client/booking data, but its `relays` tag still points at public relays, so the lawyer's wallet publishes the settlement receipt (amount + lawyer pubkey) there in the clear. Accepted for now since this tier is last-resort only (LUD-21/NWC both preferred and tried first) and leaks no client-identifying data. Revisit if/when private relay infrastructure exists.
 
 ---
 
