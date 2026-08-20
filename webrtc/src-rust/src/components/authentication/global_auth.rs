@@ -155,8 +155,8 @@ pub fn create_jwt(
 
     let claims = Claims {
         sub: npub,
-        user_id: user_id,
-        role: role,
+        user_id,
+        role,
         token_type: token_type_label.to_string(),
         jti: match token_type_label {
             "access" => None,
@@ -248,7 +248,7 @@ pub fn verify_signature(event: &NostrEventPayload, sig_hex: &str) -> bool {
     .to_string();
 
     let hash = Sha256::digest(serialized.as_bytes());
-    let hash_hex = hex::encode(&hash);
+    let hash_hex = hex::encode(hash);
 
     debug!(pubkey = %event.pubkey, hash = %hash_hex, "[NOSTR] verification payload prepared");
 

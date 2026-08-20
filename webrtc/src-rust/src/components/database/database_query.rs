@@ -1,5 +1,4 @@
 use actix_web::{web, HttpRequest, HttpResponse, Responder};
-use serde::Deserialize;
 
 use crate::components::authentication::calendar_task_guard::{
     authorize_calendar_event_edit, validate_assignee_is_paralegal, CalendarEventOwnership,
@@ -9,10 +8,10 @@ use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::structs::auth::{Claims, LawyerInfo, UserInfo};
 use crate::components::structs::database::{
-    AdminCalendarEvent, AdminCalendarEventsQuery, CalendarSlot, ClientBookingWithLawyerNpub,
-    LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithClientNpub, LawyerTimeSlotWithNpub,
-    NewAdminEventRequest, NewBookedSlot, NewTaskAssignmentRequest, NewUnavailableSlot, ProBonoDocs,
-    RoomInfo, TaskStatusUpdateRequest, UpdateSlotRequest,
+    AdminCalendarEvent, AdminCalendarEventsQuery, ClientBookingWithLawyerNpub, LawyerNpub,
+    LawyerTimeSlot, LawyerTimeSlotWithClientNpub, LawyerTimeSlotWithNpub, NewAdminEventRequest,
+    NewBookedSlot, NewTaskAssignmentRequest, NewUnavailableSlot, ProBonoDocs, RoomInfo,
+    TaskStatusUpdateRequest, UpdateSlotRequest,
 };
 // use crate::components::authentication::global_auth::check_auth;
 
@@ -192,7 +191,7 @@ pub async fn log_location(body: web::Json<LocationLog>) -> impl Responder {
 /// Placeholder: returns "API test endpoint". Used for lawyer calendar; Bearer required.
 pub async fn get_lawyer_calendar(
     req: HttpRequest,
-    pool: web::Data<sqlx::PgPool>,
+    _pool: web::Data<sqlx::PgPool>,
 ) -> Result<HttpResponse, ApiError> {
     let _claims = check_auth_bearer(&req)?;
 
@@ -620,11 +619,7 @@ pub async fn add_unavailable_slot(
     let owner_user_id = i64::from(claims.user_id);
 
     // Validate and default event_type
-    let event_type = slot
-        .event_type
-        .as_ref()
-        .map(|s| s.as_str())
-        .unwrap_or("unavailable");
+    let event_type = slot.event_type.as_deref().unwrap_or("unavailable");
     if !matches!(event_type, "unavailable" | "note") {
         return Err(ApiError::BadRequest(
             "Invalid event_type. Must be 'unavailable' or 'note'.".into(),
@@ -708,7 +703,7 @@ pub async fn add_booked_slot(
                 })?
                 .ok_or_else(|| ApiError::NotFound("Invoice not found".into()))?;
 
-                if invoice.lawyer_id != slot.lawyer_id as i32 {
+                if invoice.lawyer_id != slot.lawyer_id {
                     return Err(ApiError::Forbidden(
                         "Invoice does not belong to this lawyer".into(),
                     ));

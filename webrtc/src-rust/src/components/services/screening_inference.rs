@@ -308,7 +308,7 @@ impl GemmaOnnxClient {
         );
         ids.push(BOS_TOKEN);
         ids.extend_from_slice(TURN_USER);
-        ids.extend(std::iter::repeat(IMAGE_TOKEN_ID).take(IMAGE_SEQ_LEN));
+        ids.extend(std::iter::repeat_n(IMAGE_TOKEN_ID, IMAGE_SEQ_LEN));
         ids.extend_from_slice(&self.instruction_ids);
         ids.extend_from_slice(TURN_MODEL);
         ids
@@ -323,7 +323,7 @@ impl GemmaOnnxClient {
         );
         ids.push(BOS_TOKEN);
         ids.extend_from_slice(TURN_USER);
-        ids.extend(std::iter::repeat(IMAGE_TOKEN_ID).take(IMAGE_SEQ_LEN));
+        ids.extend(std::iter::repeat_n(IMAGE_TOKEN_ID, IMAGE_SEQ_LEN));
         ids.extend_from_slice(&self.affidavit_instruction_ids);
         ids.extend_from_slice(TURN_MODEL);
         ids

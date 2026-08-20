@@ -259,8 +259,8 @@ pub async fn run_affidavit_screening<C: InferenceClient>(
     let img_bytes: Vec<u8> = if affidavit_key.starts_with("data:") {
         // PostgreSQL placeholder: decode base64 data URL directly (no S3 download).
         let b64 = affidavit_key
-            .splitn(2, ',')
-            .nth(1)
+            .split_once(',')
+            .map(|x| x.1)
             .ok_or_else(|| InferenceError::ImageFetch("malformed base64 data URL".into()))?;
         use base64::Engine as _;
         base64::engine::general_purpose::STANDARD

@@ -534,9 +534,7 @@ impl Handler<RegisterSession> for WebSocketManager {
 
         // Now add the new session
         sessions.insert(msg.id.clone(), msg.addr.clone());
-        let room = rooms
-            .entry(msg.room_id.clone())
-            .or_insert_with(HashMap::new);
+        let room = rooms.entry(msg.room_id.clone()).or_default();
         // HashMap::insert returns None if the key is new, Some(old) if it already existed.
         // Only increment the DB counter for genuinely new peers — re-registrations from
         // the client retry timer must not inflate user_count.

@@ -849,10 +849,7 @@ async fn main() -> std::io::Result<()> {
             "[BOOT] server starting"
         );
         let mut builder = SslAcceptor::mozilla_intermediate(SslMethod::tls()).map_err(|e| {
-            std::io::Error::new(
-                std::io::ErrorKind::Other,
-                format!("Failed to initialize SSL builder: {}", e),
-            )
+            std::io::Error::other(format!("Failed to initialize SSL builder: {}", e))
         })?;
         // TLS material is env-configurable with a cwd-independent fallback. These
         // used to be bare relative paths, so a stale copy in src-rust/ silently

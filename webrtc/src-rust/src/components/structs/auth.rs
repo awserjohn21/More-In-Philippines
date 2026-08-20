@@ -23,14 +23,6 @@ pub struct SignupRequest {
     pub live_check_photo: Option<String>,
 }
 
-/// Request payload for initial login challenge request.
-#[derive(Deserialize)]
-pub struct LoginRequest {
-    // pub credentials: Option<Credentials>,
-    /// Nostr secret key (nsec) - used locally for simulation or identification.
-    pub nsec: String,
-}
-
 /// Request payload for verifying a login signature.
 #[derive(Deserialize)]
 pub struct VerifyLoginRequest {
@@ -119,13 +111,13 @@ impl NostrEventPayload {
             Ok((attr, signature)) => (attr, signature),
             Err(e) => return Err(e),
         };
-        return Ok((
+        Ok((
             CustomMetadata {
                 pubkey: self.pubkey.clone(),
                 tags: attr,
             },
             signature,
-        ));
+        ))
     }
     /// Returns a tuple (Attribute Vector, Signature) from an event with attributes and attestation in tags
     pub fn extract_metadata(

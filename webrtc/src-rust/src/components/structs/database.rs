@@ -1,4 +1,3 @@
-use crate::components::structs::auth::LawyerInfo;
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -34,21 +33,6 @@ pub struct DataInfo {
     pub lawyer_id: Option<i32>,
     /// Date when the record was created.
     pub created_at: Option<NaiveDate>,
-}
-
-/// Representation of a basic calendar slot.
-#[derive(Debug, Serialize, Deserialize)]
-pub struct CalendarSlot {
-    /// Unique identifier for the slot.
-    pub id: i32,
-    /// ID of the lawyer who owns the slot.
-    pub lawyer_id: i32,
-    /// ID of the client who booked the slot, if booked.
-    pub client_id: Option<i32>,
-    /// Start time of the slot.
-    pub start_time: DateTime<Utc>,
-    /// Status of the slot (e.g., "available", "booked").
-    pub status: String,
 }
 
 /// Detailed time slot information for lawyer availability.
