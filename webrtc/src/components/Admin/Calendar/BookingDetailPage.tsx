@@ -107,7 +107,7 @@ export default function BookingDetailPage() {
                 </code>
               </div>
             )}
-            {booking.payment_tier === "lud16_manual_confirm" && booking.payment_proof_key && (
+            {booking.payment_proof_key && (
               <div className="alert alert-warning small mb-2 py-2">
                 <div className="fw-semibold mb-1">⚠️ Self-reported payment — review the screenshot before confirming</div>
                 {proofLoading && (

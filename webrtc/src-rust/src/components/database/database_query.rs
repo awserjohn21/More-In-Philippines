@@ -725,7 +725,30 @@ pub async fn add_booked_slot(
                     return Err(ApiError::BadRequest("Invoice has not been paid".into()));
                 }
 
-                (invoice.payment_tier, invoice.lawyer_payment_hash)
+                // A proof key alongside any OTHER tier means the client didn't actually use
+                // that tier's auto-verified path (e.g. lud21_direct) — they paid via the
+                // external-zap page instead, which settles outside MIL - Online entirely.
+                // lud16_manual_confirm's own screenshot-upload alternative is exempted: that
+                // tier is already an accurate label for it. Relabel so invoices.payment_tier
+                // reflects what actually happened, not just what the invoice could have done.
+                let payment_tier = if slot.payment_proof_key.is_some()
+                    && invoice.payment_tier.as_deref() != Some("lud16_manual_confirm")
+                {
+                    if let Err(e) = sqlx::query!(
+                        "UPDATE invoices SET payment_tier = 'external_zap_only' WHERE id = $1",
+                        invoice_id
+                    )
+                    .execute(pool.get_ref())
+                    .await
+                    {
+                        error!(error = ?e, "failed to relabel invoice payment_tier to external_zap_only");
+                    }
+                    Some("external_zap_only".to_string())
+                } else {
+                    invoice.payment_tier
+                };
+
+                (payment_tier, invoice.lawyer_payment_hash)
             }
             None => (None, None),
         };
