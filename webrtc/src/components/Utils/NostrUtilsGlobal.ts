@@ -1,7 +1,7 @@
 import { SimplePool, nip19, kinds, type Event } from "nostr-tools";
 import { Relay, Filter } from 'nostr-tools';
 
-import { useNostrState } from "../States/NostrStates";
+import { useNostrState, isRetiredRelay } from "../States/NostrStates";
 import { getNamespacedAccountInfo } from "./AuthContext";
 
 const pool = new SimplePool();
@@ -11,7 +11,6 @@ export const DEFAULT_RELAYS = [
   "wss://relay.primal.net",
   "wss://nos.lol",
   "wss://relay.nostr.band",
-  "ws://192.168.1.216:7777",
 ];
 
 /** Fallback Blossom server used when a user hasn't configured one yet (e.g. during signup). */
@@ -128,9 +127,14 @@ async function fetchRTagsForKind(pubkeyHex: string, kind: number, timeoutMs = 30
 
   const sub = relay.subscribe([filter], {
     onevent(event) {
+      // Filtered here, not just at the localStorage layer (NostrStates.tsx's
+      // sanitizeRelays), because this is a live fetch of a *published* Nostr event -- a
+      // retired relay baked into a historical kind 10002/10050 event can never be cleaned
+      // up locally; it resurfaces every time this function fetches that event fresh.
       const urlTags = event.tags
         .filter(tag => tag[0] === "r")
-        .map(tag => tag[1]);
+        .map(tag => tag[1])
+        .filter((url) => !isRetiredRelay(url));
 
       urlTags.forEach((url) => found.add(url));
 

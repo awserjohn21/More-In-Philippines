@@ -7,6 +7,7 @@
 
 use super::storage::{build_client, local_fs_store_root, messaging_bucket, use_local_fs_store};
 use aws_sdk_s3::primitives::ByteStream;
+use tracing::info;
 
 #[derive(Debug, thiserror::Error)]
 pub enum BlobStoreError {
@@ -24,12 +25,14 @@ fn local_fs_path(key: &str) -> std::path::PathBuf {
 /// Overwrites are harmless -- keys are content-addressed, so a second write of the same key is
 /// always the same bytes.
 pub async fn put_blob(key: &str, bytes: Vec<u8>) -> Result<(), BlobStoreError> {
+    let size = bytes.len();
     if use_local_fs_store() {
         let path = local_fs_path(key);
         if let Some(parent) = path.parent() {
             tokio::fs::create_dir_all(parent).await?;
         }
-        tokio::fs::write(path, bytes).await?;
+        tokio::fs::write(&path, bytes).await?;
+        info!(sha256 = %key, size_bytes = size, path = %path.display(), "[blossom_store] wrote blob to LOCAL-FS store");
         return Ok(());
     }
 
@@ -44,6 +47,7 @@ pub async fn put_blob(key: &str, bytes: Vec<u8>) -> Result<(), BlobStoreError> {
         .await
         .map_err(|e| BlobStoreError::Backend(e.to_string()))?;
 
+    info!(sha256 = %key, size_bytes = size, bucket = %messaging_bucket(), "[blossom_store] wrote blob to GCS (real bucket)");
     Ok(())
 }
 
@@ -78,6 +82,32 @@ pub async fn get_blob(key: &str) -> Result<Option<Vec<u8>>, BlobStoreError> {
         Err(e) if e.as_service_error().is_some_and(|se| se.is_no_such_key()) => Ok(None),
         Err(e) => Err(BlobStoreError::Backend(e.to_string())),
     }
+}
+
+/// Permanently deletes the blob at `key` (AD-101 Phase 6 lifecycle erasure, `services::
+/// attachment_lifecycle`). This is real, irreversible storage deletion -- distinct from
+/// "withdrawal", which never touches storage and only sets a DB flag. `Ok(())` if the object was
+/// already gone (idempotent, since the sweeper may retry after a partial failure).
+pub async fn delete_blob(key: &str) -> Result<(), BlobStoreError> {
+    if use_local_fs_store() {
+        return match tokio::fs::remove_file(local_fs_path(key)).await {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.into()),
+        };
+    }
+
+    let client = build_client().await;
+    client
+        .delete_object()
+        .bucket(messaging_bucket())
+        .key(key)
+        .send()
+        .await
+        .map_err(|e| BlobStoreError::Backend(e.to_string()))?;
+
+    info!(sha256 = %key, bucket = %messaging_bucket(), "[blossom_store] permanently deleted blob");
+    Ok(())
 }
 
 /// True if a blob already exists at `key` -- used for content-addressed dedup (skip re-writing

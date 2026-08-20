@@ -14,7 +14,6 @@ export const DEFAULT_RELAYS = [
   "wss://relay.primal.net",
   "wss://nos.lol",
   "wss://relay.nostr.band",
-  "ws://192.168.1.216:7777"
 ];
 
 const PRIMARY_SERVERS = useNostrState.getState().servers;

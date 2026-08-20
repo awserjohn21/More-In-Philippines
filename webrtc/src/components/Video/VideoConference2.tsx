@@ -13,7 +13,6 @@ import NDK, { NDKEvent, NDKFilter, NDKPrivateKeySigner } from "@nostr-dev-kit/nd
 const RELAYS = [
   "wss://relay.damus.io",
   "wss://nostr-pub.wellorder.net",
-  "ws://192.168.1.216:7777",
   // add other relays you trust
 ];
 

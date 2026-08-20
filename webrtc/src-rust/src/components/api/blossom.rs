@@ -12,13 +12,14 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use std::time::Duration;
-use tracing::{error, warn};
+use tracing::{error, info, warn};
 
 use crate::components::api::chat::get_or_create_conversation;
 use crate::components::authentication::blossom_auth::{
     authorize_blossom_request, hex_pubkey_to_npub, tag_value,
 };
 use crate::components::errors::ApiError;
+use crate::components::services::audit_log;
 use crate::components::services::blossom_store;
 use crate::components::structs::auth::Claims;
 
@@ -196,6 +197,14 @@ pub async fn upload_blob(
     )
     .await?;
 
+    info!(
+        sha256 = %sha_hex,
+        size_bytes = bytes.len(),
+        user_id = auth.user_id,
+        conversation_id,
+        "[blossom] direct PUT /media/upload stored in our storage"
+    );
+
     Ok(HttpResponse::Ok().json(serde_json::json!({
         "url": format!("{}/media/{}", base_url(&req), sha_hex),
         "sha256": sha_hex,
@@ -227,26 +236,19 @@ pub async fn get_blob(
     .ok_or_else(|| ApiError::NotFound("Blob not found".into()))?;
 
     if row.withdrawn_at.is_some() {
-        return Err(ApiError::NotFound("Blob is no longer available".into()));
+        return Err(ApiError::attachment_withdrawn(
+            "This attachment is no longer available, but can be restored",
+        ));
     }
 
-    let allowed = if auth.user_id == row.uploader_user_id {
-        true
-    } else if let Some(conversation_id) = row.conversation_id {
-        sqlx::query!(
-            "SELECT 1 AS present FROM conversations
-             WHERE id = $1 AND (user_a_id = $2 OR user_b_id = $2)",
-            conversation_id,
-            auth.user_id
-        )
-        .fetch_optional(pool.get_ref())
-        .await?
-        .is_some()
-    } else {
-        false
-    };
-
-    if !allowed {
+    if !is_conversation_participant(
+        pool.get_ref(),
+        auth.user_id,
+        row.uploader_user_id,
+        row.conversation_id,
+    )
+    .await?
+    {
         return Err(ApiError::Forbidden(
             "You are not a participant of the conversation this blob belongs to".into(),
         ));
@@ -259,6 +261,15 @@ pub async fn get_blob(
             ApiError::Internal("Failed to read blob".into())
         })?
         .ok_or_else(|| ApiError::NotFound("Blob not found in storage".into()))?;
+
+    // Feeds the lifecycle sweeper's "~7 days unaccessed" withdrawal check
+    // (`services::attachment_lifecycle`) -- best-effort, never blocks the response on it.
+    let _ = sqlx::query!(
+        "UPDATE blobs SET last_accessed_at = now() WHERE sha256 = $1",
+        sha_hex
+    )
+    .execute(pool.get_ref())
+    .await;
 
     let mut response = HttpResponse::Ok();
     response
@@ -274,6 +285,110 @@ pub async fn get_blob(
     }
 
     Ok(response.body(bytes))
+}
+
+/// Shared by `get_blob` and `restore_blob`: is `user_id` allowed to act on a blob owned by
+/// `uploader_user_id`, scoped to `conversation_id`? True for the uploader themselves, or for
+/// the uploader's peer in that conversation (a 1:1-chat platform, so at most one conversation
+/// per user pair -- see `api/blossom.rs`'s M5 notes on why no per-attachment conversation
+/// disambiguation is needed here).
+async fn is_conversation_participant(
+    pool: &PgPool,
+    user_id: i32,
+    uploader_user_id: i32,
+    conversation_id: Option<i64>,
+) -> Result<bool, ApiError> {
+    if user_id == uploader_user_id {
+        return Ok(true);
+    }
+    let Some(conversation_id) = conversation_id else {
+        return Ok(false);
+    };
+    Ok(sqlx::query!(
+        "SELECT 1 AS present FROM conversations
+         WHERE id = $1 AND (user_a_id = $2 OR user_b_id = $2)",
+        conversation_id,
+        user_id
+    )
+    .fetch_optional(pool)
+    .await?
+    .is_some())
+}
+
+/// `POST /media/{sha256_ext}/restore` -- self-service restoration of a lifecycle-withdrawn blob
+/// (AD-101 Phase 6). Deliberately **not** an IT/support-mediated action: clearing `withdrawn_at`
+/// is a harmless flag flip with no storage-recovery cost (the underlying GCS object was never
+/// touched by withdrawal), so either conversation participant can do it themselves, the same way
+/// they're already authorized to `GET` the blob. Idempotent -- restoring an already-available
+/// blob is a no-op, not an error.
+///
+/// Uses a dedicated `t=restore` verb (not `t=get`) so a `GET` auth token can't be replayed here.
+pub async fn restore_blob(
+    req: HttpRequest,
+    path: web::Path<String>,
+    pool: web::Data<PgPool>,
+) -> Result<HttpResponse, ApiError> {
+    let sha_hex = strip_extension(&path).to_string();
+    let host = our_host(&req);
+
+    let auth =
+        authorize_blossom_request(&req, pool.get_ref(), "restore", Some(&sha_hex), &host).await?;
+
+    let row = sqlx::query!(
+        "SELECT uploader_user_id, conversation_id, withdrawn_at FROM blobs WHERE sha256 = $1",
+        sha_hex
+    )
+    .fetch_optional(pool.get_ref())
+    .await?
+    .ok_or_else(|| ApiError::NotFound("Blob not found".into()))?;
+
+    if !is_conversation_participant(
+        pool.get_ref(),
+        auth.user_id,
+        row.uploader_user_id,
+        row.conversation_id,
+    )
+    .await?
+    {
+        return Err(ApiError::Forbidden(
+            "You are not a participant of the conversation this blob belongs to".into(),
+        ));
+    }
+
+    if row.withdrawn_at.is_some() {
+        // Also bumps `last_accessed_at` -- otherwise the sweeper's withdrawal check would find
+        // this row "unaccessed" again on its very next pass and immediately re-withdraw it.
+        sqlx::query!(
+            "UPDATE blobs SET withdrawn_at = NULL, last_accessed_at = now() WHERE sha256 = $1",
+            sha_hex
+        )
+        .execute(pool.get_ref())
+        .await?;
+
+        info!(sha256 = %sha_hex, user_id = auth.user_id, "[blossom] attachment self-service restored");
+
+        // Logged under "other", not a dedicated "attachment"/"blob" category -- adding a new
+        // category value here would need the audit_logs CHECK constraint updated in both the
+        // migration and dump.sql (see CLAUDE.md's audit-logging caveat), which isn't worth doing
+        // for one event type until the counterpart automated withdrawal/erasure sweeper exists.
+        // Revisit together when that lifecycle worker is built.
+        audit_log::log_event(
+            pool.get_ref(),
+            audit_log::LogEventParams {
+                category: "other",
+                event_type: "attachment.restored",
+                severity: "info",
+                actor_user_id: Some(auth.user_id),
+                actor_npub: None,
+                actor_role: None,
+                message: "Chat attachment self-service restored after lifecycle withdrawal",
+                details: Some(serde_json::json!({ "sha256": sha_hex })),
+            },
+        )
+        .await;
+    }
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "sha256": sha_hex, "restored": true })))
 }
 
 #[derive(Deserialize)]
@@ -304,12 +419,20 @@ pub async fn mirror_blob(
         .to_lowercase();
     let conversation_id = resolve_conversation(pool.get_ref(), auth.user_id, &auth.tags).await?;
 
+    info!(
+        source_url = %body.url,
+        sha256 = %claimed_sha,
+        user_id = auth.user_id,
+        "[blossom] PUT /media/mirror requested -- pulling from nominated server into our storage"
+    );
+
     // A retried mirror (our own resilience retries, or a repeat call from the client) for a
     // blob we already have is a no-op, not an error -- skip the fetch entirely.
     if blossom_store::blob_exists(&claimed_sha)
         .await
         .unwrap_or(false)
     {
+        info!(sha256 = %claimed_sha, "[blossom] mirror target already present in our storage, skipping fetch");
         let size_bytes = sqlx::query_scalar!(
             "SELECT size_bytes FROM blobs WHERE sha256 = $1",
             claimed_sha
@@ -334,6 +457,8 @@ pub async fn mirror_blob(
     let target = url::Url::parse(&body.url)
         .map_err(|_| ApiError::BadRequest("Invalid mirror target URL".into()))?;
     assert_safe_mirror_target(&target).await?;
+
+    info!(url = %target, "[blossom] fetching bytes from nominated server");
 
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -387,6 +512,13 @@ pub async fn mirror_blob(
         conversation_id,
     )
     .await?;
+
+    info!(
+        sha256 = %actual_sha,
+        size_bytes = bytes.len(),
+        source_url = %target,
+        "[blossom] mirror complete -- blob now lives in our storage too"
+    );
 
     Ok(HttpResponse::Ok().json(serde_json::json!({
         "url": format!("{}/media/{}", base_url(&req), actual_sha),

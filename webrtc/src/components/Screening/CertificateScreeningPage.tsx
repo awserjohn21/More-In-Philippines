@@ -124,7 +124,6 @@ export default function CertificateScreeningPage() {
           "wss://relay.snort.social",
           "wss://nostr.oxtr.dev",
           "wss://purplerelay.com",
-          "ws://192.168.1.216:7777",
         ];
 
         try {

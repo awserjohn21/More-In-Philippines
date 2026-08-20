@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { Box, IconButton, Stack, Tooltip, Typography, CircularProgress } from "@mui/material";
 import AttachFileIcon from "@mui/icons-material/AttachFile";
 import ErrorOutlineIcon from "@mui/icons-material/ErrorOutlineOutlined";
@@ -59,14 +59,18 @@ export const AttachmentPicker = forwardRef<AttachmentPickerHandle, AttachmentPic
 		const [queue, setQueue] = useState<QueuedFile[]>([]);
 		const inputRef = useRef<HTMLInputElement>(null);
 
-		const emitReady = useCallback(
-			(next: QueuedFile[]) => {
-				onAttachmentsChange(
-					next.filter((q): q is QueuedFile & { result: ChatAttachment } => q.status === "done" && !!q.result).map((q) => q.result),
-				);
-			},
-			[onAttachmentsChange],
-		);
+		// Reports the ready ("done") attachments to the parent whenever `queue` changes, in an
+		// effect rather than inline inside a setQueue updater -- calling the parent's setState
+		// synchronously from within this component's own updater function is exactly the unsafe
+		// "Cannot update a component while rendering a different component" pattern React warns
+		// about, and could silently drop/desync the parent's `attachments` state, so Send would
+		// fire with zero attachments even though the upload had already succeeded.
+		useEffect(() => {
+			onAttachmentsChange(
+				queue.filter((q): q is QueuedFile & { result: ChatAttachment } => q.status === "done" && !!q.result).map((q) => q.result),
+			);
+			// eslint-disable-next-line react-hooks/exhaustive-deps
+		}, [queue]);
 
 		useImperativeHandle(
 			ref,
@@ -86,11 +90,7 @@ export const AttachmentPicker = forwardRef<AttachmentPickerHandle, AttachmentPic
 					const bytes = new Uint8Array(await file.arrayBuffer());
 					const typeCheck = resolveAttachmentType(file.name, bytes);
 					if (!typeCheck.ok) {
-						setQueue((prev) => {
-							const next = prev.map((q) => (q.id === id ? { ...q, status: "failed" as const, error: typeCheck.reason } : q));
-							emitReady(next);
-							return next;
-						});
+						setQueue((prev) => prev.map((q) => (q.id === id ? { ...q, status: "failed" as const, error: typeCheck.reason } : q)));
 						return;
 					}
 
@@ -130,22 +130,16 @@ export const AttachmentPicker = forwardRef<AttachmentPickerHandle, AttachmentPic
 						encryptedSize: meta.encryptedSize,
 					};
 
-					setQueue((prev) => {
-						const next = prev.map((q) => (q.id === id ? { ...q, status: "done" as const, result } : q));
-						emitReady(next);
-						return next;
-					});
+					setQueue((prev) => prev.map((q) => (q.id === id ? { ...q, status: "done" as const, result } : q)));
 				} catch (e) {
-					setQueue((prev) => {
-						const next = prev.map((q) =>
+					setQueue((prev) =>
+						prev.map((q) =>
 							q.id === id ? { ...q, status: "failed" as const, error: e instanceof Error ? e.message : "Upload failed" } : q,
-						);
-						emitReady(next);
-						return next;
-					});
+						),
+					);
 				}
 			},
-			[peerNpub, prepareAttachment, emitReady],
+			[peerNpub, prepareAttachment],
 		);
 
 		const handleFiles = useCallback(
@@ -162,16 +156,9 @@ export const AttachmentPicker = forwardRef<AttachmentPickerHandle, AttachmentPic
 			[runUpload],
 		);
 
-		const removeFile = useCallback(
-			(id: string) => {
-				setQueue((prev) => {
-					const next = prev.filter((q) => q.id !== id);
-					emitReady(next);
-					return next;
-				});
-			},
-			[emitReady],
-		);
+		const removeFile = useCallback((id: string) => {
+			setQueue((prev) => prev.filter((q) => q.id !== id));
+		}, []);
 
 		const retryFile = useCallback(
 			(entry: QueuedFile) => {

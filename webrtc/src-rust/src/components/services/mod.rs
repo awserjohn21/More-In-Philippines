@@ -2,6 +2,7 @@ pub mod account_lifecycle;
 pub mod affidavit_inference;
 pub mod affidavit_processor;
 pub mod approval_cache;
+pub mod attachment_lifecycle;
 pub mod audit_log;
 pub mod badge_generator;
 pub mod badge_issuance;

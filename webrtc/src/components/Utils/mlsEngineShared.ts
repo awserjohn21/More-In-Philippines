@@ -61,8 +61,8 @@ function withPersistence(session: MlsSession, npub: string): MlsSession {
       persist();
       return result;
     },
-    async createMessage(mlsGroupId, text) {
-      const result = await session.createMessage(mlsGroupId, text);
+    async createMessage(mlsGroupId, text, tagsJson) {
+      const result = await session.createMessage(mlsGroupId, text, tagsJson);
       persist();
       return result;
     },

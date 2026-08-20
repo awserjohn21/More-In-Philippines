@@ -10,7 +10,6 @@ export const DEFAULT_RELAYS = [
     "wss://relay.primal.net",
     "wss://nos.lol",
     "wss://relay.nostr.band",
-    "ws://192.168.1.216:7777",
 ];
 
 // ✅ Safe JSON array loader that ignores empty arrays.
@@ -24,6 +23,43 @@ function loadArray(key: string, fallback: string[] = []) {
     return fallback;
 }
 
+// Retired dev-only local relay (never reachable outside one LAN, and always
+// mixed-content-blocked over HTTPS). Matched by host, not full URL: removing it from
+// DEFAULT_RELAYS/localStorage doesn't touch a relay list a user already *published* to
+// Nostr as a kind 10002/10050 event before the retirement -- MLS chat's own relay
+// resolution (`fetchDmRelays` in NostrUtilsGlobal.ts) re-fetches that event fresh from the
+// network every time, so the dead relay keeps resurfacing there indefinitely regardless of
+// any local cleanup. Confirmed in the wild carrying a *different* scheme than it was ever
+// given in source (`wss://192.168.1.216:7777` from a published event vs. `ws://` in every
+// git-history occurrence -- likely hand-entered via the relay settings UI during testing),
+// so this compares by host:port, not exact string, to catch both.
+const RETIRED_RELAY_HOSTS = new Set(["192.168.1.216:7777"]);
+
+function relayHost(url: string): string | null {
+    try {
+        return new URL(url).host.toLowerCase();
+    } catch {
+        return null;
+    }
+}
+
+/** True if `url` points at a relay that's been retired -- used both for the local
+ * `localStorage` cleanup below and, more importantly, to filter results fetched fresh from
+ * the network (`fetchRTagsForKind` in NostrUtilsGlobal.ts), since a historically-published
+ * relay-list event can never be "fixed" retroactively, only superseded. */
+export function isRetiredRelay(url: string): boolean {
+    const host = relayHost(url);
+    return host !== null && RETIRED_RELAY_HOSTS.has(host);
+}
+
+function sanitizeRelays(relays: string[]): string[] {
+    const cleaned = relays.filter((r) => !isRetiredRelay(r));
+    if (cleaned.length !== relays.length) {
+        localStorage.setItem("relays", JSON.stringify(cleaned));
+    }
+    return cleaned;
+}
+
 /**
  * Zustand store for Nostr network configuration and server selection.
  * Handles persistence of relays and media servers to localStorage.
@@ -33,7 +69,7 @@ export const useNostrState = create<
 >((set, get) => {
 
     // 🔥 Load backup relays from localStorage on startup
-    const initialRelays = loadArray("relays", DEFAULT_RELAYS);
+    const initialRelays = sanitizeRelays(loadArray("relays", DEFAULT_RELAYS));
     const initialServers = loadArray("servers", []); // servers can be empty
 
     console.log("backupRelays (loaded)", initialRelays);

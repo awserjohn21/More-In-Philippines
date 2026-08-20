@@ -89,13 +89,14 @@ use crate::components::api::aws::{
     get_geocode_address, get_pro_bono_upload_url, get_upload_url, sign_url,
 };
 use crate::components::api::blossom::{
-    get_blob, mirror_blob, preflight_upload, upload_blob, verify_nominated_server,
+    get_blob, mirror_blob, preflight_upload, restore_blob, upload_blob, verify_nominated_server,
 };
 use crate::components::api::host_github_config::{
     get_host_github_config, update_host_github_config,
 };
 use crate::components::services::affidavit_processor::start_affidavit_worker;
 use crate::components::services::approval_cache::ApprovalCache;
+use crate::components::services::attachment_lifecycle::start_attachment_lifecycle_worker;
 use crate::components::services::github_issue_outbox::start_github_issue_outbox_worker;
 use crate::components::services::host_github_config_cache::{
     start_host_github_config_refresher, HostGithubConfigCache,
@@ -270,6 +271,11 @@ async fn main() -> std::io::Result<()> {
     // delivery time and stays `pending` if that one isn't configured yet.
     start_github_issue_outbox_worker(pool.clone(), host_github_config_cache.clone());
 
+    // Chat attachment lifecycle sweeper (AD-101 Phase 6): withdraws unaccessed attachments,
+    // then permanently erases long-withdrawn ones. Always runs -- unlike the screening workers,
+    // nothing here depends on an external credential being configured.
+    start_attachment_lifecycle_worker(pool.clone());
+
     // In-memory snapshot of `persona_tab_permissions`, backing the `tab_decision` authorization
     // check. Built ONCE here (not inside the app factory) and cloned as an `Arc` into every
     // worker's `app_data` below — building it inside the factory would give each worker its
@@ -401,7 +407,8 @@ async fn main() -> std::io::Result<()> {
                     .route("/upload", web::head().to(preflight_upload))
                     .route("/mirror", web::put().to(mirror_blob))
                     .route("/{sha256_ext}", web::get().to(get_blob))
-                    .route("/{sha256_ext}", web::head().to(get_blob)),
+                    .route("/{sha256_ext}", web::head().to(get_blob))
+                    .route("/{sha256_ext}/restore", web::post().to(restore_blob)),
             )
             // API routes
             .service(

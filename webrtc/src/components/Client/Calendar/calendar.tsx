@@ -71,7 +71,6 @@ const RELAYS = [
   "wss://relay.damus.io",
   "wss://relay.nostr.band",
   "wss://nos.lol",
-  "ws://192.168.1.216:7777",
 ];
 
 interface TimeSlot {

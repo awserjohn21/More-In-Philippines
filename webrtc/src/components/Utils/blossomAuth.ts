@@ -40,7 +40,7 @@ export function sha256Hex(bytes: Uint8Array): string {
  * Signed by the uploader, so it can't be forged onto a different conversation.
  */
 export async function buildBlossomAuth(
-  verb: "upload" | "get",
+  verb: "upload" | "get" | "restore",
   shaHex: string,
   serverUrl: string,
   pubkey: string,

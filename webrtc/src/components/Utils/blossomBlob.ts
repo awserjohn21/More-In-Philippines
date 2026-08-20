@@ -24,6 +24,37 @@ function decodeNsec(nsec: string): Uint8Array {
 }
 
 /**
+ * An HTTP failure from our own Blossom endpoints, carrying the response's machine-readable
+ * `code` (this repo's mandated `{error, code, details}` shape -- see M5) so callers can branch
+ * on *why* a request failed, not just that it did. `AttachmentBubble.tsx` uses this to tell
+ * `ATTACHMENT_WITHDRAWN` (show a self-service Restore button) apart from every other failure
+ * (show a plain, non-actionable error).
+ */
+export class BlossomHttpError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+    public readonly code?: string,
+  ) {
+    super(message);
+    this.name = "BlossomHttpError";
+  }
+}
+
+async function throwBlossomHttpError(response: Response, fallbackMessage: string): Promise<never> {
+  let code: string | undefined;
+  let message = fallbackMessage;
+  try {
+    const body = (await response.json()) as { error?: string; code?: string };
+    code = body.code;
+    message = body.error ?? fallbackMessage;
+  } catch {
+    // Non-JSON error body (e.g. a proxy/5xx page) -- fall back to the generic message.
+  }
+  throw new BlossomHttpError(message, response.status, code);
+}
+
+/**
  * BUD-06 preflight (`HEAD /media/upload`): asks the server whether it would accept an upload of
  * this size before any bytes are sent, so an oversized file fails fast rather than after pushing
  * it. `message`, when present, comes from the server's `X-Reason` header.
@@ -163,7 +194,8 @@ async function mirrorWithRetry(
   attempt = 1,
 ): Promise<void> {
   try {
-    await mirrorEncryptedBlob(sourceUrl, ciphertextShaHex, CHAT_BLOSSOM_URL, nsec, peerPubkeyHex);
+    const result = await mirrorEncryptedBlob(sourceUrl, ciphertextShaHex, CHAT_BLOSSOM_URL, nsec, peerPubkeyHex);
+    console.info(`[blossom] mirror landed in our storage on attempt ${attempt}: ${result.url}`);
   } catch (e) {
     if (attempt >= MIRROR_MAX_ATTEMPTS) {
       console.error(`[blossom] mirror of ${sourceUrl} failed after ${attempt} attempts`, e);
@@ -197,18 +229,22 @@ export async function uploadAttachmentBlob(
 ): Promise<string> {
   const nominated = getNominatedServer();
   if (!nominated) {
+    console.info(`[blossom] no nominated server configured -- uploading directly to our own server (${CHAT_BLOSSOM_URL})`);
     return uploadEncryptedBlob(ciphertext, CHAT_BLOSSOM_URL, nsec, peerPubkeyHex);
   }
 
+  console.info(`[blossom] nominated server configured (${nominated}) -- uploading there first`);
   let nominatedUrl: string;
   try {
     nominatedUrl = await uploadEncryptedBlob(ciphertext, nominated, nsec, peerPubkeyHex);
+    console.info(`[blossom] upload to nominated server succeeded: ${nominatedUrl}`);
   } catch (e) {
     console.warn(`[blossom] upload to nominated server ${nominated} failed, falling back to default`, e);
     return uploadEncryptedBlob(ciphertext, CHAT_BLOSSOM_URL, nsec, peerPubkeyHex);
   }
 
   const ourUrl = `${CHAT_BLOSSOM_URL.replace(/\/+$/, "")}/media/${ciphertextShaHex}`;
+  console.info(`[blossom] kicking off background mirror: ${nominatedUrl} -> our storage (${ourUrl})`);
   void mirrorWithRetry(nominatedUrl, ciphertextShaHex, nsec, peerPubkeyHex);
   return ourUrl;
 }
@@ -244,7 +280,7 @@ export async function fetchEncryptedBlob(
   });
 
   if (!response.ok) {
-    throw new Error(`Blossom fetch failed: ${response.status} ${response.statusText}`);
+    return throwBlossomHttpError(response, `Blossom fetch failed: ${response.status} ${response.statusText}`);
   }
 
   const bytes = new Uint8Array(await response.arrayBuffer());
@@ -255,4 +291,29 @@ export async function fetchEncryptedBlob(
   }
 
   return bytes;
+}
+
+/**
+ * `POST /media/{sha256}/restore` -- self-service restoration of a lifecycle-withdrawn attachment
+ * (AD-101 Phase 6/M5). Uses a dedicated `t=restore` auth event, not `t=get`, so a `GET` token
+ * can't be replayed here. Idempotent server-side; callers should re-run `fetchEncryptedBlob`
+ * after this resolves to actually load the now-available blob.
+ */
+export async function restoreAttachment(shaHex: string, server: string, nsec: string): Promise<void> {
+  const base = server.trim().replace(/\/+$/, "");
+  const sk = decodeNsec(nsec);
+  const pubkey = getPublicKey(sk);
+
+  const authHeader = await buildBlossomAuth("restore", shaHex, base, pubkey, (draft) => finalizeEvent(draft, sk));
+
+  const response = await fetch(`${base}/media/${shaHex}/restore`, {
+    method: "POST",
+    headers: {
+      Authorization: `Nostr ${authHeader}`,
+    },
+  });
+
+  if (!response.ok) {
+    return throwBlossomHttpError(response, `Blossom restore failed: ${response.status} ${response.statusText}`);
+  }
 }
