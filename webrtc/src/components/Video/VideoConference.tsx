@@ -503,7 +503,13 @@ const VideoChat: React.FC<VideoChatProps> = ({
     qualityTimerRef.current = window.setInterval(async () => {
       const connections = peerRef.current?.connections ?? {};
       const allConns = Object.values(connections).flat() as any[];
-      const pc: RTCPeerConnection | undefined = allConns[0]?._pc;
+      // `peerConnection`, not `_pc`: the private `_pc` exists only in peerjs's
+      // legacy UMD build, and Vite resolves the package via `module` ->
+      // dist/bundler.mjs, where it does not exist at all. So this was always
+      // undefined, the guard below always tripped, and the quality dot reported
+      // "good" for any connected peer without ever measuring packet loss.
+      // Matches how replaceVideoTrackInPeers already reads it below.
+      const pc: RTCPeerConnection | undefined = allConns[0]?.peerConnection;
 
       if (!pc) { setConnQuality(remotePeerIds.length === 0 ? "none" : "good"); return; }
 
@@ -1389,7 +1395,12 @@ const VideoChat: React.FC<VideoChatProps> = ({
         el.play().catch(console.warn);
       }
     }
-  }, []);
+    // videoRefs must be a real dependency: useCallTypes' reset() swaps in a fresh
+    // createRef(), and with an empty array this callback would keep writing into
+    // the orphaned object while attachStream (a plain function) reads the new one —
+    // remote video would silently never attach. Benign only while reset() is
+    // immediately followed by unmount; a rejoin-in-place would expose it.
+  }, [videoRefs]);
 
   const spotlightVideoRef = useCallback(
     (el: HTMLVideoElement | null) => { if (spotlightPeerId) attachVideoRef(spotlightPeerId, el); },
