@@ -344,9 +344,16 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // and decodes it). Reading through this ref instead means trySendJoin/forceSendJoin
   // always see the current value, however stale the enclosing closure is.
   const npubRef = useRef<string | null>(npub);
+  // Same staleness problem as `npubRef` above, for the admin's display name: SessionPage's
+  // `loadName()` starts with a synchronous "Admin" fallback and only overwrites it once its
+  // async Nostr metadata fetch resolves — but by the time it does, the presence join/knock
+  // closures below have already captured whichever value `displayName` was at connect time.
+  // Without this ref + the resync effect near it, every other participant permanently sees
+  // "Admin" as the sender name instead of the lawyer's real display name.
+  const displayNameRef = useRef<string | undefined>(displayName);
   const pendingPeerIdsRef = useRef<Set<string>>(new Set());
   const joinRetryTimerRef = useRef<number | null>(null);
-  const speakerAnalysersRef = useRef<Map<string, { analyser: AnalyserNode; ctx: AudioContext; data: Uint8Array }>>(new Map());
+  const speakerAnalysersRef = useRef<Map<string, { analyser: AnalyserNode; ctx: AudioContext; data: Uint8Array<ArrayBuffer> }>>(new Map());
   const silenceCountersRef = useRef<Map<string, number>>(new Map());
   const speakerPollerRef = useRef<number | null>(null);
   const joinRetryCountRef = useRef(0);
@@ -383,6 +390,22 @@ const VideoChat: React.FC<VideoChatProps> = ({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [npub]);
+
+  // Same idea for the admin's display name: SessionPage's `loadName()` starts with a
+  // synchronous "Admin" fallback, then asynchronously overwrites it once it resolves the
+  // real name from Nostr metadata. Unlike npub (starts null, ends with a real value), this
+  // starts non-empty and changes value — so the announce condition is "it actually changed",
+  // not "it went from falsy to truthy". Without this, every other participant's roster (and
+  // therefore their MLS room-chat line's attributed sender name) is stuck on "Admin" forever,
+  // since nothing else ever re-sends the corrected name after the initial join/knock.
+  useEffect(() => {
+    const previous = displayNameRef.current;
+    displayNameRef.current = displayName;
+    if (previous !== undefined && previous !== displayName && hasSentJoinRef.current) {
+      forceSendJoin();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [displayName]);
 
   // Attach the screen capture stream to localVideoRef after the spotlight element
   // mounts. Setting srcObject synchronously in startScreenShare targets the old
@@ -630,7 +653,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
     if (hasSentJoinRef.current || !room || !openPeerIdRef.current || !wsReadyRef.current) return;
     const ws = socketRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    ws.send(JSON.stringify({ type: "join", room, peerId: openPeerIdRef.current, displayName: displayName || "Participant", role: role || undefined, npub: npubRef.current }));
+    ws.send(JSON.stringify({ type: "join", room, peerId: openPeerIdRef.current, displayName: displayNameRef.current || "Participant", role: role || undefined, npub: npubRef.current }));
     hasSentJoinRef.current = true;
   };
 
@@ -638,14 +661,14 @@ const VideoChat: React.FC<VideoChatProps> = ({
     if (!room || !openPeerIdRef.current || !wsReadyRef.current) return;
     const ws = socketRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    ws.send(JSON.stringify({ type: "join", room, peerId: openPeerIdRef.current, displayName: displayName || "Participant", role: role || undefined, npub: npubRef.current }));
+    ws.send(JSON.stringify({ type: "join", room, peerId: openPeerIdRef.current, displayName: displayNameRef.current || "Participant", role: role || undefined, npub: npubRef.current }));
   };
 
   const trySendKnock = () => {
     if (!room || !openPeerIdRef.current) return;
     const ws = socketRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    ws.send(JSON.stringify({ type: "knock", room, peerId: openPeerIdRef.current, displayName: displayName || "Participant", npub: npubRef.current }));
+    ws.send(JSON.stringify({ type: "knock", room, peerId: openPeerIdRef.current, displayName: displayNameRef.current || "Participant", npub: npubRef.current }));
   };
 
   // Stop retrying the client (non-admin) knock — called as soon as lobbyState
@@ -1147,7 +1170,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
       analyser.fftSize = 512;
       analyser.smoothingTimeConstant = 0.5;
       source.connect(analyser);
-      speakerAnalysersRef.current.set(peerId, { analyser, ctx, data: new Uint8Array(analyser.fftSize) });
+      speakerAnalysersRef.current.set(peerId, { analyser, ctx, data: new Uint8Array(new ArrayBuffer(analyser.fftSize)) });
     } catch { /* non-fatal — some environments block AudioContext */ }
   };
 
