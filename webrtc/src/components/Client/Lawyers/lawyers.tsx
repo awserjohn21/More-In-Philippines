@@ -20,6 +20,7 @@ import {
   Divider,
   AppBar,
   Toolbar,
+  useTheme,
 } from '@mui/material';
 import { keyframes } from '@mui/system';
 import type { Theme } from '@mui/material/styles';
@@ -27,12 +28,12 @@ import ClearIcon from '@mui/icons-material/Clear';
 import MyLocationIcon from '@mui/icons-material/MyLocation';
 import PlaceIcon from '@mui/icons-material/Place';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
-import BalanceIcon from '@mui/icons-material/Balance';
 import { SimplePool } from "nostr-tools";
 import { nip19 } from "nostr-tools";
 import * as geohash from 'ngeohash';
 import api from '../../Utils/apiClient';
 import { useGeolocation } from '../../Utils/useGeolocation';
+import Logomark from '../../Misc/Logomark';
 
 
 interface PlaceType {
@@ -96,6 +97,7 @@ const CONTENT_SX = {
  *  and are never stored in state, logged with coords, or sent to the server. */
 const LawyersPage: React.FC = () => {
   const navigate = useNavigate();
+  const theme = useTheme();
   const [lawyers, setLawyers] = useState<Lawyer[]>([]);
   const { status: locationStatus, geohash: clientGeohash, accuracyMeters: locationAccuracy } = useGeolocation();
   const [isLoading, setIsLoading] = useState(true);
@@ -419,27 +421,43 @@ const LawyersPage: React.FC = () => {
 
   return (
     <>
-      {/* Minimal top bar for this page only — no tabs, notifications, or avatar
-          menu, just the brand mark and a way back. Not AppTopBar: this route
-          sits outside ClientLayout (Routes.tsx), so it owns its own bar rather
-          than reusing the persistent, tab-carrying one other Client View pages share. */}
+      {/* Top bar matches the landing page's nav (App.tsx) rather than the logged-in
+          portal's dark AppTopBar — this route sits outside ClientLayout (Routes.tsx)
+          and is reached directly from that nav's "Browse Attorneys" link, on the
+          same fixed light theme (see main.tsx), so the bar should read as a
+          continuation of it, not a jump into different chrome. Content stays
+          minimal per the earlier request: just the brand mark and a way back,
+          none of the landing nav's marketing links. */}
       <AppBar
         position="sticky"
-        sx={{ bgcolor: '#102D37', color: '#F7EDE4', height: 74, justifyContent: 'center', zIndex: (t) => t.zIndex.drawer + 1 }}
+        elevation={0}
+        sx={{
+          bgcolor: 'rgba(247,237,228,0.86)',
+          backdropFilter: 'blur(8px)',
+          borderBottom: '1px solid',
+          borderColor: 'divider',
+        }}
       >
-        <Toolbar sx={{ height: 74, minHeight: '74px !important', justifyContent: 'space-between' }}>
-          <BalanceIcon sx={{ fontSize: 22 }} />
-          <IconButton
-            aria-label="Back"
-            onClick={() => navigate(-1)}
-            sx={{ color: '#F7EDE4', border: '1px solid rgba(255,255,255,0.2)', borderRadius: '10px' }}
-          >
-            <ArrowBackIcon sx={{ fontSize: 20 }} />
-          </IconButton>
-        </Toolbar>
+        <Container maxWidth="lg">
+          <Toolbar disableGutters sx={{ justifyContent: 'space-between', minHeight: { xs: 60, md: 68 } }}>
+            <Logomark color={theme.palette.text.primary} />
+            <IconButton
+              aria-label="Back"
+              onClick={() => navigate(-1)}
+              sx={{ color: 'text.primary', border: '1px solid', borderColor: 'divider', borderRadius: '10px' }}
+            >
+              <ArrowBackIcon sx={{ fontSize: 20 }} />
+            </IconButton>
+          </Toolbar>
+        </Container>
       </AppBar>
 
-      <Box sx={{ bgcolor: "background.default", minHeight: "100vh", py: { xs: 5, md: 7 } }}>
+      {/* Outer ground uses brand.desk (the landing page's outermost background
+          token) instead of background.default, so the page reads as the same
+          theme as the storefront it's reached from — everything below (cards,
+          filters, listing) already draws from the same shared theme tokens and
+          needed no further changes. */}
+      <Box sx={{ bgcolor: "brand.desk", minHeight: "100vh", py: { xs: 5, md: 7 } }}>
         <Container maxWidth="lg">
 
           {/* Page header */}

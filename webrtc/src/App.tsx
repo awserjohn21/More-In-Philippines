@@ -27,6 +27,7 @@ import VolunteerActivismOutlinedIcon from '@mui/icons-material/VolunteerActivism
 import GavelOutlinedIcon from '@mui/icons-material/GavelOutlined';
 import api from './components/Utils/apiClient';
 import CounselCarousel from './components/Client/Lawyers/CounselCarousel';
+import Logomark from './components/Misc/Logomark';
 
 const NAV_LINKS = [
   { label: 'Counsel', anchor: '#counsel' },
@@ -119,15 +120,6 @@ function App() {
   const onDarkDim = 'rgba(247,237,228,0.66)';
   const heroGradient =
     `radial-gradient(140% 120% at 20% 0%, ${theme.palette.practiceAreas.litigation} 0%, ${theme.palette.text.primary} 55%, #0B2530 100%)`;
-
-  const Logomark = ({ color }: { color: string }) => (
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-      <BalanceIcon sx={{ color, fontSize: 28 }} />
-      <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 700, fontSize: '1.25rem', color, letterSpacing: '0.02em' }}>
-        AUTO DRAFTER
-      </Typography>
-    </Box>
-  );
 
   return (
     <Box sx={{ bgcolor: 'brand.desk', minHeight: '100vh' }}>
