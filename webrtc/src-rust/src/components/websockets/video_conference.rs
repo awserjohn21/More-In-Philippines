@@ -448,10 +448,16 @@ impl Handler<RegisterSession> for WebSocketManager {
         // host then gets `room-full` and loses their own room). Reaping on liveness
         // reclaims those slots precisely — unlike matching on display_name, it never
         // evicts a live participant who happens to share a name with someone else.
+        //
+        // The peer currently registering is excluded: its old addr is dead by
+        // definition on a reconnect that reuses the same peerId, and reaping it would
+        // only broadcast a bogus user-left (survivors tear down the MediaConnection and
+        // re-dial) plus a -1/+1 pair against the DB counter. It is re-inserted below.
         let stale_peers: Vec<(String, String)> = rooms
             .get(&msg.room_id)
             .map(|room| {
                 room.iter()
+                    .filter(|(peer_id, _)| **peer_id != msg.id)
                     .filter(|(peer_id, _)| {
                         sessions
                             .get(*peer_id)
@@ -477,6 +483,39 @@ impl Handler<RegisterSession> for WebSocketManager {
                     "[presence] reaped stale peer with a closed socket"
                 );
             }
+
+            // A reaped peer left the room just as surely as one that unregistered, so
+            // mirror UnregisterSession's decrement — otherwise the re-insert below
+            // counts as a brand-new peer and the DB counter ratchets up on every blip.
+            for _ in &stale_peers {
+                let pool = self.db_pool.clone();
+                let room_id_for_sync = msg.room_id.clone();
+                actix_web::rt::spawn(async move {
+                    adjust_room_presence(pool, &room_id_for_sync, -1, "ws-reap").await;
+                });
+            }
+
+            // If the reaped peer was the host, mirror the disconnect path's host
+            // bookkeeping: without it host_peers still names a dead peerId, so the
+            // host-absence sweep never starts and EndSession authz matches nobody.
+            let reaped_host = {
+                let mut host_peers = self.host_peers.lock().unwrap_or_else(|p| p.into_inner());
+                let was_host = host_peers
+                    .get(&msg.room_id)
+                    .map(|h| stale_peers.iter().any(|(peer_id, _)| peer_id == h))
+                    .unwrap_or(false);
+                if was_host {
+                    host_peers.remove(&msg.room_id);
+                }
+                was_host
+            };
+            if reaped_host {
+                self.host_absent_since
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .insert(msg.room_id.clone(), Instant::now());
+            }
+
             // Tell whoever is still here, so the ghost's tile and roster row disappear.
             let survivors: Vec<String> = rooms
                 .get(&msg.room_id)
@@ -495,6 +534,22 @@ impl Handler<RegisterSession> for WebSocketManager {
                                 "displayName": name
                             })
                             .to_string(),
+                        });
+                    }
+                }
+            }
+            // Suppressed when the host is the one registering: PeerJS hands out a fresh
+            // peerId per reconnect, so the host's own rejoin reaps its old entry and the
+            // banner would flash host-left → host-joined for no reason. The is_admin
+            // block below re-registers host_peers and clears the absence clock.
+            if reaped_host && msg.role.as_deref() != Some("admin") {
+                for survivor in &survivors {
+                    if let Some(addr) = sessions.get(survivor) {
+                        let _ = addr.try_send(WebRTCMessage {
+                            from: "server".to_string(),
+                            to: Some(survivor.clone()),
+                            room_id: msg.room_id.clone(),
+                            content: json!({ "type": "host-left" }).to_string(),
                         });
                     }
                 }

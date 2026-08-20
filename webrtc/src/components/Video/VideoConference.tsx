@@ -1506,8 +1506,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
         // SPOTLIGHT MODE — capped to 1000px and centered rather than filling the
         // video column at whatever width it happens to have. The column used to
         // share the stage with the editor column (max ~75% of it while sharing),
-        // which incidentally kept this reasonably sized; now that the editor
-        // column can be absent entirely (SessionPage's hasStageDocument), this
+        // which incidentally kept this reasonably sized; on a wide stage this
         // tile would otherwise stretch a screen-share capture — fixed source
         // resolution — well past it, reading as oversized and soft/blurry.
         <Box sx={{ display: "flex", flexDirection: "column", gap: 1, width: "100%", maxWidth: 1000, mx: "auto" }}>
