@@ -42,6 +42,9 @@ import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutlined';
 
 export type ClientTab = 'home' | 'consultations' | 'messages';
 
+/** How often the bar re-reads the unread count ClientMessages publishes. */
+const UNREAD_POLL_MS = 5_000;
+
 const TAB_ROUTES: Record<ClientTab, string> = {
   home: '/home',
   consultations: '/consultations',
@@ -76,6 +79,9 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
   const [notifAnchor, setNotifAnchor] = useState<HTMLElement | null>(null);
   const [avatarAnchor, setAvatarAnchor] = useState<HTMLElement | null>(null);
   const [displayName, setDisplayName] = useState('');
+  const [unreadMessages, setUnreadMessages] = useState(
+    parseInt(localStorage.getItem('client_unread_messages') || '0', 10)
+  );
   const mode = useThemeState((s) => s.mode);
   const toggleMode = useThemeState((s) => s.toggleMode);
 
@@ -101,6 +107,20 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
       window.removeEventListener('resize', measure);
     };
   }, [activeTab]);
+
+  // ClientMessages republishes this key on every conversations poll. The bar
+  // mounts once per session (ClientLayout), so re-read instead of trusting the
+  // initial value, and use the `storage` event for other tabs.
+  useEffect(() => {
+    const read = () =>
+      setUnreadMessages(parseInt(localStorage.getItem('client_unread_messages') || '0', 10));
+    const interval = setInterval(read, UNREAD_POLL_MS);
+    window.addEventListener('storage', read);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('storage', read);
+    };
+  }, []);
 
   useEffect(() => {
     const fetchUser = async () => {
@@ -136,6 +156,12 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
       console.error('Logout failed:', e);
       cleanup();
     }
+  };
+
+  const goToTab = (tab: ClientTab) => {
+    if (tab === 'messages') setUnreadMessages(0);
+    navigate(TAB_ROUTES[tab]);
+    setDrawerOpen(false);
   };
 
   return (
@@ -183,7 +209,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
                   <Button
                     key={tab}
                     ref={(el: HTMLButtonElement | null) => { tabRefs.current[tab] = el; }}
-                    onClick={() => navigate(TAB_ROUTES[tab])}
+                    onClick={() => goToTab(tab)}
                     sx={{
                       position: 'relative',
                       zIndex: 1,
@@ -202,7 +228,11 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
                       '&:hover': { color: '#F7EDE4', bgcolor: isActive ? 'transparent' : 'rgba(255,255,255,0.06)' },
                     }}
                   >
-                    {icon}
+                    {tab === 'messages' && unreadMessages > 0 ? (
+                      <Badge badgeContent={unreadMessages} color="error">
+                        {icon}
+                      </Badge>
+                    ) : icon}
                     {label}
                   </Button>
                 );
@@ -283,12 +313,12 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
             <ListItemButton
               key={tab}
               selected={activeTab === tab}
-              onClick={() => {
-                setDrawerOpen(false);
-                navigate(TAB_ROUTES[tab]);
-              }}
+              onClick={() => goToTab(tab)}
             >
               <ListItemText primary={label} />
+              {tab === 'messages' && unreadMessages > 0 && (
+                <Badge badgeContent={unreadMessages} color="error" sx={{ mr: 1.5 }} />
+              )}
             </ListItemButton>
           ))}
           <ListItemButton onClick={handleLogout}>
