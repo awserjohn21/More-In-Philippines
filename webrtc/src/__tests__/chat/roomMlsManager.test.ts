@@ -48,6 +48,12 @@ test("opens one line per peer and refuses past the 4-line cap (5-participant roo
 	expect(MlsChatSocket).toHaveBeenCalledTimes(4); // refused, not opened
 });
 
+test("opens every room line with resumeExisting: false — a rejoin must never resume a prior conversation with the same peer", () => {
+	const manager = new RoomMlsManager({ onMessagesChanged: jest.fn(), onStatusChanged: jest.fn() });
+	manager.openLine("npubA");
+	expect(MlsChatSocket).toHaveBeenCalledWith("npubA", expect.any(Object), { resumeExisting: false });
+});
+
 test("opening the same peer twice reuses the existing line instead of duplicating it", () => {
 	const manager = new RoomMlsManager({ onMessagesChanged: jest.fn(), onStatusChanged: jest.fn() });
 	manager.openLine("npubA");
@@ -55,7 +61,11 @@ test("opening the same peer twice reuses the existing line instead of duplicatin
 	expect(MlsChatSocket).toHaveBeenCalledTimes(1);
 });
 
-test("closing a line tears down only that line and leaves the rest of the merged conversation intact", () => {
+test("closing a line tears down the connection but keeps its messages visible (this device's own record)", () => {
+	// A peer leaving shouldn't erase what they already said from the view of
+	// whoever's device stayed running (typically the room's host) — only a
+	// REJOINING peer's own device (which reloaded from scratch) actually
+	// starts fresh; see the archivedMessages tests below for that side.
 	const onMessagesChanged = jest.fn();
 	const manager = new RoomMlsManager({ onMessagesChanged, onStatusChanged: jest.fn() });
 	manager.openLine("npubA");
@@ -68,7 +78,23 @@ test("closing a line tears down only that line and leaves the rest of the merged
 
 	expect(sockets.get("npubA")!.close).toHaveBeenCalled();
 	const last = onMessagesChanged.mock.calls.at(-1)?.[0] as ChatMessage[];
-	expect(last.map((m) => m.body)).toEqual(["from B"]);
+	expect(last.map((m) => m.body).sort()).toEqual(["from A", "from B"]);
+});
+
+test("a peer's messages survive them leaving and rejoining, accumulating across multiple cycles", () => {
+	const onMessagesChanged = jest.fn();
+	const manager = new RoomMlsManager({ onMessagesChanged, onStatusChanged: jest.fn() });
+
+	manager.openLine("npubA");
+	sockets.get("npubA")!.handlers.onHistory?.([msg({ id: "a1", sender_user_id: "hexA", body: "first visit" })]);
+	manager.closeLine("npubA");
+
+	manager.openLine("npubA"); // rejoins — a fresh MlsChatSocket, but the archive persists
+	sockets.get("npubA")!.handlers.onHistory?.([msg({ id: "a2", sender_user_id: "hexA", body: "second visit" })]);
+	manager.closeLine("npubA");
+
+	const last = onMessagesChanged.mock.calls.at(-1)?.[0] as ChatMessage[];
+	expect(last.map((m) => m.body)).toEqual(["first visit", "second visit"]);
 });
 
 test("merges messages from multiple lines in creation order, each tagged with its source line", () => {
@@ -145,10 +171,16 @@ test("closeAll tears down every open line", () => {
 	expect(sockets.get("npubB")!.close).toHaveBeenCalled();
 });
 
-test("sendMessage with no open lines fails without creating a stray optimistic entry", () => {
+test("sendMessage with no open lines still shows the message locally, immediately (not stuck pending)", () => {
+	// Being alone in the room isn't a send failure — there's simply no one to
+	// deliver to yet, so the message shows the same way the old Yjs chat
+	// always showed your own messages: right away, not queued forever.
 	const onMessagesChanged = jest.fn();
 	const manager = new RoomMlsManager({ onMessagesChanged, onStatusChanged: jest.fn() });
 	const ok = manager.sendMessage("hello");
-	expect(ok).toBe(false);
-	expect(onMessagesChanged).not.toHaveBeenCalled();
+	expect(ok).toBe(true);
+	const last = onMessagesChanged.mock.calls.at(-1)?.[0] as ChatMessage[];
+	expect(last).toHaveLength(1);
+	expect(last[0].body).toBe("hello");
+	expect(last[0].status).toBeUndefined(); // shown as sent, not left "sending" forever
 });

@@ -59,6 +59,15 @@ const sortMessages = (list: RoomChatMessage[]): RoomChatMessage[] => {
 
 export class RoomMlsManager {
   private lines = new Map<string, Line>();
+  /** Messages from a peer's line that has since closed, kept for display —
+   * this device's own view of "what was said" persists across that peer
+   * leaving and rejoining, even though the underlying encrypted line itself
+   * is a genuinely fresh one each time (see MlsChatSocket's resumeExisting).
+   * A rejoining CLIENT still ends up seeing nothing old, simply because
+   * their own browser/tab reloaded and started this whole manager from
+   * scratch — this archive only matters for whoever's device kept running
+   * (typically the room's host) through the other party's leave/rejoin. */
+  private archivedMessages = new Map<string, RoomChatMessage[]>();
   private optimistic: RoomChatMessage[] = [];
   /** Own message bodies displayed recently, so an echo of the same text
    * arriving on a second/third line isn't shown again as a new message —
@@ -108,7 +117,10 @@ export class RoomMlsManager {
         log(`line error (${short(peerNpub)}): ${code}`);
       },
     };
-    line.socket = new MlsChatSocket(peerNpub, socketHandlers);
+    // Room lines never resume a prior conversation with this peer and never
+    // replay its history — every join is a genuinely fresh, empty line, even
+    // if this exact pair has talked before in an earlier session.
+    line.socket = new MlsChatSocket(peerNpub, socketHandlers, { resumeExisting: false });
     this.lines.set(peerNpub, line);
     this.emitStatus();
   }
@@ -121,6 +133,12 @@ export class RoomMlsManager {
     }
     log(`line closed: ${short(peerNpub)} (participant left)`);
     line.socket.close();
+    // Archive rather than discard — this device's own view of the
+    // conversation shouldn't lose history just because the other party
+    // stepped away. Appends onto any earlier archive from a previous
+    // leave/rejoin cycle with this same peer, rather than overwriting it.
+    const archived = this.archivedMessages.get(peerNpub) ?? [];
+    this.archivedMessages.set(peerNpub, sortMessages([...archived, ...line.messages]));
     this.lines.delete(peerNpub);
     this.emitMessages();
     this.emitStatus();
@@ -141,10 +159,16 @@ export class RoomMlsManager {
    */
   sendMessage(text: string): boolean {
     const trimmed = text.trim();
-    if (this.closed || !trimmed || this.lines.size === 0) {
+    if (this.closed || !trimmed) {
       return false;
     }
 
+    // No open lines (e.g. still alone in the room) isn't a failure — you
+    // should always see your own message locally, the same way the old Yjs
+    // chat did. There's simply no one to deliver it to yet, so it's shown
+    // immediately as sent rather than left pending forever waiting for an
+    // echo that will never arrive.
+    const hasLines = this.lines.size > 0;
     const clientId = crypto.randomUUID();
     const optimistic: RoomChatMessage = {
       id: this.nextTempId--,
@@ -152,12 +176,16 @@ export class RoomMlsManager {
       sender_user_id: -1,
       body: trimmed,
       created_at: new Date().toISOString(),
-      status: "sending",
-      clientId,
+      ...(hasLines ? { status: "sending" as const, clientId } : {}),
       sourceNpub: "__self__",
     };
     this.optimistic.push(optimistic);
     this.emitMessages();
+
+    if (!hasLines) {
+      log("message shown locally only — no other participant in the room yet");
+      return true;
+    }
 
     const targets: string[] = [];
     this.lines.forEach((line, peerNpub) => {
@@ -216,6 +244,7 @@ export class RoomMlsManager {
 
   private emitMessages(): void {
     const all: RoomChatMessage[] = [...this.optimistic];
+    this.archivedMessages.forEach((messages) => all.push(...messages));
     this.lines.forEach((line) => all.push(...line.messages));
     this.handlers.onMessagesChanged(sortMessages(all));
   }

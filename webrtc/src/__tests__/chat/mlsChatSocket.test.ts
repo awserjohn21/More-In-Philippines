@@ -22,6 +22,12 @@ jest.mock("../../components/Utils/mlsTransport", () => ({
 	fetchPeerKeyPackage: jest.fn(async () => null),
 	sendWelcome: jest.fn(async () => true),
 	sendGroupMessage: jest.fn(async () => true),
+	defaultPool: jest.fn(() => ({})),
+}));
+jest.mock("../../components/Utils/relayScoring", () => ({
+	// Identity ranking keeps the relay set deterministic for these tests (the
+	// real ranking probes relays; that's covered in relayScoring.test.ts).
+	rankRelays: jest.fn(async (_pool: unknown, relays: string[]) => relays),
 }));
 jest.mock("../../components/Utils/mlsInboxShared", () => ({
 	getSharedInbox: jest.fn(),
@@ -148,7 +154,12 @@ test("initiator (smaller pubkey) fetches peer key package, creates group, sends 
 	await flush();
 
 	expect(publishKeyPackage).toHaveBeenCalled();
-	expect(fetchPeerKeyPackage).toHaveBeenCalledWith("hexPEER", ["wss://relay.one", "wss://default"]);
+	expect(fetchPeerKeyPackage).toHaveBeenCalledWith(
+		"hexPEER",
+		["wss://relay.one", "wss://default"],
+		undefined,
+		expect.any(Number),
+	);
 	expect(sendWelcome).toHaveBeenCalledWith(
 		"welcome-json",
 		"hexPEER",
@@ -173,7 +184,12 @@ test("a brand-new account (no published relay list) still gets DEFAULT_RELAYS, n
 	new MlsChatSocket("npubPEER", handlers);
 	await flush();
 
-	expect(fetchPeerKeyPackage).toHaveBeenCalledWith("hexPEER", ["wss://peer-relay", "wss://default"]);
+	expect(fetchPeerKeyPackage).toHaveBeenCalledWith(
+		"hexPEER",
+		["wss://peer-relay", "wss://default"],
+		undefined,
+		expect.any(Number),
+	);
 });
 
 test("non-initiator (larger pubkey) waits and opens once its welcome's group membership is confirmed", async () => {
@@ -498,4 +514,70 @@ test("replays message history via onHistory when a restored group is recognized 
 			created_at: new Date(1700000000 * 1000).toISOString(),
 		},
 	]);
+});
+
+test("resumeExisting: false (room-chat lines) ignores a prior group with this peer and starts a genuinely fresh one", async () => {
+	// The actual bug this covers: a room-chat line reused whatever conversation
+	// this pair last had (e.g. from an earlier, unrelated session), showing the
+	// rejoining client their old history instead of starting empty.
+	const session = makeSession("aaa"); // initiator ("aaa" < "hexPEER")
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "old-room-group", nostrGroupId: "ng-old", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	(fetchPeerKeyPackage as jest.Mock).mockResolvedValue(freshKp());
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers, { resumeExisting: false });
+	await flush();
+
+	expect(session.createGroup).toHaveBeenCalled(); // a brand new group was created, not skipped
+	expect(session.getMessages).not.toHaveBeenCalled(); // no history replay at all
+	expect(handlers.onHistory).not.toHaveBeenCalled();
+});
+
+test("resumeExisting: false non-initiator still accepts a genuinely new welcome (doesn't just refuse everything)", async () => {
+	const session = makeSession("zzz"); // non-initiator
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers, { resumeExisting: false });
+	await flush();
+
+	expect(handlers.onOpen).not.toHaveBeenCalled(); // nothing to resume, correctly waiting
+
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "new-room-group", nostrGroupId: "ng-new", name: "x", memberPubkeys: ["zzz", "hexPEER"] },
+	]);
+	welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "new-room-group" });
+	await flush();
+
+	expect(handlers.onOpen).toHaveBeenCalledTimes(1);
+	expect(handlers.onHistory).not.toHaveBeenCalled(); // still no history replay for a room line
+});
+
+test("welcome matching checks the SPECIFIC incoming group id, not just any group with matching membership", async () => {
+	// The ambiguity bug: if an old, unrelated group already exists with the
+	// exact same two members (exactly what happens once room lines start
+	// fresh on every join), a membership-only search could match the OLD
+	// group instead of validating the NEW one actually named in the event.
+	const session = makeSession("zzz"); // non-initiator
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers, { resumeExisting: false });
+	await flush();
+
+	// Two groups exist with identical membership — an old abandoned one and
+	// the genuinely new one this welcome is actually for.
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "old-abandoned-group", nostrGroupId: "ng-old", name: "x", memberPubkeys: ["zzz", "hexPEER"] },
+		{ mlsGroupId: "genuinely-new-group", nostrGroupId: "ng-new", name: "x", memberPubkeys: ["zzz", "hexPEER"] },
+	]);
+	welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "genuinely-new-group" });
+	await flush();
+
+	expect(handlers.onOpen).toHaveBeenCalledTimes(1);
+	// If the old ambiguity bug were present, loadHistory (or a wrong groupId
+	// entirely) would be pulled from the wrong group — here confirm the
+	// socket is actually resolved against the exact new id, not silently
+	// mismatched or rejected.
+	expect(registerGroupListener).toHaveBeenCalledWith("genuinely-new-group", expect.any(Object));
 });
