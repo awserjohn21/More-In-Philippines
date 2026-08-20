@@ -16,11 +16,13 @@ import {
 import CloseIcon from "@mui/icons-material/Close";
 import MicIcon from "@mui/icons-material/Mic";
 import MicOffIcon from "@mui/icons-material/MicOff";
+import SettingsIcon from "@mui/icons-material/Settings";
 import VideocamIcon from "@mui/icons-material/Videocam";
 import VideocamOffIcon from "@mui/icons-material/VideocamOff";
 import { readStoredUserName, writeStoredUserName } from "../Utils/SessionUserName";
 import { fetchMetadata } from "../Utils/NostrUtilsGlobal";
 import { getNamespacedAccountInfo } from "../Utils/AuthContext";
+import DeviceSettingsDialog from "./DeviceSettingsDialog";
 
 interface JoinSessionPreviewProps {
   open: boolean;
@@ -84,6 +86,12 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
   const [selectedCameraId, setSelectedCameraId] = useState("");
   const [alwaysShow, setAlwaysShow] = useState(readAlwaysShowPreference);
   const [permissionError, setPermissionError] = useState<string | null>(null);
+  const [deviceSettingsOpen, setDeviceSettingsOpen] = useState(false);
+  // Bumped whenever Device Settings closes, so the acquire effect below re-runs
+  // even when the same devices were re-selected (no id change to key off of) —
+  // otherwise the preview stream, stopped to free the devices for the settings
+  // dialog, would never come back.
+  const [deviceRefreshTick, setDeviceRefreshTick] = useState(0);
 
   const stopLevelMeter = () => {
     if (rafRef.current !== undefined) cancelAnimationFrame(rafRef.current);
@@ -101,8 +109,11 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
   };
 
   // Acquire (or re-acquire, on device change) the preview stream while the dialog is open.
+  // Also released while Device Settings is open on top of it — both dialogs acquiring the
+  // same physical camera/mic at once is exactly the concurrent-getUserMedia conflict
+  // DeviceSettingsDialog's own comments describe fixing for the in-call case.
   useEffect(() => {
-    if (!open) {
+    if (!open || deviceSettingsOpen) {
       stopStream();
       return;
     }
@@ -146,10 +157,11 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
     return () => {
       cancelled = true;
     };
-  // Re-runs only when the dialog opens or a device selection changes; enabled-toggles
-  // are applied directly to existing tracks below without re-acquiring the stream.
+  // Re-runs when the dialog opens, Device Settings closes (deviceRefreshTick), or a
+  // device selection changes; enabled-toggles are applied directly to existing tracks
+  // below without re-acquiring the stream.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, selectedMicId, selectedCameraId]);
+  }, [open, deviceSettingsOpen, deviceRefreshTick, selectedMicId, selectedCameraId]);
 
   useEffect(() => {
     streamRef.current?.getAudioTracks().forEach((t) => (t.enabled = micEnabled));
@@ -216,6 +228,18 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
     setMicTesting(true);
   };
 
+  const handleCloseDeviceSettings = (selected: {
+    cameraId: string;
+    micId: string;
+    noiseCancel: boolean;
+    voiceEnhance: boolean;
+  }) => {
+    setDeviceSettingsOpen(false);
+    setSelectedCameraId(selected.cameraId);
+    setSelectedMicId(selected.micId);
+    setDeviceRefreshTick((t) => t + 1);
+  };
+
   useEffect(() => {
     if (!open) return;
     const stored = readStoredUserName(room);
@@ -243,10 +267,18 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
       maxWidth="md"
       fullWidth
       onClose={onClose}
-      slotProps={{ paper: { sx: { bgcolor: "#102D37", color: "#FBF3EA", borderRadius: 3 } } }}
+      slotProps={{
+        paper: {
+          // Bounds the dialog to the viewport and gives it an explicit flex column so
+          // only the middle content area scrolls when it doesn't fit — header and the
+          // Start button stay pinned. Previously unbounded, so MUI's default overflow
+          // on the whole Paper scrolled the header/CTA along with everything else.
+          sx: { bgcolor: "#102D37", color: "#FBF3EA", borderRadius: 3, display: "flex", flexDirection: "column", maxHeight: "90vh" },
+        },
+      }}
     >
       <>
-          <Box sx={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 1, px: 4, pt: 3 }}>
+          <Box sx={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 1, px: 4, pt: 3, flexShrink: 0 }}>
         <Typography variant="h6" sx={{ fontWeight: 600, flex: 1, minWidth: 0 }}>
           Virtual Consultation{counterpartName ? ` · ${viewerRole === 'lawyer' ? '' : 'Atty. '}${counterpartName}` : ""}
         </Typography>
@@ -255,7 +287,7 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
         </IconButton>
       </Box>
 
-      <Box sx={{ px: 4, py: 4, display: "flex", flexDirection: "column", alignItems: "center", gap: 2 }}>
+      <Box sx={{ px: 4, py: 4, display: "flex", flexDirection: "column", alignItems: "center", gap: 2, overflowY: "auto", flex: 1, minHeight: 0 }}>
         {videoEnabled && streamReady && !permissionError ? (
           <Box
             sx={{
@@ -348,6 +380,15 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
             </IconButton>
             <Typography variant="caption" sx={{ color: "rgba(251,243,234,0.7)" }}>Video</Typography>
           </Box>
+          <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 0.75 }}>
+            <IconButton
+              onClick={() => setDeviceSettingsOpen(true)}
+              sx={{ width: 52, height: 52, bgcolor: "rgba(251,243,234,0.12)", color: "#FBF3EA" }}
+            >
+              <SettingsIcon />
+            </IconButton>
+            <Typography variant="caption" sx={{ color: "rgba(251,243,234,0.7)" }}>Settings</Typography>
+          </Box>
         </Box>
         {micTestFailed && (
           <Typography variant="caption" color="error" sx={{ textAlign: "center" }}>
@@ -400,7 +441,7 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
         />
       </Box>
 
-      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", px: 4, pb: 4, gap: 2 }}>
+      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", px: 4, pb: 4, gap: 2, flexShrink: 0 }}>
         <Typography variant="caption" sx={{ color: "rgba(251,243,234,0.6)", minWidth: 0 }}>
           {[date, time].filter(Boolean).join(" · ")}{(date || time) ? " · " : ""}privileged &amp; confidential
         </Typography>
@@ -414,6 +455,13 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
         </Button>
       </Box>
       </>
+
+      <DeviceSettingsDialog
+        open={deviceSettingsOpen}
+        initialCameraId={selectedCameraId}
+        initialMicId={selectedMicId}
+        onClose={handleCloseDeviceSettings}
+      />
     </Dialog>
   );
 }

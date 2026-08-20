@@ -569,7 +569,7 @@ function SessionPage() {
             {/* Editor column */}
             <Box sx={{ flexGrow: isScreenSharing ? 1 : 2, flexShrink: 1, flexBasis: 0, minWidth: 0, transition: "flex-grow 0.35s ease" }}>
               {presentedDoc ? (
-                <Box sx={{ bgcolor: PARCHMENT, color: PARCHMENT_INK, borderRadius: 2, p: 4, height: "75vh", overflowY: "auto" }}>
+                <Box sx={{ bgcolor: PARCHMENT, color: PARCHMENT_INK, borderRadius: 2, p: 4, height: { xs: "50vh", lg: "75vh" }, overflowY: "auto" }}>
                   <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1 }}>
                     <Typography variant="caption" sx={{ flex: 1, letterSpacing: "0.18em", opacity: 0.7 }}>
                       main-dev LAW · PRIVILEGED &amp; CONFIDENTIAL
