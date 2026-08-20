@@ -35,11 +35,10 @@ pub fn document_bucket() -> &'static str {
 /// DigitalOcean Spaces purely via env config, with no code change needed to swap
 /// providers.
 pub async fn build_client() -> Client {
-    let region_provider = RegionProviderChain::first_try(
-        std::env::var("STORAGE_REGION").ok().map(Region::new),
-    )
-    .or_default_provider()
-    .or_else("ap-southeast-1");
+    let region_provider =
+        RegionProviderChain::first_try(std::env::var("STORAGE_REGION").ok().map(Region::new))
+            .or_default_provider()
+            .or_else("ap-southeast-1");
 
     let mut loader = aws_config::defaults(BehaviorVersion::latest()).region(region_provider);
 

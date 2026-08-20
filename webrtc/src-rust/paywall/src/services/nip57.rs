@@ -107,7 +107,10 @@ impl Nip57Support {
     /// (`services::btcpay::lnurl_request_invoice`'s "info" step already fetches this as
     /// generic JSON — this just reads two more fields off the same value).
     pub fn from_lnurl_metadata(info: &serde_json::Value) -> Self {
-        let allows_nostr = info.get("allowsNostr").and_then(|v| v.as_bool()).unwrap_or(false);
+        let allows_nostr = info
+            .get("allowsNostr")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         let nostr_pubkey = info
             .get("nostrPubkey")
             .and_then(|v| v.as_str())
@@ -142,7 +145,10 @@ pub fn build_zap_request(
     let lawyer_pubkey = PublicKey::from_str(lawyer_pubkey_hex)
         .map_err(|e| format!("Invalid lawyer pubkey '{}': {}", lawyer_pubkey_hex, e))?;
 
-    let relay_urls: Vec<UncheckedUrl> = relays.iter().map(|r| UncheckedUrl::from(r.as_str())).collect();
+    let relay_urls: Vec<UncheckedUrl> = relays
+        .iter()
+        .map(|r| UncheckedUrl::from(r.as_str()))
+        .collect();
 
     let data = ZapRequestData::new(lawyer_pubkey, relay_urls)
         .amount(amount_msats)
@@ -291,9 +297,13 @@ mod tests {
         let platform_keys = test_keys();
         let lawyer_keys = test_keys();
         let lawyer_pubkey_hex = lawyer_keys.public_key().to_hex();
-        let relays = vec!["wss://relay.damus.io".to_string(), "wss://nos.lol".to_string()];
+        let relays = vec![
+            "wss://relay.damus.io".to_string(),
+            "wss://nos.lol".to_string(),
+        ];
 
-        let encoded = build_zap_request(&platform_keys, &lawyer_pubkey_hex, &relays, 21_000).unwrap();
+        let encoded =
+            build_zap_request(&platform_keys, &lawyer_pubkey_hex, &relays, 21_000).unwrap();
         let json = urlencoding::decode(&encoded).unwrap().into_owned();
         let event = Event::from_json(&json).unwrap();
 
@@ -364,7 +374,10 @@ mod tests {
         // A real bolt11 invoice string (arbitrary valid testnet-style invoice) so
         // Invoice::from_str succeeds — reused from lightning-invoice's own doc examples.
         let bolt11 = "lnbc10u1p3unwfusp5t9r3yymhpfqculx78u027lxspgxcr2n2987mx2j55nnfs95nxnzqpp5jmrh92pfld78spqs78v9euf2385t83uvpwk9ldrlvf6ch7tpascqhp5zvkrmemgth3tufcvflmzjzfvjt023nazlhljz2n9hattj4f8jq8qxqyjw5qcqpjrzjqtc4fc44feggv7065fqe5m4ytjarg3repr5j9el35xhmtfexc42yczarjuqqfzqqqqqqqqlgqqqqqqgq9q9qxpqysgq079nkq507a5tw7xgttmj4u990j7wfggtrasah5gd4ywfr2pjcn29383tphp4t48gquelz9z78p4cq7ml3nrrphw5w6eckhjwmhezhnqpy6gyf0";
-        let expected_hash = Invoice::from_str(bolt11).unwrap().payment_hash().to_string();
+        let expected_hash = Invoice::from_str(bolt11)
+            .unwrap()
+            .payment_hash()
+            .to_string();
 
         let wallet_keys = test_keys();
         let zap_request = EventBuilder::text_note("fake zap request", [])

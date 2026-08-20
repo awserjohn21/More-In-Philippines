@@ -143,7 +143,8 @@ impl WebSocketManager {
     fn end_session_for_room(&self, room_id: &str, source: &str) {
         let peer_ids_in_room: Vec<String> = {
             let mut rooms = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
-            let ids = rooms.get(room_id)
+            let ids = rooms
+                .get(room_id)
                 .map(|r| r.keys().cloned().collect())
                 .unwrap_or_default();
             rooms.remove(room_id);
@@ -164,7 +165,10 @@ impl WebSocketManager {
         }
 
         {
-            let mut presented = self.presented_docs.lock().unwrap_or_else(|p| p.into_inner());
+            let mut presented = self
+                .presented_docs
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
             presented.remove(room_id);
             let mut hands = self.raised_hands.lock().unwrap_or_else(|p| p.into_inner());
             hands.remove(room_id);
@@ -668,7 +672,10 @@ impl Handler<RegisterSession> for WebSocketManager {
         // reason as the screen share below: these are room state, and a joiner
         // that only ever receives *changes* would render them as absent.
         {
-            let presented = self.presented_docs.lock().unwrap_or_else(|p| p.into_inner());
+            let presented = self
+                .presented_docs
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
             if let Some(content) = presented.get(&msg.room_id) {
                 let _ = msg.addr.try_send(WebRTCMessage {
                     from: "server".to_string(),
@@ -1158,14 +1165,23 @@ impl Handler<RoomBroadcast> for WebSocketManager {
         // Retain what a late joiner would otherwise never learn. Matched on the
         // raw payload, the same way ScreenShareBroadcast tracks its own state.
         if msg.content.contains("\"present-doc\"") {
-            let mut presented = self.presented_docs.lock().unwrap_or_else(|p| p.into_inner());
+            let mut presented = self
+                .presented_docs
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
             presented.insert(msg.room_id.clone(), msg.content.clone());
         } else if msg.content.contains("\"stop-present-doc\"") {
-            let mut presented = self.presented_docs.lock().unwrap_or_else(|p| p.into_inner());
+            let mut presented = self
+                .presented_docs
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
             presented.remove(&msg.room_id);
         } else if msg.content.contains("\"raise-hand\"") {
             let mut hands = self.raised_hands.lock().unwrap_or_else(|p| p.into_inner());
-            hands.entry(msg.room_id.clone()).or_default().insert(msg.from_peer_id.clone());
+            hands
+                .entry(msg.room_id.clone())
+                .or_default()
+                .insert(msg.from_peer_id.clone());
         } else if msg.content.contains("\"lower-hand\"") {
             let mut hands = self.raised_hands.lock().unwrap_or_else(|p| p.into_inner());
             if let Some(set) = hands.get_mut(&msg.room_id) {
@@ -1175,10 +1191,18 @@ impl Handler<RoomBroadcast> for WebSocketManager {
 
         let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
         let rooms = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
-        let Some(room_peers) = rooms.get(&msg.room_id) else { return };
-        info!(room_id = msg.room_id, from = msg.from_peer_id, "[ws] broadcasting room-wide signal");
+        let Some(room_peers) = rooms.get(&msg.room_id) else {
+            return;
+        };
+        info!(
+            room_id = msg.room_id,
+            from = msg.from_peer_id,
+            "[ws] broadcasting room-wide signal"
+        );
         for peer_id in room_peers.keys() {
-            if *peer_id == msg.from_peer_id { continue; }
+            if *peer_id == msg.from_peer_id {
+                continue;
+            }
             if let Some(addr) = sessions.get(peer_id) {
                 let _ = addr.try_send(WebRTCMessage {
                     from: msg.from_peer_id.clone(),
@@ -1350,7 +1374,12 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                     }
                     "raise-hand" | "lower-hand" | "present-doc" | "stop-present-doc" => {
                         let from_peer_id = self.id.clone().unwrap_or_default();
-                        info!(peer_id = from_peer_id, room_id = self.room_id, msg_type = msg_type.as_str(), "[ws] room signal received, broadcasting to room");
+                        info!(
+                            peer_id = from_peer_id,
+                            room_id = self.room_id,
+                            msg_type = msg_type.as_str(),
+                            "[ws] room signal received, broadcasting to room"
+                        );
                         self.manager.do_send(RoomBroadcast {
                             room_id: self.room_id.clone(),
                             from_peer_id,

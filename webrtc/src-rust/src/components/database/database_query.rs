@@ -11,8 +11,8 @@ use crate::components::structs::auth::{Claims, LawyerInfo, UserInfo};
 use crate::components::structs::database::{
     AdminCalendarEvent, AdminCalendarEventsQuery, CalendarSlot, ClientBookingWithLawyerNpub,
     LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithClientNpub, LawyerTimeSlotWithNpub,
-    NewAdminEventRequest, NewBookedSlot, NewTaskAssignmentRequest, NewUnavailableSlot,
-    ProBonoDocs, RoomInfo, TaskStatusUpdateRequest, UpdateSlotRequest,
+    NewAdminEventRequest, NewBookedSlot, NewTaskAssignmentRequest, NewUnavailableSlot, ProBonoDocs,
+    RoomInfo, TaskStatusUpdateRequest, UpdateSlotRequest,
 };
 // use crate::components::authentication::global_auth::check_auth;
 
@@ -738,7 +738,6 @@ pub async fn add_booked_slot(
             | Some("lawyer_btcpay_lightning_fallback")
             | Some("lawyer_onchain_fallback")
     );
-
 
     let mut tx = pool.begin().await.map_err(|e| {
         error!(error = ?e, "failed to begin booking tx");

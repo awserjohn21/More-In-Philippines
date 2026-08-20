@@ -13,9 +13,9 @@ use serde_json::json;
 use sqlx::PgPool;
 use tracing::error;
 
-use crate::components::structs::auth::Claims;
 use crate::components::errors::ApiError;
 use crate::components::services::message_crypto::{self, ChatKey};
+use crate::components::structs::auth::Claims;
 use crate::components::websockets::chat::{ChatManager, DeliverMessage};
 
 /// Maximum accepted message body size (bytes); mirrors the WebSocket cap.
