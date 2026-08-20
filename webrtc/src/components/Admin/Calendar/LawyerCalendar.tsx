@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Box, Button, Typography } from '@mui/material';
 import api from "../../Utils/apiClient";
 import { extractApiError } from "../../Utils/apiClient";
@@ -75,11 +75,13 @@ const LawyerCalendar: React.FC = () => {
   const { holidays, onVisibleRangeChange } = useHolidays(detectUserCountry() ?? 'PH');
 
   // useHolidays only fetches the mount year up front; this keeps years the lawyer
-  // navigates to populated too. The month grid owns its own view state, so key off
-  // the selected day — the one signal it does surface.
-  useEffect(() => {
-    onVisibleRangeChange(viewSelectedDate, viewSelectedDate);
-  }, [viewSelectedDate, onVisibleRangeChange]);
+  // navigates to populated too. The month grid reports its own visible month via
+  // onViewMonthChange (mount + both chevrons) — navigating months alone, without
+  // clicking a day, previously left new years' holidays unfetched.
+  const handleViewMonthChange = useCallback(
+    (month: Date) => onVisibleRangeChange(month, month),
+    [onVisibleRangeChange]
+  );
 
   const upcomingHolidays = useMemo(() => {
     const today = new Date();
@@ -348,6 +350,15 @@ const LawyerCalendar: React.FC = () => {
     setEndPeriod('AM');
   };
 
+  /** Whether the lawyer can edit/delete/drag this event — their own API-sourced
+   *  unavailable slots and notes, never a client's booking or a Nostr mirror.
+   *  Shared by the detail modal's Edit/Delete gate and the grid's drag gate,
+   *  so the two can never disagree about which events are actually movable. */
+  const isEditableEvent = useCallback(
+    (event: CalendarEvent) => event.status === 'unavailable' && (event.source ?? 'api') === 'api',
+    []
+  );
+
   /**
    * Opens the event-detail modal for ANY clicked event.
    *
@@ -356,7 +367,6 @@ const LawyerCalendar: React.FC = () => {
    * only for the lawyer's own API-sourced rows (booked slots and Nostr mirrors are read-only).
    */
   const handleEventClick = (event: CalendarEvent) => {
-    const source = event.source ?? 'api';
     const eventType_ = event.event_type || 'unavailable';
 
     setSelectedEvent({
@@ -369,10 +379,50 @@ const LawyerCalendar: React.FC = () => {
       // unwind here, unlike the AppCalendar path this replaced.
       start: new Date(event.start_time),
       end: new Date(event.end_time),
-      canModify: event.status === 'unavailable' && source === 'api',
+      canModify: isEditableEvent(event),
       status: event.status,
       eventType: eventType_,
     });
+  };
+
+  /**
+   * Drag-to-reschedule from the month grid: drops keep the same time-of-day and
+   * duration, only the date moves. Optimistic — the grid updates immediately and
+   * rolls back if the PATCH fails, same pattern as the rest of this file's writes.
+   */
+  const handleEventReschedule = async (event: CalendarEvent, newDate: Date) => {
+    if (!isEditableEvent(event)) return;
+
+    const oldStart = new Date(event.start_time);
+    const oldEnd = new Date(event.end_time);
+    const durationMs = oldEnd.getTime() - oldStart.getTime();
+    const newStart = new Date(Date.UTC(
+      newDate.getFullYear(), newDate.getMonth(), newDate.getDate(),
+      oldStart.getUTCHours(), oldStart.getUTCMinutes(), oldStart.getUTCSeconds(), oldStart.getUTCMilliseconds()
+    ));
+    const newEnd = new Date(newStart.getTime() + durationMs);
+
+    const previousEvents = events;
+    setEvents(events.map(e => (
+      e.id === event.id
+        ? { ...e, start_time: newStart.toISOString(), end_time: newEnd.toISOString() }
+        : e
+    )));
+
+    try {
+      await api.patch(`/db_api/unavailable_slot/${event.id}`, {
+        start_time: newStart.toISOString(),
+        end_time: newEnd.toISOString(),
+        title: event.title ?? '',
+        description: event.description ?? '',
+        event_type: event.event_type ?? 'unavailable',
+      });
+      showAlert('Event rescheduled', 'success');
+    } catch (err) {
+      setEvents(previousEvents);
+      showAlert(extractApiError(err), 'danger');
+      console.error('[LawyerCalendar] Failed to reschedule event:', err);
+    }
   };
 
   /** Detail modal → Edit: reuse the Create modal, prefilled, in edit mode. */
@@ -484,6 +534,9 @@ const LawyerCalendar: React.FC = () => {
               selectedDate={viewSelectedDate}
               onSelectDate={setViewSelectedDate}
               onEventClick={handleEventClick}
+              onViewMonthChange={handleViewMonthChange}
+              onEventReschedule={handleEventReschedule}
+              canModifyEvent={isEditableEvent}
             />
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
               <LawyerDayDetailRail

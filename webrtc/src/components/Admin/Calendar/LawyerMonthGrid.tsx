@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Typography, IconButton, alpha } from '@mui/material';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
@@ -59,6 +59,9 @@ export default function LawyerMonthGrid({
   selectedDate,
   onSelectDate,
   onEventClick,
+  onViewMonthChange,
+  onEventReschedule,
+  canModifyEvent,
 }: {
   events: CalendarEvent[];
   /** Real public-holiday data (useHolidays) — same source the old AppCalendar-based view showed. */
@@ -67,8 +70,26 @@ export default function LawyerMonthGrid({
   onSelectDate: (date: Date) => void;
   /** Fires for a real event chip click — LawyerCalendar.tsx decides delete-eligibility. */
   onEventClick: (event: CalendarEvent) => void;
+  /** Fires whenever the visible month changes — mount and both chevrons — so the
+   *  parent's holiday fetch can cover a newly-navigated-to year. Without this,
+   *  the only signal the parent had was `onSelectDate`, which never fires from
+   *  chevron navigation alone (clicking a chevron does not select a day). */
+  onViewMonthChange?: (month: Date) => void;
+  /** Fires when a draggable event chip is dropped on a different day — same
+   *  time-of-day and duration, just a new date. Absent means dragging is off. */
+  onEventReschedule?: (event: CalendarEvent, newDate: Date) => void;
+  /** Same editability rule LawyerCalendar.tsx already applies to click-to-edit —
+   *  reused here rather than re-deriving it, so drag and click never disagree
+   *  about which events the lawyer can actually move. */
+  canModifyEvent: (event: CalendarEvent) => boolean;
 }) {
   const [viewMonth, setViewMonth] = useState(() => startOfMonth(selectedDate));
+  const [dragOverKey, setDragOverKey] = useState<string | null>(null);
+  const draggedEventRef = useRef<CalendarEvent | null>(null);
+
+  useEffect(() => {
+    onViewMonthChange?.(viewMonth);
+  }, [viewMonth, onViewMonthChange]);
 
   const eventsByDay = useMemo(() => {
     const map = new Map<string, CalendarEvent[]>();
@@ -141,10 +162,28 @@ export default function LawyerMonthGrid({
           const visibleEvents = dayEvents.slice(0, 2);
           const overflowCount = dayEvents.length - visibleEvents.length;
 
+          const isDragOver = dragOverKey === key;
+
           return (
             <Box
               key={i}
               onClick={() => onSelectDate(date)}
+              onDragOver={(e) => {
+                if (!draggedEventRef.current) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                if (dragOverKey !== key) setDragOverKey(key);
+              }}
+              onDragLeave={() => setDragOverKey((k) => (k === key ? null : k))}
+              onDrop={(e) => {
+                e.preventDefault();
+                const dragged = draggedEventRef.current;
+                draggedEventRef.current = null;
+                setDragOverKey(null);
+                if (!dragged) return;
+                if (isSameDay(new Date(dragged.start_time), date)) return;
+                onEventReschedule?.(dragged, date);
+              }}
               title={holiday?.localName}
               sx={{
                 minHeight: 78,
@@ -172,7 +211,8 @@ export default function LawyerMonthGrid({
                   ? (t) => alpha(t.palette.primary.main, t.palette.mode === 'dark' ? 0.08 : 0.14)
                   : isWeekend ? 'transparent' : 'brand.band',
                 border: '1px solid',
-                borderColor: isSelected ? 'primary.main' : holiday ? 'warning.main' : 'divider',
+                borderStyle: isDragOver ? 'dashed' : 'solid',
+                borderColor: isDragOver ? 'primary.main' : isSelected ? 'primary.main' : holiday ? 'warning.main' : 'divider',
                 opacity: isWeekend ? 0.55 : 1,
               }}
             >
@@ -221,9 +261,18 @@ export default function LawyerMonthGrid({
                 </Box>
               )}
 
-              {visibleEvents.map((e) => (
+              {visibleEvents.map((e) => {
+                const draggableEvent = canModifyEvent(e);
+                return (
                 <Box
                   key={e.id}
+                  draggable={draggableEvent}
+                  onDragStart={(ev) => {
+                    if (!draggableEvent) return;
+                    draggedEventRef.current = e;
+                    ev.dataTransfer.effectAllowed = 'move';
+                  }}
+                  onDragEnd={() => { draggedEventRef.current = null; setDragOverKey(null); }}
                   title={`${eventLabel(e)} · ${new Date(e.start_time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`}
                   onClick={(ev) => { ev.stopPropagation(); onEventClick(e); }}
                   sx={{
@@ -240,12 +289,13 @@ export default function LawyerMonthGrid({
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
                     color: 'text.primary',
-                    cursor: 'pointer',
+                    cursor: draggableEvent ? 'grab' : 'pointer',
                   }}
                 >
                   {new Date(e.start_time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} {eventLabel(e)}
                 </Box>
-              ))}
+                );
+              })}
               {overflowCount > 0 && (
                 <Typography variant="caption" color="text.disabled" sx={{ fontSize: '0.64rem', pl: 0.5 }}>
                   +{overflowCount} more
