@@ -779,6 +779,14 @@ const VideoChat: React.FC<VideoChatProps> = ({
     console.log("[rejoin] VideoConference mount, room=", room, "role=", role, "url=", window.location.href);
     stopAllLocalMediaTracks();
     clearParticipants();
+    // peers/remotePeerIds live in the same Zustand store, not component state, so
+    // they survive a remount (e.g. SessionPage's key={sessionRetryKey} retry) unless
+    // explicitly cleared here too. Left alone, a stale peer id from the previous
+    // connection sits in remotePeerIds — the [...ids, newId] dedup only catches an
+    // exact id match, never a reconnect that gets a fresh PeerJS id for the same
+    // person — and renders as a second, ghost tile alongside the real one.
+    setRemotePeerIds([]);
+    setPeers({});
     intentionalCloseRef.current = false;
     presenceReconnectAttemptsRef.current = 0;
 
@@ -1485,8 +1493,14 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
       {/* ── Video area ─────────────────────────────────────────── */}
       {spotlightPeerId ? (
-        // SPOTLIGHT MODE
-        <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+        // SPOTLIGHT MODE — capped to 1000px and centered rather than filling the
+        // video column at whatever width it happens to have. The column used to
+        // share the stage with the editor column (max ~75% of it while sharing),
+        // which incidentally kept this reasonably sized; now that the editor
+        // column can be absent entirely (SessionPage's hasStageDocument), this
+        // tile would otherwise stretch a screen-share capture — fixed source
+        // resolution — well past it, reading as oversized and soft/blurry.
+        <Box sx={{ display: "flex", flexDirection: "column", gap: 1, width: "100%", maxWidth: 1000, mx: "auto" }}>
           {/* Main spotlight tile */}
           <Box ref={spotlightContainerRef} sx={{
             position: "relative", width: "100%", aspectRatio: "16/9",
