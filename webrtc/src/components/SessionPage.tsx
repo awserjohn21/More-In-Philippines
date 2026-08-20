@@ -629,7 +629,7 @@ function SessionPage() {
             <Box
               ref={setControlsBand}
               sx={{
-                height: 82,
+                height: "var(--session-controls-h)",
                 flexShrink: 0,
                 display: "flex",
                 alignItems: "center",

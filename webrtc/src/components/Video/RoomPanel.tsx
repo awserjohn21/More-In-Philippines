@@ -51,8 +51,20 @@ export default function RoomPanel({
   // with the desktop side-drawer (where the grabber is not rendered at all).
   const dragStartY = useRef<number | null>(null);
   const [dragOffset, setDragOffset] = useState(0);
+  // touchmove fires far more often than the display refreshes — batch it to at
+  // most one setState per animation frame instead of one per event.
+  const dragFrame = useRef<number | null>(null);
+  const latestTouchY = useRef<number | null>(null);
+
+  const cancelDragFrame = () => {
+    if (dragFrame.current !== null) {
+      cancelAnimationFrame(dragFrame.current);
+      dragFrame.current = null;
+    }
+  };
 
   const endDrag = () => {
+    cancelDragFrame();
     if (dragOffset > DISMISS_THRESHOLD_PX) onClose();
     dragStartY.current = null;
     setDragOffset(0);
@@ -139,8 +151,14 @@ export default function RoomPanel({
         onTouchStart={(e) => { dragStartY.current = e.touches[0].clientY; }}
         onTouchMove={(e) => {
           if (dragStartY.current === null) return;
-          // Downward only — dragging up must not lift the sheet past its docked edge.
-          setDragOffset(Math.max(0, e.touches[0].clientY - dragStartY.current));
+          latestTouchY.current = e.touches[0].clientY;
+          if (dragFrame.current !== null) return;
+          dragFrame.current = requestAnimationFrame(() => {
+            dragFrame.current = null;
+            if (dragStartY.current === null || latestTouchY.current === null) return;
+            // Downward only — dragging up must not lift the sheet past its docked edge.
+            setDragOffset(Math.max(0, latestTouchY.current - dragStartY.current));
+          });
         }}
         onTouchEnd={endDrag}
         onTouchCancel={endDrag}
