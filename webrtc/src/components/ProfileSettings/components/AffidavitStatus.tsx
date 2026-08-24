@@ -106,9 +106,17 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
   const [latest, setLatest] = useState<AffidavitScreeningSubmission | null>(null);
   const [attemptCount, setAttemptCount] = useState(0);
   const [approvalStatus, setApprovalStatus] = useState<LawyerApprovalStatus | null>(null);
-  const [showFlow, setShowFlow] = useState(false);
-  const [flowStep, setFlowStep] = useState<FlowStep>("id");
-  const [flowMode, setFlowMode] = useState<FlowMode>("submit");
+  // Wizard position lives in the store, not component state: Profile.tsx renders tab
+  // panels with a bare `&&`, so switching to another tab unmounts this component. With
+  // local state that silently dropped the lawyer out of a half-finished verification —
+  // they'd come back to the status card with no way to resume, and (before the
+  // submission was deferred to face verification) a misleading "being reviewed" alert.
+  const { flow, setFlow } = useAffidavitState((state) => state);
+  const showFlow = flow.open;
+  const flowStep = flow.step;
+  const flowMode = flow.mode;
+  const setShowFlow = (open: boolean) => setFlow({ open });
+  const setFlowStep = (step: FlowStep) => setFlow({ step });
 
   const [registryWebsite, setRegistryWebsite] = useState("");
   const [registryLoading, setRegistryLoading] = useState(true);
@@ -250,7 +258,6 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
    * between the short "generate a document, nothing else" path and the full
    * "upload the signed scan and submit" path — see AffidavitGenerationProps. */
   const startFlow = async (mode: FlowMode) => {
-    setFlowMode(mode);
     clearAffidavitData();
     clearIdData();
     setAffidavitFormData("npub", npub);
@@ -270,12 +277,12 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
       // these in manually, same as it always has.
     }
 
-    setFlowStep(mode === "generate" ? "generate" : "id");
-    setShowFlow(true);
+    // Set after the clears above, so a clear can't wipe the position it just set.
+    setFlow({ open: true, mode, step: mode === "generate" ? "generate" : "id" });
   };
 
   const finishFlow = () => {
-    setShowFlow(false);
+    setFlow({ open: false });
     fetchLatest();
   };
 
@@ -405,6 +412,18 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
                 {approvalStatus.rejection_feedback}
               </Alert>
             )}
+
+            {(latest.processing_state === "queued" || latest.processing_state === "running") ? (
+              <Alert severity="info" icon={<CircularProgress size={18} />} sx={{ mb: 2 }}>
+                Your affidavit is still being reviewed by our automated screening — this usually takes a
+                few moments. No action needed; check back shortly.
+              </Alert>
+            ) : latest.processing_state === "failed" ? (
+              <Alert severity="warning" sx={{ mb: 2 }}>
+                Automated screening couldn't complete for this submission. A Super Admin will still
+                review it manually.
+              </Alert>
+            ) : null}
 
             <Stack spacing={2}>
               <Box>

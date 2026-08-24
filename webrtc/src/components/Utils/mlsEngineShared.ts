@@ -17,9 +17,25 @@ interface SharedEngine {
   nsec: string;
   sessionPromise: Promise<MlsSession>;
   keyPackagePublishPromise: Promise<void> | null;
+  /** When the last successful key-package publish landed (ms). Drives the
+   * staleness-refresh below. Null until the first publish succeeds. */
+  lastKeyPackagePublishAtMs: number | null;
 }
 
 let shared: SharedEngine | null = null;
+
+/**
+ * Republish the key package once the cached one is older than this. Must stay
+ * comfortably under `STALE_KEY_PACKAGE_MAX_AGE_S` (180s) in `mlsChatSocket.ts`,
+ * which is the age past which a *peer* rejects a fetched key package as stale.
+ * Without this refresh, a tab open longer than 3 minutes has only a stale key
+ * package on the relays, so anyone trying to open a line to it rejects that
+ * package forever and the handshake deadlocks until a reload. A peer joining a
+ * room already spins up a fresh `MlsChatSocket` on every existing participant's
+ * side, whose setup calls `ensureOwnKeyPackagePublished` — so this refresh fires
+ * automatically at exactly the moment someone new needs a fresh package.
+ */
+const KEY_PACKAGE_REFRESH_MS = 90_000;
 
 /**
  * Derive the bech32 npub from an nsec without touching the MLS/wasm engine.
@@ -95,6 +111,7 @@ export async function getSharedMlsSession(nsec: string): Promise<MlsSession> {
       nsec,
       sessionPromise: undefined as unknown as Promise<MlsSession>,
       keyPackagePublishPromise: null,
+      lastKeyPackagePublishAtMs: null,
     };
     entry.sessionPromise = (async () => {
       const npub = await npubFromNsec(nsec);
@@ -127,6 +144,17 @@ export async function ensureOwnKeyPackagePublished(nsec: string, relays: string[
   if (!entry) {
     return false;
   }
+  // Force a republish when the cached key package has gone stale, so a peer who
+  // opens a line to us later still finds a fresh (<180s) package instead of
+  // rejecting our old one forever — see KEY_PACKAGE_REFRESH_MS. The memoized
+  // promise otherwise persists for the whole page life.
+  if (
+    entry.keyPackagePublishPromise &&
+    entry.lastKeyPackagePublishAtMs !== null &&
+    Date.now() - entry.lastKeyPackagePublishAtMs > KEY_PACKAGE_REFRESH_MS
+  ) {
+    entry.keyPackagePublishPromise = null;
+  }
   if (!entry.keyPackagePublishPromise) {
     // Dynamic import for the same reason as `npubFromNsec`'s nostr-tools
     // import: `./mlsTransport` itself imports real nostr-tools unconditionally
@@ -141,6 +169,9 @@ export async function ensureOwnKeyPackagePublished(nsec: string, relays: string[
         }
         throw new Error("key package rejected by all relays");
       }
+      if (shared === entry) {
+        entry.lastKeyPackagePublishAtMs = Date.now();
+      }
     });
   }
   try {
@@ -151,7 +182,17 @@ export async function ensureOwnKeyPackagePublished(nsec: string, relays: string[
   }
 }
 
-/** Drop the shared engine (e.g. on logout) so the next login starts clean. */
+/**
+ * Drop the shared engine (e.g. on logout) so the next login starts clean.
+ * Also drops the shared relay inbox (mlsInboxShared.ts) — it's keyed to this
+ * same identity and would otherwise keep listening for the just-logged-out
+ * user. Dynamically imported for the same reason as `npubFromNsec`'s
+ * nostr-tools import above: mlsInboxShared imports mlsTransport, which pulls
+ * in real nostr-tools at module scope — a static import here would drag that
+ * into every caller of this function, including logout-only callers that
+ * otherwise never touch relay code.
+ */
 export function resetSharedMlsEngine(): void {
   shared = null;
+  void import("./mlsInboxShared").then(({ resetSharedInbox }) => resetSharedInbox());
 }

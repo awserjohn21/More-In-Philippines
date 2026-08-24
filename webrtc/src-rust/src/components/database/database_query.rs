@@ -1,15 +1,13 @@
 use actix_web::{web, HttpRequest, HttpResponse, Responder};
-use serde::Deserialize;
-
 use crate::components::authentication::calendar_task_guard::{
     authorize_calendar_event_edit, validate_assignee_is_paralegal, CalendarEventOwnership,
 };
 use crate::components::authentication::global_auth::{check_auth_bearer, claims_from_req};
 use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
-use crate::components::structs::auth::{LawyerInfo, UserInfo};
+use crate::components::structs::auth::{LawyerInfo, LawyerWithSpecialization, UserInfo};
 use crate::components::structs::database::{
-    AdminCalendarEvent, AdminCalendarEventsQuery, CalendarSlot, LawyerNpub, LawyerTimeSlot,
+    AdminCalendarEvent, AdminCalendarEventsQuery, LawyerNpub, LawyerTimeSlot,
     LawyerTimeSlotWithNpub, NewAdminEventRequest, NewBookedSlot, NewTaskAssignmentRequest,
     NewUnavailableSlot, ProBonoDocs, RoomInfo, TaskStatusUpdateRequest, UpdateSlotRequest,
 };
@@ -163,8 +161,13 @@ pub async fn leave_room(
 
 pub async fn get_lawyers(pool: web::Data<sqlx::PgPool>) -> Result<HttpResponse, ApiError> {
     let result = sqlx::query_as!(
-        LawyerInfo,
-        "SELECT id, npub FROM users WHERE is_lawyer = true AND approval_status = 'approved'"
+        LawyerWithSpecialization,
+        r#"SELECT u.id, u.npub,
+                  COALESCE(array_agg(pa.practice_area) FILTER (WHERE pa.practice_area IS NOT NULL), '{}') AS "specialization!"
+           FROM users u
+           LEFT JOIN lawyer_practice_areas pa ON pa.lawyer_id = u.id
+           WHERE u.is_lawyer = true AND u.approval_status = 'approved'
+           GROUP BY u.id, u.npub"#
     )
     .fetch_all(pool.get_ref())
     .await;

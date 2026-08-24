@@ -45,6 +45,8 @@ pub async fn list_pending(
             u.rejection_feedback,
             u.reviewed_at,
             u.profile_pic_url,
+            u.created_at AS account_created_at,
+            u.last_login_at,
             s.full_name,
             s.country,
             s.lawyer_registry_website,
@@ -55,12 +57,16 @@ pub async fn list_pending(
             s.status AS submission_status,
             s.selfie_key,
             s.affidavit_key,
-            s.id_card_key
+            s.id_card_key,
+            s.face_match_distance,
+            s.verified_registry_url,
+            s.compliance_fields
          FROM users u
          LEFT JOIN LATERAL (
              SELECT id, full_name, country, lawyer_registry_website,
                     classification_label, classification_confidence,
-                    created_at, status, selfie_key, affidavit_key, id_card_key
+                    created_at, status, selfie_key, affidavit_key, id_card_key,
+                    face_match_distance, verified_registry_url, compliance_fields
              FROM affidavit_screening_submissions
              WHERE lawyer_id = u.id
              ORDER BY created_at DESC
@@ -91,7 +97,8 @@ pub async fn get_detail(
     let npub = path.into_inner();
 
     let user_row = sqlx::query!(
-        "SELECT id, npub, approval_status, rejection_feedback, reviewed_at, profile_pic_url
+        "SELECT id, npub, approval_status, rejection_feedback, reviewed_at, profile_pic_url,
+                created_at AS account_created_at, last_login_at
          FROM users WHERE npub = $1",
         npub
     )
@@ -110,7 +117,10 @@ pub async fn get_detail(
     let submissions_result = sqlx::query_as::<_, AffidavitSubmissionHistoryItem>(
         "SELECT id, status, reviewer_notes, full_name, country, lawyer_registry_website,
                 classification_label, classification_confidence,
-                created_at, affidavit_key, id_card_key, selfie_key
+                created_at, affidavit_key, id_card_key, selfie_key,
+                face_match_distance, verified_registry_url, compliance_fields,
+                generic_verification_state, generic_verification_matched, generic_verification_confidence,
+                generic_verification_source_url, generic_verification_checked_at
          FROM affidavit_screening_submissions
          WHERE lawyer_id = $1
          ORDER BY created_at DESC",
@@ -134,6 +144,14 @@ pub async fn get_detail(
                 "classification_label": s.classification_label,
                 "classification_confidence": s.classification_confidence,
                 "created_at": s.created_at,
+                "face_match_distance": s.face_match_distance,
+                "verified_registry_url": s.verified_registry_url,
+                "compliance_fields": s.compliance_fields,
+                "generic_verification_state": s.generic_verification_state,
+                "generic_verification_matched": s.generic_verification_matched,
+                "generic_verification_confidence": s.generic_verification_confidence,
+                "generic_verification_source_url": s.generic_verification_source_url,
+                "generic_verification_checked_at": s.generic_verification_checked_at,
             })
         })
         .collect();
@@ -157,6 +175,8 @@ pub async fn get_detail(
         "approval_status": user.approval_status,
         "rejection_feedback": user.rejection_feedback,
         "reviewed_at": user.reviewed_at,
+        "account_created_at": user.account_created_at,
+        "last_login_at": user.last_login_at,
         "full_name": latest_submission.map(|s| s.full_name.clone()),
         "country": latest_submission.map(|s| s.country.clone()),
         "lawyer_registry_website": latest_submission.and_then(|s| s.lawyer_registry_website.clone()),
@@ -165,10 +185,18 @@ pub async fn get_detail(
         "created_at": latest_submission.map(|s| s.created_at),
         "submission_id": latest_submission.map(|s| s.id),
         "submission_status": latest_submission.map(|s| s.status.clone()),
+        "generic_verification_state": latest_submission.map(|s| s.generic_verification_state.clone()),
+        "generic_verification_matched": latest_submission.and_then(|s| s.generic_verification_matched),
+        "generic_verification_confidence": latest_submission.and_then(|s| s.generic_verification_confidence),
+        "generic_verification_source_url": latest_submission.and_then(|s| s.generic_verification_source_url.clone()),
+        "generic_verification_checked_at": latest_submission.and_then(|s| s.generic_verification_checked_at),
         "profile_pic_url": user.profile_pic_url,
         "id_card_url": id_card_url,
         "affidavit_url": affidavit_url,
         "selfie_url": selfie_url,
+        "face_match_distance": latest_submission.and_then(|s| s.face_match_distance),
+        "verified_registry_url": latest_submission.and_then(|s| s.verified_registry_url.clone()),
+        "compliance_fields": latest_submission.and_then(|s| s.compliance_fields.clone()),
         "submissions": submission_history,
     })))
 }
@@ -215,7 +243,7 @@ pub async fn approve_lawyer(
     })?;
 
     let updated_user = sqlx::query!(
-        "UPDATE users SET approval_status = 'approved', reviewed_at = NOW()
+        "UPDATE users SET approval_status = 'approved', previously_approved = true, reviewed_at = NOW()
          WHERE npub = $1 AND is_lawyer = true
          RETURNING id",
         npub
@@ -297,6 +325,9 @@ pub async fn approve_lawyer(
 /// `rooms` row and asserted every other FK was already CASCADE or SET NULL; that was true when
 /// written but stopped being true once migrations 007–013 landed the `NO ACTION` FKs, at which
 /// point this handler was silently broken until 022 fixed it.
+/// Deletion order for dependent data is centralized in `user_deletion::delete_user_cascade`
+/// (many tables reference `users` with no ON DELETE action, or with no FK at all) so this
+/// path and the bulk-cleanup path can never drift.
 pub async fn delete_lawyer(
     req: HttpRequest,
     pool: web::Data<PgPool>,

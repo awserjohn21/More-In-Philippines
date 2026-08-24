@@ -148,7 +148,17 @@ function SessionPage() {
   // Verify client authentication on mount — handles direct URL access and page reloads.
   useEffect(() => {
     if (role === "admin" || hasVerifiedAuth.current) return;
-    if (authContext === "client") {
+    // The `authContext === "client"` fast path below skips the verify_bearer call below
+    // entirely — fine for clientAuthStatus itself, but `/db_api/join_room` and
+    // `/db_api/leave_room` are deliberately unauthenticated (no-op acks), so for a client
+    // this verify_bearer call is the ONLY thing in this whole page that ever exercises the
+    // access token. A hard reload clears `npub` (in-memory only, see AuthStates.tsx), and
+    // without this call actually firing, nothing ever 401s to trigger the silent refresh
+    // that would otherwise re-derive it from the new token — leaving npub permanently null
+    // for the rest of the session (room-chat's encryption badge stuck on "Unavailable", and
+    // the presence "join" message broadcasting npub: null to every other participant). So
+    // the fast path only applies once npub is confirmed already known.
+    if (authContext === "client" && npub) {
       setClientAuthStatus("authenticated");
       return;
     }
@@ -156,7 +166,7 @@ function SessionPage() {
     // During a route exit from /session/27 → /admin/dashboard, the URL briefly drops
     // ?role=admin, the guard above releases, and an unchecked verify_bearer call would
     // pollute authContext to "client" — bouncing the lawyer on every subsequent rejoin.
-    if (authContext) {
+    if (authContext && authContext !== "client") {
       setClientAuthStatus("authenticated");
       return;
     }

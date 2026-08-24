@@ -33,12 +33,19 @@ function getRelays(): string[] {
   return state.relays.length > 0 ? state.relays : backup;
 }
 
+/** Throws if no relay in `results` accepted the publish. */
+function assertPublished(results: PromiseSettledResult<string>[]) {
+  if (!results.some((r) => r.status === "fulfilled")) {
+    throw new Error("Failed to publish event to any relay");
+  }
+}
+
 
 // ===============================================================================
 // ================= ** Publish Metadata Using Extension ** ======================
 // ===============================================================================
 export const publishMetadataExtension = async (options: PublishMetadataOptions) => {
-  const { displayName, bio, lnUrl, profilePicture, banner, address, geohash, label, country, registryWebsite } = options;
+  const { displayName, bio, lnUrl, profilePicture, banner, address, geohash, label, country, registryWebsite, specialization } = options;
   // const RELAYS = useNostrState.getState().relays;
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -67,7 +74,8 @@ export const publishMetadataExtension = async (options: PublishMetadataOptions) 
           geohash: geohash ?? undefined,
           label: label ?? undefined,
           country: country ?? undefined,
-          registryWebsite: registryWebsite ?? undefined
+          registryWebsite: registryWebsite ?? undefined,
+          specialization: specialization ?? undefined
       };
 
     // Prepare event object
@@ -86,10 +94,11 @@ export const publishMetadataExtension = async (options: PublishMetadataOptions) 
 
     const relays = getRelays();
 
-    await pool.publish(relays, signedEvent)
+    assertPublished(await Promise.allSettled(pool.publish(relays, signedEvent)))
 
   } catch (err) {
     console.error("Error publishing metadata:", err);
+    throw err;
   }
 };
 
@@ -128,7 +137,7 @@ export const publishRelayListExt = async (relays: string[]) => {
   //   })
   // );
 
-  await pool.publish(DEFAULT_RELAYS, signedEvent)
+  assertPublished(await Promise.allSettled(pool.publish(DEFAULT_RELAYS, signedEvent)))
 
   // ✅ Save relays to localStorage after publish attempt
   try {
@@ -161,7 +170,7 @@ export const publishDmRelayListExt = async (relays: string[]) => {
 
   const signedEvent = await nostr.signEvent(unsignedEvent);
 
-  await pool.publish(DEFAULT_RELAYS, signedEvent)
+  assertPublished(await Promise.allSettled(pool.publish(DEFAULT_RELAYS, signedEvent)))
 }
 
 
@@ -199,7 +208,7 @@ export const publishServerListExt = async (servers: string[]) => {
   //   })
   // );
 
-  await pool.publish(DEFAULT_RELAYS, signedEvent)
+  assertPublished(await Promise.allSettled(pool.publish(DEFAULT_RELAYS, signedEvent)))
 
   // ✅ Save relays to localStorage after publish attempt
   try {

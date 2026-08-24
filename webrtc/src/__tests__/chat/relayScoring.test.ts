@@ -22,7 +22,16 @@ describe("relayScoring", () => {
 			await new Promise((resolve) => setTimeout(resolve, behavior));
 			return null;
 		});
-		return { get } as unknown as import("nostr-tools").SimplePool;
+		// measureRelayLatency now probes reachability via ensureRelay first — it
+		// throws for an unreachable relay (so it scores Infinity) and resolves
+		// instantly for a reachable one (latency is still measured on `get`).
+		const ensureRelay = jest.fn(async (url: string) => {
+			if (latencies[url] === "error") {
+				throw new Error("connect failed");
+			}
+			return {} as unknown;
+		});
+		return { get, ensureRelay } as unknown as import("nostr-tools").SimplePool;
 	}
 
 	describe("measureRelayLatency", () => {

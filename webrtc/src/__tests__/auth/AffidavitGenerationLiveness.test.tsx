@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import AffidavitGeneration from '../../components/Admin/Auth/signup/affidavitGeneration';
 import { useAffidavitState, useIdState } from '../../components/States/AuthStates';
 import { uploadAffidavitFile, createAffidavitSubmission } from '../../components/Screening/affidavitApi';
+import type { FlashStepColor } from '../../components/Utils/livenessFlash';
 
 // jsdom doesn't implement createObjectURL — generatePdf() calls it to preview the blob.
 if (!URL.createObjectURL) {
@@ -88,6 +89,9 @@ function baseLivenessMock() {
     image: '',
     challengeFeedback: null,
     getReadyPhase: false,
+    flashColor: null as FlashStepColor | null,
+    consecutiveFailures: 0,
+    retrying: false,
     friendlyChallengeText: () => '',
     start: jest.fn(),
     reset: jest.fn(),
@@ -116,8 +120,12 @@ describe('AffidavitGeneration — liveness phase (now runs after the scan upload
       formData: {
         npub: 'npub1testlawyer', submissionId: null, fullName: 'Juan Dela Cruz',
         country: 'Japan', address: '', idCardImage: '', lawyerRegistryWebsite: '',
-        generatedPdfBlob: null, uploadedAffidavit: '',
+        verifiedRegistryUrl: '', generatedPdfBlob: null, uploadedAffidavit: '',
+        // Start empty: handleSubmit is what populates these, and the test below
+        // asserts it does so instead of creating the submission itself.
+        affidavitKey: '', idCardKey: '',
       },
+      flow: { open: false, step: 'id', mode: 'submit' },
     });
     // The ID step (idVerification.tsx) already ran before this flow step and set
     // this — handleSubmit reads it to build the id_card_key upload.
@@ -146,9 +154,39 @@ describe('AffidavitGeneration — liveness phase (now runs after the scan upload
     expect(await screen.findByText("I'm Ready — Start Verification")).toBeInTheDocument();
     expect(mockedUploadAffidavitFile).toHaveBeenCalledWith(expect.any(File));
     expect(mockedUploadAffidavitFile).toHaveBeenCalledWith(expect.any(File), 'idCard');
-    expect(mockedCreateAffidavitSubmission).toHaveBeenCalledWith(
-      expect.objectContaining({ npub: 'npub1testlawyer', full_name: 'Juan Dela Cruz' })
+
+    // The submission is deliberately NOT created here any more. Creating it during
+    // upload meant failing liveness left a real row behind that entered AI screening,
+    // showed "being reviewed" on the Verification tab, and burned one of the three
+    // allowed attempts. faceVerification creates it once the face match passes.
+    expect(mockedCreateAffidavitSubmission).not.toHaveBeenCalled();
+    // The uploaded keys are handed to that step through the store instead.
+    expect(useAffidavitState.getState().formData.affidavitKey).toBe('mock-storage-key');
+    expect(useAffidavitState.getState().formData.idCardKey).toBe('mock-storage-key');
+    expect(useAffidavitState.getState().formData.npub).toBe('npub1testlawyer');
+  });
+
+  it('re-enables Submit automatically when the scan preview survives a remount without a local File', async () => {
+    // Simulates: pick a file, go Back to the ID step, then forward again — this
+    // component remounts (local `uploadFile` resets to null) but the store's
+    // preview survives. Without the fix, the preview alone made it look like a
+    // file was still selected while Submit stayed disabled, forcing a re-pick
+    // of a file that was already correctly chosen.
+    useAffidavitState.setState((state) => ({
+      formData: { ...state.formData, uploadedAffidavit: 'data:image/jpeg;base64,SCAN' },
+    }));
+
+    render(
+      <MemoryRouter>
+        <AffidavitGeneration onNext={jest.fn()} onPrev={jest.fn()} />
+      </MemoryRouter>
     );
+
+    const submitButton = screen.getByRole('button', { name: 'Submit for Screening' });
+    await waitFor(() => expect(submitButton).toBeEnabled());
+
+    await userEvent.click(submitButton);
+    await waitFor(() => expect(mockedUploadAffidavitFile).toHaveBeenCalledWith(expect.any(File)));
   });
 
   it('the upload phase\'s Back button goes to the previous outer step, since it is the first phase now', async () => {
@@ -182,6 +220,24 @@ describe('AffidavitGeneration — liveness phase (now runs after the scan upload
       expect.objectContaining({ npub: 'npub1testlawyer', live_check_photo: 'data:image/jpeg;base64,LIVEPHOTO' })
     );
     await waitFor(() => expect(onNext).toHaveBeenCalled());
+  });
+
+  it('shows a full-viewport flash overlay and generic status copy during the color-flash check', async () => {
+    mockLiveness({ phase: 'active', isVerified: true, flashColor: 'red' });
+
+    render(
+      <MemoryRouter>
+        <AffidavitGeneration onNext={jest.fn()} onPrev={jest.fn()} />
+      </MemoryRouter>
+    );
+
+    await uploadScanAndSubmit();
+
+    expect(await screen.findByText('Verifying…')).toBeInTheDocument();
+    // No gesture-specific or color-naming copy should leak during the flash check.
+    expect(screen.queryByText(/red|green|blue|white/i)).not.toBeInTheDocument();
+
+    expect(screen.getByTestId('liveness-flash-overlay')).toBeInTheDocument();
   });
 
   it('still hands off via onNext, with a warning, if persisting the live-check photo fails', async () => {

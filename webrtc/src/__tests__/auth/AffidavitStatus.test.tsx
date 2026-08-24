@@ -101,8 +101,13 @@ describe('AffidavitStatus', () => {
     useAffidavitState.setState({
       formData: {
         npub: '', submissionId: null, fullName: '', country: '', address: '',
-        idCardImage: '', lawyerRegistryWebsite: '', generatedPdfBlob: null, uploadedAffidavit: '',
+        idCardImage: '', lawyerRegistryWebsite: '', verifiedRegistryUrl: '',
+        generatedPdfBlob: null, uploadedAffidavit: '', affidavitKey: '', idCardKey: '',
       },
+      // The wizard position now lives in the store so it survives Profile.tsx
+      // unmounting this tab. It therefore also survives between tests — reset it, or a
+      // test that opens the flow leaves every later test rendering mid-wizard.
+      flow: { open: false, step: 'id', mode: 'submit' },
     });
     useIdState.setState({ formData: { id: '', liveCheckPhoto: '' } });
     mockedListSubmissions.mockReset();
@@ -302,6 +307,28 @@ describe('AffidavitStatus', () => {
     await userEvent.click(screen.getByText('mock-face-complete'));
 
     expect(await screen.findByText('MOCK_AFFIDAVIT_SCREENING')).toBeInTheDocument();
+  });
+
+  it('resumes mid-flow after the tab is unmounted and remounted', async () => {
+    // Profile.tsx renders tab panels with a bare `&&`, so visiting another tab
+    // unmounts this component entirely. The wizard position therefore lives in the
+    // store, not local state — otherwise a lawyer who stepped away came back to the
+    // status card with no way to finish, which is what made a failed liveness attempt
+    // look like a completed submission.
+    mockedListSubmissions.mockResolvedValue([]);
+    mockedFetchMetadata.mockResolvedValue({});
+
+    const { unmount } = render(<AffidavitStatus npub={NPUB} />);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Submit Affidavit' }));
+    await userEvent.click(await screen.findByText('mock-id-next'));
+    expect(await screen.findByText('MOCK_AFFIDAVIT_GENERATION mode=submit')).toBeInTheDocument();
+
+    unmount();
+    render(<AffidavitStatus npub={NPUB} />);
+
+    expect(await screen.findByText('MOCK_AFFIDAVIT_GENERATION mode=submit')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Submit Affidavit' })).not.toBeInTheDocument();
   });
 
   it('the "Generate Affidavit" entry point skips ID verification entirely and finishes without screening/face', async () => {

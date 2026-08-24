@@ -1,4 +1,3 @@
-use crate::components::structs::auth::LawyerInfo;
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -235,6 +234,14 @@ pub struct UpdatePaymentSettingsRequest {
     /// Reusable BOLT12 Lightning offer (`lno1...`), advertised alongside the BOLT11 as
     /// an alternate way for clients to pay. Non-secret. Empty string clears it.
     pub bolt12_offer: Option<String>,
+}
+
+/// Data for a lawyer updating their selected practice areas.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct UpdatePracticeAreasRequest {
+    /// Practice areas the lawyer selected, must be a subset of the predefined vocabulary
+    /// (mirrors `src/constants/practiceAreas.ts` on the frontend).
+    pub practice_areas: Vec<String>,
 }
 
 /// Data for booking a new time slot with a lawyer.

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM support_tickets WHERE reporter_user_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0b0988d45f84328e26592bd4136464cbdb8c1278b98a7c91c6b82c9a9aefcd9b"
+}

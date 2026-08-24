@@ -77,8 +77,10 @@ describe('AffidavitGeneration — ID upload vs. IBP reference photo (regression 
       formData: {
         npub: 'npub1testlawyer', submissionId: null, fullName: 'Juan Dela Cruz', country: 'Philippines',
         address: '123 Main St', idCardImage: '', lawyerRegistryWebsite: 'https://myibp.ph',
-        generatedPdfBlob: null, uploadedAffidavit: '',
+        verifiedRegistryUrl: '', generatedPdfBlob: null, uploadedAffidavit: '',
+        affidavitKey: '', idCardKey: '',
       },
+      flow: { open: false, step: 'id', mode: 'submit' },
     });
   });
 
