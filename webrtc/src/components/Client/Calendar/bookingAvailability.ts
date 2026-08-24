@@ -1,4 +1,4 @@
-import { format, parseISO, setHours, setMinutes, startOfDay, endOfDay } from "date-fns";
+import { format, parseISO, setHours, setMinutes, startOfDay, endOfDay, isBefore } from "date-fns";
 import type { UnavailableSlot } from "./NostrCalendar";
 import type { PublicHoliday } from "../../Calendar/holidays";
 import { isHoliday } from "../../Calendar/holidays";
@@ -86,11 +86,15 @@ export function isDayCompletelyUnavailable(
 export function getAvailableSlotsForDate(
   date: Date,
   unavailableSlots: UnavailableSlot[],
-  holidays: PublicHoliday[]
+  holidays: PublicHoliday[],
+  now: Date = new Date()
 ): TimeSlot[] {
   if (isDayCompletelyUnavailable(date, unavailableSlots, holidays)) return [];
   const allSlots = generateDayTimeSlots(date);
-  return allSlots.filter((slot) => !isSlotUnavailable(slot.startTime, slot.endTime, unavailableSlots));
+  return allSlots.filter(
+    (slot) =>
+      !isSlotUnavailable(slot.startTime, slot.endTime, unavailableSlots) && !isBefore(slot.startTime, now)
+  );
 }
 
 /**
@@ -102,7 +106,8 @@ export function getAvailableSlotsForDate(
 export function getAllSlotsForDate(
   date: Date,
   unavailableSlots: UnavailableSlot[],
-  holidays: PublicHoliday[]
+  holidays: PublicHoliday[],
+  now: Date = new Date()
 ): TimeSlot[] {
   const allSlots = generateDayTimeSlots(date);
   if (isDayCompletelyUnavailable(date, unavailableSlots, holidays)) {
@@ -110,17 +115,19 @@ export function getAllSlotsForDate(
   }
   return allSlots.map((slot) => ({
     ...slot,
-    available: !isSlotUnavailable(slot.startTime, slot.endTime, unavailableSlots),
+    available:
+      !isSlotUnavailable(slot.startTime, slot.endTime, unavailableSlots) && !isBefore(slot.startTime, now),
   }));
 }
 
 export function getAvailabilityIndicator(
   date: Date,
   unavailableSlots: UnavailableSlot[],
-  holidays: PublicHoliday[]
+  holidays: PublicHoliday[],
+  now: Date = new Date()
 ): "green" | "yellow" | "red" {
   if (isDayCompletelyUnavailable(date, unavailableSlots, holidays)) return "red";
-  const availableSlots = getAvailableSlotsForDate(date, unavailableSlots, holidays);
+  const availableSlots = getAvailableSlotsForDate(date, unavailableSlots, holidays, now);
   if (availableSlots.length === 0) return "red";
   if (availableSlots.length <= 2) return "yellow";
   return "green";
