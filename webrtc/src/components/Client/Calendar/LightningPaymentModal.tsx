@@ -49,7 +49,7 @@ function ProofFilePreview({ file, uploading }: { file: File | null; uploading: b
  * the platform's managed cloud storage, never a user-configurable Blossom server. */
 async function uploadPaymentProof(file: File): Promise<string> {
   const fileType = file.type || "image/jpeg";
-  const uploadRes = await api.post<PresignedUploadResponse>("/api/pro_bono_upload", { file_type: fileType });
+  const uploadRes = await api.post<PresignedUploadResponse>("/api/payment_proof_upload", { file_type: fileType });
   await axios.put(uploadRes.data.upload_url, file, { headers: { "Content-Type": fileType } });
   return uploadRes.data.file_key;
 }

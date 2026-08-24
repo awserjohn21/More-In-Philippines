@@ -87,7 +87,8 @@ use crate::components::database::database_query::{
 };
 
 use crate::components::api::aws::{
-    get_geocode_address, get_identity_upload_url, get_pro_bono_upload_url, get_upload_url,
+    get_geocode_address, get_identity_upload_url, get_payment_proof_upload_url,
+    get_pro_bono_upload_url, get_upload_url,
     sign_url,
 };
 use crate::components::api::host_github_config::{
@@ -395,6 +396,7 @@ async fn main() -> std::io::Result<()> {
                     .route("/upload", web::post().to(get_upload_url))
                     .route("/pro_bono_upload", web::post().to(get_pro_bono_upload_url))
                     .route("/identity_upload_url", web::post().to(get_identity_upload_url))
+                    .route("/payment_proof_upload", web::post().to(get_payment_proof_upload_url))
                     // Presigns a GET for a caller-supplied S3 key with no ownership check —
                     // bearer auth alone doesn't fully close that (any authenticated caller can
                     // still request any key), but it kills the anonymous document-key oracle
