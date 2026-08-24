@@ -38,7 +38,11 @@ pub async fn fetch_relay_list(pubkey_hex: &str) -> Result<Vec<String>, String> {
     let pubkey = PublicKey::from_str(pubkey_hex)
         .map_err(|e| format!("Invalid pubkey '{}': {}", pubkey_hex, e))?;
 
-    let opts = Options::new().connection_timeout(Some(Duration::from_secs(5)));
+    // This is a best-effort hedge (see resolve_relays doc comment below), not a hard
+    // requirement — it runs synchronously inside invoice generation, so keep its
+    // worst case bounded well under the old 5s+5s (10s) rather than making every
+    // client wait that long just to fall back to DEFAULT_RELAYS anyway.
+    let opts = Options::new().connection_timeout(Some(Duration::from_secs(2)));
     let client = Client::with_opts(Keys::generate(), opts);
     client
         .add_relay(DEFAULT_RELAYS[0])
@@ -49,7 +53,7 @@ pub async fn fetch_relay_list(pubkey_hex: &str) -> Result<Vec<String>, String> {
     let filter = Filter::new().kind(Kind::RelayList).author(pubkey).limit(1);
 
     let result = client
-        .get_events_of(vec![filter], Some(Duration::from_secs(5)))
+        .get_events_of(vec![filter], Some(Duration::from_secs(2)))
         .await
         .map_err(|e| format!("Failed to fetch relay list: {}", e));
 
@@ -107,7 +111,10 @@ impl Nip57Support {
     /// (`services::btcpay::lnurl_request_invoice`'s "info" step already fetches this as
     /// generic JSON — this just reads two more fields off the same value).
     pub fn from_lnurl_metadata(info: &serde_json::Value) -> Self {
-        let allows_nostr = info.get("allowsNostr").and_then(|v| v.as_bool()).unwrap_or(false);
+        let allows_nostr = info
+            .get("allowsNostr")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         let nostr_pubkey = info
             .get("nostrPubkey")
             .and_then(|v| v.as_str())
@@ -128,11 +135,16 @@ pub fn npub_to_hex(npub: &str) -> Result<String, String> {
         .map_err(|e| format!("Invalid npub '{}': {}", npub, e))
 }
 
-/// Builds and signs a kind-9734 zap request addressed to the lawyer's pubkey, and returns
-/// it URL-encoded, ready to append as the LNURL callback's `nostr=` param. Signed with the
-/// platform's ephemeral per-boot key (`Config::nostr_zapper_keys`) — NIP-57 only requires
-/// *a* validly signed request event, not a stable or recognizable "who zapped" identity,
-/// since we only rely on the tier for its receipt guarantee, not its social note.
+/// Builds a kind-9734 **private** zap request (`nip57::private_zap_request`) addressed to
+/// the lawyer's pubkey, and returns it URL-encoded, ready to append as the LNURL callback's
+/// `nostr=` param. Deliberately private rather than public: a public zap request broadcasts
+/// its message and is signed by a stable key, so every MIL - Online zap ever sent would be
+/// linkable to every other one on the relay under `Config::nostr_zapper_keys`. A private
+/// zap instead derives a fresh signing/encryption keypair per request (from
+/// `platform_keys` + the lawyer's pubkey + timestamp) and moves the message into an
+/// encrypted `Anon` tag, so requests are unlinkable to each other. NIP-57 only requires *a*
+/// validly signed request event, not a stable or recognizable "who zapped" identity, since
+/// we only rely on the tier for its receipt guarantee, not its social note.
 pub fn build_zap_request(
     platform_keys: &Keys,
     lawyer_pubkey_hex: &str,
@@ -142,14 +154,16 @@ pub fn build_zap_request(
     let lawyer_pubkey = PublicKey::from_str(lawyer_pubkey_hex)
         .map_err(|e| format!("Invalid lawyer pubkey '{}': {}", lawyer_pubkey_hex, e))?;
 
-    let relay_urls: Vec<UncheckedUrl> = relays.iter().map(|r| UncheckedUrl::from(r.as_str())).collect();
+    let relay_urls: Vec<UncheckedUrl> = relays
+        .iter()
+        .map(|r| UncheckedUrl::from(r.as_str()))
+        .collect();
 
     let data = ZapRequestData::new(lawyer_pubkey, relay_urls)
         .amount(amount_msats)
         .message("MIL - Online consultation payment");
 
-    let event = EventBuilder::public_zap_request(data)
-        .to_event(platform_keys)
+    let event = private_zap_request(data, platform_keys)
         .map_err(|e| format!("Failed to sign zap request: {}", e))?;
 
     let json = event.as_json();
@@ -291,9 +305,13 @@ mod tests {
         let platform_keys = test_keys();
         let lawyer_keys = test_keys();
         let lawyer_pubkey_hex = lawyer_keys.public_key().to_hex();
-        let relays = vec!["wss://relay.damus.io".to_string(), "wss://nos.lol".to_string()];
+        let relays = vec![
+            "wss://relay.damus.io".to_string(),
+            "wss://nos.lol".to_string(),
+        ];
 
-        let encoded = build_zap_request(&platform_keys, &lawyer_pubkey_hex, &relays, 21_000).unwrap();
+        let encoded =
+            build_zap_request(&platform_keys, &lawyer_pubkey_hex, &relays, 21_000).unwrap();
         let json = urlencoding::decode(&encoded).unwrap().into_owned();
         let event = Event::from_json(&json).unwrap();
 
@@ -303,6 +321,33 @@ mod tests {
             .tags()
             .iter()
             .any(|t| matches!(t, Tag::PublicKey { public_key, .. } if public_key.to_hex() == lawyer_pubkey_hex)));
+    }
+
+    #[test]
+    fn test_build_zap_request_is_private_and_round_trips() {
+        // Guards against ever regressing to `public_zap_request`, which would leak the
+        // message (and correlate every zap under one platform key) in plaintext.
+        let platform_keys = test_keys();
+        let lawyer_keys = test_keys();
+        let lawyer_pubkey_hex = lawyer_keys.public_key().to_hex();
+        let relays = vec!["wss://relay.damus.io".to_string()];
+
+        let encoded =
+            build_zap_request(&platform_keys, &lawyer_pubkey_hex, &relays, 21_000).unwrap();
+        let json = urlencoding::decode(&encoded).unwrap().into_owned();
+        let event = Event::from_json(&json).unwrap();
+
+        // A private zap's outer content is empty — the real message lives encrypted
+        // inside the `Anon` tag instead.
+        assert!(event.content().is_empty());
+
+        let decrypted = decrypt_sent_private_zap_message(
+            platform_keys.secret_key().unwrap(),
+            &lawyer_keys.public_key(),
+            &event,
+        )
+        .unwrap();
+        assert_eq!(decrypted.content(), "MIL - Online consultation payment");
     }
 
     #[test]
@@ -364,7 +409,10 @@ mod tests {
         // A real bolt11 invoice string (arbitrary valid testnet-style invoice) so
         // Invoice::from_str succeeds — reused from lightning-invoice's own doc examples.
         let bolt11 = "lnbc10u1p3unwfusp5t9r3yymhpfqculx78u027lxspgxcr2n2987mx2j55nnfs95nxnzqpp5jmrh92pfld78spqs78v9euf2385t83uvpwk9ldrlvf6ch7tpascqhp5zvkrmemgth3tufcvflmzjzfvjt023nazlhljz2n9hattj4f8jq8qxqyjw5qcqpjrzjqtc4fc44feggv7065fqe5m4ytjarg3repr5j9el35xhmtfexc42yczarjuqqfzqqqqqqqqlgqqqqqqgq9q9qxpqysgq079nkq507a5tw7xgttmj4u990j7wfggtrasah5gd4ywfr2pjcn29383tphp4t48gquelz9z78p4cq7ml3nrrphw5w6eckhjwmhezhnqpy6gyf0";
-        let expected_hash = Invoice::from_str(bolt11).unwrap().payment_hash().to_string();
+        let expected_hash = Invoice::from_str(bolt11)
+            .unwrap()
+            .payment_hash()
+            .to_string();
 
         let wallet_keys = test_keys();
         let zap_request = EventBuilder::text_note("fake zap request", [])

@@ -60,6 +60,7 @@ services:
       STORAGE_SECRET_ACCESS_KEY: ${STORAGE_SECRET_ACCESS_KEY:-}
       STORAGE_MEDIA_BUCKET: ${STORAGE_MEDIA_BUCKET:-}
       STORAGE_DOCUMENT_BUCKET: ${STORAGE_DOCUMENT_BUCKET:-}
+      STORAGE_IDENTITY_BUCKET: ${STORAGE_IDENTITY_BUCKET:-}
       # Any other necessary environment variables for your Rust server
       #
       # Deliberately NOT setting HOST_GITHUB_TOKEN / HOST_GITHUB_REPO_URL here: the

@@ -46,6 +46,13 @@ pub struct InvoiceResponse {
     // QR for bolt12_offer above, shown as the PRIMARY QR when present (bolt11's QR
     // becomes the fallback).
     pub bolt12_qr_svg: Option<String>,
+    // Lawyer's own wallet provider's public pay/zap page (e.g. https://getalby.com/name),
+    // only set when lightning_contact is a lud16 address on an allowlisted domain — see
+    // services::zap_providers. Payment there can't be tied back to this invoice, so the
+    // frontend routes to manual proof review instead of polling.
+    pub external_zap_url: Option<String>,
+    // Display name of the provider above (e.g. "Alby"), for UI copy.
+    pub external_zap_provider: Option<String>,
 }
 
 // ==================== Monthly Pro Bono Models ====================
