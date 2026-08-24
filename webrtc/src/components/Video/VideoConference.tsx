@@ -33,6 +33,7 @@ import MeetingRoomIcon from "@mui/icons-material/MeetingRoom";
 import GavelIcon from "@mui/icons-material/Gavel";
 import CircularProgress from "@mui/material/CircularProgress";
 import DeviceSettingsDialog from "./DeviceSettingsDialog";
+import AudioDspStatusIndicator from "./AudioDspStatusIndicator";
 import RecoveryFallback from "./RecoveryFallback";
 import { useCallTypes } from "../States/GlobalTypes";
 import { useTokenState } from "../States/AuthStates";
@@ -41,6 +42,13 @@ import { stopAllLocalMediaTracks } from "../Utils/MediaTrackUtils";
 import { showAlert, showConfirm } from "../Utils/AlertContext";
 import { applyRnnoiseToStream } from "../Utils/NoiseSuppression";
 import { applyVoiceEnhancementToStream } from "../Utils/VoiceEnhancement";
+import { buildAudioConstraint } from "../Utils/buildAudioConstraint";
+import { DspStatus, dspLog, logPipelineSummary } from "../Utils/AudioDspTypes";
+import {
+  dropNativeNoiseSuppression,
+  enableNativeNoiseSuppressionFallback,
+  readsNativeNoiseSuppression,
+} from "../Utils/AudioDspFallback";
 import { acquireWithRecovery, MediaUnrecoverableError } from "../Utils/MediaRecovery";
 import type { RecoverySnapshot } from "../Utils/SessionRecovery";
 
@@ -51,6 +59,9 @@ interface VideoChatProps {
   micDeviceId?: string;
   noiseCancellation?: boolean;
   voiceEnhancement?: boolean;
+  /** Reports a mid-call change to the audio prefs back to the owner (SessionPage),
+   * which holds this state — the dialog's toggles used to be discarded entirely. */
+  onAudioPrefsChange?: (prefs: { noiseCancellation: boolean; voiceEnhancement: boolean }) => void;
   onScreenShareChange?: (isSharing: boolean) => void;
   role?: string | null;
   onLobbyStateChange?: (state: LobbyState) => void;
@@ -225,6 +236,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
   micDeviceId,
   noiseCancellation = true,
   voiceEnhancement = true,
+  onAudioPrefsChange,
   onScreenShareChange,
   role,
   onLobbyStateChange,
@@ -247,6 +259,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
     removeParticipant,
     clearParticipants,
     upsertParticipantNpub,
+    setAudioDspStatus,
   } = useCallTypes();
 
   // Stable identity, used to key pairwise room-chat MLS lines — separate from the
@@ -313,6 +326,18 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // Audio pipeline cleanup
   const rnnoiseCleanupRef = useRef<(() => void) | null>(null);
   const enhanceCleanupRef = useRef<(() => void) | null>(null);
+  // One AudioContext shared by both DSP stages. Previously each stage built its own and
+  // they ran chained — two graphs and two lots of buffer latency for one pipeline.
+  const dspContextRef = useRef<AudioContext | null>(null);
+  // Cancels the pending 5s "is audio actually flowing?" check on teardown/rebuild.
+  const signalCheckTimerRef = useRef<number | null>(null);
+  // Generation counter for DSP chain builds. Bumped at the start of every acquisition
+  // and every mid-call toggle; a build only commits its result to shared refs if this
+  // counter still matches the value it captured when it started — otherwise a newer
+  // build has already superseded it and it self-cleans instead of stomping fresher
+  // state. Needed because StrictMode double-invokes the acquisition effect in dev,
+  // so two builds can genuinely be in flight at once.
+  const dspRunIdRef = useRef(0);
 
   // Screen share refs
   const screenTrackRef = useRef<MediaStreamTrack | null>(null);
@@ -524,6 +549,339 @@ const VideoChat: React.FC<VideoChatProps> = ({
         pc.getSenders().find((s) => s.track?.kind === "audio")?.replaceTrack(track).catch(console.warn);
       });
     });
+  };
+
+  /** Tears down both DSP stages and the shared context. Safe to call repeatedly. */
+  const teardownDspChain = () => {
+    if (signalCheckTimerRef.current !== null) {
+      window.clearTimeout(signalCheckTimerRef.current);
+      signalCheckTimerRef.current = null;
+    }
+    // Stage cleanups disconnect their nodes; the context is ours to close afterwards.
+    rnnoiseCleanupRef.current?.(); rnnoiseCleanupRef.current = null;
+    enhanceCleanupRef.current?.(); enhanceCleanupRef.current = null;
+    dspContextRef.current?.close().catch(() => {});
+    dspContextRef.current = null;
+  };
+
+  /**
+   * Late-failure watchdog. Ordering protects us at setup time, but an AudioContext can
+   * be suspended *after* it was running (backgrounded tab, autoplay policy, device
+   * change) — and by then native suppression has already been dropped. This is the one
+   * case ordering cannot cover, so it is where the fallback genuinely earns its place.
+   */
+  const attachDspContextWatchdog = (ctx: AudioContext) => {
+    // Read through a function so TypeScript doesn't narrow `state` across the await —
+    // `resume()` mutates it, which narrowing can't see.
+    const stateOf = (): AudioContextState => ctx.state;
+
+    ctx.onstatechange = async () => {
+      if (ctx !== dspContextRef.current) return;   // stale context from a previous chain
+      if (stateOf() === "running") return;
+      if (stateOf() === "closed") return;          // ordinary teardown
+
+      dspLog.warn(`rnnoise: context ${stateOf()} — attempting resume`);
+      try {
+        await ctx.resume();
+        if (stateOf() === "running") {
+          dspLog.info("rnnoise: context resumed, chain intact");
+          return;
+        }
+      } catch { /* fall through to the fallback */ }
+
+      dspLog.error("rnnoise: LOST — context could not be resumed");
+      const raw = rawStreamRef.current;
+      const restored = raw ? await enableNativeNoiseSuppressionFallback(raw) : false;
+      setAudioDspStatus({
+        rnnoise: restored ? "fallback-native" : "failed",
+        nativeSuppression: restored,
+      });
+    };
+  };
+
+  /**
+   * Samples input vs output peak once, a few seconds in. This is the only signal that
+   * proves audio is *flowing* rather than merely wired up — a silent chain and a
+   * healthy one are indistinguishable in every other log line.
+   *
+   * Deliberately uses its own throwaway AudioContext per stream rather than tapping
+   * `dspContextRef.current` — the same pattern `attachSpeakerAnalyser` already uses
+   * for the speaking indicator below. A first version reused the live DSP context to
+   * add a second `MediaStreamAudioSourceNode` onto a track already wired into that
+   * context's graph, which read as permanent silence — Chromium does not reliably fan
+   * a track out to a source node created after the fact in the same context. A fresh,
+   * dedicated context per tap sidesteps that entirely and matches the codebase's own
+   * proven approach instead of inventing a second, less reliable one.
+   */
+  const scheduleSignalCheck = (rawStream: MediaStream, processedStream: MediaStream) => {
+    signalCheckTimerRef.current = window.setTimeout(async () => {
+      signalCheckTimerRef.current = null;
+
+      // An AnalyserNode reads all-zero if sampled the instant it's connected — its
+      // internal buffer needs at least one real processing block of audio to have
+      // flowed through it first. Sampling repeatedly over a short window and taking
+      // the max avoids reporting a false "-inf" on a perfectly healthy, just-quiet
+      // moment of speech.
+      // Reports *why* a side reads silent, not just that it does — a muted track, a
+      // dead track, and genuine silence on a live track all look identical as a bare
+      // number, and told apart it's the difference between "as expected" and "a bug."
+      const peakOf = async (
+        stream: MediaStream,
+      ): Promise<{ peak: number; state: string }> => {
+        const track = stream.getAudioTracks()[0];
+        if (!track) return { peak: 0, state: "no-track" };
+        if (!track.enabled) return { peak: 0, state: "disabled(muted)" };
+        if (track.readyState !== "live") return { peak: 0, state: track.readyState };
+
+        const tapCtx = new AudioContext();
+        try {
+          if (tapCtx.state === "suspended") await tapCtx.resume();
+          const node = tapCtx.createMediaStreamSource(stream);
+          const analyser = tapCtx.createAnalyser();
+          analyser.fftSize = 512;
+          node.connect(analyser);
+          const buf = new Uint8Array(analyser.fftSize);
+
+          // Time-domain, not frequency-domain: this mirrors `attachSpeakerAnalyser`'s
+          // speaking-detector below (the one proven analyser tap in this file) exactly.
+          // getByteFrequencyData depends on the analyser's minDecibels/maxDecibels
+          // range and heavier default smoothing; two independent attempts using it
+          // here both read permanent silence on a genuinely live, speaking mic.
+          // getByteTimeDomainData is a direct waveform read, immune to both.
+          let peak = 0;
+          for (let sample = 0; sample < 4; sample++) {
+            await new Promise((r) => window.setTimeout(r, 50));
+            analyser.getByteTimeDomainData(buf);
+            for (const v of buf) {
+              const amplitude = Math.abs(v - 128) / 128;
+              if (amplitude > peak) peak = amplitude;
+            }
+          }
+          return { peak, state: "live" };
+        } finally {
+          tapCtx.close().catch(() => {});
+        }
+      };
+
+      // `peak` is already a 0..1 amplitude ratio (time-domain), not a 0..255 byte
+      // magnitude — no /255 normalization needed here, unlike a frequency-domain read.
+      const toDb = (peak: number) => (peak === 0 ? "-inf" : `${Math.round(20 * Math.log10(peak))}`);
+      const [input, output] = await Promise.all([peakOf(rawStream), peakOf(processedStream)]);
+      dspLog.info(
+        `signal check (5s) — input ${toDb(input.peak)}dB [${input.state}], ` +
+          `output ${toDb(output.peak)}dB [${output.state}]`,
+      );
+    }, 5000);
+  };
+
+interface DspChainResult {
+  stream: MediaStream;
+  ctx: AudioContext | null;
+  cleanupRnnoise: (() => void) | null;
+  cleanupVoice: (() => void) | null;
+  rnnoise: DspStatus;
+  voiceEnhancement: DspStatus;
+  nativeSuppression: boolean;
+  sampleRate: number;
+  channelCount: number;
+}
+
+/**
+ * Builds the outgoing audio chain on top of `rawStream`. Deliberately writes to NO
+ * shared ref or store — it only constructs local resources and reports what it built.
+ *
+ * Why: React StrictMode double-invokes the acquisition effect in dev, so two calls to
+ * this function can be in flight at once. If this function committed straight to
+ * `dspContextRef`/the cleanup refs/`audioDspStatus` as it went, whichever run finished
+ * first would have its live AudioContext closed out from under it by the second run's
+ * `teardownDspChain()`, and whichever finished last would win regardless of which one
+ * was actually still wanted — exactly the "wasm loaded twice, context closed mid-setup,
+ * wrong final status" failure this comment is here to prevent a regression of. The
+ * caller commits the result via `commitDspChain` only after confirming, via the
+ * generation counter, that no newer call has started since.
+ */
+const buildDspChain = async (
+  rawStream: MediaStream,
+  prefs: { noiseCancellation: boolean; voiceEnhancement: boolean },
+): Promise<DspChainResult> => {
+  const settings = rawStream.getAudioTracks()[0]?.getSettings();
+  dspLog.info(
+    `mic granted — ${settings?.sampleRate ?? "?"}Hz ${settings?.channelCount ?? "?"}ch ` +
+      `native-ns=${settings?.noiseSuppression ?? "?"} aec=${settings?.echoCancellation ?? "?"} ` +
+      `agc=${settings?.autoGainControl ?? "?"}`,
+  );
+
+  let stream = rawStream;
+  let rnnoise: DspStatus = "disabled";
+  let eq: DspStatus = "disabled";
+  let cleanupRnnoise: (() => void) | null = null;
+  let cleanupVoice: (() => void) | null = null;
+
+  const ctx = (prefs.noiseCancellation || prefs.voiceEnhancement)
+    ? new AudioContext({ sampleRate: 48000 })
+    : null;
+
+  if (prefs.noiseCancellation && ctx) {
+    const result = await applyRnnoiseToStream(stream, ctx);
+    stream = result.stream;
+    cleanupRnnoise = result.cleanup;
+    rnnoise = result.status;
+  }
+
+  // Normally the acquisition constraint already turned native suppression off (that is
+  // the only point Chrome honours it), so there is nothing to do here — checking first
+  // avoids a redundant applyConstraints call that Chrome ignores and that would log a
+  // misleading "KEPT ON" warning about a state that was never on.
+  //
+  // The live drop below still matters for the mid-call toggle turning RNNoise back ON,
+  // where re-acquiring would drop the mic, and for browsers that do honour live changes.
+  if (rnnoise === "active" && readsNativeNoiseSuppression(rawStream)) {
+    await dropNativeNoiseSuppression(rawStream);
+  } else if (rnnoise !== "active" && prefs.noiseCancellation) {
+    dspLog.warn("native-ns: kept on — rnnoise never confirmed");
+  }
+
+  if (prefs.voiceEnhancement && ctx) {
+    const result = await applyVoiceEnhancementToStream(stream, ctx);
+    stream = result.stream;
+    cleanupVoice = result.cleanup;
+    eq = result.status;
+  }
+
+  return {
+    stream,
+    ctx,
+    cleanupRnnoise,
+    cleanupVoice,
+    rnnoise,
+    voiceEnhancement: eq,
+    nativeSuppression: readsNativeNoiseSuppression(rawStream),
+    sampleRate: settings?.sampleRate ?? 48000,
+    channelCount: settings?.channelCount ?? 1,
+  };
+};
+
+  /** Discards a build that lost the race — releases only what it created itself, never
+   * touching a shared ref, since a newer build may already own them. */
+  const discardStaleDspChain = (built: DspChainResult) => {
+    dspLog.warn("toggle/acquire: superseded by a newer run — discarding");
+    built.cleanupRnnoise?.();
+    built.cleanupVoice?.();
+    built.ctx?.close().catch(() => {});
+    built.stream.getAudioTracks().forEach((t) => t.stop());
+  };
+
+  /** Writes a winning build's result into the shared refs and status store. Only ever
+   * called after confirming, via `dspRunIdRef`, that no newer build has started since. */
+  const commitDspChain = (built: DspChainResult, rawStream: MediaStream) => {
+    dspContextRef.current = built.ctx;
+    rnnoiseCleanupRef.current = built.cleanupRnnoise;
+    enhanceCleanupRef.current = built.cleanupVoice;
+    if (built.ctx) attachDspContextWatchdog(built.ctx);
+
+    setAudioDspStatus({
+      rnnoise: built.rnnoise,
+      voiceEnhancement: built.voiceEnhancement,
+      nativeSuppression: built.nativeSuppression,
+    });
+    logPipelineSummary(
+      {
+        rnnoise: built.rnnoise,
+        voiceEnhancement: built.voiceEnhancement,
+        nativeSuppression: built.nativeSuppression,
+        updatedAt: Date.now(),
+      },
+      built.sampleRate,
+      built.channelCount,
+    );
+    scheduleSignalCheck(rawStream, built.stream);
+  };
+
+  /**
+   * Rebuilds the DSP chain mid-call from the retained raw stream — no second
+   * `getUserMedia`, so the mic never drops and no permission prompt reappears.
+   *
+   * Before this existed the in-session settings dialog discarded its result entirely,
+   * so toggling noise cancellation during a call did nothing at all.
+   */
+  const reapplyAudioDsp = async (prefs: {
+    noiseCancellation: boolean;
+    voiceEnhancement: boolean;
+  }) => {
+    const raw = rawStreamRef.current;
+    if (!raw) return;
+
+    const runId = ++dspRunIdRef.current;
+
+    dspLog.info(
+      `toggle: rnnoise=${prefs.noiseCancellation ? "on" : "off"} ` +
+        `eq=${prefs.voiceEnhancement ? "on" : "off"} — rebuilding from retained raw stream`,
+    );
+
+    teardownDspChain();
+
+    // Turning RNNoise off leaves this stream with no suppression at all, because it was
+    // acquired with native suppression off on the assumption RNNoise would carry it.
+    // Try to restore it live first — Chrome ignores that, so fall back to a full
+    // re-acquire, which is the only thing Chrome honours. Accepts a brief mic re-grab as
+    // the cost of not leaving the user unprotected.
+    if (!prefs.noiseCancellation && !readsNativeNoiseSuppression(raw)) {
+      const restored = await enableNativeNoiseSuppressionFallback(raw);
+      if (!restored) {
+        dspLog.warn("toggle: live restore refused — re-acquiring mic to regain suppression");
+        raw.getTracks().forEach((t) => t.stop());
+        const reacquired = await navigator.mediaDevices.getUserMedia({
+          video: false,
+          audio: buildAudioConstraint({ micDeviceId, forceNativeSuppression: true }),
+        });
+        if (runId !== dspRunIdRef.current) {
+          reacquired.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        // Preserve the existing video track — this re-grab is audio-only, so the camera
+        // is untouched and must not be dropped from the outgoing stream.
+        const video = localStreamRef.current?.getVideoTracks() ?? [];
+        const merged = new MediaStream([...video, ...reacquired.getAudioTracks()]);
+        rawStreamRef.current = merged;
+        const rebuilt = await buildDspChain(merged, prefs);
+        if (runId !== dspRunIdRef.current) {
+          discardStaleDspChain(rebuilt);
+          return;
+        }
+        commitDspChain(rebuilt, merged);
+        localStreamRef.current = rebuilt.stream;
+        replaceAudioTrackInPeers(rebuilt.stream.getAudioTracks()[0] ?? null);
+        attachSpeakerAnalyser("__local__", rebuilt.stream);
+        dspLog.info("toggle: re-acquired with native suppression on");
+        return;
+      }
+    }
+
+    const built = await buildDspChain(raw, prefs);
+
+    if (runId !== dspRunIdRef.current) {
+      discardStaleDspChain(built);
+      return;
+    }
+    commitDspChain(built, raw);
+    const stream = built.stream;
+
+    const previous = localStreamRef.current;
+    localStreamRef.current = stream;
+
+    const audioTrack = stream.getAudioTracks()[0] ?? null;
+    replaceAudioTrackInPeers(audioTrack);
+    attachSpeakerAnalyser("__local__", stream);
+
+    // Stop only the superseded processed tracks — never the raw capture, which the
+    // next rebuild still needs.
+    if (previous && previous !== stream && previous !== raw) {
+      previous.getAudioTracks().forEach((t) => { if (t !== audioTrack) t.stop(); });
+    }
+
+    const senderCount = Object.values(peerRef.current?.connections ?? {})
+      .reduce<number>((n, conns) => n + (conns as unknown[]).length, 0);
+    dspLog.info(`toggle: track swapped in ${senderCount} peer sender(s), analyser reattached`);
   };
 
   const startScreenShare = async (withAudio: boolean) => {
@@ -1017,18 +1375,17 @@ const VideoChat: React.FC<VideoChatProps> = ({
       const videoConstraint = audioOnlyMode
         ? false
         : cameraDeviceId ? { deviceId: { ideal: cameraDeviceId } } : true;
-      const audioConstraint: MediaTrackConstraints = {
-        ...(micDeviceId ? { deviceId: { ideal: micDeviceId } } : {}),
-        echoCancellation: true,
-        autoGainControl: true,
-        noiseSuppression: !noiseCancellation,
-      };
+      // Native suppression is requested OFF when RNNoise is wanted and the environment
+      // looks capable — Chrome only honours this constraint at acquisition time, and
+      // leaving it on meant both suppressors stacked (audibly worse voice). If RNNoise
+      // then fails anyway, the .then() below re-acquires with suppression forced on, so
+      // "neither suppressor running" is still unreachable. See buildAudioConstraint.
+      const audioConstraint = buildAudioConstraint({ micDeviceId, noiseCancellation });
 
       acquireWithRecovery({
         constraints: { video: videoConstraint, audio: audioConstraint },
         closeAudioContexts: () => {
-          rnnoiseCleanupRef.current?.(); rnnoiseCleanupRef.current = null;
-          enhanceCleanupRef.current?.(); enhanceCleanupRef.current = null;
+          teardownDspChain();
         },
         buildSnapshot: (): RecoverySnapshot => ({
           version: 1,
@@ -1041,19 +1398,66 @@ const VideoChat: React.FC<VideoChatProps> = ({
         }),
       })
         .then(async (rawStream) => {
+          // Generation guard: React StrictMode double-invokes this effect in dev, so
+          // two acquisitions can be in flight together. Whichever finishes last wins;
+          // the other discards its own work below instead of corrupting shared state.
+          const runId = ++dspRunIdRef.current;
           rawStreamRef.current = rawStream;
-          rnnoiseCleanupRef.current?.(); rnnoiseCleanupRef.current = null;
-          enhanceCleanupRef.current?.(); enhanceCleanupRef.current = null;
+          teardownDspChain();
 
-          let stream = rawStream;
-          if (noiseCancellation) {
-            const { stream: processed, cleanup } = await applyRnnoiseToStream(rawStream);
-            stream = processed; rnnoiseCleanupRef.current = cleanup;
+          const built = await buildDspChain(rawStream, {
+            noiseCancellation,
+            voiceEnhancement,
+          });
+
+          if (runId !== dspRunIdRef.current) {
+            discardStaleDspChain(built);
+            // This run's own camera/mic grab is orphaned once a newer run has taken
+            // over rawStreamRef — release the hardware rather than leak it.
+            if (rawStreamRef.current !== rawStream) {
+              rawStream.getTracks().forEach((t) => t.stop());
+            }
+            return;
           }
-          if (voiceEnhancement) {
-            const { stream: enhanced, cleanup } = await applyVoiceEnhancementToStream(stream);
-            stream = enhanced; enhanceCleanupRef.current = cleanup;
+          // We acquired with native suppression OFF betting RNNoise would start. If that
+          // bet lost, this stream has no suppression of any kind — the exact unsafe state
+          // this whole ticket exists to prevent. Chrome won't let us switch it back on a
+          // live track, so re-acquire with it forced on. Rare path: the capability check
+          // already passed, so this only fires on a genuine runtime failure (blocked
+          // worklet fetch, WASM error).
+          let active = built;
+          let activeRaw = rawStream;
+
+          if (noiseCancellation && built.rnnoise !== "active" && !built.nativeSuppression) {
+            dspLog.warn("re-acquiring mic with native suppression forced on — rnnoise failed");
+            discardStaleDspChain(built);
+            rawStream.getTracks().forEach((t) => t.stop());
+            const retryId = ++dspRunIdRef.current;
+            const retryStream = await navigator.mediaDevices.getUserMedia({
+              video: videoConstraint,
+              audio: buildAudioConstraint({ micDeviceId, forceNativeSuppression: true }),
+            });
+            if (retryId !== dspRunIdRef.current) {
+              retryStream.getTracks().forEach((t) => t.stop());
+              return;
+            }
+            rawStreamRef.current = retryStream;
+            // voiceEnhancement only — RNNoise is known broken in this session, and
+            // retrying it would just fail again and re-enter this branch.
+            const retryBuilt = await buildDspChain(retryStream, {
+              noiseCancellation: false,
+              voiceEnhancement,
+            });
+            if (retryId !== dspRunIdRef.current) {
+              discardStaleDspChain(retryBuilt);
+              return;
+            }
+            active = retryBuilt;
+            activeRaw = retryStream;
           }
+
+          commitDspChain(active, activeRaw);
+          const stream = active.stream;
 
           const existing = localStreamRef.current;
           if (existing && existing !== stream) existing.getTracks().forEach((t) => t.stop());
@@ -1110,10 +1514,15 @@ const VideoChat: React.FC<VideoChatProps> = ({
       document.removeEventListener("visibilitychange", onVisibilityChange);
       connectPresenceRef.current = null;
       intentionalCloseRef.current = true;
+      // Invalidates any acquisition/toggle still in flight (StrictMode's phantom
+      // remount or a genuine unmount) so it self-cleans on resolution instead of
+      // committing to refs belonging to a torn-down (or already-replaced) instance.
+      dspRunIdRef.current += 1;
       screenTrackRef.current?.stop(); screenTrackRef.current = null;
       cameraStreamRef.current = null;
-      enhanceCleanupRef.current?.(); enhanceCleanupRef.current = null;
-      rnnoiseCleanupRef.current?.(); rnnoiseCleanupRef.current = null;
+      // Routes through the shared teardown so the DSP AudioContext is closed too —
+      // calling the stage cleanups alone would leak it now that both stages share one.
+      teardownDspChain();
       rawStreamRef.current?.getTracks().forEach((t) => t.stop());
       rawStreamRef.current = null;
       stopAllLocalMediaTracks();
@@ -1525,6 +1934,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
             </IconButton>
           </Tooltip>
 
+          {/* Only renders when the audio chain is degraded — see the component. */}
+          <AudioDspStatusIndicator />
+
           <Tooltip title={isCameraOff ? "Turn camera on" : "Turn camera off"}>
             <IconButton onClick={toggleCamera} size="medium" sx={{ color: isCameraOff ? "error.main" : "text.primary", bgcolor: isCameraOff ? "error.light" : "grey.100", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isCameraOff ? "error.light" : "grey.200" } }}>
               {isCameraOff ? <VideocamOffIcon /> : <VideocamIcon />}
@@ -1649,7 +2061,27 @@ const VideoChat: React.FC<VideoChatProps> = ({
         open={showSettings}
         initialCameraId={cameraDeviceId}
         initialMicId={micDeviceId}
-        onClose={() => setShowSettings(false)}
+        // Seeded from the live prefs — previously omitted, so the dialog always showed
+        // both stages as enabled regardless of how the call was actually running.
+        initialNoiseCancel={noiseCancellation}
+        initialVoiceEnhance={voiceEnhancement}
+        onClose={(selected) => {
+          setShowSettings(false);
+          const changed =
+            selected.noiseCancel !== noiseCancellation ||
+            selected.voiceEnhance !== voiceEnhancement;
+          if (!changed) return;
+          // SessionPage owns these prefs; report up rather than shadowing in local
+          // state, which would desync on the `key={sessionRetryKey}` remount.
+          onAudioPrefsChange?.({
+            noiseCancellation: selected.noiseCancel,
+            voiceEnhancement: selected.voiceEnhance,
+          });
+          void reapplyAudioDsp({
+            noiseCancellation: selected.noiseCancel,
+            voiceEnhancement: selected.voiceEnhance,
+          });
+        }}
       />
         </>
       )}

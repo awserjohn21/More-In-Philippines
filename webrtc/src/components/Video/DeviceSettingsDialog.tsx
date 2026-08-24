@@ -24,6 +24,9 @@ import StopIcon from "@mui/icons-material/Stop";
 import VolumeUpIcon from "@mui/icons-material/VolumeUp";
 import { applyRnnoiseToStream } from "../Utils/NoiseSuppression";
 import { applyVoiceEnhancementToStream } from "../Utils/VoiceEnhancement";
+import { buildAudioConstraint } from "../Utils/buildAudioConstraint";
+import { DspStatus } from "../Utils/AudioDspTypes";
+import { dropNativeNoiseSuppression, readsNativeNoiseSuppression } from "../Utils/AudioDspFallback";
 import { useCallTypes } from "../States/GlobalTypes";
 
 interface DeviceSettingsDialogProps {
@@ -197,13 +200,9 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
 
     try {
       const videoConstraint = cameraId ? { deviceId: { ideal: cameraId } } : true;
-      const audioConstraint: MediaTrackConstraints = {
-        ...(micId ? { deviceId: { ideal: micId } } : {}),
-        // Echo cancellation and AGC always on — RNNoise replaces noiseSuppression when enabled.
-        echoCancellation: true,
-        autoGainControl: true,
-        noiseSuppression: !noiseSuppress,
-      };
+      // Shared builder: native suppression is requested ON and only dropped once
+      // RNNoise confirms it is running (below), matching the live call's ordering.
+      const audioConstraint = buildAudioConstraint({ micDeviceId: micId });
 
       const rawStream = await navigator.mediaDevices.getUserMedia({
         video: videoConstraint,
@@ -211,16 +210,32 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
       });
 
       let stream = rawStream;
+      let rnnoiseStatus: DspStatus = "disabled";
+      let eqStatus: DspStatus = "disabled";
       if (noiseSuppress) {
-        const { stream: processed, cleanup } = await applyRnnoiseToStream(rawStream);
-        stream = processed;
-        rnnoiseCleanupRef.current = cleanup;
+        const result = await applyRnnoiseToStream(rawStream);
+        stream = result.stream;
+        rnnoiseCleanupRef.current = result.cleanup;
+        rnnoiseStatus = result.status;
+      }
+      // Same ordering rule as the live call: drop the browser's suppression only once
+      // RNNoise is confirmed, so a failure here leaves the preview still filtered.
+      if (rnnoiseStatus === "active") {
+        await dropNativeNoiseSuppression(rawStream);
       }
       if (enhanceVoice) {
-        const { stream: enhanced, cleanup } = await applyVoiceEnhancementToStream(stream);
-        stream = enhanced;
-        enhanceCleanupRef.current = cleanup;
+        const result = await applyVoiceEnhancementToStream(stream);
+        stream = result.stream;
+        enhanceCleanupRef.current = result.cleanup;
+        eqStatus = result.status;
       }
+      // Preview-only: no peer connections here, so this reports what the *preview*
+      // is doing and is overwritten by the live chain when the call rebuilds.
+      useCallTypes.getState().setAudioDspStatus({
+        rnnoise: rnnoiseStatus,
+        voiceEnhancement: eqStatus,
+        nativeSuppression: readsNativeNoiseSuppression(rawStream),
+      });
 
       previewStreamRef.current = stream;
 

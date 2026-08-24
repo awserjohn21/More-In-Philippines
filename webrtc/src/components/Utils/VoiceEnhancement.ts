@@ -1,45 +1,69 @@
+import { DspResult, dspLog } from "./AudioDspTypes";
+
 /**
  * Voice enhancement — broadcaster-style DSP chain:
- *   high-pass → warmth EQ → presence EQ → compressor → make-up gain.
+ *   high-pass → warmth EQ → presence EQ → compressor → make-up gain → air shelf.
  *
  * Mirrors the voice processing applied by Google Meet, Teams, and Zoom on top of
  * noise removal. Built entirely from Web Audio API primitives, so no WASM and
  * negligible CPU cost.
+ *
+ * Note there is no "fallback" for this stage and there cannot be: the browser exposes
+ * no native EQ or compressor to fall back to (unlike noise suppression). A failure
+ * here means the stage is skipped — the contract is that it must never be skipped
+ * *silently*, which is what the `DspResult` status and the log lines below provide.
  */
 
-interface VoiceEnhancementResult {
-  stream: MediaStream;
-  cleanup: () => void;
-}
+const HPF_HZ = 110;
+const PRESENCE_HZ = 3000;
+const PRESENCE_GAIN_DB = 3;
+const COMP_THRESHOLD_DB = -24;
+const COMP_RATIO = 3;
+
+const passthrough = (
+  stream: MediaStream,
+  status: DspResult["status"],
+  reason?: string,
+): DspResult => ({ stream, cleanup: () => {}, status, reason });
 
 /**
  * Applies the voice DSP chain to the audio track of `inputStream`.
- * Returns a new MediaStream combining the original video track(s) with a processed audio track.
- * Falls back to the original stream if the Web Audio API is unavailable.
+ *
+ * `sharedContext` lets this run in the same AudioContext as `NoiseSuppression`
+ * instead of chaining a second graph. When omitted, a 48 kHz context is created and
+ * owned by the returned `cleanup`.
  */
 export const applyVoiceEnhancementToStream = async (
-  inputStream: MediaStream
-): Promise<VoiceEnhancementResult> => {
+  inputStream: MediaStream,
+  sharedContext?: AudioContext,
+): Promise<DspResult> => {
   if (typeof AudioContext === "undefined") {
-    return { stream: inputStream, cleanup: () => {} };
+    const reason = "Web Audio API unavailable in this browser";
+    dspLog.warn(`voice-eq: UNAVAILABLE — ${reason}`);
+    return passthrough(inputStream, "unsupported", reason);
   }
 
   const audioTracks = inputStream.getAudioTracks();
   if (audioTracks.length === 0) {
-    return { stream: inputStream, cleanup: () => {} };
+    const reason = "stream carries no audio track";
+    dspLog.warn(`voice-eq: UNAVAILABLE — ${reason}`);
+    return passthrough(inputStream, "unsupported", reason);
   }
 
+  let ctx: AudioContext | undefined;
+  const ownsContext = !sharedContext;
+
   try {
-    const ctx = new AudioContext({ sampleRate: 48000 });
+    ctx = sharedContext ?? new AudioContext({ sampleRate: 48000 });
     // AudioContext may start suspended in async callbacks — resume before processing.
     await ctx.resume();
     const audioOnlyStream = new MediaStream(audioTracks);
     const source = ctx.createMediaStreamSource(audioOnlyStream);
 
-    // 1. High-pass — strip rumble below 85 Hz.
+    // 1. High-pass — strip rumble.
     const hpf = ctx.createBiquadFilter();
     hpf.type = "highpass";
-    hpf.frequency.value = 110;
+    hpf.frequency.value = HPF_HZ;
     hpf.Q.value = 0.7;
 
     // 2. Warmth — gentle peak around 200 Hz.
@@ -52,15 +76,15 @@ export const applyVoiceEnhancementToStream = async (
     // 3. Presence — clarity peak around 3 kHz.
     const presence = ctx.createBiquadFilter();
     presence.type = "peaking";
-    presence.frequency.value = 3000;
+    presence.frequency.value = PRESENCE_HZ;
     presence.Q.value = 1.0;
-    presence.gain.value = 3;
+    presence.gain.value = PRESENCE_GAIN_DB;
 
     // 4. Compressor — even out levels.
     const compressor = ctx.createDynamicsCompressor();
-    compressor.threshold.value = -24;
+    compressor.threshold.value = COMP_THRESHOLD_DB;
     compressor.knee.value = 30;
-    compressor.ratio.value = 3;
+    compressor.ratio.value = COMP_RATIO;
     compressor.attack.value = 0.008;
     compressor.release.value = 0.12;
 
@@ -97,13 +121,20 @@ export const applyVoiceEnhancementToStream = async (
       try { compressor.disconnect(); } catch { /* noop */ }
       try { makeUp.disconnect(); } catch { /* noop */ }
       try { air.disconnect(); } catch { /* noop */ }
-      ctx.close().catch(() => {});
+      // Only tear down a context we created — a shared one outlives this stage.
+      if (ownsContext) ctx?.close().catch(() => {});
       dest.stream.getTracks().forEach((t) => t.stop());
     };
 
-    return { stream: processedStream, cleanup };
+    dspLog.info(
+      `voice-eq: active — hpf=${HPF_HZ}Hz presence=+${PRESENCE_GAIN_DB}dB@${PRESENCE_HZ / 1000}kHz ` +
+        `comp=${COMP_RATIO}:1@${COMP_THRESHOLD_DB}dB`,
+    );
+    return { stream: processedStream, cleanup, status: "active" };
   } catch (err) {
-    console.warn("Voice enhancement setup failed, falling back to raw stream:", err);
-    return { stream: inputStream, cleanup: () => {} };
+    const reason = err instanceof Error ? err.message : String(err);
+    dspLog.error(`voice-eq: FAILED — ${reason}`);
+    if (ownsContext) ctx?.close().catch(() => {});
+    return passthrough(inputStream, "failed", reason);
   }
 };

@@ -491,6 +491,12 @@ function SessionPage() {
                 micDeviceId={selectedMicId}
                 noiseCancellation={noiseCancellation}
                 voiceEnhancement={voiceEnhancement}
+                // Keeps this component the single owner of the audio prefs when they
+                // are changed from the in-call settings dialog.
+                onAudioPrefsChange={({ noiseCancellation: nc, voiceEnhancement: ve }) => {
+                  setNoiseCancellation(nc);
+                  setVoiceEnhancement(ve);
+                }}
                 role={role}
                 onLobbyStateChange={role !== "admin" ? (state) => {
                   setClientLobbyState(state);
