@@ -1,0 +1,171 @@
+import { openInbox, type Inbox } from "./mlsTransport";
+import type { MlsSession } from "./mlsEngine";
+
+/**
+ * mlsInboxShared — one real relay inbox per logged-in user, shared across every
+ * open MLS conversation (1:1 DM socket or pairwise room-chat line).
+ *
+ * `openInbox` (mlsTransport.ts) has no concept of "which conversation" a message
+ * belongs to — before this module existed, `MlsChatSocket` called it once per
+ * socket, which was harmless while only one conversation was ever open at a
+ * time (the existing 1:1 DM feature). Pairwise room-chat fan-out opens several
+ * conversations concurrently for one person, and with N independent inboxes
+ * each re-subscribing to and re-decrypting EVERY group's messages, that causes
+ * cross-talk (a message meant for one line reaching another) and duplicate
+ * decrypt attempts (the same relay event processed N times, which fails on
+ * mdk-core's forward-secret ratchet the second time). This module fixes both
+ * by calling `openInbox` exactly once per user and routing each incoming
+ * message to the one listener registered for its actual group.
+ */
+
+const log = (...args: unknown[]) => console.debug("[room-chat]", ...args);
+
+const short = (hex: string) => (hex.length > 10 ? `${hex.slice(0, 8)}…` : hex);
+
+export interface GroupListenerHandlers {
+  onMessage?: (msg: { id: string; sender: string; content: string; createdAt: number }) => void;
+  onError?: (code: string) => void;
+}
+
+export interface WelcomeListenerHandlers {
+  onGroupJoined?: (info: { mlsGroupId: string }) => void;
+  onError?: (code: string) => void;
+}
+
+export interface SharedInbox {
+  /** Register interest in one group's decrypted messages. Returns an unregister fn. */
+  registerGroupListener(mlsGroupId: string, handlers: GroupListenerHandlers): () => void;
+  /** Register interest in "a new group was joined via welcome". Every registered
+   * listener is notified for every welcome — since the underlying join only
+   * ever runs once regardless of listener count, callers must check group
+   * membership themselves (mirroring `findExistingGroupWithPeer`) to decide
+   * whether a given welcome is actually theirs. Returns an unregister fn. */
+  registerWelcomeListener(handlers: WelcomeListenerHandlers): () => void;
+  /** Re-scan the engine's groups and (re)build the nostrGroupId→mlsGroupId map
+   * used for message routing. Call after creating/joining a group. */
+  refresh(): Promise<void>;
+}
+
+interface SharedInboxEntry {
+  inbox: Inbox;
+  session: MlsSession;
+  groupListeners: Map<string, GroupListenerHandlers>;
+  welcomeListeners: Set<WelcomeListenerHandlers>;
+  nostrToMls: Map<string, string>;
+  refCount: number;
+}
+
+let entry: SharedInboxEntry | null = null;
+let entryOwnPubkeyHex: string | null = null;
+
+async function buildGroupMap(session: MlsSession): Promise<Map<string, string>> {
+  const groups = await session.getGroups();
+  const map = new Map<string, string>();
+  for (const g of groups) map.set(g.nostrGroupId, g.mlsGroupId);
+  return map;
+}
+
+function teardownIfUnused(target: SharedInboxEntry): void {
+  if (target.refCount > 0) return;
+  target.inbox.close();
+  if (entry === target) {
+    entry = null;
+    entryOwnPubkeyHex = null;
+  }
+}
+
+/**
+ * Returns the shared inbox for `ownPubkeyHex`, creating it on first call for
+ * this identity. Subsequent calls (one per conversation the user opens) reuse
+ * the same underlying relay subscriptions.
+ */
+export function getSharedInbox(
+  session: MlsSession,
+  ownPubkeyHex: string,
+  ownSecretKey: Uint8Array,
+  relays: string[],
+): SharedInbox {
+  if (!entry || entryOwnPubkeyHex !== ownPubkeyHex) {
+    log(`shared inbox opened for own pubkey ${short(ownPubkeyHex)}`);
+    const newEntry: SharedInboxEntry = {
+      // Assigned just below — openInbox is constructed with handlers that
+      // close over `newEntry`, so it must exist before the call.
+      inbox: null as unknown as Inbox,
+      session,
+      groupListeners: new Map(),
+      welcomeListeners: new Set(),
+      nostrToMls: new Map(),
+      refCount: 0,
+    };
+
+    newEntry.inbox = openInbox(session, ownPubkeyHex, ownSecretKey, relays, {
+      onMessage: (m, nostrGroupId) => {
+        const mlsGroupId = newEntry.nostrToMls.get(nostrGroupId);
+        log(`routing message: nostrGroupId=${short(nostrGroupId)} -> mlsGroupId=${mlsGroupId ? short(mlsGroupId) : "(unknown)"}`);
+        if (!mlsGroupId) {
+          log("message for unrecognized group dropped (no listener)");
+          return;
+        }
+        const listener = newEntry.groupListeners.get(mlsGroupId);
+        if (!listener) {
+          log(`message for unrecognized group ${short(mlsGroupId)} dropped (no listener)`);
+          return;
+        }
+        listener.onMessage?.(m);
+      },
+      onGroupJoined: (info) => {
+        log(`line open: group ${short(info.mlsGroupId)} (via welcome)`);
+        newEntry.welcomeListeners.forEach((l) => l.onGroupJoined?.(info));
+      },
+      onError: (code) => {
+        newEntry.welcomeListeners.forEach((l) => l.onError?.(code));
+        newEntry.groupListeners.forEach((l) => l.onError?.(code));
+      },
+    });
+
+    entry = newEntry;
+    entryOwnPubkeyHex = ownPubkeyHex;
+  }
+
+  const current = entry;
+
+  return {
+    registerGroupListener(mlsGroupId, handlers) {
+      current.groupListeners.set(mlsGroupId, handlers);
+      current.refCount += 1;
+      log(`listener registered for group ${short(mlsGroupId)}`);
+      let unregistered = false;
+      return () => {
+        if (unregistered) return;
+        unregistered = true;
+        current.groupListeners.delete(mlsGroupId);
+        current.refCount -= 1;
+        log(`listener unregistered for group ${short(mlsGroupId)}`);
+        teardownIfUnused(current);
+      };
+    },
+    registerWelcomeListener(handlers) {
+      current.welcomeListeners.add(handlers);
+      current.refCount += 1;
+      let unregistered = false;
+      return () => {
+        if (unregistered) return;
+        unregistered = true;
+        current.welcomeListeners.delete(handlers);
+        current.refCount -= 1;
+        teardownIfUnused(current);
+      };
+    },
+    async refresh() {
+      await current.inbox.refresh();
+      current.nostrToMls = await buildGroupMap(current.session);
+    },
+  };
+}
+
+/** Test/logout helper — drops the shared inbox so a fresh one is built next call. */
+export function resetSharedInbox(): void {
+  entry?.inbox.close();
+  entry = null;
+  entryOwnPubkeyHex = null;
+}

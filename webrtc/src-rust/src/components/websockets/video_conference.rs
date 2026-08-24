@@ -15,6 +15,17 @@ use crate::components::errors::ApiError;
 
 // Top-level imports and actor declarations stay the same
 
+/// A room member's display name plus their stable Nostr identity (npub), when known.
+///
+/// `npub` is an opaque, client-supplied pass-through — same trust model as
+/// `display_name` — used by the frontend to key pairwise room-chat MLS lines.
+/// It is never validated or persisted server-side.
+#[derive(Clone, Debug)]
+pub struct RoomParticipant {
+    pub display_name: String,
+    pub npub: Option<String>,
+}
+
 /// Actor that manages WebSocket sessions and room memberships.
 ///
 /// It maintains a map of peer IDs to their message recipients and tracks
@@ -22,8 +33,8 @@ use crate::components::errors::ApiError;
 pub struct WebSocketManager {
     /// Active WebSocket sessions mapped by peer ID.
     sessions: Arc<Mutex<HashMap<String, Recipient<WebRTCMessage>>>>,
-    /// Room memberships mapped by room ID and participant display name by peer ID.
-    rooms: Arc<Mutex<HashMap<String, HashMap<String, String>>>>,
+    /// Room memberships mapped by room ID, keyed by peer ID.
+    rooms: Arc<Mutex<HashMap<String, HashMap<String, RoomParticipant>>>>,
     /// Peers waiting in the lobby: peerId → (addr, displayName, room_id).
     pending: Arc<Mutex<HashMap<String, (Recipient<WebRTCMessage>, String, String)>>>,
     /// Host (admin/lawyer) peer ID per room. Used to detect host absence and authorize end-session.
@@ -57,6 +68,21 @@ const CLIENT_TIMEOUT: Duration = Duration::from_secs(45);
 
 fn parse_room_id(room_id: &str) -> Option<i32> {
     room_id.parse::<i32>().ok()
+}
+
+/// Splits a room snapshot into the two parallel maps the frontend expects on
+/// "room-participants": display names (existing contract, unchanged shape) and
+/// npubs (new, additive field consumed by pairwise room-chat MLS session setup).
+fn split_snapshot(
+    snapshot: &HashMap<String, RoomParticipant>,
+) -> (HashMap<String, String>, HashMap<String, Option<String>>) {
+    let mut names = HashMap::with_capacity(snapshot.len());
+    let mut npubs = HashMap::with_capacity(snapshot.len());
+    for (peer_id, participant) in snapshot {
+        names.insert(peer_id.clone(), participant.display_name.clone());
+        npubs.insert(peer_id.clone(), participant.npub.clone());
+    }
+    (names, npubs)
 }
 
 async fn adjust_room_presence(pool: PgPool, room_id: &str, delta: i32, source: &str) {
@@ -210,6 +236,9 @@ pub struct RegisterSession {
     pub display_name: String,
     /// Role of the joining peer ("admin" for lawyer, None for client).
     pub role: Option<String>,
+    /// Stable Nostr identity (npub) of the joining peer, if known — opaque
+    /// pass-through, not validated. Used by the frontend for pairwise room-chat.
+    pub npub: Option<String>,
 }
 
 /// Actix message: admin requests to end the session for all participants.
@@ -294,11 +323,11 @@ impl Handler<RegisterSession> for WebSocketManager {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
 
         // Get existing peers BEFORE adding the new user
-        let existing_peers: Vec<(String, String)> = rooms
+        let existing_peers: Vec<(String, RoomParticipant)> = rooms
             .get(&msg.room_id)
             .map(|room| {
                 room.iter()
-                    .map(|(peer_id, display_name)| (peer_id.clone(), display_name.clone()))
+                    .map(|(peer_id, participant)| (peer_id.clone(), participant.clone()))
                     .collect()
             })
             .unwrap_or_default();
@@ -333,7 +362,13 @@ impl Handler<RegisterSession> for WebSocketManager {
         // Only increment the DB counter for genuinely new peers — re-registrations from
         // the client retry timer must not inflate user_count.
         let is_new_peer = room
-            .insert(msg.id.clone(), msg.display_name.clone())
+            .insert(
+                msg.id.clone(),
+                RoomParticipant {
+                    display_name: msg.display_name.clone(),
+                    npub: msg.npub.clone(),
+                },
+            )
             .is_none();
         let room_snapshot = room.clone();
 
@@ -413,9 +448,13 @@ impl Handler<RegisterSession> for WebSocketManager {
         // 1. Notify existing peers about the NEW user (and host-joined if admin)
         for (peer_id, _) in existing_peers.iter() {
             if let Some(addr) = sessions.get(peer_id) {
-                let content =
-                    json!({ "type": "new-user", "from": msg.id, "displayName": msg.display_name })
-                        .to_string();
+                let content = json!({
+                    "type": "new-user",
+                    "from": msg.id,
+                    "displayName": msg.display_name,
+                    "npub": msg.npub,
+                })
+                .to_string();
                 let _ = addr.try_send(WebRTCMessage {
                     from: msg.id.clone(),
                     to: Some(peer_id.clone()),
@@ -441,10 +480,14 @@ impl Handler<RegisterSession> for WebSocketManager {
         }
 
         // 2. Notify the NEW user about all EXISTING peers
-        for (peer_id, display_name) in existing_peers.iter() {
-            let content =
-                json!({ "type": "new-user", "from": peer_id, "displayName": display_name })
-                    .to_string();
+        for (peer_id, participant) in existing_peers.iter() {
+            let content = json!({
+                "type": "new-user",
+                "from": peer_id,
+                "displayName": participant.display_name,
+                "npub": participant.npub,
+            })
+            .to_string();
             let _ = msg.addr.try_send(WebRTCMessage {
                 from: peer_id.clone(),
                 to: Some(msg.id.clone()),
@@ -467,11 +510,13 @@ impl Handler<RegisterSession> for WebSocketManager {
         }
 
         // 3. Send authoritative room snapshot to every member to self-heal missed incremental events.
+        let (snapshot_names, snapshot_npubs) = split_snapshot(&room_snapshot);
         for peer_id in room_snapshot.keys() {
             if let Some(addr) = sessions.get(peer_id) {
                 let content = json!({
                     "type": "room-participants",
-                    "participants": room_snapshot.clone(),
+                    "participants": snapshot_names.clone(),
+                    "participantNpubs": snapshot_npubs.clone(),
                 })
                 .to_string();
                 let _ = addr.try_send(WebRTCMessage {
@@ -576,18 +621,19 @@ impl Handler<UnregisterSession> for WebSocketManager {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
 
-        let mut removed_name: Option<String> = None;
+        let mut removed_participant: Option<RoomParticipant> = None;
         let mut new_count = 0_i32;
         let mut was_host = false;
 
-        let mut room_snapshot_after_leave: Option<HashMap<String, String>> = None;
+        let mut room_snapshot_after_leave: Option<HashMap<String, RoomParticipant>> = None;
 
         if let Some(room) = rooms.get_mut(&msg.room_id) {
-            removed_name = room.remove(&msg.id);
+            removed_participant = room.remove(&msg.id);
             new_count = room.len() as i32;
 
-            let broadcast_name = removed_name
-                .clone()
+            let broadcast_name = removed_participant
+                .as_ref()
+                .map(|p| p.display_name.clone())
                 .unwrap_or_else(|| "Participant".to_string());
 
             // Check if the leaving peer was the host before broadcasting.
@@ -631,11 +677,13 @@ impl Handler<UnregisterSession> for WebSocketManager {
         }
 
         if let Some(snapshot) = room_snapshot_after_leave {
+            let (snapshot_names, snapshot_npubs) = split_snapshot(&snapshot);
             for peer_id in snapshot.keys() {
                 if let Some(addr) = sessions.get(peer_id) {
                     let content = json!({
                         "type": "room-participants",
-                        "participants": snapshot.clone(),
+                        "participants": snapshot_names.clone(),
+                        "participantNpubs": snapshot_npubs.clone(),
                     })
                     .to_string();
                     let _ = addr.try_send(WebRTCMessage {
@@ -654,7 +702,7 @@ impl Handler<UnregisterSession> for WebSocketManager {
         // Only decrement the DB counter if this peer was actually registered in the room.
         // Pending clients (waiting in lobby) and peers who never completed join must not
         // affect the count — they were never incremented.
-        if removed_name.is_some() {
+        if removed_participant.is_some() {
             let pool = self.db_pool.clone();
             let room_id_for_sync = msg.room_id.clone();
             actix_web::rt::spawn(async move {
@@ -665,7 +713,9 @@ impl Handler<UnregisterSession> for WebSocketManager {
         info!(
             peer_id = msg.id,
             room_id = msg.room_id,
-            display_name = removed_name.unwrap_or_else(|| "unknown".to_string()),
+            display_name = removed_participant
+                .map(|p| p.display_name)
+                .unwrap_or_else(|| "unknown".to_string()),
             user_count = new_count,
             was_host,
             "[presence] session unregistered"
@@ -684,7 +734,7 @@ impl Handler<KnockSession> for WebSocketManager {
             "[lobby] knock received"
         );
 
-        let existing_peers: Vec<(String, String)> = {
+        let existing_peers: Vec<(String, RoomParticipant)> = {
             let rooms = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
             rooms
                 .get(&msg.room_id)
@@ -959,6 +1009,9 @@ struct JoinMessage {
     #[serde(rename = "displayName")]
     display_name: Option<String>,
     role: Option<String>,
+    /// Stable Nostr identity of the joining peer, if known. Opaque pass-through,
+    /// same trust model as display_name — not validated server-side.
+    npub: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1032,6 +1085,7 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                                 room_id: self.room_id.clone(),
                                 display_name,
                                 role: join.role,
+                                npub: join.npub,
                             });
                         }
                     }

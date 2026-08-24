@@ -113,3 +113,31 @@ export const getCurrentUserId = (accessToken: string | null): number | null => {
     return null;
   }
 };
+
+const PENDING_LAWYER_SIGNUP_KEY = "auth.pendingLawyerSignupKey";
+
+/**
+ * Bridges a login attempt with an unregistered Nostr key into the signup flow, so
+ * accountCreation.tsx can reuse the key the user just proved ownership of instead of
+ * minting a new one. Deliberately separate from `accountInfo.<role>` (which persists
+ * for the lifetime of an actual logged-in session) and session-scoped rather than
+ * persistent, so a stale "unregistered key" bridge can never be mistaken for, or
+ * clobber, an unrelated logged-in session's credentials later in the same browser.
+ */
+export const setPendingLawyerSignupKey = (accountInfo: unknown) => {
+  sessionStorage.setItem(PENDING_LAWYER_SIGNUP_KEY, JSON.stringify(accountInfo));
+};
+
+export const getPendingLawyerSignupKey = (): Record<string, unknown> => {
+  const value = sessionStorage.getItem(PENDING_LAWYER_SIGNUP_KEY);
+  if (!value) return {};
+  try {
+    return JSON.parse(value);
+  } catch {
+    return {};
+  }
+};
+
+export const clearPendingLawyerSignupKey = () => {
+  sessionStorage.removeItem(PENDING_LAWYER_SIGNUP_KEY);
+};

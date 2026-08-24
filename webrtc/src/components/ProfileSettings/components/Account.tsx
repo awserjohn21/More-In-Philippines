@@ -1,4 +1,5 @@
 import { useState, useRef, ChangeEvent, FormEvent } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   Box,
   Typography,
@@ -7,6 +8,8 @@ import {
   Avatar,
   Stack,
   IconButton,
+  Autocomplete,
+  Chip,
 } from "@mui/material";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import CheckIcon from "@mui/icons-material/Check";
@@ -16,8 +19,14 @@ import { API_URL } from "../../../config/api";
 import { publishMetadata } from "../../Utils/NostrUtilsMan";
 import { publishMetadataExtension } from "../../Utils/NostrUtilsExt";
 import { uploadMedia } from "../../Utils/mediaUpload";
+import { getNamespacedAccountInfo, clearNamespacedAccountInfo } from "../../Utils/AuthContext";
+import { useLoginState, useTokenState } from "../../States/AuthStates";
 import { useNostrState } from "../../States/NostrStates";
 import { showAlert } from "../../Utils/AlertContext";
+import { clearChatCache } from "../../Utils/chatCache";
+import { clearMlsStateCache } from "../../Utils/mlsStateCache";
+import { resetSharedMlsEngine } from "../../Utils/mlsEngineShared";
+import { PRACTICE_AREAS } from "../../../constants/practiceAreas";
 
 interface Props {
   name: string;
@@ -36,7 +45,14 @@ interface Props {
   setBio: (v: string) => void;
   address: string;
   setAddress: (v: string) => void;
+  /** Read-only here: set at signup or via the affidavit form, not editable in this tab. Included in publish calls so saving the profile doesn't wipe it. */
+  country: string;
   npub: string;
+  isLawyer: boolean;
+  practiceAreas: string[];
+  setPracticeAreas: (v: string[]) => void;
+  /** True while the lawyer hasn't been approved yet (pending/rejected/needs verification). */
+  isUnverifiedLawyer?: boolean;
 }
 
 const defaultProfilePic = "https://i.pinimg.com/736x/90/05/ef/9005ef6f70bb2a49db4c7c60e0185d3e.jpg";
@@ -59,8 +75,14 @@ export default function AccountSettings({
   lnUrl,
   address,
   setAddress,
+  country,
   npub,
+  isLawyer,
+  practiceAreas,
+  setPracticeAreas,
+  isUnverifiedLawyer,
 }: Props) {
+  const navigate = useNavigate();
   const { serverType } = useNostrState();
   const [file, setFile] = useState<File | null>(null);
   const [bannerFile, setBannerFile] = useState<File | null>(null);
@@ -70,6 +92,26 @@ export default function AccountSettings({
     navigator.clipboard.writeText(npub);
     setNpubCopied(true);
     setTimeout(() => setNpubCopied(false), 1500);
+  };
+
+  /** Calls logout API and navigates to /admin. Same logic as AdminMain.tsx's onLogout. */
+  const onLogout = async () => {
+    const loggedOutNpub = useTokenState.getState().npub;
+    try {
+      await api.post(`/api/logout`, {}, { withCredentials: true });
+    } catch (error) {
+      console.error("Logout failed:", error);
+    } finally {
+      useLoginState.getState().clearFormData();
+      useTokenState.getState().clearAccessToken();
+      useTokenState.getState().setAuthContext(null);
+      clearNamespacedAccountInfo("lawyer");
+      localStorage.removeItem("accountInfo");
+      if (loggedOutNpub) void clearChatCache(loggedOutNpub);
+      if (loggedOutNpub) void clearMlsStateCache(loggedOutNpub);
+      resetSharedMlsEngine();
+      navigate("/admin");
+    }
   };
 
   const profileInputRef = useRef<HTMLInputElement>(null);
@@ -105,7 +147,7 @@ export default function AccountSettings({
       let uploadedUrl = picture;
       let uploadedBanner = banner;
 
-      const accountInfo = JSON.parse(localStorage.getItem("accountInfo") || "{}");
+      const accountInfo = getNamespacedAccountInfo() as { signerType?: string; nsec?: string };
       const signerType = accountInfo.signerType;
 
       if (file) {
@@ -118,7 +160,13 @@ export default function AccountSettings({
 
       let geocode;
       if (address) {
-        geocode = await axios.post(`${API_URL}/api/geocode`, { address });
+        geocode = await axios.post(`${API_URL}/api/geocode`, { address }).catch((geocodeErr) => {
+          // Geocoding is best-effort enrichment for "Lawyers near you" distance sorting
+          // only — it must never block the rest of the profile from saving, so failures
+          // are swallowed here rather than propagating into the outer try/catch below.
+          console.warn("[AccountSettings] geocoding address failed, continuing without geohash:", geocodeErr);
+          return null;
+        });
       } else {
         geocode = null;
       }
@@ -131,8 +179,10 @@ export default function AccountSettings({
           profilePicture: uploadedUrl || undefined,
           banner: uploadedBanner || undefined,
           address,
+          country: country || undefined,
           geohash: geocode?.data.geohash,
           label: geocode?.data.label,
+          specialization: isLawyer ? practiceAreas : undefined,
         });
       } else {
         await publishMetadata(accountInfo.nsec, {
@@ -142,9 +192,18 @@ export default function AccountSettings({
           profilePicture: uploadedUrl || undefined,
           banner: uploadedBanner || undefined,
           address,
+          country: country || undefined,
           geohash: geocode?.data.geohash,
           label: geocode?.data.label,
+          specialization: isLawyer ? practiceAreas : undefined,
         });
+      }
+
+      // Lawyers additionally persist practice areas to the DB — GET /db_api/lawyers
+      // sources `specialization` from Postgres, not Nostr, so this is required (not
+      // just the kind-0 publish above).
+      if (isLawyer) {
+        await api.put("/db_api/user/practice_areas", { practice_areas: practiceAreas });
       }
 
       showAlert("Profile updated!", "success");
@@ -240,6 +299,30 @@ export default function AccountSettings({
           fullWidth
           size="small"
         />
+        <TextField
+          label="Country"
+          value={country || "Not set"}
+          fullWidth
+          size="small"
+          slotProps={{ input: { readOnly: true } }}
+          helperText="Set during signup or the affidavit step — not editable here."
+        />
+        {isLawyer && (
+          <Autocomplete
+            multiple
+            options={PRACTICE_AREAS}
+            value={practiceAreas}
+            onChange={(_, v) => setPracticeAreas(v)}
+            renderTags={(value, getTagProps) =>
+              value.map((option, index) => (
+                <Chip label={option} size="small" {...getTagProps({ index })} key={option} />
+              ))
+            }
+            renderInput={(params) => (
+              <TextField {...params} label="Practice Areas" size="small" />
+            )}
+          />
+        )}
         {/* Public key (npub) — read-only identity, copyable */}
         <Box>
           <Typography
@@ -294,6 +377,19 @@ export default function AccountSettings({
         >
           Update Profile
         </Button>
+
+        {isUnverifiedLawyer && (
+          <Button
+            variant="outlined"
+            color="error"
+            size="large"
+            fullWidth
+            onClick={onLogout}
+            sx={{ textTransform: "none", fontWeight: 600 }}
+          >
+            Logout
+          </Button>
+        )}
       </Stack>
     </Box>
   );

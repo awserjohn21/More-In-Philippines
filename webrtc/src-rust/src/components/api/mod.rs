@@ -12,6 +12,8 @@ pub mod host_github_config;
 pub mod lawyer_onboarding;
 pub mod screening;
 pub mod superadmin_screening;
+pub mod lawyer_cleanup_settings;
 pub mod support_tickets;
 pub mod tab_permissions;
 pub mod user_invites;
+pub mod user_deletion;

@@ -26,10 +26,17 @@ const scoreCache = new Map<string, CachedScore>();
  * event and a clean `null` (relay responded, just had nothing) count as
  * "reachable" — only a timeout or thrown error means unreachable
  * (`Infinity`), since the point is purely round-trip timing, not content.
+ *
+ * The `ensureRelay` probe is what makes a genuinely unreachable relay (e.g. a
+ * dead LAN relay) score `Infinity`: `pool.get` alone resolves `null` on a
+ * connection failure rather than throwing, so a dead relay would otherwise
+ * score a finite ~3s and read as "reachable", letting `rankRelays` select it.
+ * `ensureRelay` throws on connect failure/timeout, correctly excluding it.
  */
 export async function measureRelayLatency(pool: SimplePool, url: string): Promise<number> {
 	const start = Date.now();
 	try {
+		await pool.ensureRelay(url, { connectionTimeout: PROBE_TIMEOUT_MS });
 		await pool.get([url], { limit: 1 }, { maxWait: PROBE_TIMEOUT_MS });
 		return Date.now() - start;
 	} catch {

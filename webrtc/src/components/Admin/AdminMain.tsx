@@ -65,6 +65,10 @@ const AdminMain = () => {
     }
 
     const [fetchError, setFetchError] = useState<string | null>(null)
+    // null while /db_api/user is loading; false blocks dashboard content below with a notice
+    // instead — covers an unverified lawyer (is_lawyer=false) who reaches this route directly,
+    // since ProtectedRoute's approval check alone can't tell them apart from an approved one.
+    const [isLawyer, setIsLawyer] = useState<boolean | null>(null)
     const redirectedRef = useRef(false)
 
     /** Fetches user, user room, data; polls pending approvals every 30s; redirects to /admin on auth error. */
@@ -81,6 +85,12 @@ const AdminMain = () => {
                 if (redirectedRef.current) return
                 redirectedRef.current = true
                 useTokenState.getState().clearAccessToken()
+                // Also drop the "lawyer" auth context (not just the token) — otherwise
+                // apiClient's response interceptor keeps silently re-minting a fresh
+                // access token from the still-valid refresh cookie on every later
+                // verify_bearer call, resurrecting this same invalid session and
+                // repeating this exact redirect on the next page/route.
+                useTokenState.getState().setAuthContext(null)
                 clearNamespacedAccountInfo("lawyer")
                 showAlert("Your session is no longer valid. Please log in.", "warning")
                 navigate("/admin", { replace: true })
@@ -118,6 +128,9 @@ const AdminMain = () => {
         const fetchUser = async () => {
             try {
                 const db_result = await api.get(`/db_api/user`)
+                // Fail open (undefined/null -> treated as verified) so a data hiccup doesn't
+                // lock out a real approved lawyer; explicit `false` is what blocks the dashboard.
+                if (mounted) setIsLawyer(db_result.data.user.is_lawyer !== false)
                 const npub = db_result.data.user.npub
                 const pubkey = convertToHex(npub)
                 const metadata = await fetchMetadata(pubkey as string)
@@ -191,6 +204,7 @@ const AdminMain = () => {
             await api.post(`/api/logout`, {}, { withCredentials: true })
             useLoginState.getState().clearFormData()
             useTokenState.getState().clearAccessToken()
+            useTokenState.getState().setAuthContext(null)
             clearNamespacedAccountInfo("lawyer")
             localStorage.removeItem("accountInfo")
             if (npub) void clearChatCache(npub)
@@ -201,6 +215,7 @@ const AdminMain = () => {
             console.error("Logout failed:", error)
             useLoginState.getState().clearFormData()
             useTokenState.getState().clearAccessToken()
+            useTokenState.getState().setAuthContext(null)
             clearNamespacedAccountInfo("lawyer")
             localStorage.removeItem("accountInfo")
             if (npub) void clearChatCache(npub)
@@ -264,6 +279,24 @@ const AdminMain = () => {
                 </Toolbar>
             </AppBar>
 
+            {isLawyer === false ? (
+                <Box sx={{ flex: 1, overflowY: "auto", py: 4 }}>
+                    <Container maxWidth="sm">
+                        <Alert severity="warning" sx={{ mb: 3 }}>
+                            Your account isn't verified as a lawyer yet, so the dashboard isn't available.
+                            Complete verification to get access.
+                        </Alert>
+                        <Button
+                            variant="contained"
+                            fullWidth
+                            onClick={() => navigate("/profile", { state: { openVerificationTab: true } })}
+                        >
+                            Go to Verification
+                        </Button>
+                    </Container>
+                </Box>
+            ) : (
+                <>
             {/* Data tickets — horizontal scroll row */}
             {!dataLoading && data && data.length > 0 && (
                 <Box
@@ -526,6 +559,8 @@ const AdminMain = () => {
                     </Card>
                 </Container>
             </Box>
+                </>
+            )}
         </Box>
     )
 }

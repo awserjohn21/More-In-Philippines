@@ -2,7 +2,7 @@ use actix_web::{web, HttpResponse, Responder};
 use tracing::error;
 use crate::components::errors::ApiError;
 use crate::components::structs::auth::{Claims, UserInfo};
-use crate::components::structs::database::{RoomInfo, DataInfo, RequestApproval, UpdatePaymentSettingsRequest};
+use crate::components::structs::database::{RoomInfo, DataInfo, RequestApproval, UpdatePaymentSettingsRequest, UpdatePracticeAreasRequest};
 use crate::components::services::message_crypto;
 
 /// Fetches information for the currently authenticated user.
@@ -50,6 +50,25 @@ pub async fn get_user_info(claims: Claims, pool: web::Data<sqlx::PgPool>) -> imp
     })?;
 
     // Merge the BTCPay/NWC fields onto the serialized UserInfo without changing its struct.
+    // Practice areas for the Account settings tab, which must treat the DB (not the lawyer's
+    // Nostr `specialization` field) as the source of truth. Fetched separately for the same
+    // reason as btcpay above — UserInfo is shared with other callers that don't need this.
+    let practice_areas = sqlx::query!(
+        "SELECT practice_area FROM lawyer_practice_areas WHERE lawyer_id = $1 ORDER BY practice_area",
+        user.id
+    )
+    .fetch_all(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to fetch user practice areas");
+        ApiError::Db(e)
+    })?
+    .into_iter()
+    .map(|row| row.practice_area)
+    .collect::<Vec<String>>();
+
+    // Merge the BTCPay fields and practice areas onto the serialized UserInfo without
+    // changing its struct.
     let mut user_json = serde_json::to_value(&user).unwrap_or_else(|_| serde_json::json!({}));
     if let Some(obj) = user_json.as_object_mut() {
         obj.insert("btcpay_url".into(), serde_json::json!(btcpay.btcpay_url));
@@ -57,6 +76,7 @@ pub async fn get_user_info(claims: Claims, pool: web::Data<sqlx::PgPool>) -> imp
         obj.insert("btcpay_configured".into(), serde_json::json!(btcpay.btcpay_configured));
         obj.insert("nwc_configured".into(), serde_json::json!(btcpay.nwc_configured));
         obj.insert("bolt12_offer".into(), serde_json::json!(btcpay.bolt12_offer));
+        obj.insert("practice_areas".into(), serde_json::json!(practice_areas));
     }
 
     Ok(HttpResponse::Ok().json(serde_json::json!({ "user": user_json })))
@@ -285,6 +305,75 @@ pub async fn update_payment_settings(
             }))
         }
     }
+}
+
+/// Predefined practice-area vocabulary, mirrors `src/constants/practiceAreas.ts`.
+const PRACTICE_AREAS: [&str; 8] = [
+    "Corporate & M&A",
+    "Litigation",
+    "Family & Estate",
+    "Real Estate",
+    "Labor & Employment",
+    "Immigration",
+    "Criminal Defense",
+    "Bankruptcy",
+];
+
+/// Replaces the authenticated lawyer's selected practice areas.
+///
+/// Owner-scoped: rows are keyed by `claims.user_id`, never a client-supplied id.
+/// Lawyer-gated at the route level (`require_approved_lawyer_role`). Requires a valid
+/// Bearer token. The frontend is responsible for also publishing the same list into the
+/// lawyer's Nostr kind-0 `specialization` field.
+pub async fn update_practice_areas(
+    claims: Claims,
+    pool: web::Data<sqlx::PgPool>,
+    body: web::Json<UpdatePracticeAreasRequest>,
+) -> Result<HttpResponse, ApiError> {
+    if let Some(bad) = body
+        .practice_areas
+        .iter()
+        .find(|area| !PRACTICE_AREAS.contains(&area.as_str()))
+    {
+        return Err(ApiError::BadRequest(format!("Unknown practice area: {}", bad)));
+    }
+
+    let mut tx = pool.begin().await.map_err(|e| {
+        error!(error = ?e, "failed to start transaction for practice areas update");
+        ApiError::Db(e)
+    })?;
+
+    sqlx::query!(
+        "DELETE FROM lawyer_practice_areas WHERE lawyer_id = $1",
+        claims.user_id
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to clear practice areas");
+        ApiError::Db(e)
+    })?;
+
+    for area in &body.practice_areas {
+        sqlx::query!(
+            "INSERT INTO lawyer_practice_areas (lawyer_id, practice_area) VALUES ($1, $2)",
+            claims.user_id,
+            area
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "failed to insert practice area");
+            ApiError::Db(e)
+        })?;
+    }
+
+    tx.commit().await.map_err(|e| {
+        error!(error = ?e, "failed to commit practice areas update");
+        ApiError::Db(e)
+    })?;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "message": "Practice areas updated" })))
 }
 
 /// Fetches the room associated with the authenticated user.

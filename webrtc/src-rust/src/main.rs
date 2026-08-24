@@ -9,6 +9,7 @@ use secp256k1::SecretKey;
 use sqlx::postgres::PgPoolOptions;
 use std::collections::HashMap;
 use std::str::FromStr;
+use tokio_util::sync::CancellationToken;
 use std::sync::{Arc, Mutex};
 use std::vec;
 use tracing::{error, info};
@@ -26,44 +27,46 @@ use crate::components::services::message_crypto::{self, ChatKey};
 use crate::components::structs::auth::ChallengeStore;
 use crate::components::websockets::chat::{ws_dm, ChatManager};
 use crate::components::websockets::video_conference::{
-    get_room_occupancy, reconcile_room_presence_on_startup, ws_index, WebSocketManager,
+    get_room_occupancy, reconcile_room_presence_on_startup, ws_index, WebSocketManager};
+use crate::components::authentication::global_auth::{
+    bearer_auth_middleware, get_challenge, logout_user, refresh_token, register_user, verify_bearer,
+};
+use crate::components::authentication::client_auth::verify_login;
+use crate::components::authentication::lawyer_auth::{
+    promote_user, require_approved_lawyer_role, require_lawyer_role, verify_id, verify_lawyer_login,
+};
+use crate::components::authentication::chat_auth::require_chat_participant;
+use crate::components::authentication::super_admin_auth::{
+    require_super_admin_role, verify_super_admin_login,
+};
+use crate::components::authentication::paralegal_auth::verify_paralegal_login;
+use crate::components::authentication::tab_guard::{
+    require_tab_certifications, require_tab_lawyers, require_tab_schedule,
+};
+use crate::components::authentication::unified_auth::verify_unified_login;
+use crate::components::api::lawyer_onboarding::{
+    approve_lawyer, delete_lawyer, get_detail, list_pending, reject_lawyer,
 };
 
 use crate::components::api::account_admin::{
     deactivate_account_admin, delete_account_admin, list_accounts, reactivate_account_admin,
 };
 use crate::components::api::approval_status::{get_approval_status, get_my_approval_status};
-use crate::components::api::audit_logs::list_audit_logs;
 use crate::components::api::badge::{get_account_badge, get_lawyer_badge};
-use crate::components::api::lawyer_onboarding::{
-    approve_lawyer, delete_lawyer, get_detail, list_pending, reject_lawyer,
+use crate::components::api::user_invites::{
+    create_invite, get_invite, list_invites, redeem_invite, revoke_invite,
 };
+use crate::components::api::lawyer_cleanup_settings::{
+    get_lawyer_cleanup_status, toggle_lawyer_cleanup,
+};
+use crate::components::api::tab_permissions::{
+    get_my_tab_permissions, get_tab_permissions, update_tab_permissions,
+};
+use crate::components::api::audit_logs::list_audit_logs;
 use crate::components::api::superadmin_screening::{
     approve_screening, get_screening, list_screenings, reject_screening,
 };
 use crate::components::api::support_tickets::create_ticket;
-use crate::components::api::tab_permissions::{
-    get_my_tab_permissions, get_tab_permissions, update_tab_permissions,
-};
-use crate::components::api::user_invites::{
-    create_invite, get_invite, list_invites, redeem_invite, revoke_invite,
-};
-use crate::components::authentication::chat_auth::require_chat_participant;
-use crate::components::authentication::client_auth::verify_login;
-use crate::components::authentication::global_auth::{
-    bearer_auth_middleware, get_challenge, logout_user, refresh_token, register_user, verify_bearer,
-};
-use crate::components::authentication::lawyer_auth::{
-    promote_user, require_approved_lawyer_role, verify_id, verify_lawyer_login,
-};
-use crate::components::authentication::paralegal_auth::verify_paralegal_login;
-use crate::components::authentication::super_admin_auth::{
-    require_super_admin_role, verify_super_admin_login,
-};
-use crate::components::authentication::tab_guard::{
-    require_tab_certifications, require_tab_lawyers, require_tab_schedule,
-};
-use crate::components::authentication::unified_auth::verify_unified_login;
 
 use crate::components::api::affidavit_screening::{
     create_affidavit_submission, get_affidavit_submission, list_affidavit_submissions,
@@ -74,6 +77,7 @@ use crate::components::api::screening::{
 };
 use crate::components::database::database_admin::{
     approve_request, fetch_approvals, get_data, get_user_info, get_user_room, reject_request,
+    update_payment_settings, update_practice_areas,
 };
 use crate::components::database::database_query::{
     add_booked_slot, add_unavailable_slot, assign_task, cancel_unavailable_slot, confirm_booking,
@@ -91,7 +95,6 @@ use crate::components::api::aws::{
 use crate::components::api::host_github_config::{
     get_host_github_config, update_host_github_config,
 };
-use crate::components::services::affidavit_processor::start_affidavit_worker;
 use crate::components::services::approval_cache::ApprovalCache;
 use crate::components::services::github_issue_outbox::start_github_issue_outbox_worker;
 use crate::components::services::host_github_config_cache::{
@@ -99,13 +102,31 @@ use crate::components::services::host_github_config_cache::{
 };
 use crate::components::services::log_ring_buffer;
 use crate::components::services::screening_inference::GemmaOnnxClient;
-use crate::components::services::screening_processor::start_screening_worker;
+use crate::components::services::screening_processor::{start_screening_worker, reconcile_stuck_screening_submissions};
+use crate::components::services::affidavit_processor::{start_affidavit_worker, reconcile_stuck_affidavit_submissions};
+use crate::components::services::challenge_sweeper::start_challenge_sweeper;
 use crate::components::services::tab_access_cache::{start_tab_access_refresher, TabAccessCache};
+use crate::components::services::lawyer_verification_worker::start_lawyer_verification_worker;
+use crate::components::services::lawyer_cleanup_worker::start_lawyer_cleanup_worker;
 
-/// Health check endpoint. Returns 200 with body "ok".
-/// Used by the docker-compose backend healthcheck (`curl /health`) to gate startup.
-async fn health() -> actix_web::HttpResponse {
-    actix_web::HttpResponse::Ok().body("ok")
+/// Health check endpoint. Probes the database with a cheap `SELECT 1` and returns 200
+/// with body "ok" only if it succeeds; returns 503 (via `ApiError::ServiceUnavailable`)
+/// otherwise. Used by the docker-compose backend healthcheck (`curl -f /health`), which
+/// treats any non-2xx as unhealthy — so an unreachable database now actually surfaces as
+/// a failing container instead of a silently-passing check.
+async fn health(
+    pool: web::Data<sqlx::PgPool>,
+) -> Result<actix_web::HttpResponse, crate::components::errors::ApiError> {
+    sqlx::query("SELECT 1")
+        .execute(pool.get_ref())
+        .await
+        .map_err(|e| {
+            error!(err = ?e, "[health] database check failed");
+            crate::components::errors::ApiError::ServiceUnavailable(
+                "Database unavailable".to_string(),
+            )
+        })?;
+    Ok(actix_web::HttpResponse::Ok().body("ok"))
 }
 
 /// Global `JsonConfig` error handler: without this, a malformed/missing JSON body returns
@@ -154,6 +175,29 @@ fn init_logging() {
         // exactly as it did with the builder's `.with_env_filter(...)`.
         .with(env_filter)
         .init();
+}
+
+/// Periodically cancels expired slot holds so abandoned checkouts free the slot.
+fn start_slot_hold_sweeper(pool: sqlx::PgPool) {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
+        loop {
+            interval.tick().await;
+            match sqlx::query!(
+                "UPDATE public.lawyer_time_slots SET status = 'cancelled', updated_at = now()
+                 WHERE status = 'pending' AND reserved_until < now()"
+            )
+            .execute(&pool)
+            .await
+            {
+                Ok(r) if r.rows_affected() > 0 => {
+                    tracing::info!(count = r.rows_affected(), "swept expired slot holds");
+                }
+                Ok(_) => {}
+                Err(e) => tracing::error!(err = ?e, "slot hold sweeper failed"),
+            }
+        }
+    });
 }
 
 /// Entry point: loads env, initializes WebSocket manager, DB pool, challenge store; mounts routes; starts HTTP or HTTPS server on 6969.
@@ -216,6 +260,20 @@ async fn main() -> std::io::Result<()> {
     if let Err(err) = reconcile_room_presence_on_startup(&pool).await {
         tracing::error!(error = %err, "[presence] startup reconciliation failed");
     }
+    if let Err(err) = reconcile_stuck_screening_submissions(&pool).await {
+        tracing::error!(error = %err, "[screening] startup reconciliation failed");
+    }
+    if let Err(err) = reconcile_stuck_affidavit_submissions(&pool).await {
+        tracing::error!(error = %err, "[affidavit] startup reconciliation failed");
+    }
+
+    // Cancelled on SIGTERM/SIGINT (see the signal-listener task below) so the ML workers
+    // stop pulling *new* queued submissions but finish whatever they're mid-inference on —
+    // otherwise a restart mid-job abandons that row at 'running' until the next boot's
+    // reconciliation pass (or worse, a citizen sees it stuck indefinitely).
+    let shutdown_token = CancellationToken::new();
+    let mut screening_worker_handle: Option<tokio::task::JoinHandle<()>> = None;
+    let mut affidavit_worker_handle: Option<tokio::task::JoinHandle<()>> = None;
 
     // Load Gemma ONNX screening model (non-fatal if missing).
     // Two separate client instances are created — one per worker — so their ONNX
@@ -228,7 +286,9 @@ async fn main() -> std::io::Result<()> {
         match GemmaOnnxClient::load_from_dir(&model_dir) {
             Ok(cert_client) => {
                 info!(path = %model_dir, "[screening] Gemma ONNX model loaded for cert screening");
-                start_screening_worker(pool.clone(), Arc::new(cert_client));
+                screening_worker_handle = Some(start_screening_worker(
+                    pool.clone(), Arc::new(cert_client), shutdown_token.clone(),
+                ));
             }
             Err(e) => {
                 tracing::warn!(%e, "[screening] cert screening model not found — worker disabled");
@@ -238,7 +298,9 @@ async fn main() -> std::io::Result<()> {
         match GemmaOnnxClient::load_from_dir(&model_dir) {
             Ok(affidavit_client) => {
                 info!(path = %model_dir, "[affidavit] Gemma ONNX model loaded for affidavit screening");
-                start_affidavit_worker(pool.clone(), Arc::new(affidavit_client));
+                affidavit_worker_handle = Some(start_affidavit_worker(
+                    pool.clone(), Arc::new(affidavit_client), shutdown_token.clone(),
+                ));
             }
             Err(e) => {
                 tracing::warn!(%e, "[affidavit] affidavit screening model not found — worker disabled");
@@ -246,6 +308,10 @@ async fn main() -> std::io::Result<()> {
         }
     }
 
+    // The single shutdown-signal listener is wired up below, once the HTTP server's
+    // `ServerHandle` exists — it drives both this token and actix's own graceful stop.
+
+    start_slot_hold_sweeper(pool.clone());
     // In-memory snapshot of the singleton `host_github_config` row -- the Host's own
     // dashboard-configured GitHub repo/token for operationally-targeted tickets. Built once
     // here, same "fail fast on a real DB error, but an unconfigured repo is a normal state"
@@ -284,6 +350,16 @@ async fn main() -> std::io::Result<()> {
     );
     start_tab_access_refresher(tab_access_cache.clone(), pool.clone());
 
+    // Automated inactive-lawyer cleanup — destructive and unattended, so unlike the SLA
+    // worker its loop stays inert until Super Admin flips the runtime toggle on in the UI
+    // (lawyer_cleanup_worker_config, defaults disabled -- see lawyer_cleanup_worker.rs).
+    start_lawyer_cleanup_worker(pool.clone());
+
+    // Generic web-search identity verification for non-Philippine lawyers (fallback to the
+    // hardcoded IBP flow above, which only covers PH) — polls affidavit_screening_submissions
+    // for rows queued by the dispatcher in lawyer_scraper::is_covered_by_dedicated_integration.
+    start_lawyer_verification_worker(pool.clone());
+
     // Initialize WebSocket server
     let server = WebSocketManager::new(pool.clone()).start();
 
@@ -293,7 +369,12 @@ async fn main() -> std::io::Result<()> {
     // Initialize challenge store
     let store = web::Data::new(ChallengeStore {
         challenges: Mutex::new(HashMap::new()),
+        created_at: Mutex::new(HashMap::new()),
     });
+
+    // Purges challenges nobody ever came back to verify — see login-challenge DoS write-up.
+    // Unconditional, no external client to load, same category as the SLA worker above.
+    start_challenge_sweeper(store.clone());
 
     // Permanent, insert-only cache of approved-lawyer user ids (see
     // `services::approval_cache` for why no TTL/invalidation is needed).
@@ -337,6 +418,36 @@ async fn main() -> std::io::Result<()> {
         .burst_size(20)
         .finish()
         .expect("failed to build ticket rate-limit config");
+    // /idp_verify is public (called pre-account from the lawyer signup wizard) and decodes
+    // an attacker-supplied image — rate-limited defense-in-depth alongside the dimension
+    // check in decode_qr, so a flood of otherwise-valid-sized requests can't still add up.
+    let idp_verify_governor_conf = GovernorConfigBuilder::default()
+        .per_second(2)
+        .burst_size(10)
+        .finish()
+        .expect("failed to build idp_verify rate-limit config");
+    // /login/challenge is public, unauthenticated, and requires no proof of identity — anyone
+    // can request one for any npub, real or made up. Rate-limited defense-in-depth alongside
+    // the created_at TTL sweep, so a flood of requests can't grow the store faster than the
+    // sweeper clears it (see login-challenge DoS write-up).
+    //
+    // Env-overridable (unlike the other governors here) because the Postman auth suite calls
+    // this endpoint ~11 times back-to-back from a single Newman-container IP, which the
+    // production-tuned 2/sec-burst-10 default can't absorb — .env.test loosens it instead of
+    // weakening the real limit.
+    let challenge_rate_per_second = std::env::var("CHALLENGE_RATE_PER_SECOND")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(2);
+    let challenge_rate_burst = std::env::var("CHALLENGE_RATE_BURST")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(10);
+    let challenge_governor_conf = GovernorConfigBuilder::default()
+        .per_second(challenge_rate_per_second)
+        .burst_size(challenge_rate_burst)
+        .finish()
+        .expect("failed to build login-challenge rate-limit config");
 
     // App factory closure
     let app_factory = move || {
@@ -495,6 +606,16 @@ async fn main() -> std::io::Result<()> {
                             .route("/redeem", web::post().to(redeem_invite))
                             .route("/{token}", web::get().to(get_invite)),
                     )
+
+                    // Runtime on/off toggle for the automated lawyer-cleanup worker
+                    .service(
+                        web::scope("/superadmin/lawyer_cleanup")
+                            .wrap(from_fn(require_super_admin_role))
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("/status", web::get().to(get_lawyer_cleanup_status))
+                            .route("/toggle", web::post().to(toggle_lawyer_cleanup))
+                    )
+
                     // Host-editable persona -> dashboard tab visibility matrix
                     .service(
                         web::scope("/superadmin/tab_permissions")
@@ -549,7 +670,11 @@ async fn main() -> std::io::Result<()> {
                             .route(web::get().to(get_my_approval_status)),
                     )
                     // Global Authentication
-                    .route("/login/challenge", web::get().to(get_challenge))
+                    .service(
+                        web::scope("/login/challenge")
+                            .wrap(Governor::new(&challenge_governor_conf))
+                            .route("", web::get().to(get_challenge))
+                    )
                     .route("/signup", web::post().to(register_user))
                     // GET /verify (cookie-based JWT check) was removed: it read a bare
                     // "refresh_token" cookie no login path has ever set (each role sets its
@@ -585,7 +710,11 @@ async fn main() -> std::io::Result<()> {
                             .wrap(from_fn(bearer_auth_middleware))
                             .route(web::post().to(promote_user)),
                     )
-                    .route("/idp_verify", web::post().to(verify_id))
+                    .service(
+                        web::scope("/idp_verify")
+                            .wrap(Governor::new(&idp_verify_governor_conf))
+                            .route("", web::post().to(verify_id))
+                    )
                     // NOTE: the standalone `POST /api/badge` attestation-signing route
                     // was removed. It was an open oracle; badge issuance is now driven
                     // server-side from the approval chokepoint (Host-authored, Host-signed).
@@ -744,6 +873,16 @@ async fn main() -> std::io::Result<()> {
                                 web::get().to(get_user_bookings_from_a_lawyer),
                             )
                             .route("/user", web::get().to(get_user_info))
+                            .service(
+                                web::scope("/user/payment_settings")
+                                    .wrap(from_fn(require_approved_lawyer_role))
+                                    .route("", web::patch().to(update_payment_settings)),
+                            )
+                            .service(
+                                web::scope("/user/practice_areas")
+                                    .wrap(from_fn(require_lawyer_role))
+                                    .route("", web::put().to(update_practice_areas)),
+                            )
                             .route("/rooms", web::get().to(get_rooms))
                             .route("/user_room", web::get().to(get_user_room))
                             .route("/data", web::get().to(get_data))
@@ -835,8 +974,12 @@ async fn main() -> std::io::Result<()> {
         std::process::exit(1);
     }
 
-    // Start HTTP or HTTPS server depending on USE_HTTPS
-    if use_https {
+    // Start HTTP or HTTPS server depending on USE_HTTPS. `.disable_signals()` turns off
+    // actix-server's own independent SIGINT/SIGTERM handling: the ServerHandle below becomes
+    // the single way to trigger its graceful shutdown, called from the same listener that
+    // cancels the ML workers' token, instead of two subsystems reacting to the raw signal
+    // separately and merely happening to end up in sync.
+    let server = if use_https {
         info!(
             protocol = "https",
             bind = "0.0.0.0:6969",
@@ -885,9 +1028,9 @@ async fn main() -> std::io::Result<()> {
             })?;
 
         HttpServer::new(app_factory)
+            .disable_signals()
             .bind_openssl(("0.0.0.0", 6969), builder)?
             .run()
-            .await
     } else {
         info!(
             protocol = "http",
@@ -895,9 +1038,68 @@ async fn main() -> std::io::Result<()> {
             "[BOOT] server starting"
         );
         HttpServer::new(app_factory)
+            .disable_signals()
             .bind(("0.0.0.0", 6969))?
             .run()
-            .await
+    };
+
+    let server_handle = server.handle();
+    tokio::spawn({
+        let shutdown_token = shutdown_token.clone();
+        async move {
+            wait_for_shutdown_signal().await;
+            info!("[BOOT] shutdown signal received — draining in-flight screening/affidavit submissions and HTTP requests");
+            shutdown_token.cancel();
+            server_handle.stop(true).await;
+        }
+    });
+
+    let server_result = server.await;
+
+    // Covers the server future resolving for a reason other than our own signal listener
+    // (e.g. a fatal accept-loop error) — cancelling an already-cancelled token is a no-op.
+    shutdown_token.cancel();
+
+    // Bounded backstop, not the expected path: each worker's own per-submission inference
+    // timeout (SCREENING_INFERENCE_TIMEOUT_SECS / AFFIDAVIT_INFERENCE_TIMEOUT_SECS) already
+    // guarantees the in-flight job it's draining finishes well within this window.
+    let drain_grace_secs = std::env::var("WORKER_SHUTDOWN_GRACE_SECS")
+        .ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(300);
+
+    for (name, handle) in [
+        ("screening", screening_worker_handle),
+        ("affidavit", affidavit_worker_handle),
+    ] {
+        if let Some(handle) = handle {
+            match tokio::time::timeout(std::time::Duration::from_secs(drain_grace_secs), handle).await {
+                Ok(Ok(())) => info!("[{name}] worker drained cleanly"),
+                Ok(Err(e)) => error!("[{name}] worker task failed during shutdown drain: {e}"),
+                Err(_) => error!(
+                    "[{name}] worker did not finish draining within {drain_grace_secs}s — exiting anyway"
+                ),
+            }
+        }
+    }
+
+    server_result
+}
+
+/// Resolves on the first SIGINT (Ctrl+C) or, on Unix, SIGTERM — the same signals
+/// actix-server's own graceful shutdown listens for. Multiple independent listeners for the
+/// same signal are fine in tokio; this doesn't steal delivery from actix's handler.
+async fn wait_for_shutdown_signal() {
+    #[cfg(unix)]
+    {
+        let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("failed to install SIGTERM handler");
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = sigterm.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
     }
 }
 
