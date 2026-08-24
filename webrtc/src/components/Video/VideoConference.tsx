@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useParams } from "react-router-dom";
 import Peer from "peerjs";
 import { v4 as uuidv4 } from "uuid";
 import {
   Box,
-  Chip,
   Typography,
   Avatar,
   IconButton,
@@ -17,7 +17,15 @@ import {
   DialogContent,
   DialogContentText,
   DialogActions,
+  Menu,
+  MenuItem,
+  ListItemIcon,
+  ListItemText,
+  useTheme,
+  useMediaQuery,
 } from "@mui/material";
+import { alpha } from "@mui/material/styles";
+import MoreHorizIcon from "@mui/icons-material/MoreHoriz";
 import MicIcon from "@mui/icons-material/Mic";
 import MicOffIcon from "@mui/icons-material/MicOff";
 import VideocamIcon from "@mui/icons-material/Videocam";
@@ -31,6 +39,15 @@ import FullscreenIcon from "@mui/icons-material/Fullscreen";
 import FullscreenExitIcon from "@mui/icons-material/FullscreenExit";
 import MeetingRoomIcon from "@mui/icons-material/MeetingRoom";
 import GavelIcon from "@mui/icons-material/Gavel";
+import PushPinIcon from "@mui/icons-material/PushPin";
+import PushPinOutlinedIcon from "@mui/icons-material/PushPinOutlined";
+import GridViewIcon from "@mui/icons-material/GridView";
+import ViewSidebarIcon from "@mui/icons-material/ViewSidebar";
+import PanToolIcon from "@mui/icons-material/PanTool";
+import PanToolOutlinedIcon from "@mui/icons-material/PanToolOutlined";
+import PeopleOutlinedIcon from "@mui/icons-material/PeopleOutlined";
+import ChatBubbleOutlineIcon from "@mui/icons-material/ChatBubbleOutlined";
+import Badge from "@mui/material/Badge";
 import CircularProgress from "@mui/material/CircularProgress";
 import DeviceSettingsDialog from "./DeviceSettingsDialog";
 import RecoveryFallback from "./RecoveryFallback";
@@ -43,6 +60,7 @@ import { applyRnnoiseToStream } from "../Utils/NoiseSuppression";
 import { applyVoiceEnhancementToStream } from "../Utils/VoiceEnhancement";
 import { acquireWithRecovery, MediaUnrecoverableError } from "../Utils/MediaRecovery";
 import type { RecoverySnapshot } from "../Utils/SessionRecovery";
+import { getInitials } from "./participantVisuals";
 
 interface VideoChatProps {
   displayName: string;
@@ -54,6 +72,57 @@ interface VideoChatProps {
   onScreenShareChange?: (isSharing: boolean) => void;
   role?: string | null;
   onLobbyStateChange?: (state: LobbyState) => void;
+  /** Elapsed call time, owned by SessionPage. Passed in rather than counted here:
+   *  this component previously ran its own interval from mount, which drifted from
+   *  the header's (that one starts on isInCall and resets), so the room showed two
+   *  different times. One source, shown in both places. */
+  elapsedSeconds?: number;
+  /** Roster state lifted to SessionPage so the room panel's People tab can render
+   *  it. Media/presence state stays owned here; this only mirrors it outward. */
+  onRosterChange?: (roster: RoomRosterState) => void;
+  /** Filled with a sender so the panel (which owns the document list) can present
+   *  through this component's presence socket instead of opening a second one. */
+  presentSenderRef?: React.MutableRefObject<((doc: PresentedDoc | null) => void) | null>;
+  /** A peer started or stopped presenting a document. */
+  onRemoteDocPresented?: (doc: PresentedDoc | null) => void;
+  /** Control-bar buttons for the room panel, owned by SessionPage. */
+  onOpenPanel?: (tab: "chat" | "people") => void;
+  panelUnreadCount?: number;
+  /** Band-3 element of SessionPage's 3-band shell. When set, the controls bar
+   *  renders into it through a portal instead of sitting inline under the video
+   *  column — that yields the spec's real full-width control band without lifting
+   *  mic/cam/share/hand/layout state (~15 values) out of this component, which is
+   *  the interface change the plan flagged as the expensive part. React context
+   *  and event bubbling both follow portals, so behaviour is unchanged. */
+  controlsContainer?: HTMLElement | null;
+}
+
+/** Renders the controls bar into the shell's control band when one exists, and
+ *  inline (the pre-band card treatment) when it does not — e.g. during lobby,
+ *  before SessionPage mounts the band. */
+function ControlsHost({ container, children }: { container?: HTMLElement | null; children: React.ReactNode }) {
+  return container ? createPortal(children, container) : <>{children}</>;
+}
+
+/** Snapshot of the roster-relevant state VideoConference owns, mirrored out so
+ *  the room panel can render the People tab without duplicating the machinery. */
+/** Mirrors SessionDocuments' SessionDoc; declared here to keep the presence
+ *  layer from importing the panel. */
+export interface PresentedDoc {
+  id: number;
+  title: string;
+  body: string;
+  author: string;
+}
+
+export interface RoomRosterState {
+  participants: [string, string][];
+  localPeerId: string;
+  activeSpeakers: Set<string>;
+  pinnedPeerId: string | null;
+  raisedHands: Set<string>;
+  handRaised: boolean;
+  togglePin: (peerId: string) => void;
 }
 
 interface PresenceMessage {
@@ -67,19 +136,19 @@ interface PresenceMessage {
   npub?: string | null;
   /** Parallel to `participants` on the "room-participants" snapshot message. */
   participantNpubs?: Record<string, string | null>;
+  doc?: PresentedDoc | null;
 }
 
 type LobbyState = "joining" | "waiting" | "admitted" | "denied" | "full" | "unreachable";
 
 type ConnectionQuality = "good" | "fair" | "poor" | "none";
 
-const getInitials = (name: string) =>
-  name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? "").join("");
-
 const formatElapsed = (s: number) => {
-  const m = Math.floor(s / 60).toString().padStart(2, "0");
-  const sec = (s % 60).toString().padStart(2, "0");
-  return `${m}:${sec}`;
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return h > 0 ? `${pad(h)}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`;
 };
 
 const NameBar = ({ children, small }: { children: React.ReactNode; small?: boolean }) => (
@@ -114,18 +183,23 @@ interface RemoteGridTileProps {
   attachVideoRef: (id: string, el: HTMLVideoElement | null) => void;
   displayName: string;
   isActiveSpeaker: boolean;
+  isPinned: boolean;
+  onTogglePin: (peerId: string) => void;
   remoteMuted: boolean;
 }
 
-const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isActiveSpeaker, remoteMuted }: RemoteGridTileProps) => {
+const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isActiveSpeaker, isPinned, onTogglePin, remoteMuted }: RemoteGridTileProps) => {
   const videoRef = useCallback(
     (el: HTMLVideoElement | null) => attachVideoRef(peerId, el),
     [peerId, attachVideoRef],
   );
   return (
     <Box sx={{
-      position: "relative", flex: "1 1 160px", minWidth: 0,
-      aspectRatio: "16/9", bgcolor: "grey.900", borderRadius: 2, overflow: "hidden",
+      position: "relative",
+      // Single-column gallery below 640px per the mobile spec — a 160px basis
+      // otherwise packs two tiles per row on a phone and neither is legible.
+      flex: { xs: "1 1 100%", sm: "1 1 160px" }, minWidth: 0,
+      aspectRatio: "16/9", bgcolor: "brand.surface2", borderRadius: 2, overflow: "hidden",
       animation: "tile-enter 320ms cubic-bezier(0.34,1.56,0.64,1)",
       "@keyframes tile-enter": {
         from: { opacity: 0, transform: "scale(0.94) translateY(6px)" },
@@ -139,7 +213,7 @@ const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isActi
         style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
       />
       <NameBar>
-        <Typography variant="body2" sx={{ color: "common.white", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+        <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
           {displayName}
         </Typography>
       </NameBar>
@@ -150,6 +224,15 @@ const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isActi
         opacity: isActiveSpeaker ? 1 : 0,
         transition: "opacity 150ms ease",
       }} />
+      <Tooltip title={isPinned ? "Unpin" : "Pin to speaker view"}>
+        <IconButton
+          size="small"
+          onClick={() => onTogglePin(peerId)}
+          sx={{ position: "absolute", top: 8, right: 8, zIndex: 3, bgcolor: "rgba(0,0,0,0.45)", "@media (max-width: 640px)": { width: 44, height: 44 }, color: isPinned ? "primary.light" : "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
+        >
+          {isPinned ? <PushPinIcon fontSize="small" /> : <PushPinOutlinedIcon fontSize="small" />}
+        </IconButton>
+      </Tooltip>
     </Box>
   );
 });
@@ -165,8 +248,14 @@ const ThumbnailTile = React.memo(({
   );
   return (
     <Box sx={{
-      position: "relative", flex: "0 0 clamp(90px, 13vw, 150px)", aspectRatio: "16/9",
-      bgcolor: "grey.900", borderRadius: 1.5, overflow: "hidden",
+      position: "relative",
+      // 96px filmstrip tiles on phones, per the mobile spec; the fluid clamp keeps
+      // its existing behaviour above that width (13vw would collapse to ~47px on a
+      // phone and clamp to 90px, so this is a small, deliberate bump to spec).
+      flex: "0 0 clamp(90px, 13vw, 150px)",
+      "@media (max-width: 640px)": { flex: "0 0 96px" },
+      aspectRatio: "16/9",
+      bgcolor: "brand.surface2", borderRadius: 1.5, overflow: "hidden",
       ...(isLocal ? { outline: "2px solid", outlineColor: "primary.main", outlineOffset: "1px" } : {}),
       transition: "opacity 240ms ease",
       ...(!isLocal ? {
@@ -184,13 +273,13 @@ const ThumbnailTile = React.memo(({
             <video ref={attachLocalVideo} autoPlay playsInline muted style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
           )}
           {isCameraOff && (
-            <Box sx={{ position: "absolute", inset: 0, bgcolor: "grey.900", display: "flex", alignItems: "center", justifyContent: "center" }}>
+            <Box sx={{ position: "absolute", inset: 0, bgcolor: "brand.surface2", display: "flex", alignItems: "center", justifyContent: "center" }}>
               <VideocamOffIcon sx={{ color: "text.disabled", fontSize: 20 }} />
             </Box>
           )}
           <NameBar small>
             {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: 12 }} />}
-            <Typography variant="caption" sx={{ color: "common.white", fontWeight: 700, fontSize: "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>You</Typography>
+            <Typography variant="caption" sx={{ color: "text.primary", fontWeight: 700, fontSize: "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>You</Typography>
           </NameBar>
         </>
       ) : (
@@ -201,7 +290,7 @@ const ThumbnailTile = React.memo(({
             style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
           />
           <NameBar small>
-            <Typography variant="caption" sx={{ color: "common.white", fontWeight: 700, fontSize: "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+            <Typography variant="caption" sx={{ color: "text.primary", fontWeight: 700, fontSize: "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
               {displayName}
             </Typography>
           </NameBar>
@@ -228,7 +317,20 @@ const VideoChat: React.FC<VideoChatProps> = ({
   onScreenShareChange,
   role,
   onLobbyStateChange,
+  elapsedSeconds,
+  onRosterChange,
+  presentSenderRef,
+  onRemoteDocPresented,
+  onOpenPanel,
+  panelUnreadCount = 0,
+  controlsContainer,
 }) => {
+  const theme = useTheme();
+  // Phone breakpoint from the mobile spec (≤640px), matching the CSS media queries
+  // in Chat.css so the sheet, the hidden rail and this bar all switch together.
+  const isPhone = useMediaQuery("(max-width:640px)");
+  // Overflow menu for the controls the phone bar demotes. Desktop never opens it.
+  const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null);
   const { room } = useParams();
 
   const {
@@ -284,8 +386,19 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const [spotlightPeerId, setSpotlightPeerId] = useState<string | null>(null);
   const [showSharePreview, setShowSharePreview] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
+
+  // Gallery/speaker layout (design brief §3). Deliberately independent of
+  // spotlightPeerId/isSharingScreen above: screen sharing always wins and keeps
+  // using its own existing render path unchanged below, so this state and the
+  // new render branch it drives can only ever run while nobody is sharing.
+  const [layoutMode, setLayoutMode] = useState<"gallery" | "speaker">("gallery");
+  const [pinnedPeerId, setPinnedPeerId] = useState<string | null>(null);
   const [activeSpeakers, setActiveSpeakers] = useState<Set<string>>(new Set());
   const [showAudioPrompt, setShowAudioPrompt] = useState(false);
+  // Raise hand (Stage 6 phase 5) — relayed room-wide via the presence socket
+  // (RoomBroadcast on the backend), same pattern as screen-share start/stop.
+  const [raisedHands, setRaisedHands] = useState<Set<string>>(new Set());
+  const [handRaised, setHandRaised] = useState(false);
   // Remote video elements start muted so mobile browsers allow autoplay to render
   // the picture at all (they block unmuted autoplay without a prior user gesture).
   // Flipped to false by the "Tap to enable sound" banner below — moving an
@@ -306,8 +419,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
     onLobbyStateChange?.(lobbyState);
   }, [lobbyState, onLobbyStateChange]);
 
-  // Timer + quality
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  // Quality. (Elapsed time is owned by SessionPage's header band — this
+  // component deliberately keeps no timer of its own, so the two can't drift.)
   const [connQuality, setConnQuality] = useState<ConnectionQuality>("none");
 
   // Audio pipeline cleanup
@@ -407,6 +520,16 @@ const VideoChat: React.FC<VideoChatProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [displayName]);
 
+  // Drop a pin that no longer points at anyone in the room, rather than hooking
+  // into the websocket message handler — this is plain React state derived from
+  // the roster the store already maintains, so it can't affect the fragile
+  // screen-share message-processing path at all.
+  useEffect(() => {
+    if (!pinnedPeerId) return;
+    if (pinnedPeerId === localPeerId) return;
+    if (!remotePeerIds.includes(pinnedPeerId)) setPinnedPeerId(null);
+  }, [pinnedPeerId, remotePeerIds, localPeerId]);
+
   // Attach the screen capture stream to localVideoRef after the spotlight element
   // mounts. Setting srcObject synchronously in startScreenShare targets the old
   // grid element — this effect runs after the DOM commits so the ref is correct.
@@ -429,12 +552,6 @@ const VideoChat: React.FC<VideoChatProps> = ({
     cameraPreviewRef.current.muted = true;
     cameraPreviewRef.current.play().catch(console.warn);
   }, [isSharingScreen, showSharePreview]);
-
-  // Session timer.
-  useEffect(() => {
-    const interval = window.setInterval(() => setElapsedSeconds((s) => s + 1), 1000);
-    return () => window.clearInterval(interval);
-  }, []);
 
   // Connection quality polling.
   useEffect(() => {
@@ -561,6 +678,16 @@ const VideoChat: React.FC<VideoChatProps> = ({
     }
   };
 
+  const confirmStopScreenShare = async () => {
+    const confirmed = await showConfirm(
+      "Stop screen sharing?",
+      "Everyone in the session will stop seeing your screen.",
+      "Stop sharing",
+      "Keep sharing"
+    );
+    if (confirmed) stopScreenShare();
+  };
+
   const stopScreenShare = () => {
     screenTrackRef.current?.stop();
     screenTrackRef.current = null;
@@ -583,6 +710,30 @@ const VideoChat: React.FC<VideoChatProps> = ({
       from: openPeerIdRef.current,
     }));
     onScreenShareChange?.(false);
+  };
+
+  // Published through the same presence socket as raise-hand. Late joiners do
+  // not receive the current document (no replay), matching raise-hand's limits.
+  useEffect(() => {
+    if (!presentSenderRef) return;
+    presentSenderRef.current = (doc: PresentedDoc | null) => {
+      socketRef.current?.send(JSON.stringify(
+        doc
+          ? { type: "present-doc", room, from: openPeerIdRef.current, doc }
+          : { type: "stop-present-doc", room, from: openPeerIdRef.current }
+      ));
+    };
+    return () => { presentSenderRef.current = null; };
+  }, [presentSenderRef, room, socketRef]);
+
+  const toggleRaiseHand = () => {
+    const next = !handRaised;
+    setHandRaised(next);
+    socketRef.current?.send(JSON.stringify({
+      type: next ? "raise-hand" : "lower-hand",
+      room,
+      from: openPeerIdRef.current,
+    }));
   };
 
   const admitPeer = (peerId: string) => {
@@ -786,6 +937,31 @@ const VideoChat: React.FC<VideoChatProps> = ({
         return;
       }
 
+      if (type === "raise-hand" && from) {
+        setRaisedHands((prev) => new Set(prev).add(from));
+        return;
+      }
+
+      if (type === "lower-hand" && from) {
+        setRaisedHands((prev) => {
+          if (!prev.has(from)) return prev;
+          const next = new Set(prev);
+          next.delete(from);
+          return next;
+        });
+        return;
+      }
+
+      if (type === "present-doc" && from && from !== openPeerIdRef.current) {
+        onRemoteDocPresented?.(msg.doc ?? null);
+        return;
+      }
+
+      if (type === "stop-present-doc" && from && from !== openPeerIdRef.current) {
+        onRemoteDocPresented?.(null);
+        return;
+      }
+
       if (type === "host-left") {
         setIsHostAbsent(true);
         return;
@@ -804,6 +980,12 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
       if (type === "user-left" && from) {
         if (spotlightPeerIdRef.current === from) setSpotlightPeerId(null);
+        setRaisedHands((prev) => {
+          if (!prev.has(from)) return prev;
+          const next = new Set(prev);
+          next.delete(from);
+          return next;
+        });
         const leftName = participants[from] || "Participant";
         showAlert(`${leftName} left the session`, "info");
         removeParticipant(from);
@@ -1260,8 +1442,38 @@ const VideoChat: React.FC<VideoChatProps> = ({
     [spotlightPeerId, attachVideoRef],
   );
 
+  // Speaker layout's focused participant (design brief: "pinned, else the
+  // speaking participant"). Only ever consulted when spotlightPeerId is falsy —
+  // screen sharing already forces its own layout via spotlightPeerId above, so
+  // this can't run at the same time as that path.
+  const remoteActiveSpeakerId = remotePeerIds.find((id) => activeSpeakers.has(id));
+  const focusedPeerId = pinnedPeerId ?? remoteActiveSpeakerId ?? remotePeerIds[0] ?? localPeerId;
+  const isFocusedLocal = focusedPeerId === localPeerId;
+  const focusedVideoRef = useCallback(
+    (el: HTMLVideoElement | null) => { if (!isFocusedLocal && focusedPeerId) attachVideoRef(focusedPeerId, el); },
+    [focusedPeerId, isFocusedLocal, attachVideoRef],
+  );
+
   const participantList = Object.entries(participants);
   const isLocalSpotlighted = spotlightPeerId === localPeerId;
+
+  const togglePinFromRoster = useCallback((peerId: string) => {
+    setPinnedPeerId((prev) => (prev === peerId ? null : peerId));
+    setLayoutMode("speaker");
+  }, []);
+
+  // Mirror roster state out to SessionPage, which renders the People tab.
+  useEffect(() => {
+    onRosterChange?.({
+      participants: Object.entries(participants),
+      localPeerId,
+      activeSpeakers,
+      pinnedPeerId,
+      raisedHands,
+      handRaised,
+      togglePin: togglePinFromRoster,
+    });
+  }, [participants, localPeerId, activeSpeakers, pinnedPeerId, raisedHands, handRaised, togglePinFromRoster, onRosterChange]);
 
   const qualityColor: Record<ConnectionQuality, string> = { good: "success.main", fair: "warning.main", poor: "error.main", none: "text.disabled" };
   const qualityLabel: Record<ConnectionQuality, string> = { good: "Connection: Good", fair: "Connection: Fair", poor: "Connection: Poor", none: "No remote peers" };
@@ -1278,12 +1490,12 @@ const VideoChat: React.FC<VideoChatProps> = ({
           gap: 2,
         }}>
           <GavelIcon sx={{ fontSize: 56, color: "warning.light" }} />
-          <Typography variant="h5" sx={{ color: "common.white", fontWeight: 700, textAlign: "center" }}>
+          <Typography variant="h5" sx={{ color: "text.primary", fontWeight: 700, textAlign: "center" }}>
             This session has been officially ended.
           </Typography>
           <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-            <CircularProgress size={18} sx={{ color: "grey.400" }} />
-            <Typography variant="body2" sx={{ color: "grey.400" }}>Returning you now...</Typography>
+            <CircularProgress size={18} sx={{ color: "text.secondary" }} />
+            <Typography variant="body2" sx={{ color: "text.secondary" }}>Returning you now...</Typography>
           </Box>
         </Box>
       )}
@@ -1324,8 +1536,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
           bgcolor: "warning.main", borderRadius: 1.5,
           animation: "pulse-border 1.8s ease-in-out infinite",
           "@keyframes pulse-border": {
-            "0%, 100%": { boxShadow: "0 0 0 0 rgba(237,108,2,0.4)" },
-            "50%": { boxShadow: "0 0 0 6px rgba(237,108,2,0)" },
+            "0%, 100%": { boxShadow: `0 0 0 0 ${alpha(theme.palette.warning.main, 0.4)}` },
+            "50%": { boxShadow: `0 0 0 6px ${alpha(theme.palette.warning.main, 0)}` },
           },
         }}>
           <MeetingRoomIcon sx={{ color: "warning.contrastText", flexShrink: 0 }} />
@@ -1342,7 +1554,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
           {/* Main spotlight tile */}
           <Box ref={spotlightContainerRef} sx={{
             position: "relative", width: "100%", aspectRatio: "16/9",
-            bgcolor: "grey.900", borderRadius: 2, overflow: "hidden",
+            bgcolor: "brand.surface2", borderRadius: 2, overflow: "hidden",
             transition: "all 240ms ease",
           }}>
             <Tooltip title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}>
@@ -1351,7 +1563,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
                 onClick={toggleFullscreen}
                 sx={{
                   position: "absolute", top: "8px", right: "8px", zIndex: 3,
-                  bgcolor: "rgba(0,0,0,0.45)", color: "common.white",
+                  bgcolor: "rgba(0,0,0,0.45)", color: "text.primary",
                   "&:hover": { bgcolor: "rgba(0,0,0,0.7)" },
                 }}
               >
@@ -1372,7 +1584,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
                   <Box sx={{
                     position: "absolute", bottom: 8, right: 8,
                     width: 130, aspectRatio: "16/9",
-                    bgcolor: "grey.800", borderRadius: 1, overflow: "hidden",
+                    bgcolor: "brand.surfaceRaise", borderRadius: 1, overflow: "hidden",
                     boxShadow: "0 4px 12px rgba(0,0,0,0.5)",
                   }}>
                     <video
@@ -1384,7 +1596,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
                       <IconButton
                         size="small"
                         onClick={() => setShowSharePreview(false)}
-                        sx={{ position: "absolute", top: 2, right: 2, bgcolor: "rgba(0,0,0,0.5)", color: "common.white", p: 0.25, "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
+                        sx={{ position: "absolute", top: 2, right: 2, bgcolor: "rgba(0,0,0,0.5)", color: "text.primary", p: 0.25, "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
                       >
                         <CloseIcon sx={{ fontSize: 12 }} />
                       </IconButton>
@@ -1395,7 +1607,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
                     <IconButton
                       size="small"
                       onClick={() => setShowSharePreview(true)}
-                      sx={{ position: "absolute", bottom: 8, right: 8, bgcolor: "rgba(0,0,0,0.45)", color: "common.white", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
+                      sx={{ position: "absolute", bottom: 8, right: 8, bgcolor: "rgba(0,0,0,0.45)", color: "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
                     >
                       <VideocamIcon fontSize="small" />
                     </IconButton>
@@ -1404,7 +1616,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
                 <NameBar>
                   {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: 14 }} />}
-                  <Typography variant="body2" sx={{ color: "common.white", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+                  <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
                     Sharing screen · {displayName}
                   </Typography>
                 </NameBar>
@@ -1413,7 +1625,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
               // Remote peer is sharing — show their stream full-size
               <>
                 {isCameraLoading ? (
-                  <Skeleton variant="rectangular" sx={{ width: "100%", height: "100%", bgcolor: "grey.800" }} />
+                  <Skeleton variant="rectangular" sx={{ width: "100%", height: "100%", bgcolor: "brand.surfaceRaise" }} />
                 ) : (
                   <video
                     ref={spotlightVideoRef}
@@ -1422,7 +1634,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
                   />
                 )}
                 <NameBar>
-                  <Typography variant="body2" sx={{ color: "common.white", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+                  <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
                     {participants[spotlightPeerId] || "Participant"}'s screen
                   </Typography>
                 </NameBar>
@@ -1457,31 +1669,139 @@ const VideoChat: React.FC<VideoChatProps> = ({
               ))}
           </Box>
         </Box>
+      ) : layoutMode === "speaker" ? (
+        // SPEAKER MODE (design brief §3) — focused tile (pinned, else the active
+        // speaker) + a column of everyone else. Only reachable when nobody is
+        // screen sharing, so it can never interact with the block above.
+        // Stacks on phones so the side column becomes a horizontal filmstrip under
+        // the focused tile — a 200px column would take over half a 360px screen.
+        // sx-only: the render tree is identical at every width, so this is not the
+        // conditional-render class of change that produced the f7d8203 regression.
+        <Box sx={{ display: "flex", flexDirection: { xs: "column", sm: "row" }, gap: 1 }}>
+          <Box sx={{
+            position: "relative", flex: 1, minWidth: 0, aspectRatio: "16/9",
+            bgcolor: "brand.surface2", borderRadius: 2, overflow: "hidden",
+          }}>
+            {isFocusedLocal ? (
+              <>
+                {isCameraLoading && (
+                  <Skeleton variant="rectangular" sx={{ position: "absolute", inset: 0, bgcolor: "brand.surfaceRaise", zIndex: 1 }} />
+                )}
+                {localStreamReady && (
+                  <video ref={attachLocalVideo} autoPlay playsInline muted style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+                )}
+                {isCameraOff && (
+                  <Box sx={{ position: "absolute", inset: 0, bgcolor: "brand.surface2", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                    <VideocamOffIcon sx={{ color: "text.disabled", fontSize: 32 }} />
+                  </Box>
+                )}
+                <NameBar>
+                  {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: 14 }} />}
+                  <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+                    You · {displayName}
+                  </Typography>
+                </NameBar>
+              </>
+            ) : (
+              <>
+                <video
+                  ref={focusedVideoRef}
+                  autoPlay playsInline
+                  style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                />
+                <NameBar>
+                  <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+                    {participants[focusedPeerId] || "Participant"}
+                  </Typography>
+                </NameBar>
+              </>
+            )}
+            <Box sx={{
+              position: "absolute", inset: 0, borderRadius: "inherit",
+              border: "2.5px solid", borderColor: "success.main",
+              pointerEvents: "none", zIndex: 2,
+              opacity: activeSpeakers.has(isFocusedLocal ? "__local__" : focusedPeerId) ? 1 : 0,
+              transition: "opacity 150ms ease",
+            }} />
+            {pinnedPeerId === focusedPeerId && (
+              <Tooltip title="Unpin">
+                <IconButton
+                  size="small"
+                  onClick={() => setPinnedPeerId(null)}
+                  sx={{ position: "absolute", top: 8, right: 8, zIndex: 3, bgcolor: "rgba(0,0,0,0.45)", "@media (max-width: 640px)": { width: 44, height: 44 }, color: "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
+                >
+                  <PushPinIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
+            )}
+          </Box>
+
+          {/* Right column — everyone except whoever is focused. Reuses the same
+              ThumbnailTile the sharing layout already relies on. */}
+          <Box sx={{
+            width: { xs: "100%", sm: 200 },
+            flexShrink: 0,
+            display: "flex",
+            flexDirection: { xs: "row", sm: "column" },
+            gap: 1,
+            overflowY: { xs: "visible", sm: "auto" },
+            overflowX: { xs: "auto", sm: "visible" },
+            pb: { xs: 0.5, sm: 0 },
+          }}>
+            {!isFocusedLocal && (
+              <ThumbnailTile
+                id={localPeerId} isLocal
+                localStreamReady={localStreamReady}
+                attachLocalVideo={attachLocalVideo}
+                isCameraOff={isCameraOff}
+                isMuted={isMuted}
+              />
+            )}
+            {remotePeerIds
+              .filter((id) => id !== focusedPeerId)
+              .map((id) => (
+                <ThumbnailTile
+                  key={id} id={id}
+                  attachVideoRef={attachVideoRef}
+                  displayName={participants[id] || "Participant"}
+                  isActiveSpeaker={activeSpeakers.has(id)}
+                />
+              ))}
+          </Box>
+        </Box>
       ) : (
         // GRID MODE
         <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
           {/* Local tile */}
           <Box sx={{
-            position: "relative", flex: "1 1 160px", minWidth: 0,
-            aspectRatio: "16/9", bgcolor: "grey.900", borderRadius: 2, overflow: "hidden",
+            position: "relative",
+      // Single-column gallery below 640px per the mobile spec — a 160px basis
+      // otherwise packs two tiles per row on a phone and neither is legible.
+      flex: { xs: "1 1 100%", sm: "1 1 160px" }, minWidth: 0,
+            aspectRatio: "16/9", bgcolor: "brand.surface2", borderRadius: 2, overflow: "hidden",
             outline: "2px solid", outlineColor: "primary.main", outlineOffset: "2px",
           }}>
             {isCameraLoading && (
-              <Skeleton variant="rectangular" sx={{ position: "absolute", inset: 0, bgcolor: "grey.800", zIndex: 1 }} />
+              <Skeleton variant="rectangular" sx={{ position: "absolute", inset: 0, bgcolor: "brand.surfaceRaise", zIndex: 1 }} />
             )}
             {localStreamReady && (
               <video ref={attachLocalVideo} autoPlay playsInline muted style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
             )}
             {isCameraOff && (
-              <Box sx={{ position: "absolute", inset: 0, bgcolor: "grey.900", display: "flex", alignItems: "center", justifyContent: "center" }}>
+              <Box sx={{ position: "absolute", inset: 0, bgcolor: "brand.surface2", display: "flex", alignItems: "center", justifyContent: "center" }}>
                 <VideocamOffIcon sx={{ color: "text.disabled", fontSize: 32 }} />
               </Box>
             )}
             <NameBar>
               {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: 14 }} />}
-              <Typography variant="body2" sx={{ color: "common.white", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+              <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
                 You · {displayName}
               </Typography>
+              {role === "admin" && (
+                <Typography variant="caption" sx={{ color: "warning.main", fontWeight: 700, ml: 0.25 }}>
+                  HOST
+                </Typography>
+              )}
             </NameBar>
             <Box sx={{
               position: "absolute", inset: 0, borderRadius: "inherit",
@@ -1490,6 +1810,15 @@ const VideoChat: React.FC<VideoChatProps> = ({
               opacity: activeSpeakers.has("__local__") ? 1 : 0,
               transition: "opacity 150ms ease",
             }} />
+            <Tooltip title={pinnedPeerId === localPeerId ? "Unpin" : "Pin to speaker view"}>
+              <IconButton
+                size="small"
+                onClick={() => setPinnedPeerId((prev) => (prev === localPeerId ? null : localPeerId))}
+                sx={{ position: "absolute", top: 8, right: 8, zIndex: 3, bgcolor: "rgba(0,0,0,0.45)", "@media (max-width: 640px)": { width: 44, height: 44 }, color: pinnedPeerId === localPeerId ? "primary.light" : "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
+              >
+                {pinnedPeerId === localPeerId ? <PushPinIcon fontSize="small" /> : <PushPinOutlinedIcon fontSize="small" />}
+              </IconButton>
+            </Tooltip>
           </Box>
 
           {/* Remote tiles */}
@@ -1500,6 +1829,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
               attachVideoRef={attachVideoRef}
               displayName={participants[peerId] || "Participant"}
               isActiveSpeaker={activeSpeakers.has(peerId)}
+              isPinned={pinnedPeerId === peerId}
+              onTogglePin={(id) => setPinnedPeerId((prev) => (prev === id ? null : id))}
               remoteMuted={remoteAudioMuted}
             />
           ))}
@@ -1507,45 +1838,148 @@ const VideoChat: React.FC<VideoChatProps> = ({
       )}
 
       {/* ── Controls bar ───────────────────────────────────────── */}
+      <ControlsHost container={controlsContainer}>
       <Box sx={{
-        display: "flex", alignItems: "center", flexWrap: { xs: "wrap", sm: "nowrap" }, gap: 1,
-        bgcolor: "background.paper", borderRadius: 2, py: { xs: 1.5, sm: 1 }, px: { xs: 2, sm: 1.5 },
-        boxShadow: "0 2px 12px rgba(0,0,0,0.06)",
+        // No wrapping any more: on phones every control is a circular icon, so the
+        // whole bar fits one row. Wrapping only existed for the full-width text
+        // exit buttons, which no longer render at that width.
+        display: "flex", alignItems: "center", flexWrap: "nowrap", gap: { xs: 0.5, sm: 1 },
+        // In the shell band it fills the band and lets the band own the chrome;
+        // standalone it keeps the original card so the lobby view is unchanged.
+        ...(controlsContainer
+          ? { width: "100%", height: "100%", px: { xs: 2, sm: 3 } }
+          : { bgcolor: "background.paper", borderRadius: 2, py: { xs: 1.5, sm: 1 }, px: { xs: 2, sm: 1.5 }, boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }),
         "@media (prefers-reduced-motion: reduce)": { transition: "none" },
       }}>
-        <Typography variant="caption" sx={{ color: "text.secondary", fontWeight: 600, mr: { xs: 0, sm: "auto" }, fontVariantNumeric: "tabular-nums", minWidth: "3ch" }}>
-          {formatElapsed(elapsedSeconds)}
-        </Typography>
+        {/* Three equal zones (left timer / centre controls / right actions). The
+            side zones are both flex:1, so the centre group lands dead-centre in the
+            bar no matter how wide either side is — which is what keeps the lawyer's
+            bar reading identically to the client's despite the extra End Session
+            button. Previously the icons were pushed left by whatever sat to their
+            right, so the two roles saw visibly different control layouts. */}
+        <Box sx={{ display: "flex", alignItems: "center", flex: { sm: 1 }, minWidth: 0 }}>
+          {/* Elapsed time. The value comes from SessionPage so this and the header
+              band can never disagree. */}
+          {elapsedSeconds !== undefined && (
+            <Typography
+              variant="caption"
+              sx={{
+                color: "text.secondary", fontWeight: 600,
+                fontVariantNumeric: "tabular-nums", minWidth: "3ch",
+              }}
+            >
+              {formatElapsed(elapsedSeconds)}
+            </Typography>
+          )}
+        </Box>
 
-        {/* Icon buttons + quality dot — flex:1 on mobile spreads them evenly (Fitts's Law) */}
-        <Box sx={{ display: "flex", gap: 1, alignItems: "center", flex: { xs: 1, sm: 0 }, justifyContent: { xs: "space-around", sm: "flex-start" } }}>
+        {/* Icon buttons + quality dot — flex:1 on mobile spreads them evenly (Fitts's Law). */}
+        <Box sx={{ display: "flex", gap: 1, alignItems: "center", flex: { xs: 1, sm: "0 0 auto" }, justifyContent: { xs: "space-around", sm: "center" } }}>
           <Tooltip title={isMuted ? "Unmute" : "Mute"}>
-            <IconButton onClick={toggleMute} size="medium" sx={{ color: isMuted ? "error.main" : "text.primary", bgcolor: isMuted ? "error.light" : "grey.100", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isMuted ? "error.light" : "grey.200" } }}>
+            <IconButton onClick={toggleMute} size="medium" sx={{ color: isMuted ? "error.main" : "text.primary", bgcolor: isMuted ? "error.light" : "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isMuted ? "error.light" : "action.selected" } }}>
               {isMuted ? <MicOffIcon /> : <MicIcon />}
             </IconButton>
           </Tooltip>
 
           <Tooltip title={isCameraOff ? "Turn camera on" : "Turn camera off"}>
-            <IconButton onClick={toggleCamera} size="medium" sx={{ color: isCameraOff ? "error.main" : "text.primary", bgcolor: isCameraOff ? "error.light" : "grey.100", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isCameraOff ? "error.light" : "grey.200" } }}>
+            <IconButton onClick={toggleCamera} size="medium" sx={{ color: isCameraOff ? "error.main" : "text.primary", bgcolor: isCameraOff ? "error.light" : "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isCameraOff ? "error.light" : "action.selected" } }}>
               {isCameraOff ? <VideocamOffIcon /> : <VideocamIcon />}
             </IconButton>
           </Tooltip>
 
           <Tooltip title={isSharingScreen ? "Stop sharing" : "Share screen"}>
             <IconButton
-              onClick={isSharingScreen ? stopScreenShare : () => setShowAudioPrompt(true)}
+              onClick={isSharingScreen ? confirmStopScreenShare : () => setShowAudioPrompt(true)}
               size="medium"
-              sx={{ color: isSharingScreen ? "primary.main" : "text.primary", bgcolor: isSharingScreen ? "primary.light" : "grey.100", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isSharingScreen ? "primary.light" : "grey.200" } }}
+              sx={{ color: isSharingScreen ? "primary.main" : "text.primary", bgcolor: isSharingScreen ? "primary.light" : "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isSharingScreen ? "primary.light" : "action.selected" } }}
             >
               {isSharingScreen ? <StopScreenShareIcon /> : <ScreenShareIcon />}
             </IconButton>
           </Tooltip>
 
-          <Tooltip title="Device settings">
-            <IconButton onClick={() => setShowSettings(true)} size="medium" sx={{ color: "text.primary", bgcolor: "grey.100", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: "grey.200" } }}>
-              <SettingsIcon />
-            </IconButton>
-          </Tooltip>
+          {/* Demoted into the More menu on phones, per the mobile spec's reduced bar
+              (Mic/Cam/Share/Chat/Leave + More). Still reachable, one tap deeper. */}
+          {!isPhone && (
+            <Tooltip title={handRaised ? "Lower hand" : "Raise hand"}>
+              <IconButton
+                onClick={toggleRaiseHand}
+                size="medium"
+                sx={{ color: handRaised ? "warning.main" : "text.primary", bgcolor: handRaised ? "warning.light" : "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: handRaised ? "warning.light" : "action.selected" } }}
+              >
+                {handRaised ? <PanToolIcon /> : <PanToolOutlinedIcon />}
+              </IconButton>
+            </Tooltip>
+          )}
+
+          {onOpenPanel && (
+            <>
+              {/* Chat survives on the phone bar, People demotes — the spec's reduced
+                  set names Chat specifically, and both open the same panel. */}
+              {!isPhone && (
+                <Tooltip title="People">
+                  <IconButton
+                    onClick={() => onOpenPanel("people")}
+                    size="medium"
+                    sx={{ color: "text.primary", bgcolor: "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: "action.selected" } }}
+                  >
+                    <Badge badgeContent={participantList.length} color="primary" max={99}>
+                      <PeopleOutlinedIcon />
+                    </Badge>
+                  </IconButton>
+                </Tooltip>
+              )}
+
+              <Tooltip title="Chat">
+                <IconButton
+                  onClick={() => onOpenPanel("chat")}
+                  size="medium"
+                  sx={{ color: "text.primary", bgcolor: "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: "action.selected" } }}
+                >
+                  <Badge badgeContent={panelUnreadCount} color="error" max={99}>
+                    <ChatBubbleOutlineIcon />
+                  </Badge>
+                </IconButton>
+              </Tooltip>
+            </>
+          )}
+
+          {/* Gallery/speaker toggle — disabled while screen sharing, since that
+              already forces its own spotlight layout regardless of this state. */}
+          {!isPhone && !isSharingScreen && remotePeerIds.length > 0 && (
+            <Tooltip title={layoutMode === "gallery" ? "Switch to speaker view" : "Switch to gallery view"}>
+              <IconButton
+                onClick={() => setLayoutMode((m) => (m === "gallery" ? "speaker" : "gallery"))}
+                size="medium"
+                sx={{ color: "text.primary", bgcolor: "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: "action.selected" } }}
+              >
+                {layoutMode === "gallery" ? <ViewSidebarIcon /> : <GridViewIcon />}
+              </IconButton>
+            </Tooltip>
+          )}
+
+          {!isPhone && (
+            <Tooltip title="Device settings">
+              <IconButton onClick={() => setShowSettings(true)} size="medium" sx={{ color: "text.primary", bgcolor: "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: "action.selected" } }}>
+                <SettingsIcon />
+              </IconButton>
+            </Tooltip>
+          )}
+
+          {/* More — phone-only overflow holding everything the reduced bar demotes.
+              Rendered inside the same centre zone so the bar stays balanced. */}
+          {isPhone && (
+            <Tooltip title="More">
+              <IconButton
+                onClick={(e) => setMoreAnchor(e.currentTarget)}
+                size="medium"
+                aria-label="More controls"
+                aria-haspopup="true"
+                sx={{ color: "text.primary", bgcolor: "action.hover", p: 1.5, "&:hover": { bgcolor: "action.selected" } }}
+              >
+                <MoreHorizIcon />
+              </IconButton>
+            </Tooltip>
+          )}
 
           {remotePeerIds.length > 0 && (
             <Tooltip title={qualityLabel[connQuality]}>
@@ -1554,71 +1988,139 @@ const VideoChat: React.FC<VideoChatProps> = ({
           )}
         </Box>
 
-        <Button
-          variant="contained" color="error" size="large" startIcon={<CallEndIcon />}
-          onClick={async () => {
-            const confirmed = await showConfirm("Leave call?", "This will disconnect you from the session.", "Leave Call", "Cancel");
-            if (confirmed) onEndCall();
-          }}
-          sx={{ width: { xs: "100%", sm: "auto" }, mt: { xs: 0.5, sm: 0 }, ml: { xs: 0, sm: 1 } }}
-        >
-          Leave Call
-        </Button>
-
-        {role === "admin" && (
-          <Button
-            variant="outlined" color="error" size="large" startIcon={<GavelIcon />}
-            onClick={async () => {
-              const confirmed = await showConfirm(
-                "End session for all?",
-                "This will immediately end the session for every participant. This cannot be undone.",
-                "End Session",
-                "Cancel",
-              );
-              if (confirmed) {
-                socketRef.current?.send(JSON.stringify({ type: "end-session", room, peerId: localPeerId }));
-                onEndCall();
-              }
-            }}
-            sx={{ width: { xs: "100%", sm: "auto" }, mt: { xs: 0.5, sm: 0 }, ml: { xs: 0, sm: 0.5 } }}
-          >
-            End Session
-          </Button>
-        )}
-      </Box>
-
-      {/* ── Participant roster ─────────────────────────────────── */}
-      {participantList.length > 0 && (
+        {/* Right zone — session-exit actions. flex:1 mirrors the left zone so the
+            centre group stays centred; both actions keep their own handlers. */}
         <Box sx={{
-          display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1,
-          px: { xs: 2, sm: 0.5 },
-          py: { xs: 1.5, sm: 0 },
-          bgcolor: { xs: "background.paper", sm: "transparent" },
-          borderRadius: { xs: 2, sm: 0 },
-          boxShadow: { xs: "0 2px 12px rgba(0,0,0,0.06)", sm: "none" },
-          mb: { xs: 9, sm: 0 },
+          display: "flex", alignItems: "center", gap: 1,
+          flex: { sm: 1 }, justifyContent: { sm: "flex-end" },
         }}>
-          <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5 }}>
-            In this session ({participantList.length})
-          </Typography>
-          {role === "admin" && participantList.length >= 5 && (
-            <Chip
-              label="Room Full"
-              size="small"
-              color="warning"
-              sx={{ fontWeight: 700, fontSize: "0.65rem" }}
-            />
-          )}
-          {participantList.map(([peerId, name]) => (
-            <Box key={peerId} sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-              <Avatar sx={{ width: { xs: 32, sm: 24 }, height: { xs: 32, sm: 24 }, fontSize: { xs: "0.75rem", sm: "0.65rem" }, fontWeight: 700, bgcolor: peerId === localPeerId ? "primary.main" : "grey.400" }}>
-                {getInitials(name)}
-              </Avatar>
-              <Typography variant="caption" color="text.secondary">{name}</Typography>
-            </Box>
-          ))}
+        {/* On phones these become circular icons matching the rest of the bar. As
+            full-width text buttons they wrapped onto their own row, which is what
+            made the phone bar read as two stacked strips rather than one control
+            bar. Same handlers and same confirm dialogs either way — only the
+            presentation differs, and the dialogs still carry the wording, so the
+            destructive action is never a bare unlabelled tap. */}
+        {isPhone ? (
+          <>
+            <Tooltip title="Leave call">
+              <IconButton
+                aria-label="Leave call"
+                onClick={async () => {
+                  const confirmed = await showConfirm("Leave call?", "This will disconnect you from the session.", "Leave Call", "Cancel");
+                  if (confirmed) onEndCall();
+                }}
+                sx={{ p: 1.5, flexShrink: 0, bgcolor: "error.main", color: "error.contrastText", "&:hover": { bgcolor: "error.dark" } }}
+              >
+                <CallEndIcon />
+              </IconButton>
+            </Tooltip>
+
+            {role === "admin" && (
+              <Tooltip title="End session for all">
+                <IconButton
+                  aria-label="End session for all"
+                  onClick={async () => {
+                    const confirmed = await showConfirm(
+                      "End session for all?",
+                      "This will immediately end the session for every participant. This cannot be undone.",
+                      "End Session",
+                      "Cancel",
+                    );
+                    if (confirmed) {
+                      socketRef.current?.send(JSON.stringify({ type: "end-session", room, peerId: localPeerId }));
+                      onEndCall();
+                    }
+                  }}
+                  sx={{ p: 1.5, flexShrink: 0, color: "error.main", border: "1px solid", borderColor: "error.main", "&:hover": { bgcolor: "error.light" } }}
+                >
+                  <GavelIcon />
+                </IconButton>
+              </Tooltip>
+            )}
+          </>
+        ) : (
+          <>
+            <Button
+              variant="contained" color="error" size="large" startIcon={<CallEndIcon />}
+              onClick={async () => {
+                const confirmed = await showConfirm("Leave call?", "This will disconnect you from the session.", "Leave Call", "Cancel");
+                if (confirmed) onEndCall();
+              }}
+              sx={{ flexShrink: 0 }}
+            >
+              Leave Call
+            </Button>
+
+            {role === "admin" && (
+              <Button
+                variant="outlined" color="error" size="large" startIcon={<GavelIcon />}
+                onClick={async () => {
+                  const confirmed = await showConfirm(
+                    "End session for all?",
+                    "This will immediately end the session for every participant. This cannot be undone.",
+                    "End Session",
+                    "Cancel",
+                  );
+                  if (confirmed) {
+                    socketRef.current?.send(JSON.stringify({ type: "end-session", room, peerId: localPeerId }));
+                    onEndCall();
+                  }
+                }}
+                sx={{ flexShrink: 0 }}
+              >
+                End Session
+              </Button>
+            )}
+          </>
+        )}
         </Box>
-      )}
+      </Box>
+      </ControlsHost>
+
+      {/* Overflow for the phone bar's demoted controls. Rendered outside ControlsHost
+          so the Menu portals from the document root rather than from inside the
+          control band, which would clip it against the band's 82px height. */}
+      <Menu
+        anchorEl={moreAnchor}
+        open={Boolean(moreAnchor)}
+        onClose={() => setMoreAnchor(null)}
+        anchorOrigin={{ vertical: "top", horizontal: "center" }}
+        transformOrigin={{ vertical: "bottom", horizontal: "center" }}
+      >
+        <MenuItem onClick={() => { setMoreAnchor(null); toggleRaiseHand(); }}>
+          <ListItemIcon>
+            {handRaised
+              ? <PanToolIcon fontSize="small" sx={{ color: "warning.main" }} />
+              : <PanToolOutlinedIcon fontSize="small" />}
+          </ListItemIcon>
+          <ListItemText>{handRaised ? "Lower hand" : "Raise hand"}</ListItemText>
+        </MenuItem>
+
+        {onOpenPanel && (
+          <MenuItem onClick={() => { setMoreAnchor(null); onOpenPanel("people"); }}>
+            <ListItemIcon><PeopleOutlinedIcon fontSize="small" /></ListItemIcon>
+            <ListItemText>People ({participantList.length})</ListItemText>
+          </MenuItem>
+        )}
+
+        {!isSharingScreen && remotePeerIds.length > 0 && (
+          <MenuItem onClick={() => { setMoreAnchor(null); setLayoutMode((m) => (m === "gallery" ? "speaker" : "gallery")); }}>
+            <ListItemIcon>
+              {layoutMode === "gallery" ? <ViewSidebarIcon fontSize="small" /> : <GridViewIcon fontSize="small" />}
+            </ListItemIcon>
+            <ListItemText>{layoutMode === "gallery" ? "Speaker view" : "Gallery view"}</ListItemText>
+          </MenuItem>
+        )}
+
+        <MenuItem onClick={() => { setMoreAnchor(null); setShowSettings(true); }}>
+          <ListItemIcon><SettingsIcon fontSize="small" /></ListItemIcon>
+          <ListItemText>Device settings</ListItemText>
+        </MenuItem>
+      </Menu>
+
+      {/* Participant roster now lives in the room panel's People tab
+          (SessionPage → RoomPanel → ParticipantRoster); this component mirrors
+          the state out via onRosterChange rather than rendering a second copy. */}
 
       {/* ── Screen share audio prompt ──────────────────────────── */}
       <Dialog open={showAudioPrompt} maxWidth="xs" fullWidth onClose={() => setShowAudioPrompt(false)}>

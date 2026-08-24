@@ -22,59 +22,22 @@ const mockHandleEndCall = jest.fn(
   }
 );
 
-jest.mock("react-bootstrap", () => {
-  const Modal = Object.assign(
-    ({ show, children }: { show: boolean; children: React.ReactNode }) =>
-      show ? <div role="dialog">{children}</div> : null,
-    {
-      Header: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-      Title: ({ children }: { children: React.ReactNode }) => <h2>{children}</h2>,
-      Body: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-      Footer: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-    }
-  );
-
-  return {
-    Container: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-    Row: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-    Col: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-    Modal,
-    Button: ({ children, onClick }: { children: React.ReactNode; onClick?: () => void }) => (
-      <button onClick={onClick}>{children}</button>
-    ),
-    Form: {
-      Control: ({
-        value,
-        onChange,
-        onKeyDown,
-        placeholder,
-        type,
-      }: {
-        value: string;
-        onChange: (event: { target: { value: string } }) => void;
-        onKeyDown: (event: { key: string }) => void;
-        placeholder?: string;
-        type?: string;
-      }) => (
-        <input
-          value={value}
-          onChange={(e) => onChange({ target: { value: e.target.value } })}
-          onKeyDown={(e) => onKeyDown({ key: e.key })}
-          placeholder={placeholder}
-          type={type}
-        />
-      ),
-    },
-  };
-});
-
 jest.mock("../../components/Quill/QuillEditor", () => ({
   __esModule: true,
   default: () => <div>Quill Editor</div>,
 }));
 jest.mock("../../components/Video/VideoConference", () => ({
   __esModule: true,
-  default: () => <div>Video Conference</div>,
+  // The real Leave Call control lives inside VideoConference, so a bare stub
+  // leaves the test nothing to click. What's under test here is SessionPage's
+  // onEndCall handler (does it clear the stored name?), not the child's chrome —
+  // so the stub exposes that prop as a button.
+  default: ({ onEndCall }: { onEndCall?: () => void }) => (
+    <div>
+      Video Conference
+      <button onClick={() => onEndCall?.()}>Leave Call</button>
+    </div>
+  ),
 }));
 jest.mock("../../components/Admin/Sidebar/Sidebar", () => ({
   __esModule: true,
@@ -95,6 +58,15 @@ jest.mock("../../components/Utils/RoomUtils", () => ({
   leaveRoomBeacon: jest.fn(),
   leaveRoom: (roomId: string, onSuccess: () => void) => mockLeaveRoom(roomId, onSuccess),
   joinRoom: (roomId: string) => mockJoinRoom(roomId),
+  fetchRoomUserCount: () => Promise.resolve(1),
+}));
+
+// Non-admin entry verifies the session before rendering; without this the page
+// resolves to "unauthenticated" and renders nothing at all.
+jest.mock("../../components/Utils/apiClient", () => ({
+  __esModule: true,
+  default: { get: () => Promise.resolve({ data: {} }), post: () => Promise.resolve({ data: {} }) },
+  extractApiError: () => "error",
 }));
 
 describe("SessionPage participant name persistence", () => {
@@ -121,8 +93,10 @@ describe("SessionPage participant name persistence", () => {
 
     renderSessionPage();
 
+    // The capacity check and session verify are async now, so the room shell
+    // only appears after they settle -- assert on it rather than on first paint.
+    expect(await screen.findByText(/You:\s*Alice/)).toBeInTheDocument();
     expect(screen.queryByText("Enter Your Name")).not.toBeInTheDocument();
-    expect(screen.getByText(/You are:\s*Alice/)).toBeInTheDocument();
 
     await waitFor(() => {
       expect(mockJoinRoom).toHaveBeenCalledWith(roomId);
@@ -136,7 +110,7 @@ describe("SessionPage participant name persistence", () => {
     renderSessionPage();
 
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "Leave Call" }));
+    await user.click(await screen.findByRole("button", { name: "Leave Call" }));
 
     expect(sessionStorage.getItem(storageKey)).toBeNull();
   });

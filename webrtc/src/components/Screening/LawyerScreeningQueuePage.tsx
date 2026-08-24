@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   Alert,
   Box,
@@ -15,6 +16,7 @@ import {
   useMediaQuery,
 } from "@mui/material";
 import { alpha, useTheme } from "@mui/material/styles";
+import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import {
   DataGrid,
   GridColDef,
@@ -75,6 +77,7 @@ function mapAiVariantToChipColor(variant: string): ChipColor {
 
 /** Lawyer queue page for reviewing Certificate of Indigency submissions. */
 export default function LawyerScreeningQueuePage() {
+  const navigate = useNavigate();
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
   const isPhone = useMediaQuery(theme.breakpoints.down("sm"));
@@ -387,6 +390,16 @@ export default function LawyerScreeningQueuePage() {
 
   return (
     <Container maxWidth={false} sx={{ py: 4, px: { xs: 2, sm: 3, md: 4 } }}>
+      {/* This route is not one of LawyerTopBar's tabs, so the top bar offers no
+          way back to the dashboard from here. */}
+      <Button
+        startIcon={<ArrowBackIcon />}
+        onClick={() => navigate("/admin/dashboard")}
+        sx={{ mb: 2, textTransform: "none", color: "text.secondary" }}
+      >
+        Back to Dashboard
+      </Button>
+
       <Box
         sx={{
           display: "flex",

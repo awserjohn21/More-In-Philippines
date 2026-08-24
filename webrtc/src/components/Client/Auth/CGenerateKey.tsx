@@ -1,9 +1,12 @@
 import { useState } from "react";
-import {
-    Container, Row, Col, Form, Button, InputGroup, FormControl
-} from "react-bootstrap";
+import { Box, Button, IconButton, InputAdornment, TextField, Typography } from "@mui/material";
+import Visibility from "@mui/icons-material/Visibility";
+import VisibilityOff from "@mui/icons-material/VisibilityOff";
+import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import axios from "axios";
+
+import AuthPageShell from "../../Auth/AuthPageShell";
 
 import { API_URL } from "../../../config/api";
 import { generateSecretKey, getPublicKey, nip19 } from "nostr-tools";
@@ -131,74 +134,138 @@ function CGenerateKey() {
         showAlert("Copied to clipboard!", "success");
     };
 
+    const fieldLabelSx = {
+        display: "block", textTransform: "uppercase", letterSpacing: "0.1em",
+        color: "text.secondary", fontWeight: 600, fontSize: "0.7rem", mb: 0.75,
+    };
+
+    if (!npub) {
+        // Pre-generation: no reference mockup covers this step, so it's styled to match
+        // the rest of the wizard shell rather than left as a bare unstyled button.
+        return (
+            <AuthPageShell maxWidth={480}>
+                <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "2rem", color: "text.primary", mb: 0.5 }}>
+                    {hasPendingKey ? "Register your key" : "Nostr keys"}
+                </Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
+                    {hasPendingKey
+                        ? "This registers the key you signed in with — nothing new is generated."
+                        : "We'll generate an NPub/NSec keypair for your account."}
+                </Typography>
+                <Box component="form" onSubmit={handleSignup}>
+                    <Button
+                        type="submit"
+                        variant="contained"
+                        fullWidth
+                        sx={{ borderRadius: 5, textTransform: "uppercase", letterSpacing: "0.08em", fontWeight: 700 }}
+                    >
+                        {hasPendingKey ? "Register →" : "Generate keys →"}
+                    </Button>
+                </Box>
+                <Box sx={{ mt: 2.5, textAlign: "center" }}>
+                    <Link to="/login" style={{ color: "inherit", textDecoration: "none" }}>
+                        <Typography variant="body2" color="text.secondary">Already have keys? Log in</Typography>
+                    </Link>
+                </Box>
+            </AuthPageShell>
+        );
+    }
+
     return (
-        <Container fluid className="d-flex align-items-center justify-content-center vh-100">
-            <Row>
-                <Col className="border border-dark rounded p-4">
-                <Form onSubmit={handleSignup} className="d-flex flex-column align-items-center">
-                    <h1>{hasPendingKey ? "Register Your Key" : "Signup (Nostr)"}</h1>
-                    {!npub && (
-                        <Button type="submit" className="mb-3">
-                            {hasPendingKey ? "Register" : "Generate Keys"}
+        <AuthPageShell maxWidth={480}>
+            <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "2rem", color: "text.primary", mb: 0.5 }}>
+                Nostr keys
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 2.5 }}>
+                Please copy and keep your NPub and NSec keys — your NSec is your log-in credential.
+            </Typography>
+
+            <Typography sx={fieldLabelSx}>Npub key</Typography>
+            <Box sx={{ display: "flex", gap: 1, mb: 2 }}>
+                <TextField value={npub} slotProps={{ input: { readOnly: true } }} fullWidth />
+                <Button
+                    variant="outlined" color="inherit"
+                    onClick={() => copyToClipboard(npub)}
+                    sx={{ borderRadius: 5, textTransform: "uppercase", letterSpacing: "0.06em", fontSize: "0.75rem", flexShrink: 0 }}
+                >
+                    Copy
+                </Button>
+            </Box>
+
+            {nsec ? (
+                <>
+                    <Typography sx={fieldLabelSx}>Nsec key · Keep private</Typography>
+                    <Box sx={{ display: "flex", gap: 1, mb: 2 }}>
+                        <TextField
+                            type={showNsec ? "text" : "password"}
+                            value={nsec}
+                            fullWidth
+                            slotProps={{
+                                input: {
+                                    readOnly: true,
+                                    endAdornment: (
+                                        <InputAdornment position="end">
+                                            <IconButton
+                                                onClick={() => setShowNsec((prev) => !prev)}
+                                                edge="end"
+                                                size="small"
+                                                aria-label={showNsec ? "Hide nsec key" : "Show nsec key"}
+                                            >
+                                                {showNsec ? <VisibilityOff fontSize="small" /> : <Visibility fontSize="small" />}
+                                            </IconButton>
+                                        </InputAdornment>
+                                    ),
+                                },
+                            }}
+                        />
+                        <Button
+                            variant="outlined" color="inherit"
+                            onClick={() => copyToClipboard(nsec)}
+                            sx={{ borderRadius: 5, textTransform: "uppercase", letterSpacing: "0.06em", fontSize: "0.75rem", flexShrink: 0 }}
+                        >
+                            Copy
                         </Button>
-                    )}
-                </Form>
+                    </Box>
+                    <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1, border: "1px solid", borderColor: "warning.main", bgcolor: "warning.light", borderRadius: 2, p: 1.5, mb: 2.5 }}>
+                        <WarningAmberIcon color="warning" fontSize="small" sx={{ mt: "1px" }} />
+                        <Typography variant="body2" color="text.secondary">
+                            We can't recover a lost NSec. Store it somewhere safe before continuing.
+                        </Typography>
+                    </Box>
+                </>
+            ) : (
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 2.5 }}>
+                    Your private key stays in your Nostr extension — it was never shared with this page.
+                </Typography>
+            )}
 
+            <Box sx={{ display: "flex", gap: 1.5 }}>
+                <Button
+                    variant="outlined"
+                    color="inherit"
+                    onClick={() => navigate("/signup")}
+                    sx={{ borderRadius: 5, textTransform: "uppercase", letterSpacing: "0.08em", fontSize: "0.78rem", px: 3 }}
+                >
+                    Back
+                </Button>
+                {signupComplete && (
+                    <Button
+                        variant="contained"
+                        fullWidth
+                        onClick={() => navigate(redirect ? `/login?redirect=${encodeURIComponent(redirect)}` : "/login")}
+                        sx={{ borderRadius: 5, textTransform: "uppercase", letterSpacing: "0.08em", fontWeight: 700 }}
+                    >
+                        To log in →
+                    </Button>
+                )}
+            </Box>
 
-                    {npub && (
-                        <div className="mt-3">
-                            <Form.Group className="mb-3">
-                                <Form.Label><strong>Your npub:</strong></Form.Label>
-                                <InputGroup>
-                                    <FormControl value={npub} readOnly />
-                                    <Button variant="outline-secondary" onClick={() => copyToClipboard(npub)}>Copy</Button>
-                                </InputGroup>
-                            </Form.Group>
-
-                            {nsec ? (
-                                <Form.Group className="mb-3">
-                                    <Form.Label><strong>Your nsec:</strong></Form.Label>
-                                    <InputGroup>
-                                        <FormControl
-                                            type={showNsec ? "text" : "password"}
-                                            value={nsec}
-                                            readOnly
-                                        />
-                                        <Button variant="outline-secondary" onClick={() => setShowNsec(!showNsec)}>
-                                            {showNsec ? "Hide" : "Show"}
-                                        </Button>
-                                        <Button variant="outline-secondary" onClick={() => copyToClipboard(nsec)}>Copy</Button>
-                                    </InputGroup>
-                                    <Form.Text className="text-danger">
-                                        ⚠️ Save your nsec somewhere safe! It’s your private key and cannot be recovered if lost.
-                                    </Form.Text>
-                                </Form.Group>
-                            ) : (
-                                <Form.Text className="d-block mb-3">
-                                    Your private key stays in your Nostr extension — it was never shared with this page.
-                                </Form.Text>
-                            )}
-
-                            {signupComplete && (
-                                <div className="text-success mb-3">
-                                    ✅ Signup successful. You can now proceed to login.
-                                </div>
-                            )}
-
-                            {signupComplete && (
-                                <Button variant="primary" onClick={() => navigate(redirect ? `/login?redirect=${encodeURIComponent(redirect)}` : "/login")}>
-                                    Go to Login
-                                </Button>
-                            )}
-                        </div>
-                    )}
-
-                    <div className="mt-3">
-                        <Link to="/login">Already have keys? Login</Link>
-                    </div>
-                </Col>
-            </Row>
-        </Container>
+            <Box sx={{ mt: 2.5, textAlign: "center" }}>
+                <Link to="/login" style={{ color: "inherit", textDecoration: "none" }}>
+                    <Typography variant="body2" color="text.secondary">Already have keys? Log in</Typography>
+                </Link>
+            </Box>
+        </AuthPageShell>
     );
 }
 

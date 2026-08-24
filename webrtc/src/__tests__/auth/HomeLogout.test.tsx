@@ -1,15 +1,34 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
+import { ThemeProvider } from '@mui/material';
 
 import CHome from '../../components/Client/Home';
+import AppTopBar from '../../components/Client/AppTopBar';
 import api from '../../components/Utils/apiClient';
 import { useTokenState } from '../../components/States/AuthStates';
+import { lightTheme } from '../../theme';
 
-// Track redirects and shared store updates without relying on real app state.
+// LawyerCard reads theme.palette.practiceAreas (a custom extension added by
+// theme.ts's buildTheme, not part of MUI's default theme) — render under the
+// real app theme so that extension is present, matching how App/ProtectedRoute
+// wrap the app in production.
+//
+// AppTopBar now lives in a persistent layout route (ClientLayout, Routes.tsx)
+// rather than being self-rendered by CHome (which is what owns Logout) —
+// render them together to match.
+const renderHome = () =>
+  render(
+    <ThemeProvider theme={lightTheme}>
+      <MemoryRouter>
+        <AppTopBar activeTab="home" />
+        <CHome />
+      </MemoryRouter>
+    </ThemeProvider>
+  );
+
+// Track redirects without relying on real app state.
 const mockNavigate = jest.fn();
-const mockSetRelays = jest.fn();
-const mockSetServers = jest.fn();
 
 // Mock routing, API calls, and Nostr helpers so this file stays focused on logout behavior.
 jest.mock('react-router-dom', () => {
@@ -28,23 +47,43 @@ jest.mock('../../components/Utils/apiClient', () => ({
   },
 }));
 
+// Home.tsx imports DEFAULT_RELAYS from this module for lawyer-profile enrichment.
 jest.mock('../../components/Utils/NostrUtilsGlobal', () => ({
-  fetchRelays: jest.fn().mockResolvedValue([]),
-  fetchServers: jest.fn().mockResolvedValue([]),
-  fetchMetadata: jest.fn().mockResolvedValue({ display_name: 'Alice' }),
-  convertToHex: jest.fn().mockReturnValue('pubkey-hex'),
+  DEFAULT_RELAYS: [],
 }));
 
-jest.mock('../../components/Utils/RoomUtils', () => ({
-  generateRooms: jest.fn().mockResolvedValue(undefined),
+// config/api.ts reads import.meta.env (Vite-only syntax) at module scope, which
+// ts-jest can't transform. Home.tsx now transitively imports it via BookingModal
+// (for PAYWALL_SERVER_URL) — mock it so the real file (and its import.meta) never loads.
+jest.mock('../../config/api', () => ({
+  PAYWALL_SERVER_URL: 'http://localhost:8084',
 }));
 
-jest.mock('../../components/States/NostrStates', () => ({
-  useNostrState: {
-    getState: () => ({
-      setRelays: mockSetRelays,
-      setServers: mockSetServers,
-    }),
+// AppCalendar pulls in @event-calendar/core, a Svelte-based ESM package Jest can't
+// parse (same pre-existing issue AppCalendar.test.tsx works around). This test
+// doesn't exercise BookingModal's calendar, so a lightweight stub is enough.
+jest.mock('../../components/Calendar/AppCalendar', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+
+// JoinSessionPreview transitively imports DeviceSettingsDialog, which pulls in
+// @sapphi-red/web-noise-suppressor (references AudioWorkletNode, unavailable in
+// jsdom). Logout behavior doesn't exercise the join-preview dialog.
+jest.mock('../../components/Video/JoinSessionPreview', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+
+// SimplePool/nip19 aren't exercised meaningfully here — logout behavior doesn't
+// depend on lawyer-roster enrichment, so return an immediately-closable subscription.
+jest.mock('nostr-tools', () => ({
+  SimplePool: jest.fn().mockImplementation(() => ({
+    subscribeMany: jest.fn().mockReturnValue({ close: jest.fn() }),
+    close: jest.fn(),
+  })),
+  nip19: {
+    decode: jest.fn().mockReturnValue({ type: 'npub', data: 'pubkey' }),
   },
 }));
 
@@ -53,11 +92,16 @@ const mockedApi = api as unknown as { get: jest.Mock; post: jest.Mock };
 
 describe('Client logout', () => {
   beforeEach(() => {
-    // Start each test with clean redirect and shared-store spies.
+    // Start each test with a clean redirect spy.
     mockNavigate.mockReset();
-    mockSetRelays.mockReset();
-    mockSetServers.mockReset();
-    mockedApi.get.mockResolvedValue({ data: { user: { npub: 'npub1client' } } });
+    // Home.tsx caches the roster in sessionStorage across mounts — clear it so
+    // tests don't leak cached data between each other.
+    sessionStorage.clear();
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/db_api/user') return Promise.resolve({ data: { user: { npub: 'npub1client' } } });
+      if (url === '/db_api/lawyers') return Promise.resolve({ data: [] });
+      return Promise.reject(new Error(`unexpected url: ${url}`));
+    });
   });
 
   it('cleans up client auth state and routes to /login after logout succeeds', async () => {
@@ -66,14 +110,13 @@ describe('Client logout', () => {
     localStorage.setItem('accountInfo', JSON.stringify({ pubkey: 'pubkey-hex' }));
     mockedApi.post.mockResolvedValue({ data: { message: 'Logout successful' } });
 
-    render(
-      <MemoryRouter>
-        <CHome />
-      </MemoryRouter>
-    );
+    renderHome();
 
-    // Click logout the same way a real user would.
-    await userEvent.click(await screen.findByRole('button', { name: 'Logout' }));
+    // Click logout the same way a real user would — Logout lives in the
+    // avatar menu (matching the Lawyer View top bar's pattern), so open it
+    // first rather than expecting a bare visible Logout button.
+    await userEvent.click(await screen.findByRole('button', { name: /Hi, /i }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Logout' }));
 
     // Confirm the component calls the backend logout endpoint.
     await waitFor(() => {
@@ -92,14 +135,13 @@ describe('Client logout', () => {
     localStorage.setItem('accountInfo', JSON.stringify({ pubkey: 'pubkey-hex' }));
     mockedApi.post.mockRejectedValue(new Error('network failure'));
 
-    render(
-      <MemoryRouter>
-        <CHome />
-      </MemoryRouter>
-    );
+    renderHome();
 
     // The user can still click logout even if the backend request fails.
-    await userEvent.click(await screen.findByRole('button', { name: 'Logout' }));
+    // Logout now lives in the avatar menu (matching the Lawyer View top
+    // bar's pattern) rather than a bare visible button — open it first.
+    await userEvent.click(await screen.findByRole('button', { name: /Hi, /i }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Logout' }));
 
     // We still expect a redirect so the UI does not leave the user stuck in a bad auth state.
     await waitFor(() => {

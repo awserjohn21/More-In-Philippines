@@ -50,18 +50,6 @@ export const CHAT_TRANSPORT: "websocket" | "nostr" | "mls" = ((): "websocket" | 
 	const value = readEnv(import.meta.env.VITE_CHAT_TRANSPORT, "websocket");
 	return value === "nostr" || value === "mls" ? value : "websocket";
 })();
-/**
- * Video-room chat transport (from VITE_ROOM_CHAT_TRANSPORT), independent of
- * CHAT_TRANSPORT above (which governs the unrelated 1:1 client↔lawyer DM
- * feature, not room chat):
- *  - "mls"  — pairwise Marmot/MLS lines fanned out per room participant.
- *  - anything else (incl. unset) — the existing Yjs shared-array transport (default).
- * Kept separate so room chat's cutover can be staged independently of the DM feature's.
- */
-export const ROOM_CHAT_TRANSPORT: "yjs" | "mls" = ((): "yjs" | "mls" => {
-	const value = readEnv(import.meta.env.VITE_ROOM_CHAT_TRANSPORT, "yjs");
-	return value === "mls" ? "mls" : "yjs";
-})();
 
 const parsedPeerUrl = new URL(readEnv(import.meta.env.VITE_WS_URL_PEER, "ws://localhost:9000/peerjs"));
 

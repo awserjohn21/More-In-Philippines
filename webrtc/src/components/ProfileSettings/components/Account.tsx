@@ -185,6 +185,9 @@ export default function AccountSettings({
           specialization: isLawyer ? practiceAreas : undefined,
         });
       } else {
+        if (!accountInfo.nsec) {
+          throw new Error("Missing nsec for nsec-based profile update");
+        }
         await publishMetadata(accountInfo.nsec, {
           displayName: name,
           bio,
@@ -313,10 +316,11 @@ export default function AccountSettings({
             options={PRACTICE_AREAS}
             value={practiceAreas}
             onChange={(_, v) => setPracticeAreas(v)}
-            renderTags={(value, getTagProps) =>
-              value.map((option, index) => (
-                <Chip label={option} size="small" {...getTagProps({ index })} key={option} />
-              ))
+            renderValue={(value, getItemProps) =>
+              value.map((option, index) => {
+                const { key, ...itemProps } = getItemProps({ index });
+                return <Chip label={option} size="small" key={key} {...itemProps} />;
+              })
             }
             renderInput={(params) => (
               <TextField {...params} label="Practice Areas" size="small" />

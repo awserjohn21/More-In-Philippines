@@ -1,23 +1,16 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Card,
-  CardHeader,
-  CardContent,
   Box,
-  Typography,
   Button,
-  Alert,
+  Card,
+  CardContent,
+  CardHeader,
   CircularProgress,
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  IconButton,
-  Stack,
+  Alert,
+  Typography,
   Divider,
 } from '@mui/material';
-import RefreshIcon from '@mui/icons-material/Refresh';
-import CloseIcon from '@mui/icons-material/Close';
 import api from '../../Utils/apiClient';
 import { extractApiError } from '../../Utils/apiClient';
 import { resolveDocumentUrl } from '../../Utils/documentViewer';
@@ -54,17 +47,14 @@ export default function BookingRequests({ standalone = false }: { standalone?: b
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [openingId, setOpeningId] = useState<number | null>(null);
-  const [proofModal, setProofModal] = useState<{ bookingId: number; url: string } | null>(null);
 
-  // Fetches the presigned URL, then pulls the bytes into a blob: URL so the
-  // credential-bearing URL never touches browser history/new-tab navigation —
-  // it's shown in-page via a Dialog instead.
+  // Same presigned-view pattern as LawyerScreeningQueuePage's openDocument.
   async function openProofScreenshot(bookingId: number, fileKey: string) {
     setOpeningId(bookingId);
     try {
       const url = await resolveDocumentUrl(fileKey);
       if (!url) { showAlert('Unable to fetch screenshot preview URL.', 'danger'); return; }
-      setProofModal({ bookingId, url });
+      window.open(url, '_blank', 'noopener,noreferrer');
     } catch (e) {
       showAlert(extractApiError(e), 'danger');
       console.error('get_document failed:', e);
@@ -72,15 +62,6 @@ export default function BookingRequests({ standalone = false }: { standalone?: b
       setOpeningId(null);
     }
   }
-
-  function closeProofModal() {
-    if (proofModal) URL.revokeObjectURL(proofModal.url);
-    setProofModal(null);
-  }
-
-  useEffect(() => {
-    return () => { if (proofModal) URL.revokeObjectURL(proofModal.url); };
-  }, [proofModal]);
 
   async function load() {
     setLoading(true);
@@ -110,8 +91,8 @@ export default function BookingRequests({ standalone = false }: { standalone?: b
   if (loading) {
     return (
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'text.secondary', py: 3 }}>
-        <CircularProgress size={18} sx={{ mr: 1 }} />
-        Loading booking requests…
+        <CircularProgress size={16} sx={{ mr: 1 }} />
+        <Typography variant="body2">Loading booking requests…</Typography>
       </Box>
     );
   }
@@ -119,14 +100,11 @@ export default function BookingRequests({ standalone = false }: { standalone?: b
   if (bookings.length === 0) {
     if (standalone) {
       return (
-        <Card variant="outlined" sx={{ mb: 4 }}>
+        <Card variant="outlined" sx={{ mb: 4, borderColor: 'primary.main' }}>
           <CardHeader
-            title={<Typography sx={{ fontWeight: 600 }}>📋 Booking Requests</Typography>}
-            action={
-              <Button size="small" variant="outlined" onClick={load} startIcon={<RefreshIcon fontSize="small" />}>
-                Refresh
-              </Button>
-            }
+            sx={{ bgcolor: 'action.hover' }}
+            title={<Typography variant="subtitle1" sx={{ fontWeight: 600 }}>📋 Booking Requests</Typography>}
+            action={<Button size="small" variant="outlined" color="inherit" onClick={load}>Refresh</Button>}
           />
           <CardContent>
             <Typography variant="body2" color="text.secondary">No booking requests right now.</Typography>
@@ -138,62 +116,53 @@ export default function BookingRequests({ standalone = false }: { standalone?: b
   }
 
   return (
-    <Card variant="outlined" sx={{ mb: 4 }}>
+    <Card variant="outlined" sx={{ mb: 4, borderColor: 'primary.main' }}>
       <CardHeader
-        title={<Typography sx={{ fontWeight: 600 }}>📋 Booking Requests</Typography>}
-        action={
-          <Button size="small" variant="outlined" onClick={load} startIcon={<RefreshIcon fontSize="small" />}>
-            Refresh
-          </Button>
-        }
+        sx={{ bgcolor: 'action.hover' }}
+        title={<Typography variant="subtitle1" sx={{ fontWeight: 600 }}>📋 Booking Requests</Typography>}
+        action={<Button size="small" variant="outlined" color="inherit" onClick={load}>Refresh</Button>}
       />
       <CardContent>
-        {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+        {error && <Alert severity="error" sx={{ mb: 1, py: 0.5 }}>{error}</Alert>}
 
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
           Review and confirm paid bookings. Confirming accepts the booking; declining cancels it.
         </Typography>
 
         {pending.length === 0 && (
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-            No bookings awaiting confirmation.
-          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>No bookings awaiting confirmation.</Typography>
         )}
 
         {pending.map((b) => (
-          <Box key={b.id} sx={{ border: 1, borderColor: 'divider', borderRadius: 1, p: 2, mb: 2 }}>
-            <Box sx={{ mb: 2 }}>
-              <Typography sx={{ fontWeight: 600 }}>{fmt(b.start_time)}</Typography>
-              <Typography variant="body2" color="text.secondary">to {fmt(b.end_time)}</Typography>
-              {b.reason && (
-                <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-                  {b.reason}
-                </Typography>
-              )}
+          <Box key={b.id} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1, p: 2, mb: 1 }}>
+            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 1 }}>
+              <Box>
+                <Typography variant="body2" sx={{ fontWeight: 600 }}>{fmt(b.start_time)}</Typography>
+                <Typography variant="caption" color="text.secondary">to {fmt(b.end_time)}</Typography>
+                {b.reason && (
+                  <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{b.reason}</Typography>
+                )}
+              </Box>
             </Box>
-
-            {b.payment_tier === 'lud16_manual_confirm' && b.lightning_payment_hash && (
-              <Alert severity="warning" sx={{ mb: 2 }}>
-                <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>
-                  ⚠️ Self-reported payment — verify before confirming
-                </Typography>
+            {b.payment_tier === "lud16_manual_confirm" && b.lightning_payment_hash && (
+              <Alert severity="warning" sx={{ mb: 1, py: 0.5 }}>
+                <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>⚠️ Self-reported payment — verify before confirming</Typography>
                 <Typography variant="body2">
                   Check this payment hash against your own wallet's paid-invoices history:
                 </Typography>
-                <Box component="code" sx={{ wordBreak: 'break-all', fontSize: '0.75rem' }}>
+                <Box component="code" sx={{ wordBreak: "break-all", fontSize: "0.75rem" }}>
                   {b.lightning_payment_hash}
                 </Box>
               </Alert>
             )}
-
-            {b.payment_proof_key && (
-              <Alert severity="warning" sx={{ mb: 2 }}>
-                <Typography variant="body2" sx={{ fontWeight: 600, mb: 1 }}>
-                  ⚠️ Self-reported payment — review the screenshot before confirming
-                </Typography>
+            {b.payment_tier === "lud16_manual_confirm" && b.payment_proof_key && (
+              <Alert severity="warning" sx={{ mb: 1, py: 0.5 }}>
+                <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>⚠️ Self-reported payment — review the screenshot before confirming</Typography>
                 <Button
                   size="small"
                   variant="outlined"
+                  color="inherit"
+                  sx={{ mt: 0.5 }}
                   disabled={openingId === b.id}
                   onClick={() => openProofScreenshot(b.id, b.payment_proof_key!)}
                 >
@@ -201,24 +170,21 @@ export default function BookingRequests({ standalone = false }: { standalone?: b
                 </Button>
               </Alert>
             )}
-
-            <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }}>
+            <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start' }}>
               <BookingActionButtons bookingId={b.id} onActed={load} />
               <Button size="small" variant="outlined" onClick={() => navigate(`/admin/bookings/${b.id}`)}>
                 View submission
               </Button>
-            </Stack>
+            </Box>
           </Box>
         ))}
 
         {confirmed.length > 0 && (
           <>
-            <Divider sx={{ my: 2 }} />
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-              Confirmed bookings
-            </Typography>
+            <Divider sx={{ my: 1.5 }} />
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>Confirmed bookings</Typography>
             {confirmed.map((b) => (
-              <Box key={b.id} sx={{ borderBottom: 1, borderColor: 'divider', py: 1 }}>
+              <Box key={b.id} sx={{ borderBottom: '1px solid', borderColor: 'divider', py: 1 }}>
                 <Typography variant="body2" sx={{ fontWeight: 600 }}>{fmt(b.start_time)}</Typography>
                 <Typography variant="body2" color="text.secondary">to {fmt(b.end_time)}</Typography>
                 {b.reason && <Typography variant="body2" color="text.secondary">{b.reason}</Typography>}
@@ -227,25 +193,6 @@ export default function BookingRequests({ standalone = false }: { standalone?: b
           </>
         )}
       </CardContent>
-
-      <Dialog open={!!proofModal} onClose={closeProofModal} maxWidth="md" fullWidth>
-        <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          Payment proof screenshot
-          <IconButton onClick={closeProofModal} size="small" aria-label="Close">
-            <CloseIcon fontSize="small" />
-          </IconButton>
-        </DialogTitle>
-        <DialogContent dividers sx={{ textAlign: 'center' }}>
-          {proofModal && (
-            <Box
-              component="img"
-              src={proofModal.url}
-              alt="Payment proof screenshot"
-              sx={{ maxWidth: '100%', borderRadius: 1, border: 1, borderColor: 'divider' }}
-            />
-          )}
-        </DialogContent>
-      </Dialog>
     </Card>
   );
 }
