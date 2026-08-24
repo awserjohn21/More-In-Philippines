@@ -143,6 +143,7 @@ fn configure_routes(cfg: &mut web::ServiceConfig) {
         .service(invoice::confirm_manual_payment)
         .service(invoice::probe_lnurl)
         .service(invoice::probe_nwc)
+        .service(invoice::probe_wallet_match)
         .service(invoice::confirm_offer_payment)
         // Monthly pro bono endpoints
         .service(probono::generate_monthly_probono_code)

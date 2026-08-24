@@ -9,6 +9,8 @@
 // Keyed per-lawyer (same scheme as the old pendingInvoice) so the calendar's
 // mount-time resume can find an in-flight payment.
 
+import type { LightningInvoiceResponse } from "./LightningPaymentModal";
+
 const PENDING_PAYMENT_KEY_PREFIX = "autodrafter.pendingPayment.";
 
 export type PaymentMethod = "lightning" | "onchain";
@@ -44,6 +46,16 @@ export interface PendingPayment {
    * instead of cross-checking a hash. */
   paymentProofKey?: string;
 
+  /** Full invoice payload from generate-invoice, cached so a reload can reopen the
+   * lud16_manual_confirm/zap views without re-minting a new invoice (generate-invoice
+   * has no idempotent lookup-by-id — every call mints a brand-new row). */
+  lightningInvoice?: LightningInvoiceResponse;
+  /** Last sub-view the client was on (bolt11/bolt12 invoice vs. the external zap page),
+   * so reload reopens into the same one — e.g. switching back to "invoice" via "Pay with
+   * invoice payment instead" means the next reload resumes into the invoice view again,
+   * not zap. */
+  viewMode?: "bolt12" | "bolt11" | "zap";
+
   /** When the record was written. Absent on legacy records, which count as stale. */
   createdAtISO?: string;
 }
@@ -67,6 +79,23 @@ export function isPendingPaymentStale(rec: PendingPayment): boolean {
   const age = Date.now() - new Date(rec.createdAtISO).getTime();
   if (Number.isNaN(age)) return true;
   return age > (MAX_AGE_MS[rec.method] ?? 0);
+}
+
+/**
+ * True for any lightning record that can be reopened into a live view on reload —
+ * mirrors onchain's always-reopen behavior (`onchain-wait` keeps polling once resumed)
+ * rather than silently dropping some tiers. Requires the cached `lightningInvoice`
+ * payload (without it there's nothing to render) and no proof already submitted (that
+ * case books directly instead — see settleQuietly's dedicated branch).
+ *
+ * Reopening rather than quiet-settling matters even for the auto-poll tiers: a dropped
+ * local record on an unresolved reload leaves the DB-side hold intact but no UI to finish
+ * paying (bolt11/bolt12) or manually re-check a BOLT12-offer match — both otherwise stuck
+ * for the rest of the 30-minute hold with no way back short of clicking Back and starting
+ * over (which does release the hold).
+ */
+export function isLightningResumable(rec: PendingPayment): boolean {
+  return rec.method === "lightning" && !rec.paymentProofKey && Boolean(rec.lightningInvoice);
 }
 
 function pendingPaymentKey(lawyerId: string): string {

@@ -1161,21 +1161,42 @@ pub async fn lnurl_request_invoice(
     let zap_request_param: Option<String> = if nip57.allows_nostr {
         match zap_recipient {
             Some((platform_keys, lawyer_pubkey_hex)) => {
-                let relays: Vec<String> =
-                    crate::services::nip57::resolve_relays(lawyer_pubkey_hex).await;
-                match crate::services::nip57::build_zap_request(
-                    platform_keys,
-                    lawyer_pubkey_hex,
-                    &relays,
-                    msats as u64,
-                ) {
-                    Ok(encoded) => Some(encoded),
-                    Err(e) => {
-                        eprintln!(
-                            "⚠️  Failed to build NIP-57 zap request — continuing without it: {}",
-                            e
-                        );
-                        None
+                // The wallet's LNURL metadata names the pubkey IT expects to see in a
+                // zap request's `p` tag (`nostrPubkey`) — this is often a key the wallet
+                // provisioned itself, and has no reason to match the npub the lawyer
+                // separately registered with MIL - Online. Building a zap request against
+                // a mismatched recipient doesn't just fail the zap tier — wallets (e.g.
+                // Alby) reject the WHOLE callback for it, taking LUD-21/NWC down with it.
+                // So on a mismatch, skip the zap param entirely rather than let one
+                // unrelated identity check break every tier for this invoice.
+                let matches_wallet_pubkey = nip57
+                    .nostr_pubkey
+                    .as_deref()
+                    .is_some_and(|advertised| advertised.eq_ignore_ascii_case(lawyer_pubkey_hex));
+
+                if !matches_wallet_pubkey {
+                    eprintln!(
+                        "⚠️  Lawyer's MIL - Online npub ({}) doesn't match the wallet's advertised nostrPubkey ({:?}) — skipping zap request to avoid breaking the whole invoice callback",
+                        lawyer_pubkey_hex, nip57.nostr_pubkey
+                    );
+                    None
+                } else {
+                    let relays: Vec<String> =
+                        crate::services::nip57::resolve_relays(lawyer_pubkey_hex).await;
+                    match crate::services::nip57::build_zap_request(
+                        platform_keys,
+                        lawyer_pubkey_hex,
+                        &relays,
+                        msats as u64,
+                    ) {
+                        Ok(encoded) => Some(encoded),
+                        Err(e) => {
+                            eprintln!(
+                                "⚠️  Failed to build NIP-57 zap request — continuing without it: {}",
+                                e
+                            );
+                            None
+                        }
                     }
                 }
             }

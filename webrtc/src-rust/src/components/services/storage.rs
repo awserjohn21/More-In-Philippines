@@ -4,11 +4,12 @@ use aws_sdk_s3::config::{Credentials, Region};
 use aws_sdk_s3::Client;
 use std::sync::OnceLock;
 
-/// Bucket names for the app's two logical buckets. Configurable via env so the same
+/// Bucket names for the app's three logical buckets. Configurable via env so the same
 /// code works against AWS, GCS (S3-interop), or DigitalOcean Spaces without a rebuild.
 struct StorageBuckets {
     media: String,
     documents: String,
+    identity: String,
 }
 
 fn buckets() -> &'static StorageBuckets {
@@ -17,6 +18,8 @@ fn buckets() -> &'static StorageBuckets {
         media: std::env::var("STORAGE_MEDIA_BUCKET").unwrap_or_else(|_| "autodrafter".into()),
         documents: std::env::var("STORAGE_DOCUMENT_BUCKET")
             .unwrap_or_else(|_| "autodrafter-document".into()),
+        identity: std::env::var("STORAGE_IDENTITY_BUCKET")
+            .unwrap_or_else(|_| "autodrafter-identity".into()),
     })
 }
 
@@ -26,6 +29,13 @@ pub fn media_bucket() -> &'static str {
 
 pub fn document_bucket() -> &'static str {
     &buckets().documents
+}
+
+/// Onboarding identity documents (lawyer affidavit/ID/face verification, tech-admin
+/// ID/selfie) — the most sensitive upload category, kept in its own bucket so it can
+/// carry tighter IAM/CMEK/retention than case-related documents in `document_bucket()`.
+pub fn identity_bucket() -> &'static str {
+    &buckets().identity
 }
 
 /// Builds an S3-compatible client. `STORAGE_ENDPOINT_URL` / `STORAGE_REGION` /

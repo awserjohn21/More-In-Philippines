@@ -136,11 +136,99 @@ pub async fn get_pro_bono_upload_url(file: web::Json<File>) -> Result<HttpRespon
     })))
 }
 
+/// Returns a presigned PUT URL and file key for onboarding identity document upload
+/// (lawyer affidavit/ID/face verification, tech-admin ID/selfie) to the dedicated
+/// `autodrafter-identity` bucket (10 min expiry). Kept separate from
+/// `get_pro_bono_upload_url` so identity documents never land in the case-document bucket.
+pub async fn get_identity_upload_url(file: web::Json<File>) -> Result<HttpResponse, ApiError> {
+    debug!(file_type = %file.file_type, "get_identity_upload_url request received");
+    let file_type = &file.file_type;
+
+    let ext = match file_type.as_str() {
+        "application/pdf" => "pdf",
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/webp" => "webp",
+        _ => "bin", // fallback
+    };
+
+    let client = storage::build_client().await;
+
+    let bucket = storage::identity_bucket();
+    let key = format!("identity-uploads/{}.{}", uuid::Uuid::new_v4(), ext);
+    let expires = Duration::from_secs(600); // 10 minutes
+
+    let presign_cfg = PresigningConfig::expires_in(expires).map_err(|e| {
+        error!(error = ?e, "failed to build presign config for identity upload");
+        ApiError::Internal("Failed to generate upload URL".into())
+    })?;
+    let presigned_req = client
+        .put_object()
+        .bucket(bucket)
+        .key(&key)
+        .content_type(file_type)
+        .presigned(presign_cfg)
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "failed to create presigned identity upload request");
+            ApiError::Internal("Failed to generate upload URL".into())
+        })?;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "upload_url": presigned_req.uri().to_string(),
+        "file_key": key
+    })))
+}
+
+/// Returns a presigned PUT URL and file key for a manual Lightning/BTCPay payment-proof
+/// screenshot upload, to the `autodrafter-document` bucket (10 min expiry). Kept separate
+/// from `get_pro_bono_upload_url` so manual payment proofs don't land under the
+/// `pro-bono-uploads/` prefix meant for actual pro-bono eligibility documents.
+pub async fn get_payment_proof_upload_url(file: web::Json<File>) -> Result<HttpResponse, ApiError> {
+    debug!(file_type = %file.file_type, "get_payment_proof_upload_url request received");
+    let file_type = &file.file_type;
+
+    let ext = match file_type.as_str() {
+        "application/pdf" => "pdf",
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/webp" => "webp",
+        _ => "bin", // fallback
+    };
+
+    let client = storage::build_client().await;
+
+    let bucket = storage::document_bucket();
+    let key = format!("manual-verification/{}.{}", uuid::Uuid::new_v4(), ext);
+    let expires = Duration::from_secs(600); // 10 minutes
+
+    let presign_cfg = PresigningConfig::expires_in(expires).map_err(|e| {
+        error!(error = ?e, "failed to build presign config for payment proof upload");
+        ApiError::Internal("Failed to generate upload URL".into())
+    })?;
+    let presigned_req = client
+        .put_object()
+        .bucket(bucket)
+        .key(&key)
+        .content_type(file_type)
+        .presigned(presign_cfg)
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "failed to create presigned payment proof upload request");
+            ApiError::Internal("Failed to generate upload URL".into())
+        })?;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "upload_url": presigned_req.uri().to_string(),
+        "file_key": key
+    })))
+}
+
 /// Shared helper: returns a viewable URL for `key`. Uploads can now land on either S3
 /// (an opaque key needing a presigned GET) or a Blossom server (already a full public
 /// URL), so a `key` that's already an http(s) URL is returned unchanged. Used by both
 /// the HTTP handler and the screening/affidavit workers.
-pub async fn presign_document_key(key: &str) -> Result<String, String> {
+pub async fn presign_document_key(key: &str, bucket: &str) -> Result<String, String> {
     if key.starts_with("http://") || key.starts_with("https://") {
         return Ok(key.to_string());
     }
@@ -150,7 +238,7 @@ pub async fn presign_document_key(key: &str) -> Result<String, String> {
         .map_err(|e| e.to_string())?;
     client
         .get_object()
-        .bucket(storage::document_bucket())
+        .bucket(bucket)
         .key(key)
         .presigned(presign_cfg)
         .await
@@ -158,16 +246,17 @@ pub async fn presign_document_key(key: &str) -> Result<String, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Resolves which record (if any) a document key belongs to and whether `claims` is
-/// entitled to view it — owner (uploader/subject) or an authorized reviewer role.
-/// Checked in this order, first match wins; a key found in none of these tables is denied,
-/// since there is no legitimate reason to presign a key nothing tracks.
+/// Resolves which record (if any) a document key belongs to, whether `claims` is
+/// entitled to view it (owner/uploader/subject, or an authorized reviewer role), and
+/// which bucket that record's key lives in. Checked in this order, first match wins; a
+/// key found in none of these tables is denied, since there is no legitimate reason to
+/// presign a key nothing tracks.
 async fn resolve_document_access(
     pool: &sqlx::PgPool,
     claims: &Claims,
     tab_cache: &TabAccessCache,
     key: &str,
-) -> Result<bool, ApiError> {
+) -> Result<Option<(bool, &'static str)>, ApiError> {
     // Payment proofs: strictly the booking's own client and lawyer — no super_admin
     // override, by design. Even Super Admin can't view these through this endpoint.
     if let Some(row) = sqlx::query!(
@@ -178,7 +267,8 @@ async fn resolve_document_access(
     .await?
     {
         let user_id = claims.user_id as i64;
-        return Ok(row.client_id == Some(user_id) || row.lawyer_id == user_id);
+        let allowed = row.client_id == Some(user_id) || row.lawyer_id == user_id;
+        return Ok(Some((allowed, storage::document_bucket())));
     }
 
     if let Some(row) = sqlx::query!(
@@ -189,9 +279,10 @@ async fn resolve_document_access(
     .await?
     {
         let user_id = claims.user_id;
-        return Ok(row.client_id == user_id
+        let allowed = row.client_id == user_id
             || row.lawyer_id == user_id
-            || tab_decision(Some(tab_cache), &claims.role, "certifications"));
+            || tab_decision(Some(tab_cache), &claims.role, "certifications");
+        return Ok(Some((allowed, storage::document_bucket())));
     }
 
     if let Some(row) = sqlx::query!(
@@ -202,8 +293,9 @@ async fn resolve_document_access(
     .fetch_optional(pool)
     .await?
     {
-        return Ok(row.lawyer_id == Some(claims.user_id)
-            || tab_decision(Some(tab_cache), &claims.role, "lawyers"));
+        let allowed = row.lawyer_id == Some(claims.user_id)
+            || tab_decision(Some(tab_cache), &claims.role, "lawyers");
+        return Ok(Some((allowed, storage::identity_bucket())));
     }
 
     // Pro-bono docs: no dedicated tab_key exists for this yet, so paralegal access is a
@@ -216,18 +308,20 @@ async fn resolve_document_access(
     .fetch_optional(pool)
     .await?
     {
-        return Ok(row.lawyer_id == claims.user_id
+        let allowed = row.lawyer_id == claims.user_id
             || claims.role == "paralegal"
-            || claims.role == "super_admin");
+            || claims.role == "super_admin";
+        return Ok(Some((allowed, storage::document_bucket())));
     }
 
-    Ok(false)
+    Ok(None)
 }
 
-/// Returns a presigned GET URL for a document in `autodrafter-document` by key (10 min expiry).
-/// Gated by `resolve_document_access` — bearer auth alone isn't enough here, since a key
-/// belongs to a specific booking/submission that only its owner or an authorized reviewer
-/// role should be able to view.
+/// Returns a presigned GET URL for a document by key (10 min expiry), resolved against
+/// whichever bucket (`autodrafter-document` or `autodrafter-identity`) the matched record
+/// actually lives in. Gated by `resolve_document_access` — bearer auth alone isn't enough
+/// here, since a key belongs to a specific booking/submission that only its owner or an
+/// authorized reviewer role should be able to view.
 pub async fn sign_url(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
@@ -236,19 +330,26 @@ pub async fn sign_url(
 ) -> Result<HttpResponse, ApiError> {
     let claims = claims_from_req(&req)?;
 
-    let allowed =
-        resolve_document_access(pool.get_ref(), &claims, tab_cache.get_ref(), &key_file.key_file)
-            .await?;
+    let (allowed, bucket) = resolve_document_access(
+        pool.get_ref(),
+        &claims,
+        tab_cache.get_ref(),
+        &key_file.key_file,
+    )
+    .await?
+    .ok_or_else(|| ApiError::Forbidden("You don't have access to this document.".into()))?;
     if !allowed {
         return Err(ApiError::Forbidden(
             "You don't have access to this document.".into(),
         ));
     }
 
-    let url = presign_document_key(&key_file.key_file).await.map_err(|e| {
-        error!(error = %e, "failed to sign document url");
-        ApiError::Internal("Failed to generate document URL".into())
-    })?;
+    let url = presign_document_key(&key_file.key_file, bucket)
+        .await
+        .map_err(|e| {
+            error!(error = %e, "failed to sign document url");
+            ApiError::Internal("Failed to generate document URL".into())
+        })?;
 
     Ok(HttpResponse::Ok().json(serde_json::json!({ "url": url })))
 }
