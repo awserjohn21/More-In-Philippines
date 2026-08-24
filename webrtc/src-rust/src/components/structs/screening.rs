@@ -34,4 +34,5 @@ pub struct ScreeningSubmission {
     pub classification_label: Option<String>,
     pub classification_confidence: Option<f64>,
     pub processing_state: Option<String>,
+    pub pro_bono_code: Option<String>,
 }

@@ -1,7 +1,9 @@
 use actix_web::{web, HttpResponse};
+use chrono::{Datelike, Utc};
 use sqlx::{Postgres, QueryBuilder};
 use tracing::error;
 
+//use crate::components::authentication::lawyer_auth;
 use crate::components::errors::ApiError;
 use crate::components::structs::auth::Claims;
 use crate::components::structs::screening::{
@@ -11,6 +13,21 @@ use crate::components::structs::screening::{
 fn is_valid_status(status: &str) -> bool {
     matches!(status, "pending" | "approved" | "rejected")
 }
+
+const SUBMISSION_COLUMNS: &str = "
+    s.id,
+    s.client_id,
+    s.lawyer_id,
+    s.certificate_key,
+    s.status,
+    s.reviewer_notes,
+    s.created_at,
+    s.updated_at,
+    s.classification_label,
+    s.classification_confidence,
+    s.processing_state,
+    pbc.code AS pro_bono_code
+    ";
 
 pub async fn create_screening_submission(
     claims: Claims,
@@ -48,35 +65,31 @@ pub async fn create_screening_submission(
     // Client note is accepted for API compatibility but not persisted in this phase.
     let _client_note = payload.note.as_deref();
 
-    let result = sqlx::query_as::<_, ScreeningSubmission>(
-        "INSERT INTO screening_submissions (
-            client_id,
-            lawyer_id,
-            certificate_key,
-            status,
-            ml_model_version,
-            processing_state
+    let query = format!(
+        "WITH inserted AS (
+            INSERT INTO screening_submissions (
+                client_id,
+                lawyer_id,
+                certificate_key,
+                status,
+                ml_model_version,
+                processing_state
+            )
+            VALUES ($1, $2, $3, 'pending', $4, 'queued')
+            RETURNING *
         )
-        VALUES ($1, $2, $3, 'pending', $4, 'queued')
-        RETURNING
-            id,
-            client_id,
-            lawyer_id,
-            certificate_key,
-            status,
-            reviewer_notes,
-            created_at,
-            updated_at,
-            classification_label,
-            classification_confidence,
-            processing_state",
-    )
-    .bind(claims.user_id)
-    .bind(payload.lawyer_id)
-    .bind(payload.certificate_key.trim())
-    .bind("gemma-4-e2b-it")
-    .fetch_one(pool.get_ref())
-    .await;
+        SELECT {SUBMISSION_COLUMNS}
+        FROM inserted s
+        LEFT JOIN pro_bono_codes pbc ON pbc.screening_submission_id = s.id",
+    );
+
+    let result = sqlx::query_as::<_, ScreeningSubmission>(&query)
+        .bind(claims.user_id)
+        .bind(payload.lawyer_id)
+        .bind(payload.certificate_key.trim())
+        .bind("gemma-4-e2b-it")
+        .fetch_one(pool.get_ref())
+        .await;
 
     let submission = result.map_err(|e| {
         error!(error = ?e, "failed to create screening submission");
@@ -110,34 +123,25 @@ pub async fn list_screening_submissions(
         }
     }
 
-    let mut qb = QueryBuilder::<Postgres>::new(
+    let mut qb = QueryBuilder::<Postgres>::new(format!(
         "SELECT
-            id,
-            client_id,
-            lawyer_id,
-            certificate_key,
-            status,
-            reviewer_notes,
-            created_at,
-            updated_at,
-            classification_label,
-            classification_confidence,
-            processing_state
-        FROM screening_submissions
+            {SUBMISSION_COLUMNS}
+        FROM screening_submissions s
+        LEFT JOIN pro_bono_codes pbc ON pbc.screening_submission_id = s.id
         WHERE ",
-    );
+    ));
 
     if role == "client" {
-        qb.push("client_id = ").push_bind(claims.user_id);
+        qb.push("s.client_id = ").push_bind(claims.user_id);
     } else {
-        qb.push("lawyer_id = ").push_bind(claims.user_id);
+        qb.push("s.lawyer_id = ").push_bind(claims.user_id);
     }
 
     if let Some(status) = &query.status {
-        qb.push(" AND status = ").push_bind(status);
+        qb.push(" AND s.status = ").push_bind(status);
     }
 
-    qb.push(" ORDER BY created_at DESC");
+    qb.push(" ORDER BY s.created_at DESC");
 
     let result = qb
         .build_query_as::<ScreeningSubmission>()
@@ -158,7 +162,6 @@ pub async fn update_screening_decision(
     path: web::Path<i64>,
     payload: web::Json<UpdateDecisionRequest>,
 ) -> Result<HttpResponse, ApiError> {
-
     if claims.role != "lawyer" {
         return Err(ApiError::Forbidden(
             "Only lawyers can update screening decisions".into(),
@@ -174,7 +177,9 @@ pub async fn update_screening_decision(
 
     let submission_id = path.into_inner();
 
-    let result = sqlx::query_as::<_, ScreeningSubmission>(
+    let mut tx = pool.get_ref().begin().await.map_err(ApiError::Db)?;
+
+    let updated = sqlx::query_as::<_, (i64, i32, i32)>(
         "UPDATE screening_submissions
         SET
             status = $1,
@@ -186,31 +191,72 @@ pub async fn update_screening_decision(
         RETURNING
             id,
             client_id,
-            lawyer_id,
-            certificate_key,
-            status,
-            reviewer_notes,
-            created_at,
-            updated_at,
-            classification_label,
-            classification_confidence,
-            processing_state",
+            lawyer_id",
     )
-    .bind(status)
+    .bind(&status)
     .bind(payload.reviewer_notes.as_deref())
     .bind(submission_id)
     .bind(claims.user_id)
-    .fetch_one(pool.get_ref())
-    .await;
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(ApiError::Db)?;
 
-    match result {
-        Ok(submission) => Ok(HttpResponse::Ok().json(submission)),
-        Err(sqlx::Error::RowNotFound) => Err(ApiError::NotFound(
-            "Submission not found or already reviewed".into(),
-        )),
-        Err(e) => {
-            error!(error = ?e, "failed to update screening decision");
-            Err(ApiError::Db(e))
+    let (submission_id, client_id, lawyer_id) = match updated {
+        Some(row) => row,
+        None => {
+            tx.rollback().await.ok();
+            return Err(ApiError::NotFound(
+                "Submission not found or already reviewed".into(),
+            ));
+        }
+    };
+
+    if status == "approved" {
+        let now = Utc::now();
+        let claimed = sqlx::query_scalar::<_, i32>(
+            "UPDATE pro_bono_codes
+            SET reserved_client_id = $1, screening_submission_id = $2, reserved_at = NOW()
+            WHERE id = (
+                SELECT id
+                FROM pro_bono_codes
+                WHERE lawyer_id = $3 AND valid_month = $4 AND valid_year = $5
+                AND reserved_client_id IS NULL AND is_used = FALSE
+                ORDER BY created_at ASC
+                LIMIT 1
+                FOR UPDATE SKIP LOCKED
+            )
+            RETURNING id",
+        )
+        .bind(client_id)
+        .bind(submission_id)
+        .bind(lawyer_id)
+        .bind(now.month() as i32)
+        .bind(now.year())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(ApiError::Db)?;
+
+        if claimed.is_none() {
+            tx.rollback().await.ok();
+            return Err(ApiError::ConflictWithCode(
+                "Generate a pro bono code for this month before approving requests.".into(),
+                "NO_PROBONO_CODE_AVAILABLE",
+            ));
         }
     }
+
+    let submission = sqlx::query_as::<_, ScreeningSubmission>(&format!(
+        "SELECT {SUBMISSION_COLUMNS}
+        FROM screening_submissions s
+        LEFT JOIN pro_bono_codes pbc ON pbc.screening_submission_id = s.id
+        WHERE s.id = $1"
+    ))
+    .bind(submission_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(ApiError::Db)?;
+
+    tx.commit().await.map_err(ApiError::Db)?;
+
+    Ok(HttpResponse::Ok().json(submission))
 }
