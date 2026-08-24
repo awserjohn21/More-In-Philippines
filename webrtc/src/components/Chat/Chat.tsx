@@ -202,6 +202,10 @@ const ChatSidebar = ({ userName, onOpenChange, forceOpen }: ChatSidebarProps) =>
   /** Pushes a new message to the active transport and clears input. */
   const sendMessage = () => {
     if (!input.trim() || !userName.trim()) return;
+    // Defense in depth alongside the input/button `disabled` wiring below —
+    // a message sent before the MLS line to the other participant is open
+    // would just be queued/dropped by RoomMlsManager with nowhere real to go.
+    if (encryptionBadgeStatus === "connecting") return;
     if (ROOM_CHAT_TRANSPORT === "mls") {
       managerRef.current?.sendMessage(input);
     } else if (yArrayRef.current) {
@@ -209,6 +213,12 @@ const ChatSidebar = ({ userName, onOpenChange, forceOpen }: ChatSidebarProps) =>
     }
     setInput("");
   };
+
+  // The MLS handshake to the other participant hasn't opened yet — sending now
+  // would have nowhere real to go, so the input/button are disabled until it
+  // resolves to "encrypted" (never true for a solo participant, see the memo
+  // above, and never true on the Yjs transport, which has no "connecting" state).
+  const isConnecting = encryptionBadgeStatus === "connecting";
 
   const displayMessages: Message[] =
     ROOM_CHAT_TRANSPORT === "mls"
@@ -293,6 +303,18 @@ const ChatSidebar = ({ userName, onOpenChange, forceOpen }: ChatSidebarProps) =>
               </div>
             </div>
           ))}
+          {isConnecting && (
+            <div className="chat-connecting-center">
+              <Stack direction="row" spacing={1} sx={{ alignItems: "center", color: "text.disabled" }} aria-hidden="true">
+                {[0, 1, 2, 3, 4].map((i) => (
+                  <span key={i} className="chat-connecting-dot" style={{ animationDelay: `${i * 0.15}s` }} />
+                ))}
+              </Stack>
+              <Typography variant="body2" color="text.disabled" sx={{ mt: 1.5 }}>
+                Connecting to chat
+              </Typography>
+            </div>
+          )}
         </div>
 
         {/* Message Input */}
@@ -300,12 +322,13 @@ const ChatSidebar = ({ userName, onOpenChange, forceOpen }: ChatSidebarProps) =>
           <input
             type="text"
             className="chat-input"
-            placeholder="Type a message..."
+            placeholder={isConnecting ? "Connecting to chat…" : "Type a message..."}
             value={input}
+            disabled={isConnecting}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && sendMessage()}
           />
-          <button className="chat-send-btn" onClick={sendMessage}>
+          <button className="chat-send-btn" onClick={sendMessage} disabled={isConnecting || !input.trim() || !userName.trim()}>
             Send
           </button>
         </div>
