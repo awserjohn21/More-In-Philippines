@@ -62,7 +62,10 @@ pub(crate) async fn lawyer_btcpay_client(
     };
 
     if let Err(reason) = crate::services::btcpay::validate_public_http_url(&url).await {
-        eprintln!("Rejected lawyer BTCPay URL for lawyer {}: {}", lawyer_id, reason);
+        eprintln!(
+            "Rejected lawyer BTCPay URL for lawyer {}: {}",
+            lawyer_id, reason
+        );
         return Err(HttpResponse::BadRequest().json(json!({
             "error": "This lawyer's BTCPay URL is not reachable or not allowed.",
             "code": "BTCPAY_URL_INVALID"

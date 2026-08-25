@@ -20,7 +20,9 @@ function loadArray(key: string, fallback: string[] = []) {
         if (!raw) return fallback;
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-    } catch { }
+    } catch {
+        // Malformed cache entry — fall through to the default rather than throwing.
+    }
     return fallback;
 }
 

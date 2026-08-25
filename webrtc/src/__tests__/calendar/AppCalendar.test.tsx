@@ -93,9 +93,15 @@ describe('AppCalendar', () => {
     const unflagged = options.dayCellContent({ date: new Date(2026, 6, 16), allDay: true, isToday: false, resource: undefined });
 
     expect(flagged.html).toContain('15');
-    expect(flagged.html).toContain('#22c55e');
+    // The dot's colour is a theme-driven CSS custom property now, not a hardcoded
+    // hex (Stage 4a) — the wrapper sets --cal-dot-* from the palette so the dots
+    // follow light/dark without rebuilding the mount-once calendar instance.
+    expect(flagged.html).toContain('var(--cal-dot-green)');
     expect(unflagged.html).toContain('16');
-    expect(unflagged.html).not.toContain('#22c55e');
+    expect(unflagged.html).not.toContain('var(--cal-dot-green)');
+    // Still the real point of this test: the day number survives, since
+    // dayCellContent REPLACES the whole cell rather than decorating it.
+    expect(unflagged.html).not.toContain('border-radius: 50%');
   });
 
   it('translates a "hidden" display event into a classNames-based hide instead of passing an invalid display value', async () => {

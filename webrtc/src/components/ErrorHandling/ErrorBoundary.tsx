@@ -21,7 +21,10 @@ class ErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
-    recordBoundaryError(error, info);
+    // React types componentStack as `string | null`; recordBoundaryError takes
+    // `string | undefined`. Both mean "no stack available", so coalesce rather
+    // than loosening the helper's signature.
+    recordBoundaryError(error, { componentStack: info.componentStack ?? undefined });
     console.error("[ErrorBoundary] caught render error:", error, info);
   }
 

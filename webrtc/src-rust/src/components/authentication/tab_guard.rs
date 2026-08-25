@@ -143,7 +143,10 @@ mod tests {
         // The exhaustive version of this property (cache loaded with EVERY pair enabled,
         // ineligible pairs still denied) lives in `tab_access_cache::tests`, which has access
         // to the cache's private field to fabricate that state. This is the pure-ceiling half.
-        for (tab, ineligible_role) in [(TAB_ACCOUNTS, "paralegal"), (TAB_TAB_PERMISSIONS, "paralegal")] {
+        for (tab, ineligible_role) in [
+            (TAB_ACCOUNTS, "paralegal"),
+            (TAB_TAB_PERMISSIONS, "paralegal"),
+        ] {
             assert!(
                 !tab_eligible(tab, ineligible_role),
                 "{ineligible_role} must never be eligible for {tab}"

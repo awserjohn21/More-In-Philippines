@@ -110,6 +110,8 @@ docs/Host-Dashboard-Paralegal-Role-Plan.md
 
 # Internal developer planning docs
 docs/plan-docs/
+UI-UX-REWORK-PROGRESS-2026-07-21.md
+HANDOFF*.md
 
 # Ignore the local Graphify skill configuration for Claude Code
 .claude/
@@ -127,3 +129,6 @@ docs/features/nostr-nips-and-kinds.md
 
 claude.md
 .claude/settings.local.json
+
+# FUSE atomic-rename artifacts (NFS/FUSE-mounted dev directories)
+.fuse_hidden*

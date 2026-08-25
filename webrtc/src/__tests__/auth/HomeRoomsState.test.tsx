@@ -1,14 +1,29 @@
- import { render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { render, screen, waitFor, within, act } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { ThemeProvider } from '@mui/material';
 
 import CHome from '../../components/Client/Home';
+import AppTopBar from '../../components/Client/AppTopBar';
 import api from '../../components/Utils/apiClient';
-import { generateRooms } from '../../components/Utils/RoomUtils';
+import { lightTheme } from '../../theme';
+
+// LawyerCard renders under MUI's theme; no custom palette extension is needed
+// here (unlike Stage 3 Phase B's earlier practice-area-accent attempt), but
+// keep the real theme so styling doesn't diverge from production.
+//
+// AppTopBar now lives in a persistent layout route (ClientLayout, Routes.tsx)
+// rather than being self-rendered by CHome — render them together to match.
+const renderHome = () =>
+  render(
+    <ThemeProvider theme={lightTheme}>
+      <MemoryRouter>
+        <AppTopBar activeTab="home" />
+        <CHome />
+      </MemoryRouter>
+    </ThemeProvider>
+  );
 
 const mockNavigate = jest.fn();
-const mockSetRelays = jest.fn();
-const mockSetServers = jest.fn();
 
 jest.mock('react-router-dom', () => {
   const actual = jest.requireActual('react-router-dom');
@@ -18,112 +33,272 @@ jest.mock('react-router-dom', () => {
   };
 });
 
+// config/api.ts reads import.meta.env (Vite-only syntax) at module scope, which
+// ts-jest can't transform. Home.tsx now transitively imports it via BookingModal
+// (for PAYWALL_SERVER_URL) — mock it so the real file (and its import.meta) never loads.
+jest.mock('../../config/api', () => ({
+  PAYWALL_SERVER_URL: 'http://localhost:8084',
+}));
+
+// AppCalendar pulls in @event-calendar/core, a Svelte-based ESM package Jest can't
+// parse (same pre-existing issue AppCalendar.test.tsx works around). These tests
+// don't exercise BookingModal's calendar, so a lightweight stub is enough.
+jest.mock('../../components/Calendar/AppCalendar', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+
+// JoinSessionPreview transitively imports DeviceSettingsDialog, which pulls in
+// @sapphi-red/web-noise-suppressor (references AudioWorkletNode, unavailable in
+// jsdom). These tests don't exercise the join-preview dialog.
+jest.mock('../../components/Video/JoinSessionPreview', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+
+// SimplePool captures onevent/oneose so tests can drive the Nostr profile feed,
+// same pattern as lawyers.near-you.test.tsx. nip19.decode maps 'npub1<id>' -> 'pk_<id>'.
+type NostrHandlers = {
+  onevent: (ev: { pubkey: string; content: string }) => void;
+  oneose: () => void;
+};
+let capturedHandlers: NostrHandlers | null = null;
+
+jest.mock('nostr-tools', () => ({
+  SimplePool: jest.fn().mockImplementation(() => ({
+    subscribeMany: jest.fn().mockImplementation((_relays: unknown, _filter: unknown, handlers: NostrHandlers) => {
+      capturedHandlers = handlers;
+      return { close: jest.fn() };
+    }),
+    close: jest.fn(),
+  })),
+  nip19: {
+    decode: jest.fn().mockImplementation((npub: string) => ({
+      type: 'npub',
+      data: npub.replace('npub1', 'pk_'),
+    })),
+  },
+}));
+
 jest.mock('../../components/Utils/apiClient', () => ({
   __esModule: true,
-  default: {
-    get: jest.fn(),
-    post: jest.fn(),
-  },
+  default: { get: jest.fn(), post: jest.fn() },
+  extractApiErrorCode: jest.fn(() => undefined),
 }));
 
-jest.mock('../../components/Utils/NostrUtilsGlobal', () => ({
-  fetchRelays: jest.fn().mockResolvedValue([]),
-  fetchServers: jest.fn().mockResolvedValue([]),
-  fetchMetadata: jest.fn().mockResolvedValue({ display_name: 'Alice' }),
-  convertToHex: jest.fn().mockReturnValue('pubkey-hex'),
-}));
-
-jest.mock('../../components/Utils/RoomUtils', () => ({
-  generateRooms: jest.fn(),
-}));
-
-jest.mock('../../components/States/NostrStates', () => ({
-  useNostrState: {
-    getState: () => ({
-      setRelays: mockSetRelays,
-      setServers: mockSetServers,
-    }),
-  },
-}));
+const FIXTURE_LAWYERS = [
+  { id: 1, npub: 'npub1sarah', name: 'Sarah Martinez' },
+  { id: 2, npub: 'npub1james', name: 'James Chen' },
+  { id: 3, npub: 'npub1michelle', name: 'Michelle Williams' },
+  { id: 4, npub: 'npub1robert', name: 'Robert Johnson' },
+];
 
 const mockedApi = api as unknown as { get: jest.Mock };
-const mockedGenerateRooms = generateRooms as unknown as jest.Mock;
 
-describe('Client home room states', () => {
+// Fire kind-0 profile events for every fixture lawyer, then signal oneose.
+async function fireAllLawyerProfiles() {
+  for (const l of FIXTURE_LAWYERS) {
+    act(() => {
+      capturedHandlers!.onevent({
+        pubkey: l.npub.replace('npub1', 'pk_'),
+        content: JSON.stringify({ displayName: l.name }),
+      });
+    });
+  }
+  await act(async () => {
+    capturedHandlers!.oneose();
+  });
+}
+
+describe('Client home dashboard', () => {
   beforeEach(() => {
     mockNavigate.mockReset();
-    mockSetRelays.mockReset();
-    mockSetServers.mockReset();
-    mockedGenerateRooms.mockReset();
-    mockedApi.get.mockResolvedValue({ data: { user: { npub: 'npub1client' } } });
+    capturedHandlers = null;
+    // Home.tsx caches the roster in sessionStorage across mounts — clear it so
+    // tests don't leak cached data between each other (jsdom doesn't reset
+    // storage between tests within the same file).
+    sessionStorage.clear();
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/db_api/user') {
+        return Promise.resolve({ data: { user: { npub: 'npub1client', display_name: 'Alice' } } });
+      }
+      if (url === '/db_api/lawyers') {
+        return Promise.resolve({ data: FIXTURE_LAWYERS.map(l => ({ id: l.id, npub: l.npub })) });
+      }
+      if (url === '/db_api/my_client_bookings') {
+        return Promise.resolve({ data: [] });
+      }
+      return Promise.reject(new Error(`unexpected url: ${url}`));
+    });
   });
 
-  it('shows loading state before rooms resolve', async () => {
-    let resolveRooms: (() => void) | undefined;
-    mockedGenerateRooms.mockImplementation(
-      () =>
-        new Promise<void>((resolve) => {
-          resolveRooms = resolve;
-        })
-    );
-
-    render(
-      <MemoryRouter>
-        <CHome />
-      </MemoryRouter>
-    );
-
-    expect(screen.getByText('Loading rooms...')).toBeInTheDocument();
+  it('fetches and displays the user display name', async () => {
+    renderHome();
 
     await waitFor(() => {
-      expect(mockedGenerateRooms).toHaveBeenCalled();
+      expect(mockedApi.get).toHaveBeenCalledWith('/db_api/user');
     });
 
-    resolveRooms?.();
-
-    await waitFor(() => {
-      expect(screen.queryByText('Loading rooms...')).not.toBeInTheDocument();
-    });
+    expect(await screen.findByText('Hi, Alice')).toBeInTheDocument();
   });
 
-  it('shows empty state when no rooms are returned', async () => {
-    mockedGenerateRooms.mockImplementation(async (setRooms: (rooms: any[]) => void) => {
-      setRooms([]);
+  it('falls back to a truncated npub when display name is missing', async () => {
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/db_api/user') {
+        return Promise.resolve({ data: { user: { npub: 'npub1clientlonglonglong' } } });
+      }
+      return Promise.resolve({ data: [] });
     });
 
-    render(
-      <MemoryRouter>
-        <CHome />
-      </MemoryRouter>
-    );
+    renderHome();
 
-    expect(await screen.findByText('No rooms available yet')).toBeInTheDocument();
+    expect(await screen.findByText('Hi, npub1cli')).toBeInTheDocument();
   });
 
-  it('shows error state and allows retry when room loading fails', async () => {
-    mockedGenerateRooms.mockRejectedValueOnce(new Error('rooms failure'));
-    mockedGenerateRooms.mockImplementationOnce(async (setRooms: (rooms: any[]) => void) => {
-      setRooms([
-        {
-          id: 'room-1',
-          roomName: 'room-1',
-          host: 'Alice',
-          isActive: true,
-          userCount: 1,
-        },
-      ]);
+  it('falls back to "User" when the display name request fails', async () => {
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/db_api/user') return Promise.reject(new Error('network failure'));
+      return Promise.resolve({ data: [] });
     });
 
-    render(
-      <MemoryRouter>
-        <CHome />
-      </MemoryRouter>
-    );
+    renderHome();
 
-    expect(await screen.findByText('We could not load rooms right now. Please try again.')).toBeInTheDocument();
+    expect(await screen.findByText('Hi, User')).toBeInTheDocument();
+  });
 
-    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  it('shows the full lawyer roster once Nostr profiles resolve', async () => {
+    renderHome();
 
-    expect(await screen.findByText('Room: room-1')).toBeInTheDocument();
+    const roster = await screen.findByTestId('lawyer-roster');
+    await waitFor(() => expect(capturedHandlers).not.toBeNull());
+    await fireAllLawyerProfiles();
+
+    expect(await within(roster).findByText('Atty. Sarah Martinez')).toBeInTheDocument();
+    expect(within(roster).getByText('Atty. James Chen')).toBeInTheDocument();
+    expect(within(roster).getByText('Atty. Michelle Williams')).toBeInTheDocument();
+    expect(within(roster).getByText('Atty. Robert Johnson')).toBeInTheDocument();
+    expect(screen.getByText((text) => text.includes('4 attorneys'))).toBeInTheDocument();
+  });
+
+  it('shows an empty state when no lawyers are returned', async () => {
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/db_api/user') return Promise.resolve({ data: { user: { npub: 'npub1client', display_name: 'Alice' } } });
+      if (url === '/db_api/lawyers') return Promise.resolve({ data: [] });
+      return Promise.reject(new Error(`unexpected url: ${url}`));
+    });
+
+    renderHome();
+
+    expect(await screen.findByText('No lawyers available right now.')).toBeInTheDocument();
+  });
+
+  it('disables practice-area filter chips other than "All" (no backend data to filter by)', async () => {
+    renderHome();
+
+    expect(await screen.findByRole('button', { name: 'All Attorneys' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Litigation' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Corporate & M&A' })).toBeDisabled();
+  });
+
+  it('shows the upcoming consultation ribbon when a ready consultation exists', async () => {
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/db_api/user') {
+        return Promise.resolve({ data: { user: { npub: 'npub1client', display_name: 'Alice' } } });
+      }
+      if (url === '/db_api/lawyers') {
+        return Promise.resolve({ data: FIXTURE_LAWYERS.map(l => ({ id: l.id, npub: l.npub })) });
+      }
+      if (url === '/db_api/my_client_bookings') {
+        const now = Date.now();
+        return Promise.resolve({
+          data: [{
+            id: 1, lawyer_id: 1, lawyer_npub: 'npub1sarah',
+            start_time: new Date(now - 2 * 60_000).toISOString(),
+            end_time: new Date(now + 40 * 60_000).toISOString(),
+            status: 'booked', reason: null, attorney_confirmed: true,
+          }],
+        });
+      }
+      return Promise.reject(new Error(`unexpected url: ${url}`));
+    });
+
+    renderHome();
+
+    const ribbon = await screen.findByTestId('upcoming-ribbon');
+    expect(within(ribbon).getByText('Upcoming video conference')).toBeInTheDocument();
+    expect(within(ribbon).getByRole('button', { name: 'Join now' })).toBeInTheDocument();
+  });
+
+  // Regression test: the "My Consultations" strip previews what's coming up,
+  // not history — a completed seed consultation (added for the Bookings page's
+  // stat tiles) briefly leaked into this strip unfiltered before being fixed.
+  it('excludes completed consultations from the "My Consultations" preview strip', async () => {
+    renderHome();
+
+    const strip = await screen.findByTestId('my-consultations-strip');
+    expect(within(strip).getByText('Sarah Martinez')).toBeInTheDocument();
+    expect(within(strip).getByText('Michelle Williams')).toBeInTheDocument();
+    expect(within(strip).queryByText('James Chen')).not.toBeInTheDocument();
+  });
+
+  describe('roster session cache', () => {
+    it('renders instantly from the session cache, skipping the loading state', async () => {
+      sessionStorage.setItem(
+        'clientDashboardLawyers',
+        JSON.stringify([{ id: '9', name: 'Cached Attorney', image: '' }])
+      );
+      // Hold the background refresh pending so the cached render is observable
+      // instead of racing past it (jsdom resolves mocked promises near-instantly).
+      mockedApi.get.mockImplementation((url: string) => {
+        if (url === '/db_api/user') {
+          return Promise.resolve({ data: { user: { npub: 'npub1client', display_name: 'Alice' } } });
+        }
+        if (url === '/db_api/lawyers') return new Promise(() => {});
+        return Promise.reject(new Error(`unexpected url: ${url}`));
+      });
+
+      renderHome();
+
+      // The cached roster should appear immediately — no "Loading…" count text.
+      expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+      const roster = await screen.findByTestId('lawyer-roster');
+      expect(within(roster).getByText('Atty. Cached Attorney')).toBeInTheDocument();
+    });
+
+    // Regression test: JSON.stringify(Infinity) === "null". Lawyers without a
+    // geohash get distance: Infinity during the live sort; if that ever leaked
+    // into the cache unsanitized, reloading (e.g. logout -> login) would read
+    // back distance: null and crash `.toFixed()` on render.
+    it('does not crash when a cached lawyer has a null distance', async () => {
+      sessionStorage.setItem(
+        'clientDashboardLawyers',
+        JSON.stringify([{ id: '9', name: 'No Geohash Attorney', image: '', distance: null }])
+      );
+      mockedApi.get.mockImplementation((url: string) => {
+        if (url === '/db_api/user') {
+          return Promise.resolve({ data: { user: { npub: 'npub1client', display_name: 'Alice' } } });
+        }
+        if (url === '/db_api/lawyers') return new Promise(() => {});
+        return Promise.reject(new Error(`unexpected url: ${url}`));
+      });
+
+      renderHome();
+
+      const roster = await screen.findByTestId('lawyer-roster');
+      expect(within(roster).getByText('Atty. No Geohash Attorney')).toBeInTheDocument();
+      expect(within(roster).queryByText(/km away/)).not.toBeInTheDocument();
+    });
+
+    it('persists the roster to sessionStorage once fetched', async () => {
+      renderHome();
+
+      const roster = await screen.findByTestId('lawyer-roster');
+      await waitFor(() => expect(capturedHandlers).not.toBeNull());
+      await fireAllLawyerProfiles();
+      await within(roster).findByText('Atty. Sarah Martinez');
+
+      const cached = JSON.parse(sessionStorage.getItem('clientDashboardLawyers') ?? '[]');
+      expect(cached.some((l: { name: string }) => l.name === 'Sarah Martinez')).toBe(true);
+    });
   });
 });

@@ -48,7 +48,10 @@ impl std::fmt::Display for EncryptError {
 pub fn load_key() -> Result<[u8; KEY_LEN], EncryptError> {
     let hex_key = std::env::var("CHAT_ENCRYPTION_KEY").map_err(|_| EncryptError::KeyMissing)?;
     let bytes = hex::decode(hex_key.trim()).map_err(|_| EncryptError::KeyInvalid)?;
-    bytes.as_slice().try_into().map_err(|_| EncryptError::KeyInvalid)
+    bytes
+        .as_slice()
+        .try_into()
+        .map_err(|_| EncryptError::KeyInvalid)
 }
 
 /// Decrypts a `nonce(12) || ciphertext` blob produced by the main backend, returning
@@ -88,7 +91,10 @@ mod tests {
     fn roundtrip_succeeds() {
         let key = [9u8; 32];
         let blob = encrypt_like_backend(&key, "greenfield-api-key-abc123");
-        assert_eq!(decrypt_api_key(&key, &blob).unwrap(), "greenfield-api-key-abc123");
+        assert_eq!(
+            decrypt_api_key(&key, &blob).unwrap(),
+            "greenfield-api-key-abc123"
+        );
     }
 
     #[test]

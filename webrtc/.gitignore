@@ -109,6 +109,7 @@ localhost+2-key.pem
 
 # MLS wasm (AD-65 / M1): generated wasm-pack output + Rust build dir (built via `npm run build:mls`)
 mls-wasm/target/
+src/mls-wasm-pkg
 src/mls-wasm-pkg/
 
 ort-lib/

@@ -57,43 +57,53 @@ beforeEach(() => {
   mockedAxiosPost.mockClear();
 });
 
-describe("CSignup — pending-key chooser", () => {
-  it("shows the ordinary name form when there is no pending key", () => {
+describe("CSignup — role chooser", () => {
+  it("shows the role chooser, not the name form, when there is no pending key", () => {
     renderAt(CSignup, "/signup");
-    expect(screen.getByText(/create account/i)).toBeInTheDocument();
-    expect(screen.getByText(/^name$/i)).toBeInTheDocument();
-    expect(screen.queryByText(/sign up as client/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/create an account/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /looking for a lawyer/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /i am a lawyer/i })).toBeInTheDocument();
+    expect(screen.queryByText(/full name/i)).not.toBeInTheDocument();
   });
 
-  it("shows the chooser when a pending key is present, not the name form", () => {
+  it("shows the chooser when a pending key is present too, not the name form", () => {
     usePendingKeyState.getState().setPendingKey({ npub: "npub1abc", nsec: "nsec1abc", signerType: "nsec" });
     renderAt(CSignup, "/signup");
 
-    expect(screen.getByRole("button", { name: /sign up as client/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /sign up as lawyer/i })).toBeInTheDocument();
-    expect(screen.queryByText(/^name$/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /looking for a lawyer/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /i am a lawyer/i })).toBeInTheDocument();
+    expect(screen.queryByText(/full name/i)).not.toBeInTheDocument();
   });
 
-  it("dismisses the chooser into the name form on 'Sign up as Client', keeping the pending key", async () => {
+  it("dismisses the chooser into the name form on 'Looking for a lawyer', keeping the pending key", async () => {
     const user = userEvent.setup();
     usePendingKeyState.getState().setPendingKey({ npub: "npub1abc", nsec: "nsec1abc", signerType: "nsec" });
     renderAt(CSignup, "/signup");
 
-    await user.click(screen.getByRole("button", { name: /sign up as client/i }));
+    await user.click(screen.getByRole("button", { name: /looking for a lawyer/i }));
 
-    expect(screen.getByText(/^name$/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/full name/i)).toBeInTheDocument();
     expect(usePendingKeyState.getState().npub).toBe("npub1abc");
   });
 
-  it("navigates to /admin/signup on 'Sign up as Lawyer' without touching the pending key", async () => {
+  it("navigates to /admin/signup on 'I am a lawyer' without touching the pending key", async () => {
     const user = userEvent.setup();
     usePendingKeyState.getState().setPendingKey({ npub: "npub1abc", nsec: "nsec1abc", signerType: "nsec" });
     renderAt(CSignup, "/signup");
 
-    await user.click(screen.getByRole("button", { name: /sign up as lawyer/i }));
+    await user.click(screen.getByRole("button", { name: /i am a lawyer/i }));
 
     expect(mockNavigate).toHaveBeenCalledWith("/admin/signup");
     expect(usePendingKeyState.getState().npub).toBe("npub1abc");
+  });
+
+  it("also dismisses the chooser into the name form when there is no pending key", async () => {
+    const user = userEvent.setup();
+    renderAt(CSignup, "/signup");
+
+    await user.click(screen.getByRole("button", { name: /looking for a lawyer/i }));
+
+    expect(screen.getByLabelText(/full name/i)).toBeInTheDocument();
   });
 });
 

@@ -132,7 +132,7 @@ async function attemptRefresh(context?: string): Promise<string | null> {
       useTokenState.getState().setAccessToken(newToken);
       return newToken;
     }
-  } catch (_err) {
+  } catch {
     // refresh failed (refresh cookie expired or invalid)
     useTokenState.getState().clearAccessToken();
     return null;

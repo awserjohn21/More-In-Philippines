@@ -110,8 +110,8 @@ export default function BookingRequests({ standalone = false }: { standalone?: b
   if (loading) {
     return (
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'text.secondary', py: 3 }}>
-        <CircularProgress size={18} sx={{ mr: 1 }} />
-        Loading booking requests…
+        <CircularProgress size={16} sx={{ mr: 1 }} />
+        <Typography variant="body2">Loading booking requests…</Typography>
       </Box>
     );
   }
@@ -119,9 +119,10 @@ export default function BookingRequests({ standalone = false }: { standalone?: b
   if (bookings.length === 0) {
     if (standalone) {
       return (
-        <Card variant="outlined" sx={{ mb: 4 }}>
+        <Card variant="outlined" sx={{ mb: 4, borderColor: 'primary.main' }}>
           <CardHeader
-            title={<Typography sx={{ fontWeight: 600 }}>📋 Booking Requests</Typography>}
+            sx={{ bgcolor: 'action.hover' }}
+            title={<Typography variant="subtitle1" sx={{ fontWeight: 600 }}>📋 Booking Requests</Typography>}
             action={
               <Button size="small" variant="outlined" onClick={load} startIcon={<RefreshIcon fontSize="small" />}>
                 Refresh

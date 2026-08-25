@@ -1,21 +1,33 @@
 import { useState, useEffect, useRef, useCallback } from "react";
-import { useNavigate } from "react-router-dom";
 import { format, isToday, isYesterday } from "date-fns";
 import {
   Box, Typography, Stack, Avatar, Chip, Button, IconButton,
   TextField, CircularProgress, Alert, Skeleton,
-  AppBar, Toolbar, useTheme, useMediaQuery,
+  useTheme, useMediaQuery,
 } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import SendIcon from "@mui/icons-material/Send";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import ForumOutlinedIcon from "@mui/icons-material/ForumOutlined";
+import CurrencyBitcoinIcon from "@mui/icons-material/CurrencyBitcoin";
+import DrawOutlinedIcon from "@mui/icons-material/DrawOutlined";
+import ReplayIcon from "@mui/icons-material/Replay";
+import AttachFileIcon from "@mui/icons-material/AttachFile";
+import AutoAwesomeIcon from "@mui/icons-material/AutoAwesome";
 import api, { extractApiError } from "../../Utils/apiClient";
+import { convertToHex, fetchMetadata } from "../../Utils/NostrUtilsGlobal";
+import { showAlert } from "../../Utils/AlertContext";
 import { useChat } from "../../../hooks/useChat";
 
-const AVATAR_COLORS = ["#1e3a5f", "#0f766e", "#6d28d9", "#b45309", "#be123c", "#0369a1"];
 /** Background poll cadence so unread counts / new conversations stay fresh. */
 const CONVERSATIONS_POLL_MS = 15_000;
+
+/** Toast for the composer's action pills — none have a real backend yet
+ * (no amount entry, no upload, no AI model), so clicking shows an honest
+ * "not wired up" message rather than inserting a fabricated card/reply. */
+function notWiredUp(feature: string) {
+  showAlert(`${feature} isn't wired up yet.`, "info");
+}
 
 // ─── types ──────────────────────────────────────────────────────────────────
 
@@ -48,13 +60,23 @@ function shortNpub(npub: string): string {
   return `${npub.slice(0, 10)}…${npub.slice(-4)}`;
 }
 
-function avatarColor(seed: string): string {
+/** Theme-driven avatar tone per conversation (was a hardcoded hex array —
+ * flagged in the Stage 4 audit as needing this exact fix). Hash into a set
+ * of real theme tokens instead of arbitrary literal colors. */
+function avatarColorKey(seed: string): "primary.main" | "success.main" | "warning.main" | "info.main" | "error.main" {
+  const keys = ["primary.main", "success.main", "warning.main", "info.main", "error.main"] as const;
   let hash = 0;
   for (let i = 0; i < seed.length; i++) hash = (hash * 31 + seed.charCodeAt(i)) | 0;
-  return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
+  return keys[Math.abs(hash) % keys.length];
 }
 
-function avatarLetter(npub: string): string {
+/** Initials from a real resolved display name; falls back to a stand-in
+ * character from the npub only while the name hasn't resolved yet. */
+function avatarLetter(name: string, npub: string): string {
+  const trimmed = name.trim();
+  if (trimmed && !trimmed.startsWith("npub1")) {
+    return trimmed.split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
+  }
   return npub[5]?.toUpperCase() ?? "?";
 }
 
@@ -83,7 +105,6 @@ function mapConversation(row: ConversationApiRow): Conversation {
 // ─── component ───────────────────────────────────────────────────────────────
 
 export default function LawyerMessages() {
-  const navigate = useNavigate();
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
 
@@ -108,12 +129,25 @@ export default function LawyerMessages() {
 
   // ── fetch conversations ────────────────────────────────────────────────────
 
+  // Names resolved via Nostr kind-0 metadata (see the effect below) — read
+  // inside loadConversations too, so a background poll re-mapping fresh rows
+  // doesn't stomp an already-resolved name back to the shortNpub placeholder.
+  const resolvedNamesRef = useRef<Set<string>>(new Set());
+
   const loadConversations = useCallback(async (showSpinner: boolean) => {
     if (showSpinner) setLoadPhase("loading");
     try {
       const resp = await api.get<{ conversations: ConversationApiRow[] }>("/api/chat/conversations");
       const convs = resp.data.conversations.map(mapConversation);
-      setConversations(convs);
+      setConversations((prev) => {
+        const prevByNpub = new Map(prev.map((c) => [c.peerNpub, c]));
+        return convs.map((c) => {
+          const existing = prevByNpub.get(c.peerNpub);
+          return existing && resolvedNamesRef.current.has(c.peerNpub)
+            ? { ...c, displayName: existing.displayName }
+            : c;
+        });
+      });
       setLoadPhase(convs.length === 0 ? "empty" : "loaded");
 
       const totalUnread = convs.reduce((sum, c) => sum + c.unread, 0);
@@ -132,6 +166,29 @@ export default function LawyerMessages() {
     const interval = setInterval(() => loadConversations(false), CONVERSATIONS_POLL_MS);
     return () => clearInterval(interval);
   }, [loadConversations]);
+
+  // Resolve real display names via Nostr kind-0 metadata (same pattern used
+  // everywhere else in the app) — conversations start out showing a
+  // shortened npub as a placeholder until this resolves.
+  useEffect(() => {
+    const unresolved = conversations.filter((c) => !resolvedNamesRef.current.has(c.peerNpub));
+    if (unresolved.length === 0) return;
+    unresolved.forEach((c) => resolvedNamesRef.current.add(c.peerNpub));
+
+    unresolved.forEach(async (conv) => {
+      try {
+        const meta = await fetchMetadata(convertToHex(conv.peerNpub) as string) as
+          { display_name?: string; name?: string } | null;
+        const name = meta?.display_name || meta?.name;
+        if (!name) return;
+        setConversations((prev) =>
+          prev.map((c) => (c.peerNpub === conv.peerNpub ? { ...c, displayName: name } : c))
+        );
+      } catch {
+        // Keep the shortNpub fallback — non-fatal.
+      }
+    });
+  }, [conversations]);
 
   // ── scroll to bottom on new messages ──────────────────────────────────────
 
@@ -253,11 +310,11 @@ export default function LawyerMessages() {
                   px: 2,
                   py: 1.5,
                   cursor: "pointer",
-                  bgcolor: isActive ? "primary.50" : "transparent",
+                  bgcolor: isActive ? "action.selected" : "transparent",
                   borderLeft: isActive ? "3px solid" : "3px solid transparent",
                   borderColor: isActive ? "primary.main" : "transparent",
                   transition: "background-color 180ms ease, border-color 180ms ease",
-                  "&:hover": { bgcolor: isActive ? "primary.50" : "grey.50" },
+                  "&:hover": { bgcolor: isActive ? "action.selected" : "action.hover" },
                 }}
               >
                 <Avatar
@@ -265,13 +322,14 @@ export default function LawyerMessages() {
                   sx={{
                     width: 44,
                     height: 44,
-                    bgcolor: avatarColor(conv.peerNpub),
-                    fontSize: "1rem",
-                    fontWeight: 700,
+                    bgcolor: avatarColorKey(conv.peerNpub),
+                    fontFamily: '"Cormorant Garamond", serif',
+                    fontSize: "1.1rem",
+                    fontWeight: 500,
                     flexShrink: 0,
                   }}
                 >
-                  {avatarLetter(conv.peerNpub)}
+                  {avatarLetter(conv.displayName, conv.peerNpub)}
                 </Avatar>
 
                 <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -327,7 +385,7 @@ export default function LawyerMessages() {
             alignItems: "center",
             justifyContent: "center",
             gap: 1.5,
-            bgcolor: "grey.50",
+            bgcolor: "background.default",
           }}
         >
           <LockOutlinedIcon sx={{ fontSize: 48, color: "text.disabled" }} />
@@ -370,12 +428,13 @@ export default function LawyerMessages() {
             sx={{
               width: 36,
               height: 36,
-              bgcolor: avatarColor(activeConv.peerNpub),
-              fontSize: "0.875rem",
-              fontWeight: 700,
+              bgcolor: avatarColorKey(activeConv.peerNpub),
+              fontFamily: '"Cormorant Garamond", serif',
+              fontSize: "0.95rem",
+              fontWeight: 500,
             }}
           >
-            {avatarLetter(activeConv.peerNpub)}
+            {avatarLetter(activeConv.displayName, activeConv.peerNpub)}
           </Avatar>
           <Box>
             <Typography variant="body2" sx={{ fontWeight: 700 }}>
@@ -414,9 +473,30 @@ export default function LawyerMessages() {
             display: "flex",
             flexDirection: "column",
             gap: 1,
-            bgcolor: "grey.50",
+            bgcolor: "background.default",
           }}
         >
+          <Box sx={{ display: "flex", justifyContent: "center", mb: 1 }}>
+            <Chip
+              icon={<LockOutlinedIcon sx={{ fontSize: "14px !important" }} />}
+              // Not "end-to-end" — the server holds the key and can decrypt
+              // for compliance/audit export (see message_crypto.rs). Saying
+              // "end-to-end" here would misrepresent real confidentiality to
+              // a lawyer relying on it for privileged communication.
+              label="ENCRYPTED AT REST"
+              size="small"
+              sx={{
+                bgcolor: "background.paper",
+                border: "1px solid",
+                borderColor: "divider",
+                color: "text.disabled",
+                fontSize: "0.62rem",
+                letterSpacing: "0.06em",
+                fontWeight: 600,
+              }}
+            />
+          </Box>
+
           {messages.map((msg, i) => {
             const isMe = resolvedPeerId !== null ? msg.sender_user_id !== resolvedPeerId : true;
             const date = new Date(msg.created_at);
@@ -453,8 +533,8 @@ export default function LawyerMessages() {
                       px: 2,
                       py: 1.25,
                       borderRadius: isMe ? "18px 18px 4px 18px" : "18px 18px 18px 4px",
-                      bgcolor: isMe ? "primary.main" : "background.paper",
-                      color: isMe ? "primary.contrastText" : "text.primary",
+                      bgcolor: isMe ? "brand.gold" : "background.paper",
+                      color: "text.primary",
                       boxShadow: "0 1px 2px rgba(0,0,0,0.08)",
                       wordBreak: "break-word",
                     }}
@@ -466,7 +546,7 @@ export default function LawyerMessages() {
                         display: "block",
                         mt: 0.5,
                         textAlign: "right",
-                        color: isMe ? "rgba(255,255,255,0.65)" : "text.disabled",
+                        color: "text.disabled",
                         fontSize: "0.68rem",
                       }}
                     >
@@ -480,7 +560,7 @@ export default function LawyerMessages() {
                           mt: 0.25,
                           textAlign: "right",
                           fontStyle: "italic",
-                          color: isMe ? "rgba(255,255,255,0.65)" : "text.disabled",
+                          color: "text.disabled",
                           fontSize: "0.68rem",
                         }}
                       >
@@ -522,41 +602,71 @@ export default function LawyerMessages() {
         <Box
           sx={{
             px: { xs: 1.5, sm: 2.5 },
-            py: 1.5,
+            pt: 1.25,
+            pb: 1.5,
             borderTop: "1px solid",
             borderColor: "divider",
             bgcolor: "background.paper",
-            display: "flex",
-            alignItems: "flex-end",
-            gap: 1,
           }}
         >
-          <TextField
-            multiline
-            maxRows={4}
-            value={replyText}
-            onChange={(e) => setReplyText(e.target.value)}
-            placeholder="Reply to client…"
-            variant="outlined"
-            size="small"
-            fullWidth
-            disabled={status === "unavailable"}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                handleSend();
-              }
-            }}
-            sx={{ "& .MuiOutlinedInput-root": { borderRadius: 2, bgcolor: "grey.50" } }}
-          />
-          <IconButton
-            color="primary"
-            onClick={handleSend}
-            disabled={!replyText.trim() || status !== "open"}
-            sx={{ mb: 0.25 }}
-          >
-            {status === "connecting" ? <CircularProgress size={20} /> : <SendIcon />}
-          </IconButton>
+          {/* Action pills — none have a real backend yet (no amount entry,
+              no upload, no AI model). Per explicit decision, clicking shows
+              an honest "not wired up" toast rather than inserting a
+              fabricated invoice/contract/refund card or a canned AI reply. */}
+          <Stack direction="row" spacing={1} sx={{ mb: 1.25, flexWrap: "wrap", gap: 1 }}>
+            {[
+              { label: "Invoice", icon: <CurrencyBitcoinIcon sx={{ fontSize: 14 }} />, color: "warning.main" },
+              { label: "Contract", icon: <DrawOutlinedIcon sx={{ fontSize: 14 }} />, color: "primary.main" },
+              { label: "Refund", icon: <ReplayIcon sx={{ fontSize: 14 }} />, color: "info.main" },
+              { label: "Attach", icon: <AttachFileIcon sx={{ fontSize: 14 }} />, color: "text.secondary" },
+              { label: "AI assist", icon: <AutoAwesomeIcon sx={{ fontSize: 14 }} />, color: "success.main" },
+            ].map((pill) => (
+              <Chip
+                key={pill.label}
+                icon={pill.icon}
+                label={pill.label}
+                size="small"
+                onClick={() => notWiredUp(pill.label)}
+                sx={{
+                  bgcolor: "action.hover",
+                  border: "1px solid",
+                  borderColor: "divider",
+                  color: pill.color,
+                  fontSize: "0.68rem",
+                  "& .MuiChip-icon": { color: pill.color },
+                }}
+              />
+            ))}
+          </Stack>
+
+          <Box sx={{ display: "flex", alignItems: "flex-end", gap: 1 }}>
+            <TextField
+              multiline
+              maxRows={4}
+              value={replyText}
+              onChange={(e) => setReplyText(e.target.value)}
+              placeholder="Reply to client…"
+              variant="outlined"
+              size="small"
+              fullWidth
+              disabled={status === "unavailable"}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  handleSend();
+                }
+              }}
+              sx={{ "& .MuiOutlinedInput-root": { borderRadius: 2, bgcolor: "action.hover" } }}
+            />
+            <IconButton
+              color="primary"
+              onClick={handleSend}
+              disabled={!replyText.trim() || status !== "open"}
+              sx={{ mb: 0.25 }}
+            >
+              {status === "connecting" ? <CircularProgress size={20} /> : <SendIcon />}
+            </IconButton>
+          </Box>
         </Box>
       </Box>
     );
@@ -565,22 +675,10 @@ export default function LawyerMessages() {
   // ─── main layout ─────────────────────────────────────────────────────────────
 
   return (
-    <Box sx={{ minHeight: "100vh", bgcolor: "grey.50", display: "flex", flexDirection: "column" }}>
-      <AppBar position="sticky" color="default" elevation={1}>
-        <Toolbar>
-          <IconButton edge="start" onClick={() => navigate("/admin/dashboard")} sx={{ mr: 1.5 }}>
-            <ArrowBackIcon />
-          </IconButton>
-          <Stack direction="row" spacing={1} sx={{ alignItems: "center", flexGrow: 1 }}>
-            <Typography variant="h6" sx={{ fontWeight: 700 }}>
-              Client Messages
-            </Typography>
-            <LockOutlinedIcon sx={{ fontSize: 16, color: "text.disabled" }} />
-          </Stack>
-        </Toolbar>
-      </AppBar>
-
-      <Box sx={{ flex: 1, display: "flex", overflow: "hidden", maxHeight: "calc(100vh - 64px)" }}>
+    <Box sx={{ minHeight: "100dvh", bgcolor: "background.paper", display: "flex", flexDirection: "column" }}>
+      {/* 100dvh (not 100vh) so mobile browser chrome showing/hiding the address
+          bar doesn't clip or overflow the fixed two-pane/push-nav layout. */}
+      <Box sx={{ flex: 1, display: "flex", overflow: "hidden", maxHeight: "calc(100dvh - 74px)" }}>
         {(!isMobile || mobileView === "list") && renderConversationList()}
         {(!isMobile || mobileView === "thread") && renderThread()}
       </Box>

@@ -67,7 +67,6 @@ function TabPermissionsEditor() {
 
   useEffect(() => {
     load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const isEligible = (tabKey: TabKey, role: AuthContextRole) =>

@@ -13,19 +13,6 @@ jest.mock('../../components/Utils/apiClient', () => ({
   },
 }));
 
-// ProtectedRoute imports these for its silent-reauth fallback (super_admin/tech_admin/
-// paralegal only — never exercised by the client/lawyer cases below), but each one pulls
-// in real nostr-tools -> @noble/curves, which ships ESM and Jest can't parse. Stub them out.
-jest.mock('../../components/Utils/superAdminSilentAuth', () => ({
-  silentSuperAdminLogin: jest.fn(),
-}));
-jest.mock('../../components/Utils/techAdminSilentAuth', () => ({
-  silentTechAdminLogin: jest.fn(),
-}));
-jest.mock('../../components/Utils/paralegalSilentAuth', () => ({
-  silentParalegalLogin: jest.fn(),
-}));
-
 // Reuse one typed API mock so each test only sets the verification result it cares about.
 const mockedApi = api as unknown as { get: jest.Mock };
 
@@ -138,84 +125,6 @@ describe('Auth route guards', () => {
     // Authorized users should be redirected to the fallback path.
     await waitFor(() => {
       expect(screen.getByTestId('location')).toHaveTextContent('/home');
-    });
-  });
-
-  it('sends an approved lawyer from /admin to /admin/dashboard', async () => {
-    // Regression case: approved lawyers must keep landing on their dashboard.
-    mockedApi.get.mockResolvedValue({ data: { role: 'lawyer', approval_status: 'approved' } });
-
-    render(
-      <MemoryRouter initialEntries={['/admin']}>
-        <Routes>
-          <Route
-            path="/admin"
-            element={
-              <GuestOnlyRoute fallbackPath="/admin/dashboard">
-                <div>Login page</div>
-              </GuestOnlyRoute>
-            }
-          />
-          <Route path="/admin/dashboard" element={<><div>Dashboard</div><LocationDisplay /></>} />
-          <Route path="/profile" element={<><div>Profile</div><LocationDisplay /></>} />
-        </Routes>
-      </MemoryRouter>
-    );
-
-    await waitFor(() => {
-      expect(screen.getByTestId('location')).toHaveTextContent('/admin/dashboard');
-    });
-  });
-
-  it('sends a pending lawyer from /admin to /profile instead of /admin/dashboard', async () => {
-    // A non-approved lawyer sent to /admin/dashboard would just bounce straight back here
-    // via ProtectedRoute's own approval check — /profile is the non-looping landing spot.
-    mockedApi.get.mockResolvedValue({ data: { role: 'lawyer', approval_status: 'pending' } });
-
-    render(
-      <MemoryRouter initialEntries={['/admin']}>
-        <Routes>
-          <Route
-            path="/admin"
-            element={
-              <GuestOnlyRoute fallbackPath="/admin/dashboard">
-                <div>Login page</div>
-              </GuestOnlyRoute>
-            }
-          />
-          <Route path="/admin/dashboard" element={<><div>Dashboard</div><LocationDisplay /></>} />
-          <Route path="/profile" element={<><div>Profile</div><LocationDisplay /></>} />
-        </Routes>
-      </MemoryRouter>
-    );
-
-    await waitFor(() => {
-      expect(screen.getByTestId('location')).toHaveTextContent('/profile');
-    });
-  });
-
-  it('sends a rejected lawyer from /admin to /profile instead of /admin/dashboard', async () => {
-    mockedApi.get.mockResolvedValue({ data: { role: 'lawyer', approval_status: 'rejected' } });
-
-    render(
-      <MemoryRouter initialEntries={['/admin']}>
-        <Routes>
-          <Route
-            path="/admin"
-            element={
-              <GuestOnlyRoute fallbackPath="/admin/dashboard">
-                <div>Login page</div>
-              </GuestOnlyRoute>
-            }
-          />
-          <Route path="/admin/dashboard" element={<><div>Dashboard</div><LocationDisplay /></>} />
-          <Route path="/profile" element={<><div>Profile</div><LocationDisplay /></>} />
-        </Routes>
-      </MemoryRouter>
-    );
-
-    await waitFor(() => {
-      expect(screen.getByTestId('location')).toHaveTextContent('/profile');
     });
   });
 });

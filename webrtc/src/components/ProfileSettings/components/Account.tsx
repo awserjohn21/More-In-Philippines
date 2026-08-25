@@ -1,4 +1,6 @@
 import { useState, useRef, ChangeEvent, FormEvent } from "react";
+import ContentCopyIcon from "@mui/icons-material/ContentCopy";
+import CheckIcon from "@mui/icons-material/Check";
 import { useNavigate } from "react-router-dom";
 import {
   Box,
@@ -11,8 +13,6 @@ import {
   Autocomplete,
   Chip,
 } from "@mui/material";
-import ContentCopyIcon from "@mui/icons-material/ContentCopy";
-import CheckIcon from "@mui/icons-material/Check";
 import axios from "axios";
 import api from "../../Utils/apiClient";
 import { API_URL } from "../../../config/api";
@@ -185,6 +185,12 @@ export default function AccountSettings({
           specialization: isLawyer ? practiceAreas : undefined,
         });
       } else {
+        if (!accountInfo.nsec) {
+          // Local-key signing with no key stored: nothing can be signed, and silently
+          // continuing would report a successful save that never reached a relay.
+          showAlert("No signing key found for this account. Please log in again.", "danger");
+          return;
+        }
         await publishMetadata(accountInfo.nsec, {
           displayName: name,
           bio,
@@ -313,9 +319,9 @@ export default function AccountSettings({
             options={PRACTICE_AREAS}
             value={practiceAreas}
             onChange={(_, v) => setPracticeAreas(v)}
-            renderTags={(value, getTagProps) =>
+            renderValue={(value, getItemProps) =>
               value.map((option, index) => (
-                <Chip label={option} size="small" {...getTagProps({ index })} key={option} />
+                <Chip label={option} size="small" {...getItemProps({ index })} key={option} />
               ))
             }
             renderInput={(params) => (

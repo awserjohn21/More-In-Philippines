@@ -1,9 +1,11 @@
+use crate::components::errors::ApiError;
+use crate::components::services::message_crypto;
+use crate::components::structs::auth::{Claims, UserInfo};
+use crate::components::structs::database::{
+    DataInfo, RequestApproval, RoomInfo, UpdatePaymentSettingsRequest, UpdatePracticeAreasRequest,
+};
 use actix_web::{web, HttpResponse, Responder};
 use tracing::error;
-use crate::components::errors::ApiError;
-use crate::components::structs::auth::{Claims, UserInfo};
-use crate::components::structs::database::{RoomInfo, DataInfo, RequestApproval, UpdatePaymentSettingsRequest, UpdatePracticeAreasRequest};
-use crate::components::services::message_crypto;
 
 /// Fetches information for the currently authenticated user.
 ///
@@ -12,7 +14,7 @@ use crate::components::services::message_crypto;
 pub async fn get_user_info(claims: Claims, pool: web::Data<sqlx::PgPool>) -> impl Responder {
     // Select directly (not via the shared UserInfo struct) so we can include the
     // payment columns the Lightning tab prefills without touching UserInfo's other callers.
-        let result = sqlx::query_as!(UserInfo,
+    let result = sqlx::query_as!(UserInfo,
         "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats, onchain_address FROM users WHERE npub = $1",
         claims.sub
     )
@@ -72,10 +74,22 @@ pub async fn get_user_info(claims: Claims, pool: web::Data<sqlx::PgPool>) -> imp
     let mut user_json = serde_json::to_value(&user).unwrap_or_else(|_| serde_json::json!({}));
     if let Some(obj) = user_json.as_object_mut() {
         obj.insert("btcpay_url".into(), serde_json::json!(btcpay.btcpay_url));
-        obj.insert("btcpay_store_id".into(), serde_json::json!(btcpay.btcpay_store_id));
-        obj.insert("btcpay_configured".into(), serde_json::json!(btcpay.btcpay_configured));
-        obj.insert("nwc_configured".into(), serde_json::json!(btcpay.nwc_configured));
-        obj.insert("bolt12_offer".into(), serde_json::json!(btcpay.bolt12_offer));
+        obj.insert(
+            "btcpay_store_id".into(),
+            serde_json::json!(btcpay.btcpay_store_id),
+        );
+        obj.insert(
+            "btcpay_configured".into(),
+            serde_json::json!(btcpay.btcpay_configured),
+        );
+        obj.insert(
+            "nwc_configured".into(),
+            serde_json::json!(btcpay.nwc_configured),
+        );
+        obj.insert(
+            "bolt12_offer".into(),
+            serde_json::json!(btcpay.bolt12_offer),
+        );
         obj.insert("practice_areas".into(), serde_json::json!(practice_areas));
     }
 
@@ -288,9 +302,10 @@ pub async fn update_payment_settings(
     .fetch_optional(pool.get_ref())
     .await;
 
-
     match result {
-        Ok(Some(_)) => HttpResponse::Ok().json(serde_json::json!({ "message": "Payment settings updated" })),
+        Ok(Some(_)) => {
+            HttpResponse::Ok().json(serde_json::json!({ "message": "Payment settings updated" }))
+        }
         Ok(None) => HttpResponse::NotFound().json(serde_json::json!({
             "error": "User not found.",
             "code": "USER_NOT_FOUND",
@@ -335,7 +350,10 @@ pub async fn update_practice_areas(
         .iter()
         .find(|area| !PRACTICE_AREAS.contains(&area.as_str()))
     {
-        return Err(ApiError::BadRequest(format!("Unknown practice area: {}", bad)));
+        return Err(ApiError::BadRequest(format!(
+            "Unknown practice area: {}",
+            bad
+        )));
     }
 
     let mut tx = pool.begin().await.map_err(|e| {
@@ -380,7 +398,10 @@ pub async fn update_practice_areas(
 ///
 /// Returns room details (ID, name, user count, active status) in JSON format.
 /// Requires a valid Bearer token.
-pub async fn get_user_room(claims: Claims, pool: web::Data<sqlx::PgPool>) -> Result<HttpResponse, ApiError> {
+pub async fn get_user_room(
+    claims: Claims,
+    pool: web::Data<sqlx::PgPool>,
+) -> Result<HttpResponse, ApiError> {
     let result = sqlx::query_as!(
         RoomInfo,
         "SELECT room_id, room_name, user_count, active FROM rooms WHERE room_id = $1",
@@ -400,12 +421,12 @@ pub async fn get_user_room(claims: Claims, pool: web::Data<sqlx::PgPool>) -> Res
 }
 
 /// Fetches ticket data associated with the authenticated lawyer.
-/// 
+///
 /// Returns a list of `DataInfo` objects (tickets) in JSON format.
 /// Requires a valid Bearer token.
 pub async fn get_data(
     claims: Claims,
-    pool: web::Data<sqlx::PgPool>
+    pool: web::Data<sqlx::PgPool>,
 ) -> Result<HttpResponse, ApiError> {
     let result = sqlx::query_as!(
         DataInfo,
@@ -424,12 +445,12 @@ pub async fn get_data(
 }
 
 /// Fetches pending approval requests for the authenticated lawyer.
-/// 
+///
 /// Returns a list of `RequestApproval` objects in JSON format.
 /// Requires a valid Bearer token.
-pub async fn fetch_approvals (
+pub async fn fetch_approvals(
     claims: Claims,
-    pool: web::Data<sqlx::PgPool>
+    pool: web::Data<sqlx::PgPool>,
 ) -> Result<HttpResponse, ApiError> {
     let result = sqlx::query_as!(
         RequestApproval,
@@ -478,7 +499,6 @@ pub async fn approve_request(
 
     Ok(HttpResponse::Ok().json(serde_json::json!({ "message": "Approved" })))
 }
-
 
 /// Rejects a specific approval request.
 ///

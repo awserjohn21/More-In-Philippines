@@ -37,7 +37,9 @@ fn rate_limiter() -> &'static Mutex<Instant> {
 /// Waits until at least `MIN_REQUEST_INTERVAL` has passed since the last outbound request.
 async fn throttle() {
     let wait = {
-        let mut last = rate_limiter().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut last = rate_limiter()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let now = Instant::now();
         let elapsed = now.duration_since(*last);
         let wait = MIN_REQUEST_INTERVAL.saturating_sub(elapsed);
