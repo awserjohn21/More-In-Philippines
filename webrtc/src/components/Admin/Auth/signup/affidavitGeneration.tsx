@@ -23,8 +23,6 @@ import { SignupProps } from "../../../Props/SignupProps";
 
 import { COUNTRIES, CountryOption } from "../../../Utils/countries";
 import { useAffidavitState, useIdState } from "../../../States/AuthStates";
-import { uploadAffidavitFile } from "../../../Screening/affidavitApi";
-import { extractApiError } from "../../../Utils/apiClient";
 import { compressImage, IMAGE_LIMITS } from "../../../Utils/imageUtils";
 import { useLivenessChallenge, cameraErrorMessages } from "../../../Utils/livenessChallenge";
 import LivenessFlashOverlay from "../../../Utils/LivenessFlashOverlay";
@@ -119,15 +117,17 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
 
     // Liveness photo captured — compress, keep it in client state for the Step 4
     // face-match, persist it server-side (npub is already known by this point from
-    // account creation). Only once the liveness challenge has actually succeeded
-    // do we upload the affidavit scan and ID card to GCS (below) — uploading
-    // earlier (as this used to, back in handleSubmit) meant a lawyer who never
-    // completed or failed the liveness challenge still had their documents land
-    // in storage with nothing ever attached to them.
+    // account creation). The affidavit scan and ID card are NOT uploaded here: they
+    // stay as data URLs in the affidavit/id stores (uploadedAffidavit / id) and only
+    // actually go to GCS once the Step 4 face match against this same photo passes
+    // (faceVerification.tsx's submitAffidavit). Uploading right after liveness (as
+    // this used to) meant a lawyer who passed liveness but then failed the face
+    // match still had real documents land in storage with nothing ever attached.
     useEffect(() => {
         if (!liveness.image || phase !== "liveness") return;
 
         const saveLiveCheck = async () => {
+            setPhase("submitting");
             try {
                 const compressed = await compressImage(liveness.image, IMAGE_LIMITS.selfie.maxWidthPx, IMAGE_LIMITS.selfie.quality);
                 setIdFormData("liveCheckPhoto", compressed);
@@ -148,45 +148,7 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
                 setLiveCheckSaveError(true);
             }
 
-            // Liveness just succeeded — upload the affidavit scan and ID card now.
-            // Both are hard requirements: a failure here keeps the lawyer on this
-            // step (with the liveness capture already done, so retrying doesn't
-            // mean redoing the color-flash challenge) instead of silently
-            // continuing without a submission.
-            setPhase("submitting");
-            try {
-                if (!uploadFile) throw new Error("Missing affidavit scan file.");
-                let affidavitKey: string;
-                try {
-                    affidavitKey = await uploadAffidavitFile(uploadFile);
-                } catch (err) {
-                    throw new Error(`Affidavit scan upload failed: ${extractApiError(err)}`);
-                }
-
-                let idCardKey: string;
-                try {
-                    const idImage = useIdState.getState().formData.id;
-                    const idBlob = await fetch(idImage).then(r => r.blob());
-                    const idFile = new File([idBlob], "id_card.jpg", { type: "image/jpeg" });
-                    idCardKey = await uploadAffidavitFile(idFile, "idCard");
-                } catch (err) {
-                    throw new Error(`ID card upload failed: ${extractApiError(err)}`);
-                }
-
-                // Deliberately does NOT create the submission yet — only stashes the
-                // uploaded keys for faceVerification.tsx to submit once the face match
-                // passes. Creating it here would mean failing that comparison leaves
-                // behind a real row that started AI screening, showed "being reviewed"
-                // on the Verification tab, and burned one of the three allowed attempts.
-                setFormData("affidavitKey", affidavitKey);
-                setFormData("idCardKey", idCardKey);
-                onNext();
-            } catch (err: unknown) {
-                console.error("[AffidavitGeneration] document upload failed after liveness:", err);
-                const msg = err instanceof Error ? err.message : extractApiError(err);
-                setError(msg);
-                setPhase("upload");
-            }
+            onNext();
         };
 
         saveLiveCheck();
@@ -479,7 +441,7 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
         preview:    "Your affidavit is generated. Print, sign, notarize, and apostille it — then upload the scan.",
         liveness:   "A quick liveness check — this confirms you're the one who submitted the scan.",
         upload:     "Upload a clear scan of your signed, notarized, and apostilled affidavit.",
-        submitting: "Uploading and submitting your affidavit for AI screening...",
+        submitting: "Saving your verification photo...",
     };
 
     return (
@@ -878,8 +840,8 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
                 {phase === "submitting" && (
                     <Box sx={{ py: 6, display: "flex", flexDirection: "column", alignItems: "center", gap: 2 }}>
                         <CircularProgress size={48} />
-                        <Typography variant="body1">Uploading your affidavit...</Typography>
-                        <Typography variant="body2" color="text.secondary">This may take a moment.</Typography>
+                        <Typography variant="body1">Saving your verification photo...</Typography>
+                        <Typography variant="body2" color="text.secondary">One moment.</Typography>
                     </Box>
                 )}
             </Box>

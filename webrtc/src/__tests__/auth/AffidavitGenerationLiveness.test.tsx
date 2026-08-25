@@ -211,7 +211,7 @@ describe('AffidavitGeneration — liveness phase (upload deferred until liveness
     expect(onPrev).toHaveBeenCalled();
   });
 
-  it('persists the captured live-check photo, uploads the scan/ID, and hands off to the outer flow via onNext', async () => {
+  it('persists the captured live-check photo and hands off to the outer flow via onNext, without uploading anything', async () => {
     mockLiveness({ phase: 'active', image: 'data:image/jpeg;base64,LIVEPHOTO' });
     const onNext = jest.fn();
 
@@ -229,14 +229,13 @@ describe('AffidavitGeneration — liveness phase (upload deferred until liveness
       expect.objectContaining({ npub: 'npub1testlawyer', live_check_photo: 'data:image/jpeg;base64,LIVEPHOTO' })
     );
 
-    // This is the new trigger point for the scan/ID-card upload — it only
-    // happens once the liveness challenge has actually succeeded.
-    await waitFor(() => expect(mockedUploadAffidavitFile).toHaveBeenCalledWith(expect.any(File)));
-    expect(mockedUploadAffidavitFile).toHaveBeenCalledWith(expect.any(File), 'idCard');
-    expect(useAffidavitState.getState().formData.affidavitKey).toBe('mock-storage-key');
-    expect(useAffidavitState.getState().formData.idCardKey).toBe('mock-storage-key');
-
+    // The scan/ID-card upload no longer happens here at all — only once the
+    // downstream face-match comparison (faceVerification.tsx) actually
+    // passes, so a lawyer who fails that check leaves nothing in storage.
     await waitFor(() => expect(onNext).toHaveBeenCalled());
+    expect(mockedUploadAffidavitFile).not.toHaveBeenCalled();
+    expect(useAffidavitState.getState().formData.affidavitKey).toBe('');
+    expect(useAffidavitState.getState().formData.idCardKey).toBe('');
   });
 
   it('shows a full-viewport flash overlay and generic status copy during the color-flash check', async () => {
