@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.id, s.lawyer_id, u.npub AS lawyer_npub, s.start_time, s.end_time,\n                  s.status, s.reason, s.attorney_confirmed\n           FROM public.lawyer_time_slots s\n           LEFT JOIN public.users u ON u.id = s.lawyer_id\n           WHERE s.client_id = $1 AND s.status = 'booked'\n           ORDER BY s.start_time ASC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "lawyer_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 2,
+        "name": "lawyer_npub",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "start_time",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 4,
+        "name": "end_time",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 5,
+        "name": "status",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 6,
+        "name": "reason",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 7,
+        "name": "attorney_confirmed",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "cc39fc0d5c02b0741775a7abd5c2cb85fe529f2758703d27d6736d8751f2cc5a"
+}

@@ -158,7 +158,7 @@ const QuillEditor: React.FC = () => {
           Document not syncing — reconnecting…
         </div>
       )}
-      <div className="d-flex justify-content-end">
+      <div style={{ display: "flex", justifyContent: "flex-end" }}>
         <button onClick={handleDownload}>Download</button>
       </div>
 

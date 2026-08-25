@@ -9,10 +9,11 @@ import {
   Stack,
   IconButton,
   Autocomplete,
+  type AutocompleteRenderValueGetItemProps,
   Chip,
 } from "@mui/material";
-import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import CheckIcon from "@mui/icons-material/Check";
+import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import axios from "axios";
 import api from "../../Utils/apiClient";
 import { API_URL } from "../../../config/api";
@@ -185,6 +186,10 @@ export default function AccountSettings({
           specialization: isLawyer ? practiceAreas : undefined,
         });
       } else {
+        if (!accountInfo.nsec) {
+          showAlert("Unable to publish profile: signing key not found.", "danger");
+          return;
+        }
         await publishMetadata(accountInfo.nsec, {
           displayName: name,
           bio,
@@ -312,10 +317,10 @@ export default function AccountSettings({
             multiple
             options={PRACTICE_AREAS}
             value={practiceAreas}
-            onChange={(_, v) => setPracticeAreas(v)}
-            renderTags={(value, getTagProps) =>
-              value.map((option, index) => (
-                <Chip label={option} size="small" {...getTagProps({ index })} key={option} />
+            onChange={(_, v: string[]) => setPracticeAreas(v)}
+            renderValue={(value: string[], getItemProps: AutocompleteRenderValueGetItemProps<true>) =>
+              value.map((option: string, index: number) => (
+                <Chip label={option} size="small" {...getItemProps({ index })} />
               ))
             }
             renderInput={(params) => (

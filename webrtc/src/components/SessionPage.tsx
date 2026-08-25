@@ -11,16 +11,22 @@ import {
   DialogTitle,
   TextField,
   Typography,
+  ThemeProvider,
+  CssBaseline,
 } from "@mui/material";
+import { roomTheme } from "../theme";
 import SettingsIcon from "@mui/icons-material/Settings";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import CheckCircleOutlinedIcon from "@mui/icons-material/CheckCircleOutlined";
+import BalanceIcon from "@mui/icons-material/Balance";
 import DeviceSettingsDialog from "./Video/DeviceSettingsDialog";
 
 import QuillEditor from "./Quill/QuillEditor";
-import VideoConference from "./Video/VideoConference";
+import VideoConference, { type RoomRosterState } from "./Video/VideoConference";
 import AdminSidebar from "./Admin/Sidebar/Sidebar";
+import SessionDocuments, { type SessionDoc, PARCHMENT, PARCHMENT_INK } from "./Video/SessionDocuments";
 import ChatSidebar from "./Chat/Chat";
+import RoomPanel, { type RoomPanelTab } from "./Video/RoomPanel";
 
 import { useEndCall, leaveRoomBeacon, leaveRoom, joinRoom, fetchRoomUserCount } from "./Utils/RoomUtils";
 import { useQuillState } from "./States/QuillStates";
@@ -30,34 +36,12 @@ import { showAlert } from "./Utils/AlertContext";
 import { fetchMetadata, convertToHex } from "./Utils/NostrUtilsGlobal";
 import api from "./Utils/apiClient";
 import { getNamespacedAccountInfo } from "./Utils/AuthContext";
-
-const getRoomUserNameKey = (roomId: string) => `session.userName.${roomId}`;
-
-const readStoredUserName = (roomId?: string) => {
-  if (!roomId) return "";
-  try {
-    return sessionStorage.getItem(getRoomUserNameKey(roomId)) ?? "";
-  } catch {
-    return "";
-  }
-};
-
-const writeStoredUserName = (roomId: string, name: string) => {
-  try {
-    sessionStorage.setItem(getRoomUserNameKey(roomId), name);
-  } catch {
-    // No-op when sessionStorage is unavailable.
-  }
-};
-
-const clearStoredUserName = (roomId?: string) => {
-  if (!roomId) return;
-  try {
-    sessionStorage.removeItem(getRoomUserNameKey(roomId));
-  } catch {
-    // No-op when sessionStorage is unavailable.
-  }
-};
+import { readStoredUserName, writeStoredUserName, clearStoredUserName } from "./Utils/SessionUserName";
+// Owns the room shell's layout stylesheet. Chat.tsx used to import this, but it no
+// longer uses any of these classes after its MUI restyle — the live consumers are
+// this file (.session-shell), RoomPanel (.chat-sidebar) and VideoConference
+// (.knock-panel), so the room root is where it belongs.
+import "./css/Chat.css";
 
 /**
  * Main session page: name entry dialog, collaborative Quill editor, video conference, and chat.
@@ -75,8 +59,25 @@ function SessionPage() {
 
   const [showModal, setShowModal] = useState(role !== "admin" && !initialUsername);
   const [username, setUsername] = useState(initialUsername);
+  // Room panel (Chat / People / Docs). `isChatOpen` keeps its name because the
+  // shell and knock-panel CSS still key off session-shell--chat-open.
   const [isChatOpen, setIsChatOpen] = useState(false);
-  const [chatForceOpen, setChatForceOpen] = useState(false);
+  const [panelTab, setPanelTab] = useState<RoomPanelTab>("chat");
+  const [chatUnread, setChatUnread] = useState(0);
+  const [roster, setRoster] = useState<RoomRosterState | null>(null);
+  // Presented session document. Local to this participant for now: the presence
+  // socket carries no document signal yet, so "Present" swaps this viewer's stage
+  // rather than the room's. Flagged in the progress log, not silently implied.
+  const [presentedDoc, setPresentedDoc] = useState<SessionDoc | null>(null);
+  // Sender is owned by VideoConference (it holds the presence socket); this ref
+  // is how the panel reaches it without opening a second connection.
+  const presentSenderRef = useRef<((doc: SessionDoc | null) => void) | null>(null);
+
+  /** Present locally and tell the room, so "Present" means the same thing for everyone. */
+  const presentDocument = (doc: SessionDoc | null) => {
+    setPresentedDoc(doc);
+    presentSenderRef.current?.(doc);
+  };
   const [isScreenSharing, setIsScreenSharing] = useState(false);
   const [selectedCameraId, setSelectedCameraId] = useState("");
   const [selectedMicId, setSelectedMicId] = useState("");
@@ -103,6 +104,33 @@ function SessionPage() {
 
   const { handleEndCall } = useEndCall();
   const clearYjsContent = useQuillState((state) => state.clearYjsContent);
+
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  /** Band 3 of the shell. Held in state (not a ref) so VideoConference re-renders
+   *  once the node exists and its portal can target it. */
+  const [controlsBand, setControlsBand] = useState<HTMLElement | null>(null);
+  const isInCall =
+    !showModal &&
+    !isCheckingCapacity &&
+    clientAuthStatus !== "unauthenticated" &&
+    (role === "admin" || (clientLobbyState !== "waiting" && clientLobbyState !== "denied" && clientLobbyState !== "full"));
+
+  useEffect(() => {
+    if (!isInCall) {
+      setElapsedSeconds(0);
+      return;
+    }
+    const intervalId = setInterval(() => setElapsedSeconds((s) => s + 1), 1000);
+    return () => clearInterval(intervalId);
+  }, [isInCall]);
+
+  const formatElapsed = (totalSeconds: number) => {
+    const h = Math.floor(totalSeconds / 3600);
+    const m = Math.floor((totalSeconds % 3600) / 60);
+    const s = totalSeconds % 60;
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+  };
 
   /** Joins a room once and marks refs used by leave flows. */
   const joinSessionOnce = async (roomId: string) => {
@@ -328,13 +356,15 @@ function SessionPage() {
   }, [room]);
 
   return (
+    <ThemeProvider theme={roomTheme}>
+    <CssBaseline />
     <>
       {/* Loading spinner — shown while verifying auth or checking room capacity */}
       {role !== "admin" && (clientAuthStatus === "pending" || isCheckingCapacity) && (
         <Box sx={{
           position: "fixed", inset: 0, zIndex: 2000,
           display: "flex", alignItems: "center", justifyContent: "center",
-          bgcolor: "grey.900",
+          bgcolor: "background.default",
         }}>
           <LinearProgress sx={{ width: "40%", borderRadius: 1 }} />
         </Box>
@@ -454,13 +484,92 @@ function SessionPage() {
       {!showModal && !isCheckingCapacity && clientAuthStatus !== "unauthenticated" && (
         <Box
           className={`session-shell ${isChatOpen ? "session-shell--chat-open" : ""}`}
-          sx={{ minHeight: "100vh", bgcolor: "grey.50" }}
+          // Fixed 3-band room shell (header / body / controls) — the room never
+          // scrolls as a page; overflow is owned by the body band below.
+          sx={{ position: "fixed", inset: 0, display: "flex", flexDirection: "column", overflow: "hidden", bgcolor: "background.default" }}
         >
-          <ChatSidebar userName={username} onOpenChange={setIsChatOpen} forceOpen={chatForceOpen} />
-          {role === "admin" && <AdminSidebar />}
+          <RoomPanel
+            open={isChatOpen}
+            activeTab={panelTab}
+            onTabChange={setPanelTab}
+            onClose={() => setIsChatOpen(false)}
+            onOpen={() => setIsChatOpen(true)}
+            unreadCount={chatUnread}
+            chatContent={
+              <ChatSidebar
+                userName={username}
+                isActive={isChatOpen && panelTab === "chat"}
+                onUnreadChange={setChatUnread}
+              />
+            }
+            docsContent={role === "admin" ? <AdminSidebar /> : undefined}
+            sessionDocs={
+              <SessionDocuments
+                userName={username}
+                presentedId={presentedDoc?.id ?? null}
+                onPresentChange={presentDocument}
+                // Lawyer authors the session record; the client can download and
+                // present what exists but not create or edit it. UI-level only —
+                // see the prop's own note on why this isn't enforcement.
+                canAuthor={role === "admin"}
+              />
+            }
+            roster={{
+              participants: roster?.participants ?? [],
+              localPeerId: roster?.localPeerId ?? "",
+              activeSpeakers: roster?.activeSpeakers ?? new Set<string>(),
+              pinnedPeerId: roster?.pinnedPeerId ?? null,
+              raisedHands: roster?.raisedHands ?? new Set<string>(),
+              handRaised: roster?.handRaised ?? false,
+              role,
+              onTogglePin: (peerId) => roster?.togglePin(peerId),
+            }}
+          />
 
+          {/* ── Band 1: header (52px) ─────────────────────────────── */}
           <Box
             sx={{
+              height: 52,
+              flexShrink: 0,
+              display: "flex",
+              alignItems: "center",
+              gap: 1.5,
+              px: { xs: 2, sm: 3 },
+              bgcolor: "background.paper",
+              borderBottom: "1px solid",
+              borderColor: "divider",
+            }}
+          >
+            <BalanceIcon sx={{ fontSize: 20, flexShrink: 0, color: "text.secondary" }} />
+            <Typography
+              sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: "0.85rem", letterSpacing: "0.1em", flexShrink: 0, display: { xs: "none", sm: "block" } }}
+            >
+              main-dev LAW
+            </Typography>
+            <Chip label={`Room ${room}`} size="small" />
+            {isInCall && (
+              <Chip label={formatElapsed(elapsedSeconds)} size="small" color="primary" variant="outlined" />
+            )}
+
+            <Box sx={{ ml: "auto", display: "flex", alignItems: "center", gap: 2 }}>
+              <Box sx={{ display: { xs: "none", sm: "flex" }, alignItems: "center", gap: 0.75 }}>
+                <Box sx={{ width: 6, height: 6, borderRadius: "50%", bgcolor: "success.main", flexShrink: 0 }} />
+                <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
+                  Privileged &amp; confidential
+                </Typography>
+              </Box>
+              <Typography variant="caption" color="text.secondary">
+                You: {username}
+              </Typography>
+            </Box>
+          </Box>
+
+          {/* ── Band 2: body — stage + right panel ────────────────── */}
+          <Box
+            sx={{
+              flex: 1,
+              minHeight: 0,
+              overflow: "auto",
               display: "flex",
               flexDirection: { xs: "column", lg: "row" },
               gap: 2,
@@ -469,17 +578,27 @@ function SessionPage() {
           >
             {/* Editor column */}
             <Box sx={{ flexGrow: isScreenSharing ? 1 : 2, flexShrink: 1, flexBasis: 0, minWidth: 0, transition: "flex-grow 0.35s ease" }}>
-              {/* Session header */}
-              <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 2, flexWrap: "wrap" }}>
-                <Typography variant="h6" sx={{ fontWeight: 700 }}>
-                  Session
-                </Typography>
-                <Chip label={`Room ${room}`} size="small" />
-                <Typography variant="caption" color="text.secondary">
-                  You: {username}
-                </Typography>
-              </Box>
-              <QuillEditor />
+              {presentedDoc ? (
+                <Box sx={{ bgcolor: PARCHMENT, color: PARCHMENT_INK, borderRadius: 2, p: 4, height: "75vh", overflowY: "auto" }}>
+                  <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1 }}>
+                    <Typography variant="caption" sx={{ flex: 1, letterSpacing: "0.18em", opacity: 0.7 }}>
+                      main-dev LAW · PRIVILEGED &amp; CONFIDENTIAL
+                    </Typography>
+                    <Button size="small" onClick={() => presentDocument(null)} sx={{ color: PARCHMENT_INK, textTransform: "none" }}>
+                      Stop presenting
+                    </Button>
+                  </Box>
+                  <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "2rem", mt: 1 }}>
+                    {presentedDoc.title}
+                  </Typography>
+                  <Typography variant="caption" sx={{ opacity: 0.7 }}>{presentedDoc.author}</Typography>
+                  <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.05rem", mt: 2, whiteSpace: "pre-wrap" }}>
+                    {presentedDoc.body || "This document is empty."}
+                  </Typography>
+                </Box>
+              ) : (
+                <QuillEditor />
+              )}
             </Box>
 
             {/* Video column */}
@@ -498,6 +617,7 @@ function SessionPage() {
                   setVoiceEnhancement(ve);
                 }}
                 role={role}
+                elapsedSeconds={elapsedSeconds}
                 onLobbyStateChange={role !== "admin" ? (state) => {
                   setClientLobbyState(state);
                   if (state === "full") setRoomUserCount(5);
@@ -505,10 +625,36 @@ function SessionPage() {
                 onEndCall={() =>
                   handleEndCall(room, role, navigate, clearYjsContent, leaveRoomOnce)
                 }
-                onScreenShareChange={(sharing) => { setChatForceOpen(sharing); setIsScreenSharing(sharing); }}
+                onScreenShareChange={(sharing) => { if (sharing) setIsChatOpen(true); setIsScreenSharing(sharing); }}
+                onRosterChange={setRoster}
+                presentSenderRef={presentSenderRef}
+                onRemoteDocPresented={setPresentedDoc}
+                panelUnreadCount={chatUnread}
+                onOpenPanel={(tab) => { setPanelTab(tab); setIsChatOpen(true); }}
+                controlsContainer={controlsBand}
               />
             </Box>
           </Box>
+
+          {/* ── Band 3: control bar (82px) ────────────────────────── */}
+          {/* Gated on isInCall, not just the shell's own condition: the shell also
+              renders during waiting/denied/full, and without this the band would
+              mount (and claim 82px) behind the lobby overlay. When it is absent
+              VideoConference falls back to rendering its bar inline, as before. */}
+          {isInCall && (
+            <Box
+              ref={setControlsBand}
+              sx={{
+                height: "var(--session-controls-h)",
+                flexShrink: 0,
+                display: "flex",
+                alignItems: "center",
+                bgcolor: "background.paper",
+                borderTop: "1px solid",
+                borderColor: "divider",
+              }}
+            />
+          )}
         </Box>
       )}
 
@@ -522,7 +668,7 @@ function SessionPage() {
       {role !== "admin" && !showModal && !isCheckingCapacity && clientAuthStatus !== "unauthenticated" && clientLobbyState !== "admitted" && (
         <Box sx={{
           position: "fixed", inset: 0, zIndex: 2000,
-          bgcolor: "grey.900",
+          bgcolor: "background.default",
           display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
           gap: 3, p: 4,
         }}>
@@ -538,14 +684,14 @@ function SessionPage() {
             <>
               <LinearProgress sx={{ width: "50%", borderRadius: 1, mb: 1 }} />
               <Box sx={{ textAlign: "center" }}>
-                <Typography variant="h5" sx={{ color: "common.white", fontWeight: 700, mb: 1 }}>
+                <Typography variant="h5" sx={{ color: "text.primary", fontWeight: 700, mb: 1 }}>
                   Waiting for admission
                 </Typography>
-                <Typography variant="body1" sx={{ color: "grey.400" }}>
+                <Typography variant="body1" sx={{ color: "text.secondary" }}>
                   The lawyer will let you in shortly.
                 </Typography>
               </Box>
-              <Chip label={`Room ${room}`} size="small" sx={{ color: "grey.400", borderColor: "grey.600" }} variant="outlined" />
+              <Chip label={`Room ${room}`} size="small" sx={{ color: "text.secondary", borderColor: "text.disabled" }} variant="outlined" />
             </>
           ) : clientLobbyState === "full" ? (
             <>
@@ -553,10 +699,10 @@ function SessionPage() {
                 Session is full
               </Typography>
               <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
-                <Chip label={`Room ${room}`} size="small" variant="outlined" sx={{ color: "grey.400", borderColor: "grey.600" }} />
+                <Chip label={`Room ${room}`} size="small" variant="outlined" sx={{ color: "text.secondary", borderColor: "text.disabled" }} />
                 <Chip label={`${roomUserCount} / 5`} size="small" color="warning" sx={{ fontWeight: 700 }} />
               </Box>
-              <Typography variant="body1" sx={{ color: "grey.400", textAlign: "center" }}>
+              <Typography variant="body1" sx={{ color: "text.secondary", textAlign: "center" }}>
                 This session has reached its maximum capacity.
               </Typography>
               <Button
@@ -604,7 +750,7 @@ function SessionPage() {
               <Typography variant="h5" sx={{ color: "error.main", fontWeight: 700 }}>
                 Entry denied
               </Typography>
-              <Typography variant="body1" sx={{ color: "grey.400", textAlign: "center" }}>
+              <Typography variant="body1" sx={{ color: "text.secondary", textAlign: "center" }}>
                 You were not admitted to this session.
               </Typography>
               <Button
@@ -620,6 +766,7 @@ function SessionPage() {
         </Box>
       )}
     </>
+    </ThemeProvider>
   );
 }
 

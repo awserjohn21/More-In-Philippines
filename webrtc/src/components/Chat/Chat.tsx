@@ -3,8 +3,8 @@ import { useParams } from "react-router-dom";
 import * as Y from "yjs";
 import { WebsocketProvider } from "y-websocket";
 import { WS_URL_YJS, ROOM_CHAT_TRANSPORT } from "../../config/api";
-import { Badge, Button, Box, Stack, Typography } from "@mui/material";
-import ChatBubbleOutlineIcon from "@mui/icons-material/ChatBubbleOutlined";
+import { Box, IconButton, InputBase, Stack, Typography } from "@mui/material";
+import SendIcon from "@mui/icons-material/Send";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import "../css/Chat.css";
 import { useCallTypes } from "../States/GlobalTypes";
@@ -21,15 +21,21 @@ interface Message {
 
 interface ChatSidebarProps {
   userName: string;
-  onOpenChange?: (isOpen: boolean) => void;
-  forceOpen?: boolean;
+  /** True while the Chat tab is the visible one — drives unread bookkeeping.
+   *  The panel owns visibility now, so this replaces the old internal isOpen. */
+  isActive: boolean;
+  onUnreadChange?: (count: number) => void;
 }
 
 type EncryptionBadgeStatus = "connecting" | "encrypted" | "unavailable" | "none";
 
 /**
- * Chat sidebar for session. Transport is chosen via `ROOM_CHAT_TRANSPORT`
- * (`src/config/api.ts`, `VITE_ROOM_CHAT_TRANSPORT`):
+ * Chat thread for the room panel's Chat tab. Renders only the thread and
+ * composer — the panel owns the surrounding chrome, tabs, and open/close
+ * state (this replaces the old internal isOpen).
+ *
+ * Transport is chosen via `ROOM_CHAT_TRANSPORT` (`src/config/api.ts`,
+ * `VITE_ROOM_CHAT_TRANSPORT`):
  *  - "yjs" (default) — the original shared `Y.Array` over WebSocket. No real
  *    encryption beyond transport TLS; kept working during rollout.
  *  - "mls" — pairwise Marmot/MLS lines fanned out to every other current room
@@ -37,19 +43,16 @@ type EncryptionBadgeStatus = "connecting" | "encrypted" | "unavailable" | "none"
  *    client↔lawyer chat. Genuinely end-to-end encrypted — the backend never
  *    sees plaintext or ciphertext.
  */
-const ChatSidebar = ({ userName, onOpenChange, forceOpen }: ChatSidebarProps) => {
+const ChatSidebar = ({ userName, isActive, onUnreadChange }: ChatSidebarProps) => {
   const { room } = useParams(); // Get session key from URL
-  /** State for the chat sidebar open/closed status. */
-  const [isOpen, setIsOpen] = useState(false);
   /** State for the list of chat messages (Yjs transport only). */
   const [messages, setMessages] = useState<Message[]>([]);
   /** State for the current text input. */
   const [input, setInput] = useState("");
   const [unreadCount, setUnreadCount] = useState(0);
-  const [badgeAnimKey, setBadgeAnimKey] = useState(0);
   /** Reference to the shared Yjs array containing chat messages. */
   const yArrayRef = useRef<Y.Array<Message> | null>(null);
-  const isOpenRef = useRef(false);
+  const isActiveRef = useRef(isActive);
   const prevMsgLengthRef = useRef(0);
   /** Timestamp of when this client first joined this room — persisted across refreshes via sessionStorage. Yjs transport only. */
   const joinedAtRef = useRef((() => {
@@ -86,13 +89,6 @@ const ChatSidebar = ({ userName, onOpenChange, forceOpen }: ChatSidebarProps) =>
     return map;
   }, [participantNpubs, participants]);
 
-  // Replay the pop+pulse animation sequence on every new message while closed.
-  useEffect(() => {
-    if (!isOpenRef.current && unreadCount > 0) {
-      setBadgeAnimKey((k) => k + 1);
-    }
-  }, [unreadCount]);
-
   // --- Yjs transport (default) ---
   // WebSocket provider (Ensures persistence)
   /** Connects Yjs doc to WebSocket, gets chat array, clears on sync, observes and cleans up on unmount. */
@@ -106,7 +102,7 @@ const ChatSidebar = ({ userName, onOpenChange, forceOpen }: ChatSidebarProps) =>
 
     const updateMessages = () => {
       const arr = yArray.toArray().filter(m => typeof m.id === "number" && m.id >= joinedAtRef.current);
-      if (!isOpenRef.current) {
+      if (!isActiveRef.current) {
         const newCount = arr.length - prevMsgLengthRef.current;
         if (newCount > 0) setUnreadCount((c) => c + newCount);
       }
@@ -166,23 +162,22 @@ const ChatSidebar = ({ userName, onOpenChange, forceOpen }: ChatSidebarProps) =>
   // --- MLS transport: unread-count tracking (mirrors the Yjs path above) ---
   useEffect(() => {
     if (ROOM_CHAT_TRANSPORT !== "mls") return;
-    if (!isOpenRef.current) {
+    if (!isActiveRef.current) {
       const newCount = mlsMessages.length - prevMsgLengthRef.current;
       if (newCount > 0) setUnreadCount((c) => c + newCount);
     }
     prevMsgLengthRef.current = mlsMessages.length;
   }, [mlsMessages]);
 
+  /** Clears unread as soon as the Chat tab becomes the visible one. */
   useEffect(() => {
-    if (forceOpen) setIsOpen(true);
-  }, [forceOpen]);
+    isActiveRef.current = isActive;
+    if (isActive) setUnreadCount(0);
+  }, [isActive]);
 
-  /** Notifies the parent layout whenever the chat panel opens/closes; resets unread on open. */
   useEffect(() => {
-    isOpenRef.current = isOpen;
-    onOpenChange?.(isOpen);
-    if (isOpen) setUnreadCount(0);
-  }, [isOpen, onOpenChange]);
+    onUnreadChange?.(unreadCount);
+  }, [unreadCount, onUnreadChange]);
 
   const encryptionBadgeStatus: EncryptionBadgeStatus = useMemo(() => {
     if (ROOM_CHAT_TRANSPORT !== "mls") return "none";
@@ -234,105 +229,126 @@ const ChatSidebar = ({ userName, onOpenChange, forceOpen }: ChatSidebarProps) =>
 
   return (
     <>
-      <Box sx={{ position: "fixed", bottom: 20, right: { xs: 16, sm: 20 }, zIndex: 1900 }}>
-        <Badge
-          key={badgeAnimKey}
-          badgeContent={!isOpen ? unreadCount : 0}
-          max={99}
-          color="error"
-          anchorOrigin={{ vertical: "top", horizontal: "right" }}
-          sx={{
-            "& .MuiBadge-badge": {
-              fontSize: "0.7rem",
-              fontWeight: 700,
-              minWidth: 20,
-              height: 20,
-              // Pop plays once on arrival, then pulse loops continuously.
-              animation: !isOpen && unreadCount > 0
-                ? "badge-pop 0.35s ease-out, badge-pulse 1.8s 0.35s infinite"
-                : "none",
-              "@media (prefers-reduced-motion: reduce)": { animation: "none" },
-            },
-          }}
-        >
-          {/* Box wrapper prevents MuiButton's overflow:hidden from clipping the Badge dot */}
-          <Box sx={{ display: "inline-flex" }}>
-            <Button
-              variant="contained"
-              startIcon={<ChatBubbleOutlineIcon />}
-              onClick={() => setIsOpen(!isOpen)}
-              sx={{
-                borderRadius: "50px",
-                px: 2,
-                py: 1.25,
-                boxShadow: "0 4px 10px rgba(0,0,0,0.15)",
-                "&:hover": { boxShadow: "0 6px 16px rgba(0,0,0,0.2)" },
-              }}
-            >
-              {isOpen ? "Close Chat" : "Open Chat"}
-            </Button>
-          </Box>
-        </Badge>
+      {/* Encryption status: only meaningful (and only rendered) on the MLS transport —
+          on plain Yjs there's nothing to attest, so no badge is shown, matching the
+          honest "Privileged & confidential" claim the panel header already carries. */}
+      {ROOM_CHAT_TRANSPORT === "mls" && (
+        <Stack direction="row" spacing={0.5} sx={{ alignItems: "center", px: 1.5, pt: 1, color: "text.disabled" }}>
+          <LockOutlinedIcon sx={{ fontSize: 14 }} />
+          <Typography variant="caption" color="text.disabled">
+            {encryptionBadgeStatus === "encrypted"
+              ? "Encrypted"
+              : encryptionBadgeStatus === "connecting"
+                ? "Connecting…"
+                : "Unavailable"}
+          </Typography>
+        </Stack>
+      )}
+
+      {/* Thread. Own messages sit right-aligned in an accented frame, others read as
+          plain left-aligned text — per the room reference. */}
+      <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 1.5, py: 1.5, display: "flex", flexDirection: "column", gap: 1.5 }}>
+        {displayMessages.length === 0 ? (
+          <Typography variant="body2" color="text.disabled" sx={{ textAlign: "center", py: 3 }}>
+            No messages yet.
+          </Typography>
+        ) : (
+          displayMessages.map((msg) => {
+            const isOwn = msg.sender === userName;
+            return (
+              <Box key={msg.id} sx={{ display: "flex", flexDirection: "column", alignItems: isOwn ? "flex-end" : "flex-start" }}>
+                <Box sx={{ display: "flex", alignItems: "baseline", gap: 0.75, mb: 0.25 }}>
+                  <Typography variant="caption" sx={{ fontWeight: 600, color: isOwn ? "success.main" : "text.secondary" }}>
+                    {isOwn ? "You" : msg.sender}
+                  </Typography>
+                  {/* `id` is the send-time Date.now(), so it doubles as the timestamp. */}
+                  <Typography variant="caption" color="text.disabled" sx={{ fontSize: "0.65rem" }}>
+                    {new Date(msg.id).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+                  </Typography>
+                </Box>
+                <Box
+                  sx={{
+                    maxWidth: "85%",
+                    px: isOwn ? 1.25 : 0,
+                    py: isOwn ? 1 : 0,
+                    borderRadius: 1.5,
+                    ...(isOwn && {
+                      bgcolor: "brand.surfaceRaise",
+                      border: "1px solid",
+                      borderColor: "divider",
+                      borderRightColor: "success.main",
+                      borderRightWidth: 2,
+                    }),
+                  }}
+                >
+                  <Typography variant="body2" sx={{ color: "text.primary", overflowWrap: "anywhere", lineHeight: 1.5 }}>
+                    {msg.text}
+                  </Typography>
+                </Box>
+              </Box>
+            );
+          })
+        )}
       </Box>
 
-      <div className={`chat-sidebar ${isOpen ? "open" : ""}`}>
-        <div className="chat-header">
-          <h2>Chat - Session {room}</h2>
-          {ROOM_CHAT_TRANSPORT === "mls" && (
-            <Stack direction="row" spacing={0.5} sx={{ alignItems: "center", ml: "auto", mr: 1 }}>
-              <LockOutlinedIcon sx={{ fontSize: 14, color: "text.disabled" }} />
-              <Typography variant="caption" color="text.disabled">
-                {encryptionBadgeStatus === "encrypted"
-                  ? "Encrypted"
-                  : encryptionBadgeStatus === "connecting"
-                    ? "Connecting…"
-                    : "Unavailable"}
-              </Typography>
-            </Stack>
-          )}
-          <button className="chat-close-btn" onClick={() => setIsOpen(false)}>✖</button>
-        </div>
+      {isConnecting && (
+        <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", py: 2 }}>
+          <Stack direction="row" spacing={1} sx={{ alignItems: "center", color: "text.disabled" }} aria-hidden="true">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <span key={i} className="chat-connecting-dot" style={{ animationDelay: `${i * 0.15}s` }} />
+            ))}
+          </Stack>
+          <Typography variant="body2" color="text.disabled" sx={{ mt: 1.5 }}>
+            Connecting to chat
+          </Typography>
+        </Box>
+      )}
 
-
-        {/* Messages */}
-        <div className="chat-messages">
-          {displayMessages.map((msg) => (
-            <div key={msg.id} className={`chat-message ${msg.sender === userName ? "sent" : "received"}`}>
-              <div className="message-bubble">
-                <strong>{msg.sender}:</strong> {msg.text}
-              </div>
-            </div>
-          ))}
-          {isConnecting && (
-            <div className="chat-connecting-center">
-              <Stack direction="row" spacing={1} sx={{ alignItems: "center", color: "text.disabled" }} aria-hidden="true">
-                {[0, 1, 2, 3, 4].map((i) => (
-                  <span key={i} className="chat-connecting-dot" style={{ animationDelay: `${i * 0.15}s` }} />
-                ))}
-              </Stack>
-              <Typography variant="body2" color="text.disabled" sx={{ mt: 1.5 }}>
-                Connecting to chat
-              </Typography>
-            </div>
-          )}
-        </div>
-
-        {/* Message Input */}
-        <div className="chat-input-container">
-          <input
-            type="text"
-            className="chat-input"
-            placeholder={isConnecting ? "Connecting to chat…" : "Type a message..."}
-            value={input}
-            disabled={isConnecting}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && sendMessage()}
-          />
-          <button className="chat-send-btn" onClick={sendMessage} disabled={isConnecting || !input.trim() || !userName.trim()}>
-            Send
-          </button>
-        </div>
-      </div>
+      {/* Composer */}
+      <Box
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          gap: 1,
+          p: 1.25,
+          borderTop: "1px solid",
+          borderColor: "divider",
+          bgcolor: "brand.surface2",
+        }}
+      >
+        <InputBase
+          fullWidth
+          placeholder={isConnecting ? "Connecting to chat…" : "Message the room..."}
+          value={input}
+          disabled={isConnecting}
+          onChange={(e) => setInput(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && sendMessage()}
+          sx={{
+            px: 1.5,
+            py: 0.75,
+            borderRadius: 1.5,
+            bgcolor: "background.paper",
+            border: "1px solid",
+            borderColor: "divider",
+            color: "text.primary",
+            fontSize: "0.875rem",
+            "&.Mui-focused": { borderColor: "success.main" },
+          }}
+        />
+        <IconButton
+          onClick={sendMessage}
+          disabled={isConnecting || !input.trim() || !userName.trim()}
+          sx={{
+            bgcolor: "success.main",
+            color: "success.contrastText",
+            borderRadius: 1.5,
+            "&:hover": { bgcolor: "success.dark" },
+            "&.Mui-disabled": { bgcolor: "brand.surfaceRaise", color: "text.disabled" },
+          }}
+        >
+          <SendIcon fontSize="small" />
+        </IconButton>
+      </Box>
     </>
   );
 };

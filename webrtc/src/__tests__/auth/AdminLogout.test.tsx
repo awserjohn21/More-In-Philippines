@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 
 import AdminMain from '../../components/Admin/AdminMain';
+import LawyerTopBar from '../../components/Admin/LawyerTopBar';
 import api from '../../components/Utils/apiClient';
 import { useLoginState, useTokenState } from '../../components/States/AuthStates';
 
@@ -64,12 +65,17 @@ describe('Admin logout', () => {
 
     render(
       <MemoryRouter>
+        {/* LawyerTopBar now lives in a persistent layout route (LawyerLayout,
+            Routes.tsx) rather than being self-rendered by AdminMain — render
+            them together to match. */}
+        <LawyerTopBar activeTab="home" />
         <AdminMain />
       </MemoryRouter>
     );
 
-    // Simulate the user clicking logout.
-    await userEvent.click(await screen.findByRole('button', { name: 'Logout' }));
+    // Logout now lives behind the top bar's avatar menu.
+    await userEvent.click(await screen.findByRole('button', { name: 'Lawyer Alice' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Logout' }));
 
     // Confirm the component calls the backend logout endpoint, then clears local state.
     await waitFor(() => {
@@ -91,12 +97,17 @@ describe('Admin logout', () => {
 
     render(
       <MemoryRouter>
+        {/* LawyerTopBar now lives in a persistent layout route (LawyerLayout,
+            Routes.tsx) rather than being self-rendered by AdminMain — render
+            them together to match. */}
+        <LawyerTopBar activeTab="home" />
         <AdminMain />
       </MemoryRouter>
     );
 
     // The user can still click logout even if the backend request fails.
-    await userEvent.click(await screen.findByRole('button', { name: 'Logout' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Lawyer Alice' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Logout' }));
 
     // We still expect a redirect and local state cleared so the UI does not keep stale auth data.
     await waitFor(() => {

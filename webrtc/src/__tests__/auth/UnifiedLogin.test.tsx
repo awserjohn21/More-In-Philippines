@@ -71,7 +71,7 @@ describe("UnifiedLogin", () => {
     renderAt("/login");
 
     await user.type(screen.getByLabelText(/secret key/i, { selector: "input" }), "nsec1secret");
-    await user.click(screen.getByRole("button", { name: /sign in/i }));
+    await user.click(screen.getByRole("button", { name: /log in/i }));
 
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/home"));
     expect(mockApplyLoginSideEffects).toHaveBeenCalledWith(
@@ -95,7 +95,7 @@ describe("UnifiedLogin", () => {
     renderAt("/login?redirect=/session/abc123");
 
     await user.type(screen.getByLabelText(/secret key/i, { selector: "input" }), "nsec1secret");
-    await user.click(screen.getByRole("button", { name: /sign in/i }));
+    await user.click(screen.getByRole("button", { name: /log in/i }));
 
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/session/abc123"));
   });
@@ -115,7 +115,7 @@ describe("UnifiedLogin", () => {
     renderAt("/login?redirect=//evil.com");
 
     await user.type(screen.getByLabelText(/secret key/i, { selector: "input" }), "nsec1secret");
-    await user.click(screen.getByRole("button", { name: /sign in/i }));
+    await user.click(screen.getByRole("button", { name: /log in/i }));
 
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/home"));
   });
@@ -135,7 +135,7 @@ describe("UnifiedLogin", () => {
     renderAt("/login");
 
     await user.type(screen.getByLabelText(/secret key/i, { selector: "input" }), "nsec1secret");
-    await user.click(screen.getByRole("button", { name: /sign in/i }));
+    await user.click(screen.getByRole("button", { name: /log in/i }));
 
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/admin/dashboard"));
   });
@@ -155,7 +155,7 @@ describe("UnifiedLogin", () => {
     renderAt("/login");
 
     await user.type(screen.getByLabelText(/secret key/i, { selector: "input" }), "nsec1secret");
-    await user.click(screen.getByRole("button", { name: /sign in/i }));
+    await user.click(screen.getByRole("button", { name: /log in/i }));
 
     expect(await screen.findByText(/your account is pending approval/i)).toBeInTheDocument();
     expect(mockNavigate).not.toHaveBeenCalled();
@@ -175,7 +175,7 @@ describe("UnifiedLogin", () => {
     renderAt("/login");
 
     await user.type(screen.getByLabelText(/secret key/i, { selector: "input" }), "nsec1secret");
-    await user.click(screen.getByRole("button", { name: /sign in/i }));
+    await user.click(screen.getByRole("button", { name: /log in/i }));
 
     expect(await screen.findByText(/this key isn't registered/i)).toBeInTheDocument();
     expect(mockNavigate).not.toHaveBeenCalled();
@@ -193,7 +193,7 @@ describe("UnifiedLogin", () => {
 
     renderAt("/login");
     await user.type(screen.getByLabelText(/secret key/i, { selector: "input" }), "nsec1secret");
-    await user.click(screen.getByRole("button", { name: /sign in/i }));
+    await user.click(screen.getByRole("button", { name: /log in/i }));
     await screen.findByRole("button", { name: /create an account/i });
 
     expect(mockNavigate).not.toHaveBeenCalled();
@@ -210,7 +210,7 @@ describe("UnifiedLogin", () => {
 
     renderAt("/login");
     await user.type(screen.getByLabelText(/secret key/i, { selector: "input" }), "nsec1secret");
-    await user.click(screen.getByRole("button", { name: /sign in/i }));
+    await user.click(screen.getByRole("button", { name: /log in/i }));
 
     expect(await screen.findByText(/invalid signature/i)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /create an account/i })).not.toBeInTheDocument();
@@ -221,7 +221,7 @@ describe("UnifiedLogin", () => {
     mockSignerFromExtension.mockRejectedValue(new NoExtensionError());
 
     renderAt("/login");
-    await user.click(screen.getByRole("button", { name: /use extension/i }));
+    await user.click(screen.getByRole("button", { name: /use a nostr browser extension/i }));
 
     expect(await screen.findByText(/no nostr extension found/i)).toBeInTheDocument();
     expect(mockPerformNostrLogin).not.toHaveBeenCalled();
@@ -242,7 +242,7 @@ describe("UnifiedLogin", () => {
     });
 
     renderAt("/login");
-    await user.click(screen.getByRole("button", { name: /use extension/i }));
+    await user.click(screen.getByRole("button", { name: /use a nostr browser extension/i }));
 
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/home"));
     expect(mockApplyLoginSideEffects).toHaveBeenCalledWith(

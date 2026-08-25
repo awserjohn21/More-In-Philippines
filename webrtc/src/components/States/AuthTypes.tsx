@@ -15,6 +15,9 @@ export type LoginType = {
 export type RegisterType = {
     formData: {
         name: string
+        // Real Nostr kind-0 metadata field (see NostrUtilsMan.ts's publishMetadata),
+        // not persisted to Postgres — same as `name`.
+        country: string
     }
     setFormData: (key: string, value: string) => void
     clearFormData: () => void

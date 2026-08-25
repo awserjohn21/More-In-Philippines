@@ -1,15 +1,15 @@
 import { useEffect, useState, useCallback } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
-  Card,
-  CardHeader,
-  CardContent,
   Box,
-  Typography,
   Button,
-  Alert,
+  Card,
+  CardContent,
+  CardHeader,
   Chip,
   CircularProgress,
+  Alert,
+  Typography,
 } from "@mui/material";
 import api from "../../Utils/apiClient";
 import { extractApiError } from "../../Utils/apiClient";
@@ -79,11 +79,12 @@ export default function BookingDetailPage() {
   }, [booking?.payment_proof_key]);
 
   return (
-    <Card variant="outlined" sx={{ mb: 4 }}>
+    <Card variant="outlined" sx={{ mb: 4, borderColor: 'primary.main' }}>
       <CardHeader
-        title={<Typography sx={{ fontWeight: 600 }}>📋 Booking Submission {id ? `#${id}` : ""}</Typography>}
+        sx={{ bgcolor: 'action.hover' }}
+        title={<Typography variant="subtitle1" sx={{ fontWeight: 600 }}>📋 Booking Submission {id ? `#${id}` : ""}</Typography>}
         action={
-          <Button size="small" variant="outlined" onClick={() => navigate('/admin/bookings')}>
+          <Button size="small" variant="outlined" color="inherit" onClick={() => navigate('/admin/bookings')}>
             Back to requests
           </Button>
         }
@@ -91,41 +92,34 @@ export default function BookingDetailPage() {
       <CardContent>
         {loading && (
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'text.secondary', py: 3 }}>
-            <CircularProgress size={18} sx={{ mr: 1 }} />
-            Loading submission…
+            <CircularProgress size={16} sx={{ mr: 1 }} />
+            <Typography variant="body2">Loading submission…</Typography>
           </Box>
         )}
 
-        {!loading && error && <Alert severity="error">{error}</Alert>}
+        {!loading && error && <Alert severity="error" sx={{ py: 0.5 }}>{error}</Alert>}
 
         {!loading && !error && !booking && (
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 0 }}>
-            Booking not found.
-          </Typography>
+          <Typography variant="body2" color="text.secondary">Booking not found.</Typography>
         )}
 
         {!loading && booking && (
-          <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1, p: 2 }}>
-            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 2 }}>
+          <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1, p: 2 }}>
+            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 1 }}>
               <Box>
-                <Typography sx={{ fontWeight: 600 }}>{fmt(booking.start_time)}</Typography>
-                <Typography variant="body2" color="text.secondary">to {fmt(booking.end_time)}</Typography>
+                <Typography variant="body2" sx={{ fontWeight: 600 }}>{fmt(booking.start_time)}</Typography>
+                <Typography variant="caption" color="text.secondary">to {fmt(booking.end_time)}</Typography>
                 {booking.reason && (
-                  <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-                    {booking.reason}
-                  </Typography>
+                  <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{booking.reason}</Typography>
                 )}
               </Box>
               {booking.attorney_confirmed && (
                 <Chip label="Confirmed" color="success" size="small" />
               )}
             </Box>
-
             {booking.payment_tier === "lud16_manual_confirm" && booking.lightning_payment_hash && (
-              <Alert severity="warning" sx={{ mb: 2 }}>
-                <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>
-                  ⚠️ Self-reported payment — verify before confirming
-                </Typography>
+              <Alert severity="warning" sx={{ mb: 1, py: 0.5 }}>
+                <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>⚠️ Self-reported payment — verify before confirming</Typography>
                 <Typography variant="body2">
                   Check this payment hash against your own wallet's paid-invoices history:
                 </Typography>
@@ -134,34 +128,22 @@ export default function BookingDetailPage() {
                 </Box>
               </Alert>
             )}
-
             {booking.payment_proof_key && (
-              <Alert severity="warning" sx={{ mb: 2 }}>
-                <Typography variant="body2" sx={{ fontWeight: 600, mb: 1 }}>
-                  ⚠️ Self-reported payment — review the screenshot before confirming
-                </Typography>
+              <Alert severity="warning" sx={{ mb: 1, py: 0.5 }}>
+                <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>⚠️ Self-reported payment — review the screenshot before confirming</Typography>
                 {proofLoading && (
                   <Box sx={{ display: 'flex', alignItems: 'center', color: 'text.secondary' }}>
-                    <CircularProgress size={16} sx={{ mr: 1 }} />
-                    Loading screenshot…
+                    <CircularProgress size={14} sx={{ mr: 1 }} />
+                    <Typography variant="body2">Loading screenshot…</Typography>
                   </Box>
                 )}
-                {!proofLoading && proofError && (
-                  <Typography variant="body2" color="error">{proofError}</Typography>
-                )}
+                {!proofLoading && proofError && <Typography variant="body2" color="error">{proofError}</Typography>}
                 {!proofLoading && proofUrl && (
                   <Box
                     component="img"
                     src={proofUrl}
                     alt="Payment proof screenshot"
-                    sx={{
-                      maxHeight: 480,
-                      maxWidth: '100%',
-                      borderRadius: 1,
-                      border: 1,
-                      borderColor: 'divider',
-                      mt: 1,
-                    }}
+                    sx={{ maxWidth: '100%', maxHeight: 480, borderRadius: 1, border: '1px solid', borderColor: 'divider', mt: 1 }}
                   />
                 )}
               </Alert>

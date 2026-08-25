@@ -5,11 +5,12 @@ use crate::components::authentication::calendar_task_guard::{
 use crate::components::authentication::global_auth::{check_auth_bearer, claims_from_req};
 use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
-use crate::components::structs::auth::{LawyerInfo, LawyerWithSpecialization, UserInfo};
+use crate::components::structs::auth::{Claims, LawyerInfo, LawyerWithSpecialization, UserInfo};
 use crate::components::structs::database::{
-    AdminCalendarEvent, AdminCalendarEventsQuery, LawyerNpub, LawyerTimeSlot,
-    LawyerTimeSlotWithNpub, NewAdminEventRequest, NewBookedSlot, NewTaskAssignmentRequest,
-    NewUnavailableSlot, ProBonoDocs, RoomInfo, TaskStatusUpdateRequest, UpdateSlotRequest,
+    AdminCalendarEvent, AdminCalendarEventsQuery, ClientBookingWithLawyerNpub, LawyerNpub,
+    LawyerTimeSlot, LawyerTimeSlotWithClientNpub, LawyerTimeSlotWithNpub, NewAdminEventRequest,
+    NewBookedSlot, NewTaskAssignmentRequest, NewUnavailableSlot, ProBonoDocs, RoomInfo,
+    TaskStatusUpdateRequest, UpdateSlotRequest,
 };
 // use crate::components::authentication::global_auth::check_auth;
 
@@ -936,6 +937,40 @@ pub async fn get_user_bookings_from_a_lawyer(
     Ok(HttpResponse::Ok().json(slots))
 }
 
+/// Every booking belonging to the authenticated client, across all lawyers.
+///
+/// The existing client route (`get_my_bookings/{lawyer_id}`) is scoped to a single
+/// lawyer, which suits the per-lawyer calendar but can't back a "my consultations"
+/// list. `client_id` is bound from the caller's claims, never from the path, so a
+/// client can only ever read their own bookings.
+pub async fn get_my_client_bookings(
+    claims: Claims,
+    pool: web::Data<sqlx::PgPool>,
+) -> Result<HttpResponse, ApiError> {
+    let client_id = f64::from(claims.user_id) as i64;
+
+    info!(client_id, "fetching all bookings for client");
+
+    let bookings = sqlx::query_as!(
+        ClientBookingWithLawyerNpub,
+        r#"SELECT s.id, s.lawyer_id, u.npub AS lawyer_npub, s.start_time, s.end_time,
+                  s.status, s.reason, s.attorney_confirmed
+           FROM public.lawyer_time_slots s
+           LEFT JOIN public.users u ON u.id = s.lawyer_id
+           WHERE s.client_id = $1 AND s.status = 'booked'
+           ORDER BY s.start_time ASC"#,
+        client_id
+    )
+    .fetch_all(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(client_id, error = ?e, "failed fetching client bookings");
+        ApiError::Db(e)
+    })?;
+
+    Ok(HttpResponse::Ok().json(bookings))
+}
+
 /// Updates an unavailable slot (reschedule and/or edit its title, description, event type).
 ///
 /// Requires Bearer authentication and lawyer role. Every field on `UpdateSlotRequest` is optional:
@@ -1084,12 +1119,17 @@ pub async fn get_my_bookings(
     let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
     let lawyer_id = i64::from(claims.user_id);
 
-    let slots = sqlx::query_as!(
-        LawyerTimeSlot,
-        r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, payment_tier, lightning_payment_hash, payment_proof_key, NULL::varchar AS event_type, NULL::text AS title, NULL::text AS description
-         FROM public.lawyer_time_slots
-         WHERE lawyer_id = $1 AND status = 'booked'
-         ORDER BY start_time ASC"#,
+    // Union of both sides of the 2026-08-07 rebase: the client-npub LEFT JOIN (needed by
+    // the Clients tab and AdminMain's client-name resolution) plus the payment columns
+    // (rendered by BookingRequests' payment-proof panel). Dropping either breaks a live
+    // feature, since both consume this same list endpoint.
+    let result = sqlx::query_as!(
+        LawyerTimeSlotWithClientNpub,
+        r#"SELECT s.id, s.lawyer_id, s.client_id, u.npub AS client_npub, s.start_time, s.end_time, s.status, s.reason, s.attorney_confirmed, s.payment_tier, s.lightning_payment_hash, s.payment_proof_key
+         FROM public.lawyer_time_slots s
+         LEFT JOIN public.users u ON u.id = s.client_id
+         WHERE s.lawyer_id = $1 AND s.status = 'booked'
+         ORDER BY s.start_time ASC"#,
         lawyer_id
     )
     .fetch_all(pool.get_ref())
@@ -1099,7 +1139,7 @@ pub async fn get_my_bookings(
         ApiError::Db(e)
     })?;
 
-    Ok(HttpResponse::Ok().json(slots))
+    Ok(HttpResponse::Ok().json(result))
 }
 
 /// Fetches a single booking owned by the authenticated lawyer, for the "view submission" detail page.
