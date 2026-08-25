@@ -12,8 +12,16 @@ struct ZapProvider {
 }
 
 const ZAP_PROVIDERS: &[ZapProvider] = &[
-    ZapProvider { domain: "getalby.com", display_name: "Alby", path_template: "/p/{user}" },
-    ZapProvider { domain: "strike.me", display_name: "Strike", path_template: "/{user}" },
+    ZapProvider {
+        domain: "getalby.com",
+        display_name: "Alby",
+        path_template: "/p/{user}",
+    },
+    ZapProvider {
+        domain: "strike.me",
+        display_name: "Strike",
+        path_template: "/{user}",
+    },
 ];
 
 /// Given a raw `lightning_contact` value (which may be a lud16 address, a bech32
@@ -28,7 +36,10 @@ pub fn external_zap_url(lud16: &str) -> Option<(String, String)> {
         .iter()
         .find(|p| p.domain.eq_ignore_ascii_case(domain))?;
     let path = provider.path_template.replace("{user}", user);
-    Some((provider.display_name.to_string(), format!("https://{domain}{path}")))
+    Some((
+        provider.display_name.to_string(),
+        format!("https://{domain}{path}"),
+    ))
 }
 
 #[cfg(test)]

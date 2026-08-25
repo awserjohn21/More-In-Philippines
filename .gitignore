@@ -111,7 +111,7 @@ docs/Host-Dashboard-Paralegal-Role-Plan.md
 # Internal developer planning docs
 docs/plan-docs/
 UI-UX-REWORK-PROGRESS-2026-07-21.md
-HANDOFF-2026-07-31.md
+HANDOFF*.md
 
 # Ignore the local Graphify skill configuration for Claude Code
 .claude/

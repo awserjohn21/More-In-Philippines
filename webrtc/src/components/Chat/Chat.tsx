@@ -22,7 +22,7 @@ interface Message {
 interface ChatSidebarProps {
   userName: string;
   /** True while the Chat tab is the visible one — drives unread bookkeeping.
-   *  The panel owns visibility now, so this replaces the old internal isOpen. */
+   *  The room panel owns visibility now, so this replaces the old internal isOpen. */
   isActive: boolean;
   onUnreadChange?: (count: number) => void;
 }
@@ -175,6 +175,7 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange }: ChatSidebarProps) =
     if (isActive) setUnreadCount(0);
   }, [isActive]);
 
+  /** Publishes the count so the panel can render its tab badge. */
   useEffect(() => {
     onUnreadChange?.(unreadCount);
   }, [unreadCount, onUnreadChange]);
@@ -229,12 +230,18 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange }: ChatSidebarProps) =
 
   return (
     <>
-      {/* Encryption status: only meaningful (and only rendered) on the MLS transport —
-          on plain Yjs there's nothing to attest, so no badge is shown, matching the
-          honest "Privileged & confidential" claim the panel header already carries. */}
+      {/* Thread. The panel owns the chrome, tabs and open/close state, so this
+          renders only the conversation and composer. The encryption pill is shown
+          only on the MLS transport, where the claim is actually true — on plain
+          Yjs over WSS it would be a lie, and the room header's "Privileged &
+          confidential" already carries the honest statement. */}
       {ROOM_CHAT_TRANSPORT === "mls" && (
-        <Stack direction="row" spacing={0.5} sx={{ alignItems: "center", px: 1.5, pt: 1, color: "text.disabled" }}>
-          <LockOutlinedIcon sx={{ fontSize: 14 }} />
+        <Stack
+          direction="row"
+          spacing={0.5}
+          sx={{ alignItems: "center", px: 1.5, py: 0.75, borderBottom: "1px solid", borderColor: "divider" }}
+        >
+          <LockOutlinedIcon sx={{ fontSize: 14, color: "text.disabled" }} />
           <Typography variant="caption" color="text.disabled">
             {encryptionBadgeStatus === "encrypted"
               ? "Encrypted"
@@ -245,10 +252,19 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange }: ChatSidebarProps) =
         </Stack>
       )}
 
-      {/* Thread. Own messages sit right-aligned in an accented frame, others read as
-          plain left-aligned text — per the room reference. */}
       <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 1.5, py: 1.5, display: "flex", flexDirection: "column", gap: 1.5 }}>
-        {displayMessages.length === 0 ? (
+        {isConnecting ? (
+          <Box sx={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center" }}>
+            <Stack direction="row" spacing={1} sx={{ alignItems: "center", color: "text.disabled" }} aria-hidden="true">
+              {[0, 1, 2, 3, 4].map((i) => (
+                <span key={i} className="chat-connecting-dot" style={{ animationDelay: `${i * 0.15}s` }} />
+              ))}
+            </Stack>
+            <Typography variant="body2" color="text.disabled" sx={{ mt: 1.5 }}>
+              Connecting to chat
+            </Typography>
+          </Box>
+        ) : displayMessages.length === 0 ? (
           <Typography variant="body2" color="text.disabled" sx={{ textAlign: "center", py: 3 }}>
             No messages yet.
           </Typography>
@@ -260,10 +276,6 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange }: ChatSidebarProps) =
                 <Box sx={{ display: "flex", alignItems: "baseline", gap: 0.75, mb: 0.25 }}>
                   <Typography variant="caption" sx={{ fontWeight: 600, color: isOwn ? "success.main" : "text.secondary" }}>
                     {isOwn ? "You" : msg.sender}
-                  </Typography>
-                  {/* `id` is the send-time Date.now(), so it doubles as the timestamp. */}
-                  <Typography variant="caption" color="text.disabled" sx={{ fontSize: "0.65rem" }}>
-                    {new Date(msg.id).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
                   </Typography>
                 </Box>
                 <Box
@@ -290,19 +302,6 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange }: ChatSidebarProps) =
           })
         )}
       </Box>
-
-      {isConnecting && (
-        <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", py: 2 }}>
-          <Stack direction="row" spacing={1} sx={{ alignItems: "center", color: "text.disabled" }} aria-hidden="true">
-            {[0, 1, 2, 3, 4].map((i) => (
-              <span key={i} className="chat-connecting-dot" style={{ animationDelay: `${i * 0.15}s` }} />
-            ))}
-          </Stack>
-          <Typography variant="body2" color="text.disabled" sx={{ mt: 1.5 }}>
-            Connecting to chat
-          </Typography>
-        </Box>
-      )}
 
       {/* Composer */}
       <Box

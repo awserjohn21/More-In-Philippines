@@ -73,4 +73,3 @@ pub async fn query(input: &str, history: &[String]) -> Result<String, ApiError> 
             ApiError::Upstream("Invalid response from the AI service.".to_string())
         })
 }
-

@@ -25,7 +25,9 @@ use crate::components::structs::auth::{
 async fn resolve_image_key(key: &Option<String>) -> Option<String> {
     match key.as_deref() {
         Some(k) if k.starts_with("data:") => Some(k.to_string()),
-        Some(k) if !k.is_empty() => presign_document_key(k, storage::identity_bucket()).await.ok(),
+        Some(k) if !k.is_empty() => presign_document_key(k, storage::identity_bucket())
+            .await
+            .ok(),
         _ => None,
     }
 }

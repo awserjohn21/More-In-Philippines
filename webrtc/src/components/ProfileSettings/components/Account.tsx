@@ -1,4 +1,6 @@
 import { useState, useRef, ChangeEvent, FormEvent } from "react";
+import ContentCopyIcon from "@mui/icons-material/ContentCopy";
+import CheckIcon from "@mui/icons-material/Check";
 import { useNavigate } from "react-router-dom";
 import {
   Box,
@@ -9,11 +11,8 @@ import {
   Stack,
   IconButton,
   Autocomplete,
-  type AutocompleteRenderValueGetItemProps,
   Chip,
 } from "@mui/material";
-import CheckIcon from "@mui/icons-material/Check";
-import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import axios from "axios";
 import api from "../../Utils/apiClient";
 import { API_URL } from "../../../config/api";
@@ -187,7 +186,9 @@ export default function AccountSettings({
         });
       } else {
         if (!accountInfo.nsec) {
-          showAlert("Unable to publish profile: signing key not found.", "danger");
+          // Local-key signing with no key stored: nothing can be signed, and silently
+          // continuing would report a successful save that never reached a relay.
+          showAlert("No signing key found for this account. Please log in again.", "danger");
           return;
         }
         await publishMetadata(accountInfo.nsec, {
@@ -317,10 +318,10 @@ export default function AccountSettings({
             multiple
             options={PRACTICE_AREAS}
             value={practiceAreas}
-            onChange={(_, v: string[]) => setPracticeAreas(v)}
-            renderValue={(value: string[], getItemProps: AutocompleteRenderValueGetItemProps<true>) =>
-              value.map((option: string, index: number) => (
-                <Chip label={option} size="small" {...getItemProps({ index })} />
+            onChange={(_, v) => setPracticeAreas(v)}
+            renderValue={(value, getItemProps) =>
+              value.map((option, index) => (
+                <Chip label={option} size="small" {...getItemProps({ index })} key={option} />
               ))
             }
             renderInput={(params) => (

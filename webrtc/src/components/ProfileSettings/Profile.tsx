@@ -6,7 +6,7 @@ import {
     Avatar,
     Tabs,
     Tab,
-    Button,
+    IconButton,
     Alert,
 } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
@@ -118,6 +118,11 @@ function Profile() {
     return (
         <Box sx={{ minHeight: "100vh", bgcolor: "background.default", py: 5 }}>
             <Box sx={{ maxWidth: 800, mx: "auto", px: { xs: 2, sm: 3 } }}>
+                {/* The persistent top bar handles tab navigation, but Profile is
+                    reachable from the avatar menu on any page — so it still needs a
+                    way back to wherever the user came from. main added the restricted
+                    -lawyer notice in this same slot; show that when it applies and fall
+                    back to the back affordance otherwise. */}
                 {isRestrictedLawyer ? (
                     <Alert severity={isRejectedLawyer ? "error" : "warning"} sx={{ mb: 2 }}>
                         {needsVerification &&
@@ -128,13 +133,9 @@ function Profile() {
                             `Your lawyer application was rejected.${rejectionFeedback ? ` Reason: ${rejectionFeedback}` : ""}`}
                     </Alert>
                 ) : (
-                    <Button
-                        startIcon={<ArrowBackIcon />}
-                        onClick={() => navigate("/home")}
-                        sx={{ mb: 2, textTransform: "none", fontWeight: 600 }}
-                    >
-                        Back to Home
-                    </Button>
+                    <IconButton onClick={() => navigate(-1)} aria-label="Back" sx={{ mb: 1 }}>
+                        <ArrowBackIcon />
+                    </IconButton>
                 )}
 
                 {/* Hero card */}

@@ -134,6 +134,9 @@ const AdminMain = () => {
                 const md = metadata as any
                 db_result.data.user.name = md?.display_name || md?.name || npub
                 if (mounted) setName(db_result.data.user.name)
+                // Fail open (undefined/null -> verified) so a data hiccup can't lock out a
+                // real approved lawyer; only an explicit false blocks the dashboard.
+                if (mounted) setIsLawyer(db_result.data.user.is_lawyer !== false)
             } catch (error) {
                 handleCriticalFetchError(error)
             }
@@ -219,12 +222,9 @@ const AdminMain = () => {
         return d.toDateString() === now.toDateString()
     }).length
 
-    return (
-        <Box sx={{ minHeight: "100vh", bgcolor: "background.default", display: "flex", flexDirection: "column" }}>
-            <Box sx={{ flex: 1, overflowY: "auto" }}>
-                <Container maxWidth={false} sx={{ maxWidth: 1180, py: { xs: 3, md: 4.25 } }}>
-
-            {isLawyer === false ? (
+    if (isLawyer === false) {
+        return (
+            <Box sx={{ minHeight: "100vh", bgcolor: "background.default", display: "flex", flexDirection: "column" }}>
                 <Box sx={{ flex: 1, overflowY: "auto", py: 4 }}>
                     <Container maxWidth="sm">
                         <Alert severity="warning" sx={{ mb: 3 }}>
@@ -240,8 +240,15 @@ const AdminMain = () => {
                         </Button>
                     </Container>
                 </Box>
-            ) : (
-                <>
+            </Box>
+        )
+    }
+
+    return (
+        <Box sx={{ minHeight: "100vh", bgcolor: "background.default", display: "flex", flexDirection: "column" }}>
+            <Box sx={{ flex: 1, overflowY: "auto" }}>
+                <Container maxWidth={false} sx={{ maxWidth: 1180, py: { xs: 3, md: 4.25 } }}>
+
                     {/* Header row: greeting + clock */}
                     <Box sx={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 2, flexWrap: "wrap" }}>
                         <Box>
@@ -460,8 +467,6 @@ const AdminMain = () => {
                             Report a bug
                         </Button>
                     </Box>
-                </>
-            )}
                 </Container>
             </Box>
         </Box>

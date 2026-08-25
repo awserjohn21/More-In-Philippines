@@ -11,9 +11,9 @@ use tracing::{error, info, warn};
 use super::affidavit_inference::run_affidavit_screening;
 use super::screening_inference::InferenceClient;
 
-const POLL_MS:             u64 = 2_000;
-const TIMEOUT_SECS:        u64 = 240;
-const MAX_CONCURRENCY:     u32 = 1;
+const POLL_MS: u64 = 2_000;
+const TIMEOUT_SECS: u64 = 240;
+const MAX_CONCURRENCY: u32 = 1;
 const MAX_REQUEUE_ATTEMPTS: i32 = 3;
 
 #[derive(sqlx::FromRow)]
@@ -37,9 +37,13 @@ struct RequeueRow {
 /// `completed`, the row is marked `failed` instead — otherwise a submission that crashes
 /// the worker on every attempt (corrupt file, pathological input) would loop forever
 /// across every future restart rather than surfacing as a visible failure.
-pub async fn reconcile_stuck_affidavit_submissions(pool: &PgPool) -> Result<(u64, u64), sqlx::Error> {
+pub async fn reconcile_stuck_affidavit_submissions(
+    pool: &PgPool,
+) -> Result<(u64, u64), sqlx::Error> {
     let max_attempts = std::env::var("AFFIDAVIT_MAX_REQUEUE_ATTEMPTS")
-        .ok().and_then(|v| v.parse::<i32>().ok()).unwrap_or(MAX_REQUEUE_ATTEMPTS);
+        .ok()
+        .and_then(|v| v.parse::<i32>().ok())
+        .unwrap_or(MAX_REQUEUE_ATTEMPTS);
 
     let rows: Vec<RequeueRow> = sqlx::query_as(
         "UPDATE affidavit_screening_submissions SET \
@@ -60,7 +64,10 @@ pub async fn reconcile_stuck_affidavit_submissions(pool: &PgPool) -> Result<(u64
     let requeued = rows.len() as u64 - gave_up;
 
     if requeued > 0 {
-        info!(requeued, "[affidavit] requeued submissions stuck at 'running' from a previous process");
+        info!(
+            requeued,
+            "[affidavit] requeued submissions stuck at 'running' from a previous process"
+        );
     }
     if gave_up > 0 {
         warn!(gave_up, max_attempts, "[affidavit] gave up on submissions stuck at 'running' after exceeding requeue attempts");
@@ -90,7 +97,15 @@ pub fn start_affidavit_worker<C: InferenceClient + 'static>(
         .unwrap_or(MAX_CONCURRENCY);
 
     tokio::spawn(async move {
-        worker_loop(pool, client, poll_ms, timeout_secs, max_concurrency, shutdown).await;
+        worker_loop(
+            pool,
+            client,
+            poll_ms,
+            timeout_secs,
+            max_concurrency,
+            shutdown,
+        )
+        .await;
     })
 }
 
@@ -100,7 +115,7 @@ async fn worker_loop<C: InferenceClient + 'static>(
     poll_ms: u64,
     timeout_secs: u64,
     max_concurrency: u32,
-    shutdown:        CancellationToken,
+    shutdown: CancellationToken,
 ) {
     info!(
         "[affidavit] worker started (poll={}ms, timeout={}s, concurrency={})",
@@ -112,7 +127,6 @@ async fn worker_loop<C: InferenceClient + 'static>(
             break;
         }
         match dequeue_and_process(&pool, &client, timeout_secs, max_concurrency).await {
-
             // dequeue_and_process awaits every spawned job to completion before returning,
             // so reaching here means nothing is in flight — safe to sleep/re-check or exit.
             Ok(0) => {
@@ -124,7 +138,7 @@ async fn worker_loop<C: InferenceClient + 'static>(
                     }
                 }
             }
-            Ok(_)  => {}
+            Ok(_) => {}
             Err(e) => {
                 error!("[affidavit] worker error: {e}");
                 tokio::select! {

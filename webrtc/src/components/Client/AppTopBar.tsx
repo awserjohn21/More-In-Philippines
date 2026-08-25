@@ -38,6 +38,7 @@ import { clearChatCache } from '../Utils/chatCache';
 import { clearMlsStateCache } from '../Utils/mlsStateCache';
 import { resetSharedMlsEngine } from '../Utils/mlsEngineShared';
 import { useThemeState } from '../States/ThemeState';
+import { useUnreadMessages } from '../../hooks/useUnreadMessages';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutlined';
 
 export type ClientTab = 'home' | 'consultations' | 'messages';
@@ -76,6 +77,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
   const [notifAnchor, setNotifAnchor] = useState<HTMLElement | null>(null);
   const [avatarAnchor, setAvatarAnchor] = useState<HTMLElement | null>(null);
   const [displayName, setDisplayName] = useState('');
+  const { unread: unreadMessages, clearUnread } = useUnreadMessages('client_unread_messages');
   const mode = useThemeState((s) => s.mode);
   const toggleMode = useThemeState((s) => s.toggleMode);
 
@@ -138,6 +140,12 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
     }
   };
 
+  const goToTab = (tab: ClientTab) => {
+    if (tab === 'messages') clearUnread();
+    navigate(TAB_ROUTES[tab]);
+    setDrawerOpen(false);
+  };
+
   return (
     <>
       <AppBar
@@ -183,7 +191,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
                   <Button
                     key={tab}
                     ref={(el: HTMLButtonElement | null) => { tabRefs.current[tab] = el; }}
-                    onClick={() => navigate(TAB_ROUTES[tab])}
+                    onClick={() => goToTab(tab)}
                     sx={{
                       position: 'relative',
                       zIndex: 1,
@@ -202,7 +210,11 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
                       '&:hover': { color: '#F7EDE4', bgcolor: isActive ? 'transparent' : 'rgba(255,255,255,0.06)' },
                     }}
                   >
-                    {icon}
+                    {tab === 'messages' && unreadMessages > 0 ? (
+                      <Badge badgeContent={unreadMessages} color="error">
+                        {icon}
+                      </Badge>
+                    ) : icon}
                     {label}
                   </Button>
                 );
@@ -283,12 +295,12 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
             <ListItemButton
               key={tab}
               selected={activeTab === tab}
-              onClick={() => {
-                setDrawerOpen(false);
-                navigate(TAB_ROUTES[tab]);
-              }}
+              onClick={() => goToTab(tab)}
             >
               <ListItemText primary={label} />
+              {tab === 'messages' && unreadMessages > 0 && (
+                <Badge badgeContent={unreadMessages} color="error" sx={{ mr: 1.5 }} />
+              )}
             </ListItemButton>
           ))}
           <ListItemButton onClick={handleLogout}>

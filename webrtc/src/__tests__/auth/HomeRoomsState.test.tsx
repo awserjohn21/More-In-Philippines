@@ -83,6 +83,7 @@ jest.mock('nostr-tools', () => ({
 jest.mock('../../components/Utils/apiClient', () => ({
   __esModule: true,
   default: { get: jest.fn(), post: jest.fn() },
+  extractApiErrorCode: jest.fn(() => undefined),
 }));
 
 const FIXTURE_LAWYERS = [

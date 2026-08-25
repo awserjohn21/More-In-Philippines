@@ -169,7 +169,8 @@ impl WebSocketManager {
     fn end_session_for_room(&self, room_id: &str, source: &str) {
         let peer_ids_in_room: Vec<String> = {
             let mut rooms = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
-            let ids = rooms.get(room_id)
+            let ids = rooms
+                .get(room_id)
                 .map(|r| r.keys().cloned().collect())
                 .unwrap_or_default();
             rooms.remove(room_id);
@@ -190,7 +191,10 @@ impl WebSocketManager {
         }
 
         {
-            let mut presented = self.presented_docs.lock().unwrap_or_else(|p| p.into_inner());
+            let mut presented = self
+                .presented_docs
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
             presented.remove(room_id);
             let mut hands = self.raised_hands.lock().unwrap_or_else(|p| p.into_inner());
             hands.remove(room_id);
@@ -464,6 +468,127 @@ impl Handler<RegisterSession> for WebSocketManager {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
 
+        // Reap peers whose WebSocket actor is gone before counting occupancy.
+        //
+        // `already_in_room` below is a peerId lookup, but PeerJS issues a NEW peerId on
+        // every reconnect — so a rejoining person is never recognised as themselves.
+        // Their previous entry lingers, keeps consuming a slot, and after MAX_ROOM_USERS
+        // rejoins the room is permanently "full" for everyone, the host included (the
+        // host then gets `room-full` and loses their own room). Reaping on liveness
+        // reclaims those slots precisely — unlike matching on display_name, it never
+        // evicts a live participant who happens to share a name with someone else.
+        //
+        // The peer currently registering is excluded: its old addr is dead by
+        // definition on a reconnect that reuses the same peerId, and reaping it would
+        // only broadcast a bogus user-left (survivors tear down the MediaConnection and
+        // re-dial) plus a -1/+1 pair against the DB counter. It is re-inserted below.
+        let stale_peers: Vec<(String, String)> = rooms
+            .get(&msg.room_id)
+            .map(|room| {
+                room.iter()
+                    .filter(|(peer_id, _)| **peer_id != msg.id)
+                    .filter(|(peer_id, _)| {
+                        sessions
+                            .get(*peer_id)
+                            .map(|addr| !addr.connected())
+                            .unwrap_or(true)
+                    })
+                    // main's npub work changed the room map's value from a bare
+                    // display name to RoomParticipant; the reap only needs the name.
+                    .map(|(peer_id, participant)| {
+                        (peer_id.clone(), participant.display_name.clone())
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        if !stale_peers.is_empty() {
+            if let Some(room) = rooms.get_mut(&msg.room_id) {
+                for (peer_id, _) in &stale_peers {
+                    room.remove(peer_id);
+                }
+            }
+            for (peer_id, _) in &stale_peers {
+                sessions.remove(peer_id);
+                warn!(
+                    peer_id = peer_id,
+                    room_id = msg.room_id,
+                    "[presence] reaped stale peer with a closed socket"
+                );
+            }
+
+            // A reaped peer left the room just as surely as one that unregistered, so
+            // mirror UnregisterSession's decrement — otherwise the re-insert below
+            // counts as a brand-new peer and the DB counter ratchets up on every blip.
+            for _ in &stale_peers {
+                let pool = self.db_pool.clone();
+                let room_id_for_sync = msg.room_id.clone();
+                actix_web::rt::spawn(async move {
+                    adjust_room_presence(pool, &room_id_for_sync, -1, "ws-reap").await;
+                });
+            }
+
+            // If the reaped peer was the host, mirror the disconnect path's host
+            // bookkeeping: without it host_peers still names a dead peerId, so the
+            // host-absence sweep never starts and EndSession authz matches nobody.
+            let reaped_host = {
+                let mut host_peers = self.host_peers.lock().unwrap_or_else(|p| p.into_inner());
+                let was_host = host_peers
+                    .get(&msg.room_id)
+                    .map(|h| stale_peers.iter().any(|(peer_id, _)| peer_id == h))
+                    .unwrap_or(false);
+                if was_host {
+                    host_peers.remove(&msg.room_id);
+                }
+                was_host
+            };
+            if reaped_host {
+                self.host_absent_since
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .insert(msg.room_id.clone(), Instant::now());
+            }
+
+            // Tell whoever is still here, so the ghost's tile and roster row disappear.
+            let survivors: Vec<String> = rooms
+                .get(&msg.room_id)
+                .map(|r| r.keys().cloned().collect())
+                .unwrap_or_default();
+            for (peer_id, name) in &stale_peers {
+                for survivor in &survivors {
+                    if let Some(addr) = sessions.get(survivor) {
+                        let _ = addr.try_send(WebRTCMessage {
+                            from: peer_id.clone(),
+                            to: Some(survivor.clone()),
+                            room_id: msg.room_id.clone(),
+                            content: json!({
+                                "type": "user-left",
+                                "from": peer_id,
+                                "displayName": name
+                            })
+                            .to_string(),
+                        });
+                    }
+                }
+            }
+            // Suppressed when the host is the one registering: PeerJS hands out a fresh
+            // peerId per reconnect, so the host's own rejoin reaps its old entry and the
+            // banner would flash host-left → host-joined for no reason. The is_admin
+            // block below re-registers host_peers and clears the absence clock.
+            if reaped_host && msg.role.as_deref() != Some("admin") {
+                for survivor in &survivors {
+                    if let Some(addr) = sessions.get(survivor) {
+                        let _ = addr.try_send(WebRTCMessage {
+                            from: "server".to_string(),
+                            to: Some(survivor.clone()),
+                            room_id: msg.room_id.clone(),
+                            content: json!({ "type": "host-left" }).to_string(),
+                        });
+                    }
+                }
+            }
+        }
+
         // Get existing peers BEFORE adding the new user
         let existing_peers: Vec<(String, RoomParticipant)> = rooms
             .get(&msg.room_id)
@@ -497,9 +622,7 @@ impl Handler<RegisterSession> for WebSocketManager {
 
         // Now add the new session
         sessions.insert(msg.id.clone(), msg.addr.clone());
-        let room = rooms
-            .entry(msg.room_id.clone())
-            .or_insert_with(HashMap::new);
+        let room = rooms.entry(msg.room_id.clone()).or_default();
         // HashMap::insert returns None if the key is new, Some(old) if it already existed.
         // Only increment the DB counter for genuinely new peers — re-registrations from
         // the client retry timer must not inflate user_count.
@@ -649,7 +772,10 @@ impl Handler<RegisterSession> for WebSocketManager {
         // reason as the screen share below: these are room state, and a joiner
         // that only ever receives *changes* would render them as absent.
         {
-            let presented = self.presented_docs.lock().unwrap_or_else(|p| p.into_inner());
+            let presented = self
+                .presented_docs
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
             if let Some(content) = presented.get(&msg.room_id) {
                 let _ = msg.addr.try_send(WebRTCMessage {
                     from: "server".to_string(),
@@ -1146,14 +1272,23 @@ impl Handler<RoomBroadcast> for WebSocketManager {
         // Retain what a late joiner would otherwise never learn. Matched on the
         // raw payload, the same way ScreenShareBroadcast tracks its own state.
         if msg.content.contains("\"present-doc\"") {
-            let mut presented = self.presented_docs.lock().unwrap_or_else(|p| p.into_inner());
+            let mut presented = self
+                .presented_docs
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
             presented.insert(msg.room_id.clone(), msg.content.clone());
         } else if msg.content.contains("\"stop-present-doc\"") {
-            let mut presented = self.presented_docs.lock().unwrap_or_else(|p| p.into_inner());
+            let mut presented = self
+                .presented_docs
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
             presented.remove(&msg.room_id);
         } else if msg.content.contains("\"raise-hand\"") {
             let mut hands = self.raised_hands.lock().unwrap_or_else(|p| p.into_inner());
-            hands.entry(msg.room_id.clone()).or_default().insert(msg.from_peer_id.clone());
+            hands
+                .entry(msg.room_id.clone())
+                .or_default()
+                .insert(msg.from_peer_id.clone());
         } else if msg.content.contains("\"lower-hand\"") {
             let mut hands = self.raised_hands.lock().unwrap_or_else(|p| p.into_inner());
             if let Some(set) = hands.get_mut(&msg.room_id) {
@@ -1163,10 +1298,18 @@ impl Handler<RoomBroadcast> for WebSocketManager {
 
         let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
         let rooms = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
-        let Some(room_peers) = rooms.get(&msg.room_id) else { return };
-        info!(room_id = msg.room_id, from = msg.from_peer_id, "[ws] broadcasting room-wide signal");
+        let Some(room_peers) = rooms.get(&msg.room_id) else {
+            return;
+        };
+        info!(
+            room_id = msg.room_id,
+            from = msg.from_peer_id,
+            "[ws] broadcasting room-wide signal"
+        );
         for peer_id in room_peers.keys() {
-            if *peer_id == msg.from_peer_id { continue; }
+            if *peer_id == msg.from_peer_id {
+                continue;
+            }
             if let Some(addr) = sessions.get(peer_id) {
                 let _ = addr.try_send(WebRTCMessage {
                     from: msg.from_peer_id.clone(),
@@ -1342,7 +1485,12 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                     }
                     "raise-hand" | "lower-hand" | "present-doc" | "stop-present-doc" => {
                         let from_peer_id = self.id.clone().unwrap_or_default();
-                        info!(peer_id = from_peer_id, room_id = self.room_id, msg_type = msg_type.as_str(), "[ws] room signal received, broadcasting to room");
+                        info!(
+                            peer_id = from_peer_id,
+                            room_id = self.room_id,
+                            msg_type = msg_type.as_str(),
+                            "[ws] room signal received, broadcasting to room"
+                        );
                         self.manager.do_send(RoomBroadcast {
                             room_id: self.room_id.clone(),
                             from_peer_id,

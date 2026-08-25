@@ -47,7 +47,11 @@ pub async fn get_lawyer_cleanup_status(pool: web::Data<PgPool>) -> Result<HttpRe
             updated_by_user_id: r.updated_by_user_id,
         },
         // No row yet (pre-migration or fresh DB missing the seed insert) -- fail closed.
-        None => LawyerCleanupStatus { enabled: false, updated_at: None, updated_by_user_id: None },
+        None => LawyerCleanupStatus {
+            enabled: false,
+            updated_at: None,
+            updated_by_user_id: None,
+        },
     };
 
     Ok(HttpResponse::Ok().json(status))
