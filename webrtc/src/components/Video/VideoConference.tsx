@@ -829,12 +829,16 @@ const VideoChat: React.FC<VideoChatProps> = ({
     let live = false;
     for (const conn of existing) {
       const pc = conn.peerConnection;
-      const usable =
-        conn.open &&
-        (!pc ||
-          (!DEAD_ICE_STATES.includes(pc.connectionState) &&
-            !DEAD_ICE_STATES.includes(pc.iceConnectionState)));
-      if (usable) live = true;
+      // Judge only on the RTCPeerConnection's own state. `conn.open` is NOT a
+      // liveness signal: an incoming call stays open === false until we answer
+      // it, and answering can take up to 6s while waitForLocalStream polls for
+      // the camera. Reaping on `open` therefore closed pending inbound calls,
+      // and the pending answer() then threw on a dead connection.
+      const dead =
+        !!pc &&
+        (DEAD_ICE_STATES.includes(pc.connectionState) ||
+          DEAD_ICE_STATES.includes(pc.iceConnectionState));
+      if (!dead) live = true;
       else {
         // Drop its listeners first: the close handler removes the peer from the
         // roster and tile list, which is right for a departure but wrong here —
@@ -1301,13 +1305,19 @@ const VideoChat: React.FC<VideoChatProps> = ({
       call.on("error", (err) => console.error("🛑 incoming call err", err));
 
       let waitAttempts = 0;
+      const answered = (fn: () => void) => {
+        // peerjs throws (reading 'startConnection' of null) when answer() lands on
+        // a connection that was torn down while we waited for the camera.
+        try { fn(); } catch (e) { console.warn("⚠️ could not answer call, peer gone", e); }
+      };
       const waitForLocalStream = () => {
-        if (localStreamRef?.current) {
-          call.answer(
+        const localStream = localStreamRef?.current;
+        if (localStream) {
+          answered(() => call.answer(
             screenTrackRef.current
-              ? new MediaStream([screenTrackRef.current, ...(localStreamRef.current?.getAudioTracks() ?? [])])
-              : localStreamRef.current
-          );
+              ? new MediaStream([screenTrackRef.current, ...localStream.getAudioTracks()])
+              : localStream
+          ));
           call.on("stream", (remoteStream: MediaStream) => { attachStream(call.peer, remoteStream); });
           setPeers((prev) => ({ ...prev, [call.peer]: call }));
           setRemotePeerIds((ids) => Array.from(new Set([...ids, call.peer])));
@@ -1316,7 +1326,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
           setTimeout(waitForLocalStream, 200);
         } else {
           // Camera unavailable — answer without local stream so we can still receive remote video.
-          call.answer(screenTrackRef.current ? new MediaStream([screenTrackRef.current]) : new MediaStream());
+          answered(() => call.answer(screenTrackRef.current ? new MediaStream([screenTrackRef.current]) : new MediaStream()));
           call.on("stream", (remoteStream: MediaStream) => { attachStream(call.peer, remoteStream); });
           setPeers((prev) => ({ ...prev, [call.peer]: call }));
           setRemotePeerIds((ids) => Array.from(new Set([...ids, call.peer])));
