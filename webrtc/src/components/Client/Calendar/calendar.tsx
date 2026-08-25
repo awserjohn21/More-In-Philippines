@@ -12,7 +12,7 @@ import type { UnavailableSlotsWithNpub, UnavailableSlot } from "./NostrCalendar"
 import { fetchLawyerNostrCalendarEvents } from "./NostrCalendar";
 import PaymentModal from "./PaymentModal";
 import { readPendingPayment, clearPendingPayment, isPendingPaymentStale, isLightningResumable, type PendingPayment } from "./pendingPayment";
-import { notifyLawyer, bookingDmBody } from "./notifyLawyer";
+import { notifyLawyer, bookingDmBody } from "../../Utils/notifyMessaging";
 import { useChat } from "../../../hooks/useChat";
 import { nip19 } from "nostr-tools";
 import { CHAT_TRANSPORT } from "../../../config/api";
@@ -506,7 +506,7 @@ export default function Calendar() {
     setShowPaymentModal(false);
     // Auto-reload the calendar on close so a freshly booked slot appears immediately.
     // A data refetch (not window.location.reload) avoids wiping the in-memory access token.
-    
+
     if (step === 'return' || step === 'success' || step === 'slot-unavailable') {
       void refreshToCalendarView();
       return;

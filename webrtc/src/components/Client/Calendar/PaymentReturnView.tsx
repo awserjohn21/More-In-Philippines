@@ -5,7 +5,7 @@ import CheckCircleOutlinedIcon from '@mui/icons-material/CheckCircleOutlined';
 import api from "../../Utils/apiClient";
 import { paywallFetch } from "../../Utils/paywallClient";
 import { updatePendingPayment, clearPendingPayment, type PendingPayment } from "./pendingPayment";
-import { notifyLawyer, bookingDmBody, onchainHireDmBody } from "./notifyLawyer";
+import { notifyLawyer, bookingDmBody, onchainHireDmBody } from "../../Utils/notifyMessaging";
 
 type ReturnState = "checking" | "success" | "expired" | "pending" | "error" | "awaiting_lawyer" | "declined";
 const POLL_INTERVAL_MS = 3000;

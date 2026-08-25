@@ -26,7 +26,8 @@ const SUBMISSION_COLUMNS: &str = "
     s.classification_label,
     s.classification_confidence,
     s.processing_state,
-    pbc.code AS pro_bono_code
+    pbc.code AS pro_bono_code,
+    cu.npub AS client_npub
     ";
 
 pub async fn create_screening_submission(
@@ -80,7 +81,8 @@ pub async fn create_screening_submission(
         )
         SELECT {SUBMISSION_COLUMNS}
         FROM inserted s
-        LEFT JOIN pro_bono_codes pbc ON pbc.screening_submission_id = s.id",
+        LEFT JOIN pro_bono_codes pbc ON pbc.screening_submission_id = s.id
+        JOIN users cu ON cu.id = s.client_id",
     );
 
     let result = sqlx::query_as::<_, ScreeningSubmission>(&query)
@@ -128,6 +130,7 @@ pub async fn list_screening_submissions(
             {SUBMISSION_COLUMNS}
         FROM screening_submissions s
         LEFT JOIN pro_bono_codes pbc ON pbc.screening_submission_id = s.id
+        JOIN users cu ON cu.id = s.client_id
         WHERE ",
     ));
 
@@ -249,6 +252,7 @@ pub async fn update_screening_decision(
         "SELECT {SUBMISSION_COLUMNS}
         FROM screening_submissions s
         LEFT JOIN pro_bono_codes pbc ON pbc.screening_submission_id = s.id
+        JOIN users cu ON cu.id = s.client_id
         WHERE s.id = $1"
     ))
     .bind(submission_id)

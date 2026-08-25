@@ -3,6 +3,7 @@ export type ScreeningStatus = "pending" | "approved" | "rejected";
 export interface ScreeningSubmission {
   id: number;
   client_id?: number;
+  client_npub?: string | null;
   lawyer_id: number;
   certificate_key: string;
   status: ScreeningStatus;
@@ -13,6 +14,7 @@ export interface ScreeningSubmission {
   classification_label?: string | null;
   classification_confidence?: number | null;
   processing_state?: string | null;
+  pro_bono_code?: string | null;
 }
 
 export interface CreateSubmissionRequest {
