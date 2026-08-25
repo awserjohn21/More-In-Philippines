@@ -45,6 +45,7 @@ import { clearChatCache } from '../Utils/chatCache';
 import { clearMlsStateCache } from '../Utils/mlsStateCache';
 import { resetSharedMlsEngine } from '../Utils/mlsEngineShared';
 import { InitialsAvatar } from '../Utils/LawyerPrimitives';
+import { useUnreadMessages } from '../../hooks/useUnreadMessages';
 
 export type LawyerTab = 'home' | 'schedule' | 'clients' | 'chat' | 'counsel' | 'gain';
 
@@ -117,9 +118,7 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
   const [avatarAnchor, setAvatarAnchor] = useState<HTMLElement | null>(null);
   const [displayName, setDisplayName] = useState('');
   const [pendingApprovals, setPendingApprovals] = useState(0);
-  const [unreadMessages, setUnreadMessages] = useState(
-    parseInt(localStorage.getItem('lawyer_unread_messages') || '0', 10)
-  );
+  const { unread: unreadMessages, clearUnread } = useUnreadMessages('lawyer_unread_messages');
   const mode = useThemeState((s) => s.mode);
   const toggleMode = useThemeState((s) => s.toggleMode);
 
@@ -201,7 +200,7 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
   const goToTab = (tab: LawyerTab) => {
     const route = TAB_ROUTES[tab];
     if (route) {
-      if (tab === 'chat') setUnreadMessages(0);
+      if (tab === 'chat') clearUnread();
       navigate(route);
     } else {
       const label = TAB_ITEMS.find((t) => t.tab === tab)?.label ?? tab;

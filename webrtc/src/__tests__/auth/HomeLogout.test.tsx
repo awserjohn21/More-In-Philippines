@@ -45,6 +45,7 @@ jest.mock('../../components/Utils/apiClient', () => ({
     get: jest.fn(),
     post: jest.fn(),
   },
+  extractApiErrorCode: jest.fn(() => undefined),
 }));
 
 // Home.tsx imports DEFAULT_RELAYS from this module for lawyer-profile enrichment.

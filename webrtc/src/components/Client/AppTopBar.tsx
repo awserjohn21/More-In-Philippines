@@ -38,12 +38,10 @@ import { clearChatCache } from '../Utils/chatCache';
 import { clearMlsStateCache } from '../Utils/mlsStateCache';
 import { resetSharedMlsEngine } from '../Utils/mlsEngineShared';
 import { useThemeState } from '../States/ThemeState';
+import { useUnreadMessages } from '../../hooks/useUnreadMessages';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutlined';
 
 export type ClientTab = 'home' | 'consultations' | 'messages';
-
-/** How often the bar re-reads the unread count ClientMessages publishes. */
-const UNREAD_POLL_MS = 5_000;
 
 const TAB_ROUTES: Record<ClientTab, string> = {
   home: '/home',
@@ -79,9 +77,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
   const [notifAnchor, setNotifAnchor] = useState<HTMLElement | null>(null);
   const [avatarAnchor, setAvatarAnchor] = useState<HTMLElement | null>(null);
   const [displayName, setDisplayName] = useState('');
-  const [unreadMessages, setUnreadMessages] = useState(
-    parseInt(localStorage.getItem('client_unread_messages') || '0', 10)
-  );
+  const { unread: unreadMessages, clearUnread } = useUnreadMessages('client_unread_messages');
   const mode = useThemeState((s) => s.mode);
   const toggleMode = useThemeState((s) => s.toggleMode);
 
@@ -107,20 +103,6 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
       window.removeEventListener('resize', measure);
     };
   }, [activeTab]);
-
-  // ClientMessages republishes this key on every conversations poll. The bar
-  // mounts once per session (ClientLayout), so re-read instead of trusting the
-  // initial value, and use the `storage` event for other tabs.
-  useEffect(() => {
-    const read = () =>
-      setUnreadMessages(parseInt(localStorage.getItem('client_unread_messages') || '0', 10));
-    const interval = setInterval(read, UNREAD_POLL_MS);
-    window.addEventListener('storage', read);
-    return () => {
-      clearInterval(interval);
-      window.removeEventListener('storage', read);
-    };
-  }, []);
 
   useEffect(() => {
     const fetchUser = async () => {
@@ -159,7 +141,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
   };
 
   const goToTab = (tab: ClientTab) => {
-    if (tab === 'messages') setUnreadMessages(0);
+    if (tab === 'messages') clearUnread();
     navigate(TAB_ROUTES[tab]);
     setDrawerOpen(false);
   };
