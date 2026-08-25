@@ -1602,7 +1602,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
   const attachSpeakerAnalyser = (peerId: string, stream: MediaStream) => {
     const existing = speakerAnalysersRef.current.get(peerId);
-    if (existing) { try { existing.ctx.close(); } catch {} speakerAnalysersRef.current.delete(peerId); }
+    if (existing) { try { existing.ctx.close(); } catch { /* already closed */ } speakerAnalysersRef.current.delete(peerId); }
     if (!stream.getAudioTracks().some(t => t.readyState === "live")) return;
     try {
       const ctx = new AudioContext();
@@ -1618,7 +1618,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
   const removeSpeakerAnalyser = (peerId: string) => {
     const entry = speakerAnalysersRef.current.get(peerId);
-    if (entry) { try { entry.ctx.close(); } catch {} speakerAnalysersRef.current.delete(peerId); }
+    if (entry) { try { entry.ctx.close(); } catch { /* already closed */ } speakerAnalysersRef.current.delete(peerId); }
     silenceCountersRef.current.delete(peerId);
     setActiveSpeakers(prev => { if (!prev.has(peerId)) return prev; const next = new Set(prev); next.delete(peerId); return next; });
   };
@@ -1664,7 +1664,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
     return () => {
       if (speakerPollerRef.current) window.clearInterval(speakerPollerRef.current);
-      for (const { ctx } of speakerAnalysersRef.current.values()) { try { ctx.close(); } catch {} }
+      for (const { ctx } of speakerAnalysersRef.current.values()) { try { ctx.close(); } catch { /* already closed */ } }
       speakerAnalysersRef.current.clear();
     };
   }, []);

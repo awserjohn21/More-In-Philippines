@@ -60,7 +60,6 @@ const AdminSidebar = () => {
     };
     fetchData();
     // Runs once on mount, as before.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return (
