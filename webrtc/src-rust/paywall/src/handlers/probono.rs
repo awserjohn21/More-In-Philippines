@@ -48,8 +48,8 @@ pub async fn generate_monthly_probono_code(
 
     let result = sqlx::query(
         r#"
-        INSERT INTO pro_bono_codes 
-        (code, lawyer_id, description, valid_month, valid_year) 
+        INSERT INTO pro_bono_codes
+        (code, lawyer_id, description, valid_month, valid_year)
         VALUES ($1, $2, $3, $4, $5)
         RETURNING id
         "#,
@@ -125,12 +125,12 @@ pub async fn get_lawyer_monthly_probono_codes(
         ),
     >(
         r#"
-        SELECT id, code, description, valid_month, valid_year, 
+        SELECT id, code, description, valid_month, valid_year,
                is_used, used_by_user_id, created_at, used_at
-        FROM pro_bono_codes 
+        FROM pro_bono_codes
         WHERE lawyer_id = $1
             AND valid_month IS NOT NULL
-            AND valid_year IS NOT NULL 
+            AND valid_year IS NOT NULL
         ORDER BY valid_year DESC, valid_month DESC, created_at DESC
         "#,
     )
@@ -198,8 +198,8 @@ pub async fn validate_monthly_probono_code(
 
     let result = sqlx::query(
         r#"
-        SELECT id, lawyer_id, valid_month, valid_year, is_used
-        FROM pro_bono_codes 
+        SELECT id, lawyer_id, valid_month, valid_year, is_used, reserved_client_id
+        FROM pro_bono_codes
         WHERE code = $1
         "#,
     )
@@ -214,6 +214,7 @@ pub async fn validate_monthly_probono_code(
             let valid_month: i32 = row.get("valid_month");
             let valid_year: i32 = row.get("valid_year");
             let is_used: bool = row.get("is_used");
+            let reserved_client_id: Option<i32> = row.get("reserved_client_id");
 
             let now = chrono::Utc::now();
             let current_month = now.month() as i32;
@@ -226,6 +227,17 @@ pub async fn validate_monthly_probono_code(
                     code_id: None,
                     restrictions: None,
                 });
+            }
+
+            if let Some(owner_id) = reserved_client_id {
+                if owner_id != user_id {
+                    return HttpResponse::Ok().json(ValidateMonthlyProBonoResponse {
+                        valid: false,
+                        message: "This code is not valid for this client".to_string(),
+                        code_id: None,
+                        restrictions: None,
+                    });
+                }
             }
 
             if is_used {
@@ -335,9 +347,7 @@ pub async fn use_monthly_probono_code(
         .get("code_id")
         .and_then(|v| v.as_i64())
         .map(|v| v as i32);
-    let booking_id = req
-        .get("booking_id")
-        .and_then(|v| v.as_i64());
+    let booking_id = req.get("booking_id").and_then(|v| v.as_i64());
 
     let code_id = match code_id {
         Some(c) => c,
@@ -348,13 +358,17 @@ pub async fn use_monthly_probono_code(
         }
     };
 
-    let code_info = sqlx::query("SELECT lawyer_id FROM pro_bono_codes WHERE id = $1")
-        .bind(code_id)
-        .fetch_optional(&db.pool)
-        .await;
+    let code_info =
+        sqlx::query("SELECT lawyer_id, reserved_client_id FROM pro_bono_codes WHERE id = $1")
+            .bind(code_id)
+            .fetch_optional(&db.pool)
+            .await;
 
-    let lawyer_id = match code_info {
-        Ok(Some(row)) => row.get::<i32, _>("lawyer_id"),
+    let (lawyer_id, reserved_client_id) = match code_info {
+        Ok(Some(row)) => (
+            row.get::<i32, _>("lawyer_id"),
+            row.get::<Option<i32>, _>("reserved_client_id"),
+        ),
         _ => {
             return HttpResponse::BadRequest().json(json!({
                 "error": "Code not found"
@@ -362,17 +376,25 @@ pub async fn use_monthly_probono_code(
         }
     };
 
+    if let Some(owner_id) = reserved_client_id {
+        if owner_id != user_id {
+            return HttpResponse::BadRequest().json(json!({
+            "error": "Code is already reserved for a different client.",
+                "code": "NOT_OWNER"
+            }));
+        }
+    }
+
     // If a booking_id is supplied, it must actually be this caller's own booking with
     // this same lawyer — otherwise a valid code could be redeemed against a fabricated
     // or someone else's booking_id, since `lawyer_time_slots` is never checked here
     // otherwise. `lawyer_time_slots.id` is bigint; the caller sends it as a JSON number.
     if let Some(booking_id) = booking_id {
-        let booking = sqlx::query(
-            "SELECT client_id, lawyer_id FROM lawyer_time_slots WHERE id = $1",
-        )
-        .bind(booking_id)
-        .fetch_optional(&db.pool)
-        .await;
+        let booking =
+            sqlx::query("SELECT client_id, lawyer_id FROM lawyer_time_slots WHERE id = $1")
+                .bind(booking_id)
+                .fetch_optional(&db.pool)
+                .await;
 
         match booking {
             Ok(Some(row)) => {
@@ -416,9 +438,9 @@ pub async fn use_monthly_probono_code(
 
     let update_result = sqlx::query(
         r#"
-        UPDATE pro_bono_codes 
+        UPDATE pro_bono_codes
         SET is_used = TRUE, used_at = CURRENT_TIMESTAMP, used_by_user_id = $1
-        WHERE id = $2 AND is_used = FALSE
+        WHERE id = $2 AND is_used = FALSE AND (reserved_client_id IS NULL OR reserved_client_id = $1)
         RETURNING id
         "#,
     )
@@ -436,7 +458,7 @@ pub async fn use_monthly_probono_code(
 
     let usage_result = sqlx::query(
         r#"
-        INSERT INTO pro_bono_monthly_usage 
+        INSERT INTO pro_bono_monthly_usage
         (user_id, lawyer_id, booking_month, booking_year, code_id, booking_id)
         VALUES ($1, $2, $3, $4, $5, $6)
         "#,
@@ -512,7 +534,7 @@ pub async fn get_user_probono_usage(
 
     let usage = sqlx::query(
         r#"
-        SELECT 
+        SELECT
             pbu.booking_month,
             pbu.booking_year,
             pbu.created_at,
