@@ -312,26 +312,30 @@ export class MlsChatSocket {
    * the whole handshake. (Per-purpose relay routing is a later refinement.)
    */
   private async resolveRelays(): Promise<string[]> {
-    let candidates: string[];
-    if (this.resumeExisting) {
-      // 1:1 DM lines: discover each party's published DM relays, unioned with
-      // the defaults, then rank below.
-      const [own, peer] = await Promise.all([
-        fetchDmRelays(this.ownPubkeyHex as string),
-        fetchDmRelays(this.peerPubkeyHex as string),
-      ]);
-      candidates = [...new Set([...own, ...peer, ...DEFAULT_RELAYS])];
-    } else {
-      // Room-chat lines: skip the per-party NIP-17 relay discovery entirely.
-      // It costs ~6s (two sequential lookups against a single hardcoded relay
-      // with no connect timeout, so it can hang), and its result is only
-      // unioned into DEFAULT_RELAYS anyway — pure overhead on the join path.
-      candidates = [...DEFAULT_RELAYS];
+    if (!this.resumeExisting) {
+      // Room-chat lines: every participant must resolve to the exact same
+      // relay set, or the initiator's publish (key package/welcome) and the
+      // receiver's inbox subscription can land on non-overlapping relays and
+      // the handshake hangs forever. rankRelays() below picks per-session by
+      // live latency -- exactly the kind of independent, non-deterministic
+      // choice that causes that divergence -- so room-chat lines use the
+      // static pool directly instead of ranking it. Also skips the per-party
+      // NIP-17 relay discovery (fetchDmRelays), which costs ~6s (two
+      // sequential lookups against a single hardcoded relay with no connect
+      // timeout, so it can hang) and would only be unioned into
+      // DEFAULT_RELAYS anyway.
+      return [...DEFAULT_RELAYS];
     }
-    // Rank to the fastest reachable relays; a dead relay (e.g. an unreachable
-    // LAN relay) scores Infinity and is dropped. rankRelays falls back to the
-    // full list if fewer than 2 relays probe reachable, so this never starves
-    // the handshake of relays.
+    // 1:1 DM lines: discover each party's published DM relays, unioned with
+    // the defaults, then rank to the fastest reachable ones. A dead relay
+    // (e.g. an unreachable LAN relay) scores Infinity and is dropped;
+    // rankRelays falls back to the full list if fewer than 2 relays probe
+    // reachable, so this never starves the handshake of relays.
+    const [own, peer] = await Promise.all([
+      fetchDmRelays(this.ownPubkeyHex as string),
+      fetchDmRelays(this.peerPubkeyHex as string),
+    ]);
+    const candidates = [...new Set([...own, ...peer, ...DEFAULT_RELAYS])];
     return rankRelays(defaultPool() as unknown as SimplePool, candidates, MLS_RELAY_COUNT);
   }
 
