@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT u.id, u.npub,\n                  COALESCE(array_agg(pa.practice_area) FILTER (WHERE pa.practice_area IS NOT NULL), '{}') AS \"specialization!\"\n           FROM users u\n           LEFT JOIN lawyer_practice_areas pa ON pa.lawyer_id = u.id\n           WHERE u.is_lawyer = true AND u.approval_status = 'approved'\n           GROUP BY u.id, u.npub",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 1,
+        "name": "npub",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "specialization!",
+        "type_info": "VarcharArray"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "41f26b3501b64c548bebc6087304dc422b32dbab30c66700cca184ac7429e71a"
+}

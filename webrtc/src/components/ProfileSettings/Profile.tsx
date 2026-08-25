@@ -7,6 +7,7 @@ import {
     Tabs,
     Tab,
     IconButton,
+    Alert,
 } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import ManageAccountsIcon from "@mui/icons-material/ManageAccounts";
@@ -52,10 +53,14 @@ function Profile() {
     const [bio, setBio] = useState("");
     const [lawyerId, setLawyerId] = useState<number | null>(null);
     const [isLawyer, setIsLawyer] = useState(false);
+    const [approvalStatus, setApprovalStatus] = useState<string | null>(null);
+    const [rejectionFeedback, setRejectionFeedback] = useState<string | null>(null);
     const [banner, setBanner] = useState<string | null>(null);
     const [bannerPreview, setBannerPreview] = useState<string | null>(null);
     const [address, setAddress] = useState<string>("");
+    const [country, setCountry] = useState<string>("");
     const [consultationFee, setConsultationFee] = useState<number | null>(null);
+    const [practiceAreas, setPracticeAreas] = useState<string[]>([]);
 
     /** Fetches current user from API and Nostr metadata (name, picture, bio, lud16, banner). */
     useEffect(() => {
@@ -65,12 +70,15 @@ function Profile() {
                 const user = db_result.data.user;
                 setLawyerId(user.id);
                 setIsLawyer(Boolean(user.is_lawyer));
+                setApprovalStatus(user.approval_status ?? null);
+                setRejectionFeedback(user.rejection_feedback ?? null);
                 setConsultationFee(user.consultation_fee_sats ?? null);
                 setBtcpayUrl(user.btcpay_url ?? "");
                 setBtcpayStoreId(user.btcpay_store_id ?? "");
                 setBtcpayConfigured(Boolean(user.btcpay_configured));
                 setNwcConfigured(Boolean(user.nwc_configured));
                 setBolt12Offer(user.bolt12_offer ?? "");
+                setPracticeAreas(Array.isArray(user.practice_areas) ? user.practice_areas : []);
 
                 const userNpub = db_result.data.user.npub;
                 setNpub(userNpub);
@@ -85,6 +93,7 @@ function Profile() {
                 setBio(metadata?.about || "");
                 setLnUrl(metadata?.lud16 || "");
                 setAddress(metadata?.address || "");
+                setCountry(metadata?.country || "");
                 setName(username);
                 setPicture(profilePic);
                 setPreview(profilePic);
@@ -99,15 +108,35 @@ function Profile() {
         ? `${npub.slice(0, 12)}…${npub.slice(-8)}`
         : "";
 
+    // Covers all three non-approved lawyer states login.tsx can land here: needs_verification
+    // (via openVerificationTab state), and pending/rejected (via is_lawyer + approval_status,
+    // since those land on /profile with no location.state at all).
+    const isPendingLawyer = isLawyer && approvalStatus === "pending";
+    const isRejectedLawyer = isLawyer && approvalStatus === "rejected";
+    const isRestrictedLawyer = needsVerification || isPendingLawyer || isRejectedLawyer;
+
     return (
         <Box sx={{ minHeight: "100vh", bgcolor: "background.default", py: 5 }}>
             <Box sx={{ maxWidth: 800, mx: "auto", px: { xs: 2, sm: 3 } }}>
                 {/* The persistent top bar handles tab navigation, but Profile is
                     reachable from the avatar menu on any page — so it still needs a
-                    way back to wherever the user came from. */}
-                <IconButton onClick={() => navigate(-1)} aria-label="Back" sx={{ mb: 1 }}>
-                    <ArrowBackIcon />
-                </IconButton>
+                    way back to wherever the user came from. main added the restricted
+                    -lawyer notice in this same slot; show that when it applies and fall
+                    back to the back affordance otherwise. */}
+                {isRestrictedLawyer ? (
+                    <Alert severity={isRejectedLawyer ? "error" : "warning"} sx={{ mb: 2 }}>
+                        {needsVerification &&
+                            "Verification required to access lawyer features. Complete verification below to continue."}
+                        {isPendingLawyer &&
+                            "Your account is pending Super Admin approval. Full access will be available once approved."}
+                        {isRejectedLawyer &&
+                            `Your lawyer application was rejected.${rejectionFeedback ? ` Reason: ${rejectionFeedback}` : ""}`}
+                    </Alert>
+                ) : (
+                    <IconButton onClick={() => navigate(-1)} aria-label="Back" sx={{ mb: 1 }}>
+                        <ArrowBackIcon />
+                    </IconButton>
+                )}
 
                 {/* Hero card */}
                 <Box
@@ -210,6 +239,12 @@ function Profile() {
                                 setBannerPreview={setBannerPreview}
                                 address={address}
                                 setAddress={setAddress}
+                                country={country}
+                                npub={npub}
+                                isLawyer={isLawyer}
+                                practiceAreas={practiceAreas}
+                                setPracticeAreas={setPracticeAreas}
+                                isUnverifiedLawyer={isRestrictedLawyer}
                             />
                         )}
                         {activeTab === 1 && <NostrSettings />}

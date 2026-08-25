@@ -1,3 +1,4 @@
+
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -48,11 +49,24 @@ pub struct ChallengeQuery {
     pub npub: String,
 }
 
+/// How long an issued challenge is allowed to sit unclaimed before the sweeper purges it.
+/// Bounds how long a `GET /login/challenge` request (which requires no proof of identity)
+/// can occupy memory if the caller never follows up with a verify call — see the
+/// login-challenge DoS write-up. Verification itself is untouched by this: a challenge is
+/// still consumed and checked exactly as before, this only governs cleanup of abandoned ones.
+pub const CHALLENGE_TTL_SECS: i64 = 300;
+
 /// Thread-safe in-memory store for login challenges.
 #[derive(Deserialize)]
 pub struct ChallengeStore {
-    /// Map of npub to their currently active challenge string.
+    /// Map of npub to their currently active challenge string. Read/written by
+    /// `get_challenge` and consumed by `verify_challenge` and friends — untouched by the
+    /// TTL/sweep mechanism below.
     pub challenges: Mutex<HashMap<String, String>>,
+    /// Map of npub to when their current challenge was issued. Written alongside
+    /// `challenges` by `get_challenge`; read only by the periodic sweeper to decide what's
+    /// stale. Kept separate so nothing that reads `challenges` needs to change.
+    pub created_at: Mutex<HashMap<String, DateTime<Utc>>>,
 }
 
 impl ChallengeStore {
@@ -60,6 +74,7 @@ impl ChallengeStore {
     pub fn new() -> Self {
         Self {
             challenges: Mutex::new(HashMap::new()),
+            created_at: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -244,12 +259,24 @@ pub struct PendingLawyerItem {
     pub affidavit_key: Option<String>,
     pub id_card_key: Option<String>,
     pub profile_pic_url: Option<String>,
+    /// Account creation time (distinct from `created_at` above, which is the latest
+    /// submission's). Mirrors the inactive-lawyer cleanup worker's eligibility clock.
+    pub account_created_at: Option<DateTime<Utc>>,
+    pub last_login_at: Option<DateTime<Utc>>,
+    pub face_match_distance: Option<f64>,
+    pub verified_registry_url: Option<String>,
+    pub compliance_fields: Option<serde_json::Value>,
 }
 
-/// Request body for updating a submission's selfie S3 key.
+/// Request body for updating a submission's selfie S3 key and/or face-match result.
+///
+/// Both fields are optional so a failed face-match attempt (which never yields a photo
+/// worth keeping) can still report its distance for the Super Admin review screen.
 #[derive(Deserialize)]
 pub struct SelfieKeyRequest {
-    pub selfie_key: String,
+    pub selfie_key: Option<String>,
+    #[serde(default)]
+    pub face_match_distance: Option<f64>,
 }
 
 /// One attempt in a lawyer's affidavit submission history, most recent first.
@@ -267,6 +294,14 @@ pub struct AffidavitSubmissionHistoryItem {
     pub affidavit_key: Option<String>,
     pub id_card_key: Option<String>,
     pub selfie_key: Option<String>,
+    pub face_match_distance: Option<f64>,
+    pub verified_registry_url: Option<String>,
+    pub compliance_fields: Option<serde_json::Value>,
+    pub generic_verification_state: Option<String>,
+    pub generic_verification_matched: Option<bool>,
+    pub generic_verification_confidence: Option<f64>,
+    pub generic_verification_source_url: Option<String>,
+    pub generic_verification_checked_at: Option<DateTime<Utc>>,
 }
 
 /// Detailed information about a signed-up lawyer.
@@ -276,6 +311,18 @@ pub struct LawyerInfo {
     pub id: i32,
     /// Nostr public key of the lawyer.
     pub npub: String,
+}
+
+/// Lawyer directory entry including their DB-stored practice areas.
+/// Used by `GET /db_api/lawyers` (see [`LawyerInfo`] for the thinner shape used elsewhere).
+#[derive(Serialize, Deserialize)]
+pub struct LawyerWithSpecialization {
+    /// Database ID of the lawyer.
+    pub id: i32,
+    /// Nostr public key of the lawyer.
+    pub npub: String,
+    /// Practice areas the lawyer has selected, from `lawyer_practice_areas`.
+    pub specialization: Vec<String>,
 }
 
 /// Request wrapper for base64 encoded data.
@@ -300,6 +347,10 @@ pub struct VerificationResponse {
     /// valid, or when the photo fetch itself failed (fetch failure does not invalidate the
     /// rest of the verification — name/roll_number remain useful without a photo).
     pub photo_base64: Option<String>,
+    /// The registry verification page URL (decoded from the QR code) that this result came
+    /// from. `None` when not valid. Lets the frontend persist a Super-Admin-visible "verified
+    /// registry link" instead of the previous behavior of computing this then discarding it.
+    pub registry_url: Option<String>,
 }
 
 /// Internal payload for QR code actions.

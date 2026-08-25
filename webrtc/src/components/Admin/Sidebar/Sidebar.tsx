@@ -7,7 +7,6 @@ import {
   CardContent,
   Typography,
 } from "@mui/material";
-import { useNavigate } from "react-router-dom";
 import api from "../../Utils/apiClient";
 
 import { useQuillState } from "../../States/QuillStates";
@@ -34,7 +33,6 @@ interface TicketDoc {
  * whatever is in the editor for every participant. Hence the confirm step.
  */
 const AdminSidebar = () => {
-  const navigate = useNavigate();
   const [data, setData] = useState<TicketDoc[] | null>(null);
   const [pendingDoc, setPendingDoc] = useState<TicketDoc | null>(null);
 
@@ -44,19 +42,24 @@ const AdminSidebar = () => {
     setPendingDoc(null);
   };
 
-  /** Fetches document list from API on mount; redirects to /admin on auth error. */
+  /**
+   * Fetches document list from API on mount. This sidebar is embedded inside a live
+   * video session (SessionPage), not a standalone admin page — a fetch failure here
+   * (e.g. the access token not having refreshed yet right after a page reload) must
+   * never navigate the admin away from an active session, so we just leave the
+   * document list empty and let the sidebar render without it.
+   */
   useEffect(() => {
     const fetchData = async () => {
       try {
         const data_result = await api.get(`/db_api/data`);
         setData(data_result.data);
       } catch (error) {
-        console.error("Not Authenticated", error);
-        navigate("/admin");
+          console.error("AdminSidebar: failed to load documents", error);
       }
     };
     fetchData();
-    // navigate is stable; this must run once on mount as before.
+    // Runs once on mount, as before.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

@@ -1,15 +1,15 @@
 import { useEffect, useState, useCallback } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
-  Box,
-  Button,
   Card,
-  CardContent,
   CardHeader,
+  CardContent,
+  Box,
+  Typography,
+  Button,
+  Alert,
   Chip,
   CircularProgress,
-  Alert,
-  Typography,
 } from "@mui/material";
 import api from "../../Utils/apiClient";
 import { extractApiError } from "../../Utils/apiClient";
@@ -55,12 +55,14 @@ export default function BookingDetailPage() {
     if (!key) { setProofUrl(null); return; }
 
     let cancelled = false;
+    let objectUrl: string | undefined;
     setProofLoading(true);
     setProofError(null);
     resolveDocumentUrl(key)
       .then((url) => {
-        if (cancelled) return;
+        if (cancelled) { if (url) URL.revokeObjectURL(url); return; }
         if (!url) { setProofError('Unable to fetch screenshot preview URL.'); return; }
+        objectUrl = url;
         setProofUrl(url);
       })
       .catch((e) => {
@@ -70,16 +72,18 @@ export default function BookingDetailPage() {
       })
       .finally(() => { if (!cancelled) setProofLoading(false); });
 
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
   }, [booking?.payment_proof_key]);
 
   return (
-    <Card variant="outlined" sx={{ mb: 4, borderColor: 'primary.main' }}>
+    <Card variant="outlined" sx={{ mb: 4 }}>
       <CardHeader
-        sx={{ bgcolor: 'action.hover' }}
-        title={<Typography variant="subtitle1" sx={{ fontWeight: 600 }}>📋 Booking Submission {id ? `#${id}` : ""}</Typography>}
+        title={<Typography sx={{ fontWeight: 600 }}>📋 Booking Submission {id ? `#${id}` : ""}</Typography>}
         action={
-          <Button size="small" variant="outlined" color="inherit" onClick={() => navigate('/admin/bookings')}>
+          <Button size="small" variant="outlined" onClick={() => navigate('/admin/bookings')}>
             Back to requests
           </Button>
         }
@@ -87,34 +91,41 @@ export default function BookingDetailPage() {
       <CardContent>
         {loading && (
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'text.secondary', py: 3 }}>
-            <CircularProgress size={16} sx={{ mr: 1 }} />
-            <Typography variant="body2">Loading submission…</Typography>
+            <CircularProgress size={18} sx={{ mr: 1 }} />
+            Loading submission…
           </Box>
         )}
 
-        {!loading && error && <Alert severity="error" sx={{ py: 0.5 }}>{error}</Alert>}
+        {!loading && error && <Alert severity="error">{error}</Alert>}
 
         {!loading && !error && !booking && (
-          <Typography variant="body2" color="text.secondary">Booking not found.</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 0 }}>
+            Booking not found.
+          </Typography>
         )}
 
         {!loading && booking && (
-          <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1, p: 2 }}>
-            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 1 }}>
+          <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1, p: 2 }}>
+            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 2 }}>
               <Box>
-                <Typography variant="body2" sx={{ fontWeight: 600 }}>{fmt(booking.start_time)}</Typography>
-                <Typography variant="caption" color="text.secondary">to {fmt(booking.end_time)}</Typography>
+                <Typography sx={{ fontWeight: 600 }}>{fmt(booking.start_time)}</Typography>
+                <Typography variant="body2" color="text.secondary">to {fmt(booking.end_time)}</Typography>
                 {booking.reason && (
-                  <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{booking.reason}</Typography>
+                  <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+                    {booking.reason}
+                  </Typography>
                 )}
               </Box>
               {booking.attorney_confirmed && (
                 <Chip label="Confirmed" color="success" size="small" />
               )}
             </Box>
+
             {booking.payment_tier === "lud16_manual_confirm" && booking.lightning_payment_hash && (
-              <Alert severity="warning" sx={{ mb: 1, py: 0.5 }}>
-                <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>⚠️ Self-reported payment — verify before confirming</Typography>
+              <Alert severity="warning" sx={{ mb: 2 }}>
+                <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>
+                  ⚠️ Self-reported payment — verify before confirming
+                </Typography>
                 <Typography variant="body2">
                   Check this payment hash against your own wallet's paid-invoices history:
                 </Typography>
@@ -123,26 +134,39 @@ export default function BookingDetailPage() {
                 </Box>
               </Alert>
             )}
-            {booking.payment_tier === "lud16_manual_confirm" && booking.payment_proof_key && (
-              <Alert severity="warning" sx={{ mb: 1, py: 0.5 }}>
-                <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>⚠️ Self-reported payment — review the screenshot before confirming</Typography>
+
+            {booking.payment_proof_key && (
+              <Alert severity="warning" sx={{ mb: 2 }}>
+                <Typography variant="body2" sx={{ fontWeight: 600, mb: 1 }}>
+                  ⚠️ Self-reported payment — review the screenshot before confirming
+                </Typography>
                 {proofLoading && (
                   <Box sx={{ display: 'flex', alignItems: 'center', color: 'text.secondary' }}>
-                    <CircularProgress size={14} sx={{ mr: 1 }} />
-                    <Typography variant="body2">Loading screenshot…</Typography>
+                    <CircularProgress size={16} sx={{ mr: 1 }} />
+                    Loading screenshot…
                   </Box>
                 )}
-                {!proofLoading && proofError && <Typography variant="body2" color="error">{proofError}</Typography>}
+                {!proofLoading && proofError && (
+                  <Typography variant="body2" color="error">{proofError}</Typography>
+                )}
                 {!proofLoading && proofUrl && (
                   <Box
                     component="img"
                     src={proofUrl}
                     alt="Payment proof screenshot"
-                    sx={{ maxWidth: '100%', maxHeight: 480, borderRadius: 1, border: '1px solid', borderColor: 'divider', mt: 1 }}
+                    sx={{
+                      maxHeight: 480,
+                      maxWidth: '100%',
+                      borderRadius: 1,
+                      border: 1,
+                      borderColor: 'divider',
+                      mt: 1,
+                    }}
                   />
                 )}
               </Alert>
             )}
+
             {!booking.attorney_confirmed && (
               <BookingActionButtons bookingId={booking.id} onActed={load} />
             )}

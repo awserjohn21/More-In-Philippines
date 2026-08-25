@@ -47,6 +47,11 @@ jest.mock("nostr-tools", () => ({
 		publish: mockPublish,
 		listConnectionStatus: mockListConnectionStatus,
 		get: mockGet,
+		// relayScoring's reachability probe (T4). Reachability in these tests is
+		// still expressed through mockGet (a throw = unreachable), which
+		// measureRelayLatency catches as Infinity, so this just needs to exist
+		// and resolve.
+		ensureRelay: jest.fn(async () => ({})),
 	})),
 	generateSecretKey: () => randomBytes(32),
 	getPublicKey: fakeGetPublicKey,

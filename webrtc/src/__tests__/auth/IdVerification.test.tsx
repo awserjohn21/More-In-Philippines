@@ -42,7 +42,8 @@ describe('IdVerification (IBP QR-scan step)', () => {
     useAffidavitState.setState({
       formData: {
         npub: '', submissionId: null, fullName: '', country: 'Philippines', address: '',
-        idCardImage: '', lawyerRegistryWebsite: '', generatedPdfBlob: null, uploadedAffidavit: '',
+        idCardImage: '', lawyerRegistryWebsite: '', verifiedRegistryUrl: '',
+        generatedPdfBlob: null, uploadedAffidavit: '', affidavitKey: '', idCardKey: '',
       },
     });
     mockedApi.post.mockReset();
@@ -56,7 +57,7 @@ describe('IdVerification (IBP QR-scan step)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Verify' }));
 
     expect(mockedShowAlert).toHaveBeenCalledWith(
-      'Please select a close-up photo of the QR code first',
+      'Please take or upload a close-up photo of the QR code first',
       'warning'
     );
     expect(mockedApi.post).not.toHaveBeenCalled();
@@ -151,7 +152,8 @@ describe('IdVerification (IBP QR-scan step)', () => {
       useAffidavitState.setState({
         formData: {
           npub: '', submissionId: null, fullName: '', country: 'Japan', address: '',
-          idCardImage: '', lawyerRegistryWebsite: '', generatedPdfBlob: null, uploadedAffidavit: '',
+          idCardImage: '', lawyerRegistryWebsite: '', verifiedRegistryUrl: '',
+        generatedPdfBlob: null, uploadedAffidavit: '', affidavitKey: '', idCardKey: '',
         },
       });
     });

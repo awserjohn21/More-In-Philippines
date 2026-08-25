@@ -29,14 +29,17 @@ export default function PaymentReturnView({
   const bookingRef = useRef(false);
   const bookOkRef = useRef<boolean | null>(null);
 
-  // The screenshot-proof sub-path of lud16_manual_confirm has nothing for the paywall
-  // server to cryptographically confirm (no preimage was ever submitted), so check-payment
-  // would poll forever. Instead: claim the slot right away (attorney_confirmed lands false
-  // for this tier regardless, same as the preimage sub-path) and wait for the lawyer's own
+  // A payment-proof screenshot means the client paid somewhere check-payment can't see —
+  // either the lud16_manual_confirm tier (no preimage ever exposed), or the external-zap
+  // page offered alongside ANY tier (lud21_direct included): paying there settles outside
+  // MIL - Online entirely, so the original invoice's own verify_url/check-payment poll would
+  // never resolve, regardless of how strong that tier's auto-verification normally is. Not
+  // gated on paymentTier — a proof screenshot always means "needs the lawyer's manual
+  // review," whatever tier the invoice itself was assigned (matches calendar.tsx's
+  // settleQuietly, which already keys on paymentProofKey alone). Claim the slot right away
+  // (attorney_confirmed lands false regardless) and wait for the lawyer's own
   // Confirm/Decline action instead of a payment confirmation.
-  const isProofReview = pending.method === "lightning"
-    && pending.paymentTier === "lud16_manual_confirm"
-    && !!pending.paymentProofKey;
+  const isProofReview = pending.method === "lightning" && !!pending.paymentProofKey;
 
   useEffect(() => {
     let cancelled = false; let polls = 0;
@@ -120,6 +123,12 @@ export default function PaymentReturnView({
       setMessage("Screenshot submitted — waiting for the lawyer to review and confirm your booking.");
 
       let sawBooked = false;
+      let consecutiveMisses = 0;
+      // A single missed poll (transient network hiccup, read-after-write lag right after
+      // the booking landed) isn't evidence the lawyer declined — require a few consecutive
+      // misses before treating the slot as gone, so one glitchy poll can't get misread as
+      // "declined" and permanently clear the client's pending-payment state.
+      const DECLINE_MISS_THRESHOLD = 3;
       const reviewPoll = async () => {
         try {
           const { data } = await api.get<LawyerBookingSlot[]>(`/db_api/get_my_bookings/${pending.lawyerId}`);
@@ -130,6 +139,7 @@ export default function PaymentReturnView({
           );
           if (mine) {
             sawBooked = true;
+            consecutiveMisses = 0;
             if (mine.attorney_confirmed) {
               if (cancelled) return;
               clearPendingPayment(pending.lawyerId);
@@ -138,14 +148,22 @@ export default function PaymentReturnView({
               return;
             }
           } else if (sawBooked) {
-            // It was booked, now it's gone — the lawyer declined and the slot was freed.
-            if (cancelled) return;
-            clearPendingPayment(pending.lawyerId);
-            setState("declined");
-            setMessage("The lawyer declined this booking. The slot has been released — please pick another time or contact them directly.");
-            return;
+            consecutiveMisses += 1;
+            if (consecutiveMisses >= DECLINE_MISS_THRESHOLD) {
+              // Missing from the booked list for several polls in a row — the lawyer
+              // declined and the slot was freed.
+              if (cancelled) return;
+              clearPendingPayment(pending.lawyerId);
+              setState("declined");
+              setMessage("The lawyer declined this booking. The slot has been released — please pick another time or contact them directly.");
+              return;
+            }
           }
-        } catch (e) { console.error("PaymentReturn lawyer-review poll error:", e); }
+        } catch (e) {
+          // A failed request tells us nothing about the booking's state — don't count it
+          // toward the decline threshold.
+          console.error("PaymentReturn lawyer-review poll error:", e);
+        }
         if (!cancelled) setTimeout(reviewPoll, LAWYER_REVIEW_POLL_MS);
       };
       reviewPoll();

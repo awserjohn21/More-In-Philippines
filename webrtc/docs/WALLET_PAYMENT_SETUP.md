@@ -45,7 +45,7 @@ Before the step-by-step: this repo contains **two payment designs**, and only on
 | Lightning | **Client pays a BOLT11 minted by the lawyer's own wallet (LNURL), settles directly to them; platform BTCPay mint→forward only as a labeled fallback for wallets without LUD-21** | Attorney LNURL invoice **+ separate 10% platform-fee invoice** |
 | Confirmation | **LUD-21 `verify` for direct Lightning; BTCPay polling for the custodial fallback + on-chain** | LUD-21 `verify` + `/ack-attorney-paid` |
 | **Surcharge** | **Hardcoded `0` — none** ✅ | 10% — **the reason the split existed; now deleted** |
-| Booking atomicity | Non-idempotent (frontend insert) | Idempotent, refundable, reload-safe — **still ideal (survives the split)** |
+| Booking atomicity | **Idempotent** (`add_booked_slot`, tx-scoped `ON CONFLICT (lawyer_id, start_time, end_time)`) | Idempotent, refundable, reload-safe — **the idempotency half is achieved, via a different mechanism than planned here (see [Known gaps #3](#known-gaps--action-items))** |
 | Where it lives | `webrtc/src-rust/paywall/` + `db/dump.sql` | 3 docs + one **un-applied** migration `003` |
 
 > **Update — Path A shipped (Lightning).** The "Client pays lawyer's own LNURL invoice directly (LUD-21 `verify`)" design in the right column is **now built for Lightning** (see [Step 3](#step-3--how-the-client-actually-pays) / [Step 4](#step-4--how-payment-is-confirmed)). Each Lightning invoice is one of two kinds, keyed on the new `invoices.verify_url` column: **direct/non-custodial** (`verify_url` set) or **custodial fallback** (`verify_url` NULL — the old BTCPay mint+forward, unchanged). On-chain remains fully custodial.
@@ -76,7 +76,7 @@ That single direct invoice is precisely **Path A**, which is already shipped (se
 **What survives from those docs — still the ideal outcome:**
 - ✅ **Direct client → lawyer settlement via the lawyer's own LNURL invoice** — kept, and *simplified* to one invoice.
 - ✅ **LUD-21 `verify`** confirmation — kept (now live for direct Lightning).
-- ✅ **Payment atomicity** — reload-safe, **idempotent booking**, and auto-refund of an abandoned fee ([payment-atomicity-e2e-test.md](payment-atomicity-e2e-test.md), migration `003`). This value is **independent of the fee** — a single direct invoice still benefits from idempotent booking on resume — so it remains a live goal ([Known gaps #3](#known-gaps--action-items)). The *refund* half specifically targeted the custodial fee leg and only applies to the custodial fallback, if at all.
+- ✅ **Payment atomicity — the booking-idempotency half is done.** `add_booked_slot` (`database_query.rs`) resolves `payment_tier`/`lightning_payment_hash` authoritatively from the paid `invoices` row (never client-supplied), then in one transaction: promotes the client's own `pending` hold to `booked`, else treats an already-`booked` row for this client/slot as a no-op, else `INSERT ... ON CONFLICT (lawyer_id, start_time, end_time) WHERE status IN ('booked','pending') DO NOTHING`. A reload or duplicate POST can no longer drop or duplicate a booking. **Not** via the `payment_session_id` mechanism migration `003` originally proposed — see [Known gaps #3](#known-gaps--action-items) for why that's fine. The *auto-refund of an abandoned custodial fee* half of this goal is a separate, narrower concern (only applies to the custodial fallback leg) and wasn't re-verified as part of this pass — treat it as still open unless separately confirmed.
 
 **Bottom line:** treat "split payment" (two invoices, fee gate, `split_payment_sessions`) as **cancelled**. Treat the direct-LNURL + LUD-21 + atomic-booking pieces it was bundled with as **the ideal we're still building toward.**
 
@@ -225,6 +225,22 @@ All payment logic is owned by the **paywall server on :8084**; the frontend call
 
 > LUD-21 `verify` is now the **live** confirmation mechanism for direct Lightning invoices (goal #3), no custom node required. The `/verify-payment` preimage step from older docs remains removed. `/ack-attorney-paid` belonged to the now-**obsolete** two-invoice split (it acknowledged the attorney leg while the fee leg gated release) and is not a goal; refund/pull-payment logic, if kept at all, applies only to the custodial fallback.
 
+**Fuller direct-tier picture — `generate_invoice` actually probes three direct confirmation methods, in this fixed order** ([`invoice.rs:247-496`](../src-rust/paywall/src/handlers/invoice.rs#L247-L496)), before falling back to the custodial path described above:
+
+1. **`lud21_direct`** — lawyer's LNURL wallet advertises LUD-21 `verify` (the "Direct" path documented above).
+2. **`nwc_verify`** — only reached if (1) doesn't match; requires the lawyer has a Nostr Wallet Connect (NIP-47) connection configured. Preferred over (3) because NIP-47 is end-to-end encrypted.
+3. **`nip57_zap_verify`** — only reached if (1) and (2) both fail/aren't configured; confirms via a NIP-57 Lightning zap.
+
+### Privacy note — NIP-57 zap fallback tier only
+
+The zap **request** (kind 9734) is NIP-04 encrypted (`private_zap_request`, [`nip57.rs:138-166`](../src-rust/paywall/src/services/nip57.rs#L138-L166)) — its message content is a static, generic string ("MIL - Online consultation payment") with no booking ID, room ID, client npub, or case detail ever attached, and no `e` (event) tag is added. However, this tier has a residual, currently-accepted gap:
+
+- The request's `relays` tag ([`nip57.rs:22-28`](../src-rust/paywall/src/services/nip57.rs#L22-L28), `resolve_relays`) still points at public well-known relays (damus, nos.lol, snort, primal, nostr.band) — there is no private/auth-gated relay infra set up yet.
+- That tag tells the **lawyer's own LNURL/wallet server** (not MIL - Online) where to publish the zap **receipt** (kind 9735) once payment settles. MIL - Online only reads the receipt back (`find_zap_receipt`) — it doesn't control the receipt's content or where it's published.
+- The receipt is a plaintext event containing the `bolt11` invoice (which reveals the **payment amount**) and the lawyer's pubkey (already public). **No client identity, booking ID, or case data is exposed** — only amount + lawyer pubkey.
+
+**Accepted as good enough for now** because: (a) this tier is strictly last-resort — a lawyer only reaches it if their wallet supports neither LUD-21 verify nor NWC; (b) no sensitive client/booking data leaks, only the amount; (c) lawyers who configure NWC or an LUD-21-capable wallet avoid public relays entirely. If private relay infrastructure is stood up later, point `resolve_relays()` at it instead of `DEFAULT_RELAYS` to close this gap for the remaining fallback tier.
+
 ---
 
 ## Step 5 — What happens after confirmation
@@ -238,7 +254,7 @@ Two things happen; note the booking is driven by the **client's browser**, not a
 > For **direct Lightning invoices** the forwarding subsystem is already bypassed — the money is the lawyer's the moment it settles (goals #1 and #4 achieved for that path). The forwarder remains only to service the custodial fallback (wallets without LUD-21) and on-chain.
 
 **(b) Frontend books the slot + notifies the lawyer.** Once it observes `paid: true`, [`PaymentReturnView.tsx:27-50`](../src/components/Client/Calendar/PaymentReturnView.tsx#L27-L50):
-- `POST /db_api/add_booked_slot` → inserts a `lawyer_time_slots` row with `status='booked'` (`database_query.rs:519-531`). ⚠️ **Not idempotent** in live code (no `payment_session_id`, no `ON CONFLICT`).
+- `POST /db_api/add_booked_slot` → inserts/promotes a `lawyer_time_slots` row to `status='booked'` (`database_query.rs`). ✅ **Idempotent in live code** — see [Known gaps #3](#known-gaps--action-items) for the mechanism.
 - Sends a **Nostr DM** to the lawyer ([`notifyLawyer.ts`](../src/components/Client/Calendar/notifyLawyer.ts)).
 - A `pendingPayment` localStorage record lets a reload/redirect resume via `/payment/return`.
 
@@ -252,9 +268,10 @@ Two things happen; note the booking is driven by the **client's browser**, not a
 
 1. **Delete the surcharge properly.** Fee is already `0` in code — finish the job: remove `PLATFORM_FEE_PERCENTAGE` and the "attorney's share" math. Forwarding can only be fully deleted once the custodial fallback is retired (it still serves non-LUD-21 wallets + on-chain). Purge surcharge language from the docs.
 2. **Lawyer-owned issuing (goal #4) — ✅ done for Lightning (Path A), open for on-chain.** Lightning now settles client → lawyer directly via the lawyer's own LNURL invoice + LUD-21 `verify`, keyed on `invoices.verify_url`; the platform BTCPay path is a labeled custodial fallback only. **On-chain is still fully custodial** (platform BTCPay mint + `onchain_address` forward) — the remaining goal-#4 work is Path B (per-lawyer BTCPay store, or watch-only address confirmation via a block explorer). See [Appendix A](#appendix-a--lawyer-btcpay-server-setup-instructions) and the dedicated analysis + implementation plan in [ONCHAIN_PAYMENT_METHODS_COMPARISON.md](ONCHAIN_PAYMENT_METHODS_COMPARISON.md).
-3. **Booking isn't atomic.** A reload between "paid" and "booked" can drop/duplicate a booking. Migration `003` (idempotency index) was applied to a dev DB but is **not in committed `dump.sql`** and has no code using it.
+3. ~~Booking isn't atomic.~~ **Resolved — via a different mechanism than originally planned here.** Idempotency is achieved through a unique constraint on `(lawyer_id, start_time, end_time)` scoped to `status IN ('booked','pending')` (see Step 5 above), not `payment_session_id`. Migration `003_split_payment_atomicity.sql` — which adds `uq_lawyer_time_slots_payment_session`, a unique index on `payment_session_id` — **is** present in `dump.sql` today (contradicting this doc's earlier claim it was missing), but current code never reads or writes `payment_session_id` in the booking path — the index exists in schema but is unused, not a dangling reference to missing code. No further action required for atomicity itself; the unused index could be dropped in a future schema-hygiene pass, but that's a nice-to-have, not a blocker.
 4. **24-hour access grant not implemented (goal #5).** Payment does not yet create an explicit time-boxed access token/session.
 5. **Latent bug:** the legacy `OnchainPaymentModal` (Hire flow) still expects a `qr_svg` field that `/generate-onchain-payment` no longer returns — its inline QR renders blank (copyable address still works).
+6. **NIP-57 zap fallback tier — accepted, not fully private.** See [Privacy note](#privacy-note--nip-57-zap-fallback-tier-only) under Step 4. The zap request is encrypted and carries no client/booking data, but its `relays` tag still points at public relays, so the lawyer's wallet publishes the settlement receipt (amount + lawyer pubkey) there in the clear. Accepted for now since this tier is last-resort only (LUD-21/NWC both preferred and tried first) and leaks no client-identifying data. Revisit if/when private relay infrastructure exists.
 
 ---
 

@@ -50,6 +50,13 @@ jest.mock('../../components/Utils/FaceMatch', () => ({
   verifyFaces: (...args: unknown[]) => mockedVerifyFaces(...args),
 }));
 
+// This step now creates the affidavit submission itself, once the face match passes —
+// it used to only PATCH a selfie onto a row created earlier during upload.
+const mockedCreateAffidavitSubmission = jest.fn();
+jest.mock('../../components/Screening/affidavitApi', () => ({
+  createAffidavitSubmission: (...args: unknown[]) => mockedCreateAffidavitSubmission(...args),
+}));
+
 function renderStep(props: Partial<React.ComponentProps<typeof FaceVerification>> = {}) {
   return render(
     <MemoryRouter>
@@ -63,15 +70,74 @@ describe('FaceVerification (Step3)', () => {
     useIdState.setState({ formData: { id: '', liveCheckPhoto: '' } });
     useAffidavitState.setState({
       formData: {
-        npub: '', submissionId: null, fullName: '', country: '', address: '',
-        idCardImage: '', lawyerRegistryWebsite: '', generatedPdfBlob: null, uploadedAffidavit: '',
+        npub: 'npub1testlawyer', submissionId: null, fullName: 'Juan Dela Cruz',
+        country: 'Japan', address: 'Somewhere', idCardImage: '',
+        lawyerRegistryWebsite: '', verifiedRegistryUrl: '', generatedPdfBlob: null,
+        uploadedAffidavit: '',
+        // Uploaded during the preceding step and carried here through the store,
+        // since the submission is only created once the face match passes.
+        affidavitKey: 'affidavit-key', idCardKey: 'id-card-key',
       },
+      flow: { open: false, step: 'id', mode: 'submit' },
     });
     mockedVerifyFaces.mockReset();
     mockedAxiosPost.mockReset().mockResolvedValue({ data: {} });
     mockedApiPost.mockReset().mockResolvedValue({ data: {} });
+    mockedCreateAffidavitSubmission.mockReset().mockResolvedValue({ id: 42 });
     mockedPublishBadge.mockReset();
     localStorage.clear();
+  });
+
+  it('creates the submission, with the selfie and match distance, once the face matches', async () => {
+    useIdState.setState({ formData: { id: 'data:image/jpeg;base64,ID', liveCheckPhoto: 'data:image/jpeg;base64,LIVE' } });
+    mockedVerifyFaces.mockResolvedValue(0.2);
+
+    renderStep({ onComplete: jest.fn() });
+
+    await waitFor(() => expect(mockedCreateAffidavitSubmission).toHaveBeenCalled());
+    expect(mockedCreateAffidavitSubmission).toHaveBeenCalledWith(
+      expect.objectContaining({
+        npub: 'npub1testlawyer',
+        affidavit_key: 'affidavit-key',
+        id_card_key: 'id-card-key',
+        selfie_key: 'data:image/jpeg;base64,LIVE',
+        face_match_distance: 0.2,
+      })
+    );
+    // The screening step polls this id, so it has to land in the store.
+    await waitFor(() => expect(useAffidavitState.getState().formData.submissionId).toBe(42));
+  });
+
+  it('creates nothing at all when the face does not match', async () => {
+    useIdState.setState({ formData: { id: 'data:image/jpeg;base64,ID', liveCheckPhoto: 'data:image/jpeg;base64,LIVE' } });
+    mockedVerifyFaces.mockResolvedValue(0.9);
+
+    renderStep({ onComplete: jest.fn() });
+
+    // A failed identity check must leave no row behind: creating one used to start AI
+    // screening and consume one of the three allowed attempts.
+    expect(await screen.findByText('Face Authentication Failed')).toBeInTheDocument();
+    expect(mockedCreateAffidavitSubmission).not.toHaveBeenCalled();
+    expect(useAffidavitState.getState().formData.submissionId).toBeNull();
+  });
+
+  it('surfaces a retry, and stores no id, when creating the submission fails', async () => {
+    useIdState.setState({ formData: { id: 'data:image/jpeg;base64,ID', liveCheckPhoto: 'data:image/jpeg;base64,LIVE' } });
+    mockedVerifyFaces.mockResolvedValue(0.2);
+    mockedCreateAffidavitSubmission.mockRejectedValue(new Error('network error'));
+
+    renderStep({ onComplete: jest.fn() });
+
+    // The verdict stands on its own — a persistence failure must not turn a passing
+    // match into a rejection — but without an id the screening step has nothing to
+    // poll, so the failure has to be visible and retryable.
+    expect(await screen.findByText('Identity Verified')).toBeInTheDocument();
+    expect(await screen.findByText('network error')).toBeInTheDocument();
+    expect(useAffidavitState.getState().formData.submissionId).toBeNull();
+
+    mockedCreateAffidavitSubmission.mockResolvedValue({ id: 7 });
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(useAffidavitState.getState().formData.submissionId).toBe(7));
   });
 
   it('shows the "missing photo" screen when either photo is absent from state', async () => {

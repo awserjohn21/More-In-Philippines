@@ -9,13 +9,14 @@ interface PresignedUploadResponse {
 }
 
 /** Compresses then uploads a file (affidavit scan or ID card image) via the presigned
- * upload flow and returns the stored key — reuses the same generic endpoint as the
- * other sensitive-document uploads (pro-bono docs, screening images, payment proofs). */
+ * upload flow and returns the stored key — these are onboarding identity documents, so
+ * they go to the dedicated identity-document bucket, not the shared case-document one
+ * used by pro-bono docs, screening images, and payment proofs. */
 export async function uploadAffidavitFile(file: File, preset: ImagePreset = "affidavit"): Promise<string> {
   const compressed = await validateAndCompress(file, preset); // data: URL — decode to Blob for the PUT
   const blob = await (await fetch(compressed)).blob();
   const fileType = blob.type || file.type || "image/jpeg";
-  const uploadRes = await api.post<PresignedUploadResponse>("/api/pro_bono_upload", { file_type: fileType });
+  const uploadRes = await api.post<PresignedUploadResponse>("/api/identity_upload_url", { file_type: fileType });
   await axios.put(uploadRes.data.upload_url, blob, { headers: { "Content-Type": fileType } });
   return uploadRes.data.file_key;
 }

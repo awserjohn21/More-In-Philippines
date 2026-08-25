@@ -56,6 +56,42 @@ export default function WalletSettings({
   const [btcpayApiKey, setBtcpayApiKey] = useState("");
   // Same write-only convention as btcpayApiKey.
   const [nwcConnection, setNwcConnection] = useState("");
+  const [testingWallet, setTestingWallet] = useState(false);
+  // Drives the "Checking lightning address connection…" caption under the Save button
+  // while the non-blocking probes below run — separate from `saving`, which now resets
+  // as soon as the actual save completes (see handleSave).
+  const [checkingConnections, setCheckingConnections] = useState(false);
+
+  // Manual, on-demand consistency check — separate from Save so Save itself stays
+  // instant. Mints a disposable invoice via the lightning address, then asks the NWC
+  // wallet if it recognizes that exact invoice: if it does, the SAME wallet minted it;
+  // if not, either they're different wallets or the check itself was inconclusive
+  // (relay hiccup, wrong NWC scope) — either way this only ever warns, never blocks
+  // saving, since the two failure modes can't be told apart.
+  const testWalletMatch = async () => {
+    setTestingWallet(true);
+    try {
+      const res = await paywallFetch(`/probe-wallet-match`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          lightning_contact: lnUrl.trim(),
+          nwc_connection: nwcConnection.trim(),
+          amount_sats: consultationFee || 1000,
+        }),
+      });
+      const probe = await res.json();
+      if (probe.matches) {
+        showAlert("Confirmed — this NWC connection controls the same wallet as your Lightning address.", "success");
+      } else {
+        showAlert(probe.reason || "Could not confirm these belong to the same wallet.", "warning");
+      }
+    } catch {
+      showAlert("Network error — couldn't run the test. Try again.", "warning");
+    } finally {
+      setTestingWallet(false);
+    }
+  };
 
   const handleSave = async () => {
     setSaving(true);
@@ -100,87 +136,101 @@ export default function WalletSettings({
       }
 
       showAlert("Wallet settings saved!", "success");
+      // The save itself is done — reset the button now rather than in `finally`, so it
+      // doesn't stay disabled/"Saving…" for however long the non-blocking probes below
+      // take (NWC's can run up to ~10s). Those probes still run and surface their own
+      // warnings independently; they just don't gate the button anymore.
+      setSaving(false);
 
-      // Non-blocking LNURL/LUD-21 probe (lawyers only): warn — but never block — if the
-      // saved lud16 won't resolve or lacks LUD-21 `verify`. Without verify, client
-      // Lightning payments fall back to an on-chain invoice on the lawyer's OWN BTCPay
-      // store instead — the platform never custodies funds either way, but that fallback
-      // only works if the BTCPay Server section below is also filled in.
-      if (isLawyer && address) {
-        try {
-          const params = new URLSearchParams({ address });
-          if (consultationFee) params.set("amount_sats", String(consultationFee));
-          const res = await paywallFetch(`/probe-lnurl?${params.toString()}`);
-          const probe = await res.json();
-          if (!probe.resolves) {
-            showAlert(
-              "Saved — but your Lightning address couldn't be reached. Clients may be unable to pay by Lightning; double-check the address.",
-              "warning",
-            );
-          } else if (!probe.supports_verify) {
-            const hasBtcpayStore = btcpayUrl.trim() && btcpayStoreId.trim() && (btcpayApiKey.trim() || btcpayConfigured);
-            showAlert(
-              hasBtcpayStore
-                ? "Saved. Note: this Lightning address doesn't support instant confirmation (LUD-21), so client payments will fall back to an on-chain invoice on your BTCPay store instead."
-                : "Saved. Warning: this Lightning address doesn't support instant confirmation (LUD-21), and you haven't configured a BTCPay store below — clients won't be able to pay you at all until you set one up.",
-              "warning",
-            );
-          }
-        } catch {
-          // Best-effort only; a probe failure must never affect the save.
-        }
+      if (isLawyer) {
+        setCheckingConnections(true);
       }
-
-      // Non-blocking BTCPay probe (lawyers only): test-call the store the lawyer just
-      // configured. We can only probe when the API key was entered this session (it's
-      // write-only), so skip when the field is empty but a key is already stored.
-      if (isLawyer && btcpayUrl.trim() && btcpayStoreId.trim() && btcpayApiKey.trim()) {
-        try {
-          const res = await paywallFetch(`/probe-btcpay`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              btcpay_url: btcpayUrl.trim(),
-              btcpay_store_id: btcpayStoreId.trim(),
-              btcpay_api_key: btcpayApiKey.trim(),
-            }),
-          });
-          const probe = await res.json();
-          if (!probe.reachable) {
-            showAlert(
-              `Saved — but your BTCPay store couldn't be verified: ${probe.reason || "unreachable"}. On-chain client payments may fail until this is fixed.`,
-              "warning",
-            );
+      try {
+        // Non-blocking LNURL/LUD-21 probe (lawyers only): warn — but never block — if the
+        // saved lud16 won't resolve or lacks LUD-21 `verify`. Without verify, client
+        // Lightning payments fall back to an on-chain invoice on the lawyer's OWN BTCPay
+        // store instead — the platform never custodies funds either way, but that fallback
+        // only works if the BTCPay Server section below is also filled in.
+        if (isLawyer && address) {
+          try {
+            const params = new URLSearchParams({ address });
+            if (consultationFee) params.set("amount_sats", String(consultationFee));
+            const res = await paywallFetch(`/probe-lnurl?${params.toString()}`);
+            const probe = await res.json();
+            if (!probe.resolves) {
+              showAlert(
+                `Saved — but your Lightning address couldn't be reached: ${probe.reason || "unreachable"}. Clients may be unable to pay by Lightning; double-check the address.`,
+                "warning",
+              );
+            } else if (!probe.supports_verify) {
+              const hasBtcpayStore = btcpayUrl.trim() && btcpayStoreId.trim() && (btcpayApiKey.trim() || btcpayConfigured);
+              showAlert(
+                hasBtcpayStore
+                  ? "Saved. Note: this Lightning address doesn't support instant confirmation (LUD-21), so client payments will fall back to an on-chain invoice on your BTCPay store instead."
+                  : "Saved. Warning: this Lightning address doesn't support instant confirmation (LUD-21), and you haven't configured a BTCPay store below — clients won't be able to pay you at all until you set one up.",
+                "warning",
+              );
+            }
+          } catch {
+            // Best-effort only; a probe failure must never affect the save.
           }
-        } catch {
-          // Best-effort only; a probe failure must never affect the save.
         }
-      }
 
-      // Non-blocking NWC probe (lawyers only): only when a connection string was
-      // entered this session (write-only, same reasoning as the BTCPay API key probe).
-      if (isLawyer && nwcConnection.trim()) {
-        try {
-          const res = await paywallFetch(`/probe-nwc`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ nwc_connection: nwcConnection.trim() }),
-          });
-          const probe = await res.json();
-          if (!probe.reachable) {
-            showAlert(
-              `Saved — but your NWC connection couldn't be verified: ${probe.reason || "unreachable"}. Automatic Lightning confirmation via NWC may not work until this is fixed.`,
-              "warning",
-            );
-          } else if (!probe.supports_lookup_invoice) {
-            showAlert(
-              "Saved. Warning: this NWC connection can't call lookup_invoice, so it can't be used to confirm payments. Grant a connection scoped to at least lookup_invoice.",
-              "warning",
-            );
+        // Non-blocking BTCPay probe (lawyers only): test-call the store the lawyer just
+        // configured. We can only probe when the API key was entered this session (it's
+        // write-only), so skip when the field is empty but a key is already stored.
+        if (isLawyer && btcpayUrl.trim() && btcpayStoreId.trim() && btcpayApiKey.trim()) {
+          try {
+            const res = await paywallFetch(`/probe-btcpay`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                btcpay_url: btcpayUrl.trim(),
+                btcpay_store_id: btcpayStoreId.trim(),
+                btcpay_api_key: btcpayApiKey.trim(),
+              }),
+            });
+            const probe = await res.json();
+            if (!probe.reachable) {
+              showAlert(
+                `Saved — but your BTCPay store couldn't be verified: ${probe.reason || "unreachable"}. On-chain client payments may fail until this is fixed.`,
+                "warning",
+              );
+            }
+          } catch {
+            // Best-effort only; a probe failure must never affect the save.
           }
-        } catch {
-          // Best-effort only; a probe failure must never affect the save.
         }
+
+        // Non-blocking NWC probe (lawyers only): only when a connection string was
+        // entered this session (write-only, same reasoning as the BTCPay API key probe).
+        if (isLawyer && nwcConnection.trim()) {
+          try {
+            const res = await paywallFetch(`/probe-nwc`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ nwc_connection: nwcConnection.trim() }),
+            });
+            const probe = await res.json();
+            if (!probe.reachable) {
+              showAlert(
+                `Saved — but your NWC connection couldn't be verified: ${probe.reason || "unreachable"}. Automatic Lightning confirmation via NWC may not work until this is fixed.`,
+                "warning",
+              );
+            } else if (!probe.supports_lookup_invoice) {
+              showAlert(
+                "Saved. Warning: this NWC connection can't call lookup_invoice, so it can't be used to confirm payments. Grant a connection scoped to at least lookup_invoice.",
+                "warning",
+              );
+            }
+          } catch {
+            // Best-effort only; a probe failure must never affect the save.
+          }
+        }
+      } finally {
+        // Runs once all three probes above have settled, regardless of whether any of
+        // them raised a warning — this is what makes the "Checking…" caption disappear.
+        setCheckingConnections(false);
       }
     } catch (err) {
       console.error(err);
@@ -354,6 +404,18 @@ export default function WalletSettings({
               }}
             />
 
+            {Boolean(lnUrl.trim() && nwcConnection.trim()) && (
+              <Button
+                variant="outlined"
+                size="small"
+                onClick={testWalletMatch}
+                disabled={testingWallet}
+                sx={{ textTransform: "none", alignSelf: "flex-start" }}
+              >
+                {testingWallet ? "Testing…" : "Test connection"}
+              </Button>
+            )}
+
             <Divider sx={{ my: 1 }} />
             <Typography variant="caption"
               sx={{ fontWeight: 800, fontSize: 20, letterSpacing: 0.5, color: "text.primary", display: "block" }}>
@@ -365,6 +427,10 @@ export default function WalletSettings({
               doesn't affect automatic payment confirmation — payments made via this offer still
               rely on NWC matching (if configured) or manual confirmation, since MIL - Online can't
               see the invoice your wallet generates for it.
+            </Typography>
+            <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 0.5 }}>
+              We can't automatically verify this offer belongs to the same wallet as your
+              Lightning address above — double-check it does before saving.
             </Typography>
 
             <TextField
@@ -411,17 +477,23 @@ export default function WalletSettings({
             />
           </>
         )}
-
-        <Button
-          variant="contained"
-          size="large"
-          fullWidth
-          onClick={handleSave}
-          disabled={saving}
-          sx={{ textTransform: "none", fontWeight: 600 }}
-        >
-          {saving ? "Saving…" : "Save payment settings"}
-        </Button>
+        <Box>
+          <Button
+            variant="contained"
+            size="large"
+            fullWidth
+            onClick={handleSave}
+            disabled={saving}
+            sx={{ textTransform: "none", fontWeight: 600 }}
+          >
+            {saving ? "Saving…" : "Save payment settings"}
+          </Button>
+          {checkingConnections && (
+            <Typography variant="caption" color="text.secondary" sx={{ textAlign: "start", display: "block", mt: 0.5}}>
+              Checking lightning address connection…
+            </Typography>
+          )}
+        </Box>
       </Stack>
     </Box>
   );
