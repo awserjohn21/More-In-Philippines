@@ -102,7 +102,12 @@ export default function AuthPageShell({
           alignItems: "center",
           justifyContent: "center",
           p: 2,
-          background: "radial-gradient(circle at 28% 22%, #EEE1CE 0%, #DCC4A2 55%, #C7A984 100%)",
+          // Lighter ground, and every stop is a real theme value: parchment
+          // (background.default) through brand.band to brand.desk — the same
+          // ground the landing page and Browse Attorneys sit on, so arriving at
+          // login from either doesn't read as a different surface. The gold
+          // hairlines below keep their contrast against all three stops.
+          background: "radial-gradient(circle at 28% 22%, #F7EDE4 0%, #EFE2D5 55%, #E2D2BF 100%)",
         }}
       >
         {/* Fine gold hairlines, slow parallax drift — purely decorative, behind the

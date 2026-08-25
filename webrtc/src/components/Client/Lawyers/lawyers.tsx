@@ -20,7 +20,6 @@ import {
   Divider,
 } from '@mui/material';
 import { keyframes } from '@mui/system';
-import { alpha } from '@mui/material/styles';
 import type { Theme } from '@mui/material/styles';
 import ClearIcon from '@mui/icons-material/Clear';
 import MyLocationIcon from '@mui/icons-material/MyLocation';
@@ -431,21 +430,16 @@ const LawyersPage: React.FC = () => {
           so it carries the exact same bar rather than separate chrome. */}
       <PublicNav />
 
-      {/* Same color family as the landing hero's hero gradient (App.tsx's
-          heroGradient: practiceAreas.litigation → text.primary → near-black),
-          but as a faint tint over brand.band rather than that gradient's own
-          dark, near-opaque form — the hero gradient is built to sit under
-          light text on a full-bleed panel; a light-mode page full of cards
-          with dark text needs the same blue family at a fraction of the
-          strength, or it fights the cards instead of framing them. */}
+      {/* Same ground as the landing page (App.tsx's outermost `brand.desk`).
+          This page is reached straight from that page's nav and carries its
+          nav bar, so the two now share a ground rather than this one sitting
+          on its own tinted wash — the earlier blue-tinted band read as a
+          different surface the moment you crossed the link. */}
       <Box
         sx={{
-          // Falls back to the real theme's literal values if rendered without it
-          // (this page's existing test suite renders under MUI's bare default
-          // theme, which has neither custom palette group) — same colors either
-          // way, just not re-derived from a theme that may not be there.
-          background: (t) =>
-            `radial-gradient(140% 120% at 20% 0%, ${alpha(t.palette.practiceAreas?.litigation ?? '#17414F', 0.16)} 0%, ${t.palette.brand?.band ?? '#EFE2D5'} 45%)`,
+          // Literal fallback for the bare MUI theme this page's test suite
+          // renders under, which has no custom palette group.
+          bgcolor: (t) => t.palette.brand?.desk ?? '#E2D2BF',
           minHeight: "100vh",
           py: { xs: 5, md: 7 },
         }}
