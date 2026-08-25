@@ -203,7 +203,7 @@ function EscalationWidget() {
         color="primary"
         size="medium"
         onClick={() => setOpen(true)}
-        sx={{ position: "fixed", bottom: 24, right: 24, zIndex: 1300 }}
+        sx={{ position: "fixed", bottom: 24, left: 24, zIndex: 1300 }}
         aria-label="Report an issue"
       >
         <ReportProblemIcon />

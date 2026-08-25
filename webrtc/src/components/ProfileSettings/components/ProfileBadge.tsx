@@ -111,10 +111,10 @@ export default function ProfileBadge() {
             <Stack
                 direction="row"
                 spacing={1}
-                justifyContent="center"
-                flexWrap="wrap"
                 useFlexGap
-                sx={{ mb: 2 }}
+                // justifyContent/flexWrap moved into sx: MUI v9's Stack overloads don't
+                // accept them as top-level props, and sx applies the identical CSS.
+                sx={{ mb: 2, justifyContent: "center", flexWrap: "wrap" }}
             >
                 <Chip size="small" label={BADGE_LABELS[badge.badge_type] ?? badge.badge_type} color="primary" />
                 <Chip size="small" variant="outlined" label={`Issued ${new Date(badge.issued_at).toLocaleDateString()}`} />

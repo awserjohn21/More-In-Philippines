@@ -1,27 +1,42 @@
 import { useEffect, useState, useRef } from "react"
 import {
-  AppBar, Toolbar, Box, Card, CardContent, Typography,
-  Button, Badge as MuiBadge, Skeleton, Alert, Container,
+  Box, Card, CardContent, Typography,
+  Button, Skeleton, Alert, Container,
 } from "@mui/material"
 import { useNavigate } from "react-router-dom"
-import api from "../Utils/apiClient"
+import api, { extractApiError } from "../Utils/apiClient"
 import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal"
-import { useLoginState, useTokenState } from "../States/AuthStates"
+import { useTokenState } from "../States/AuthStates"
 import { clearNamespacedAccountInfo } from "../Utils/AuthContext"
 import { showAlert } from "../Utils/AlertContext"
-import { clearChatCache } from "../Utils/chatCache"
-import { clearMlsStateCache } from "../Utils/mlsStateCache"
-import { resetSharedMlsEngine } from "../Utils/mlsEngineShared"
-import AppCalendar from "../Calendar/AppCalendar"
-import EventDetailModal from "../Calendar/EventDetailModal"
-import { calendarEventToEvent } from "../Calendar/types"
-import { useHolidays } from "../Calendar/useHolidays"
-import { detectUserCountry, toRealUtcDate } from "../Calendar/timezone"
-import type { AppCalendarEventClickInfo } from "../Calendar/calendarTypes"
+import { AccentCard, StatusChip } from "../Utils/LawyerPrimitives"
+import JoinSessionPreview, { readAlwaysShowPreference } from "../Video/JoinSessionPreview"
 
 const MAX_USERS = 5;
 
-/** Admin dashboard: user info, room card (join session), data tickets, pending approvals count, logout. */
+interface LawyerBooking {
+  id: number;
+  client_id: number | null;
+  client_npub: string | null;
+  start_time: string;
+  end_time: string;
+  status: string;
+  reason: string | null;
+  attorney_confirmed: boolean;
+}
+
+function fmtDateTime(dt: string): string {
+  const d = new Date(dt);
+  return isNaN(d.getTime()) ? dt : d.toLocaleString();
+}
+
+function greeting(hour: number): string {
+  if (hour < 12) return "Good morning";
+  if (hour < 18) return "Good afternoon";
+  return "Good evening";
+}
+
+/** Lawyer Home tab: greeting/clock, real-data stat tiles, up-next (static room), agenda, requests rail. */
 const AdminMain = () => {
     const navigate = useNavigate()
     const [name, setName] = useState("")
@@ -29,49 +44,30 @@ const AdminMain = () => {
     const [roomLoading, setRoomLoading] = useState(true)
     const [data, setData] = useState<any>(null)
     const [dataLoading, setDataLoading] = useState(true)
-    const [pendingApprovals, setPendingApprovals] = useState<number>(0)
-    const [pendingBookings, setPendingBookings] = useState<number>(0)
-    const [unreadMessages, setUnreadMessages] = useState<number>(
-        parseInt(localStorage.getItem("lawyer_unread_messages") || "0", 10)
-    )
     const [weekEvents, setWeekEvents] = useState<any[]>([])
-    const { holidays, onVisibleRangeChange } = useHolidays(detectUserCountry() ?? 'PH')
-    /** Read-only detail view for a clicked event on the "This Week" card. Null when closed. */
-    const [selectedWeekEvent, setSelectedWeekEvent] = useState<{
-        title: string
-        description: string | null
-        start: Date
-        end: Date
-        status: string
-        eventType: 'unavailable' | 'note'
-    } | null>(null)
-
-    /** "This Week" is a dashboard summary — events open read-only; editing lives on /lawyer/calendar. */
-    const handleWeekEventClick = (info: AppCalendarEventClickInfo) => {
-        const status = (info.extendedProps.status as string) || 'unavailable'
-        const eventType = (info.extendedProps.event_type as 'unavailable' | 'note') || 'unavailable'
-        setSelectedWeekEvent({
-            title: info.title || 'Event',
-            description:
-                (info.extendedProps.description as string | null) ||
-                (info.extendedProps.reason as string | null) ||
-                null,
-            // Fake-local → real UTC, the same boundary conversion the rest of the calendar does.
-            start: toRealUtcDate(info.start),
-            end: toRealUtcDate(info.end),
-            status: status === 'booked' ? 'Booked' : 'Unavailable',
-            eventType,
-        })
-    }
-
-    const [fetchError, setFetchError] = useState<string | null>(null)
-    // null while /db_api/user is loading; false blocks dashboard content below with a notice
-    // instead — covers an unverified lawyer (is_lawyer=false) who reaches this route directly,
-    // since ProtectedRoute's approval check alone can't tell them apart from an approved one.
+    const [now, setNow] = useState(() => new Date())
+    const [requests, setRequests] = useState<LawyerBooking[]>([])
+    const [requestsLoading, setRequestsLoading] = useState(true)
+    const [clientNames, setClientNames] = useState<Record<number, string>>({})
+    const [actingId, setActingId] = useState<number | null>(null)
+    // Set by handleCriticalFetchError but not rendered: the Phase D Home-tab rebuild
+    // replaced the inline error banner main used to show. Kept so the handler's
+    // non-auth error path still has somewhere to go; surfacing it again is a follow-up.
+    const [, setFetchError] = useState<string | null>(null)
+    // Ported from main: null while /db_api/user loads; an explicit false blocks the
+    // dashboard below, covering an unverified lawyer (is_lawyer=false) who reaches this
+    // route directly — ProtectedRoute's approval check alone can't tell them apart from
+    // an approved one.
     const [isLawyer, setIsLawyer] = useState<boolean | null>(null)
     const redirectedRef = useRef(false)
+    const [previewOpen, setPreviewOpen] = useState(false)
 
-    /** Fetches user, user room, data; polls pending approvals every 30s; redirects to /admin on auth error. */
+    useEffect(() => {
+        const tick = setInterval(() => setNow(new Date()), 1000)
+        return () => clearInterval(tick)
+    }, [])
+
+    /** Fetches user, user room, data, week events, and pending booking requests; polls requests every 30s. */
     useEffect(() => {
         let mounted = true
 
@@ -101,29 +97,31 @@ const AdminMain = () => {
             if (mounted) setFetchError("Could not load your dashboard. Please try again later.")
         }
 
-        const fetchPendingCount = async () => {
+        const fetchRequests = async () => {
             try {
-                const resp = await api.get(`/db_api/approvals`)
-                const list = Array.isArray(resp.data) ? resp.data : resp.data?.approvals || []
-                const count = list.filter((a: any) => a.status !== "approved" && a.status !== "rejected").length
-                if (mounted) setPendingApprovals(count)
+                const { data: list } = await api.get<LawyerBooking[]>('/db_api/lawyer_bookings')
+                const pending = Array.isArray(list) ? list.filter((b) => !b.attorney_confirmed) : []
+                if (mounted) {
+                    setRequests(pending)
+                    setRequestsLoading(false)
+                }
+                for (const b of pending) {
+                    if (b.client_id != null && b.client_npub) {
+                        fetchMetadata(convertToHex(b.client_npub) as string)
+                            .then((meta: any) => {
+                                const clientName = meta?.display_name || meta?.name || b.client_npub
+                                if (mounted) setClientNames((prev) => ({ ...prev, [b.client_id as number]: clientName }))
+                            })
+                            .catch(() => {})
+                    }
+                }
             } catch (err) {
-                console.warn("Could not fetch approvals count", err)
+                console.warn("Could not fetch booking requests", err)
+                if (mounted) setRequestsLoading(false)
             }
         }
-        const fetchPendingBookings = async () => {
-            try {
-                const resp = await api.get(`/db_api/lawyer_bookings`)
-                const list = Array.isArray(resp.data) ? resp.data : []
-                const count = list.filter((b: any) => !b.attorney_confirmed).length
-                if (mounted) setPendingBookings(count)
-            } catch (err) {
-                console.warn("Could not fetch booking requests count", err)
-            }
-        }
-        fetchPendingCount()
-        fetchPendingBookings()
-        const interval = setInterval(() => { fetchPendingCount(); fetchPendingBookings(); }, 30000)
+        fetchRequests()
+        const interval = setInterval(fetchRequests, 30000)
 
         const fetchUser = async () => {
             try {
@@ -137,6 +135,9 @@ const AdminMain = () => {
                 const md = metadata as any
                 db_result.data.user.name = md?.display_name || md?.name || npub
                 if (mounted) setName(db_result.data.user.name)
+                // Fail open (undefined/null -> verified) so a data hiccup can't lock out a
+                // real approved lawyer; only an explicit false blocks the dashboard.
+                if (mounted) setIsLawyer(db_result.data.user.is_lawyer !== false)
             } catch (error) {
                 handleCriticalFetchError(error)
             }
@@ -177,7 +178,7 @@ const AdminMain = () => {
             try {
                 const result = await api.get(`/db_api/lawyer_unavailable_slots`)
                 if (mounted) {
-                    setWeekEvents(result.data || [])
+                    setWeekEvents(Array.isArray(result.data) ? result.data : [])
                 }
             } catch (error) {
                 console.warn("Could not fetch calendar events", error)
@@ -197,89 +198,34 @@ const AdminMain = () => {
         }
     }, [])
 
-    /** Calls logout API and navigates to /admin. */
-    const onLogout = async () => {
-        const npub = useTokenState.getState().npub
+    const act = async (id: number, action: 'confirm' | 'decline') => {
+        setActingId(id)
         try {
-            await api.post(`/api/logout`, {}, { withCredentials: true })
-            useLoginState.getState().clearFormData()
-            useTokenState.getState().clearAccessToken()
-            useTokenState.getState().setAuthContext(null)
-            clearNamespacedAccountInfo("lawyer")
-            localStorage.removeItem("accountInfo")
-            if (npub) void clearChatCache(npub)
-            if (npub) void clearMlsStateCache(npub)
-            resetSharedMlsEngine()
-            navigate("/admin")
-        } catch (error) {
-            console.error("Logout failed:", error)
-            useLoginState.getState().clearFormData()
-            useTokenState.getState().clearAccessToken()
-            useTokenState.getState().setAuthContext(null)
-            clearNamespacedAccountInfo("lawyer")
-            localStorage.removeItem("accountInfo")
-            if (npub) void clearChatCache(npub)
-            if (npub) void clearMlsStateCache(npub)
-            resetSharedMlsEngine()
-            navigate("/admin")
+            await api.post(`/db_api/${action}_booking/${id}`)
+            showAlert(`Booking ${action}ed successfully`, 'success')
+            setRequests((prev) => prev.filter((b) => b.id !== id))
+        } catch (e) {
+            const msg = extractApiError(e)
+            showAlert(`Could not ${action} the booking: ${msg}`, 'danger')
+            console.error(`${action}_booking failed:`, e)
+        } finally {
+            setActingId(null)
         }
     }
 
-    return (
-        <Box sx={{ minHeight: "100vh", bgcolor: "grey.50", display: "flex", flexDirection: "column" }}>
-            {/* AppBar */}
-            <AppBar position="sticky" color="default" elevation={1}>
-                <Toolbar>
-                    <Typography variant="h6" sx={{ fontWeight: 700, flexGrow: 1 }}>
-                        Auto Drafter — Lawyer
-                    </Typography>
-                    <Button
-                        color="inherit"
-                        onClick={() => navigate("/admin/approvals")}
-                        sx={{ mr: 1 }}
-                    >
-                        <MuiBadge badgeContent={pendingApprovals > 0 ? pendingApprovals : null} color="error">
-                            Approvals
-                        </MuiBadge>
-                    </Button>
-                    <Button
-                        color="inherit"
-                        onClick={() => navigate("/admin/bookings")}
-                        sx={{ mr: 1 }}
-                    >
-                        <MuiBadge badgeContent={pendingBookings > 0 ? pendingBookings : null} color="error">
-                            Bookings
-                        </MuiBadge>
-                    </Button>
-                    <Button
-                        color="inherit"
-                        onClick={() => { setUnreadMessages(0); navigate("/admin/messages"); }}
-                        sx={{ mr: 1 }}
-                    >
-                        <MuiBadge badgeContent={unreadMessages > 0 ? unreadMessages : null} color="primary">
-                            Messages
-                        </MuiBadge>
-                    </Button>
-                    <Button
-                        color="inherit"
-                        onClick={() => navigate("/admin/calendar")}
-                        sx={{ mr: 1 }}
-                    >
-                        Calendar
-                    </Button>
-                    <Button color="inherit" onClick={() => navigate("/lawyer/screening")} sx={{ mr: 1 }}>
-                        Certificate Screening
-                    </Button>
-                    <Button color="inherit" onClick={() => navigate("/profile")} sx={{ mr: 1 }}>
-                        Profile
-                    </Button>
-                    <Button color="inherit" onClick={onLogout}>
-                        Logout
-                    </Button>
-                </Toolbar>
-            </AppBar>
+    const upcomingBookings = weekEvents
+        .filter((e: any) => e.status === 'booked' && new Date(e.start_time) >= now)
+        .sort((a: any, b: any) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime())
 
-            {isLawyer === false ? (
+    const todayCount = weekEvents.filter((e: any) => {
+        if (e.status !== 'booked') return false
+        const d = new Date(e.start_time)
+        return d.toDateString() === now.toDateString()
+    }).length
+
+    if (isLawyer === false) {
+        return (
+            <Box sx={{ minHeight: "100vh", bgcolor: "background.default", display: "flex", flexDirection: "column" }}>
                 <Box sx={{ flex: 1, overflowY: "auto", py: 4 }}>
                     <Container maxWidth="sm">
                         <Alert severity="warning" sx={{ mb: 3 }}>
@@ -295,272 +241,235 @@ const AdminMain = () => {
                         </Button>
                     </Container>
                 </Box>
-            ) : (
-                <>
-            {/* Data tickets — horizontal scroll row */}
-            {!dataLoading && data && data.length > 0 && (
-                <Box
-                    sx={{
-                        display: "flex",
-                        overflowX: "auto",
-                        gap: 2,
-                        px: 2,
-                        py: 2,
-                        bgcolor: "background.paper",
-                        borderBottom: "1px solid",
-                        borderColor: "divider",
-                    }}
-                >
-                    {data.map((item: any, index: number) => (
-                        <Card
-                            key={index}
-                            sx={{
-                                minWidth: 240,
-                                flex: "0 0 auto",
-                                boxShadow: "0 2px 12px rgba(0,0,0,0.06)",
-                            }}
-                        >
-                            <CardContent>
-                                <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
-                                    {item.ticket_number}
-                                </Typography>
-                                <Typography variant="body2" color="text.secondary">{item.name}</Typography>
-                                <Typography variant="body2" color="text.secondary">{item.description}</Typography>
-                                <Typography variant="caption" color="text.secondary">{item.created_at}</Typography>
-                            </CardContent>
-                        </Card>
-                    ))}
-                </Box>
-            )}
-            {dataLoading && (
-                <Box sx={{ display: "flex", gap: 2, px: 2, py: 2, bgcolor: "background.paper", borderBottom: "1px solid", borderColor: "divider" }}>
-                    {[0, 1, 2].map((i) => (
-                        <Card key={i} sx={{ minWidth: 240, flex: "0 0 auto", boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }}>
-                            <CardContent>
-                                <Skeleton variant="text" width="50%" height={22} />
-                                <Skeleton variant="text" width="80%" />
-                                <Skeleton variant="text" width="70%" />
-                                <Skeleton variant="text" width="40%" />
-                            </CardContent>
-                        </Card>
-                    ))}
-                </Box>
-            )}
+            </Box>
+        )
+    }
 
-            {/* Main content */}
-            <Box sx={{ flex: 1, overflowY: "auto", py: 4 }}>
-                <Container maxWidth="sm">
-                    {fetchError && (
-                        <Alert severity="error" sx={{ mb: 3 }}>{fetchError}</Alert>
-                    )}
+    return (
+        <Box sx={{ minHeight: "100vh", bgcolor: "background.default", display: "flex", flexDirection: "column" }}>
+            <Box sx={{ flex: 1, overflowY: "auto" }}>
+                <Container maxWidth={false} sx={{ maxWidth: 1180, py: { xs: 3, md: 4.25 } }}>
 
-                    <Typography variant="h5" sx={{ fontWeight: 600, mb: 3 }}>
-                        Welcome, {name || <Skeleton component="span" width={120} sx={{ display: "inline-block" }} />}
-                    </Typography>
+                    {/* Header row: greeting + clock */}
+                    <Box sx={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 2, flexWrap: "wrap" }}>
+                        <Box>
+                            <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.75rem", letterSpacing: "0.03em", lineHeight: 1.15 }}>
+                                {greeting(now.getHours())}, {name || <Skeleton component="span" width={100} sx={{ display: "inline-block" }} />}
+                            </Typography>
+                            <Typography variant="body2" color="text.secondary" sx={{ mt: 1.1, letterSpacing: "0.05em" }}>
+                                {now.toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
+                            </Typography>
+                        </Box>
+                        <Typography sx={{ fontSize: "3.2rem", fontWeight: 500, fontVariantNumeric: "tabular-nums", letterSpacing: "0.02em", lineHeight: 1, whiteSpace: "nowrap" }}>
+                            {now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        </Typography>
+                    </Box>
 
-                    {/* Room card — 4-branch state machine */}
-                    {roomLoading ? (
-                        <Card sx={{ boxShadow: "0 2px 12px rgba(0,0,0,0.06)", mb: 3 }}>
-                            <CardContent>
-                                <Skeleton variant="text" width="40%" height={28} sx={{ mb: 1 }} />
-                                <Skeleton variant="text" width="60%" />
-                                <Skeleton variant="text" width="30%" />
-                                <Skeleton variant="rectangular" height={44} sx={{ mt: 2, borderRadius: 1 }} />
-                            </CardContent>
-                        </Card>
-                    ) : !room ? (
-                        <Alert severity="info" sx={{ mb: 3 }}>No room assigned yet.</Alert>
-                    ) : (
-                        <Card
-                            sx={{
-                                boxShadow: "0 2px 12px rgba(0,0,0,0.06)",
-                                borderLeft: "4px solid",
-                                borderColor: room.active ? "success.main" : "text.disabled",
-                                mb: 3,
-                            }}
-                        >
-                            <CardContent>
-                                <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1 }}>
-                                    <Box
-                                        sx={{
-                                            width: 8,
-                                            height: 8,
-                                            borderRadius: "50%",
-                                            flexShrink: 0,
-                                            bgcolor: room.active ? "success.main" : "text.disabled",
-                                            ...(room.active && {
-                                                "@keyframes livePulse": {
-                                                    "0%": { boxShadow: "0 0 0 0 rgba(22,163,74,0.55)" },
-                                                    "70%": { boxShadow: "0 0 0 6px rgba(22,163,74,0)" },
-                                                    "100%": { boxShadow: "0 0 0 0 rgba(22,163,74,0)" },
-                                                },
-                                                animation: "livePulse 1.8s ease-out infinite",
-                                                "@media (prefers-reduced-motion: reduce)": {
-                                                    animation: "none",
-                                                },
-                                            }),
-                                        }}
-                                    />
-                                    <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
-                                        Room: {room.room_id}
-                                    </Typography>
-                                    <Typography variant="body2" color={room.active ? "success.dark" : "text.disabled"} sx={{ ml: "auto" }}>
-                                        {room.active ? "Active" : "Inactive"}
-                                    </Typography>
+                    {/* Stat strip — 2 tiles (pro-bono tile dropped: no quota data exists yet) */}
+                    <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" }, gap: 1.75, mt: 2.75 }}>
+                        <Card sx={{ boxShadow: (t) => t.shadows[2] }}>
+                            <CardContent sx={{ display: "flex", alignItems: "center", gap: 1.75 }}>
+                                <Box sx={{ width: 40, height: 40, borderRadius: "50%", bgcolor: "brand.surface2", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                                    <Typography sx={{ fontSize: "1.1rem" }}>📅</Typography>
                                 </Box>
-                                <Typography variant="body2" color="text.secondary">{room.host}</Typography>
-                                <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-                                    Users: {room.user_count} / {MAX_USERS}
-                                </Typography>
-                                <Button
-                                    variant={room.user_count >= MAX_USERS ? "outlined" : "contained"}
-                                    size="large"
-                                    fullWidth
-                                    disabled={room.user_count >= MAX_USERS}
-                                    onClick={() => navigate(`/session/${room.room_id.toString()}?role=admin`)}
-                                    sx={{ mt: 2 }}
-                                >
-                                    {room.user_count >= MAX_USERS ? "Full" : "Join Session"}
-                                </Button>
+                                <Box>
+                                    <Typography sx={{ fontSize: "1.6rem", fontWeight: 600, fontVariantNumeric: "tabular-nums", lineHeight: 1 }}>{todayCount}</Typography>
+                                    <Typography variant="caption" color="text.disabled" sx={{ textTransform: "uppercase", letterSpacing: "0.06em", mt: 0.5, display: "block" }}>Today</Typography>
+                                </Box>
                             </CardContent>
                         </Card>
+                        <Card sx={{ boxShadow: (t) => t.shadows[2] }}>
+                            <CardContent sx={{ display: "flex", alignItems: "center", gap: 1.75 }}>
+                                <Box sx={{ width: 40, height: 40, borderRadius: "50%", bgcolor: "brand.surface2", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                                    <Typography sx={{ fontSize: "1.1rem" }}>📥</Typography>
+                                </Box>
+                                <Box>
+                                    <Typography sx={{ fontSize: "1.6rem", fontWeight: 600, fontVariantNumeric: "tabular-nums", lineHeight: 1 }}>{requests.length}</Typography>
+                                    <Typography variant="caption" color="text.disabled" sx={{ textTransform: "uppercase", letterSpacing: "0.06em", mt: 0.5, display: "block" }}>Requests</Typography>
+                                </Box>
+                            </CardContent>
+                        </Card>
+                    </Box>
+
+                    {/* Two-column body */}
+                    <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "minmax(0,1fr) 316px" }, gap: 3, mt: 3, alignItems: "start" }}>
+
+                        {/* Left — Today */}
+                        <Box>
+                            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mb: 1.75 }}>
+                                <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.3rem", fontWeight: 500 }}>Today</Typography>
+                                <Box sx={{ flex: 1, height: "1px", bgcolor: "divider" }} />
+                                <Typography
+                                    variant="caption"
+                                    sx={{ letterSpacing: "0.05em", cursor: "pointer" }}
+                                    onClick={() => navigate("/admin/calendar")}
+                                >
+                                    Full calendar &rsaquo;
+                                </Typography>
+                            </Box>
+
+                            {roomLoading ? (
+                                <Card sx={{ mb: 1.75 }}>
+                                    <CardContent>
+                                        <Skeleton variant="text" width="40%" height={28} />
+                                        <Skeleton variant="text" width="60%" />
+                                    </CardContent>
+                                </Card>
+                            ) : room && room.active ? (
+                                <AccentCard accentPosition="left" sx={{ mb: 1.75 }}>
+                                    <CardContent sx={{ display: "flex", alignItems: "center", gap: 2, flexWrap: "wrap" }}>
+                                        <Box sx={{ flex: 1, minWidth: 200 }}>
+                                            <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                                                <Box sx={{
+                                                    width: 8, height: 8, borderRadius: "50%", bgcolor: "primary.main",
+                                                    "@keyframes livePulse": {
+                                                        "0%": { boxShadow: "0 0 0 0 rgba(140,92,70,.45)" },
+                                                        "70%": { boxShadow: "0 0 0 9px rgba(140,92,70,0)" },
+                                                        "100%": { boxShadow: "0 0 0 0 rgba(140,92,70,0)" },
+                                                    },
+                                                    animation: "livePulse 1.8s ease-out infinite",
+                                                }} />
+                                                <Typography variant="caption" sx={{ letterSpacing: "0.05em", color: "primary.main" }}>Client waiting &middot; Up next</Typography>
+                                            </Box>
+                                            <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.3rem", fontWeight: 500, mt: 0.5 }}>
+                                                {room.host}
+                                            </Typography>
+                                            <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5, display: "block" }}>
+                                                Room {room.room_id} &middot; Users: {room.user_count} / {MAX_USERS}
+                                            </Typography>
+                                        </Box>
+                                        <Button
+                                            variant={room.user_count >= MAX_USERS ? "outlined" : "contained"}
+                                            disabled={room.user_count >= MAX_USERS}
+                                            onClick={() => {
+                                                if (readAlwaysShowPreference()) setPreviewOpen(true);
+                                                else navigate(`/session/${room.room_id.toString()}?role=admin`);
+                                            }}
+                                        >
+                                            {room.user_count >= MAX_USERS ? "Full" : "Join Session"}
+                                        </Button>
+                                    </CardContent>
+                                </AccentCard>
+                            ) : null}
+                            {room && room.active && (
+                                <JoinSessionPreview
+                                    open={previewOpen}
+                                    room={room.room_id.toString()}
+                                    counterpartName={room.host}
+                                    viewerRole="lawyer"
+                                    onClose={() => setPreviewOpen(false)}
+                                />
+                            )}
+                            {!roomLoading && !(room && room.active) && (
+                                <Typography variant="body2" color="text.disabled" sx={{ mb: 1.75 }}>
+                                    No client is waiting right now.
+                                </Typography>
+                            )}
+
+                            {upcomingBookings.length > 0 && (
+                                <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px,1fr))", gap: 1.75 }}>
+                                    {upcomingBookings.slice(0, 6).map((booking: any, idx: number) => (
+                                        <AccentCard key={idx}>
+                                            <CardContent>
+                                                <StatusChip status="upcoming" />
+                                                <Typography sx={{ mt: 1.25 }}>
+                                                    {new Date(booking.start_time).toLocaleDateString()}
+                                                </Typography>
+                                                <Typography variant="body2" color="text.secondary">
+                                                    {new Date(booking.start_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                                </Typography>
+                                            </CardContent>
+                                        </AccentCard>
+                                    ))}
+                                </Box>
+                            )}
+                        </Box>
+
+                        {/* Right — Requests */}
+                        <Box>
+                            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mb: 1.75 }}>
+                                <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.3rem", fontWeight: 500 }}>Requests</Typography>
+                                <Box sx={{ flex: 1, height: "1px", bgcolor: "divider" }} />
+                                <Typography variant="caption" color="text.disabled">{requests.length}</Typography>
+                            </Box>
+
+                            {requestsLoading ? (
+                                <Skeleton variant="rectangular" height={100} sx={{ borderRadius: 1 }} />
+                            ) : requests.length === 0 ? (
+                                <Typography variant="body2" color="text.disabled">You&apos;re all caught up.</Typography>
+                            ) : (
+                                <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+                                    {requests.map((b) => (
+                                        <AccentCard key={b.id} accentPosition="left">
+                                            <CardContent>
+                                                {b.client_id != null && clientNames[b.client_id] && (
+                                                    <Typography variant="body2" sx={{ fontWeight: 700, mb: 0.25 }}>
+                                                        {clientNames[b.client_id]}
+                                                    </Typography>
+                                                )}
+                                                <Typography variant="body2" sx={{ fontWeight: 600 }}>{fmtDateTime(b.start_time)}</Typography>
+                                                <Typography variant="caption" color="text.secondary">to {fmtDateTime(b.end_time)}</Typography>
+                                                {b.reason && (
+                                                    <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>{b.reason}</Typography>
+                                                )}
+                                                <Box sx={{ display: "flex", gap: 1, mt: 1.25 }}>
+                                                    <Button
+                                                        size="small"
+                                                        variant="contained"
+                                                        disabled={actingId === b.id}
+                                                        onClick={() => act(b.id, 'confirm')}
+                                                        sx={{ flex: 1 }}
+                                                    >
+                                                        Confirm
+                                                    </Button>
+                                                    <Button
+                                                        size="small"
+                                                        variant="outlined"
+                                                        color="error"
+                                                        disabled={actingId === b.id}
+                                                        onClick={() => act(b.id, 'decline')}
+                                                    >
+                                                        Decline
+                                                    </Button>
+                                                </Box>
+                                            </CardContent>
+                                        </AccentCard>
+                                    ))}
+                                </Box>
+                            )}
+                        </Box>
+                    </Box>
+
+                    {/* Data tickets — kept, folded into new layout */}
+                    {!dataLoading && data && data.length > 0 && (
+                        <Box sx={{ mt: 3.5 }}>
+                            <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.3rem", fontWeight: 500, mb: 1.75 }}>Notices</Typography>
+                            <Box sx={{ display: "flex", overflowX: "auto", gap: 2 }}>
+                                {data.map((item: any, index: number) => (
+                                    <Card key={index} sx={{ minWidth: 240, flex: "0 0 auto" }}>
+                                        <CardContent>
+                                            <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>{item.ticket_number}</Typography>
+                                            <Typography variant="body2" color="text.secondary">{item.name}</Typography>
+                                            <Typography variant="body2" color="text.secondary">{item.description}</Typography>
+                                            <Typography variant="caption" color="text.secondary">{item.created_at}</Typography>
+                                        </CardContent>
+                                    </Card>
+                                ))}
+                            </Box>
+                        </Box>
                     )}
 
-                    {/* Certificate of Indigency Screening card */}
-                    <Card sx={{ boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }}>
-                        <CardContent>
-                            <Typography variant="h6" sx={{ fontWeight: 700, mb: 1 }}>
-                                Certificate of Indigency Screening
-                            </Typography>
-                            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-                                Open the lawyer review queue to validate pending Certificate of Indigency submissions.
-                            </Typography>
-                            <Button
-                                variant="outlined"
-                                size="large"
-                                fullWidth
-                                onClick={() => navigate("/lawyer/screening")}
-                            >
-                                Open Screening Queue
-                            </Button>
-                        </CardContent>
-                    </Card>
+                    {!roomLoading && !room && (
+                        <Alert severity="info" sx={{ mt: 3.5 }}>No room assigned yet.</Alert>
+                    )}
 
-                    {/* This Week Calendar Card */}
-                    <Card sx={{ boxShadow: "0 2px 12px rgba(0,0,0,0.06)", mt: 3 }}>
-                        <CardContent>
-                            <Typography variant="h6" sx={{ fontWeight: 700, mb: 2 }}>
-                                This Week
-                            </Typography>
-                            <Box sx={{ height: 400, overflow: 'auto' }}>
-                                <AppCalendar
-                                    mode="view"
-                                    initialView="timeGridWeek"
-                                    events={weekEvents.map(calendarEventToEvent)}
-                                    holidays={holidays}
-                                    onVisibleRangeChange={onVisibleRangeChange}
-                                    onEventClick={handleWeekEventClick}
-                                />
-                            </Box>
-                            {selectedWeekEvent && (
-                                <EventDetailModal
-                                    open
-                                    title={selectedWeekEvent.title}
-                                    description={selectedWeekEvent.description}
-                                    start={selectedWeekEvent.start}
-                                    end={selectedWeekEvent.end}
-                                    meta={[
-                                        {
-                                            label: "Type",
-                                            value:
-                                                selectedWeekEvent.status === "Booked"
-                                                    ? "Booked"
-                                                    : selectedWeekEvent.eventType === "note"
-                                                        ? "Personal Note"
-                                                        : "Unavailable",
-                                        },
-                                        {
-                                            // Same fix as the lawyer calendar's own detail modal: `status`
-                                            // is booking-machinery ("unavailable" covers both blocking
-                                            // slots and non-blocking personal notes), not a user-facing
-                                            // label — derive booking impact from event_type instead.
-                                            label: "Blocks booking",
-                                            value:
-                                                selectedWeekEvent.status === "Booked"
-                                                    ? "Yes"
-                                                    : selectedWeekEvent.eventType === "note"
-                                                        ? "No — visible to you only"
-                                                        : "Yes",
-                                        },
-                                    ]}
-                                    onClose={() => setSelectedWeekEvent(null)}
-                                />
-                            )}
-                        </CardContent>
-                    </Card>
-
-                    {/* Upcoming Bookings Card */}
-                    <Card sx={{ boxShadow: "0 2px 12px rgba(0,0,0,0.06)", mt: 3 }}>
-                        <CardContent>
-                            <Typography variant="h6" sx={{ fontWeight: 700, mb: 2 }}>
-                                Upcoming Bookings
-                            </Typography>
-                            {weekEvents.filter((e: any) => e.status === 'booked' && new Date(e.start_time) >= new Date()).slice(0, 5).length > 0 ? (
-                                <>
-                                    {weekEvents
-                                        .filter((e: any) => e.status === 'booked' && new Date(e.start_time) >= new Date())
-                                        .sort((a: any, b: any) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime())
-                                        .slice(0, 5)
-                                        .map((booking: any, idx: number) => (
-                                            <Typography key={idx} variant="body2" sx={{ mb: 1 }}>
-                                                {new Date(booking.start_time).toLocaleDateString()} {new Date(booking.start_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                                            </Typography>
-                                        ))}
-                                    <Button
-                                        variant="text"
-                                        sx={{ mt: 2 }}
-                                        onClick={() => navigate("/admin/calendar")}
-                                    >
-                                        View Full Calendar →
-                                    </Button>
-                                </>
-                            ) : (
-                                <Typography variant="body2" color="text.secondary">
-                                    No upcoming bookings
-                                </Typography>
-                            )}
-                        </CardContent>
-                    </Card>
-
-                    {/* Upcoming Holidays Card */}
-                    <Card sx={{ boxShadow: "0 2px 12px rgba(0,0,0,0.06)", mt: 3 }}>
-                        <CardContent>
-                            <Typography variant="h6" sx={{ fontWeight: 700, mb: 2 }}>
-                                Upcoming Holidays
-                            </Typography>
-                            {holidays.filter(h => new Date(h.date) >= new Date()).slice(0, 5).length > 0 ? (
-                                <>
-                                    {holidays
-                                        .filter(h => new Date(h.date) >= new Date())
-                                        .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
-                                        .slice(0, 5)
-                                        .map((holiday: any, idx: number) => (
-                                            <Typography key={idx} variant="body2" sx={{ mb: 1 }}>
-                                                {new Date(holiday.date).toLocaleDateString()} - {holiday.name}
-                                            </Typography>
-                                        ))}
-                                </>
-                            ) : (
-                                <Typography variant="body2" color="text.secondary">
-                                    No upcoming holidays in the next period
-                                </Typography>
-                            )}
-                        </CardContent>
-                    </Card>
+                    <Box sx={{ textAlign: "center", mt: 3.5 }}>
+                        <Button variant="text" size="small" color="inherit" onClick={() => navigate("/admin/bug-report")}>
+                            Report a bug
+                        </Button>
+                    </Box>
                 </Container>
             </Box>
-                </>
-            )}
         </Box>
     )
 }

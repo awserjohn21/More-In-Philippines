@@ -1,0 +1,630 @@
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useParams, useLocation, useNavigate } from 'react-router-dom';
+import {
+  Box,
+  Card,
+  Paper,
+  Typography,
+  Button,
+  TextField,
+  Avatar,
+  IconButton,
+  CircularProgress,
+  Alert,
+} from '@mui/material';
+import CloseIcon from '@mui/icons-material/Close';
+import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
+import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutlined';
+import SendIcon from '@mui/icons-material/Send';
+import api from '../Utils/apiClient';
+import { getActiveAuthContext } from '../Utils/AuthContext';
+import { CHAT_TRANSPORT } from '../../config/api';
+import PaymentModal from './Calendar/PaymentModal';
+import {
+  readPendingPayment,
+  clearPendingPayment,
+  isPendingPaymentStale,
+  type PendingPayment,
+} from './Calendar/pendingPayment';
+import { DEFAULT_RELAYS } from '../Utils/NostrUtilsGlobal';
+import { useHolidays } from '../Calendar/useHolidays';
+import { detectUserCountry } from '../Calendar/timezone';
+import { useChat } from '../../hooks/useChat';
+import MiniCalendar from './Calendar/MiniCalendar';
+import type { UnavailableSlot, UnavailableSlotsWithNpub } from './Calendar/NostrCalendar';
+import { fetchLawyerNostrCalendarEvents } from './Calendar/NostrCalendar';
+import {
+  getAllSlotsForDate,
+  getAvailabilityIndicator,
+  type TimeSlot,
+} from './Calendar/bookingAvailability';
+
+interface DisplayChatMessage {
+  id: string;
+  content: string;
+  timestamp: number;
+  isMe: boolean;
+  status?: 'sending' | 'sent' | 'failed';
+  clientId?: string;
+}
+
+interface BookingLawyer {
+  id: string;
+  name: string;
+  npub?: string;
+  address?: string;
+  image?: string;
+}
+
+// Payment is not a step here: once a slot is chosen this page hands off to
+// PaymentModal, which owns every payment path (pro bono, Lightning, on-chain)
+// end to end. See the note on the component below for why.
+type Step = 'schedule' | 'payment' | 'success';
+
+/**
+ * Booking page (`/book/:lawyerId`) — a dedicated route, not a modal, per the
+ * reference design (centered card, no dashboard visible behind it) and the
+ * explicit "redirect to another page, not a mini tab" instruction. Reuses the
+ * same real availability data (bookingAvailability.ts, NostrCalendar) as
+ * Client/Calendar/calendar.tsx.
+ *
+ * PAYMENT: this page owns scheduling only. Once a slot is picked it hands off
+ * to `PaymentModal`, which owns pro bono, Lightning and on-chain end to end.
+ * It previously redrew that whole flow in this page's styling but replaced the
+ * logic with a bare `add_booked_slot` call — which created fully-confirmed
+ * bookings with nothing paid, on both the Bitcoin rails and the pro bono path
+ * (the code was collected but never validated). `add_booked_slot` performs no
+ * payment verification server-side; it is the record step, not the gate.
+ *
+ * Deliberately NOT re-styled into this page's design: the payment subsystem is
+ * actively developed upstream (17 commits in the last merge alone, spanning the
+ * paywall backend), so a second implementation here — however pretty — would
+ * drift from it and re-create exactly that class of bug. One engine, one owner.
+ *
+ * Also carries a real, pre-booking chat drawer (same `useChat`/`/api/chat`
+ * backend and encrypted-at-rest WebSocket as Client/Calendar/calendar.tsx and
+ * the Lawyer View's Messages tab — conversations aren't tied to a booking on
+ * the backend, so this works before any slot is ever picked). Opens via the
+ * header's chat icon, or automatically when navigated here with
+ * `state: { lawyer, openChat: true }` (the Dashboard's "Inquiry" button).
+ */
+export default function BookingPage() {
+  const { lawyerId } = useParams<{ lawyerId: string }>();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const lawyer = (location.state as { lawyer?: BookingLawyer } | null)?.lawyer;
+  const openChatOnLoad = Boolean((location.state as { openChat?: boolean } | null)?.openChat);
+  // A lawyer can also land here (booking a colleague via the Counsel tab) —
+  // exit destinations must match whichever role is actually signed in, and
+  // the "Pro Bono Code" option doesn't make sense lawyer-to-lawyer.
+  const isLawyerCaller = getActiveAuthContext() === 'lawyer';
+  const exitPath = isLawyerCaller ? '/admin/counsel' : '/home';
+  const doneCta = isLawyerCaller ? 'Back to Counsel' : 'View My Consultations';
+  const donePath = isLawyerCaller ? '/admin/counsel' : '/consultations';
+
+  const [step, setStep] = useState<Step>('schedule');
+  const [unavailableSlots, setUnavailableSlots] = useState<UnavailableSlot[]>([]);
+  const [slotsLoading, setSlotsLoading] = useState(true);
+  const [slotsError, setSlotsError] = useState<string | null>(null);
+  const { holidays } = useHolidays(detectUserCountry() ?? 'PH');
+
+  // Defaults to today so the time-slot list is populated immediately
+  // alongside the calendar, rather than staying empty until a date is
+  // clicked — unavailable slots still show, just struck through.
+  const [selectedDate, setSelectedDate] = useState<Date | null>(() => new Date());
+  const [selectedSlot, setSelectedSlot] = useState<TimeSlot | null>(null);
+  const [notes, setNotes] = useState('');
+
+  const [paymentOpen, setPaymentOpen] = useState(false);
+  // PaymentModal runs inline as this page's step 2, so the page header — not the
+  // modal — shows which payment sub-step is open. Fed by its onStepChange.
+  const [paymentEyebrow, setPaymentEyebrow] = useState<string | null>(null);
+  // A BTCPay checkout is a full cross-origin redirect, so an in-flight payment is
+  // recovered from localStorage rather than React state. Stale records (past the
+  // invoice/payment TTL) are dropped instead of reopening a dead checkout.
+  const [resumePayment, setResumePayment] = useState<PendingPayment | null>(null);
+
+  useEffect(() => {
+    if (!lawyerId) return;
+    const rec = readPendingPayment(lawyerId);
+    if (!rec) return;
+    if (isPendingPaymentStale(rec)) {
+      clearPendingPayment(lawyerId);
+      return;
+    }
+    setResumePayment(rec);
+    setStep('payment');
+    setPaymentOpen(true);
+  }, [lawyerId]);
+
+  // lawyerId (URL param) is the canonical id for API calls, matching the
+  // existing Client/Calendar/calendar.tsx pattern — location.state.lawyer is
+  // used only for display fields, and its npub is a fallback if the DB
+  // response's npub is somehow absent.
+  const fetchAvailability = useCallback(async () => {
+    if (!lawyerId) return;
+    setSlotsLoading(true);
+    setSlotsError(null);
+    try {
+      const response = await api.get(`/db_api/lawyer_unavailable_slots/${lawyerId}`);
+      const apiSlots = response.data as UnavailableSlotsWithNpub;
+      const npub = apiSlots.npub?.npub ?? lawyer?.npub;
+      const nostrSlots = npub
+        ? await fetchLawyerNostrCalendarEvents({
+            relays: DEFAULT_RELAYS,
+            lawyerPublicKey: npub,
+            lawyerId: +lawyerId,
+          }).catch(() => [] as UnavailableSlot[])
+        : [];
+      setUnavailableSlots([...(apiSlots.slots ?? []), ...nostrSlots]);
+    } catch (err) {
+      setSlotsError(err instanceof Error ? err.message : 'Failed to load availability');
+    } finally {
+      setSlotsLoading(false);
+    }
+  }, [lawyerId, lawyer?.npub]);
+
+  useEffect(() => {
+    fetchAvailability();
+  }, [fetchAvailability]);
+
+  // ---------------------- chat ----------------------
+  const [chatOpen, setChatOpen] = useState(openChatOnLoad);
+  const [customDM, setCustomDM] = useState('');
+  const [peerUserId, setPeerUserId] = useState<number | null>(null);
+  const chatMessagesRef = useRef<HTMLDivElement>(null);
+
+  const {
+    messages: liveMessages,
+    status: chatStatus,
+    sendMessage: sendChat,
+    retryMessage: retryChat,
+    resolvedPeerId,
+  } = useChat(chatOpen ? (lawyer?.npub ?? null) : null, peerUserId);
+  const loadingMessages = chatStatus === 'connecting';
+  const messages: DisplayChatMessage[] = useMemo(
+    () =>
+      liveMessages.map((m) => ({
+        id: String(m.id),
+        content: m.body,
+        timestamp: Math.floor(new Date(m.created_at).getTime() / 1000),
+        isMe: resolvedPeerId !== null ? m.sender_user_id !== resolvedPeerId : false,
+        status: m.status,
+        clientId: m.clientId,
+      })),
+    [liveMessages, resolvedPeerId]
+  );
+
+  useEffect(() => {
+    if (chatMessagesRef.current) {
+      chatMessagesRef.current.scrollTop = chatMessagesRef.current.scrollHeight;
+    }
+  }, [messages]);
+
+  // When the chat opens, resolve the lawyer's user id (to label messages) and
+  // mark the conversation read. Same pattern as Client/Calendar/calendar.tsx —
+  // history + realtime are handled by useChat itself.
+  useEffect(() => {
+    if (!chatOpen || !lawyer?.npub || CHAT_TRANSPORT === 'nostr') {
+      setPeerUserId(null);
+      return;
+    }
+    let isMounted = true;
+    (async () => {
+      try {
+        const resp = await api.get(`/api/chat/conversations/with/${lawyer.npub}`);
+        if (!isMounted) return;
+        const convId = resp.data?.conversation_id;
+        setPeerUserId(resp.data?.peer_user_id ?? null);
+        if (convId) {
+          api.post(`/api/chat/conversations/${convId}/read`, {}).catch(() => {});
+        }
+      } catch (err) {
+        console.error('Failed to open conversation:', err);
+      }
+    })();
+    return () => {
+      isMounted = false;
+    };
+  }, [chatOpen, lawyer?.npub]);
+
+  const handleSendCustomDM = () => {
+    if (!lawyer?.npub || !customDM.trim()) return;
+    if (chatStatus === 'unavailable') return;
+    if (sendChat(customDM.trim())) {
+      setCustomDM('');
+    }
+  };
+
+  if (!lawyer) {
+    return (
+      <Box sx={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', p: 3 }}>
+        <Alert severity="warning" action={<Button onClick={() => navigate(exitPath)}>Back to Dashboard</Button>}>
+          No attorney selected. Please start booking again from the Dashboard.
+        </Alert>
+      </Box>
+    );
+  }
+
+  const allSlotsForSelectedDate = selectedDate
+    ? getAllSlotsForDate(selectedDate, unavailableSlots, holidays)
+    : [];
+
+  const bookingSummary = selectedDate && selectedSlot
+    ? `${lawyer.name} · Virtual · ${selectedDate.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })} · ${selectedSlot.display}`
+    : '';
+
+  /** Hands the chosen slot to PaymentModal, which owns every payment path and is
+   *  the only thing allowed to call add_booked_slot. */
+  const goToPayment = () => {
+    if (!selectedSlot) return;
+    setStep('payment');
+    setPaymentOpen(true);
+  };
+
+  const Header = (
+    <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 2, mb: 3 }}>
+      {/* Back leaves the booking flow entirely; the payment step has its own
+          in-flow back that returns to scheduling rather than exiting. */}
+      {step === 'schedule' && (
+        <IconButton onClick={() => navigate(exitPath)} aria-label="Back" sx={{ mt: 0.5 }}>
+          <ArrowBackIcon />
+        </IconButton>
+      )}
+      <Avatar src={lawyer.image || undefined} variant="rounded" sx={{ width: 64, height: 64 }}>
+        {lawyer.name.charAt(0).toUpperCase()}
+      </Avatar>
+      <Box sx={{ flex: 1 }}>
+        <Typography variant="overline" color="primary.main">
+          {step === 'schedule' && 'Step 1 of 2 · Schedule'}
+          {step === 'payment' && (paymentEyebrow ?? 'Step 2 of 2 · Payment')}
+          {step === 'success' && 'Booking Confirmed'}
+        </Typography>
+        <Typography variant="h5" sx={{ fontWeight: 600 }}>{lawyer.name}</Typography>
+        {lawyer.address && (
+          <Typography variant="body2" color="text.secondary">{lawyer.address}</Typography>
+        )}
+      </Box>
+      {lawyer.npub && (
+        <IconButton onClick={() => setChatOpen(true)} aria-label="Message this attorney">
+          <ChatBubbleOutlineIcon />
+        </IconButton>
+      )}
+      <IconButton onClick={() => navigate(exitPath)} aria-label="Close">
+        <CloseIcon />
+      </IconButton>
+    </Box>
+  );
+
+  return (
+    <Box sx={{ minHeight: '100vh', bgcolor: 'background.default', display: 'flex', justifyContent: 'center', py: 6, px: 2 }}>
+      <Card sx={{ maxWidth: step === 'schedule' ? 1200 : 900, width: '100%', p: { xs: 2, sm: 4 }, height: 'fit-content' }}>
+        {Header}
+
+        {step === 'schedule' && (
+          <Box>
+            {slotsLoading && (
+              <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
+                <CircularProgress size={28} />
+              </Box>
+            )}
+            {!slotsLoading && slotsError && <Alert severity="error">{slotsError}</Alert>}
+            {!slotsLoading && !slotsError && (
+              <Box
+                sx={{
+                  display: 'grid',
+                  gridTemplateColumns: '1fr',
+                  gap: 4,
+                  // Exact ~720px stack breakpoint per the Client-View brief's
+                  // mobile spec — not one of MUI's default breakpoints.
+                  '@media (min-width:720px)': { gridTemplateColumns: '1fr 1fr' },
+                }}
+              >
+                <Box>
+                  <Typography variant="overline" color="text.secondary">Select a date</Typography>
+                  <MiniCalendar
+                    selectedDate={selectedDate}
+                    getDayAvailability={(date: Date) => getAvailabilityIndicator(date, unavailableSlots, holidays)}
+                    onSelectDate={(date: Date) => {
+                      setSelectedDate(date);
+                      setSelectedSlot(null);
+                    }}
+                  />
+                </Box>
+                <Box>
+                  <Typography variant="overline" color="text.secondary">
+                    Select a time
+                  </Typography>
+                  {selectedDate && (
+                    <Box sx={{ mt: 1, mb: 2 }}>
+                      {allSlotsForSelectedDate.length === 0 ? (
+                        <Typography variant="body2" color="text.secondary">No open slots this day.</Typography>
+                      ) : (
+                        [
+                          { label: 'Morning', slots: allSlotsForSelectedDate.filter((s: TimeSlot) => s.startTime.getHours() < 12) },
+                          { label: 'Afternoon', slots: allSlotsForSelectedDate.filter((s: TimeSlot) => s.startTime.getHours() >= 12) },
+                        ]
+                          .filter((group) => group.slots.length > 0)
+                          .map((group) => (
+                            <Box key={group.label} sx={{ mb: 2 }}>
+                              <Typography
+                                variant="caption"
+                                color="text.secondary"
+                                sx={{ display: 'block', mb: 0.75, textTransform: 'uppercase', letterSpacing: '0.08em', fontWeight: 600 }}
+                              >
+                                {group.label}
+                              </Typography>
+                              <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1 }}>
+                                {group.slots.map((slot: TimeSlot) => {
+                                  const isSelected = selectedSlot?.id === slot.id;
+                                  const isTaken = !slot.available;
+                                  return (
+                                    <Button
+                                      key={slot.id}
+                                      size="small"
+                                      disabled={isTaken}
+                                      variant={isSelected ? 'contained' : 'outlined'}
+                                      onClick={() => setSelectedSlot(slot)}
+                                      sx={{
+                                        justifyContent: 'flex-start',
+                                        textDecoration: isTaken ? 'line-through' : 'none',
+                                      }}
+                                    >
+                                      {slot.display}
+                                    </Button>
+                                  );
+                                })}
+                              </Box>
+                            </Box>
+                          ))
+                      )}
+                    </Box>
+                  )}
+                  <Typography variant="overline" color="text.secondary">Notes for counsel — optional</Typography>
+                  <TextField
+                    placeholder="Briefly, what would you like to discuss?"
+                    multiline
+                    minRows={3}
+                    fullWidth
+                    sx={{ mt: 1 }}
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                  />
+                </Box>
+              </Box>
+            )}
+
+            <Box
+              sx={{
+                display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 1.5,
+                mt: 4, pt: 2, pb: 2, px: 2, mx: -2,
+                borderTop: '1px solid', borderColor: 'divider',
+                // Sticky footer on mobile (per the brief's mobile spec) so the
+                // Continue action stays reachable without scrolling past the
+                // calendar/slot list; reverts to a plain static bar at ~720px+.
+                position: 'sticky', bottom: 0, bgcolor: 'background.paper', zIndex: 1,
+                '@media (min-width:720px)': { position: 'static', bgcolor: 'transparent', px: 0, mx: 0, pb: 0 },
+              }}
+            >
+              <Typography variant="body2" color="text.secondary" sx={{ flex: 1, minWidth: 0 }}>
+                {selectedDate && selectedSlot ? bookingSummary : 'Choose a date and time'}
+              </Typography>
+              <Button
+                variant="contained"
+                disabled={!selectedDate || !selectedSlot}
+                endIcon={<ChevronRightIcon />}
+                onClick={goToPayment}
+                sx={{ flexShrink: 0 }}
+              >
+                Continue
+              </Button>
+            </Box>
+          </Box>
+        )}
+
+        {step === 'success' && (
+          <Box sx={{ textAlign: 'center', py: 3 }}>
+            <Typography variant="h6" sx={{ mb: 1 }}>Booking confirmed</Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
+              A receipt has been sent and your consultation is on the calendar.
+            </Typography>
+            <Button variant="contained" onClick={() => navigate(donePath)}>
+              {doneCta}
+            </Button>
+          </Box>
+        )}
+
+        {/* ── PAYMENT — step 2, inline in this card rather than an overlay ───
+            Owned entirely by PaymentModal: pro bono validation, Lightning, and
+            the on-chain BTCPay checkout, plus the resume-after-redirect path.
+            This page contributes the slot and nothing else — notably it never
+            calls add_booked_slot itself, since that endpoint does no payment
+            verification and must only be reached once payment is confirmed. */}
+        {step === 'payment' && lawyerId && (
+          <PaymentModal
+            embedded
+            isOpen={paymentOpen}
+            onClose={() => {
+              // Inline: closing means backing out to the schedule step, not
+              // dismissing a dialog over the page.
+              setPaymentOpen(false);
+              setResumePayment(null);
+              setPaymentEyebrow(null);
+              setStep('schedule');
+            }}
+            onStepChange={(s) =>
+              setPaymentEyebrow(
+                s === 'payment-choice' ? 'Step 2 of 2 · Choose booking method'
+                : s === 'btcpay-method' ? 'Pay in Bitcoin · Choose method'
+                : s === 'terms' ? 'Pay in Bitcoin · Review terms'
+                : s === 'probono-entry' ? 'Redeem Pro Bono Code'
+                : s === 'lightning' ? 'Pay in Bitcoin · Lightning'
+                : s === 'onchain-wait' ? 'Pay in Bitcoin · On-chain'
+                : s === 'slot-unavailable' ? 'Slot no longer available'
+                : s === 'error' ? 'Something went wrong'
+                : 'Booking Confirmed'
+              )
+            }
+            lawyerId={lawyerId}
+            lawyerNpub={lawyer.npub ?? null}
+            selectedDate={selectedDate}
+            timeSlotDisplay={selectedSlot?.display ?? ''}
+            slotStartTime={selectedSlot?.startTime ?? null}
+            slotEndTime={selectedSlot?.endTime ?? null}
+            resume={resumePayment}
+            onPaymentSuccess={async () => {
+              setStep('success');
+              // The slot list is now stale — the slot we just took reads as free.
+              await fetchAvailability();
+            }}
+            onSlotReleased={() => { void fetchAvailability(); }}
+          />
+        )}
+      </Card>
+
+      {/* ── CHAT DRAWER (slide-up, same real encrypted-at-rest backend as
+          Client/Calendar/calendar.tsx and the Lawyer View's Messages tab) ── */}
+      {lawyer.npub && (
+        <Paper
+          elevation={8}
+          sx={{
+            position: 'fixed',
+            bottom: chatOpen ? 0 : '-60vh',
+            left: { xs: '4%', md: '23%' },
+            width: { xs: '92%', md: 410 },
+            height: '54vh',
+            transition: 'bottom 0.35s ease',
+            display: 'flex',
+            flexDirection: 'column',
+            zIndex: 2000,
+            border: '1px solid',
+            borderColor: 'divider',
+            overflow: 'hidden',
+          }}
+        >
+          <Box
+            sx={{
+              px: 2,
+              py: 1.5,
+              borderBottom: '1px solid',
+              borderColor: 'divider',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+            }}
+          >
+            <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>{lawyer.name}</Typography>
+            <Button size="small" onClick={() => setChatOpen(false)}>Close</Button>
+          </Box>
+
+          <Box
+            ref={chatMessagesRef}
+            sx={{ flex: 1, overflowY: 'auto', px: 2, py: 1.5, display: 'flex', flexDirection: 'column', gap: 1 }}
+          >
+            {loadingMessages ? (
+              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
+                <CircularProgress size={24} />
+              </Box>
+            ) : (
+              <>
+                <Box
+                  sx={{
+                    alignSelf: 'flex-start',
+                    bgcolor: 'action.hover',
+                    color: 'text.primary',
+                    px: 2,
+                    py: 1.5,
+                    borderRadius: '20px 20px 20px 4px',
+                    maxWidth: '75%',
+                  }}
+                >
+                  <Typography variant="body2">
+                    Encrypted at rest — send a message to ask a question before you book.
+                  </Typography>
+                </Box>
+
+                {messages.map((msg) => (
+                  <Box
+                    key={msg.id}
+                    sx={{
+                      alignSelf: msg.isMe ? 'flex-end' : 'flex-start',
+                      bgcolor: msg.isMe ? 'primary.main' : 'action.hover',
+                      color: msg.isMe ? 'primary.contrastText' : 'text.primary',
+                      px: 2,
+                      py: 1.5,
+                      borderRadius: msg.isMe ? '20px 20px 4px 20px' : '20px 20px 20px 4px',
+                      maxWidth: '75%',
+                      wordBreak: 'break-word',
+                    }}
+                  >
+                    <Typography variant="body2">{msg.content}</Typography>
+                    <Typography
+                      variant="caption"
+                      sx={{ display: 'block', mt: 0.5, color: msg.isMe ? 'rgba(255,255,255,0.7)' : 'text.disabled' }}
+                    >
+                      {new Date(msg.timestamp * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+                    </Typography>
+                    {msg.status === 'sending' && (
+                      <Typography
+                        variant="caption"
+                        sx={{ display: 'block', mt: 0.25, fontStyle: 'italic', color: msg.isMe ? 'rgba(255,255,255,0.7)' : 'text.disabled' }}
+                      >
+                        Sending…
+                      </Typography>
+                    )}
+                    {msg.status === 'failed' && (
+                      <Typography
+                        variant="caption"
+                        onClick={() => msg.clientId && retryChat(msg.clientId)}
+                        sx={{ display: 'block', mt: 0.25, color: '#ffcdd2', cursor: 'pointer', textDecoration: 'underline' }}
+                      >
+                        Failed — tap to retry
+                      </Typography>
+                    )}
+                  </Box>
+                ))}
+              </>
+            )}
+          </Box>
+
+          {chatStatus === 'unavailable' && (
+            <Alert severity="info" sx={{ mx: 1.5, mt: 1 }}>
+              Encrypted chat isn't available here yet. It needs signing in with your private key
+              directly (extension / NIP-07 sign-in isn't supported), and — for the MLS transport —
+              a browser with WebAssembly support.
+            </Alert>
+          )}
+          <Box sx={{ px: 1.5, py: 1, borderTop: '1px solid', borderColor: 'divider', display: 'flex', alignItems: 'flex-end', gap: 1 }}>
+            <TextField
+              multiline
+              maxRows={3}
+              value={customDM}
+              onChange={(e) => setCustomDM(e.target.value)}
+              placeholder="Message this attorney…"
+              variant="outlined"
+              size="small"
+              fullWidth
+              disabled={chatStatus === 'unavailable'}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  handleSendCustomDM();
+                }
+              }}
+              sx={{ '& .MuiOutlinedInput-root': { borderRadius: 2, bgcolor: 'background.default' } }}
+            />
+            <IconButton
+              color="primary"
+              onClick={handleSendCustomDM}
+              disabled={!customDM.trim() || chatStatus === 'unavailable'}
+              sx={{ mb: 0.25 }}
+            >
+              <SendIcon />
+            </IconButton>
+          </Box>
+        </Paper>
+      )}
+    </Box>
+  );
+}

@@ -163,7 +163,7 @@ impl Handler<DeliverMessage> for ChatManager {
                     {
                         continue;
                     }
-                    let _ = entry.addr.do_send(ChatOut(msg.payload.clone()));
+                    entry.addr.do_send(ChatOut(msg.payload.clone()));
                     if uid == msg.recipient_user_id {
                         delivered_to_recipient = true;
                     }
@@ -490,7 +490,9 @@ pub async fn ws_dm(
         })?;
     if !allowed {
         warn!(user_id = claims.user_id, role = %claims.role, "[chat-ws] websocket rejected: chat access denied");
-        return Err(ApiError::Forbidden("You are not authorized to use chat.".to_string()));
+        return Err(ApiError::Forbidden(
+            "You are not authorized to use chat.".to_string(),
+        ));
     }
 
     let my_user_id = claims.user_id;

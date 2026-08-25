@@ -1,20 +1,20 @@
 import { useEffect, useState } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
     Box,
     Typography,
     Avatar,
     Tabs,
     Tab,
-    Button,
+    IconButton,
     Alert,
 } from "@mui/material";
+import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import ManageAccountsIcon from "@mui/icons-material/ManageAccounts";
 import RouterIcon from "@mui/icons-material/Router";
 import WalletIcon from "@mui/icons-material/Wallet";
 import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
 import DescriptionIcon from "@mui/icons-material/Description";
-import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import MilitaryTechIcon from "@mui/icons-material/MilitaryTech";
 
 import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal";
@@ -36,7 +36,9 @@ const tabSx = { textTransform: "none", fontWeight: 600, minHeight: 56 };
 function Profile() {
     const navigate = useNavigate();
     const location = useLocation();
-    const needsVerification = Boolean((location.state as any)?.openVerificationTab);
+    const needsVerification = Boolean(
+        (location.state as { openVerificationTab?: boolean } | null)?.openVerificationTab,
+    );
     const [activeTab, setActiveTab] = useState(needsVerification ? 5 : 0);
     const [npub, setNpub] = useState("");
     const [name, setName] = useState("");
@@ -114,8 +116,13 @@ function Profile() {
     const isRestrictedLawyer = needsVerification || isPendingLawyer || isRejectedLawyer;
 
     return (
-        <Box sx={{ minHeight: "100vh", bgcolor: "grey.50", py: 5 }}>
+        <Box sx={{ minHeight: "100vh", bgcolor: "background.default", py: 5 }}>
             <Box sx={{ maxWidth: 800, mx: "auto", px: { xs: 2, sm: 3 } }}>
+                {/* The persistent top bar handles tab navigation, but Profile is
+                    reachable from the avatar menu on any page — so it still needs a
+                    way back to wherever the user came from. main added the restricted
+                    -lawyer notice in this same slot; show that when it applies and fall
+                    back to the back affordance otherwise. */}
                 {isRestrictedLawyer ? (
                     <Alert severity={isRejectedLawyer ? "error" : "warning"} sx={{ mb: 2 }}>
                         {needsVerification &&
@@ -126,13 +133,9 @@ function Profile() {
                             `Your lawyer application was rejected.${rejectionFeedback ? ` Reason: ${rejectionFeedback}` : ""}`}
                     </Alert>
                 ) : (
-                    <Button
-                        startIcon={<ArrowBackIcon />}
-                        onClick={() => navigate("/home")}
-                        sx={{ mb: 2, textTransform: "none", fontWeight: 600 }}
-                    >
-                        Back to Home
-                    </Button>
+                    <IconButton onClick={() => navigate(-1)} aria-label="Back" sx={{ mb: 1 }}>
+                        <ArrowBackIcon />
+                    </IconButton>
                 )}
 
                 {/* Hero card */}
@@ -141,7 +144,7 @@ function Profile() {
                         bgcolor: "background.paper",
                         borderRadius: 3,
                         overflow: "hidden",
-                        boxShadow: "0 2px 12px rgba(0,0,0,0.06)",
+                        boxShadow: 3,
                         mb: 2,
                     }}
                 >
@@ -164,10 +167,10 @@ function Profile() {
                                 border: "4px solid",
                                 borderColor: "background.paper",
                                 mx: "auto",
-                                boxShadow: "0 2px 12px rgba(0,0,0,0.12)",
+                                boxShadow: 8,
                             }}
                         />
-                        <Typography variant="h6" sx={{ fontWeight: 700, mt: 1 }}>
+                        <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: "1.5rem", mt: 1 }}>
                             {name || "Loading…"}
                         </Typography>
                         {truncatedNpub && (
@@ -187,7 +190,7 @@ function Profile() {
                     sx={{
                         bgcolor: "background.paper",
                         borderRadius: 3,
-                        boxShadow: "0 2px 12px rgba(0,0,0,0.06)",
+                        boxShadow: 3,
                     }}
                 >
                     <Tabs

@@ -6,6 +6,13 @@ import AccountCreation from '../../components/Admin/Auth/signup/accountCreation'
 import { useAffidavitState, useIdState } from '../../components/States/AuthStates';
 import { publishMetadata } from '../../components/Utils/NostrUtilsMan';
 
+// Every test here drives the full details phase through userEvent (typing plus an
+// MUI Autocomplete selection), which runs comfortably under a second in isolation
+// but crosses jest's 5s default when the suite runs in parallel with the rest.
+// Same genuine-timeout-not-flake situation already diagnosed for lawyers.near-you;
+// raising it here rather than globally keeps a real hang elsewhere still visible.
+jest.setTimeout(20000);
+
 jest.mock('../../components/Utils/apiClient', () => ({
   __esModule: true,
   default: {
@@ -89,7 +96,8 @@ describe('AccountCreation — details phase', () => {
     useAffidavitState.setState({
       formData: {
         npub: '', submissionId: null, fullName: '', country: '', address: '',
-        idCardImage: '', lawyerRegistryWebsite: '', generatedPdfBlob: null, uploadedAffidavit: '',
+        idCardImage: '', lawyerRegistryWebsite: '', verifiedRegistryUrl: '',
+        generatedPdfBlob: null, uploadedAffidavit: '', affidavitKey: '', idCardKey: '',
       },
     });
     useIdState.setState({ formData: { id: '', liveCheckPhoto: '' } });
@@ -121,7 +129,8 @@ describe('AccountCreation — key generation and terminal screen', () => {
     useAffidavitState.setState({
       formData: {
         npub: '', submissionId: null, fullName: '', country: '', address: '',
-        idCardImage: '', lawyerRegistryWebsite: '', generatedPdfBlob: null, uploadedAffidavit: '',
+        idCardImage: '', lawyerRegistryWebsite: '', verifiedRegistryUrl: '',
+        generatedPdfBlob: null, uploadedAffidavit: '', affidavitKey: '', idCardKey: '',
       },
     });
     useIdState.setState({ formData: { id: '', liveCheckPhoto: '' } });

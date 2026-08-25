@@ -12,6 +12,22 @@ Object.defineProperty(globalThis, 'TextDecoder', {
   value: TextDecoder,
 });
 
+// jsdom has no Web Audio worklet API, and @sapphi-red/web-noise-suppressor
+// subclasses AudioWorkletNode at module scope — so merely importing anything
+// that reaches NoiseSuppression.ts (SessionPage -> DeviceSettingsDialog) threw
+// before a single test ran. A bare stub is enough: no test drives real audio
+// processing, and browsers supply the real class in production.
+if (typeof (globalThis as { AudioWorkletNode?: unknown }).AudioWorkletNode !== 'function') {
+  Object.defineProperty(globalThis, 'AudioWorkletNode', {
+    writable: true,
+    value: class AudioWorkletNode {
+      port = { postMessage: () => {}, onmessage: null };
+      connect() { return this; }
+      disconnect() {}
+    },
+  });
+}
+
 // jsdom doesn't expose structuredClone even though Node does; fake-indexeddb
 // (used to test the IndexedDB chat cache) needs it to clone stored values.
 // Our cached values are plain JSON-safe objects, so a JSON round-trip is a

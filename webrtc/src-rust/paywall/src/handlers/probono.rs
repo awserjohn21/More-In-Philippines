@@ -335,9 +335,7 @@ pub async fn use_monthly_probono_code(
         .get("code_id")
         .and_then(|v| v.as_i64())
         .map(|v| v as i32);
-    let booking_id = req
-        .get("booking_id")
-        .and_then(|v| v.as_i64());
+    let booking_id = req.get("booking_id").and_then(|v| v.as_i64());
 
     let code_id = match code_id {
         Some(c) => c,
@@ -367,12 +365,11 @@ pub async fn use_monthly_probono_code(
     // or someone else's booking_id, since `lawyer_time_slots` is never checked here
     // otherwise. `lawyer_time_slots.id` is bigint; the caller sends it as a JSON number.
     if let Some(booking_id) = booking_id {
-        let booking = sqlx::query(
-            "SELECT client_id, lawyer_id FROM lawyer_time_slots WHERE id = $1",
-        )
-        .bind(booking_id)
-        .fetch_optional(&db.pool)
-        .await;
+        let booking =
+            sqlx::query("SELECT client_id, lawyer_id FROM lawyer_time_slots WHERE id = $1")
+                .bind(booking_id)
+                .fetch_optional(&db.pool)
+                .await;
 
         match booking {
             Ok(Some(row)) => {

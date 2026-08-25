@@ -1,15 +1,17 @@
 use actix_web::{web, HttpRequest, HttpResponse, Responder};
+
 use crate::components::authentication::calendar_task_guard::{
     authorize_calendar_event_edit, validate_assignee_is_paralegal, CalendarEventOwnership,
 };
 use crate::components::authentication::global_auth::{check_auth_bearer, claims_from_req};
 use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
-use crate::components::structs::auth::{LawyerInfo, LawyerWithSpecialization, UserInfo};
+use crate::components::structs::auth::{Claims, LawyerInfo, LawyerWithSpecialization, UserInfo};
 use crate::components::structs::database::{
-    AdminCalendarEvent, AdminCalendarEventsQuery, LawyerNpub, LawyerTimeSlot,
-    LawyerTimeSlotWithNpub, NewAdminEventRequest, NewBookedSlot, NewTaskAssignmentRequest,
-    NewUnavailableSlot, ProBonoDocs, RoomInfo, TaskStatusUpdateRequest, UpdateSlotRequest,
+    AdminCalendarEvent, AdminCalendarEventsQuery, ClientBookingWithLawyerNpub, LawyerNpub,
+    LawyerTimeSlot, LawyerTimeSlotWithClientNpub, LawyerTimeSlotWithNpub, NewAdminEventRequest,
+    NewBookedSlot, NewTaskAssignmentRequest, NewUnavailableSlot, ProBonoDocs, RoomInfo,
+    TaskStatusUpdateRequest, UpdateSlotRequest,
 };
 // use crate::components::authentication::global_auth::check_auth;
 
@@ -194,7 +196,7 @@ pub async fn log_location(body: web::Json<LocationLog>) -> impl Responder {
 /// Placeholder: returns "API test endpoint". Used for lawyer calendar; Bearer required.
 pub async fn get_lawyer_calendar(
     req: HttpRequest,
-    pool: web::Data<sqlx::PgPool>,
+    _pool: web::Data<sqlx::PgPool>,
 ) -> Result<HttpResponse, ApiError> {
     let _claims = check_auth_bearer(&req)?;
 
@@ -622,11 +624,7 @@ pub async fn add_unavailable_slot(
     let owner_user_id = i64::from(claims.user_id);
 
     // Validate and default event_type
-    let event_type = slot
-        .event_type
-        .as_ref()
-        .map(|s| s.as_str())
-        .unwrap_or("unavailable");
+    let event_type = slot.event_type.as_deref().unwrap_or("unavailable");
     if !matches!(event_type, "unavailable" | "note") {
         return Err(ApiError::BadRequest(
             "Invalid event_type. Must be 'unavailable' or 'note'.".into(),
@@ -694,67 +692,68 @@ pub async fn add_booked_slot(
     // Authoritative confirmation: derive payment_tier/lightning_payment_hash from a paid,
     // owned invoice row — never from the request body. No invoice_id (the pro-bono path)
     // means no tier is trusted at all, so it always lands attorney_confirmed = false.
-    let (payment_tier, lightning_payment_hash): (Option<String>, Option<String>) =
-        match slot.invoice_id {
-            Some(invoice_id) => {
-                let invoice = sqlx::query!(
-                    "SELECT lawyer_id, client_id, paid, payment_tier, lawyer_payment_hash
+    let (payment_tier, lightning_payment_hash): (Option<String>, Option<String>) = match slot
+        .invoice_id
+    {
+        Some(invoice_id) => {
+            let invoice = sqlx::query!(
+                "SELECT lawyer_id, client_id, paid, payment_tier, lawyer_payment_hash
                      FROM invoices WHERE id = $1",
+                invoice_id
+            )
+            .fetch_optional(pool.get_ref())
+            .await
+            .map_err(|e| {
+                error!(error = ?e, "failed to look up invoice");
+                ApiError::Db(e)
+            })?
+            .ok_or_else(|| ApiError::NotFound("Invoice not found".into()))?;
+
+            if invoice.lawyer_id != slot.lawyer_id {
+                return Err(ApiError::Forbidden(
+                    "Invoice does not belong to this lawyer".into(),
+                ));
+            }
+            if invoice.client_id != Some(client_id) {
+                return Err(ApiError::Forbidden(
+                    "Invoice does not belong to this caller".into(),
+                ));
+            }
+            // The lud16_manual_confirm screenshot-proof sub-path never sets invoices.paid —
+            // there's no automated verification for it, only the lawyer's own review of the
+            // uploaded screenshot. A payment_proof_key on the request is that proof, so it
+            // stands in for the paid check instead of requiring it.
+            if slot.payment_proof_key.is_none() && !invoice.paid.unwrap_or(false) {
+                return Err(ApiError::BadRequest("Invoice has not been paid".into()));
+            }
+
+            // A proof key alongside any OTHER tier means the client didn't actually use
+            // that tier's auto-verified path (e.g. lud21_direct) — they paid via the
+            // external-zap page instead, which settles outside MIL - Online entirely.
+            // lud16_manual_confirm's own screenshot-upload alternative is exempted: that
+            // tier is already an accurate label for it. Relabel so invoices.payment_tier
+            // reflects what actually happened, not just what the invoice could have done.
+            let payment_tier = if slot.payment_proof_key.is_some()
+                && invoice.payment_tier.as_deref() != Some("lud16_manual_confirm")
+            {
+                if let Err(e) = sqlx::query!(
+                    "UPDATE invoices SET payment_tier = 'external_zap_only' WHERE id = $1",
                     invoice_id
                 )
-                .fetch_optional(pool.get_ref())
+                .execute(pool.get_ref())
                 .await
-                .map_err(|e| {
-                    error!(error = ?e, "failed to look up invoice");
-                    ApiError::Db(e)
-                })?
-                .ok_or_else(|| ApiError::NotFound("Invoice not found".into()))?;
-
-                if invoice.lawyer_id != slot.lawyer_id as i32 {
-                    return Err(ApiError::Forbidden(
-                        "Invoice does not belong to this lawyer".into(),
-                    ));
-                }
-                if invoice.client_id != Some(client_id) {
-                    return Err(ApiError::Forbidden(
-                        "Invoice does not belong to this caller".into(),
-                    ));
-                }
-                // The lud16_manual_confirm screenshot-proof sub-path never sets invoices.paid —
-                // there's no automated verification for it, only the lawyer's own review of the
-                // uploaded screenshot. A payment_proof_key on the request is that proof, so it
-                // stands in for the paid check instead of requiring it.
-                if slot.payment_proof_key.is_none() && !invoice.paid.unwrap_or(false) {
-                    return Err(ApiError::BadRequest("Invoice has not been paid".into()));
-                }
-
-                // A proof key alongside any OTHER tier means the client didn't actually use
-                // that tier's auto-verified path (e.g. lud21_direct) — they paid via the
-                // external-zap page instead, which settles outside MIL - Online entirely.
-                // lud16_manual_confirm's own screenshot-upload alternative is exempted: that
-                // tier is already an accurate label for it. Relabel so invoices.payment_tier
-                // reflects what actually happened, not just what the invoice could have done.
-                let payment_tier = if slot.payment_proof_key.is_some()
-                    && invoice.payment_tier.as_deref() != Some("lud16_manual_confirm")
                 {
-                    if let Err(e) = sqlx::query!(
-                        "UPDATE invoices SET payment_tier = 'external_zap_only' WHERE id = $1",
-                        invoice_id
-                    )
-                    .execute(pool.get_ref())
-                    .await
-                    {
-                        error!(error = ?e, "failed to relabel invoice payment_tier to external_zap_only");
-                    }
-                    Some("external_zap_only".to_string())
-                } else {
-                    invoice.payment_tier
-                };
+                    error!(error = ?e, "failed to relabel invoice payment_tier to external_zap_only");
+                }
+                Some("external_zap_only".to_string())
+            } else {
+                invoice.payment_tier
+            };
 
-                (payment_tier, invoice.lawyer_payment_hash)
-            }
-            None => (None, None),
-        };
+            (payment_tier, invoice.lawyer_payment_hash)
+        }
+        None => (None, None),
+    };
 
     // Allowlist, not a blocklist: only tiers the server independently verified itself
     // land as attorney_confirmed = true. Everything else — including a missing tier —
@@ -772,7 +771,6 @@ pub async fn add_booked_slot(
                 | Some("lawyer_btcpay_lightning_fallback")
                 | Some("lawyer_onchain_fallback")
         );
-
 
     let mut tx = pool.begin().await.map_err(|e| {
         error!(error = ?e, "failed to begin booking tx");
@@ -936,6 +934,40 @@ pub async fn get_user_bookings_from_a_lawyer(
     Ok(HttpResponse::Ok().json(slots))
 }
 
+/// Every booking belonging to the authenticated client, across all lawyers.
+///
+/// The existing client route (`get_my_bookings/{lawyer_id}`) is scoped to a single
+/// lawyer, which suits the per-lawyer calendar but can't back a "my consultations"
+/// list. `client_id` is bound from the caller's claims, never from the path, so a
+/// client can only ever read their own bookings.
+pub async fn get_my_client_bookings(
+    claims: Claims,
+    pool: web::Data<sqlx::PgPool>,
+) -> Result<HttpResponse, ApiError> {
+    let client_id = f64::from(claims.user_id) as i64;
+
+    info!(client_id, "fetching all bookings for client");
+
+    let bookings = sqlx::query_as!(
+        ClientBookingWithLawyerNpub,
+        r#"SELECT s.id, s.lawyer_id, u.npub AS lawyer_npub, s.start_time, s.end_time,
+                  s.status, s.reason, s.attorney_confirmed
+           FROM public.lawyer_time_slots s
+           LEFT JOIN public.users u ON u.id = s.lawyer_id
+           WHERE s.client_id = $1 AND s.status = 'booked'
+           ORDER BY s.start_time ASC"#,
+        client_id
+    )
+    .fetch_all(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(client_id, error = ?e, "failed fetching client bookings");
+        ApiError::Db(e)
+    })?;
+
+    Ok(HttpResponse::Ok().json(bookings))
+}
+
 /// Updates an unavailable slot (reschedule and/or edit its title, description, event type).
 ///
 /// Requires Bearer authentication and lawyer role. Every field on `UpdateSlotRequest` is optional:
@@ -1084,12 +1116,17 @@ pub async fn get_my_bookings(
     let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
     let lawyer_id = i64::from(claims.user_id);
 
-    let slots = sqlx::query_as!(
-        LawyerTimeSlot,
-        r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, payment_tier, lightning_payment_hash, payment_proof_key, NULL::varchar AS event_type, NULL::text AS title, NULL::text AS description
-         FROM public.lawyer_time_slots
-         WHERE lawyer_id = $1 AND status = 'booked'
-         ORDER BY start_time ASC"#,
+    // Union of both sides of the 2026-08-07 rebase: the client-npub LEFT JOIN (needed by
+    // the Clients tab and AdminMain's client-name resolution) plus the payment columns
+    // (rendered by BookingRequests' payment-proof panel). Dropping either breaks a live
+    // feature, since both consume this same list endpoint.
+    let result = sqlx::query_as!(
+        LawyerTimeSlotWithClientNpub,
+        r#"SELECT s.id, s.lawyer_id, s.client_id, u.npub AS "client_npub?", s.start_time, s.end_time, s.status, s.reason, s.attorney_confirmed, s.payment_tier, s.lightning_payment_hash, s.payment_proof_key
+         FROM public.lawyer_time_slots s
+         LEFT JOIN public.users u ON u.id = s.client_id
+         WHERE s.lawyer_id = $1 AND s.status = 'booked'
+         ORDER BY s.start_time ASC"#,
         lawyer_id
     )
     .fetch_all(pool.get_ref())
@@ -1099,7 +1136,7 @@ pub async fn get_my_bookings(
         ApiError::Db(e)
     })?;
 
-    Ok(HttpResponse::Ok().json(slots))
+    Ok(HttpResponse::Ok().json(result))
 }
 
 /// Fetches a single booking owned by the authenticated lawyer, for the "view submission" detail page.

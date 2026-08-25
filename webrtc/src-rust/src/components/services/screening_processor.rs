@@ -12,9 +12,9 @@ use super::screening_inference::{InferenceClient, InferenceOutcome};
 use crate::components::api::aws::presign_document_key;
 use crate::components::services::storage;
 
-const POLL_MS:             u64 = 2_000;
-const TIMEOUT_SECS:        u64 = 90;
-const MAX_CONCURRENCY:     u32 = 1;
+const POLL_MS: u64 = 2_000;
+const TIMEOUT_SECS: u64 = 90;
+const MAX_CONCURRENCY: u32 = 1;
 const MAX_REQUEUE_ATTEMPTS: i32 = 3;
 
 #[derive(sqlx::FromRow)]
@@ -37,9 +37,13 @@ struct RequeueRow {
 /// `completed`, the row is marked `failed` instead — otherwise a submission that crashes
 /// the worker on every attempt (corrupt file, pathological input) would loop forever
 /// across every future restart rather than surfacing as a visible failure.
-pub async fn reconcile_stuck_screening_submissions(pool: &PgPool) -> Result<(u64, u64), sqlx::Error> {
+pub async fn reconcile_stuck_screening_submissions(
+    pool: &PgPool,
+) -> Result<(u64, u64), sqlx::Error> {
     let max_attempts = std::env::var("SCREENING_MAX_REQUEUE_ATTEMPTS")
-        .ok().and_then(|v| v.parse::<i32>().ok()).unwrap_or(MAX_REQUEUE_ATTEMPTS);
+        .ok()
+        .and_then(|v| v.parse::<i32>().ok())
+        .unwrap_or(MAX_REQUEUE_ATTEMPTS);
 
     let rows: Vec<RequeueRow> = sqlx::query_as(
         "UPDATE screening_submissions SET \
@@ -60,7 +64,10 @@ pub async fn reconcile_stuck_screening_submissions(pool: &PgPool) -> Result<(u64
     let requeued = rows.len() as u64 - gave_up;
 
     if requeued > 0 {
-        info!(requeued, "[screening] requeued submissions stuck at 'running' from a previous process");
+        info!(
+            requeued,
+            "[screening] requeued submissions stuck at 'running' from a previous process"
+        );
     }
     if gave_up > 0 {
         warn!(gave_up, max_attempts, "[screening] gave up on submissions stuck at 'running' after exceeding requeue attempts");
@@ -90,7 +97,15 @@ pub fn start_screening_worker<C: InferenceClient + 'static>(
         .unwrap_or(MAX_CONCURRENCY);
 
     tokio::spawn(async move {
-        worker_loop(pool, client, poll_ms, timeout_secs, max_concurrency, shutdown).await;
+        worker_loop(
+            pool,
+            client,
+            poll_ms,
+            timeout_secs,
+            max_concurrency,
+            shutdown,
+        )
+        .await;
     })
 }
 
@@ -100,7 +115,7 @@ async fn worker_loop<C: InferenceClient + 'static>(
     poll_ms: u64,
     timeout_secs: u64,
     max_concurrency: u32,
-    shutdown:        CancellationToken,
+    shutdown: CancellationToken,
 ) {
     info!(
         "[screening] worker started (poll={}ms, timeout={}s, concurrency={})",
@@ -123,7 +138,7 @@ async fn worker_loop<C: InferenceClient + 'static>(
                     }
                 }
             }
-            Ok(_)  => {}
+            Ok(_) => {}
             Err(e) => {
                 error!("[screening] worker error: {e}");
                 tokio::select! {
@@ -353,7 +368,9 @@ mod graceful_shutdown_tests {
         println!("[setup] inserted submission id={submission_id}, processing_state=queued");
 
         let shutdown = CancellationToken::new();
-        let client = Arc::new(SlowMockClient { delay: Duration::from_secs(3) });
+        let client = Arc::new(SlowMockClient {
+            delay: Duration::from_secs(3),
+        });
         println!("[setup] starting real worker with a mock inference client (3s artificial delay)");
         let start = Instant::now();
         let handle = start_screening_worker(pool.clone(), client, shutdown.clone());
@@ -376,7 +393,10 @@ mod graceful_shutdown_tests {
                 );
                 break;
             }
-            assert!(Instant::now() < deadline, "worker never picked up the queued submission");
+            assert!(
+                Instant::now() < deadline,
+                "worker never picked up the queued submission"
+            );
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
 
