@@ -101,9 +101,10 @@ function baseLivenessMock() {
 const mockedUploadAffidavitFile = uploadAffidavitFile as jest.Mock;
 const mockedCreateAffidavitSubmission = createAffidavitSubmission as jest.Mock;
 
-/** Uploads a fake affidavit scan and submits it — the scan-upload phase now
- * comes before the liveness capture, so tests exercising liveness need to get
- * through this first. */
+/** Picks a fake affidavit scan and submits it. This only validates the file
+ * and advances to the liveness phase — it no longer uploads anything itself;
+ * the actual GCS upload is deferred until the liveness challenge succeeds
+ * (see the tests below that set `image` on the liveness mock). */
 async function uploadScanAndSubmit() {
   const file = new File(['scan-bytes'], 'scan.jpg', { type: 'image/jpeg' });
   const input = document.getElementById('affidavit-upload') as HTMLInputElement;
@@ -114,7 +115,7 @@ async function uploadScanAndSubmit() {
   await waitFor(() => expect(screen.queryByText('Affidavit Scan')).not.toBeInTheDocument());
 }
 
-describe('AffidavitGeneration — liveness phase (now runs after the scan upload)', () => {
+describe('AffidavitGeneration — liveness phase (upload deferred until liveness succeeds)', () => {
   beforeEach(() => {
     useAffidavitState.setState({
       formData: {
@@ -152,17 +153,21 @@ describe('AffidavitGeneration — liveness phase (now runs after the scan upload
     await uploadScanAndSubmit();
 
     expect(await screen.findByText("I'm Ready — Start Verification")).toBeInTheDocument();
-    expect(mockedUploadAffidavitFile).toHaveBeenCalledWith(expect.any(File));
-    expect(mockedUploadAffidavitFile).toHaveBeenCalledWith(expect.any(File), 'idCard');
+
+    // The scan/ID card are NOT uploaded yet at this point — only once the
+    // liveness challenge actually succeeds (see the test below that mocks a
+    // captured `image`). Uploading earlier meant a lawyer who never completed
+    // or failed the liveness challenge still had documents land in GCS.
+    expect(mockedUploadAffidavitFile).not.toHaveBeenCalled();
 
     // The submission is deliberately NOT created here any more. Creating it during
     // upload meant failing liveness left a real row behind that entered AI screening,
     // showed "being reviewed" on the Verification tab, and burned one of the three
     // allowed attempts. faceVerification creates it once the face match passes.
     expect(mockedCreateAffidavitSubmission).not.toHaveBeenCalled();
-    // The uploaded keys are handed to that step through the store instead.
-    expect(useAffidavitState.getState().formData.affidavitKey).toBe('mock-storage-key');
-    expect(useAffidavitState.getState().formData.idCardKey).toBe('mock-storage-key');
+    // The keys stay empty until the liveness-triggered upload sets them.
+    expect(useAffidavitState.getState().formData.affidavitKey).toBe('');
+    expect(useAffidavitState.getState().formData.idCardKey).toBe('');
     expect(useAffidavitState.getState().formData.npub).toBe('npub1testlawyer');
   });
 
@@ -186,7 +191,11 @@ describe('AffidavitGeneration — liveness phase (now runs after the scan upload
     await waitFor(() => expect(submitButton).toBeEnabled());
 
     await userEvent.click(submitButton);
-    await waitFor(() => expect(mockedUploadAffidavitFile).toHaveBeenCalledWith(expect.any(File)));
+    // Upload is deferred until liveness succeeds — reaching the liveness
+    // "ready" screen (rather than staying stuck on "upload") is what proves
+    // the restored file was accepted.
+    expect(await screen.findByText("I'm Ready — Start Verification")).toBeInTheDocument();
+    expect(mockedUploadAffidavitFile).not.toHaveBeenCalled();
   });
 
   it('the upload phase\'s Back button goes to the previous outer step, since it is the first phase now', async () => {
@@ -202,7 +211,7 @@ describe('AffidavitGeneration — liveness phase (now runs after the scan upload
     expect(onPrev).toHaveBeenCalled();
   });
 
-  it('persists the captured live-check photo and hands off to the outer flow via onNext', async () => {
+  it('persists the captured live-check photo, uploads the scan/ID, and hands off to the outer flow via onNext', async () => {
     mockLiveness({ phase: 'active', image: 'data:image/jpeg;base64,LIVEPHOTO' });
     const onNext = jest.fn();
 
@@ -219,6 +228,14 @@ describe('AffidavitGeneration — liveness phase (now runs after the scan upload
       'http://localhost:6969/api/signup',
       expect.objectContaining({ npub: 'npub1testlawyer', live_check_photo: 'data:image/jpeg;base64,LIVEPHOTO' })
     );
+
+    // This is the new trigger point for the scan/ID-card upload — it only
+    // happens once the liveness challenge has actually succeeded.
+    await waitFor(() => expect(mockedUploadAffidavitFile).toHaveBeenCalledWith(expect.any(File)));
+    expect(mockedUploadAffidavitFile).toHaveBeenCalledWith(expect.any(File), 'idCard');
+    expect(useAffidavitState.getState().formData.affidavitKey).toBe('mock-storage-key');
+    expect(useAffidavitState.getState().formData.idCardKey).toBe('mock-storage-key');
+
     await waitFor(() => expect(onNext).toHaveBeenCalled());
   });
 
