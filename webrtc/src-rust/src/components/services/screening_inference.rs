@@ -519,7 +519,10 @@ const MAX_DECODE_IMAGE_DIMENSION: u32 = 12_000;
 /// width/height and force the decoder to allocate an unbounded amount of memory.
 /// `context` is folded into the error message so callers keep their existing, distinct
 /// error wording (e.g. "enhance decode", "seal detect decode").
-fn decode_image_bounded(bytes: &[u8], context: &str) -> Result<image::DynamicImage, InferenceError> {
+fn decode_image_bounded(
+    bytes: &[u8],
+    context: &str,
+) -> Result<image::DynamicImage, InferenceError> {
     let (width, height) = image::io::Reader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| InferenceError::Preprocess(format!("{context}: {e}")))?
@@ -530,7 +533,8 @@ fn decode_image_bounded(bytes: &[u8], context: &str) -> Result<image::DynamicIma
             "{context}: image dimensions {width}x{height} exceed the {MAX_DECODE_IMAGE_DIMENSION}px limit"
         )));
     }
-    image::load_from_memory(bytes).map_err(|e| InferenceError::Preprocess(format!("{context}: {e}")))
+    image::load_from_memory(bytes)
+        .map_err(|e| InferenceError::Preprocess(format!("{context}: {e}")))
 }
 
 fn preprocess_image(bytes: &[u8]) -> Result<(Array3<f32>, Array3<i64>), InferenceError> {
@@ -1270,7 +1274,10 @@ mod decode_image_bounded_tests {
         let oversized = image::RgbaImage::new(MAX_DECODE_IMAGE_DIMENSION + 1, 1);
         let mut png_bytes = Vec::new();
         image::DynamicImage::ImageRgba8(oversized)
-            .write_to(&mut std::io::Cursor::new(&mut png_bytes), image::ImageOutputFormat::Png)
+            .write_to(
+                &mut std::io::Cursor::new(&mut png_bytes),
+                image::ImageOutputFormat::Png,
+            )
             .expect("failed to encode test PNG");
 
         let err = decode_image_bounded(&png_bytes, "test")
@@ -1289,7 +1296,10 @@ mod decode_image_bounded_tests {
         let normal = image::RgbaImage::new(64, 64);
         let mut png_bytes = Vec::new();
         image::DynamicImage::ImageRgba8(normal)
-            .write_to(&mut std::io::Cursor::new(&mut png_bytes), image::ImageOutputFormat::Png)
+            .write_to(
+                &mut std::io::Cursor::new(&mut png_bytes),
+                image::ImageOutputFormat::Png,
+            )
             .expect("failed to encode test PNG");
 
         assert!(decode_image_bounded(&png_bytes, "test").is_ok());

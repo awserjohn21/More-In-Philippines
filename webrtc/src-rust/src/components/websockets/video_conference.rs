@@ -495,7 +495,9 @@ impl Handler<RegisterSession> for WebSocketManager {
                     })
                     // main's npub work changed the room map's value from a bare
                     // display name to RoomParticipant; the reap only needs the name.
-                    .map(|(peer_id, participant)| (peer_id.clone(), participant.display_name.clone()))
+                    .map(|(peer_id, participant)| {
+                        (peer_id.clone(), participant.display_name.clone())
+                    })
                     .collect()
             })
             .unwrap_or_default();

@@ -9,9 +9,9 @@ use secp256k1::SecretKey;
 use sqlx::postgres::PgPoolOptions;
 use std::collections::HashMap;
 use std::str::FromStr;
-use tokio_util::sync::CancellationToken;
 use std::sync::{Arc, Mutex};
 use std::vec;
+use tokio_util::sync::CancellationToken;
 use tracing::{error, info};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
@@ -23,50 +23,51 @@ use crate::components::api::ai_chat::handle_chat;
 use crate::components::api::chat::{
     conversation_with, list_conversations, list_messages, mark_read, send_message,
 };
-use crate::components::services::message_crypto::{self, ChatKey};
-use crate::components::structs::auth::ChallengeStore;
-use crate::components::websockets::chat::{ws_dm, ChatManager};
-use crate::components::websockets::video_conference::{
-    get_room_occupancy, reconcile_room_presence_on_startup, ws_index, WebSocketManager};
+use crate::components::api::lawyer_onboarding::{
+    approve_lawyer, delete_lawyer, get_detail, list_pending, reject_lawyer,
+};
+use crate::components::authentication::chat_auth::require_chat_participant;
+use crate::components::authentication::client_auth::verify_login;
 use crate::components::authentication::global_auth::{
     bearer_auth_middleware, get_challenge, logout_user, refresh_token, register_user, verify_bearer,
 };
-use crate::components::authentication::client_auth::verify_login;
 use crate::components::authentication::lawyer_auth::{
     promote_user, require_approved_lawyer_role, require_lawyer_role, verify_id, verify_lawyer_login,
 };
-use crate::components::authentication::chat_auth::require_chat_participant;
+use crate::components::authentication::paralegal_auth::verify_paralegal_login;
 use crate::components::authentication::super_admin_auth::{
     require_super_admin_role, verify_super_admin_login,
 };
-use crate::components::authentication::paralegal_auth::verify_paralegal_login;
 use crate::components::authentication::tab_guard::{
     require_tab_certifications, require_tab_lawyers, require_tab_schedule,
 };
 use crate::components::authentication::unified_auth::verify_unified_login;
-use crate::components::api::lawyer_onboarding::{
-    approve_lawyer, delete_lawyer, get_detail, list_pending, reject_lawyer,
+use crate::components::services::message_crypto::{self, ChatKey};
+use crate::components::structs::auth::ChallengeStore;
+use crate::components::websockets::chat::{ws_dm, ChatManager};
+use crate::components::websockets::video_conference::{
+    get_room_occupancy, reconcile_room_presence_on_startup, ws_index, WebSocketManager,
 };
 
 use crate::components::api::account_admin::{
     deactivate_account_admin, delete_account_admin, list_accounts, reactivate_account_admin,
 };
 use crate::components::api::approval_status::{get_approval_status, get_my_approval_status};
+use crate::components::api::audit_logs::list_audit_logs;
 use crate::components::api::badge::{get_account_badge, get_lawyer_badge};
-use crate::components::api::user_invites::{
-    create_invite, get_invite, list_invites, redeem_invite, revoke_invite,
-};
 use crate::components::api::lawyer_cleanup_settings::{
     get_lawyer_cleanup_status, toggle_lawyer_cleanup,
 };
-use crate::components::api::tab_permissions::{
-    get_my_tab_permissions, get_tab_permissions, update_tab_permissions,
-};
-use crate::components::api::audit_logs::list_audit_logs;
 use crate::components::api::superadmin_screening::{
     approve_screening, get_screening, list_screenings, reject_screening,
 };
 use crate::components::api::support_tickets::create_ticket;
+use crate::components::api::tab_permissions::{
+    get_my_tab_permissions, get_tab_permissions, update_tab_permissions,
+};
+use crate::components::api::user_invites::{
+    create_invite, get_invite, list_invites, redeem_invite, revoke_invite,
+};
 
 use crate::components::api::affidavit_screening::{
     create_affidavit_submission, get_affidavit_submission, list_affidavit_submissions,
@@ -92,25 +93,28 @@ use crate::components::database::database_query::{
 
 use crate::components::api::aws::{
     get_geocode_address, get_identity_upload_url, get_payment_proof_upload_url,
-    get_pro_bono_upload_url, get_upload_url,
-    sign_url,
+    get_pro_bono_upload_url, get_upload_url, sign_url,
 };
 use crate::components::api::host_github_config::{
     get_host_github_config, update_host_github_config,
 };
+use crate::components::services::affidavit_processor::{
+    reconcile_stuck_affidavit_submissions, start_affidavit_worker,
+};
 use crate::components::services::approval_cache::ApprovalCache;
+use crate::components::services::challenge_sweeper::start_challenge_sweeper;
 use crate::components::services::github_issue_outbox::start_github_issue_outbox_worker;
 use crate::components::services::host_github_config_cache::{
     start_host_github_config_refresher, HostGithubConfigCache,
 };
+use crate::components::services::lawyer_cleanup_worker::start_lawyer_cleanup_worker;
+use crate::components::services::lawyer_verification_worker::start_lawyer_verification_worker;
 use crate::components::services::log_ring_buffer;
 use crate::components::services::screening_inference::GemmaOnnxClient;
-use crate::components::services::screening_processor::{start_screening_worker, reconcile_stuck_screening_submissions};
-use crate::components::services::affidavit_processor::{start_affidavit_worker, reconcile_stuck_affidavit_submissions};
-use crate::components::services::challenge_sweeper::start_challenge_sweeper;
+use crate::components::services::screening_processor::{
+    reconcile_stuck_screening_submissions, start_screening_worker,
+};
 use crate::components::services::tab_access_cache::{start_tab_access_refresher, TabAccessCache};
-use crate::components::services::lawyer_verification_worker::start_lawyer_verification_worker;
-use crate::components::services::lawyer_cleanup_worker::start_lawyer_cleanup_worker;
 
 /// Health check endpoint. Probes the database with a cheap `SELECT 1` and returns 200
 /// with body "ok" only if it succeeds; returns 503 (via `ApiError::ServiceUnavailable`)
@@ -290,7 +294,9 @@ async fn main() -> std::io::Result<()> {
             Ok(cert_client) => {
                 info!(path = %model_dir, "[screening] Gemma ONNX model loaded for cert screening");
                 screening_worker_handle = Some(start_screening_worker(
-                    pool.clone(), Arc::new(cert_client), shutdown_token.clone(),
+                    pool.clone(),
+                    Arc::new(cert_client),
+                    shutdown_token.clone(),
                 ));
             }
             Err(e) => {
@@ -302,7 +308,9 @@ async fn main() -> std::io::Result<()> {
             Ok(affidavit_client) => {
                 info!(path = %model_dir, "[affidavit] Gemma ONNX model loaded for affidavit screening");
                 affidavit_worker_handle = Some(start_affidavit_worker(
-                    pool.clone(), Arc::new(affidavit_client), shutdown_token.clone(),
+                    pool.clone(),
+                    Arc::new(affidavit_client),
+                    shutdown_token.clone(),
                 ));
             }
             Err(e) => {
@@ -506,8 +514,14 @@ async fn main() -> std::io::Result<()> {
                     // No Authorization and Authentication middleware (as of the moment)
                     .route("/upload", web::post().to(get_upload_url))
                     .route("/pro_bono_upload", web::post().to(get_pro_bono_upload_url))
-                    .route("/identity_upload_url", web::post().to(get_identity_upload_url))
-                    .route("/payment_proof_upload", web::post().to(get_payment_proof_upload_url))
+                    .route(
+                        "/identity_upload_url",
+                        web::post().to(get_identity_upload_url),
+                    )
+                    .route(
+                        "/payment_proof_upload",
+                        web::post().to(get_payment_proof_upload_url),
+                    )
                     // Presigns a GET for a caller-supplied S3 key with no ownership check —
                     // bearer auth alone doesn't fully close that (any authenticated caller can
                     // still request any key), but it kills the anonymous document-key oracle
@@ -611,16 +625,14 @@ async fn main() -> std::io::Result<()> {
                             .route("/redeem", web::post().to(redeem_invite))
                             .route("/{token}", web::get().to(get_invite)),
                     )
-
                     // Runtime on/off toggle for the automated lawyer-cleanup worker
                     .service(
                         web::scope("/superadmin/lawyer_cleanup")
                             .wrap(from_fn(require_super_admin_role))
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("/status", web::get().to(get_lawyer_cleanup_status))
-                            .route("/toggle", web::post().to(toggle_lawyer_cleanup))
+                            .route("/toggle", web::post().to(toggle_lawyer_cleanup)),
                     )
-
                     // Host-editable persona -> dashboard tab visibility matrix
                     .service(
                         web::scope("/superadmin/tab_permissions")
@@ -678,7 +690,7 @@ async fn main() -> std::io::Result<()> {
                     .service(
                         web::scope("/login/challenge")
                             .wrap(Governor::new(&challenge_governor_conf))
-                            .route("", web::get().to(get_challenge))
+                            .route("", web::get().to(get_challenge)),
                     )
                     .route("/signup", web::post().to(register_user))
                     // GET /verify (cookie-based JWT check) was removed: it read a bare
@@ -718,7 +730,7 @@ async fn main() -> std::io::Result<()> {
                     .service(
                         web::scope("/idp_verify")
                             .wrap(Governor::new(&idp_verify_governor_conf))
-                            .route("", web::post().to(verify_id))
+                            .route("", web::post().to(verify_id)),
                     )
                     // NOTE: the standalone `POST /api/badge` attestation-signing route
                     // was removed. It was an open oracle; badge issuance is now driven
@@ -1078,7 +1090,9 @@ async fn main() -> std::io::Result<()> {
     // timeout (SCREENING_INFERENCE_TIMEOUT_SECS / AFFIDAVIT_INFERENCE_TIMEOUT_SECS) already
     // guarantees the in-flight job it's draining finishes well within this window.
     let drain_grace_secs = std::env::var("WORKER_SHUTDOWN_GRACE_SECS")
-        .ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(300);
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(300);
 
     for (name, handle) in [
         ("screening", screening_worker_handle),

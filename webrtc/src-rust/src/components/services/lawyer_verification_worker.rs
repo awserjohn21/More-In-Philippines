@@ -61,7 +61,10 @@ async fn recover_stale_running_verifications(pool: &PgPool) -> Result<(), sqlx::
     .rows_affected();
 
     if reset_count > 0 {
-        warn!(reset_count, "Requeued stale 'running' generic lawyer verifications");
+        warn!(
+            reset_count,
+            "Requeued stale 'running' generic lawyer verifications"
+        );
     }
     Ok(())
 }

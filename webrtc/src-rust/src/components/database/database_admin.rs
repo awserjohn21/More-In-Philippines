@@ -350,7 +350,10 @@ pub async fn update_practice_areas(
         .iter()
         .find(|area| !PRACTICE_AREAS.contains(&area.as_str()))
     {
-        return Err(ApiError::BadRequest(format!("Unknown practice area: {}", bad)));
+        return Err(ApiError::BadRequest(format!(
+            "Unknown practice area: {}",
+            bad
+        )));
     }
 
     let mut tx = pool.begin().await.map_err(|e| {

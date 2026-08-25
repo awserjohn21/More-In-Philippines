@@ -1589,24 +1589,23 @@ pub async fn probe_wallet_match(
     // Stage 1: mint a disposable invoice via the lud16 address — same call probe_lnurl
     // already makes, zap_recipient: None since this is a probe, not a real booking. Also
     // surfaces "amount outside LNURL limits" at save-time instead of only at booking-time.
-    let inv = match btcpay_service::lnurl_request_invoice(
-        &config.http_client,
-        &address,
-        amount_sats,
-        None,
-    )
-    .await
-    {
-        Ok(inv) => inv,
-        Err(e) => {
-            return HttpResponse::Ok().json(json!({
+    let inv =
+        match btcpay_service::lnurl_request_invoice(
+            &config.http_client,
+            &address,
+            amount_sats,
+            None,
+        )
+        .await
+        {
+            Ok(inv) => inv,
+            Err(e) => return HttpResponse::Ok().json(json!({
                 "matches": false,
                 "stage": "lnurl",
                 "reason": "Your lightning address couldn't mint a test invoice — fix that first.",
                 "detail": e,
-            }))
-        }
-    };
+            })),
+        };
 
     let payment_hash = match Invoice::from_str(&inv.pr) {
         Ok(parsed) => parsed.payment_hash().to_string(),

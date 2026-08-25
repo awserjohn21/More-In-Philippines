@@ -33,8 +33,10 @@ pub async fn delete_user_cascade(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     user_id: i32,
 ) -> Result<(), ApiError> {
-
-    sqlx::query!("DELETE FROM support_tickets WHERE reporter_user_id = $1", user_id)
+    sqlx::query!(
+        "DELETE FROM support_tickets WHERE reporter_user_id = $1",
+        user_id
+    )
     .execute(&mut **tx)
     .await
     .map_err(|e| {
@@ -42,7 +44,10 @@ pub async fn delete_user_cascade(
         ApiError::Db(e)
     })?;
 
-    sqlx::query!("DELETE FROM admin_persona_profiles WHERE user_id = $1", user_id)
+    sqlx::query!(
+        "DELETE FROM admin_persona_profiles WHERE user_id = $1",
+        user_id
+    )
     .execute(&mut **tx)
     .await
     .map_err(|e| {
@@ -50,7 +55,10 @@ pub async fn delete_user_cascade(
         ApiError::Db(e)
     })?;
 
-    sqlx::query!("DELETE FROM user_invites WHERE created_by_user_id = $1", user_id)
+    sqlx::query!(
+        "DELETE FROM user_invites WHERE created_by_user_id = $1",
+        user_id
+    )
     .execute(&mut **tx)
     .await
     .map_err(|e| {
@@ -66,7 +74,10 @@ pub async fn delete_user_cascade(
         ApiError::Db(e)
     })?;
 
-    sqlx::query!("UPDATE audit_logs SET actor_user_id = NULL WHERE actor_user_id = $1", user_id)
+    sqlx::query!(
+        "UPDATE audit_logs SET actor_user_id = NULL WHERE actor_user_id = $1",
+        user_id
+    )
     .execute(&mut **tx)
     .await
     .map_err(|e| {
@@ -74,7 +85,10 @@ pub async fn delete_user_cascade(
         ApiError::Db(e)
     })?;
 
-    sqlx::query!("DELETE FROM calendar_events WHERE owner_user_id = $1", user_id as i64)
+    sqlx::query!(
+        "DELETE FROM calendar_events WHERE owner_user_id = $1",
+        user_id as i64
+    )
     .execute(&mut **tx)
     .await
     .map_err(|e| {
@@ -83,14 +97,17 @@ pub async fn delete_user_cascade(
     })?;
 
     sqlx::query!("DELETE FROM rooms WHERE room_id = $1", user_id)
-    .execute(&mut **tx)
-    .await
-    .map_err(|e| {
-        error!(error = ?e, user_id, "Failed to delete rooms");
-        ApiError::Db(e)
-    })?;
+        .execute(&mut **tx)
+        .await
+        .map_err(|e| {
+            error!(error = ?e, user_id, "Failed to delete rooms");
+            ApiError::Db(e)
+        })?;
 
-    sqlx::query!("DELETE FROM refresh_tokens WHERE user_id = $1", user_id as i64)
+    sqlx::query!(
+        "DELETE FROM refresh_tokens WHERE user_id = $1",
+        user_id as i64
+    )
     .execute(&mut **tx)
     .await
     .map_err(|e| {
@@ -98,7 +115,10 @@ pub async fn delete_user_cascade(
         ApiError::Db(e)
     })?;
 
-    sqlx::query!("DELETE FROM lawyer_time_slots WHERE lawyer_id = $1 OR client_id = $1", user_id as i64)
+    sqlx::query!(
+        "DELETE FROM lawyer_time_slots WHERE lawyer_id = $1 OR client_id = $1",
+        user_id as i64
+    )
     .execute(&mut **tx)
     .await
     .map_err(|e| {
@@ -107,14 +127,17 @@ pub async fn delete_user_cascade(
     })?;
 
     sqlx::query!("DELETE FROM invoices WHERE lawyer_id = $1", user_id)
-    .execute(&mut **tx)
-    .await
-    .map_err(|e| {
-        error!(error = ?e, user_id, "Failed to delete invoices");
-        ApiError::Db(e)
-    })?;
+        .execute(&mut **tx)
+        .await
+        .map_err(|e| {
+            error!(error = ?e, user_id, "Failed to delete invoices");
+            ApiError::Db(e)
+        })?;
 
-    sqlx::query!("DELETE FROM btcpay_onchain_payments WHERE lawyer_id =  $1", user_id)
+    sqlx::query!(
+        "DELETE FROM btcpay_onchain_payments WHERE lawyer_id =  $1",
+        user_id
+    )
     .execute(&mut **tx)
     .await
     .map_err(|e| {
@@ -123,43 +146,40 @@ pub async fn delete_user_cascade(
     })?;
 
     sqlx::query!("DELETE FROM tickets WHERE lawyer_id = $1", user_id)
-    .execute(&mut **tx)
-    .await
-    .map_err(|e| {
-        error!(error = ?e, user_id, "Failed to delete tickets");
-        ApiError::Db(e)
-    })?;
-
-    let split_payment_sessions_exists: bool = sqlx::query_scalar(
-        "SELECT to_regclass('public.split_payment_sessions') IS NOT NULL",
-    )
-    .fetch_one(&mut **tx)
-    .await
-    .map_err(|e| {
-        error!(error = ?e, user_id, "Failed to check split_payment_sessions existence");
-        ApiError::Db(e)
-    })?;
-
-    if split_payment_sessions_exists {
-        sqlx::query("DELETE FROM split_payment_sessions WHERE lawyer_id = $1")
-        .bind(user_id)
         .execute(&mut **tx)
         .await
         .map_err(|e| {
-            error!(error = ?e, user_id, "Failed to delete split_payment_sessions");
+            error!(error = ?e, user_id, "Failed to delete tickets");
             ApiError::Db(e)
         })?;
+
+    let split_payment_sessions_exists: bool =
+        sqlx::query_scalar("SELECT to_regclass('public.split_payment_sessions') IS NOT NULL")
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(|e| {
+                error!(error = ?e, user_id, "Failed to check split_payment_sessions existence");
+                ApiError::Db(e)
+            })?;
+
+    if split_payment_sessions_exists {
+        sqlx::query("DELETE FROM split_payment_sessions WHERE lawyer_id = $1")
+            .bind(user_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(|e| {
+                error!(error = ?e, user_id, "Failed to delete split_payment_sessions");
+                ApiError::Db(e)
+            })?;
     }
 
     sqlx::query!("DELETE FROM users WHERE id = $1", user_id)
-    .execute(&mut **tx)
-    .await
-    .map_err(|e| {
-        error!(error = ?e, user_id, "Failed to delete users");
-        ApiError::Db(e)
-    })?;
-
-
+        .execute(&mut **tx)
+        .await
+        .map_err(|e| {
+            error!(error = ?e, user_id, "Failed to delete users");
+            ApiError::Db(e)
+        })?;
 
     Ok(())
 }

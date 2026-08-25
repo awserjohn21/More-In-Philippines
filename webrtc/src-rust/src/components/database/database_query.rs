@@ -692,67 +692,68 @@ pub async fn add_booked_slot(
     // Authoritative confirmation: derive payment_tier/lightning_payment_hash from a paid,
     // owned invoice row — never from the request body. No invoice_id (the pro-bono path)
     // means no tier is trusted at all, so it always lands attorney_confirmed = false.
-    let (payment_tier, lightning_payment_hash): (Option<String>, Option<String>) =
-        match slot.invoice_id {
-            Some(invoice_id) => {
-                let invoice = sqlx::query!(
-                    "SELECT lawyer_id, client_id, paid, payment_tier, lawyer_payment_hash
+    let (payment_tier, lightning_payment_hash): (Option<String>, Option<String>) = match slot
+        .invoice_id
+    {
+        Some(invoice_id) => {
+            let invoice = sqlx::query!(
+                "SELECT lawyer_id, client_id, paid, payment_tier, lawyer_payment_hash
                      FROM invoices WHERE id = $1",
+                invoice_id
+            )
+            .fetch_optional(pool.get_ref())
+            .await
+            .map_err(|e| {
+                error!(error = ?e, "failed to look up invoice");
+                ApiError::Db(e)
+            })?
+            .ok_or_else(|| ApiError::NotFound("Invoice not found".into()))?;
+
+            if invoice.lawyer_id != slot.lawyer_id {
+                return Err(ApiError::Forbidden(
+                    "Invoice does not belong to this lawyer".into(),
+                ));
+            }
+            if invoice.client_id != Some(client_id) {
+                return Err(ApiError::Forbidden(
+                    "Invoice does not belong to this caller".into(),
+                ));
+            }
+            // The lud16_manual_confirm screenshot-proof sub-path never sets invoices.paid —
+            // there's no automated verification for it, only the lawyer's own review of the
+            // uploaded screenshot. A payment_proof_key on the request is that proof, so it
+            // stands in for the paid check instead of requiring it.
+            if slot.payment_proof_key.is_none() && !invoice.paid.unwrap_or(false) {
+                return Err(ApiError::BadRequest("Invoice has not been paid".into()));
+            }
+
+            // A proof key alongside any OTHER tier means the client didn't actually use
+            // that tier's auto-verified path (e.g. lud21_direct) — they paid via the
+            // external-zap page instead, which settles outside MIL - Online entirely.
+            // lud16_manual_confirm's own screenshot-upload alternative is exempted: that
+            // tier is already an accurate label for it. Relabel so invoices.payment_tier
+            // reflects what actually happened, not just what the invoice could have done.
+            let payment_tier = if slot.payment_proof_key.is_some()
+                && invoice.payment_tier.as_deref() != Some("lud16_manual_confirm")
+            {
+                if let Err(e) = sqlx::query!(
+                    "UPDATE invoices SET payment_tier = 'external_zap_only' WHERE id = $1",
                     invoice_id
                 )
-                .fetch_optional(pool.get_ref())
+                .execute(pool.get_ref())
                 .await
-                .map_err(|e| {
-                    error!(error = ?e, "failed to look up invoice");
-                    ApiError::Db(e)
-                })?
-                .ok_or_else(|| ApiError::NotFound("Invoice not found".into()))?;
-
-                if invoice.lawyer_id != slot.lawyer_id {
-                    return Err(ApiError::Forbidden(
-                        "Invoice does not belong to this lawyer".into(),
-                    ));
-                }
-                if invoice.client_id != Some(client_id) {
-                    return Err(ApiError::Forbidden(
-                        "Invoice does not belong to this caller".into(),
-                    ));
-                }
-                // The lud16_manual_confirm screenshot-proof sub-path never sets invoices.paid —
-                // there's no automated verification for it, only the lawyer's own review of the
-                // uploaded screenshot. A payment_proof_key on the request is that proof, so it
-                // stands in for the paid check instead of requiring it.
-                if slot.payment_proof_key.is_none() && !invoice.paid.unwrap_or(false) {
-                    return Err(ApiError::BadRequest("Invoice has not been paid".into()));
-                }
-
-                // A proof key alongside any OTHER tier means the client didn't actually use
-                // that tier's auto-verified path (e.g. lud21_direct) — they paid via the
-                // external-zap page instead, which settles outside MIL - Online entirely.
-                // lud16_manual_confirm's own screenshot-upload alternative is exempted: that
-                // tier is already an accurate label for it. Relabel so invoices.payment_tier
-                // reflects what actually happened, not just what the invoice could have done.
-                let payment_tier = if slot.payment_proof_key.is_some()
-                    && invoice.payment_tier.as_deref() != Some("lud16_manual_confirm")
                 {
-                    if let Err(e) = sqlx::query!(
-                        "UPDATE invoices SET payment_tier = 'external_zap_only' WHERE id = $1",
-                        invoice_id
-                    )
-                    .execute(pool.get_ref())
-                    .await
-                    {
-                        error!(error = ?e, "failed to relabel invoice payment_tier to external_zap_only");
-                    }
-                    Some("external_zap_only".to_string())
-                } else {
-                    invoice.payment_tier
-                };
+                    error!(error = ?e, "failed to relabel invoice payment_tier to external_zap_only");
+                }
+                Some("external_zap_only".to_string())
+            } else {
+                invoice.payment_tier
+            };
 
-                (payment_tier, invoice.lawyer_payment_hash)
-            }
-            None => (None, None),
-        };
+            (payment_tier, invoice.lawyer_payment_hash)
+        }
+        None => (None, None),
+    };
 
     // Allowlist, not a blocklist: only tiers the server independently verified itself
     // land as attorney_confirmed = true. Everything else — including a missing tier —
