@@ -100,6 +100,7 @@ function SessionPage() {
   const hasCalledJoinApi = useRef(false);
   const hasLeftRoom = useRef(false);
   const hasVerifiedAuth = useRef(false);
+  const hasVerifiedAdminAuth = useRef(false);
   const hasCheckedCapacity = useRef(false);
 
   const { handleEndCall } = useEndCall();
@@ -211,6 +212,21 @@ function SessionPage() {
   // authContext is checked as a fast-path; hasVerifiedAuth ref prevents duplicate API calls.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authContext, role]);
+
+  // Verify lawyer authentication on mount — same reload gap as the client effect
+  // above, for the admin/lawyer side. `role === "admin"` short-circuits every
+  // other authenticated call on this page (join/leave room are unauthenticated
+  // no-ops, video/Quill run over WebSocket, not Bearer auth), so after a hard
+  // reload wipes the in-memory access token, nothing ever 401s to trigger the
+  // silent refresh that re-derives `npub` (AuthStates.tsx) — leaving the chat
+  // encryption badge stuck on "Unavailable" for the rest of the session.
+  useEffect(() => {
+    if (role !== "admin" || npub || hasVerifiedAdminAuth.current) return;
+    hasVerifiedAdminAuth.current = true;
+    api.get("/api/verify_bearer", { headers: { "X-Auth-Context": "lawyer" } }).catch(() => {
+      // Non-fatal: video/chat continue without npub; the badge just stays "Unavailable".
+    });
+  }, [role, npub]);
 
   // Pre-check room capacity for authenticated clients before showing the name dialog.
   useEffect(() => {
