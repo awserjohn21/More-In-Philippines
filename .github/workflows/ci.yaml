@@ -99,6 +99,7 @@ jobs:
           - host_github_config.json
           - invites.json
           - pro_bono.json
+          - rooms.json
           - screening_submissions.json
           - superadmin_lawyer.json
           - superadmin_screening.json
