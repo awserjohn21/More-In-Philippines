@@ -132,3 +132,5 @@ claude.md
 
 # FUSE atomic-rename artifacts (NFS/FUSE-mounted dev directories)
 .fuse_hidden*
+
+AGENTS.md
