@@ -11,6 +11,7 @@ pub mod host_github_config_cache;
 pub mod log_ring_buffer;
 pub mod message_crypto;
 pub mod nostr_badge;
+pub mod notifications;
 pub mod screening_inference;
 pub mod screening_processor;
 pub mod challenge_sweeper;

@@ -5,6 +5,7 @@ use tracing::error;
 
 //use crate::components::authentication::lawyer_auth;
 use crate::components::errors::ApiError;
+use crate::components::services::notifications::{create_notification, CreateNotificationParams};
 use crate::components::structs::auth::Claims;
 use crate::components::structs::screening::{
     CreateSubmissionRequest, ListSubmissionsQuery, ScreeningSubmission, UpdateDecisionRequest,
@@ -307,6 +308,22 @@ pub async fn update_screening_decision(
     .fetch_one(&mut *tx)
     .await
     .map_err(ApiError::Db)?;
+
+    if status == "approved" {
+        let code = submission.pro_bono_code.as_deref().unwrap_or("");
+        create_notification(
+            &mut *tx,
+            CreateNotificationParams {
+                recipient_user_id: client_id,
+                notif_type: "probono_approved",
+                title: "Pro bono request approved",
+                body: Some(&format!("Your pro bono code is: {code}")),
+                reference_id: Some(submission_id),
+            },
+        )
+        .await
+        .map_err(ApiError::Db)?;
+    }
 
     tx.commit().await.map_err(ApiError::Db)?;
 

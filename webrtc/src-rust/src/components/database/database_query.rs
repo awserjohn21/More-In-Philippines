@@ -5,6 +5,7 @@ use crate::components::authentication::calendar_task_guard::{
 use crate::components::authentication::global_auth::{check_auth_bearer, claims_from_req};
 use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
+use crate::components::services::notifications::{create_notification, CreateNotificationParams};
 use crate::components::structs::auth::{Claims, LawyerInfo, LawyerWithSpecialization, UserInfo};
 use crate::components::structs::database::{
     AdminCalendarEvent, AdminCalendarEventsQuery, CalendarSlot, ClientBookingWithLawyerNpub,
@@ -811,7 +812,24 @@ pub async fn add_booked_slot(
         }
     })?;
 
-    if promoted.is_some() {
+    if let Some(row) = &promoted {
+        if auto_confirmed {
+            create_notification(
+                &mut *tx,
+                CreateNotificationParams {
+                    recipient_user_id: client_id as i32,
+                    notif_type: "payment_verified",
+                    title: "Payment verified",
+                    body: Some("Your payment has been verified and your consultation is booked."),
+                    reference_id: Some(row.id),
+                },
+            )
+            .await
+            .map_err(|e| {
+                error!(error = ?e, "failed to write payment_verified notification");
+                ApiError::Db(e)
+            })?;
+        }
         tx.commit().await.map_err(|e| {
             error!(error = ?e, "booking commit failed");
             ApiError::Db(e)
@@ -880,6 +898,26 @@ pub async fn add_booked_slot(
         if is_unique_violation(&e) { ApiError::Conflict("This invoice has already been used for a booking".into()) }
         else { ApiError::Db(e) }
     })?;
+
+    if let Some(row) = &inserted {
+        if auto_confirmed {
+            create_notification(
+                &mut *tx,
+                CreateNotificationParams {
+                    recipient_user_id: client_id as i32,
+                    notif_type: "payment_verified",
+                    title: "Payment verified",
+                    body: Some("Your payment has been verified and your consultation is booked."),
+                    reference_id: Some(row.id),
+                },
+            )
+            .await
+            .map_err(|e| {
+                error!(error = ?e, "failed to write payment_verified notification");
+                ApiError::Db(e)
+            })?;
+        }
+    }
 
     tx.commit().await.map_err(|e| {
         error!(error = ?e, "booking commit failed");
@@ -1183,24 +1221,58 @@ pub async fn confirm_booking(
     let lawyer_id = i64::from(claims.user_id);
     let id = slot_id.into_inner();
 
-    let query_result = sqlx::query!(
-        "UPDATE public.lawyer_time_slots SET attorney_confirmed = true, updated_at = now() WHERE id = $1 AND lawyer_id = $2 AND status = 'booked'",
+    let mut tx = pool.get_ref().begin().await.map_err(|e| {
+        error!(error = ?e, "failed to begin confirm_booking tx");
+        ApiError::Db(e)
+    })?;
+
+    let updated = sqlx::query!(
+        "UPDATE public.lawyer_time_slots SET attorney_confirmed = true, updated_at = now()
+         WHERE id = $1 AND lawyer_id = $2 AND status = 'booked'
+         RETURNING client_id",
         id,
         lawyer_id
     )
-    .execute(pool.get_ref())
+    .fetch_optional(&mut *tx)
     .await
     .map_err(|e| {
         error!(lawyer_id = %lawyer_id, slot_id = %id, error = %e, "confirm_booking failed");
         ApiError::Db(e)
     })?;
 
-    if query_result.rows_affected() == 0 {
-        warn!(lawyer_id = %lawyer_id, slot_id = %id, "confirm_booking: booking not found");
-        return Err(ApiError::NotFound(
-            "Booking not found or already declined".into(),
-        ));
+    let row = match updated {
+        Some(row) => row,
+        None => {
+            tx.rollback().await.ok();
+            warn!(lawyer_id = %lawyer_id, slot_id = %id, "confirm_booking: booking not found");
+            return Err(ApiError::NotFound(
+                "Booking not found or already declined".into(),
+            ));
+        }
+    };
+
+    if let Some(client_id) = row.client_id {
+        create_notification(
+            &mut *tx,
+            CreateNotificationParams {
+                recipient_user_id: client_id as i32,
+                notif_type: "payment_verified",
+                title: "Payment verified",
+                body: Some("Your payment has been verified and your consultation is booked."),
+                reference_id: Some(id),
+            },
+        )
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "failed to write payment_verified notification");
+            ApiError::Db(e)
+        })?;
     }
+
+    tx.commit().await.map_err(|e| {
+        error!(error = ?e, "confirm_booking commit failed");
+        ApiError::Db(e)
+    })?;
 
     Ok(HttpResponse::Ok().json(serde_json::json!({"message": "Booking confirmed"})))
 }

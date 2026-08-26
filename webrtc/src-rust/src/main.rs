@@ -63,6 +63,9 @@ use crate::components::api::tab_permissions::{
     get_my_tab_permissions, get_tab_permissions, update_tab_permissions,
 };
 use crate::components::api::audit_logs::list_audit_logs;
+use crate::components::api::notifications::{
+    get_unread_count, list_notifications, mark_notification_read,
+};
 use crate::components::api::superadmin_screening::{
     approve_screening, get_screening, list_screenings, reject_screening,
 };
@@ -655,6 +658,14 @@ async fn main() -> std::io::Result<()> {
                         web::resource("/account/badge")
                             .wrap(from_fn(bearer_auth_middleware))
                             .route(web::get().to(get_account_badge)),
+                    )
+                    // Notifications (any authenticated role, self-scoped)
+                    .service(
+                        web::scope("/notifications")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("", web::get().to(list_notifications))
+                            .route("/unread_count", web::get().to(get_unread_count))
+                            .route("/{id}/read", web::post().to(mark_notification_read)),
                     )
                     // Lawyer — Badge (alias, kept during transition to account_badges)
                     .service(
