@@ -79,6 +79,7 @@ function SessionPage() {
     presentSenderRef.current?.(doc);
   };
   const [isScreenSharing, setIsScreenSharing] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
   const [selectedCameraId, setSelectedCameraId] = useState("");
   const [selectedMicId, setSelectedMicId] = useState("");
   const [noiseCancellation, setNoiseCancellation] = useState(true);
@@ -615,6 +616,11 @@ function SessionPage() {
                 voiceEnhancement={voiceEnhancement}
                 role={role}
                 elapsedSeconds={elapsedSeconds}
+                isRecording={isRecording}
+                onRecordingChange={(recording) => {
+                  setIsRecording(recording);
+                  showAlert(recording ? "Recording started" : "Recording stopped");
+                }}
                 onLobbyStateChange={role !== "admin" ? (state) => {
                   setClientLobbyState(state);
                   if (state === "full") setRoomUserCount(5);

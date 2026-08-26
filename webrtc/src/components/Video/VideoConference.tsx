@@ -77,6 +77,10 @@ interface VideoChatProps {
    *  the header's (that one starts on isInCall and resets), so the room showed two
    *  different times. One source, shown in both places. */
   elapsedSeconds?: number;
+  /** Recording state — UI only, no actual recording. Owned by SessionPage. */
+  isRecording?: boolean;
+  /** Called when user clicks the Record button to toggle recording state. */
+  onRecordingChange?: (recording: boolean) => void;
   /** Roster state lifted to SessionPage so the room panel's People tab can render
    *  it. Media/presence state stays owned here; this only mirrors it outward. */
   onRosterChange?: (roster: RoomRosterState) => void;
@@ -401,6 +405,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
   role,
   onLobbyStateChange,
   elapsedSeconds,
+  isRecording = false,
+  onRecordingChange,
   onRosterChange,
   presentSenderRef,
   onRemoteDocPresented,
@@ -2275,6 +2281,27 @@ const VideoChat: React.FC<VideoChatProps> = ({
           )}
 
           {!isPhone && (
+            <Tooltip title={isRecording ? "Stop recording" : "Start recording"}>
+              <IconButton
+                onClick={() => onRecordingChange?.(!isRecording)}
+                size="medium"
+                sx={{
+                  color: isRecording ? "error.main" : "text.primary",
+                  bgcolor: isRecording ? "error.light" : "action.hover",
+                  p: { xs: 1.5, sm: 1 },
+                  "&:hover": { bgcolor: isRecording ? "error.light" : "action.selected" },
+                }}
+              >
+                {isRecording ? (
+                  <Box sx={{ width: 10, height: 10, borderRadius: "50%", bgcolor: "error.main", animation: "record-pulse 1.5s ease-in-out infinite" }} />
+                ) : (
+                  <Box sx={{ width: 10, height: 10, borderRadius: "50%", bgcolor: "text.primary" }} />
+                )}
+              </IconButton>
+            </Tooltip>
+          )}
+
+          {!isPhone && (
             <Tooltip title="Device settings">
               <IconButton onClick={() => setShowSettings(true)} size="medium" sx={{ color: "text.primary", bgcolor: "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: "action.selected" } }}>
                 <SettingsIcon />
@@ -2428,6 +2455,13 @@ const VideoChat: React.FC<VideoChatProps> = ({
             <ListItemText>{layoutMode === "gallery" ? "Speaker view" : "Gallery view"}</ListItemText>
           </MenuItem>
         )}
+
+        <MenuItem onClick={() => { setMoreAnchor(null); onRecordingChange?.(!isRecording); }}>
+          <ListItemIcon>
+            <Box sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: isRecording ? "error.main" : "text.primary" }} />
+          </ListItemIcon>
+          <ListItemText>{isRecording ? "Stop recording" : "Start recording"}</ListItemText>
+        </MenuItem>
 
         <MenuItem onClick={() => { setMoreAnchor(null); setShowSettings(true); }}>
           <ListItemIcon><SettingsIcon fontSize="small" /></ListItemIcon>
