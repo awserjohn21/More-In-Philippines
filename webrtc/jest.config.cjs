@@ -18,7 +18,14 @@ module.exports = {
   // parse under the default "ignore all of node_modules" rule. Any suite whose import graph
   // reaches them dies at parse time -- that is why RouteGuards.test.tsx (via ProtectedRoute ->
   // silentReauth) failed before this was added.
-  transformIgnorePatterns: ['/node_modules/(?!(nostr-tools|@noble|@scure)/)'],
+  //
+  // quill (and its own ESM-only deps) joined the list once SessionDocuments started importing
+  // Quill directly for rich-text session documents. Suites that mock QuillEditor no longer
+  // dodge Quill, because SessionPage now reaches it by a second path -- mocking every such
+  // path per-suite is a landmine, so transform it once here instead.
+  transformIgnorePatterns: [
+    '/node_modules/(?!(nostr-tools|@noble|@scure|quill|quill-delta|parchment|lodash-es|eventemitter3)/)',
+  ],
   moduleNameMapper: {
     '\\.(css|less|scss|sass)$': '<rootDir>/src/test/styleMock.ts',
     // Vite `?url` asset imports and the generated wasm-pack glue can't load in

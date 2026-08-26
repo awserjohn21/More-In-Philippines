@@ -4,6 +4,7 @@ import * as Y from "yjs";
 import { WebsocketProvider } from "y-websocket";
 import Quill from "quill";
 import { QuillBinding } from "y-quill";
+import DOMPurify from "dompurify";
 import {
   Box,
   Button,
@@ -21,6 +22,7 @@ import DownloadIcon from "@mui/icons-material/Download";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import CloseIcon from "@mui/icons-material/Close";
 import { WS_URL_YJS } from "../../config/api";
+import { showAlert } from "../Utils/AlertContext";
 
 export interface SessionDocMeta {
   id: number;
@@ -54,63 +56,82 @@ const parchmentFieldSx = {
   "& .MuiInput-underline:after": { borderBottomColor: PARCHMENT_INK },
 };
 
+/** How long to wait for a transient Yjs connection to hand us the document. */
+const SYNC_TIMEOUT_MS = 8000;
+
+const ESCAPES: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#039;",
+};
+
+/** Escapes plain text (title, author) for interpolation into the export shell. */
+const escapeText = (text: string) => text.replace(/[&<>"']/g, (c) => ESCAPES[c]);
+
+/** Strips path separators and characters browsers/OSes reject in a download name. */
+const safeFileName = (title: string) =>
+  title.trim().replace(/[/\\?%*:|"<>]/g, "-").slice(0, 80) || "document";
+
 const downloadDoc = (doc: SessionDoc) => {
-  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${doc.title}</title><style>body { font-family: "Cormorant Garamond", serif; color: ${PARCHMENT_INK}; background: ${PARCHMENT}; padding: 2rem; } h1, h2, h3 { font-family: "Cormorant Garamond", serif; } strong { font-weight: 600; }</style></head><body><h1>${doc.title}</h1><p style="opacity: 0.7;">${doc.author}</p>${doc.body || "<p>This document is empty.</p>"}</body></html>`;
+  const title = escapeText(doc.title);
+  // The body is peer-authored and reaches us over an unauthenticated CRDT, so it is
+  // sanitized here too — not only on the presented stage. An .html file is executed by
+  // whatever opens it.
+  const body = DOMPurify.sanitize(doc.body || "<p>This document is empty.</p>");
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title}</title><style>body { font-family: "Cormorant Garamond", serif; color: ${PARCHMENT_INK}; background: ${PARCHMENT}; padding: 2rem; } h1, h2, h3 { font-family: "Cormorant Garamond", serif; } strong { font-weight: 600; }</style></head><body><h1>${title}</h1><p style="opacity: 0.7;">${escapeText(doc.author)}</p>${body}</body></html>`;
   const blob = new Blob([html], { type: "text/html;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `${doc.title.trim() || "document"}.html`;
+  link.download = `${safeFileName(doc.title)}.html`;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
 };
 
-/** Fetch a document's body HTML from a transient Yjs connection (no live provider). */
-const getDocBodyHtml = async (room: string, docId: number): Promise<string> => {
-  return new Promise((resolve) => {
+/**
+ * Reads a document's body as HTML over a transient Yjs connection, for callers that
+ * don't have the compose sheet open (download, present).
+ *
+ * Rejects rather than resolving empty on timeout: a silent "" is indistinguishable from
+ * a genuinely blank document, which previously turned every slow handshake — and, once
+ * the socket is authenticated, every access denial — into a blank export.
+ */
+const getDocBodyHtml = (room: string, docId: number): Promise<string> =>
+  new Promise((resolve, reject) => {
     const ydoc = new Y.Doc();
-    const provider = new WebsocketProvider(
-      WS_URL_YJS,
-      `${room}-doc-${docId}`,
-      ydoc
-    );
+    const provider = new WebsocketProvider(WS_URL_YJS, `${room}-doc-${docId}`, ydoc);
+    let settled = false;
 
-    const checkSync = () => {
-      const ytext = ydoc.getText("body");
-      const html = ytext.toDelta().map((d: any) => {
-        if (!d.insert) return "";
-        const text = typeof d.insert === "string" ? d.insert : "";
-        if (!d.attributes) return escapeHtml(text);
-        const attrs = d.attributes;
-        let result = text;
-        if (attrs.bold) result = `<strong>${result}</strong>`;
-        if (attrs.italic) result = `<em>${result}</em>`;
-        if (attrs.underline) result = `<u>${result}</u>`;
-        if (attrs.code) result = `<code>${result}</code>`;
-        return result;
-      }).join("");
-
+    const settle = (finish: () => void) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
       provider.destroy();
       ydoc.destroy();
-      resolve(html || "<p>This document is empty.</p>");
+      finish();
     };
 
-    setTimeout(checkSync, 200);
-  });
-};
+    const timer = window.setTimeout(
+      () => settle(() => reject(new Error("Timed out reading the document."))),
+      SYNC_TIMEOUT_MS,
+    );
 
-const escapeHtml = (text: string) => {
-  const map: Record<string, string> = {
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    '"': "&quot;",
-    "'": "&#039;",
-  };
-  return text.replace(/[&<>"']/g, (c) => map[c]);
-};
+    provider.on("sync", (isSynced: boolean) => {
+      if (!isSynced) return;
+      // Quill owns delta→HTML. Hand-rolling it dropped every block format (headings,
+      // lists, blockquotes, links) and skipped escaping on attributed runs.
+      const host = document.createElement("div");
+      const quill = new Quill(host, { modules: { toolbar: false } });
+      const binding = new QuillBinding(ydoc.getText("body"), quill);
+      const html = quill.getSemanticHTML(0, quill.getLength());
+      binding.destroy();
+      settle(() => resolve(html));
+    });
+  });
 
 export default function SessionDocuments({
   userName,
@@ -121,10 +142,17 @@ export default function SessionDocuments({
 }: SessionDocumentsProps) {
   const { room } = useParams();
   const [docs, setDocs] = useState<SessionDocMeta[]>([]);
-  const [composing, setComposing] = useState<SessionDocMeta | "new" | null>(null);
+  /**
+   * The document open in the compose sheet. `meta.id` is generated once, at open time,
+   * and is the single source for both the Yjs doc name and the metadata row — they were
+   * two separate `Date.now()` calls, so a new document's body was written to a doc name
+   * nothing ever read back, and every new document downloaded and presented as empty.
+   */
+  const [composing, setComposing] = useState<{ meta: SessionDocMeta; isNew: boolean } | null>(null);
   const [draftTitle, setDraftTitle] = useState("");
+  const composingId = composing?.meta.id ?? null;
 
-  const yArrayRef = useRef<Y.Array<any> | null>(null);
+  const yArrayRef = useRef<Y.Array<SessionDocMeta> | null>(null);
   const ydocRef = useRef<Y.Doc | null>(null);
   const providerRef = useRef<WebsocketProvider | null>(null);
   const quillRef = useRef<Quill | null>(null);
@@ -135,7 +163,7 @@ export default function SessionDocuments({
     if (!room) return;
     const ydoc = new Y.Doc();
     const provider = new WebsocketProvider(WS_URL_YJS, room, ydoc);
-    const yArray = ydoc.getArray<any>("sessionDocs");
+    const yArray = ydoc.getArray<SessionDocMeta>("sessionDocs");
     yArrayRef.current = yArray;
 
     const sync = () => setDocs([...yArray.toArray()]);
@@ -151,13 +179,12 @@ export default function SessionDocuments({
 
   // Per-document Yjs connection (opened when composing)
   useEffect(() => {
-    if (!room || composing === null || !editorContainerRef.current) return;
+    if (!room || composingId === null || !editorContainerRef.current) return;
 
-    const docId = composing === "new" ? Date.now() : composing.id;
     const ydoc = new Y.Doc();
     const provider = new WebsocketProvider(
       WS_URL_YJS,
-      `${room}-doc-${docId}`,
+      `${room}-doc-${composingId}`,
       ydoc
     );
 
@@ -208,20 +235,26 @@ export default function SessionDocuments({
     }
 
     // Bind to Yjs
-    new QuillBinding(ytext, quill, canAuthor ? provider.awareness : undefined);
+    const binding = new QuillBinding(ytext, quill, canAuthor ? provider.awareness : undefined);
 
     return () => {
+      binding.destroy();
       provider.destroy();
       ydoc.destroy();
       quillRef.current = null;
       ydocRef.current = null;
       providerRef.current = null;
     };
-  }, [room, composing, canAuthor]);
+  }, [room, composingId, canAuthor]);
 
   const openCompose = (doc: SessionDocMeta | "new") => {
-    setComposing(doc);
-    setDraftTitle(doc === "new" ? "" : doc.title);
+    if (doc === "new") {
+      setComposing({ meta: { id: Date.now(), title: "", author: userName }, isNew: true });
+      setDraftTitle("");
+      return;
+    }
+    setComposing({ meta: doc, isNew: false });
+    setDraftTitle(doc.title);
   };
 
   const saveDraft = () => {
@@ -229,16 +262,41 @@ export default function SessionDocuments({
     if (!arr || composing === null) return;
     const title = draftTitle.trim() || "Untitled document";
 
-    if (composing === "new") {
-      arr.push([{ id: Date.now(), title, author: userName }]);
+    if (composing.isNew) {
+      // Same id the editor bound its Yjs doc to, so the body is reachable afterwards.
+      arr.push([{ ...composing.meta, title }]);
     } else {
-      const i = arr.toArray().findIndex((d) => d.id === composing.id);
+      const i = arr.toArray().findIndex((d) => d.id === composing.meta.id);
       if (i !== -1) {
         arr.delete(i, 1);
-        arr.insert(i, [{ ...composing, title }]);
+        arr.insert(i, [{ ...composing.meta, title }]);
       }
     }
     setComposing(null);
+  };
+
+  /** Both actions read the body on demand, so both can fail — surface it rather than
+   *  exporting or presenting a blank page. */
+  const handleDownload = async (doc: SessionDocMeta) => {
+    if (!room) return;
+    try {
+      downloadDoc({ ...doc, body: await getDocBodyHtml(room, doc.id) });
+    } catch {
+      showAlert("Could not read that document. Check your connection and try again.", "danger");
+    }
+  };
+
+  const handlePresent = async (doc: SessionDocMeta, isPresented: boolean) => {
+    if (isPresented) {
+      onPresentChange?.(null);
+      return;
+    }
+    if (!room) return;
+    try {
+      onPresentChange?.({ ...doc, body: await getDocBodyHtml(room, doc.id) });
+    } catch {
+      showAlert("Could not read that document. Check your connection and try again.", "danger");
+    }
   };
 
   const downloadRecording = () => {
@@ -320,13 +378,7 @@ export default function SessionDocuments({
                   </Tooltip>
                 )}
                 <Tooltip title="Download">
-                  <IconButton
-                    size="small"
-                    onClick={async () => {
-                      const html = await getDocBodyHtml(room!, doc.id);
-                      downloadDoc({ ...doc, body: html });
-                    }}
-                  >
+                  <IconButton size="small" onClick={() => handleDownload(doc)}>
                     <DownloadIcon sx={{ fontSize: 16 }} />
                   </IconButton>
                 </Tooltip>
@@ -334,13 +386,7 @@ export default function SessionDocuments({
                   size="small"
                   variant={isPresented ? "contained" : "outlined"}
                   color={isPresented ? "success" : "primary"}
-                  onClick={() => {
-                    getDocBodyHtml(room!, doc.id).then((html) => {
-                      onPresentChange?.(
-                        isPresented ? null : { ...doc, body: html }
-                      );
-                    });
-                  }}
+                  onClick={() => handlePresent(doc, isPresented)}
                   sx={{ textTransform: "none", flexShrink: 0 }}
                 >
                   {isPresented ? "Stop" : "Present"}
