@@ -73,7 +73,8 @@ use crate::components::api::affidavit_screening::{
     update_selfie_key,
 };
 use crate::components::api::screening::{
-    create_screening_submission, list_screening_submissions, update_screening_decision,
+    check_pro_bono_availability, create_screening_submission, list_screening_submissions,
+    update_screening_decision,
 };
 use crate::components::database::database_admin::{
     approve_request, fetch_approvals, get_data, get_user_info, get_user_room, reject_request,
@@ -942,6 +943,14 @@ async fn main() -> std::io::Result<()> {
                             .wrap(from_fn(require_approved_lawyer_role))
                             .route(web::post().to(update_screening_decision)),
                     ),
+            )
+            // Read-only, non-sensitive (just a boolean) — any authenticated role can check
+            // whether a given lawyer currently has pro bono stock, e.g. the booking page
+            // deciding whether to draw attention to its "Request pro bono" button.
+            .service(
+                web::scope("/screening/pro-bono-availability")
+                    .wrap(from_fn(bearer_auth_middleware))
+                    .route("/{lawyer_id}", web::get().to(check_pro_bono_availability)),
             )
             // Affidavit of Lawyer Screening — mixed auth, checked inline per-route (via
             // check_auth_bearer in the handler) rather than middleware, because each one has

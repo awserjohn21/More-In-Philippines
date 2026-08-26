@@ -1,5 +1,5 @@
 import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useLocation } from "react-router-dom";
 import { SimplePool } from "nostr-tools";
 import { nip19 } from "nostr-tools";
 import {
@@ -279,7 +279,16 @@ export default function CertificateScreeningPage() {
   };
 
   const navigate = useNavigate();
+  const location = useLocation();
   const pendingCount = submissions.filter((submission) => submission.status === "pending").length;
+
+  useEffect(() => {
+     const preselected = (location.state as { lawyer?: { id: string | number } } | null)?.lawyer;
+     if (preselected?.id != null) {
+       setLawyerId(String(preselected.id));
+     }
+     // eslint-disable-next-line react-hooks/exhaustive-deps
+   }, []);
 
   return (
     <Box sx={{ maxWidth: 1100, mx: "auto", px: { xs: 2, md: 4 }, py: 5 }}>

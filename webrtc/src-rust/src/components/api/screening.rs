@@ -14,6 +14,47 @@ fn is_valid_status(status: &str) -> bool {
     matches!(status, "pending" | "approved" | "rejected")
 }
 
+/// Whether `lawyer_id` currently has at least one unreserved, unused pro bono
+/// code for the current calendar month/year. Read-only — the authoritative,
+/// race-safe claim still happens via `FOR UPDATE SKIP LOCKED` in
+/// `update_screening_decision`; this is for callers that only need to know
+/// "is it worth trying" (the availability endpoint, and an early-exit there).
+async fn pro_bono_code_available(
+    pool: &sqlx::PgPool,
+    lawyer_id: i32,
+) -> Result<bool, sqlx::Error> {
+    let now = Utc::now();
+    sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(
+            SELECT 1 FROM pro_bono_codes
+            WHERE lawyer_id = $1 AND valid_month = $2 AND valid_year = $3
+              AND reserved_client_id IS NULL AND is_used = FALSE
+        )",
+    )
+    .bind(lawyer_id)
+    .bind(now.month() as i32)
+    .bind(now.year())
+    .fetch_one(pool)
+    .await
+}
+
+pub async fn check_pro_bono_availability(
+    _claims: Claims,
+    pool: web::Data<sqlx::PgPool>,
+    path: web::Path<i32>,
+) -> Result<HttpResponse, ApiError> {
+    let lawyer_id = path.into_inner();
+
+    let available = pro_bono_code_available(pool.get_ref(), lawyer_id)
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "failed to check pro bono availability");
+            ApiError::Db(e)
+        })?;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "available": available })))
+}
+
 const SUBMISSION_COLUMNS: &str = "
     s.id,
     s.client_id,
@@ -179,6 +220,13 @@ pub async fn update_screening_decision(
     }
 
     let submission_id = path.into_inner();
+
+    if status == "approved" && !pro_bono_code_available(pool.get_ref(), claims.user_id).await.map_err(ApiError::Db)? {
+        return Err(ApiError::ConflictWithCode(
+            "Generate a pro bono code for this month before approving requests.".into(),
+            "NO_PROBONO_CODE_AVAILABLE",
+        ));
+    }
 
     let mut tx = pool.get_ref().begin().await.map_err(ApiError::Db)?;
 
