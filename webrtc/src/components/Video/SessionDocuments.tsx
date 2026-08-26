@@ -21,7 +21,7 @@ import AddIcon from "@mui/icons-material/Add";
 import DownloadIcon from "@mui/icons-material/Download";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import CloseIcon from "@mui/icons-material/Close";
-import { showAlert } from "../Utils/AlertContext";
+import { showAlert, showConfirm } from "../Utils/AlertContext";
 import { createAuthedProvider } from "../Utils/yjsProvider";
 
 export interface SessionDocMeta {
@@ -43,6 +43,11 @@ interface SessionDocumentsProps {
   onPresentChange?: (doc: SessionDoc | null) => void;
   canAuthor?: boolean;
   recordedBlob?: Blob | null;
+  /** Fired once the lawyer has actually saved the recording to disk, so the room can stop
+   *  warning about losing it on exit. */
+  onRecordingSaved?: () => void;
+  /** Fired when the lawyer explicitly discards the recording. */
+  onRecordingDiscarded?: () => void;
 }
 
 export const PARCHMENT = "#F7EDE4";
@@ -139,6 +144,8 @@ export default function SessionDocuments({
   onPresentChange,
   canAuthor = true,
   recordedBlob,
+  onRecordingSaved,
+  onRecordingDiscarded,
 }: SessionDocumentsProps) {
   const { room } = useParams();
   const [docs, setDocs] = useState<SessionDocMeta[]>([]);
@@ -301,26 +308,59 @@ export default function SessionDocuments({
     const link = document.createElement("a");
     link.href = url;
     const timestamp = new Date().toISOString().slice(0, 19).replace(/:/g, "-");
-    link.download = `recording-${room}-${timestamp}.webm`;
+    // Extension follows the Blob's actual type rather than a hardcoded .webm, so a browser
+    // that negotiated a different container doesn't produce a mislabelled file.
+    const ext = recordedBlob.type.includes("mp4") ? "mp4" : "webm";
+    link.download = `recording-${room}-${timestamp}.${ext}`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
+    onRecordingSaved?.();
+  };
+
+  const discardRecording = async () => {
+    const confirmed = await showConfirm(
+      "Discard this recording?",
+      "It will be removed from this page and cannot be recovered. Download it first if you need to keep it.",
+      "Discard",
+      "Cancel",
+    );
+    if (confirmed) onRecordingDiscarded?.();
   };
 
   return (
     <Box>
       {canAuthor && recordedBlob && (
-        <Button
-          fullWidth
-          variant="contained"
-          color="success"
-          startIcon={<DownloadIcon />}
-          onClick={downloadRecording}
-          sx={{ textTransform: "none", mb: 1.5 }}
-        >
-          Download recording
-        </Button>
+        <Box sx={{ mb: 1.5 }}>
+          <Box sx={{ display: "flex", gap: 1 }}>
+            <Button
+              fullWidth
+              variant="contained"
+              color="success"
+              startIcon={<DownloadIcon />}
+              onClick={downloadRecording}
+              sx={{ textTransform: "none" }}
+            >
+              Download recording
+            </Button>
+            <Button
+              variant="outlined"
+              color="inherit"
+              onClick={discardRecording}
+              sx={{ textTransform: "none", flexShrink: 0 }}
+            >
+              Discard
+            </Button>
+          </Box>
+          {/* Deliberately not called "delete securely". The recording is a Blob in this
+              tab's memory; JavaScript cannot overwrite its backing store, and the browser
+              may already have spilled it to disk. Discard removes it from the page —
+              claiming more than that would be a lie. */}
+          <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.75 }}>
+            Kept only in this browser tab — it is never uploaded, and closing the room loses it.
+          </Typography>
+        </Box>
       )}
 
       {canAuthor && (

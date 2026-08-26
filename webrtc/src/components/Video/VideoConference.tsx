@@ -54,6 +54,7 @@ import RecoveryFallback from "./RecoveryFallback";
 import { useCallTypes } from "../States/GlobalTypes";
 import { useTokenState } from "../States/AuthStates";
 import { PEER_CONFIG, PRESENCE_WS_URL } from "../../config/api";
+import api from "../Utils/apiClient";
 import { stopAllLocalMediaTracks } from "../Utils/MediaTrackUtils";
 import { showAlert, showConfirm } from "../Utils/AlertContext";
 import { applyRnnoiseToStream } from "../Utils/NoiseSuppression";
@@ -84,6 +85,10 @@ interface VideoChatProps {
   /** Fired once MediaRecorder.onstop finalizes a Blob from recording. Null clears
    *  any previous recording (called at start to reset before capturing new one). */
   onRecordingReady?: (blob: Blob | null) => void;
+  /** Bumped by the parent when the recording has been dealt with — downloaded or
+   *  explicitly discarded — so leaving the room stops warning about losing it. A counter
+   *  rather than a boolean because two successive recordings can both be saved. */
+  recordingResolvedTick?: number;
   /** Roster state lifted to SessionPage so the room panel's People tab can render
    *  it. Media/presence state stays owned here; this only mirrors it outward. */
   onRosterChange?: (roster: RoomRosterState) => void;
@@ -146,7 +151,16 @@ interface PresenceMessage {
   participantNpubs?: Record<string, string | null>;
 }
 
-type LobbyState = "joining" | "waiting" | "admitted" | "denied" | "full" | "unreachable";
+type LobbyState =
+  | "joining"
+  | "waiting"
+  | "admitted"
+  | "denied"
+  | "full"
+  | "unreachable"
+  /** The presence socket rejected our credentials, rather than being unreachable.
+   *  Distinct because "Retry" can never fix it — the user has to sign in again. */
+  | "unauthorized";
 
 type ConnectionQuality = "good" | "fair" | "poor" | "none";
 
@@ -411,6 +425,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
   isRecording = false,
   onRecordingChange,
   onRecordingReady,
+  recordingResolvedTick,
   onRosterChange,
   presentSenderRef,
   onRemoteDocPresented,
@@ -536,6 +551,14 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const recordingChunksRef = useRef<Blob[]>([]);
   const recordingDisplayStreamRef = useRef<MediaStream | null>(null);
   const recordingAudioContextRef = useRef<AudioContext | null>(null);
+  /** True once a Blob exists that nobody has downloaded yet. Tracked here, not derived
+   *  from a prop, because the dangerous window is "stop recording, immediately hit Leave"
+   *  — too fast for a setState round-trip through the parent to have landed. `onstop` is
+   *  our own callback, so setting it there is synchronous and always accurate. */
+  const hasUnsavedRecordingRef = useRef(false);
+  /** Resolves the promise `finalizeRecording()` waits on, once `onstop` has produced the
+   *  Blob and handed it up. */
+  const recordingStopResolveRef = useRef<(() => void) | null>(null);
   // Holds the MediaStream for each remote peer so it can be re-attached when
   // video elements remount during layout switches (grid ↔ spotlight).
   const streamRegistryRef = useRef<Map<string, MediaStream>>(new Map());
@@ -594,6 +617,11 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
   // Keep spotlight ref in sync for use inside ws closure.
   useEffect(() => { spotlightPeerIdRef.current = spotlightPeerId; }, [spotlightPeerId]);
+
+  // The parent saved or discarded the recording; nothing left to warn about on exit.
+  useEffect(() => {
+    hasUnsavedRecordingRef.current = false;
+  }, [recordingResolvedTick]);
 
   // Stop recording if role changes away from admin
   useEffect(() => {
@@ -838,6 +866,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
     try {
       onRecordingReady?.(null);
       recordingChunksRef.current = [];
+      hasUnsavedRecordingRef.current = false;
 
       // `preferCurrentTab` is Chromium-only and absent from the DOM typings; on Firefox and
       // Safari it is ignored and the user simply picks the tab from the normal source
@@ -910,8 +939,13 @@ const VideoChat: React.FC<VideoChatProps> = ({
       recorder.onstop = () => {
         const blob = new Blob(recordingChunksRef.current, { type: selectedMimeType });
         recordingChunksRef.current = [];
+        // A zero-length blob means nothing was captured; don't claim there is a recording
+        // to save, or leaving would warn about a file that doesn't exist.
+        hasUnsavedRecordingRef.current = blob.size > 0;
         onRecordingReady?.(blob);
         mediaRecorderRef.current = null;
+        recordingStopResolveRef.current?.();
+        recordingStopResolveRef.current = null;
       };
 
       recorder.onerror = (e) => {
@@ -928,6 +962,41 @@ const VideoChat: React.FC<VideoChatProps> = ({
         showAlert("Failed to start recording. Check browser permissions.", "warning");
       }
     }
+  };
+
+  /**
+   * Stops an in-progress recording and waits for the Blob to actually materialise.
+   *
+   * `MediaRecorder.stop()` is asynchronous — `onstop` fires on a later tick. Leaving the
+   * room navigates away and unmounts everything, so without this await the recording is
+   * destroyed somewhere between the click and the Blob existing. Resolves immediately when
+   * nothing is recording.
+   */
+  const finalizeRecording = (): Promise<void> => {
+    const recorder = mediaRecorderRef.current;
+    if (!recorder || recorder.state === "inactive") return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      // Bounded: if onstop never fires we must not wedge the leave button forever.
+      const timer = window.setTimeout(resolve, 3000);
+      recordingStopResolveRef.current = () => {
+        window.clearTimeout(timer);
+        resolve();
+      };
+      stopRecording();
+    });
+  };
+
+  /**
+   * Every exit from the room goes through here so an unsaved recording can never be
+   * silently discarded by navigation. Finalises first, then folds a warning into the
+   * existing confirmation rather than stacking a second dialog on top of it.
+   */
+  const confirmExit = async (title: string, body: string, confirmLabel: string) => {
+    await finalizeRecording();
+    const warning = hasUnsavedRecordingRef.current
+      ? " You have a recording that has not been downloaded yet — leaving discards it, and it cannot be recovered."
+      : "";
+    return showConfirm(title, `${body}${warning}`, confirmLabel, "Cancel");
   };
 
   const stopRecording = () => {
@@ -1333,10 +1402,35 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
     const MAX_PRESENCE_RECONNECT_ATTEMPTS = 5;
 
+    /**
+     * Decides whether repeated presence-socket failures mean "server down" or "your
+     * credentials were rejected", and sets the lobby state accordingly.
+     *
+     * `apiClient` transparently refreshes once on a 401, so a 401 reaching us here means
+     * the refresh cookie is dead too — genuinely signed out, not a transient blip.
+     */
+    async function classifyPresenceFailure() {
+      try {
+        await api.get(`/api/rooms/${room}/access`);
+        // Reachable and authenticated: the socket layer itself is the problem.
+        setLobbyState("unreachable");
+      } catch (err) {
+        const status = (err as { response?: { status?: number } })?.response?.status;
+        setLobbyState(status === 401 || status === 403 ? "unauthorized" : "unreachable");
+      }
+    }
+
     const scheduleReconnect = () => {
       if (intentionalCloseRef.current) return;
       if (presenceReconnectAttemptsRef.current >= MAX_PRESENCE_RECONNECT_ATTEMPTS) {
-        if (lobbyStateRef.current === "joining") setLobbyState("unreachable");
+        if (lobbyStateRef.current === "joining") {
+          // The socket now requires a token, so "gave up connecting" has two very
+          // different causes that the browser cannot tell apart — a failed WebSocket
+          // upgrade exposes no HTTP status. Ask the policy endpoint over plain HTTP,
+          // where the status *is* readable, so an expired session stops presenting
+          // itself as a server outage with a Retry button that can never work.
+          void classifyPresenceFailure();
+        }
         return;
       }
       const attempt = presenceReconnectAttemptsRef.current;
@@ -2499,7 +2593,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
               <IconButton
                 aria-label="Leave call"
                 onClick={async () => {
-                  const confirmed = await showConfirm("Leave call?", "This will disconnect you from the session.", "Leave Call", "Cancel");
+                  const confirmed = await confirmExit("Leave call?", "This will disconnect you from the session.", "Leave Call");
                   if (confirmed) onEndCall();
                 }}
                 sx={{ p: 1.5, flexShrink: 0, bgcolor: "error.main", color: "error.contrastText", "&:hover": { bgcolor: "error.dark" } }}
@@ -2513,11 +2607,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
                 <IconButton
                   aria-label="End session for all"
                   onClick={async () => {
-                    const confirmed = await showConfirm(
+                    const confirmed = await confirmExit(
                       "End session for all?",
                       "This will immediately end the session for every participant. This cannot be undone.",
                       "End Session",
-                      "Cancel",
                     );
                     if (confirmed) {
                       socketRef.current?.send(JSON.stringify({ type: "end-session", room, peerId: localPeerId }));
@@ -2536,7 +2629,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
             <Button
               variant="contained" color="error" size="large" startIcon={<CallEndIcon />}
               onClick={async () => {
-                const confirmed = await showConfirm("Leave call?", "This will disconnect you from the session.", "Leave Call", "Cancel");
+                const confirmed = await confirmExit("Leave call?", "This will disconnect you from the session.", "Leave Call");
                 if (confirmed) onEndCall();
               }}
               sx={{ flexShrink: 0 }}
@@ -2548,11 +2641,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
               <Button
                 variant="outlined" color="error" size="large" startIcon={<GavelIcon />}
                 onClick={async () => {
-                  const confirmed = await showConfirm(
+                  const confirmed = await confirmExit(
                     "End session for all?",
                     "This will immediately end the session for every participant. This cannot be undone.",
                     "End Session",
-                    "Cancel",
                   );
                   if (confirmed) {
                     socketRef.current?.send(JSON.stringify({ type: "end-session", room, peerId: localPeerId }));

@@ -82,12 +82,17 @@ function SessionPage() {
   const [isScreenSharing, setIsScreenSharing] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
+  /** Bumped whenever the recording is downloaded or discarded, so the room stops warning
+   *  that leaving would lose it. */
+  const [recordingResolvedTick, setRecordingResolvedTick] = useState(0);
   const [selectedCameraId, setSelectedCameraId] = useState("");
   const [selectedMicId, setSelectedMicId] = useState("");
   const [noiseCancellation, setNoiseCancellation] = useState(true);
   const [voiceEnhancement, setVoiceEnhancement] = useState(true);
   const [showDeviceSettings, setShowDeviceSettings] = useState(false);
-  const [clientLobbyState, setClientLobbyState] = useState<"joining" | "waiting" | "admitted" | "denied" | "full" | "unreachable">("joining");
+  const [clientLobbyState, setClientLobbyState] = useState<
+    "joining" | "waiting" | "admitted" | "denied" | "full" | "unreachable" | "unauthorized"
+  >("joining");
   const [roomUserCount, setRoomUserCount] = useState(0);
   // Bumped by the "unreachable" overlay's Retry button to force a full remount of
   // VideoConference — a clean presence/PeerJS reconnect rather than reusing whatever
@@ -116,7 +121,14 @@ function SessionPage() {
     !showModal &&
     !isCheckingCapacity &&
     clientAuthStatus !== "unauthenticated" &&
-    (role === "admin" || (clientLobbyState !== "waiting" && clientLobbyState !== "denied" && clientLobbyState !== "full"));
+    // "unauthorized" belongs with denied/full rather than with unreachable: it is terminal,
+    // so the control band should not keep claiming space (and the timer should not keep
+    // running) behind an overlay the user can only leave.
+    (role === "admin" ||
+      (clientLobbyState !== "waiting" &&
+        clientLobbyState !== "denied" &&
+        clientLobbyState !== "full" &&
+        clientLobbyState !== "unauthorized"));
 
   useEffect(() => {
     if (!isInCall) {
@@ -516,6 +528,15 @@ function SessionPage() {
                 // see the prop's own note on why this isn't enforcement.
                 canAuthor={role === "admin"}
                 recordedBlob={recordedBlob}
+                onRecordingSaved={() => {
+                  setRecordingResolvedTick((t) => t + 1);
+                  showAlert("Recording downloaded", "success");
+                }}
+                onRecordingDiscarded={() => {
+                  setRecordedBlob(null);
+                  setRecordingResolvedTick((t) => t + 1);
+                  showAlert("Recording discarded", "info");
+                }}
               />
             }
             roster={{
@@ -628,6 +649,7 @@ function SessionPage() {
                   showAlert(recording ? "Recording started" : "Recording stopped");
                 }}
                 onRecordingReady={(blob) => setRecordedBlob(blob)}
+                recordingResolvedTick={recordingResolvedTick}
                 onLobbyStateChange={role !== "admin" ? (state) => {
                   setClientLobbyState(state);
                   if (state === "full") setRoomUserCount(5);
@@ -723,6 +745,34 @@ function SessionPage() {
               >
                 Go Back
               </Button>
+            </>
+          ) : clientLobbyState === "unauthorized" ? (
+            <>
+              <Typography variant="h5" sx={{ color: "error.main", fontWeight: 700 }}>
+                Your session has expired
+              </Typography>
+              <Typography variant="body1" sx={{ color: "text.secondary", textAlign: "center" }}>
+                Sign in again to rejoin this conference. Retrying won't help until you do.
+              </Typography>
+              <Box sx={{ display: "flex", gap: 1.5 }}>
+                <Button
+                  variant="contained"
+                  color="primary"
+                  size="large"
+                  onClick={() => navigate("/login", { replace: true })}
+                >
+                  Sign in
+                </Button>
+                <Button
+                  variant="outlined"
+                  color="inherit"
+                  size="large"
+                  sx={{ color: "grey.400", borderColor: "grey.600" }}
+                  onClick={() => navigate("/home", { replace: true })}
+                >
+                  Go Back
+                </Button>
+              </Box>
             </>
           ) : clientLobbyState === "unreachable" ? (
             <>

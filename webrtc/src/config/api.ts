@@ -5,13 +5,35 @@ const readEnv = (value: string | undefined, fallback: string) => {
 	return normalized ? normalized : fallback;
 };
 
-const toWebSocketBaseUrl = (rawUrl: string) => {
+/**
+ * True when the app itself is served over TLS. Everything the room carries — documents,
+ * chat, the access token in the socket query string — is privileged, so a plaintext
+ * WebSocket from a secure page is a misconfiguration, not a preference.
+ */
+const pageIsSecure =
+	typeof window !== "undefined" && window.location?.protocol === "https:";
+
+const toWebSocketBaseUrl = (rawUrl: string, envVarName: string) => {
 	const parsedUrl = new URL(rawUrl);
 
 	if (parsedUrl.protocol === "http:") {
 		parsedUrl.protocol = "ws:";
 	} else if (parsedUrl.protocol === "https:") {
 		parsedUrl.protocol = "wss:";
+	}
+
+	// This maps http→ws and https→wss; it does not *upgrade*. An env var that already
+	// says `ws://` stays plaintext, and so does the localhost fallback — which is fine in
+	// dev over http, and a silent downgrade of every session document in production.
+	// Browsers block ws:// from an https:// page anyway, so the alternative to failing
+	// here is an opaque "connection failed" with no stated cause. Fail loud instead, per
+	// the error-handling contract's startup-misconfiguration rule.
+	if (pageIsSecure && parsedUrl.protocol === "ws:") {
+		throw new Error(
+			`[config] ${envVarName} resolves to an insecure ws:// URL (${parsedUrl.origin}) ` +
+				`while the app is served over HTTPS. Set ${envVarName} to an https:// or wss:// ` +
+				`origin — session documents and access tokens travel over this socket.`,
+		);
 	}
 
 	parsedUrl.pathname = "";
@@ -32,10 +54,14 @@ const getDefaultPeerPath = (pathname: string) => {
 /** API base URL (from VITE_API_URL). */
 export const API_URL = trimTrailingSlash(readEnv(import.meta.env.VITE_API_URL, "http://localhost:6969"));
 /** WebSocket URL for Yjs collaborative editor (from VITE_WS_URL_QUILL). */
-export const WS_URL_YJS = toWebSocketBaseUrl(readEnv(import.meta.env.VITE_WS_URL_QUILL, "ws://localhost:1234"));
+export const WS_URL_YJS = toWebSocketBaseUrl(
+	readEnv(import.meta.env.VITE_WS_URL_QUILL, "ws://localhost:1234"),
+	"VITE_WS_URL_QUILL",
+);
 /** WebSocket base URL for room presence. Defaults to the API origin when unset. */
 export const PRESENCE_WS_URL = toWebSocketBaseUrl(
 	readEnv(import.meta.env.VITE_WS_URL_PRESENCE, API_URL),
+	"VITE_WS_URL_PRESENCE",
 );
 /** WebSocket base URL for the encrypted 1:1 chat. Shares the Rust backend origin. */
 export const CHAT_WS_URL = PRESENCE_WS_URL;
