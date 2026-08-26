@@ -3,11 +3,10 @@ import { useMediaQuery, useTheme } from "@mui/material";
 import Quill from "quill";
 import { QuillBinding } from "y-quill";
 import * as Y from "yjs";
-import { WebsocketProvider } from "y-websocket";
+import { createAuthedProvider } from "../Utils/yjsProvider";
 import { useParams } from "react-router-dom";
 import { useQuillState } from "../States/QuillStates";
 import { htmlToDelta } from "../Utils/QuilltoDelta"
-import { WS_URL_YJS } from "../../config/api";
 import { generateWord } from "quill-to-word";
 
 
@@ -38,10 +37,14 @@ const QuillEditor: React.FC = () => {
   /** Creates Yjs doc, WebSocket provider, Quill instance, QuillBinding; registers clearYjsContent; cleanup on unmount. */
   useEffect(() => {
     if (!editorContainerRef.current || quillInstance.current) return;
+    // Was `room || "default"`. The document server only accepts numeric room names now, so
+    // that fallback would 403 on every reconnect instead of failing visibly — and it masked
+    // the real precondition, which is that this component only makes sense inside a room.
+    if (!room) return;
 
     // Create a Yjs document
     const ydoc = new Y.Doc();
-    const provider = new WebsocketProvider(`${WS_URL_YJS}`, room || "default", ydoc);
+    const provider = createAuthedProvider(room, ydoc);
     const ytext = ydoc.getText("quill");
     ytextRef.current = ytext;
 

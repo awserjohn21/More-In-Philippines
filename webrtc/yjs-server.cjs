@@ -1,27 +1,232 @@
 #!/usr/bin/env node
-// TLS-enabled y-websocket server. Plain HTTP bin/server.js has no TLS support.
+// TLS-enabled y-websocket server with JWT authentication and booking-based authorization.
+// Plain HTTP bin/server.js has no TLS support.
+//
+// This process serves the room's collaborative documents and in-room chat. It had no
+// authentication of any kind until now: no token, no origin check, no room validation,
+// bound to 0.0.0.0. Because `rooms.room_id` is a foreign key to `users.id`, room ids are
+// sequential integers, and the doc name is taken verbatim from the client-supplied URL --
+// so anyone who could reach this port could enumerate rooms and read every lawyer's
+// privileged session documents.
+//
+// Policy lives in the Rust backend (`GET /api/rooms/{id}/access`), not here, so there is
+// exactly one implementation shared with the presence socket. This process only verifies
+// the token signature locally and asks.
 const https = require('https');
 const fs = require('fs');
+const crypto = require('crypto');
 const WebSocket = require('ws');
+const decoding = require('lib0/dist/decoding.cjs');
+const syncProtocol = require('y-protocols/dist/sync.cjs');
 const { setupWSConnection } = require('y-websocket/bin/utils');
 
 const host = process.env.HOST || '0.0.0.0';
 const port = parseInt(process.env.PORT || '1234', 10);
 const certFile = process.env.SSL_CERT || './localhost+2.pem';
-const keyFile  = process.env.SSL_KEY  || './localhost+2-key.pem';
+const keyFile = process.env.SSL_KEY || './localhost+2-key.pem';
+const apiUrl = (process.env.API_URL || 'https://localhost:6969').replace(/\/+$/, '');
 
+const jwtSecret = process.env.JWT_SECRET;
+if (!jwtSecret) {
+  // Fail loud rather than starting and rejecting every connection with an opaque 401,
+  // which is miserable to debug from the browser side.
+  console.error('[yjs] JWT_SECRET is not set. Refusing to start.');
+  process.exit(1);
+}
+
+// ── JWT (HS256) ──────────────────────────────────────────────────────────────
+// Hand-rolled rather than pulling in `jsonwebtoken`: HS256 verification is a dozen lines
+// of node:crypto, and because we compute the HMAC ourselves and never consult the token's
+// own `alg` header, algorithm-confusion attacks are structurally impossible here.
+
+/** Verifies an HS256 access token and returns its claims, or null. */
+const verifyToken = (token) => {
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+
+  const expected = Buffer.from(
+    crypto.createHmac('sha256', jwtSecret).update(`${parts[0]}.${parts[1]}`).digest('base64url'),
+  );
+  const actual = Buffer.from(parts[2]);
+  if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) return null;
+
+  let claims;
+  try {
+    claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString());
+  } catch {
+    return null;
+  }
+  if (claims.token_type !== 'access') return null;
+  // 30s of leeway: this process and the Rust backend may sit on different hosts, and a
+  // 5-minute token leaves no room for clock skew.
+  if (typeof claims.exp !== 'number' || claims.exp * 1000 + 30_000 <= Date.now()) return null;
+  if (!Number.isInteger(claims.user_id)) return null;
+  return claims;
+};
+
+/**
+ * Doc names are `<roomId>` (chat, the shared editor, the document list) or
+ * `<roomId>-doc-<docId>` (one session document). Anything else is rejected -- including
+ * the old "default" / "default-room" client-side fallbacks, which must no longer be sent.
+ */
+const parseRoomId = (docName) => {
+  const m = /^(\d+)(?:-doc-\d+)?$/.exec(docName);
+  return m ? m[1] : null;
+};
+
+// ── Authorization, delegated to the Rust policy ──────────────────────────────
+const ALLOW_TTL_MS = 60_000;
+// Denials expire faster: a denied client reconnects every ~2.5s forever, so caching
+// protects the backend, but a client whose booking window just opened should not wait a
+// full minute to get in.
+const DENY_TTL_MS = 15_000;
+const policyCache = new Map(); // `${userId}:${roomId}` -> { access, expiresAt }
+
+/** Resolves 'host' | 'participant' | 'none'. Fails closed on any error. */
+const resolveAccess = async (userId, roomId, token) => {
+  // Host-ness is provable from the token alone (room_id IS the owner's user id), so the
+  // lawyer's own room never costs a round trip.
+  if (parseInt(roomId, 10) === userId) return 'host';
+
+  const key = `${userId}:${roomId}`;
+  const hit = policyCache.get(key);
+  if (hit && hit.expiresAt > Date.now()) return hit.access;
+
+  let access = 'none';
+  try {
+    const res = await fetch(`${apiUrl}/api/rooms/${roomId}/access`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(3000),
+    });
+    // The endpoint answers 200 for allow *and* deny, so any non-2xx means the policy
+    // could not run -- treat it as broken, not as a decision.
+    if (res.ok) {
+      const body = await res.json();
+      if (body && body.allowed === true) {
+        access = body.role === 'host' ? 'host' : 'participant';
+      }
+    } else {
+      console.error(`[yjs] policy returned ${res.status} for room ${roomId}`);
+    }
+  } catch (err) {
+    console.error(`[yjs] policy lookup failed for room ${roomId}: ${err.message}`);
+  }
+
+  policyCache.set(key, {
+    access,
+    expiresAt: Date.now() + (access === 'none' ? DENY_TTL_MS : ALLOW_TTL_MS),
+  });
+  return access;
+};
+
+// Bound the cache in a long-lived process.
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, v] of policyCache) if (v.expiresAt <= now) policyCache.delete(k);
+}, 60_000).unref();
+
+// ── Read-only enforcement for non-host connections ───────────────────────────
+// Mirrors the private constant in y-websocket/bin/utils.js (messageSync = 0).
+const MESSAGE_SYNC = 0;
+
+/**
+ * Whether a read-only connection may forward this frame.
+ *
+ * Reads (syncStep1) and awareness/presence are allowed; syncStep2 and updates -- the two
+ * frames that mutate the shared document -- are dropped. This is what makes the client's
+ * `canAuthor` real enforcement rather than a UI hint: the transport is bidirectional by
+ * nature, so hiding the toolbar alone never stopped a modified client from rewriting the
+ * lawyer's document.
+ */
+const allowReadOnly = (data) => {
+  const u8 =
+    data instanceof ArrayBuffer
+      ? new Uint8Array(data)
+      : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  try {
+    const decoder = decoding.createDecoder(u8);
+    if (decoding.readVarUint(decoder) !== MESSAGE_SYNC) return true; // awareness
+    const step = decoding.readVarUint(decoder);
+    if (step === syncProtocol.messageYjsSyncStep1) return true;
+    console.warn(`[yjs] dropped write from read-only connection (syncStep ${step})`);
+    return false;
+  } catch {
+    return false; // malformed
+  }
+};
+
+/**
+ * Wraps the single 'message' listener that setupWSConnection registers.
+ *
+ * setupWSConnection exposes no hook for filtering inbound messages, and additional
+ * `ws.on('message')` listeners cannot cancel each other -- so the listener has to be
+ * wrapped as it is registered. Shadowing `ws.on` with an own property for the duration of
+ * that one synchronous call does it without patching the library or proxying the socket.
+ *
+ * Writes are dropped silently rather than closing the connection: the server sends
+ * syncStep1 on every connect and y-protocols answers with an unconditional syncStep2, so
+ * *every* legitimate read-only client emits one immediately. Closing on it would put every
+ * viewer into a reconnect loop.
+ */
+const withMessageFilter = (ws, fn) => {
+  const on = ws.on.bind(ws);
+  ws.on = (event, listener) =>
+    event === 'message'
+      ? on('message', (data, ...rest) => {
+          if (allowReadOnly(data)) listener(data, ...rest);
+        })
+      : on(event, listener);
+  try {
+    fn();
+  } finally {
+    delete ws.on; // restore prototype lookup
+  }
+};
+
+// ── Server ───────────────────────────────────────────────────────────────────
 const server = https.createServer({
   cert: fs.readFileSync(certFile),
-  key:  fs.readFileSync(keyFile),
+  key: fs.readFileSync(keyFile),
 });
 
 const wss = new WebSocket.Server({ noServer: true });
-wss.on('connection', setupWSConnection);
 
-server.on('upgrade', (req, socket, head) => {
-  wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+const deny = (socket, status, reason) => {
+  console.warn(`[yjs] upgrade denied (${status}): ${reason}`);
+  const text = status === 401 ? 'Unauthorized' : 'Forbidden';
+  socket.write(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+  socket.destroy();
+};
+
+server.on('upgrade', async (req, socket, head) => {
+  // The socket sits idle across the await below. Without this, a client that navigates
+  // away mid-policy-call raises an unhandled 'error' and takes the process down.
+  socket.on('error', () => {});
+
+  const docName = req.url.slice(1).split('?')[0]; // identical to setupWSConnection's default
+  const roomId = parseRoomId(docName);
+  if (!roomId) return deny(socket, 403, `bad doc name "${docName}"`);
+
+  const token = new URL(req.url, 'https://localhost').searchParams.get('token');
+  const claims = token && verifyToken(token);
+  if (!claims) return deny(socket, 401, `room ${roomId}: missing or invalid token`);
+
+  const access = await resolveAccess(claims.user_id, roomId, token);
+  if (access === 'none') {
+    return deny(socket, 403, `user ${claims.user_id} not authorized for room ${roomId}`);
+  }
+  if (socket.destroyed) return; // client gave up while we were asking
+
+  wss.handleUpgrade(req, socket, head, (ws) => {
+    if (access === 'host') {
+      setupWSConnection(ws, req, { docName });
+    } else {
+      withMessageFilter(ws, () => setupWSConnection(ws, req, { docName }));
+    }
+  });
 });
 
 server.listen(port, host, () => {
   console.log(`Yjs WSS server running at wss://${host}:${port}`);
+  console.log(`[yjs] auth enabled; policy backend: ${apiUrl} (must be running)`);
 });

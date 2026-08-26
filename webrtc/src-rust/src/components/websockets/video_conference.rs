@@ -11,6 +11,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tracing::{error, info, warn};
 
+use crate::components::authentication::global_auth::decode_access_token;
+use crate::components::authentication::room_auth::{account_is_active, record_admission};
 use crate::components::errors::ApiError;
 
 // Top-level imports and actor declarations stay the same
@@ -30,13 +32,28 @@ pub struct RoomParticipant {
 ///
 /// It maintains a map of peer IDs to their message recipients and tracks
 /// which peers are in which rooms to facilitate WebRTC signaling.
+/// A peer waiting in the lobby for the host to admit or deny them.
+///
+/// Was a bare `(Recipient, String, String)` tuple; promoted to a struct when `user_id`
+/// joined it, because the admit path needs a durable identity to write a `room_admissions`
+/// row against and a four-field tuple of two same-typed strings is a bug waiting to happen.
+struct PendingPeer {
+    addr: Recipient<WebRTCMessage>,
+    display_name: String,
+    room_id: String,
+    /// Authenticated account behind this peer, from the socket's access token. Unlike the
+    /// peer id (ephemeral, client-supplied) this survives a reconnect, so an admission
+    /// recorded against it still applies when the client comes back.
+    user_id: i32,
+}
+
 pub struct WebSocketManager {
     /// Active WebSocket sessions mapped by peer ID.
     sessions: Arc<Mutex<HashMap<String, Recipient<WebRTCMessage>>>>,
     /// Room memberships mapped by room ID, keyed by peer ID.
     rooms: Arc<Mutex<HashMap<String, HashMap<String, RoomParticipant>>>>,
-    /// Peers waiting in the lobby: peerId → (addr, displayName, room_id).
-    pending: Arc<Mutex<HashMap<String, (Recipient<WebRTCMessage>, String, String)>>>,
+    /// Peers waiting in the lobby, keyed by peer id.
+    pending: Arc<Mutex<HashMap<String, PendingPeer>>>,
     /// Host (admin/lawyer) peer ID per room. Used to detect host absence and authorize end-session.
     host_peers: Arc<Mutex<HashMap<String, String>>>,
     /// Active screen shares per room: room_id → raw screen-share-start JSON. Cleared on stop.
@@ -328,6 +345,9 @@ pub struct WebSocketSession {
     room_id: String,
     /// Last heartbeat received — used to detect dead connections.
     hb: Instant,
+    /// Authenticated account behind this socket, bound from the access token at upgrade
+    /// time in [`ws_index`]. Never client-supplied over the wire.
+    user_id: i32,
 }
 
 impl Actor for WebSocketSession {
@@ -401,6 +421,10 @@ pub struct KnockSession {
     pub addr: Recipient<WebRTCMessage>,
     pub room_id: String,
     pub display_name: String,
+    /// Authenticated account behind the knocking peer, carried so the admit path can write
+    /// a durable `room_admissions` row against a real identity rather than an ephemeral
+    /// peer id.
+    pub user_id: i32,
 }
 
 /// Actix message: lawyer admits or denies a knocking peer.
@@ -647,8 +671,8 @@ impl Handler<RegisterSession> for WebSocketManager {
                 let mut pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
                 let to_reject: Vec<(String, Recipient<WebRTCMessage>)> = pending
                     .iter()
-                    .filter(|(_, (_, _, r))| r == &msg.room_id)
-                    .map(|(id, (addr, _, _))| (id.clone(), addr.clone()))
+                    .filter(|(_, p)| p.room_id == msg.room_id)
+                    .map(|(id, p)| (id.clone(), p.addr.clone()))
                     .collect();
                 for (id, _) in &to_reject {
                     pending.remove(id);
@@ -840,8 +864,8 @@ impl Handler<RegisterSession> for WebSocketManager {
                 let pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
                 pending
                     .iter()
-                    .filter(|(_, (_, _, r))| r == &msg.room_id)
-                    .map(|(id, (_, display_name, _))| (id.clone(), display_name.clone()))
+                    .filter(|(_, p)| p.room_id == msg.room_id)
+                    .map(|(id, p)| (id.clone(), p.display_name.clone()))
                     .collect()
             };
             for (pending_peer_id, pending_display_name) in &pending_in_room {
@@ -1086,11 +1110,12 @@ impl Handler<KnockSession> for WebSocketManager {
             let mut pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
             pending.insert(
                 msg.id.clone(),
-                (
-                    msg.addr.clone(),
-                    msg.display_name.clone(),
-                    msg.room_id.clone(),
-                ),
+                PendingPeer {
+                    addr: msg.addr.clone(),
+                    display_name: msg.display_name.clone(),
+                    room_id: msg.room_id.clone(),
+                    user_id: msg.user_id,
+                },
             );
         }
 
@@ -1139,13 +1164,34 @@ impl Handler<AdmitOrDeny> for WebSocketManager {
             pending.remove(&msg.target_id)
         };
 
-        let Some((addr, _, _)) = entry else {
+        let Some(peer) = entry else {
             warn!(
                 target_id = msg.target_id,
                 "[lobby] admit/deny for unknown pending peer, ignoring"
             );
             return;
         };
+        let addr = peer.addr;
+
+        // Persist the host's decision. This is what lets an admitted walk-in — someone with
+        // no booking at all — reach the room's Yjs documents, which are authorized out of
+        // process by yjs-server.cjs and so cannot see this actor's in-memory lobby state.
+        // It also survives a reconnect, so a client whose call outlives the booking grace
+        // window is not dropped on the next network flip.
+        //
+        // Best-effort: a failure here degrades to "they must knock again", which is
+        // recoverable, whereas failing the admit signal would strand them in the lobby.
+        if msg.admit {
+            if let Some(room_id_i32) = parse_room_id(&msg.room_id) {
+                let pool = self.db_pool.clone();
+                let user_id = peer.user_id;
+                actix::spawn(async move {
+                    if let Err(e) = record_admission(&pool, room_id_i32, user_id).await {
+                        error!(error = ?e, room_id = room_id_i32, user_id, "[lobby] failed to record admission");
+                    }
+                });
+            }
+        }
 
         // Only signal the client. Registration happens when they send `join` afterward.
         let response_type = if msg.admit { "admitted" } else { "denied" };
@@ -1451,6 +1497,7 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                                 addr: ctx.address().recipient(),
                                 room_id: self.room_id.clone(),
                                 display_name,
+                                user_id: self.user_id,
                             });
                         }
                     }
@@ -1562,10 +1609,21 @@ pub async fn get_room_occupancy(
 /// Actix-web handler for upgrading HTTP requests to WebSockets.
 ///
 /// Mounts at `/ws/{room_id}` and initializes a `WebSocketSession`.
+/// Access token as a query param — browsers cannot set headers on `new WebSocket(...)`.
+///
+/// Deliberately not imported from `websockets::chat`: that module's `TokenQuery` has a
+/// private field and is unreadable from here. `Option` so a token-less connect returns the
+/// `{error, code, details}` contract rather than actix's default query-extractor 400.
+#[derive(Deserialize)]
+pub struct TokenQuery {
+    token: Option<String>,
+}
+
 pub async fn ws_index(
     req: HttpRequest,
     stream: web::Payload,
     path: web::Path<(String,)>,
+    query: web::Query<TokenQuery>,
     manager: web::Data<Addr<WebSocketManager>>,
     pool: web::Data<PgPool>,
 ) -> Result<HttpResponse, ApiError> {
@@ -1577,6 +1635,35 @@ pub async fn ws_index(
         );
         return Err(ApiError::BadRequest("Invalid room ID".into()));
     };
+
+    // This socket was entirely unauthenticated until now: room ids are sequential integers
+    // (rooms.room_id is a FK to users.id), so anyone who could reach the port could join
+    // any room's presence, signalling and lobby by guessing a number.
+    let Some(token) = query.token.as_deref() else {
+        warn!(room_id = room_id_i32, "[ws] websocket rejected: no token");
+        return Err(ApiError::Unauthorized("Access token required.".into()));
+    };
+    let claims = decode_access_token(token).map_err(|e| {
+        warn!(error = ?e, room_id = room_id_i32, "[ws] websocket rejected: invalid token");
+        ApiError::Unauthorized("Invalid or expired token.".into())
+    })?;
+    if claims.token_type != "access" {
+        return Err(ApiError::Unauthorized("Access token required.".into()));
+    }
+
+    // Authentication only, NOT `room_access`. This socket carries the knock/admit lobby, so
+    // an unbooked client must be able to connect in order to knock at all — gating here on a
+    // booking would mean the host's Admit button could only confirm what the calendar
+    // already allowed, silently killing walk-in consultations. Confidentiality is enforced
+    // one layer in, on the Yjs document socket, which does consult `room_access`.
+    if !account_is_active(pool.get_ref(), claims.user_id).await? {
+        warn!(
+            user_id = claims.user_id,
+            room_id = room_id_i32,
+            "[ws] websocket rejected: inactive or unknown account"
+        );
+        return Err(ApiError::Forbidden("Account is not active.".into()));
+    }
 
     let room_exists = sqlx::query!("SELECT room_id FROM rooms WHERE room_id = $1", room_id_i32)
         .fetch_optional(pool.get_ref())
@@ -1605,6 +1692,7 @@ pub async fn ws_index(
             manager: manager.get_ref().clone(),
             room_id,
             hb: Instant::now(),
+            user_id: claims.user_id,
         },
         &req,
         stream,

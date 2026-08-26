@@ -21,8 +21,8 @@ import AddIcon from "@mui/icons-material/Add";
 import DownloadIcon from "@mui/icons-material/Download";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import CloseIcon from "@mui/icons-material/Close";
-import { WS_URL_YJS } from "../../config/api";
 import { showAlert } from "../Utils/AlertContext";
+import { createAuthedProvider } from "../Utils/yjsProvider";
 
 export interface SessionDocMeta {
   id: number;
@@ -103,7 +103,7 @@ const downloadDoc = (doc: SessionDoc) => {
 const getDocBodyHtml = (room: string, docId: number): Promise<string> =>
   new Promise((resolve, reject) => {
     const ydoc = new Y.Doc();
-    const provider = new WebsocketProvider(WS_URL_YJS, `${room}-doc-${docId}`, ydoc);
+    const provider = createAuthedProvider(`${room}-doc-${docId}`, ydoc);
     let settled = false;
 
     const settle = (finish: () => void) => {
@@ -162,7 +162,7 @@ export default function SessionDocuments({
   useEffect(() => {
     if (!room) return;
     const ydoc = new Y.Doc();
-    const provider = new WebsocketProvider(WS_URL_YJS, room, ydoc);
+    const provider = createAuthedProvider(room, ydoc);
     const yArray = ydoc.getArray<SessionDocMeta>("sessionDocs");
     yArrayRef.current = yArray;
 
@@ -182,11 +182,7 @@ export default function SessionDocuments({
     if (!room || composingId === null || !editorContainerRef.current) return;
 
     const ydoc = new Y.Doc();
-    const provider = new WebsocketProvider(
-      WS_URL_YJS,
-      `${room}-doc-${composingId}`,
-      ydoc
-    );
+    const provider = createAuthedProvider(`${room}-doc-${composingId}`, ydoc);
 
     ydocRef.current = ydoc;
     providerRef.current = provider;

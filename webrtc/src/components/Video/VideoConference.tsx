@@ -839,14 +839,21 @@ const VideoChat: React.FC<VideoChatProps> = ({
       onRecordingReady?.(null);
       recordingChunksRef.current = [];
 
+      // `preferCurrentTab` is Chromium-only and absent from the DOM typings; on Firefox and
+      // Safari it is ignored and the user simply picks the tab from the normal source
+      // picker. Widening the parameter type is honest about that, where `as any` would have
+      // hidden any genuine mistake in the rest of the constraints.
       const displayStream = await navigator.mediaDevices.getDisplayMedia({
         video: true,
         audio: true,
         preferCurrentTab: true,
-      } as any);
+      } as DisplayMediaStreamOptions & { preferCurrentTab?: boolean });
       recordingDisplayStreamRef.current = displayStream;
 
-      const audioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
+      const AudioCtx =
+        window.AudioContext ??
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      const audioContext = new AudioCtx();
       recordingAudioContextRef.current = audioContext;
 
       const tabAudioTracks = displayStream.getAudioTracks();
@@ -1345,7 +1352,14 @@ const VideoChat: React.FC<VideoChatProps> = ({
     // reconnect so a mobile page-suspend / network flip recovers automatically
     // instead of leaving the client in a silent, un-knocked "joining" limbo.
     function connectPresence() {
-      const ws = new WebSocket(`${PRESENCE_WS_URL}/ws/${room}`);
+      // Token read here rather than closed over: this function is re-invoked by the
+      // reconnect timer, and access tokens live ~5 minutes, so a captured one is stale by
+      // the second attempt. Matches chatSocket.ts, which reads it per connect for the same
+      // reason.
+      const token = useTokenState.getState().accessToken ?? "";
+      const ws = new WebSocket(
+        `${PRESENCE_WS_URL}/ws/${room}?token=${encodeURIComponent(token)}`,
+      );
       socketRef.current = ws;
 
       ws.onopen = () => {
@@ -2592,7 +2606,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
         )}
 
         {role === "admin" && (
-          <MenuItem onClick={() => { setMoreAnchor(null); isRecording ? stopRecording() : startRecording(); }}>
+          <MenuItem onClick={() => { setMoreAnchor(null); if (isRecording) stopRecording(); else startRecording(); }}>
             <ListItemIcon>
               <Box sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: isRecording ? "error.main" : "text.primary" }} />
             </ListItemIcon>

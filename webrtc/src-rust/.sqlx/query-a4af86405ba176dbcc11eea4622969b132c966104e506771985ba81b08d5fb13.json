@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT\n             u.deactivated_at IS NULL AS \"active!\",\n             (NOT $2 AND EXISTS (\n                 SELECT 1\n                 FROM public.lawyer_time_slots s\n                 WHERE s.lawyer_id = $3\n                   -- `client_id` is nullable and NULL in practice: add_booked_slot binds\n                   -- it as Option<i64>, so lawyer-created clientless 'booked' rows are\n                   -- legal. `NULL = $4` is already NULL (never true), so this is\n                   -- belt-and-braces against a future rewrite reaching for\n                   -- IS NOT DISTINCT FROM and silently matching every clientless slot.\n                   AND s.client_id IS NOT NULL\n                   AND s.client_id = $4\n                   AND s.status = 'booked'\n                   AND now() >= s.start_time - make_interval(mins => $5)\n                   AND now() <= s.end_time   + make_interval(mins => $6)\n             )) AS \"booked!\",\n             (NOT $2 AND EXISTS (\n                 SELECT 1\n                 FROM public.room_admissions a\n                 WHERE a.room_id = $7\n                   AND a.user_id = $1\n                   AND a.expires_at > now()\n             )) AS \"admitted!\"\n           FROM public.users u\n           WHERE u.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "active!",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 1,
+        "name": "booked!",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 2,
+        "name": "admitted!",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Bool",
+        "Int8",
+        "Int8",
+        "Int4",
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "a4af86405ba176dbcc11eea4622969b132c966104e506771985ba81b08d5fb13"
+}

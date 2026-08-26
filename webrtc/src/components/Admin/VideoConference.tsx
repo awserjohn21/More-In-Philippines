@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
+import { useTokenState } from "../States/AuthStates";
 import Peer from "peerjs";
 import { v4 as uuidv4 } from "uuid";
 import {
@@ -406,7 +407,12 @@ const VideoChat: React.FC<VideoChatProps> = ({
     stopAllLocalMediaTracks();
     clearParticipants();
 
-    const ws = new WebSocket(`${PRESENCE_WS_URL}/ws/${room}`);
+    // The presence socket now requires an access token; this component has no reconnect
+    // wrapper, so a rejected upgrade fails once and silently.
+    const token = useTokenState.getState().accessToken ?? "";
+    const ws = new WebSocket(
+      `${PRESENCE_WS_URL}/ws/${room}?token=${encodeURIComponent(token)}`,
+    );
     socketRef.current = ws;
 
     ws.onopen = () => {

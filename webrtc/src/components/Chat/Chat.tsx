@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import { useParams } from "react-router-dom";
 import * as Y from "yjs";
-import { WebsocketProvider } from "y-websocket";
-import { WS_URL_YJS, ROOM_CHAT_TRANSPORT } from "../../config/api";
+import { createAuthedProvider } from "../Utils/yjsProvider";
+import { ROOM_CHAT_TRANSPORT } from "../../config/api";
 import { Box, IconButton, InputBase, Stack, Typography } from "@mui/material";
 import SendIcon from "@mui/icons-material/Send";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
@@ -92,7 +92,10 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange }: ChatSidebarProps) =
     if (ROOM_CHAT_TRANSPORT !== "yjs" || !room) return;
 
     const ydoc = new Y.Doc();
-    const provider = new WebsocketProvider(WS_URL_YJS, room ?? "default-room", ydoc);
+    // The `?? "default-room"` fallback was already unreachable (the guard above returns on
+    // a missing room) and is now actively harmful: the server only accepts numeric room
+    // names, so a non-numeric fallback would be rejected on every reconnect forever.
+    const provider = createAuthedProvider(room, ydoc);
     const yArray = ydoc.getArray<Message>("chat");
     yArrayRef.current = yArray;
 

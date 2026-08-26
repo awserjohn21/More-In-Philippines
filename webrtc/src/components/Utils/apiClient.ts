@@ -140,6 +140,29 @@ async function attemptRefresh(context?: string): Promise<string | null> {
   return null;
 }
 
+/**
+ * Proactively refresh the access token, for callers that are not axios requests.
+ *
+ * The interceptor below only refreshes *reactively*, off a 401. That is fine for REST, but
+ * a WebSocket carries its token in the connect URL and gets no 401 to react to — a session
+ * idle past the 5-minute token lifetime would reconnect with a long-dead token and be
+ * rejected forever. See `createAuthedProvider` in `yjsProvider.ts`.
+ *
+ * Shares `isRefreshing` with the interceptor so a reconnect loop cannot stampede
+ * `/api/login/refresh`; concurrent callers get the currently-stored token instead.
+ */
+export async function refreshAccessToken(): Promise<string | null> {
+  const state = useTokenState.getState();
+  if (isRefreshing) return state.accessToken ?? null;
+
+  isRefreshing = true;
+  try {
+    return await attemptRefresh(state.authContext || getActiveAuthContext() || undefined);
+  } finally {
+    isRefreshing = false;
+  }
+}
+
 /** Response interceptor: on 401 attempts token refresh, queues concurrent requests, retries with new token or rejects. */
 api.interceptors.response.use(
   (response: AxiosResponse) => response,

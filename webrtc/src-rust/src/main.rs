@@ -58,6 +58,7 @@ use crate::components::api::badge::{get_account_badge, get_lawyer_badge};
 use crate::components::api::lawyer_cleanup_settings::{
     get_lawyer_cleanup_status, toggle_lawyer_cleanup,
 };
+use crate::components::api::rooms::get_room_access;
 use crate::components::api::superadmin_screening::{
     approve_screening, get_screening, list_screenings, reject_screening,
 };
@@ -530,6 +531,17 @@ async fn main() -> std::io::Result<()> {
                         web::resource("/get_document")
                             .wrap(from_fn(bearer_auth_middleware))
                             .route(web::post().to(sign_url)),
+                    )
+                    // Room access policy, for out-of-process consumers — `yjs-server.cjs`
+                    // terminates the document socket but has no DB, so it asks here. Bearer
+                    // only: no role guard belongs on it, because clients are first-class
+                    // callers and `room_access` itself decides host/participant/denied. The
+                    // matching check lives inline in `ws_index`, which upgrades at the App
+                    // root and can't be covered by this scope's middleware.
+                    .service(
+                        web::resource("/rooms/{room_id}/access")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route(web::get().to(get_room_access)),
                     )
                     // Chat (WebSocket-backed DMs) — REST read paths, auth enforced by middleware.
                     // `require_chat_participant` restricts this to clients and *approved*
