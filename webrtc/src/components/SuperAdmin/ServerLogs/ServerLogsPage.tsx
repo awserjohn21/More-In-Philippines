@@ -17,7 +17,11 @@ interface AuditLogItem {
   details: Record<string, unknown> | null;
 }
 
-const CATEGORIES = ["all", "auth", "account_admin", "ticket", "sla", "other"];
+// Must cover every value in audit_logs' category CHECK constraint — a category missing
+// here is written to the DB but unreachable from this filter, which is how `badge` (added
+// by migration 040) stayed invisible until now. `sla` is retained despite its worker being
+// deleted, because historical rows still carry it.
+const CATEGORIES = ["all", "auth", "account_admin", "ticket", "sla", "badge", "session", "other"];
 const SEVERITIES = ["all", "debug", "info", "warning", "error", "critical"];
 
 const SEVERITY_COLOR: Record<string, "default" | "info" | "warning" | "error"> = {

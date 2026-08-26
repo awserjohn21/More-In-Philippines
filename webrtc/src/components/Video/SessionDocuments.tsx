@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import * as Y from "yjs";
-import { WebsocketProvider } from "y-websocket";
 import Quill from "quill";
 import { QuillBinding } from "y-quill";
 import DOMPurify from "dompurify";
@@ -23,6 +22,7 @@ import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import CloseIcon from "@mui/icons-material/Close";
 import { showAlert, showConfirm } from "../Utils/AlertContext";
 import { createAuthedProvider } from "../Utils/yjsProvider";
+import { logSessionEvent } from "../Utils/sessionEvents";
 
 export interface SessionDocMeta {
   id: number;
@@ -160,9 +160,6 @@ export default function SessionDocuments({
   const composingId = composing?.meta.id ?? null;
 
   const yArrayRef = useRef<Y.Array<SessionDocMeta> | null>(null);
-  const ydocRef = useRef<Y.Doc | null>(null);
-  const providerRef = useRef<WebsocketProvider | null>(null);
-  const quillRef = useRef<Quill | null>(null);
   const editorContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Room-level metadata array (stores SessionDocMeta items only)
@@ -191,9 +188,6 @@ export default function SessionDocuments({
     const ydoc = new Y.Doc();
     const provider = createAuthedProvider(`${room}-doc-${composingId}`, ydoc);
 
-    ydocRef.current = ydoc;
-    providerRef.current = provider;
-
     const ytext = ydoc.getText("body");
 
     // Clear container and create editor
@@ -219,8 +213,6 @@ export default function SessionDocuments({
       readOnly: !canAuthor,
     });
 
-    quillRef.current = quill;
-
     // Apply parchment styling
     (editorElement.parentElement as HTMLElement).style.backgroundColor = PARCHMENT;
     editorElement.style.color = PARCHMENT_INK;
@@ -244,9 +236,6 @@ export default function SessionDocuments({
       binding.destroy();
       provider.destroy();
       ydoc.destroy();
-      quillRef.current = null;
-      ydocRef.current = null;
-      providerRef.current = null;
     };
   }, [room, composingId, canAuthor]);
 
@@ -268,6 +257,7 @@ export default function SessionDocuments({
     if (composing.isNew) {
       // Same id the editor bound its Yjs doc to, so the body is reachable afterwards.
       arr.push([{ ...composing.meta, title }]);
+      logSessionEvent(room, "session.document_created", composing.meta.id);
     } else {
       const i = arr.toArray().findIndex((d) => d.id === composing.meta.id);
       if (i !== -1) {
@@ -284,6 +274,7 @@ export default function SessionDocuments({
     if (!room) return;
     try {
       downloadDoc({ ...doc, body: await getDocBodyHtml(room, doc.id) });
+      logSessionEvent(room, "session.document_downloaded", doc.id);
     } catch {
       showAlert("Could not read that document. Check your connection and try again.", "danger");
     }
@@ -297,6 +288,7 @@ export default function SessionDocuments({
     if (!room) return;
     try {
       onPresentChange?.({ ...doc, body: await getDocBodyHtml(room, doc.id) });
+      logSessionEvent(room, "session.document_presented", doc.id);
     } catch {
       showAlert("Could not read that document. Check your connection and try again.", "danger");
     }
@@ -316,6 +308,7 @@ export default function SessionDocuments({
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
+    logSessionEvent(room, "session.recording_downloaded");
     onRecordingSaved?.();
   };
 
@@ -326,7 +319,9 @@ export default function SessionDocuments({
       "Discard",
       "Cancel",
     );
-    if (confirmed) onRecordingDiscarded?.();
+    if (!confirmed) return;
+    logSessionEvent(room, "session.recording_discarded");
+    onRecordingDiscarded?.();
   };
 
   return (

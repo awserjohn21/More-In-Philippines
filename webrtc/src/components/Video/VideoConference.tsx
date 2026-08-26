@@ -56,6 +56,7 @@ import { useTokenState } from "../States/AuthStates";
 import { PEER_CONFIG, PRESENCE_WS_URL } from "../../config/api";
 import api from "../Utils/apiClient";
 import { stopAllLocalMediaTracks } from "../Utils/MediaTrackUtils";
+import { logSessionEvent } from "../Utils/sessionEvents";
 import { showAlert, showConfirm } from "../Utils/AlertContext";
 import { applyRnnoiseToStream } from "../Utils/NoiseSuppression";
 import { applyVoiceEnhancementToStream } from "../Utils/VoiceEnhancement";
@@ -119,7 +120,13 @@ function ControlsHost({ container, children }: { container?: HTMLElement | null;
 /** Snapshot of the roster-relevant state VideoConference owns, mirrored out so
  *  the room panel can render the People tab without duplicating the machinery. */
 /** Mirrors SessionDocuments' SessionDoc; declared here to keep the presence
- *  layer from importing the panel. */
+ *  layer from importing the panel.
+ *
+ *  `body` is **HTML**, not plain text — it is extracted from Quill via
+ *  `getSemanticHTML()` at present time and travels as JSON over the presence socket. Any
+ *  consumer must sanitize before rendering (SessionPage does, via DOMPurify): it is
+ *  peer-authored content arriving over a CRDT with no server-side validation. This
+ *  component only relays it and never inspects it. */
 export interface PresentedDoc {
   id: number;
   title: string;
@@ -955,6 +962,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
       recorder.start(1000);
       onRecordingChange?.(true);
+      logSessionEvent(room, "session.recording_started");
 
       displayStream.getVideoTracks()[0].onended = stopRecording;
     } catch (err: unknown) {
@@ -1003,6 +1011,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
     const recorder = mediaRecorderRef.current;
     if (recorder && recorder.state !== "inactive") {
       recorder.stop();
+      // Logged here rather than in `onstop` so a teardown that never fires onstop still
+      // leaves a record that recording ended.
+      logSessionEvent(room, "session.recording_stopped");
     }
 
     recordingDisplayStreamRef.current?.getTracks().forEach((t) => t.stop());

@@ -13,6 +13,7 @@ pub mod lawyer_cleanup_settings;
 pub mod lawyer_onboarding;
 pub mod rooms;
 pub mod screening;
+pub mod session_events;
 pub mod superadmin_screening;
 pub mod support_tickets;
 pub mod tab_permissions;

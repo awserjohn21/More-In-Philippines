@@ -59,6 +59,7 @@ use crate::components::api::lawyer_cleanup_settings::{
     get_lawyer_cleanup_status, toggle_lawyer_cleanup,
 };
 use crate::components::api::rooms::get_room_access;
+use crate::components::api::session_events::record_session_event;
 use crate::components::api::superadmin_screening::{
     approve_screening, get_screening, list_screenings, reject_screening,
 };
@@ -542,6 +543,14 @@ async fn main() -> std::io::Result<()> {
                         web::resource("/rooms/{room_id}/access")
                             .wrap(from_fn(bearer_auth_middleware))
                             .route(web::get().to(get_room_access)),
+                    )
+                    // Client-reported room activity (recording + document actions). Bearer
+                    // only: every role that can be in a room is a legitimate caller, and the
+                    // handler authorization-checks the room itself.
+                    .service(
+                        web::resource("/session_events")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route(web::post().to(record_session_event)),
                     )
                     // Chat (WebSocket-backed DMs) — REST read paths, auth enforced by middleware.
                     // `require_chat_participant` restricts this to clients and *approved*
