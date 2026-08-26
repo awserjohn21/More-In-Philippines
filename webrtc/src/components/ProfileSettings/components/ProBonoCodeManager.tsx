@@ -12,6 +12,11 @@ import {
   List,
   ListItem,
   ListItemText,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogContentText,
+  DialogActions,
 } from "@mui/material";
 import AddCircleIcon from "@mui/icons-material/AddCircle";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
@@ -55,6 +60,7 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
   const [error, setError] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   const now = new Date();
   const validMonth = now.getMonth() + 1;
@@ -239,7 +245,20 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
             <Typography variant="body2" color="text.secondary">
               This month's code has already been redeemed.
             </Typography>
-          )}
+            )}
+
+            {activeCode && (
+              <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
+                <Button
+                  variant="text"
+                  size="small"
+                  onClick={() => setConfirmOpen(true)}
+                  sx={{ textTransform: "none", mt: 1.5, alignSelf: "flex-end" }}
+                >
+                  Generate another code for {MONTHS[validMonth]}
+                </Button>
+              </Box>
+            )}
 
           {/* State: no code yet — show generate form */}
           {!activeCode && (
@@ -347,6 +366,40 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
           </List>
         )}
       </Box>
+      <Dialog open={confirmOpen} onClose={() => setConfirmOpen(false)}>
+        <DialogTitle>Generate another pro bono code?</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            You've already generated your pro bono code for {MONTHS[validMonth]} {validYear}.
+            Are you sure you want to generate another one?
+          </DialogContentText>
+          <TextField
+            label="Note (optional)"
+            placeholder="e.g., Low-income client assistance"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            disabled={generating}
+            size="small"
+            fullWidth
+            sx={{ mt: 2 }}
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setConfirmOpen(false)} disabled={generating}>
+            No
+          </Button>
+          <Button
+            variant="contained"
+            onClick={async () => {
+              await generateCode();
+              setConfirmOpen(false);
+            }}
+            disabled={generating}
+          >
+            {generating ? "Generating…" : "Yes, generate"}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Stack>
   );
 }

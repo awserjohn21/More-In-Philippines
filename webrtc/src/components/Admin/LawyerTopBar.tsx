@@ -117,6 +117,7 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
   const [avatarAnchor, setAvatarAnchor] = useState<HTMLElement | null>(null);
   const [displayName, setDisplayName] = useState('');
   const [pendingApprovals, setPendingApprovals] = useState(0);
+  const [pendingScreenings, setPendingScreenings] = useState(0);
   const [unreadMessages, setUnreadMessages] = useState(
     parseInt(localStorage.getItem('lawyer_unread_messages') || '0', 10)
   );
@@ -162,6 +163,23 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
     })();
     return () => { mounted = false; };
   }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    const fetchPendingScreenings = async () => {
+      try {
+        const resp = await api.get('/screening/submissions', { params: { role: 'lawyer', status: 'pending' } });
+        const list = Array.isArray(resp.data) ? resp.data : [];
+        if (mounted) setPendingScreenings(list.length);
+      } catch (err) {
+        console.warn('Could not fetch pending screenings count', err);
+      }
+    };
+    fetchPendingScreenings();
+    const interval = setInterval(fetchPendingScreenings, 30000);
+    return () => { mounted = false; clearInterval(interval); };
+  }, []);
+
 
   useEffect(() => {
     let mounted = true;
@@ -308,7 +326,9 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
                 onClick={() => navigate('/lawyer/screening')}
                 aria-label="Certificate Screening"
               >
-                <VerifiedUserOutlinedIcon sx={{ fontSize: 20 }} />
+                <Badge badgeContent={pendingScreenings > 0 ? pendingScreenings : null} color="error">
+                  <VerifiedUserOutlinedIcon sx={{ fontSize: 20 }} />
+                </Badge>
               </IconButton>
             </>
           )}

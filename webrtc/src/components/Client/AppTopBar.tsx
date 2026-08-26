@@ -76,6 +76,10 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
   const [notifAnchor, setNotifAnchor] = useState<HTMLElement | null>(null);
   const [avatarAnchor, setAvatarAnchor] = useState<HTMLElement | null>(null);
   const [displayName, setDisplayName] = useState('');
+  const [unreadMessages, setUnreadMessages] = useState(
+    parseInt(localStorage.getItem('client_unread_messages') || '0', 10)
+  );
+
   const mode = useThemeState((s) => s.mode);
   const toggleMode = useThemeState((s) => s.toggleMode);
 
@@ -87,6 +91,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
   // recomputed on every activeTab change and on resize.
   const tabRefs = useRef<Partial<Record<ClientTab, HTMLButtonElement | null>>>({});
   const [indicator, setIndicator] = useState<{ left: number; width: number } | null>(null);
+
 
   useLayoutEffect(() => {
     const measure = () => {
@@ -183,7 +188,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
                   <Button
                     key={tab}
                     ref={(el: HTMLButtonElement | null) => { tabRefs.current[tab] = el; }}
-                    onClick={() => navigate(TAB_ROUTES[tab])}
+                    onClick={() => {if (tab === 'messages') setUnreadMessages(0); navigate(TAB_ROUTES[tab]) }}
                     sx={{
                       position: 'relative',
                       zIndex: 1,
@@ -202,7 +207,11 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
                       '&:hover': { color: '#F7EDE4', bgcolor: isActive ? 'transparent' : 'rgba(255,255,255,0.06)' },
                     }}
                   >
-                    {icon}
+                    {tab === 'messages' && unreadMessages > 0 ? (
+                      <Badge badgeContent={unreadMessages} color="error">
+                        {icon}
+                      </Badge>
+                    ) : icon}
                     {label}
                   </Button>
                 );
@@ -284,11 +293,22 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
               key={tab}
               selected={activeTab === tab}
               onClick={() => {
+                if (tab === 'messages') setUnreadMessages(0);
                 setDrawerOpen(false);
                 navigate(TAB_ROUTES[tab]);
               }}
             >
-              <ListItemText primary={label} />
+              <ListItemText
+                primary={
+                  tab === 'messages' && unreadMessages > 0 ? (
+                    <Badge badgeContent={unreadMessages} color="error" sx={{ '& .MuiBadge-badge': { right: -12 } }}>
+                      {label}
+                    </Badge>
+                  ) : (
+                    label
+                  )
+                }
+              />
             </ListItemButton>
           ))}
           <ListItemButton onClick={handleLogout}>
