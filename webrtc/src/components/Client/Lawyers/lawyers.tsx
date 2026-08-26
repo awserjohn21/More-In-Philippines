@@ -29,6 +29,7 @@ import { nip19 } from "nostr-tools";
 import * as geohash from 'ngeohash';
 import api from '../../Utils/apiClient';
 import { useGeolocation } from '../../Utils/useGeolocation';
+import { rankRelays } from '../../Utils/relayScoring';
 import PublicNav from '../../Misc/PublicNav';
 
 
@@ -193,38 +194,42 @@ const LawyersPage: React.FC = () => {
 
   // Main data fetch: API → Nostr profiles (held until oneose or 6 s timeout)
   useEffect(() => {
-    const fetchNostrProfiles = (apiData: { npub: string; id: number }[]): Promise<void> =>
-      new Promise(resolve => {
-        const pool = new SimplePool();
-        const relays = [
-          "wss://relay.damus.io",
-          "wss://eden.nostr.land",
-          "wss://nos.lol",
-          "wss://nostr.wine",
-          "wss://nostr.bitcoiner.social",
-          "wss://feeds.nostr.band",
-          "wss://relay.snort.social",
-          "wss://nostr.oxtr.dev",
-          "wss://relay.primal.net",
-          "wss://purplerelay.com",
-        ];
+    const fetchNostrProfiles = async (apiData: { npub: string; id: number }[]): Promise<void> => {
+      const pool = new SimplePool();
+      const relays = [
+        "wss://relay.damus.io",
+        "wss://eden.nostr.land",
+        "wss://nos.lol",
+        "wss://nostr.wine",
+        "wss://nostr.bitcoiner.social",
+        "wss://feeds.nostr.band",
+        "wss://relay.snort.social",
+        "wss://nostr.oxtr.dev",
+        "wss://relay.primal.net",
+        "wss://purplerelay.com",
+      ];
 
-        const authors = apiData
-          .map(l => {
-            try {
-              const { type, data: pk } = nip19.decode(l.npub);
-              return type === 'npub' ? (pk as string) : null;
-            } catch { return null; }
-          })
-          .filter((pk): pk is string => pk !== null);
+      const authors = apiData
+        .map(l => {
+          try {
+            const { type, data: pk } = nip19.decode(l.npub);
+            return type === 'npub' ? (pk as string) : null;
+          } catch { return null; }
+        })
+        .filter((pk): pk is string => pk !== null);
 
-        if (authors.length === 0) { resolve(); return; }
+      if (authors.length === 0) return;
 
+      // Rank to the fastest reachable relays; a dead relay (e.g.
+      // feeds.nostr.band) scores Infinity and is dropped.
+      const rankedRelays = await rankRelays(pool, relays);
+
+      return new Promise(resolve => {
         let done = false;
         const finish = () => { if (!done) { done = true; resolve(); } };
 
         try {
-          const sub = pool.subscribeMany(relays, { kinds: [0], authors }, {
+          const sub = pool.subscribeMany(rankedRelays, { kinds: [0], authors }, {
             onevent: (ev) => {
               try {
                 const meta = JSON.parse(ev.content);
@@ -251,9 +256,10 @@ const LawyersPage: React.FC = () => {
             },
             oneose: () => { sub.close(); finish(); },
           });
-          setTimeout(() => { sub.close(); pool.close(relays); finish(); }, 6000);
-        } catch { pool.close(relays); finish(); }
+          setTimeout(() => { sub.close(); pool.close(rankedRelays); finish(); }, 6000);
+        } catch { pool.close(rankedRelays); finish(); }
       });
+    };
 
     const fetchLawyers = async () => {
       setIsLoading(true);

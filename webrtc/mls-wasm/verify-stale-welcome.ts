@@ -74,7 +74,7 @@ transport.openInbox(bob, bobPub, hexToBytes(bobSk), relays, { onGroupJoined: () 
 const bobKp = await bob.createKeyPackage(relays);
 const group = await alice.createGroup(bobKp, relays);
 const rumor = JSON.parse(group.welcomeRumors[0]);
-const staleRumor = { ...rumor, created_at: Math.floor(Date.now() / 1000) - 999 }; // way past the 180s threshold
+const staleRumor = { ...rumor, created_at: Math.floor(Date.now() / 1000) - 90_000 }; // way past the 24h threshold
 const staleWrap = nip59.wrapEvent(staleRumor, hexToBytes(aliceSk), bobPub);
 
 pool.publish(relays, staleWrap);

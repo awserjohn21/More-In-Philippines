@@ -1,8 +1,9 @@
 import { SimplePool, Filter, Event, nip19, finalizeEvent } from 'nostr-tools';
 import { getNamespacedAccountInfo } from '../../Utils/AuthContext';
 import { showAlert } from '../../Utils/AlertContext';
+import { rankRelays } from '../../Utils/relayScoring';
 
-const CALENDAR_PUBLISH_RELAYS = ['wss://relay.damus.io', 'wss://relay.nostr.band'];
+const CALENDAR_PUBLISH_RELAYS = ['wss://relay.damus.io', 'wss://relay.primal.net', 'wss://nos.lol'];
 
 export interface CalendarEvent {
   id: number;
@@ -43,6 +44,7 @@ export async function fetchNostrCalendarEvents(
   
   const pool = new SimplePool();
   const calendarEvents: CalendarEvent[] = [];
+  let rankedRelays = relays;
 
   try {
     // Filter for both date-based (31922) and time-based (31923) calendar events
@@ -51,8 +53,10 @@ export async function fetchNostrCalendarEvents(
       authors: [userPublicKey],
     };
 
-    // Fetch events from relays with timeout
-    const events = await pool.querySync(relays, filter);
+    // Fetch from the fastest reachable relays; a dead relay in `relays` scores
+    // Infinity and is dropped instead of stalling this query.
+    rankedRelays = await rankRelays(pool, relays);
+    const events = await pool.querySync(rankedRelays, filter);
 
     // Transform Nostr events to CalendarEvent format
     for (const event of events) {
@@ -71,7 +75,7 @@ export async function fetchNostrCalendarEvents(
     console.error('Error fetching Nostr calendar events:', error);
     return [];
   } finally {
-    pool.close(relays);
+    pool.close(rankedRelays);
   }
 }
 
@@ -192,6 +196,7 @@ export async function publishCalendarEvent(
   opts?: { cancelled?: boolean }
 ): Promise<void> {
   const pool = new SimplePool();
+  let rankedRelays = CALENDAR_PUBLISH_RELAYS;
   try {
     const unsigned: UnsignedCalendarEvent = {
       kind: 31923,
@@ -206,7 +211,10 @@ export async function publishCalendarEvent(
     };
 
     const signed = await signAsLawyer(unsigned);
-    await Promise.allSettled(pool.publish(CALENDAR_PUBLISH_RELAYS, signed));
+    // Publish only to relays that actually answer; a dead relay's publish
+    // promise would otherwise sit unresolved and stall this whole call.
+    rankedRelays = await rankRelays(pool, CALENDAR_PUBLISH_RELAYS);
+    await Promise.allSettled(pool.publish(rankedRelays, signed));
   } catch (err) {
     console.error('[NostrCalendar] Failed to publish calendar event to Nostr:', err);
     showAlert(
@@ -214,7 +222,7 @@ export async function publishCalendarEvent(
       'warning'
     );
   } finally {
-    pool.close(CALENDAR_PUBLISH_RELAYS);
+    pool.close(rankedRelays);
   }
 }
 
@@ -224,7 +232,7 @@ export async function publishCalendarEvent(
  * const allEvents = await Promise.all([
  *   fetchUnavailableSlots(),
  *   fetchNostrCalendarEvents({
- *     relays: ['wss://relay.damus.io', 'wss://relay.nostr.band'],
+ *     relays: ['wss://relay.damus.io', 'wss://relay.primal.net'],
  *     userPublicKey: 'YOUR_PUBLIC_KEY_HEX'
  *   })
  * ]);

@@ -13,7 +13,11 @@ import AddCommentOutlinedIcon from "@mui/icons-material/AddCommentOutlined";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import api, { extractApiError } from "../Utils/apiClient";
 import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal";
+import { showAlert } from "../Utils/AlertContext";
 import { useChat } from "../../hooks/useChat";
+import type { ChatAttachment } from "../Utils/chatSocket";
+import { AttachmentPicker, type AttachmentPickerHandle } from "../Chat/AttachmentPicker";
+import { AttachmentBubble } from "../Chat/AttachmentBubble";
 
 const CONVERSATIONS_POLL_MS = 15_000;
 
@@ -110,10 +114,20 @@ export default function ClientMessages() {
 
   const activeConv = conversations.find((c) => c.peerNpub === selectedNpub) ?? null;
 
-  const { messages, status, sendMessage, resolvedPeerId } = useChat(
+  const { messages, status, error, sendMessage, resolvedPeerId, prepareAttachment, decryptAttachment } = useChat(
     selectedNpub,
     activeConv?.peerUserId ?? null,
   );
+
+  const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
+  const attachmentPickerRef = useRef<AttachmentPickerHandle>(null);
+
+  // Switching conversations must not carry attachments encrypted against the previous peer's
+  // MLS group over to this one.
+  useEffect(() => {
+    attachmentPickerRef.current?.clear();
+    setPendingAttachments([]);
+  }, [selectedNpub]);
 
   const resolvedNamesRef = useRef<Set<string>>(new Set());
 
@@ -252,9 +266,20 @@ export default function ClientMessages() {
 
   const handleSend = () => {
     const text = replyText.trim();
-    if (!text || status !== "open") return;
-    if (sendMessage(text)) {
+    // An attachment with no caption is a normal message, not an empty one.
+    if ((!text && pendingAttachments.length === 0) || status !== "open") return;
+    // Checked here rather than in the Send button's `disabled`: reading the
+    // picker's ref during render isn't reactive (mutating a ref doesn't
+    // re-render), so a `disabled` that consulted it could go stale and let a
+    // half-uploaded attachment through.
+    if (attachmentPickerRef.current?.hasPending()) {
+      showAlert("Please wait for your attachment to finish uploading.", "warning");
+      return;
+    }
+    if (sendMessage(text, pendingAttachments.length > 0 ? pendingAttachments : undefined)) {
       setReplyText("");
+      setPendingAttachments([]);
+      attachmentPickerRef.current?.clear();
     }
   };
 
@@ -489,7 +514,14 @@ export default function ClientMessages() {
                   wordBreak: "break-word",
                 }}
               >
-                <Typography variant="body2">{msg.body}</Typography>
+                {msg.attachments && msg.attachments.length > 0 && (
+                  <Stack spacing={0.75} sx={{ mb: msg.body ? 0.75 : 0 }}>
+                    {msg.attachments.map((att) => (
+                      <AttachmentBubble key={att.imetaTagJson} attachment={att} decryptAttachment={decryptAttachment} />
+                    ))}
+                  </Stack>
+                )}
+                {msg.body && <Typography variant="body2">{msg.body}</Typography>}
                 <Typography
                   variant="caption"
                   sx={{
@@ -508,7 +540,14 @@ export default function ClientMessages() {
         </Box>
 
         <Box sx={{ p: 2, borderTop: "1px solid", borderColor: "divider", bgcolor: "background.paper" }}>
-          <Stack direction="row" spacing={1}>
+          <Stack direction="row" spacing={1} sx={{ alignItems: "flex-end" }}>
+            <AttachmentPicker
+              ref={attachmentPickerRef}
+              peerNpub={selectedNpub ?? ""}
+              disabled={status !== "open"}
+              prepareAttachment={prepareAttachment}
+              onAttachmentsChange={setPendingAttachments}
+            />
             <TextField
               fullWidth
               size="small"
@@ -529,7 +568,7 @@ export default function ClientMessages() {
             <IconButton
               color="primary"
               onClick={handleSend}
-              disabled={status !== "open" || !replyText.trim()}
+              disabled={status !== "open" || (!replyText.trim() && pendingAttachments.length === 0)}
             >
               <SendIcon />
             </IconButton>
@@ -537,6 +576,12 @@ export default function ClientMessages() {
           {status === "closed" && (
             <Alert severity="warning" sx={{ mt: 1 }}>
               Connection closed. <Button size="small" onClick={() => window.location.reload()}>Reload</Button>
+            </Alert>
+          )}
+          {error === "MLS_HANDSHAKE_TIMEOUT" && status !== "open" && (
+            <Alert severity="info" sx={{ mt: 1 }}>
+              Still trying to reach the other party — your message will send as soon as they're
+              online.
             </Alert>
           )}
         </Box>

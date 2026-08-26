@@ -348,6 +348,7 @@ export default function Calendar() {
   const {
     messages: liveMessages,
     status: chatStatus,
+    error: chatError,
     sendMessage: sendChat,
     retryMessage: retryChat,
     resolvedPeerId,
@@ -1371,6 +1372,12 @@ export default function Calendar() {
             Encrypted chat isn't available here yet. It needs signing in with your private key
             directly (extension / NIP-07 sign-in isn't supported), and — for the MLS transport —
             a browser with WebAssembly support.
+          </Alert>
+        )}
+        {chatError === "MLS_HANDSHAKE_TIMEOUT" && chatStatus !== "open" && (
+          <Alert severity="info" sx={{ mx: 1.5, mt: 1 }}>
+            Still trying to reach the other party — your message will send as soon as they're
+            online.
           </Alert>
         )}
         <Box

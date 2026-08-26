@@ -1,16 +1,15 @@
-import { nip19, type SimplePool } from "nostr-tools";
+import { nip19 } from "nostr-tools";
 import { parseImetaTag, type ChatAttachment, type ChatMessage, type ChatSocketHandlers } from "./chatSocket";
-import { convertToHex, fetchDmRelays, DEFAULT_RELAYS } from "./NostrUtilsGlobal";
+import { convertToHex } from "./NostrUtilsGlobal";
 import { getNamespacedAccountInfo } from "./AuthContext";
 import type { EncryptedAttachment, MlsSession } from "./mlsEngine";
-import { getSharedMlsSession, ensureOwnKeyPackagePublished } from "./mlsEngineShared";
+import { getSharedMlsSession, ensureOwnKeyPackagePublished, KEY_PACKAGE_REFRESH_MS } from "./mlsEngineShared";
 import { getSharedInbox, type SharedInbox } from "./mlsInboxShared";
-import { rankRelays } from "./relayScoring";
 import {
   fetchPeerKeyPackage,
   sendWelcome,
   sendGroupMessage,
-  defaultPool,
+  resolveMlsRelays,
 } from "./mlsTransport";
 
 /**
@@ -49,12 +48,16 @@ const HANDSHAKE_TIMEOUT_MS = 60_000;
  */
 const STALE_KEY_PACKAGE_MAX_AGE_S = 180;
 /**
- * How many relays to keep after ranking. Every publish/subscribe fan-out then
- * runs against the few fastest reachable relays instead of the full unranked
- * union (which could be ~12, including slow or dead ones), so no single slow
- * relay pins the whole handshake.
+ * How long the non-deterministic-initiator side waits, doing nothing but
+ * listening on its inbox, before also becoming an active fetcher/creator
+ * (see `establishGroup()`). 3x KEY_PACKAGE_RETRY_MS: long enough that a
+ * genuinely-active initiator would very likely already have succeeded (3
+ * independent 3s-spaced attempts), short enough that a brand-new peer isn't
+ * left waiting on an unlucky pubkey draw. Deliberately NOT HANDSHAKE_TIMEOUT_MS
+ * (60s) — that constant's job is UX pacing ("tell the user we're still
+ * trying"), unrelated to how fast this retry loop actually converges.
  */
-const MLS_RELAY_COUNT = 4;
+const SELF_PROMOTION_DELAY_MS = 3 * KEY_PACKAGE_RETRY_MS;
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -73,6 +76,11 @@ export class MlsChatSocket {
   private groupId: string | null = null;
   private opened = false;
   private closed = false;
+  /** Keeps this user's own key package fresh for as long as this socket stays
+   * open, even if no *new* conversation is opened to re-trigger the lazy
+   * staleness check in `ensureOwnKeyPackagePublished`. Started once the first
+   * publish succeeds in `setup()`, cleared in `close()`. */
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private pending: Array<{ text: string; attachments?: ChatAttachment[] }> = [];
   /** When false (room-chat lines), never resume a prior conversation with
    * this peer and never replay its history — every join starts a genuinely
@@ -171,6 +179,9 @@ export class MlsChatSocket {
     if (this.closed) {
       return;
     }
+    this.heartbeatTimer = setInterval(() => {
+      void ensureOwnKeyPackagePublished(nsec, this.relays);
+    }, KEY_PACKAGE_REFRESH_MS);
 
     this.sharedInbox = getSharedInbox(session, ownPubkeyHex, this.ownSk as Uint8Array, this.relays);
     // Every welcome this user's shared inbox sees is broadcast to every open
@@ -312,40 +323,34 @@ export class MlsChatSocket {
    * the whole handshake. (Per-purpose relay routing is a later refinement.)
    */
   private async resolveRelays(): Promise<string[]> {
-    let candidates: string[];
-    if (this.resumeExisting) {
-      // 1:1 DM lines: discover each party's published DM relays, unioned with
-      // the defaults, then rank below.
-      const [own, peer] = await Promise.all([
-        fetchDmRelays(this.ownPubkeyHex as string),
-        fetchDmRelays(this.peerPubkeyHex as string),
-      ]);
-      candidates = [...new Set([...own, ...peer, ...DEFAULT_RELAYS])];
-    } else {
-      // Room-chat lines: skip the per-party NIP-17 relay discovery entirely.
-      // It costs ~6s (two sequential lookups against a single hardcoded relay
-      // with no connect timeout, so it can hang), and its result is only
-      // unioned into DEFAULT_RELAYS anyway — pure overhead on the join path.
-      candidates = [...DEFAULT_RELAYS];
-    }
-    // Rank to the fastest reachable relays; a dead relay (e.g. an unreachable
-    // LAN relay) scores Infinity and is dropped. rankRelays falls back to the
-    // full list if fewer than 2 relays probe reachable, so this never starves
-    // the handshake of relays.
-    return rankRelays(defaultPool() as unknown as SimplePool, candidates, MLS_RELAY_COUNT);
+    // Room-chat lines skip the per-party NIP-17 relay discovery entirely. It
+    // costs ~6s (two sequential lookups against a single hardcoded relay with
+    // no connect timeout, so it can hang), and its result is only unioned into
+    // DEFAULT_RELAYS anyway — pure overhead on the join path.
+    const pubkeyHexes = this.resumeExisting
+      ? [this.ownPubkeyHex as string, this.peerPubkeyHex as string]
+      : [];
+    return resolveMlsRelays(pubkeyHexes);
   }
 
   /**
-   * Deterministic initiator = the smaller hex pubkey. The initiator fetches the
-   * peer's key package, retrying indefinitely (while the socket is open and no
-   * group exists yet) until it appears, then creates the group and sends the
-   * welcome; the other side just waits for `onGroupJoined` via its inbox.
+   * Deterministic initiator = the smaller hex pubkey: that side starts fetching
+   * the peer's key package immediately, minimizing duplicate-group races when
+   * both sides happen to be online at once. The other side isn't left waiting
+   * passively forever, though — after `SELF_PROMOTION_DELAY_MS` with no welcome,
+   * it self-promotes into the exact same fetch/create/welcome loop. This is what
+   * makes first contact with a brand-new peer work regardless of which side of
+   * the pubkey comparison either party lands on: without it, a client whose
+   * pubkey happens to be "larger" than a lawyer they've never talked to could
+   * never have their message delivered, since nothing would ever construct a
+   * socket on the lawyer's side for that unknown peer.
    *
    * No fixed give-up: the peer may open the chat well after we do (their own
    * relay-resolution + key-package publish can legitimately take a few
    * seconds), and there is no persistence (M2 deferred) to resume from later —
    * so this session's only chance to connect is to keep trying. `onError` fires
-   * once as a soft timeout signal, not a stop condition.
+   * once as a soft timeout signal, not a stop condition, for whichever side
+   * ends up running the loop (immediately, or after self-promoting).
    */
   private async establishGroup(): Promise<void> {
     if (!this.session || !this.peerPubkeyHex || !this.ownPubkeyHex) {
@@ -353,8 +358,12 @@ export class MlsChatSocket {
     }
     const isInitiator = this.ownPubkeyHex < this.peerPubkeyHex;
     if (!isInitiator) {
-      log("non-initiator; waiting for welcome via inbox");
-      return; // non-initiator joins when the welcome arrives (inbox → markReady)
+      log("not the deterministic initiator; waiting", SELF_PROMOTION_DELAY_MS, "ms before self-promoting");
+      await delay(SELF_PROMOTION_DELAY_MS);
+      if (this.closed || this.groupId) {
+        return; // welcome already arrived via inbox — nothing to do
+      }
+      log("no welcome yet; self-promoting to active fetcher/creator");
     }
 
     const startedAt = Date.now();
@@ -372,6 +381,15 @@ export class MlsChatSocket {
         !fetched ? "not found yet" : stale ? `found but STALE (age ${ageS}s), ignoring` : "found",
       );
       if (fetched && !stale) {
+        // Re-check right before creating: a welcome may have arrived from the
+        // true initiator (or, for the self-promoted case, from whichever side
+        // got there first) while this fetch was in flight — markReady() runs
+        // asynchronously off the inbox listener, independent of this loop's
+        // own turn. Creating a now-redundant group here is exactly the
+        // duplicate-group race this guard exists to shrink.
+        if (this.closed || this.groupId) {
+          return;
+        }
         const group = await this.session.createGroup(fetched.eventJson, this.relays);
         log("group created", group.mlsGroupId);
         this.markReady(group.mlsGroupId); // registers this group's listener + refreshes the shared inbox
@@ -563,6 +581,10 @@ export class MlsChatSocket {
 
   close(): void {
     this.closed = true;
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
     this.unregisterWelcome?.();
     this.unregisterGroup?.();
     this.handlers.onClose?.();

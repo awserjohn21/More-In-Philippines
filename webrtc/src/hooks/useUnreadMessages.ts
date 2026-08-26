@@ -3,6 +3,16 @@ import api, { extractApiErrorCode } from '../components/Utils/apiClient';
 
 const POLL_MS = 30_000;
 
+/** Fired to make every open `useUnreadMessages` instance re-fetch immediately,
+ * instead of waiting up to `POLL_MS`. `MlsPresence` calls `triggerUnreadRefresh()`
+ * whenever its peer-agnostic welcome listener sees a brand-new conversation, so
+ * the badge/toast reacts right away rather than on the next poll tick. */
+const UNREAD_REFRESH_EVENT = "mls-welcome-received";
+
+export function triggerUnreadRefresh(): void {
+  window.dispatchEvent(new CustomEvent(UNREAD_REFRESH_EVENT));
+}
+
 /** Only `unread_count` matters here; the message pages map the full row. */
 interface UnreadRow {
   unread_count: number;
@@ -51,10 +61,12 @@ export function useUnreadMessages(cacheKey: string) {
     fetchUnread();
     const interval = setInterval(fetchUnread, POLL_MS);
     window.addEventListener('storage', syncFromCache);
+    window.addEventListener(UNREAD_REFRESH_EVENT, fetchUnread);
     return () => {
       active = false;
       clearInterval(interval);
       window.removeEventListener('storage', syncFromCache);
+      window.removeEventListener(UNREAD_REFRESH_EVENT, fetchUnread);
     };
   }, [cacheKey]);
 

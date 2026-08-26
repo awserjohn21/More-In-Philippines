@@ -126,7 +126,7 @@ export default function LawyerMessages() {
   const activeConv = conversations.find((c) => c.peerNpub === selectedNpub) ?? null;
 
   // Live thread for the selected conversation (history + realtime over WebSocket).
-  const { messages, status, sendMessage, retryMessage, resolvedPeerId, prepareAttachment, decryptAttachment } = useChat(
+  const { messages, status, error, sendMessage, retryMessage, resolvedPeerId, prepareAttachment, decryptAttachment } = useChat(
     selectedNpub,
     activeConv?.peerUserId ?? null,
   );
@@ -618,6 +618,12 @@ export default function LawyerMessages() {
             Encrypted chat isn't available here yet. It needs signing in with your private key
             directly (extension / NIP-07 sign-in isn't supported), and — for the MLS transport —
             a browser with WebAssembly support.
+          </Alert>
+        )}
+        {error === "MLS_HANDSHAKE_TIMEOUT" && status !== "open" && (
+          <Alert severity="info" sx={{ mx: { xs: 1.5, sm: 2.5 }, mt: 1.5 }}>
+            Still trying to reach the other party — your message will send as soon as they're
+            online.
           </Alert>
         )}
         <Box

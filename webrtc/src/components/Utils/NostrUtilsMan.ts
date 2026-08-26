@@ -4,17 +4,10 @@ import { showAlert } from "./AlertContext";
 import { buildBlossomAuth, sha256Hex } from "./blossomAuth";
 
 import { useNostrState } from "../States/NostrStates";
-import { DEFAULT_SERVERS } from "./NostrUtilsGlobal";
+import { DEFAULT_SERVERS, DEFAULT_RELAYS } from "./NostrUtilsGlobal";
+import { rankRelays } from "./relayScoring";
 
 const pool = new SimplePool();
-/** Default Nostr relays for manual connection. */
-export const DEFAULT_RELAYS = [
-  "wss://relay.damus.io",
-  "wss://relay.snort.social",
-  "wss://relay.primal.net",
-  "wss://nos.lol",
-  "wss://relay.nostr.band",
-];
 
 const PRIMARY_SERVERS = useNostrState.getState().servers;
 const BACKUP_SERVERS = JSON.parse(localStorage.getItem("servers") || "[]");
@@ -101,7 +94,7 @@ export const publishMetadata = async (nsec: string, options: PublishMetadataOpti
   const signedEvent = finalizeEvent(event, data);
 
   console.log("Metadata Published");
-  assertPublished(await Promise.allSettled(pool.publish(getRelays(), signedEvent)))
+  assertPublished(await Promise.allSettled(pool.publish(await rankRelays(pool, getRelays()), signedEvent)))
 };
 
 
@@ -124,7 +117,7 @@ export const publishBadge = async (seckey: string, badge: any) => {
 
   const signedEvent = finalizeEvent(badge, sk);
 
-  assertPublished(await Promise.allSettled(pool.publish(getRelays(), signedEvent)))
+  assertPublished(await Promise.allSettled(pool.publish(await rankRelays(pool, getRelays()), signedEvent)))
 
 }
 
@@ -153,7 +146,7 @@ export const publishRelayList = async (nsec: string, relays: string[]) => {
   const signedEvent = finalizeEvent(event, data);
 
   console.log("Relay List Published");
-  assertPublished(await Promise.allSettled(pool.publish(getRelays(), signedEvent)))
+  assertPublished(await Promise.allSettled(pool.publish(await rankRelays(pool, getRelays()), signedEvent)))
 };
 
 // ===============================================================================
@@ -184,7 +177,7 @@ export const publishDmRelayList = async (nsec: string, relays: string[]) => {
   const signedEvent = finalizeEvent(event, data);
 
   console.log("DM Relay List Published");
-  assertPublished(await Promise.allSettled(pool.publish(getRelays(), signedEvent)))
+  assertPublished(await Promise.allSettled(pool.publish(await rankRelays(pool, getRelays()), signedEvent)))
 };
 
 /** Publishes a media server list (kind 10063) manually using a private key. */
@@ -209,7 +202,7 @@ export const publishServerList = async (nsec: string, servers: string[]) => {
   const signedEvent = finalizeEvent(event, data);
 
   console.log("Server List Published");
-  assertPublished(await Promise.allSettled(pool.publish(getRelays(), signedEvent)))
+  assertPublished(await Promise.allSettled(pool.publish(await rankRelays(pool, getRelays()), signedEvent)))
 };
 
 /** Uploads a file to a Blossom server manually using a private key. */

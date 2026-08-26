@@ -23,6 +23,19 @@ jest.mock("../../components/Utils/mlsTransport", () => ({
 	sendWelcome: jest.fn(async () => true),
 	sendGroupMessage: jest.fn(async () => true),
 	defaultPool: jest.fn(() => ({})),
+	// Reimplements resolveMlsRelays' own union-with-defaults logic against the
+	// (separately mocked) NostrUtilsGlobal, rather than exercising the real
+	// function -- the real one also calls this same module's own `defaultPool`
+	// internally via its own closure, which a partial requireActual/override
+	// mix can't intercept, so it would reach for a real (unmocked) SimplePool.
+	resolveMlsRelays: jest.fn(async (pubkeyHexes: string[]) => {
+		const { fetchDmRelays, DEFAULT_RELAYS } = jest.requireMock("../../components/Utils/NostrUtilsGlobal") as {
+			fetchDmRelays: (hex: string) => Promise<string[]>;
+			DEFAULT_RELAYS: string[];
+		};
+		const perPubkey = await Promise.all(pubkeyHexes.map((hex) => fetchDmRelays(hex)));
+		return [...new Set([...perPubkey.flat(), ...DEFAULT_RELAYS])];
+	}),
 }));
 jest.mock("../../components/Utils/relayScoring", () => ({
 	// Identity ranking keeps the relay set deterministic for these tests (the
@@ -233,6 +246,141 @@ test("ignores a welcome for a group that isn't actually this peer's (belongs to 
 
 	expect(handlers.onOpen).not.toHaveBeenCalled();
 	expect(registerGroupListener).not.toHaveBeenCalled();
+});
+
+// SELF_PROMOTION_DELAY_MS is 3x KEY_PACKAGE_RETRY_MS (3_000) = 9_000, not exported --
+// mirrored here rather than imported, matching this file's existing style of
+// inlining HANDSHAKE_TIMEOUT_MS (60_000) as a literal.
+const SELF_PROMOTION_DELAY_MS = 9_000;
+
+test("non-initiator self-promotes after the backoff and fires MLS_HANDSHAKE_TIMEOUT once if the peer never appears", async () => {
+	// Without self-promotion, a non-initiator whose peer never opens their own
+	// chat would wait on the inbox forever with zero feedback and, before this
+	// fix, could never deliver a message to a brand-new peer at all.
+	jest.useFakeTimers();
+	// Earlier tests in this file leave fetchPeerKeyPackage's mock defaulted to
+	// resolving a fresh key package (no "Once" suffix) -- reset it explicitly,
+	// matching this file's existing convention (e.g. the "send before ready"
+	// test below does the same for the same reason.
+	(fetchPeerKeyPackage as jest.Mock).mockResolvedValue(null);
+	(createEngine as jest.Mock).mockResolvedValue(makeSession("zzz")); // non-initiator
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+
+	await jest.advanceTimersByTimeAsync(0); // let setup settle
+	expect(handlers.onError).not.toHaveBeenCalled();
+	expect(fetchPeerKeyPackage).not.toHaveBeenCalled(); // still backing off
+
+	// The 60s "still trying" signal is measured from when this side actually
+	// starts trying (i.e. after the self-promotion backoff), not from
+	// construction -- so the full wait here is backoff + timeout. Advanced in
+	// KEY_PACKAGE_RETRY_MS-sized chunks (rather than one big jump) since a
+	// single large advanceTimersByTimeAsync call doesn't reliably walk a
+	// self-perpetuating chain of `await delay()`s inside an async loop --
+	// unlike the heartbeat tests' single setInterval, which it handles fine.
+	for (let i = 0; i < 25; i++) {
+		await jest.advanceTimersByTimeAsync(3_000);
+	}
+	expect(fetchPeerKeyPackage).toHaveBeenCalled();
+	expect(handlers.onError).toHaveBeenCalledWith("MLS_HANDSHAKE_TIMEOUT");
+	expect(handlers.onError).toHaveBeenCalledTimes(1);
+
+	for (let i = 0; i < 20; i++) {
+		await jest.advanceTimersByTimeAsync(3_000); // one-shot: never fires again
+	}
+	expect(handlers.onError).toHaveBeenCalledTimes(1);
+
+	jest.useRealTimers();
+});
+
+test("a welcome arriving during the self-promotion backoff prevents self-promotion entirely", async () => {
+	jest.useFakeTimers();
+	const session = makeSession("zzz"); // non-initiator
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+	await jest.advanceTimersByTimeAsync(0);
+
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "group-1", nostrGroupId: "ng1", name: "Direct message", memberPubkeys: ["zzz", "hexPEER"] },
+	]);
+	welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "group-1" }); // well before the 9s backoff elapses
+	await jest.advanceTimersByTimeAsync(0);
+	expect(handlers.onOpen).toHaveBeenCalledTimes(1);
+
+	await jest.advanceTimersByTimeAsync(SELF_PROMOTION_DELAY_MS + 60_000); // past backoff + what would've been the timeout
+	expect(fetchPeerKeyPackage).not.toHaveBeenCalled(); // never became an active fetcher
+	expect(handlers.onError).not.toHaveBeenCalled();
+
+	jest.useRealTimers();
+});
+
+test("non-initiator self-promotes and successfully creates+welcomes once the peer's key package is available", async () => {
+	jest.useFakeTimers();
+	(fetchPeerKeyPackage as jest.Mock).mockResolvedValueOnce(freshKp());
+	(createEngine as jest.Mock).mockResolvedValue(makeSession("zzz")); // non-initiator
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+	await jest.advanceTimersByTimeAsync(0);
+	expect(fetchPeerKeyPackage).not.toHaveBeenCalled();
+
+	await jest.advanceTimersByTimeAsync(SELF_PROMOTION_DELAY_MS);
+	await jest.advanceTimersByTimeAsync(0); // flush the fetch/create/welcome chain
+
+	expect(fetchPeerKeyPackage).toHaveBeenCalled();
+	expect(sendWelcome).toHaveBeenCalled();
+	expect(handlers.onOpen).toHaveBeenCalledTimes(1);
+
+	jest.useRealTimers();
+});
+
+test("a welcome arriving after self-promotion's fetch is in-flight aborts before creating a redundant group", async () => {
+	jest.useFakeTimers();
+	let resolveFetch!: (v: unknown) => void;
+	(fetchPeerKeyPackage as jest.Mock).mockImplementationOnce(
+		() => new Promise((resolve) => { resolveFetch = resolve; }),
+	);
+	const session = makeSession("zzz"); // non-initiator
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+	await jest.advanceTimersByTimeAsync(0);
+
+	await jest.advanceTimersByTimeAsync(SELF_PROMOTION_DELAY_MS);
+	await jest.advanceTimersByTimeAsync(0); // enters the loop, calls fetchPeerKeyPackage, awaits it
+
+	// While the fetch is still pending, the true initiator's welcome lands.
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "group-1", nostrGroupId: "ng1", name: "Direct message", memberPubkeys: ["zzz", "hexPEER"] },
+	]);
+	welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "group-1" });
+	await jest.advanceTimersByTimeAsync(0);
+	expect(handlers.onOpen).toHaveBeenCalledTimes(1);
+
+	// Now the stale in-flight fetch resolves with a real key package -- the
+	// pre-create re-check must see this.groupId is already set and bail.
+	resolveFetch(freshKp());
+	await jest.advanceTimersByTimeAsync(0);
+
+	expect(session.createGroup).not.toHaveBeenCalled();
+	expect(handlers.onOpen).toHaveBeenCalledTimes(1); // no duplicate open from a second group
+
+	jest.useRealTimers();
+});
+
+test("close() during the self-promotion backoff prevents any fetch/create afterward", async () => {
+	jest.useFakeTimers();
+	(createEngine as jest.Mock).mockResolvedValue(makeSession("zzz")); // non-initiator
+	const handlers = makeHandlers();
+	const socket = new MlsChatSocket("npubPEER", handlers);
+	await jest.advanceTimersByTimeAsync(0);
+
+	socket.close();
+	await jest.advanceTimersByTimeAsync(SELF_PROMOTION_DELAY_MS + 60_000);
+	expect(fetchPeerKeyPackage).not.toHaveBeenCalled();
+	expect(handlers.onError).not.toHaveBeenCalled();
+
+	jest.useRealTimers();
 });
 
 test("maps an incoming MLS message to a ChatMessage", async () => {
@@ -465,6 +613,45 @@ test("opening a second conversation reuses the shared engine and does not republ
 	// Each conversation registers its own welcome listener against the (shared,
 	// mocked) inbox rather than opening a second real inbox.
 	expect(registerWelcomeListener).toHaveBeenCalledTimes(2);
+});
+
+test("keeps its own key package fresh via a periodic heartbeat while the socket stays open", async () => {
+	// Without this heartbeat, a tab left open (but with no *new* conversation
+	// opened to re-trigger the lazy staleness check) has only a key package
+	// that gets progressively staler on the relays -- eventually crossing
+	// STALE_KEY_PACKAGE_MAX_AGE_S (180s) in the peer's eyes, deadlocking any
+	// new handshake against this identity until reload.
+	jest.useFakeTimers();
+	(createEngine as jest.Mock).mockResolvedValue(makeSession("zzz")); // non-initiator; isolates from establishGroup retry noise
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+
+	await jest.advanceTimersByTimeAsync(0); // let setup's async steps settle (engine, relays, first publish)
+	expect(publishKeyPackage).toHaveBeenCalledTimes(1);
+
+	await jest.advanceTimersByTimeAsync(91_000); // past KEY_PACKAGE_REFRESH_MS (90s)
+	expect(publishKeyPackage).toHaveBeenCalledTimes(2);
+
+	await jest.advanceTimersByTimeAsync(91_000); // heartbeat keeps firing, not just once
+	expect(publishKeyPackage).toHaveBeenCalledTimes(3);
+
+	jest.useRealTimers();
+});
+
+test("close clears the key-package heartbeat so it doesn't keep publishing after teardown", async () => {
+	jest.useFakeTimers();
+	(createEngine as jest.Mock).mockResolvedValue(makeSession("zzz"));
+	const handlers = makeHandlers();
+	const socket = new MlsChatSocket("npubPEER", handlers);
+
+	await jest.advanceTimersByTimeAsync(0);
+	expect(publishKeyPackage).toHaveBeenCalledTimes(1);
+
+	socket.close();
+	await jest.advanceTimersByTimeAsync(91_000);
+	expect(publishKeyPackage).toHaveBeenCalledTimes(1); // no further calls once closed
+
+	jest.useRealTimers();
 });
 
 test("recognizes a group with this peer already restored from a snapshot, instead of creating a redundant one", async () => {

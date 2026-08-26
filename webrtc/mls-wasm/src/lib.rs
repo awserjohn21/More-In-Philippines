@@ -15,6 +15,7 @@ use wasm_bindgen::prelude::*;
 use mdk_core::encrypted_media::{MediaProcessingOptions, MediaReference};
 use mdk_core::messages::MessageProcessingResult;
 use mdk_core::prelude::*;
+use mdk_storage_traits::welcomes::types::WelcomeState;
 use nostr::event::builder::EventBuilder;
 use nostr::{Event, EventId, Keys, Kind, RelayUrl, Tag, UnsignedEvent};
 use serde_json::json;
@@ -200,12 +201,36 @@ impl MlsEngine {
         } else {
             EventId::from_hex(wrapper_event_id_hex).map_err(err)?
         };
-        self.mdk
+        // Use the welcome `process_welcome` itself returns, rather than
+        // re-querying the pending list and taking `first()`. That old approach
+        // had two distinct failure modes, both observed live:
+        //
+        //  1. `first()` is not necessarily the welcome just processed -- with
+        //     more than one welcome pending it would accept an unrelated
+        //     conversation's welcome and return ITS group id, silently wiring
+        //     this join to the wrong group.
+        //  2. `process_welcome` is idempotent by wrapper event id: for a
+        //     welcome it has already processed it returns the STORED welcome,
+        //     which is no longer `Pending` (it was accepted the first time).
+        //     The pending list is then empty and the old code failed with "no
+        //     pending welcome" -- permanently, since the processed-welcome
+        //     record is part of the persisted (IndexedDB snapshot) state, so
+        //     every retry and every reload hit the same dead end. A welcome
+        //     re-delivered from a relay's backlog is completely normal, so
+        //     this made a duplicate delivery poison the conversation.
+        //
+        // Accepting only while still `Pending` keeps a re-delivered welcome
+        // idempotent: it resolves to the group already joined instead of
+        // erroring. A genuinely-failed welcome still surfaces as mdk's own
+        // `WelcomePreviouslyFailed`, carrying the real reason, rather than
+        // being masked as an empty-list error.
+        let welcome = self
+            .mdk
             .process_welcome(&wrapper_event_id, &rumor)
             .map_err(err)?;
-        let welcomes = self.mdk.get_pending_welcomes(None).map_err(err)?;
-        let welcome = welcomes.first().ok_or_else(|| err("no pending welcome"))?;
-        self.mdk.accept_welcome(welcome).map_err(err)?;
+        if welcome.state == WelcomeState::Pending {
+            self.mdk.accept_welcome(&welcome).map_err(err)?;
+        }
         Ok(json!({ "mlsGroupId": group_id_hex(&welcome.mls_group_id) }).to_string())
     }
 
@@ -468,6 +493,43 @@ mod tests {
         assert_eq!(processed["type"], "message");
         assert_eq!(processed["content"], "Hi Bob!");
         assert_eq!(processed["sender"], alice.public_key_hex());
+    }
+
+    // Guards the "no pending welcome" bug: a welcome re-delivered under the
+    // same wrapper event id (a relay replaying its backlog -- entirely normal)
+    // must resolve to the group already joined, not fail. `process_welcome` is
+    // idempotent and hands back the stored, already-accepted welcome, so the
+    // old "re-query pending welcomes and take first()" approach saw an empty
+    // list and errored -- permanently, because the processed-welcome record is
+    // part of the persisted snapshot state, so reloads and retries all hit the
+    // same dead end and the conversation could never be joined on that device.
+    #[test]
+    fn join_group_is_idempotent_for_a_redelivered_welcome() {
+        let relays = vec!["ws://localhost:8080".to_owned()];
+        let alice = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+
+        let bob_kp = bob.create_key_package(relays.clone()).unwrap();
+        let group = alice.create_group(&bob_kp, relays).unwrap();
+        let group: serde_json::Value = serde_json::from_str(&group).unwrap();
+        let welcome = group["welcomeRumors"][0].as_str().unwrap().to_owned();
+
+        // A real wrapper event id, since the dedup this guards is keyed on it.
+        let wrapper_id = EventId::all_zeros().to_hex();
+
+        let first = bob.join_group(&welcome, &wrapper_id).unwrap();
+        let first: serde_json::Value = serde_json::from_str(&first).unwrap();
+
+        // Same welcome, same wrapper id -- must succeed and name the same group.
+        let second = bob
+            .join_group(&welcome, &wrapper_id)
+            .expect("a re-delivered welcome must not fail to join");
+        let second: serde_json::Value = serde_json::from_str(&second).unwrap();
+
+        assert_eq!(first["mlsGroupId"], second["mlsGroupId"]);
+        // Still exactly one group -- the redelivery didn't create a duplicate.
+        let groups: serde_json::Value = serde_json::from_str(&bob.get_groups().unwrap()).unwrap();
+        assert_eq!(groups.as_array().unwrap().len(), 1);
     }
 
     // Guards the "message history is empty after a reload" bug: getMessages()

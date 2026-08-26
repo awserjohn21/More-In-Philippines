@@ -23,6 +23,7 @@ import {
 import ArrowBackOutlinedIcon from "@mui/icons-material/ArrowBackOutlined";
 import CloudUploadOutlinedIcon from "@mui/icons-material/CloudUploadOutlined";
 import { showAlert } from "../Utils/AlertContext";
+import { rankRelays } from "../Utils/relayScoring";
 import { getAiDisplayCompact } from "./aiClassificationDisplay";
 import { extractApiError } from "../Utils/apiClient";
 import { createScreeningSubmission, fetchLawyers, listScreeningSubmissions, uploadScreeningImage } from "./screeningApi";
@@ -146,8 +147,10 @@ export default function CertificateScreeningPage() {
             return;
           }
 
-          // Query all user profiles at once
-          const sub = pool.subscribeMany(relays, { kinds: [0], authors }, {
+          // Query all user profiles at once, from the fastest reachable relays
+          // (a dead relay in `relays` scores Infinity and is dropped).
+          const rankedRelays = await rankRelays(pool, relays);
+          const sub = pool.subscribeMany(rankedRelays, { kinds: [0], authors }, {
             onevent: (metaEvent) => {
               try {
                 const meta = JSON.parse(metaEvent.content);
@@ -189,7 +192,7 @@ export default function CertificateScreeningPage() {
           // Auto-close subscription and pool after timeout
           setTimeout(() => {
             sub.close();
-            pool.close(relays);
+            pool.close(rankedRelays);
           }, 10000);
         } catch (error) {
           console.error("[CertificateScreeningPage] Error fetching Nostr profiles:", error);

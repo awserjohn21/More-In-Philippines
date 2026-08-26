@@ -5,16 +5,10 @@ import { buildBlossomAuth, sha256Hex } from "./blossomAuth";
 
 import { useNostrState } from "../States/NostrStates";
 import { PublishMetadataOptions } from "./NostrUtilsMan";
+import { DEFAULT_RELAYS } from "./NostrUtilsGlobal";
+import { rankRelays } from "./relayScoring";
 
 const pool = new SimplePool();
-/** Default list of Nostr relays used for backup and metadata publishing. */
-export const DEFAULT_RELAYS = [
-  "wss://relay.damus.io",
-  "wss://relay.snort.social",
-  "wss://relay.primal.net",
-  "wss://nos.lol",
-  "wss://relay.nostr.band",
-];
 
 /** Stops all tracks (camera and microphone) in the local media stream. */
 function getServers(): string[] {
@@ -136,7 +130,10 @@ export const publishRelayListExt = async (relays: string[]) => {
   //   })
   // );
 
-  assertPublished(await Promise.allSettled(pool.publish(DEFAULT_RELAYS, signedEvent)))
+  // Publish only to relays that actually answer; a dead relay's publish
+  // promise would otherwise sit unresolved and stall Promise.allSettled.
+  const publishRelays = await rankRelays(pool, DEFAULT_RELAYS);
+  assertPublished(await Promise.allSettled(pool.publish(publishRelays, signedEvent)))
 
   // ✅ Save relays to localStorage after publish attempt
   try {
@@ -169,7 +166,8 @@ export const publishDmRelayListExt = async (relays: string[]) => {
 
   const signedEvent = await nostr.signEvent(unsignedEvent);
 
-  assertPublished(await Promise.allSettled(pool.publish(DEFAULT_RELAYS, signedEvent)))
+  const publishRelays = await rankRelays(pool, DEFAULT_RELAYS);
+  assertPublished(await Promise.allSettled(pool.publish(publishRelays, signedEvent)))
 }
 
 
@@ -207,7 +205,8 @@ export const publishServerListExt = async (servers: string[]) => {
   //   })
   // );
 
-  assertPublished(await Promise.allSettled(pool.publish(DEFAULT_RELAYS, signedEvent)))
+  const publishRelays = await rankRelays(pool, DEFAULT_RELAYS);
+  assertPublished(await Promise.allSettled(pool.publish(publishRelays, signedEvent)))
 
   // ✅ Save relays to localStorage after publish attempt
   try {

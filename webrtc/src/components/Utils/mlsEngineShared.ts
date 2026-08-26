@@ -30,12 +30,13 @@ let shared: SharedEngine | null = null;
  * which is the age past which a *peer* rejects a fetched key package as stale.
  * Without this refresh, a tab open longer than 3 minutes has only a stale key
  * package on the relays, so anyone trying to open a line to it rejects that
- * package forever and the handshake deadlocks until a reload. A peer joining a
- * room already spins up a fresh `MlsChatSocket` on every existing participant's
- * side, whose setup calls `ensureOwnKeyPackagePublished` — so this refresh fires
- * automatically at exactly the moment someone new needs a fresh package.
+ * package forever and the handshake deadlocks until a reload. `MlsChatSocket`
+ * runs a heartbeat on this same interval for as long as any conversation stays
+ * open (not just when a *new* one is opened), so an idle-but-open tab still
+ * republishes before going stale — see the `heartbeatTimer` set up in
+ * `MlsChatSocket.setup()`.
  */
-const KEY_PACKAGE_REFRESH_MS = 90_000;
+export const KEY_PACKAGE_REFRESH_MS = 90_000;
 
 /**
  * Derive the bech32 npub from an nsec without touching the MLS/wasm engine.
@@ -148,10 +149,14 @@ export async function ensureOwnKeyPackagePublished(nsec: string, relays: string[
   // opens a line to us later still finds a fresh (<180s) package instead of
   // rejecting our old one forever — see KEY_PACKAGE_REFRESH_MS. The memoized
   // promise otherwise persists for the whole page life.
+  // >= (not >): MlsChatSocket's heartbeat calls this on exactly this interval,
+  // so a strict `>` would miss the exact-boundary tick and only actually
+  // refresh every other heartbeat -- doubling the effective refresh period and
+  // eating into the margin against STALE_KEY_PACKAGE_MAX_AGE_S.
   if (
     entry.keyPackagePublishPromise &&
     entry.lastKeyPackagePublishAtMs !== null &&
-    Date.now() - entry.lastKeyPackagePublishAtMs > KEY_PACKAGE_REFRESH_MS
+    Date.now() - entry.lastKeyPackagePublishAtMs >= KEY_PACKAGE_REFRESH_MS
   ) {
     entry.keyPackagePublishPromise = null;
   }
