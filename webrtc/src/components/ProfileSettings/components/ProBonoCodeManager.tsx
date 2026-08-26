@@ -35,6 +35,10 @@ interface MonthlyProBonoCode {
 
 interface ProBonoManagerProps {
   lawyerId: number;
+  /** Sage surface behind the current-month card (Lawyer View Gain reference).
+   *  Defaults on, so Profile settings shows it too — flip the default to
+   *  "plain" and pass "sage" from GainPage to scope it to Gain only. */
+  surface?: "sage" | "plain";
 }
 
 const MONTHS = [
@@ -43,7 +47,7 @@ const MONTHS = [
 ];
 
 /** Monthly Pro Bono codes tab: status card for current month + compact history list. */
-export default function MonthlyProBonoCodeManager({ lawyerId }: ProBonoManagerProps) {
+export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }: ProBonoManagerProps) {
   const [codes, setCodes] = useState<MonthlyProBonoCode[]>([]);
   const [loading, setLoading] = useState(false);
   const [generating, setGenerating] = useState(false);
@@ -154,7 +158,7 @@ export default function MonthlyProBonoCodeManager({ lawyerId }: ProBonoManagerPr
           borderColor: "primary.light",
           pl: 1.5,
           py: 0.75,
-          bgcolor: "grey.50",
+          bgcolor: "action.hover",
           borderRadius: "0 4px 4px 0",
         }}
       >
@@ -177,6 +181,7 @@ export default function MonthlyProBonoCodeManager({ lawyerId }: ProBonoManagerPr
             borderRadius: 2,
             p: 2.5,
             transition: "border-color 300ms",
+            ...(surface === "sage" && { bgcolor: "brand.sage" }),
           }}
         >
           {/* Header row */}

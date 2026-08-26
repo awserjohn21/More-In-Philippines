@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE lawyer_cleanup_breaker_episode SET cumulative_deleted = cumulative_deleted + $1, updated_at = NOW() WHERE id = 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2df0154a3f7a4019d11413d46cb59224924321b766b5b011d86320902f847610"
+}

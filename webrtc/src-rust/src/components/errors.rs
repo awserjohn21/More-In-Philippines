@@ -61,6 +61,11 @@ pub enum ApiError {
     #[error("{0}")]
     Internal(String),
 
+    /// A dependency the service needs to function (currently: Postgres) isn't reachable.
+    /// Used by `/health` so Docker's healthcheck actually reflects backend readiness.
+    #[error("{0}")]
+    ServiceUnavailable(String),
+
     #[error("Not a super admin")]
     NotSuperAdmin,
 
@@ -157,6 +162,7 @@ impl ResponseError for ApiError {
             ApiError::InviteNotPending(_) => StatusCode::GONE,
             ApiError::Upstream(_) => StatusCode::BAD_GATEWAY,
             ApiError::TokenCreation(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            ApiError::ServiceUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
             ApiError::Coded { status, .. } => *status,
         }
     }
@@ -180,6 +186,7 @@ impl ResponseError for ApiError {
             ApiError::Internal(_) => "INTERNAL_ERROR",
             ApiError::NotSuperAdmin => "NOT_SUPER_ADMIN",
             ApiError::TokenCreation(_) => "TOKEN_CREATION_FAILED",
+            ApiError::ServiceUnavailable(_) => "SERVICE_UNAVAILABLE",
             ApiError::Coded { code, .. } => code,
         };
 

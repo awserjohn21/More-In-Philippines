@@ -6,6 +6,7 @@ import {
   ToggleButtonGroup, ToggleButton, Tooltip, IconButton, Avatar,
   Dialog, DialogTitle, DialogContent, DialogContentText, DialogActions,
   Skeleton, Card, CardContent, useTheme, useMediaQuery,
+  Switch, FormControlLabel, CircularProgress,
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
@@ -13,6 +14,7 @@ import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import DeleteIcon from "@mui/icons-material/Delete";
 import GavelIcon from "@mui/icons-material/Gavel";
 import api, { extractApiError } from "../../Utils/apiClient";
+import { lastActiveLabel } from "./lastActive";
 
 interface LawyerApplication {
   user_id: number;
@@ -26,6 +28,8 @@ interface LawyerApplication {
   classification_label: string | null;
   classification_confidence: number | null;
   created_at: string | null;
+  account_created_at: string | null;
+  last_login_at: string | null;
   submission_id: number | null;
   submission_status: string | null;
   profile_pic_url: string | null;
@@ -74,6 +78,7 @@ function SkeletonRows() {
           <TableCell><Skeleton variant="text" width="70%" /></TableCell>
           <TableCell><Skeleton variant="text" width="40%" /></TableCell>
           <TableCell><Skeleton variant="text" width="55%" /></TableCell>
+          <TableCell><Skeleton variant="text" width="55%" /></TableCell>
           <TableCell><Skeleton variant="text" width="50%" /></TableCell>
           <TableCell><Skeleton variant="text" width="50%" /></TableCell>
           <TableCell><Skeleton variant="text" width="60%" /></TableCell>
@@ -104,6 +109,104 @@ function MobileSkeletonCards() {
         </Card>
       ))}
     </>
+  );
+}
+
+interface LawyerCleanupStatus {
+  enabled: boolean;
+  updated_at: string | null;
+  updated_by_user_id: number | null;
+}
+
+/// Super Admin-only runtime toggle for the automated lawyer-cleanup worker. Renders nothing
+/// for other roles (Paralegal also views this page) -- the backend enforces the real
+/// boundary via `require_super_admin_role`; this is UI-visibility only.
+function LawyerCleanupToggle() {
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+  const [status, setStatus] = useState<LawyerCleanupStatus | null>(null);
+  const [updating, setUpdating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [confirmEnable, setConfirmEnable] = useState(false);
+
+  useEffect(() => {
+    api
+      .get("/api/verify_bearer")
+      .then((r) => {
+        if (r.data?.role !== "super_admin") return;
+        setIsSuperAdmin(true);
+        return api.get("/api/superadmin/lawyer_cleanup/status").then((r2) => setStatus(r2.data));
+      })
+      .catch(() => {
+        // Not authorized to see/use this control -- fail silent, same as `isSuperAdmin` staying false.
+      });
+  }, []);
+
+  async function applyToggle(enabled: boolean) {
+    setUpdating(true);
+    setError(null);
+    try {
+      await api.post("/api/superadmin/lawyer_cleanup/toggle", { enabled });
+      setStatus((prev) => ({ ...(prev ?? { updated_at: null, updated_by_user_id: null }), enabled }));
+    } catch (e) {
+      setError(extractApiError(e));
+    } finally {
+      setUpdating(false);
+    }
+  }
+
+  if (!isSuperAdmin || !status) return null;
+
+  return (
+    <Box sx={{ mb: 2, display: "flex", alignItems: "center", gap: 2, flexWrap: "wrap" }}>
+      <FormControlLabel
+        control={
+          <Switch
+            checked={status.enabled}
+            disabled={updating}
+            onChange={(_, checked) => {
+              if (checked) setConfirmEnable(true);
+              else applyToggle(false);
+            }}
+          />
+        }
+        label={
+          <Typography variant="body2" sx={{ fontWeight: 600 }}>
+            Automated lawyer cleanup {status.enabled ? "enabled" : "disabled"}
+          </Typography>
+        }
+      />
+      {updating && <CircularProgress size={16} />}
+      {status.updated_at && (
+        <Typography variant="caption" color="text.secondary">
+          Last changed {new Date(status.updated_at).toLocaleString()}
+        </Typography>
+      )}
+      {error && <Alert severity="error" sx={{ py: 0 }}>{error}</Alert>}
+
+      <Dialog open={confirmEnable} onClose={() => setConfirmEnable(false)}>
+        <DialogTitle>Enable automated lawyer cleanup?</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            This starts unattended, permanent deletion of long-inactive lawyer accounts that
+            were never approved. There is no review step before deletion. You can turn this
+            back off at any time.
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setConfirmEnable(false)}>Cancel</Button>
+          <Button
+            color="warning"
+            variant="contained"
+            onClick={() => {
+              setConfirmEnable(false);
+              applyToggle(true);
+            }}
+          >
+            Enable
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </Box>
   );
 }
 
@@ -170,6 +273,7 @@ function PendingLawyersList() {
         <TableCell><strong>Status</strong></TableCell>
         <TableCell><strong>Submitted</strong></TableCell>
         <TableCell><strong>Reviewed</strong></TableCell>
+        <TableCell><strong>Last Active</strong></TableCell>
         <TableCell><strong>Feedback</strong></TableCell>
         <TableCell />
       </TableRow>
@@ -181,6 +285,8 @@ function PendingLawyersList() {
       <Typography variant="h5" sx={{ fontWeight: "bold", mb: 3 }}>
         Lawyer Applications
       </Typography>
+
+      <LawyerCleanupToggle />
 
       {error && <Alert severity="error" sx={{ mb: 3 }}>{error}</Alert>}
       {deleteError && (
@@ -273,6 +379,9 @@ function PendingLawyersList() {
                     <Typography variant="caption" color="text.secondary">
                       {[l.country, l.created_at ? new Date(l.created_at).toLocaleDateString() : null]
                         .filter(Boolean).join(" · ")}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
+                      Last active: {lastActiveLabel(l.last_login_at, l.account_created_at)}
                     </Typography>
                   </Box>
                   {statusChip(l.approval_status)}
@@ -383,6 +492,9 @@ function PendingLawyersList() {
                   </TableCell>
                   <TableCell sx={{ fontSize: "0.8rem", whiteSpace: "nowrap" }}>
                     {l.reviewed_at ? new Date(l.reviewed_at).toLocaleDateString() : "—"}
+                  </TableCell>
+                  <TableCell sx={{ fontSize: "0.8rem", whiteSpace: "nowrap" }}>
+                    {lastActiveLabel(l.last_login_at, l.account_created_at)}
                   </TableCell>
                   <TableCell sx={{ maxWidth: 180 }}>
                     {l.rejection_feedback ? (

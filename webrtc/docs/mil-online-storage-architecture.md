@@ -4,49 +4,58 @@
 
 ## Overview
 
-MIL - Online routes uploaded content to different storage destinations depending on **who uploaded it**, **what type of content it is**, and **who is allowed to see it**. This document walks through each storage path, explains the reasoning behind the split, and then addresses the two problem areas flagged in red on the map: the **Nostr relay broadcast path** (NIP-57 zap receipts) and the **S3 bucket path** for private uploads.
+MIL - Online routes uploaded content to different storage destinations depending on **who uploaded it**, **what type of content it is**, and **who is allowed to see it**. This document is split into two parts: **Section 1** describes what's actually implemented today (with file/line references so it can be re-verified as the code changes), and **Section 2** covers two known gaps — the **Nostr relay broadcast path** (NIP-57 zap receipts) and **superadmin's storage read access** — along with hardening proposed for them that **has not been built yet**. Treat anything in Section 2 as a roadmap, not shipped behavior.
 
 ---
 
-## 1. Storage Destinations and Why They're Separated
+## 1. Current Implementation
 
-### Blossom Server — Private, non-financial user uploads
-**Path:** All users → Profile and banner → Private? (No) → Nostr → Blossom Server
+### Object storage layer — `storage.rs`
 
-Profile pictures and banners marked non-private are content-addressed blobs with no legal sensitivity. Blossom (a Nostr-native blob storage protocol) is a natural fit here because this content is already tied to a user's Nostr identity and doesn't need relational database structure — it's fetched by hash, cached, and served like any CDN asset. There's no confidentiality requirement, so a simpler, decentralized-friendly store makes sense instead of provisioning it in the main application database.
+All private/sensitive uploads (not profile pictures/banners — see below) go through a single S3-compatible client builder in `src-rust/src/components/services/storage.rs`. It builds a generic `aws-sdk-s3` client that reads `STORAGE_REGION`, `STORAGE_ACCESS_KEY_ID`/`STORAGE_SECRET_ACCESS_KEY`, and `STORAGE_ENDPOINT_URL` (enabling `force_path_style(true)` when set), falling back to plain `AWS_*` env vars / the SDK's default credential chain if the `STORAGE_*` overrides aren't set. Three logical buckets are configured independently via `STORAGE_MEDIA_BUCKET`, `STORAGE_DOCUMENT_BUCKET`, and `STORAGE_IDENTITY_BUCKET` (`storage.rs:9-39`) — the identity bucket is kept separate specifically because ID/affidavit documents are the most sensitive upload category.
 
-### S3 services of MIL - Online instance (GCP, AWS, etc.) — Private uploads
-**Path:** All users → Profile and banner → Private? (Yes) → S3 services
+**S3 is disabled in production; object storage is migrating to GCS.** Today's production path is GCS accessed through the S3-interoperability API via this same client — set `STORAGE_ENDPOINT_URL` to the GCS interop endpoint rather than pointing at real AWS S3. This is a deliberate migration path (base64-in-DB and S3 → GCS object keys in the same columns), not a divergent second implementation.
 
-When a user marks an upload private, it's redirected to the instance's own object storage (GCS/S3-compatible) rather than a shared Nostr blob store. This keeps private content inside the federated instance's own security boundary instead of publishing it to Blossom infrastructure that other relays/clients might cache or mirror. This is the correct instinct — object storage under your own IAM control is the right place for anything private.
+**Known gap:** `get_document`/`sign_url` in `main.rs` presign a GET for any caller-supplied S3 key with **no ownership check** — any authenticated caller can currently request a presigned URL for any key it knows. There is no per-object ownership metadata layer today; see Section 2.
 
-### Gemma → Lawyer and paralegal w/ manual verification — Pro bono / Indigency documents
-**Path:** Clients → Probono and Indigency → Gemma → Lawyer and paralegal w/ manual verification → database
+### Blossom vs. S3 toggle — profile pictures and banners only
 
-Indigency proof and pro bono intake documents go through a dedicated verification queue (Gemma) before landing in the shared database record. These documents are inherently linked to a **client's eligibility status**, not to a specific lawyer-client engagement, which is why a single shared record makes sense architecturally (see Section 3 for the confidentiality caveat).
+`src/components/ProfileSettings/components/Servers.tsx` exposes a `serverType` selector with values `blossom` / `s3` for where a user's **profile picture and banner** are stored — Blossom (a Nostr-native, content-addressed blob protocol) is the default, with S3 kept as "legacy behavior" for users who prefer it. This is a **storage-provider preference, not a public/private branch**: it never routes based on content sensitivity, and it never applies to any document type below. Sensitive documents (pro-bono/indigency proof, screening evidence, lawyer ID/affidavit verification) **always** go through the `storage.rs` S3-compatible layer described above, regardless of a user's Blossom/S3 preference for their avatar.
 
-### Lawyer, Client, and MIL - Online (the app) → Invoices
-**Path:** Clients → Invoice → Lawyer, Client, and MIL - Online (the app) → LUD-21 → NIP-57 kind 9735 → BTCPay → database (invoice string and receipt status only)
+### Account badges — base64 in the database, not object storage at all
 
-Invoices are visible to three parties by design: the client (who's paying), the lawyer (who's owed), and the app itself (which needs to confirm settlement to unlock the next workflow step). The **verification tier cascade** — LUD-21 first, falling back to NIP-57 zap receipts, falling back to BTCPay — reflects the tiered Lightning verification framework: not every lawyer's wallet supports the same proof-of-payment method, so the system tries the most private/direct method first and degrades gracefully. Critically, only the **invoice string and receipt status** are persisted to the database — not full payment metadata — minimizing what's stored long-term.
+Every vouched-for role (lawyer, paralegal, super_admin) gets a platform badge image generated by `badge_generator.rs`. The image is stored as a base64 `data:image/jpeg;base64,...` string in a `TEXT` column on `account_badges` (`badge_issuance.rs`) — the same pattern used for `profile_pic_url`/`affidavit_key`. Badges are **not** routed through Blossom or S3/GCS object storage; they don't appear on the storage map at all today because they never leave the primary database.
 
-### Lawyer, Client → Manual proof verification
-**Path:** Clients → Manual proof verification → Lawyer, Client → Lawyer manual verification → local (SQLite) → database
+### Pro bono / indigency documents
 
-When automated verification isn't available, proof of payment or proof of service is manually confirmed between lawyer and client directly, and logged locally before being reconciled into the central database. Keeping this local-first (SQLite) rather than writing straight to the shared database gives a lawyer's instance a durable record even if central sync is briefly unavailable — useful for offline-tolerant, federated deployments.
+Indigency certificates are uploaded to the S3-compatible `document_bucket()` (`screening_processor.rs`, via `presign_document_key`). A background worker (`screening_inference.rs` + `screening_processor.rs`) runs an on-device Gemma ONNX classifier against the already-stored object and writes an advisory `processing_state`/result back to the `screening_submissions` row — **Gemma classifies content that's already durably stored; it does not gate where or whether the upload lands.** A human (lawyer or paralegal) still makes the actual approve/reject decision; the ML result is advisory only (see `processing_state` vs. `status` in the root `CLAUDE.md`).
 
-### Superadmin → Lawyer identity/verification documents
-**Path:** Lawyers → Lawyer ID Card / Face Verification / Affidavit / IBP → Superadmin → Superadmin manual verification → database
+### Lawyer ID / affidavit verification documents
 
-Lawyer onboarding documents (bar ID, face verification, affidavits, IBP membership) are the most sensitive category on the map — they're identity documents, not case documents — so they're routed to a distinct manual verification stage run by the platform's superadmin rather than by any individual lawyer's client-facing flow. This is appropriately separated from client/case data, but as discussed in Section 3, "routed to superadmin" and "readable by superadmin" need to be two different things.
+Lawyer onboarding documents (bar ID, face verification, affidavits, IBP membership) go through the same S3-compatible layer, but via the dedicated `identity_bucket()` rather than `document_bucket()` (`affidavit_inference.rs`, via `presign_document_key(affidavit_key, storage::identity_bucket())`). This keeps the most sensitive upload category physically separated from other document types at the bucket level. There is no local SQLite step in this or any other verification flow — `sqlx` is compiled with only the `postgres` feature in both `src-rust/Cargo.toml` and `paywall/Cargo.toml`; every verification decision (super_admin or paralegal) is written directly to Postgres.
+
+### Lightning payment verification cascade
+
+Invoice verification is a real tiered cascade, implemented across `payment_method` values (`lud21_direct`, `nip57_zap_verify`, `lud16_manual_confirm`, plus BTCPay/on-chain fallbacks — see `database_query.rs` and `LightningPaymentModal.tsx`) and documented in detail in `docs/BTC_WALLETS_OVERVIEW.md`. The actual order is:
+
+1. **LUD-21** — a private, point-to-point HTTPS call between MIL - Online and the lawyer's wallet server (no public broadcast).
+2. **NWC (NIP-47)** — Nostr Wallet Connect, when the lawyer's wallet supports it.
+3. **NIP-57 zap receipt (kind 9735)** — see Problem A below; implemented in `paywall/src/services/nip57.rs` (`build_zap_request`, `verify_zap_receipt`).
+4. **Manual confirmation / BTCPay on-chain fallback** — logged directly to Postgres (`btcpay_onchain_payments`, `invoices` tables).
+
+Only the invoice string and receipt status are persisted long-term, not full payment metadata. Note this is a 4-tier cascade (LUD-21 → NWC → NIP-57 → manual/BTCPay), not the 3-tier LUD-21 → NIP-57 → BTCPay sequence an earlier version of this doc described.
+
+### Superadmin lawyer verification
+
+Lawyer onboarding review (ID card, face verification, affidavit, IBP membership) is a manual approval step performed by super_admin or paralegal against documents already sitting in the `identity_bucket()` S3-compatible storage described above — there is no separate storage destination for "routed to superadmin" versus the rest of the identity-document flow. As covered in Section 2, being *routed to* superadmin for review and being *readable by* superadmin outside that review are currently the same thing, since there's no per-object access scoping yet.
 
 ---
 
-## 2. Problems with the Red-Marked Paths
+## 2. Known Gaps and Proposed (Not Yet Built) Hardening
 
-### Problem A — NIP-57 kind 9735 relay broadcast (Lightning verification fallback)
+### Gap A — NIP-57 kind 9735 relay broadcast (Lightning verification fallback)
 
-When LUD-21 verification isn't available, the system falls back to a Nostr **zap receipt (kind 9735)**. The issue: zap requests and receipts are **ordinary public Nostr events**, broadcast to whatever relays are listed in the zap request. Unlike LUD-21 (a private, point-to-point HTTPS call between MIL - Online and the lawyer's wallet server), a zap receipt is:
+When LUD-21/NWC verification isn't available, the system falls back to a Nostr **zap receipt (kind 9735)**. Zap requests and receipts are **ordinary public Nostr events**: `paywall/src/services/nip57.rs`'s `DEFAULT_RELAYS` currently hardcodes public relays (`relay.damus.io`, `relay.snort.social`, `relay.primal.net`, `nos.lol`, `relay.nostr.band`). Unlike LUD-21 (a private, point-to-point HTTPS call), a zap receipt is:
 
 - Unencrypted by default.
 - Published to public relay infrastructure that anyone can read.
@@ -54,34 +63,17 @@ When LUD-21 verification isn't available, the system falls back to a Nostr **zap
 
 For a legal-services platform, this means a payment relationship between a specific client and lawyer — and potentially case-adjacent comment text — can end up sitting on public, third-party-operated relay infrastructure indefinitely. This is a genuine confidentiality leak vector, not just a technical inconvenience.
 
-### Problem B — S3 bucket for private uploads (Superadmin visibility)
+**Proposed fix (not implemented):** `docs/BTC_WALLETS_OVERVIEW.md` already frames this in future tense — a private, NIP-42-authenticated relay that MIL - Online controls, with write access restricted to MIL - Online's backend and the lawyer's LNURL server, and read access restricted to MIL - Online's backend plus the specific lawyer/client pair involved. The zap comment/content field should also be stripped of case-related text regardless of relay trust, since that's fully within MIL - Online's control today. **Known limitation to carry forward once built:** not every lawyer's wallet/LNURL backend honors a custom `relays` tag — some hardcode their own defaults — so a private relay would reduce, not eliminate, exposure risk. LUD-21/NWC should stay preferred whenever a lawyer's wallet supports them; a private relay is defense-in-depth for the NIP-57 tier, not a substitute for LUD-21/NWC's point-to-point privacy.
 
-The "Private" branch correctly routes sensitive uploads to the instance's own S3-compatible storage instead of the shared Blossom path. However, the diagram doesn't distinguish **where content lands** from **who can read it**. If superadmin's IAM role has broad `storage.objects.get` access across the bucket (or project), then:
+### Gap B — Object storage read access is not scoped per-object
 
-- Documents that should only be visible to a client and their specific lawyer (e.g., indigency proof, case-related private uploads) become readable by the platform superadmin by default.
-- This applies even though GCS/S3 itself is secure at the infrastructure level (encryption at rest and in transit, IAM, audit logging) — the leak isn't a storage-provider vulnerability, it's an **authorization scoping problem** in how MIL - Online's own roles are configured.
+`get_document`/`sign_url` (`main.rs`) will presign a GET for any caller-supplied S3 key with no ownership check today — access control at the storage layer is effectively "anyone with a valid bearer token and the key," not "only the client/lawyer pair this document belongs to." At the infrastructure level GCS/S3 itself is secure (encryption at rest/in transit, IAM, provider-side audit logging) — the gap is entirely in MIL - Online's own authorization layer, not the storage provider.
 
-In short: storage location and storage isolation are not the same thing. A shared bucket is only as private as the access policy layered on top of it.
+**Proposed fix (not implemented):**
+- Per-object ownership metadata tied to the client's account (not the currently-assigned lawyer), so a case transfer is a re-grant of access to the same object rather than a re-upload, with access checked per-object instead of per-bucket/per-caller.
+- Narrow whatever role ends up with standing bucket access (today there is no IAM layer distinguishing superadmin from any other authenticated caller at the storage level) so it retains bucket configuration/lifecycle-management permissions but not blanket `storage.objects.get` on buckets holding privileged client/lawyer documents.
+- A break-glass access path for legitimate emergencies (abuse reports, legal holds) — a separate, explicitly logged, time-boxed grant — instead of always-on read access.
+- CMEK (Customer-Managed Encryption Keys) on sensitive buckets, with the KMS key scoped away from whatever service account would otherwise have broad access.
+- Uniform bucket-level access (no legacy per-object ACLs) plus provider-side Cloud Audit Logs on the buckets, so every read of a privileged document is attributable to a specific identity and timestamp. Note: this is distinct from MIL - Online's existing application-level `audit_logs` table (`audit_log.rs`), which logs auth/account/badge/ticket events but has no visibility into object-storage reads.
 
----
-
-## 3. How We Resolve Them
-
-### Resolving Problem A — Private relay for zap receipts
-
-- MIL - Online constructs the zap request itself (rather than relying on a generic Nostr client), so it can **hardcode the `relays` tag** to point only at relay(s) it controls.
-- That relay must enforce **NIP-42 authentication** on both:
-  - **Write access** — only MIL - Online's backend (and the lawyer's LNURL server, when publishing the receipt) can publish events, preventing spam or forged receipts.
-  - **Read access** — only authorized parties (MIL - Online's backend, the specific lawyer/client pair involved) can subscribe and read events back, preventing public disclosure.
-- Strip or never populate the zap comment/content field with case-related text — this is fully within MIL - Online's control regardless of relay trust.
-- **Known limitation to document:** not every lawyer's wallet/LNURL backend will honor the `relays` tag in the zap request — some implementations hardcode their own default relay set. This means a private relay reduces but does not eliminate the exposure risk. For this reason, LUD-21 (Tier 1) should always be preferred when a lawyer's wallet supports it; the private relay is a defense-in-depth measure for Tier 2, not a full substitute for LUD-21's point-to-point privacy.
-
-### Resolving Problem B — Access-scoped storage instead of bucket-level trust
-
-- Keep **pro bono documents in a shared bucket** (your instinct here is reasonable) but bind access via **per-object ownership metadata tied to the client's account**, not the accepting lawyer's. This means a case transferred to a different lawyer is a re-grant of access to the same object — no duplication, no reupload — while access is still checked per-object rather than per-bucket.
-- Scope the **superadmin IAM role narrowly**: superadmin should retain permissions for bucket configuration, storage lifecycle management, and moderation metadata, but **not** standing `storage.objects.get` rights on buckets holding privileged client/lawyer documents.
-- For legitimate emergency cases (abuse reports, legal holds), implement a **break-glass access path** — a separate, explicitly logged, time-boxed role grant — rather than always-on read access.
-- Layer **CMEK (Customer-Managed Encryption Keys)** on sensitive buckets, with the KMS key scoped away from the superadmin's service account, so that even a future IAM misconfiguration doesn't automatically translate into readable plaintext.
-- Enable **uniform bucket-level access** to eliminate legacy per-object ACLs that are easy to misconfigure into accidental public exposure, and turn on **Cloud Audit Logs** so every read of a privileged document is attributable to a specific identity and timestamp.
-
-Together, these changes mean the storage *location* on the map stays the same, but the *access boundary* actually matches what the diagram implies — "who should see" a document is enforced by policy, not just by which arrow it followed on the way in.
+None of the above exists in code today, and there is no Terraform/IaC directory in this repo to configure it — implementing Gap B's fixes means both an application-layer change (ownership metadata, presign-time checks) and infrastructure-layer configuration (IAM, CMEK, audit logs) that doesn't currently exist anywhere in this codebase.

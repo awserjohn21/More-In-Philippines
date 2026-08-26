@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO lawyer_cleanup_breaker_episode (id, pool_size_at_start, cumulative_deleted, updated_at)\n        VALUES (1, $1, 0, NOW())\n        ON CONFLICT (id) DO UPDATE\n           SET pool_size_at_start = CASE\n                 WHEN lawyer_cleanup_breaker_episode.updated_at < NOW() - make_interval(secs => $2::int)\n                 THEN EXCLUDED.pool_size_at_start\n                 ELSE lawyer_cleanup_breaker_episode.pool_size_at_start\n               END,\n               cumulative_deleted = CASE\n                 WHEN lawyer_cleanup_breaker_episode.updated_at < NOW() - make_interval(secs => $2::int)\n                 THEN 0\n                 ELSE lawyer_cleanup_breaker_episode.cumulative_deleted\n               END,\n               updated_at = NOW()\n         RETURNING pool_size_at_start, cumulative_deleted\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "pool_size_at_start",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "cumulative_deleted",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "61ba944a774aba64d9035e616c9938bc6f7e65914f7c2c0ee94b8287b40afc27"
+}

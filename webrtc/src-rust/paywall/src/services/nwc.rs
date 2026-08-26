@@ -52,7 +52,9 @@ pub async fn nwc_capabilities(connection_uri: &str) -> Result<NwcInfo, String> {
         .get_info()
         .await
         .map_err(|e| format!("Failed to read wallet capabilities: {}", e))?;
-    Ok(NwcInfo { methods: info.methods })
+    Ok(NwcInfo {
+        methods: info.methods,
+    })
 }
 
 /// Looks up a single invoice by its cryptographic payment hash and reports whether it

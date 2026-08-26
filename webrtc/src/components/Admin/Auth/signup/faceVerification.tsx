@@ -3,12 +3,13 @@ import { useNavigate } from 'react-router-dom';
 import { compressImage, IMAGE_LIMITS } from '../../../Utils/imageUtils';
 import { verifyFaces } from '../../../Utils/FaceMatch';
 import { useIdState, useAffidavitState } from '../../../States/AuthStates';
-import api from '../../../Utils/apiClient';
+import { createAffidavitSubmission } from '../../../Screening/affidavitApi';
+import api, { extractApiError } from '../../../Utils/apiClient';
 import { SignupFaceProps } from '../../../Props/SignupProps';
 import { showAlert } from "../../../Utils/AlertContext";
 import {
     Box, Typography, Button, Avatar,
-    Card, CardContent, CircularProgress,
+    Card, CardContent, CircularProgress, Alert,
 } from "@mui/material";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import CancelIcon from "@mui/icons-material/Cancel";
@@ -30,9 +31,11 @@ const Step3: React.FC<SignupFaceProps> = ({ isExisting, onPrev, onComplete }) =>
     const navigate = useNavigate();
     const [uiPhase, setUiPhase] = useState<UiPhase>("loading");
     const [isfaceVerified, setIsfaceVerified] = useState(false);
+    const [matchDistance, setMatchDistance] = useState<number | null>(null);
+    const [selfieSaveError, setSelfieSaveError] = useState<string | null>(null);
 
     const { formData } = useIdState((state) => state);
-    const { formData: affidavitData } = useAffidavitState((state) => state);
+    const { formData: affidavitData, setFormData: setAffidavitFormData } = useAffidavitState((state) => state);
 
     useEffect(() => {
         if (!formData.liveCheckPhoto || !formData.id) {
@@ -46,30 +49,63 @@ const Step3: React.FC<SignupFaceProps> = ({ isExisting, onPrev, onComplete }) =>
 
         const FaceMatchVerification = async () => {
             const distance = await verifyFaces(formData.liveCheckPhoto, formData.id);
-            setIsfaceVerified(distance < 0.5);
-            if (distance < 0.5) {
-                // Persist to the affidavit submission — non-blocking
-                try {
-                    const { maxWidthPx, quality } = IMAGE_LIMITS.selfie;
-                    const compressed = await compressImage(formData.liveCheckPhoto, maxWidthPx, quality);
-                    if (affidavitData.submissionId) {
-                        await api.patch(
-                            `/affidavit_screening/submissions/${affidavitData.submissionId}/selfie`,
-                            { selfie_key: compressed }
-                        );
-                    }
-                } catch {
-                    // non-blocking — selfie persistence failure does not abort verification
-                }
-                setUiPhase("success");
-            } else {
-                setUiPhase("failure");
-            }
+            setMatchDistance(distance);
+            const passed = distance < 0.5;
+            setIsfaceVerified(passed);
+            // Only a passing match produces a submission — see submitAffidavit.
+            if (passed) await submitAffidavit(distance);
+            setUiPhase(passed ? "success" : "failure");
         };
 
         setUiPhase("loading");
         FaceMatchVerification();
     }, []);
+
+    /**
+     * Creates the affidavit screening submission, now that identity is established.
+     *
+     * This is deliberately the first point at which anything is persisted. The
+     * submission used to be created back in affidavitGeneration's upload step, which
+     * meant a lawyer who failed liveness or the face match still left behind a real
+     * row — one that immediately entered the Gemma screening queue, rendered as
+     * "being reviewed" on the Verification tab, and counted against the three
+     * allowed attempts (the server's cap query counts every row, unfiltered). Three
+     * failed liveness attempts locked them out of self-service entirely.
+     *
+     * A failed match therefore writes nothing at all: no row, no screening, no
+     * attempt consumed. The uploaded scan/ID keys just stay in client state.
+     *
+     * Never blocks the verdict — that is already known from the comparison itself —
+     * but a failure here is surfaced with a retry (see handleRetrySave), because
+     * without a submission id the screening step has nothing to poll.
+     */
+    const submitAffidavit = async (distance: number) => {
+        setSelfieSaveError(null);
+        try {
+            const { maxWidthPx, quality } = IMAGE_LIMITS.selfie;
+            const selfieKey = await compressImage(formData.liveCheckPhoto, maxWidthPx, quality);
+            const submission = await createAffidavitSubmission({
+                npub: affidavitData.npub || undefined,
+                affidavit_key: affidavitData.affidavitKey,
+                id_card_key: affidavitData.idCardKey,
+                full_name: affidavitData.fullName,
+                country: affidavitData.country,
+                address: affidavitData.address,
+                lawyer_registry_website: affidavitData.lawyerRegistryWebsite || undefined,
+                verified_registry_url: affidavitData.verifiedRegistryUrl || undefined,
+                selfie_key: selfieKey,
+                face_match_distance: distance,
+            });
+            setAffidavitFormData("submissionId", submission.id);
+        } catch (err) {
+            console.error("[FaceVerification] failed to create submission:", err);
+            setSelfieSaveError(extractApiError(err));
+        }
+    };
+
+    const handleRetrySave = () => {
+        if (matchDistance !== null) void submitAffidavit(matchDistance);
+    };
 
     const handleSubmit = async () => {
         if (!isfaceVerified) return;
@@ -146,6 +182,15 @@ const Step3: React.FC<SignupFaceProps> = ({ isExisting, onPrev, onComplete }) =>
             <Box sx={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", px: 2 }}>
                 <Card sx={{ maxWidth: 360, width: "100%", textAlign: "center" }}>
                     <CardContent sx={{ p: 4 }}>
+                        {selfieSaveError && (
+                            <Alert
+                                severity="warning"
+                                sx={{ mb: 2, textAlign: "left" }}
+                                action={<Button color="inherit" size="small" onClick={handleRetrySave}>Retry</Button>}
+                            >
+                                {selfieSaveError}
+                            </Alert>
+                        )}
                         <CancelIcon sx={{ fontSize: 96, color: "error.main", mb: 2 }} />
                         <Typography variant="h5" sx={{ fontWeight: "bold", mb: 1 }}>
                             Face Authentication Failed
@@ -170,6 +215,15 @@ const Step3: React.FC<SignupFaceProps> = ({ isExisting, onPrev, onComplete }) =>
         return (
             <Box sx={{ minHeight: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", px: 2 }}>
                 <Box sx={{ maxWidth: 400, width: "100%", textAlign: "center" }}>
+                    {selfieSaveError && (
+                        <Alert
+                            severity="warning"
+                            sx={{ mb: 2, textAlign: "left" }}
+                            action={<Button color="inherit" size="small" onClick={handleRetrySave}>Retry</Button>}
+                        >
+                            {selfieSaveError}
+                        </Alert>
+                    )}
                     <CheckCircleIcon sx={{ fontSize: 64, color: "success.main", mb: 2 }} />
                     <Avatar
                         src={formData.liveCheckPhoto}

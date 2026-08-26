@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { useMediaQuery, useTheme } from "@mui/material";
 import Quill from "quill";
 import { QuillBinding } from "y-quill";
 import * as Y from "yjs";
@@ -27,6 +28,12 @@ const QuillEditor: React.FC = () => {
   // restart) is invisible: both sides keep typing into their own private document
   // and never find out they've stopped syncing.
   const [syncStatus, setSyncStatus] = useState<"connecting" | "connected" | "disconnected">("connecting");
+  // Matches SessionPage.tsx's own breakpoint for when its editor/video columns
+  // stack (flexDirection: { xs: "column", lg: "row" }) — a fixed 75vh editor
+  // height never shrank for that stacked case, leaving the video column below
+  // it with little to no room and reading as "fixed" regardless of viewport.
+  const theme = useTheme();
+  const isStackedLayout = useMediaQuery(theme.breakpoints.down("lg"));
 
   /** Creates Yjs doc, WebSocket provider, Quill instance, QuillBinding; registers clearYjsContent; cleanup on unmount. */
   useEffect(() => {
@@ -158,14 +165,14 @@ const QuillEditor: React.FC = () => {
           Document not syncing — reconnecting…
         </div>
       )}
-      <div className="d-flex justify-content-end">
+      <div style={{ display: "flex", justifyContent: "flex-end" }}>
         <button onClick={handleDownload}>Download</button>
       </div>
 
 
       <div
         ref={editorContainerRef}
-        style={{ height: "75vh", width: "100%" }}
+        style={{ height: isStackedLayout ? "50vh" : "75vh", width: "100%" }}
       />
     </div>
   );

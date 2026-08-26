@@ -32,6 +32,8 @@ const SELFIE_WINDOW_MINUTES: i32 = 15;
 /// be a plain row id.
 const ADVISORY_LOCK_CLASS_AFFIDAVIT_CAP: i32 = 4_100;
 
+use crate::components::services::lawyer_scraper::is_covered_by_dedicated_integration;
+
 const INSERT_SUBMISSION_SQL: &str = "INSERT INTO affidavit_screening_submissions (
         lawyer_id,
         affidavit_key,
@@ -42,17 +44,30 @@ const INSERT_SUBMISSION_SQL: &str = "INSERT INTO affidavit_screening_submissions
         lawyer_registry_website,
         status,
         ml_model_version,
-        processing_state
+        processing_state,
+        verified_registry_url,
+        generic_verification_state,
+        selfie_key,
+        face_match_distance
     )
-    VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, 'queued')
+    VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, 'queued', $9, $10, $11, $12)
     RETURNING
         id, lawyer_id, affidavit_key, id_card_key, full_name, country, address,
         lawyer_registry_website, status, reviewer_notes, created_at, updated_at,
-        classification_label, classification_confidence, compliance_fields, processing_state";
+        classification_label, classification_confidence, compliance_fields, processing_state,
+        face_match_distance, verified_registry_url,
+        generic_verification_state, generic_verification_matched, generic_verification_confidence,
+        generic_verification_source_url, generic_verification_checked_at";
 
 /// Shared by the linked path (runs inside a transaction alongside the cap check and
 /// requeue) and the unlinked path (runs directly on the pool, since there is nothing to
 /// make atomic with it).
+///
+/// `selfie_key`/`face_match_distance` are written here rather than only via the later
+/// PATCH because the client now creates the submission *after* face verification passes —
+/// a submission never exists for an applicant who failed identity, so it can arrive with
+/// its selfie already attached. The PATCH remains for re-persisting against an existing
+/// linked row.
 async fn insert_submission<'e, E>(
     executor: E,
     payload: &CreateAffidavitSubmissionRequest,
@@ -61,6 +76,12 @@ async fn insert_submission<'e, E>(
 where
     E: sqlx::Executor<'e, Database = sqlx::Postgres>,
 {
+    let generic_state = if is_covered_by_dedicated_integration(&payload.country) {
+        "not_applicable"
+    } else {
+        "queued"
+    };
+
     sqlx::query_as::<_, AffidavitScreeningSubmission>(INSERT_SUBMISSION_SQL)
         .bind(lawyer_id)
         .bind(payload.affidavit_key.trim())
@@ -70,6 +91,10 @@ where
         .bind(payload.address.trim())
         .bind(payload.lawyer_registry_website.as_deref().map(str::trim))
         .bind("gemma-4-e2b-it")
+        .bind(payload.verified_registry_url.as_deref().map(str::trim))
+        .bind(generic_state)
+        .bind(payload.selfie_key.as_deref().map(str::trim))
+        .bind(payload.face_match_distance)
         .fetch_one(executor)
         .await
 }
@@ -193,7 +218,7 @@ pub async fn create_affidavit_submission(
             }
 
             sqlx::query!(
-                "UPDATE users SET approval_status = 'pending', reviewed_at = NULL WHERE id = $1 AND approval_status = 'rejected'",
+                "UPDATE users SET approval_status = 'pending', reviewed_at = NULL, last_login_at = NOW() WHERE id = $1 AND approval_status = 'rejected'",
                 id
             )
             .execute(&mut *tx)
@@ -264,7 +289,10 @@ pub async fn list_affidavit_submissions(
             full_name, country, address, lawyer_registry_website,
             status, reviewer_notes, created_at, updated_at,
             classification_label, classification_confidence,
-            compliance_fields, processing_state
+            compliance_fields, processing_state,
+            face_match_distance, verified_registry_url,
+            generic_verification_state, generic_verification_matched, generic_verification_confidence,
+            generic_verification_source_url, generic_verification_checked_at
         FROM affidavit_screening_submissions
         WHERE lawyer_id = $1";
 
@@ -313,7 +341,10 @@ pub async fn get_affidavit_submission(
             full_name, country, address, lawyer_registry_website,
             status, reviewer_notes, created_at, updated_at,
             classification_label, classification_confidence,
-            compliance_fields, processing_state
+            compliance_fields, processing_state,
+            face_match_distance, verified_registry_url,
+            generic_verification_state, generic_verification_matched, generic_verification_confidence,
+            generic_verification_source_url, generic_verification_checked_at
         FROM affidavit_screening_submissions
         WHERE id = $1",
     )
@@ -453,8 +484,12 @@ pub async fn update_selfie_key(
     }
 
     sqlx::query!(
-        "UPDATE affidavit_screening_submissions SET selfie_key = $1 WHERE id = $2",
+        "UPDATE affidavit_screening_submissions
+         SET selfie_key = COALESCE($1, selfie_key),
+             face_match_distance = COALESCE($2, face_match_distance)
+         WHERE id = $3",
         body.selfie_key,
+        body.face_match_distance,
         submission_id
     )
     .execute(pool.get_ref())

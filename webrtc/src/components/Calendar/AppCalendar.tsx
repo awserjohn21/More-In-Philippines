@@ -1,4 +1,5 @@
 import React, { useRef, useEffect, useMemo } from "react";
+import { useTheme } from "@mui/material/styles";
 import { createCalendar, destroyCalendar, DayGrid, TimeGrid, List, Interaction, ResourceTimeline, ResourceTimeGrid } from "@event-calendar/core";
 import type { Calendar as EventCalendar } from "@event-calendar/core";
 import "@event-calendar/core/index.css";
@@ -35,10 +36,27 @@ export interface AppCalendarProps {
   getDayAvailability?: (date: Date) => AvailabilityLevel | null;
 }
 
+/**
+ * Availability-dot colours (Stage 4a).
+ *
+ * These were hardcoded hex (`#22c55e`/`#eab308`/`#ef4444`) written straight into an
+ * inline `style` by the `dayCellContent` callback below. That callback lives inside a
+ * deliberately mount-once effect, so the obvious fix — reading `theme.palette` in it
+ * and adding `theme.palette.mode` to the deps — would rebuild the entire calendar on
+ * every theme toggle, for every consumer. That behaviour change is exactly why the
+ * plan deferred this.
+ *
+ * Instead the callback now emits a *class*, and the colour arrives through a CSS
+ * custom property set on the wrapper from the theme. React re-renders the wrapper on
+ * a theme change, CSS repaints the dots, and the calendar instance is never touched.
+ *
+ * Kept exported: it was already part of this module's public surface, and it still
+ * documents the canonical mapping even though the values now come from the palette.
+ */
 const DOT_COLOR: Record<AvailabilityLevel, string> = {
-  green: "#22c55e",
-  yellow: "#eab308",
-  red: "#ef4444",
+  green: "var(--cal-dot-green)",
+  yellow: "var(--cal-dot-yellow)",
+  red: "var(--cal-dot-red)",
 };
 
 /**
@@ -94,6 +112,7 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
   onVisibleRangeChange,
   getDayAvailability,
 }) => {
+  const theme = useTheme();
   const containerRef = useRef<HTMLDivElement>(null);
   const calendarRef = useRef<EventCalendar | null>(null);
   const destroyingRef = useRef<Promise<void> | null>(null);
@@ -295,7 +314,19 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
   }, [resources]);
 
   return (
-    <div className={styles.wrapper}>
+    <div
+      className={styles.wrapper}
+      // Availability-dot colours as CSS custom properties, resolved from the palette
+      // on every render. This is what makes the dots theme-aware without re-running
+      // the mount-once create/destroy effect that owns the calendar instance.
+      style={
+        {
+          "--cal-dot-green": theme.palette.success.main,
+          "--cal-dot-yellow": theme.palette.warning.main,
+          "--cal-dot-red": theme.palette.error.main,
+        } as React.CSSProperties
+      }
+    >
       <div ref={containerRef} style={{ height: "auto" }} />
     </div>
   );

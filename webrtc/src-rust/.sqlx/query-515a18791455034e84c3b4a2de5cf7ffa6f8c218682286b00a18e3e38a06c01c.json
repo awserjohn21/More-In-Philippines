@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE audit_logs SET actor_user_id = NULL WHERE actor_user_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "515a18791455034e84c3b4a2de5cf7ffa6f8c218682286b00a18e3e38a06c01c"
+}

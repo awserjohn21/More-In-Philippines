@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useParams } from "react-router-dom";
-import Peer from "peerjs";
+import Peer, { type MediaConnection } from "peerjs";
 import { v4 as uuidv4 } from "uuid";
 import {
   Box,
-  Chip,
   Typography,
   Avatar,
   IconButton,
@@ -17,7 +17,15 @@ import {
   DialogContent,
   DialogContentText,
   DialogActions,
+  Menu,
+  MenuItem,
+  ListItemIcon,
+  ListItemText,
+  useTheme,
+  useMediaQuery,
 } from "@mui/material";
+import { alpha } from "@mui/material/styles";
+import MoreHorizIcon from "@mui/icons-material/MoreHoriz";
 import MicIcon from "@mui/icons-material/Mic";
 import MicOffIcon from "@mui/icons-material/MicOff";
 import VideocamIcon from "@mui/icons-material/Videocam";
@@ -31,10 +39,20 @@ import FullscreenIcon from "@mui/icons-material/Fullscreen";
 import FullscreenExitIcon from "@mui/icons-material/FullscreenExit";
 import MeetingRoomIcon from "@mui/icons-material/MeetingRoom";
 import GavelIcon from "@mui/icons-material/Gavel";
+import PushPinIcon from "@mui/icons-material/PushPin";
+import PushPinOutlinedIcon from "@mui/icons-material/PushPinOutlined";
+import GridViewIcon from "@mui/icons-material/GridView";
+import ViewSidebarIcon from "@mui/icons-material/ViewSidebar";
+import PanToolIcon from "@mui/icons-material/PanTool";
+import PanToolOutlinedIcon from "@mui/icons-material/PanToolOutlined";
+import PeopleOutlinedIcon from "@mui/icons-material/PeopleOutlined";
+import ChatBubbleOutlineIcon from "@mui/icons-material/ChatBubbleOutlined";
+import Badge from "@mui/material/Badge";
 import CircularProgress from "@mui/material/CircularProgress";
 import DeviceSettingsDialog from "./DeviceSettingsDialog";
 import RecoveryFallback from "./RecoveryFallback";
 import { useCallTypes } from "../States/GlobalTypes";
+import { useTokenState } from "../States/AuthStates";
 import { PEER_CONFIG, PRESENCE_WS_URL } from "../../config/api";
 import { stopAllLocalMediaTracks } from "../Utils/MediaTrackUtils";
 import { showAlert, showConfirm } from "../Utils/AlertContext";
@@ -42,6 +60,7 @@ import { applyRnnoiseToStream } from "../Utils/NoiseSuppression";
 import { applyVoiceEnhancementToStream } from "../Utils/VoiceEnhancement";
 import { acquireWithRecovery, MediaUnrecoverableError } from "../Utils/MediaRecovery";
 import type { RecoverySnapshot } from "../Utils/SessionRecovery";
+import { getInitials } from "./participantVisuals";
 
 interface VideoChatProps {
   displayName: string;
@@ -53,6 +72,57 @@ interface VideoChatProps {
   onScreenShareChange?: (isSharing: boolean) => void;
   role?: string | null;
   onLobbyStateChange?: (state: LobbyState) => void;
+  /** Elapsed call time, owned by SessionPage. Passed in rather than counted here:
+   *  this component previously ran its own interval from mount, which drifted from
+   *  the header's (that one starts on isInCall and resets), so the room showed two
+   *  different times. One source, shown in both places. */
+  elapsedSeconds?: number;
+  /** Roster state lifted to SessionPage so the room panel's People tab can render
+   *  it. Media/presence state stays owned here; this only mirrors it outward. */
+  onRosterChange?: (roster: RoomRosterState) => void;
+  /** Filled with a sender so the panel (which owns the document list) can present
+   *  through this component's presence socket instead of opening a second one. */
+  presentSenderRef?: React.MutableRefObject<((doc: PresentedDoc | null) => void) | null>;
+  /** A peer started or stopped presenting a document. */
+  onRemoteDocPresented?: (doc: PresentedDoc | null) => void;
+  /** Control-bar buttons for the room panel, owned by SessionPage. */
+  onOpenPanel?: (tab: "chat" | "people") => void;
+  panelUnreadCount?: number;
+  /** Band-3 element of SessionPage's 3-band shell. When set, the controls bar
+   *  renders into it through a portal instead of sitting inline under the video
+   *  column — that yields the spec's real full-width control band without lifting
+   *  mic/cam/share/hand/layout state (~15 values) out of this component, which is
+   *  the interface change the plan flagged as the expensive part. React context
+   *  and event bubbling both follow portals, so behaviour is unchanged. */
+  controlsContainer?: HTMLElement | null;
+}
+
+/** Renders the controls bar into the shell's control band when one exists, and
+ *  inline (the pre-band card treatment) when it does not — e.g. during lobby,
+ *  before SessionPage mounts the band. */
+function ControlsHost({ container, children }: { container?: HTMLElement | null; children: React.ReactNode }) {
+  return container ? createPortal(children, container) : <>{children}</>;
+}
+
+/** Snapshot of the roster-relevant state VideoConference owns, mirrored out so
+ *  the room panel can render the People tab without duplicating the machinery. */
+/** Mirrors SessionDocuments' SessionDoc; declared here to keep the presence
+ *  layer from importing the panel. */
+export interface PresentedDoc {
+  id: number;
+  title: string;
+  body: string;
+  author: string;
+}
+
+export interface RoomRosterState {
+  participants: [string, string][];
+  localPeerId: string;
+  activeSpeakers: Set<string>;
+  pinnedPeerId: string | null;
+  raisedHands: Set<string>;
+  handRaised: boolean;
+  togglePin: (peerId: string) => void;
 }
 
 interface PresenceMessage {
@@ -61,19 +131,24 @@ interface PresenceMessage {
   displayName?: string;
   message?: string;
   participants?: Record<string, string>;
+  doc?: PresentedDoc | null;
+  /** Stable Nostr identity of the peer named in `from`/join payloads — used to key
+   * pairwise room-chat MLS lines. May be absent/null for older clients. */
+  npub?: string | null;
+  /** Parallel to `participants` on the "room-participants" snapshot message. */
+  participantNpubs?: Record<string, string | null>;
 }
 
 type LobbyState = "joining" | "waiting" | "admitted" | "denied" | "full" | "unreachable";
 
 type ConnectionQuality = "good" | "fair" | "poor" | "none";
 
-const getInitials = (name: string) =>
-  name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? "").join("");
-
 const formatElapsed = (s: number) => {
-  const m = Math.floor(s / 60).toString().padStart(2, "0");
-  const sec = (s % 60).toString().padStart(2, "0");
-  return `${m}:${sec}`;
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return h > 0 ? `${pad(h)}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`;
 };
 
 const NameBar = ({ children, small }: { children: React.ReactNode; small?: boolean }) => (
@@ -103,23 +178,99 @@ interface ThumbnailTileProps {
   remoteMuted?: boolean;
 }
 
+// Tile geometry for the gallery grid. Tiles used to be sized by width alone
+// (flex-basis + aspect-ratio), so their height was whatever the aspect ratio
+// implied and nothing bounded it: alone in a room the single tile grew to the
+// full column width and overflowed the stage band vertically, while with several
+// participants they split the row by width and left the band's spare height
+// unused. Fitting to both dimensions fixes the two symptoms at once.
+const TILE_GAP_PX = 8;      // theme.spacing(1), matching the container's gap
+const STAGE_GUTTER_PX = 24; // the stage band's own bottom padding (p: 3)
+const MIN_TILE_WIDTH_PX = 200;
+const TILE_ASPECT = 16 / 9;
+
+/** Widest tile that lets `count` 16:9 tiles fit inside availW × availH. */
+const fitTiles = (count: number, availW: number, availH: number) => {
+  let tileWidth = 0;
+  for (let cols = 1; cols <= count; cols++) {
+    const rows = Math.ceil(count / cols);
+    const byWidth = (availW - TILE_GAP_PX * (cols - 1)) / cols;
+    const byHeight = ((availH - TILE_GAP_PX * (rows - 1)) / rows) * TILE_ASPECT;
+    tileWidth = Math.max(tileWidth, Math.min(byWidth, byHeight));
+  }
+  // Never shrink below legibility; the container scrolls instead.
+  return Math.max(Math.floor(tileWidth), MIN_TILE_WIDTH_PX);
+};
+
+/**
+ * Space the gallery may occupy. Width comes from the element (it never depends on
+ * the tiles, which are laid out inside it), height from the gap between the
+ * element's top edge and whatever bounds it below — the controls band when the
+ * session shell provides one, the viewport otherwise. Deliberately not the
+ * element's own height, which is content-driven in the stacked layout and would
+ * feed straight back into the tile size it is used to compute.
+ */
+const useAvailableTileSpace = (deps: unknown[], bottomBoundary: HTMLElement | null) => {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [space, setSpace] = useState({ width: 0, height: 0 });
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      const width = rect.width;
+      const floor = bottomBoundary?.getBoundingClientRect().top ?? window.innerHeight;
+      const height = floor - rect.top - STAGE_GUTTER_PX;
+      setSpace((prev) =>
+        Math.abs(prev.width - width) < 1 && Math.abs(prev.height - height) < 1
+          ? prev
+          : { width, height },
+      );
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    window.addEventListener("resize", measure);
+    return () => { observer.disconnect(); window.removeEventListener("resize", measure); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [...deps, bottomBoundary]);
+
+  return [ref, space] as const;
+};
+
 interface RemoteGridTileProps {
   peerId: string;
   attachVideoRef: (id: string, el: HTMLVideoElement | null) => void;
   displayName: string;
   isActiveSpeaker: boolean;
+  isPinned: boolean;
+  onTogglePin: (peerId: string) => void;
   remoteMuted: boolean;
+  // False until a MediaConnection actually delivers a stream for this peer. A tile
+  // is created the moment the presence server announces someone, which is well
+  // before (and sometimes instead of) any media arriving — without this the two
+  // cases render identically as a black rectangle, and a broken link is
+  // indistinguishable from a slow one.
+  hasStream: boolean;
+  // Explicit fitted width in px (see fitTiles). Null on phones, where the mobile
+  // spec keeps one full-width tile per row.
+  tileWidth: number | null;
 }
 
-const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isActiveSpeaker, remoteMuted }: RemoteGridTileProps) => {
+const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isActiveSpeaker, isPinned, onTogglePin, remoteMuted, hasStream, tileWidth }: RemoteGridTileProps) => {
   const videoRef = useCallback(
     (el: HTMLVideoElement | null) => attachVideoRef(peerId, el),
     [peerId, attachVideoRef],
   );
   return (
     <Box sx={{
-      position: "relative", flex: "1 1 160px", minWidth: 0,
-      aspectRatio: "16/9", bgcolor: "grey.900", borderRadius: 2, overflow: "hidden",
+      position: "relative",
+      // Single-column gallery below 640px per the mobile spec — a 160px basis
+      // otherwise packs two tiles per row on a phone and neither is legible.
+      ...(tileWidth ? { flex: `0 0 ${tileWidth}px` } : { flex: { xs: "1 1 100%", sm: "1 1 160px" } }),
+      minWidth: 0,
+      aspectRatio: "16/9", bgcolor: "brand.surface2", borderRadius: 2, overflow: "hidden",
       animation: "tile-enter 320ms cubic-bezier(0.34,1.56,0.64,1)",
       "@keyframes tile-enter": {
         from: { opacity: 0, transform: "scale(0.94) translateY(6px)" },
@@ -132,8 +283,20 @@ const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isActi
         autoPlay playsInline muted={remoteMuted}
         style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
       />
+      {!hasStream && (
+        <Box sx={{
+          position: "absolute", inset: 0, display: "flex", gap: 1,
+          flexDirection: "column", alignItems: "center", justifyContent: "center",
+          bgcolor: "brand.surface2",
+        }}>
+          <CircularProgress size={22} thickness={5} sx={{ color: "text.disabled" }} />
+          <Typography variant="caption" sx={{ color: "text.secondary" }}>
+            Connecting…
+          </Typography>
+        </Box>
+      )}
       <NameBar>
-        <Typography variant="body2" sx={{ color: "common.white", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+        <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
           {displayName}
         </Typography>
       </NameBar>
@@ -144,6 +307,15 @@ const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isActi
         opacity: isActiveSpeaker ? 1 : 0,
         transition: "opacity 150ms ease",
       }} />
+      <Tooltip title={isPinned ? "Unpin" : "Pin to speaker view"}>
+        <IconButton
+          size="small"
+          onClick={() => onTogglePin(peerId)}
+          sx={{ position: "absolute", top: 8, right: 8, zIndex: 3, bgcolor: "rgba(0,0,0,0.45)", "@media (max-width: 640px)": { width: 44, height: 44 }, color: isPinned ? "primary.light" : "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
+        >
+          {isPinned ? <PushPinIcon fontSize="small" /> : <PushPinOutlinedIcon fontSize="small" />}
+        </IconButton>
+      </Tooltip>
     </Box>
   );
 });
@@ -159,8 +331,14 @@ const ThumbnailTile = React.memo(({
   );
   return (
     <Box sx={{
-      position: "relative", flex: "0 0 clamp(90px, 13vw, 150px)", aspectRatio: "16/9",
-      bgcolor: "grey.900", borderRadius: 1.5, overflow: "hidden",
+      position: "relative",
+      // 96px filmstrip tiles on phones, per the mobile spec; the fluid clamp keeps
+      // its existing behaviour above that width (13vw would collapse to ~47px on a
+      // phone and clamp to 90px, so this is a small, deliberate bump to spec).
+      flex: "0 0 clamp(90px, 13vw, 150px)",
+      "@media (max-width: 640px)": { flex: "0 0 96px" },
+      aspectRatio: "16/9",
+      bgcolor: "brand.surface2", borderRadius: 1.5, overflow: "hidden",
       ...(isLocal ? { outline: "2px solid", outlineColor: "primary.main", outlineOffset: "1px" } : {}),
       transition: "opacity 240ms ease",
       ...(!isLocal ? {
@@ -178,13 +356,13 @@ const ThumbnailTile = React.memo(({
             <video ref={attachLocalVideo} autoPlay playsInline muted style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
           )}
           {isCameraOff && (
-            <Box sx={{ position: "absolute", inset: 0, bgcolor: "grey.900", display: "flex", alignItems: "center", justifyContent: "center" }}>
+            <Box sx={{ position: "absolute", inset: 0, bgcolor: "brand.surface2", display: "flex", alignItems: "center", justifyContent: "center" }}>
               <VideocamOffIcon sx={{ color: "text.disabled", fontSize: 20 }} />
             </Box>
           )}
           <NameBar small>
             {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: 12 }} />}
-            <Typography variant="caption" sx={{ color: "common.white", fontWeight: 700, fontSize: "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>You</Typography>
+            <Typography variant="caption" sx={{ color: "text.primary", fontWeight: 700, fontSize: "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>You</Typography>
           </NameBar>
         </>
       ) : (
@@ -195,7 +373,7 @@ const ThumbnailTile = React.memo(({
             style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
           />
           <NameBar small>
-            <Typography variant="caption" sx={{ color: "common.white", fontWeight: 700, fontSize: "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+            <Typography variant="caption" sx={{ color: "text.primary", fontWeight: 700, fontSize: "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
               {displayName}
             </Typography>
           </NameBar>
@@ -222,7 +400,20 @@ const VideoChat: React.FC<VideoChatProps> = ({
   onScreenShareChange,
   role,
   onLobbyStateChange,
+  elapsedSeconds,
+  onRosterChange,
+  presentSenderRef,
+  onRemoteDocPresented,
+  onOpenPanel,
+  panelUnreadCount = 0,
+  controlsContainer,
 }) => {
+  const theme = useTheme();
+  // Phone breakpoint from the mobile spec (≤640px), matching the CSS media queries
+  // in Chat.css so the sheet, the hidden rail and this bar all switch together.
+  const isPhone = useMediaQuery("(max-width:640px)");
+  // Overflow menu for the controls the phone bar demotes. Desktop never opens it.
+  const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null);
   const { room } = useParams();
 
   const {
@@ -240,7 +431,13 @@ const VideoChat: React.FC<VideoChatProps> = ({
     upsertParticipant,
     removeParticipant,
     clearParticipants,
+    upsertParticipantNpub,
   } = useCallTypes();
+
+  // Stable identity, used to key pairwise room-chat MLS lines — separate from the
+  // ephemeral PeerJS peerId. May be null until auth resolves; presence messages
+  // simply carry npub: null in that case (same trust model as displayName today).
+  const npub = useTokenState((state) => state.npub);
 
   const [isMuted, setIsMuted] = useState(false);
   const [isCameraOff, setIsCameraOff] = useState(false);
@@ -272,8 +469,19 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const [spotlightPeerId, setSpotlightPeerId] = useState<string | null>(null);
   const [showSharePreview, setShowSharePreview] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
+
+  // Gallery/speaker layout (design brief §3). Deliberately independent of
+  // spotlightPeerId/isSharingScreen above: screen sharing always wins and keeps
+  // using its own existing render path unchanged below, so this state and the
+  // new render branch it drives can only ever run while nobody is sharing.
+  const [layoutMode, setLayoutMode] = useState<"gallery" | "speaker">("gallery");
+  const [pinnedPeerId, setPinnedPeerId] = useState<string | null>(null);
   const [activeSpeakers, setActiveSpeakers] = useState<Set<string>>(new Set());
   const [showAudioPrompt, setShowAudioPrompt] = useState(false);
+  // Raise hand (Stage 6 phase 5) — relayed room-wide via the presence socket
+  // (RoomBroadcast on the backend), same pattern as screen-share start/stop.
+  const [raisedHands, setRaisedHands] = useState<Set<string>>(new Set());
+  const [handRaised, setHandRaised] = useState(false);
   // Remote video elements start muted so mobile browsers allow autoplay to render
   // the picture at all (they block unmuted autoplay without a prior user gesture).
   // Flipped to false by the "Tap to enable sound" banner below — moving an
@@ -294,8 +502,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
     onLobbyStateChange?.(lobbyState);
   }, [lobbyState, onLobbyStateChange]);
 
-  // Timer + quality
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  // Quality. (Elapsed time is owned by SessionPage's header band — this
+  // component deliberately keeps no timer of its own, so the two can't drift.)
   const [connQuality, setConnQuality] = useState<ConnectionQuality>("none");
 
   // Audio pipeline cleanup
@@ -315,6 +523,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // Holds the MediaStream for each remote peer so it can be re-attached when
   // video elements remount during layout switches (grid ↔ spotlight).
   const streamRegistryRef = useRef<Map<string, MediaStream>>(new Map());
+  // Render-visible mirror of streamRegistryRef's keys — see attachStream.
+  const [streamedPeerIds, setStreamedPeerIds] = useState<Set<string>>(new Set());
   const spotlightContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Quality polling
@@ -326,9 +536,22 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const openPeerIdRef = useRef<string | null>(null);
   const peerReadyRef = useRef(false);
   const hasSentJoinRef = useRef(false);
+  // `npub` itself can't be read directly inside connectPresence's ws.onopen/interval
+  // closures — those are bound once when the presence effect (re)runs and never see
+  // a later render's updated `npub` (e.g. once the post-reload token refresh resolves
+  // and decodes it). Reading through this ref instead means trySendJoin/forceSendJoin
+  // always see the current value, however stale the enclosing closure is.
+  const npubRef = useRef<string | null>(npub);
+  // Same staleness problem as `npubRef` above, for the admin's display name: SessionPage's
+  // `loadName()` starts with a synchronous "Admin" fallback and only overwrites it once its
+  // async Nostr metadata fetch resolves — but by the time it does, the presence join/knock
+  // closures below have already captured whichever value `displayName` was at connect time.
+  // Without this ref + the resync effect near it, every other participant permanently sees
+  // "Admin" as the sender name instead of the lawyer's real display name.
+  const displayNameRef = useRef<string | undefined>(displayName);
   const pendingPeerIdsRef = useRef<Set<string>>(new Set());
   const joinRetryTimerRef = useRef<number | null>(null);
-  const speakerAnalysersRef = useRef<Map<string, { analyser: AnalyserNode; ctx: AudioContext; data: Uint8Array }>>(new Map());
+  const speakerAnalysersRef = useRef<Map<string, { analyser: AnalyserNode; ctx: AudioContext; data: Uint8Array<ArrayBuffer> }>>(new Map());
   const silenceCountersRef = useRef<Map<string, number>>(new Map());
   const speakerPollerRef = useRef<number | null>(null);
   const joinRetryCountRef = useRef(0);
@@ -345,9 +568,59 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const presenceReconnectTimerRef = useRef<number | null>(null);
   const presenceReconnectAttemptsRef = useRef(0);
   const connectPresenceRef = useRef<(() => void) | null>(null);
+  // PeerJS rebuild bookkeeping. `teardownRef` stops a scheduled rebuild from
+  // resurrecting a peer after the effect has already torn everything down —
+  // otherwise leaving the room could leave an orphan Peer connected.
+  const peerRetriesRef = useRef(0);
+  const peerRebuildTimerRef = useRef<number | null>(null);
+  const teardownRef = useRef(false);
+  const retryMediaLinkRef = useRef<(() => void) | null>(null);
 
   // Keep spotlight ref in sync for use inside ws closure.
   useEffect(() => { spotlightPeerIdRef.current = spotlightPeerId; }, [spotlightPeerId]);
+
+  // Drop a pin that no longer points at anyone in the room, rather than hooking
+  // into the websocket message handler — this is plain React state derived from
+  // the roster the store already maintains, so it can't affect the fragile
+  // screen-share message-processing path at all.
+  useEffect(() => {
+    if (!pinnedPeerId) return;
+    if (pinnedPeerId === localPeerId) return;
+    if (!remotePeerIds.includes(pinnedPeerId)) setPinnedPeerId(null);
+  }, [pinnedPeerId, remotePeerIds, localPeerId]);
+
+  // Keep npubRef in sync, and re-announce ourselves once npub resolves after
+  // the initial join already went out — e.g. right after a page reload, the
+  // presence socket typically connects and sends "join" before the token
+  // refresh has decoded npub, so the room (and every other participant's
+  // roster) is stuck seeing us with no npub until something re-announces it.
+  // The backend treats a repeat "join" for an already-registered peerId as an
+  // update, not a new participant, and re-broadcasts it to everyone else —
+  // see `RegisterSession` in video_conference.rs.
+  useEffect(() => {
+    const hadNpub = npubRef.current;
+    npubRef.current = npub;
+    if (!hadNpub && npub && hasSentJoinRef.current) {
+      forceSendJoin();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [npub]);
+
+  // Same idea for the admin's display name: SessionPage's `loadName()` starts with a
+  // synchronous "Admin" fallback, then asynchronously overwrites it once it resolves the
+  // real name from Nostr metadata. Unlike npub (starts null, ends with a real value), this
+  // starts non-empty and changes value — so the announce condition is "it actually changed",
+  // not "it went from falsy to truthy". Without this, every other participant's roster (and
+  // therefore their MLS room-chat line's attributed sender name) is stuck on "Admin" forever,
+  // since nothing else ever re-sends the corrected name after the initial join/knock.
+  useEffect(() => {
+    const previous = displayNameRef.current;
+    displayNameRef.current = displayName;
+    if (previous !== undefined && previous !== displayName && hasSentJoinRef.current) {
+      forceSendJoin();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [displayName]);
 
   // Attach the screen capture stream to localVideoRef after the spotlight element
   // mounts. Setting srcObject synchronously in startScreenShare targets the old
@@ -372,12 +645,6 @@ const VideoChat: React.FC<VideoChatProps> = ({
     cameraPreviewRef.current.play().catch(console.warn);
   }, [isSharingScreen, showSharePreview]);
 
-  // Session timer.
-  useEffect(() => {
-    const interval = window.setInterval(() => setElapsedSeconds((s) => s + 1), 1000);
-    return () => window.clearInterval(interval);
-  }, []);
-
   // Connection quality polling.
   useEffect(() => {
     if (qualityTimerRef.current) window.clearInterval(qualityTimerRef.current);
@@ -386,7 +653,13 @@ const VideoChat: React.FC<VideoChatProps> = ({
     qualityTimerRef.current = window.setInterval(async () => {
       const connections = peerRef.current?.connections ?? {};
       const allConns = Object.values(connections).flat() as any[];
-      const pc: RTCPeerConnection | undefined = allConns[0]?._pc;
+      // `peerConnection`, not `_pc`: the private `_pc` exists only in peerjs's
+      // legacy UMD build, and Vite resolves the package via `module` ->
+      // dist/bundler.mjs, where it does not exist at all. So this was always
+      // undefined, the guard below always tripped, and the quality dot reported
+      // "good" for any connected peer without ever measuring packet loss.
+      // Matches how replaceVideoTrackInPeers already reads it below.
+      const pc: RTCPeerConnection | undefined = allConns[0]?.peerConnection;
 
       if (!pc) { setConnQuality(remotePeerIds.length === 0 ? "none" : "good"); return; }
 
@@ -503,6 +776,16 @@ const VideoChat: React.FC<VideoChatProps> = ({
     }
   };
 
+  const confirmStopScreenShare = async () => {
+    const confirmed = await showConfirm(
+      "Stop screen sharing?",
+      "Everyone in the session will stop seeing your screen.",
+      "Stop sharing",
+      "Keep sharing"
+    );
+    if (confirmed) stopScreenShare();
+  };
+
   const stopScreenShare = () => {
     screenTrackRef.current?.stop();
     screenTrackRef.current = null;
@@ -525,6 +808,30 @@ const VideoChat: React.FC<VideoChatProps> = ({
       from: openPeerIdRef.current,
     }));
     onScreenShareChange?.(false);
+  };
+
+  // Published through the same presence socket as raise-hand. Late joiners do
+  // not receive the current document (no replay), matching raise-hand's limits.
+  useEffect(() => {
+    if (!presentSenderRef) return;
+    presentSenderRef.current = (doc: PresentedDoc | null) => {
+      socketRef.current?.send(JSON.stringify(
+        doc
+          ? { type: "present-doc", room, from: openPeerIdRef.current, doc }
+          : { type: "stop-present-doc", room, from: openPeerIdRef.current }
+      ));
+    };
+    return () => { presentSenderRef.current = null; };
+  }, [presentSenderRef, room, socketRef]);
+
+  const toggleRaiseHand = () => {
+    const next = !handRaised;
+    setHandRaised(next);
+    socketRef.current?.send(JSON.stringify({
+      type: next ? "raise-hand" : "lower-hand",
+      room,
+      from: openPeerIdRef.current,
+    }));
   };
 
   const admitPeer = (peerId: string) => {
@@ -568,8 +875,42 @@ const VideoChat: React.FC<VideoChatProps> = ({
     knockCountRef.current = knockRequests.length;
   }, [knockRequests.length, role]);
 
-  const callPeerIfReady = (peerId: string, stream: MediaStream) => {    if (!peerRef.current || !peerReadyRef.current) { pendingPeerIdsRef.current.add(peerId); return; }
-    if (Object.keys(peerRef.current.connections || {}).includes(peerId)) return;
+  // A MediaConnection sitting in peer.connections is not proof of a working link:
+  // peerjs keeps the entry until it is explicitly closed, so a peer whose socket
+  // died leaves a corpse behind. Treating that corpse as "already connected" is
+  // what left a remote tile permanently black — the presence server re-announced
+  // the peer (new-user), but the dedupe below skipped the re-dial. Reap the dead
+  // ones and report whether any usable connection remains.
+  const DEAD_ICE_STATES = ["failed", "closed", "disconnected"];
+  const hasLiveConnectionTo = (peerId: string): boolean => {
+    const existing = (peerRef.current?.connections?.[peerId] ?? []) as MediaConnection[];
+    let live = false;
+    for (const conn of existing) {
+      const pc = conn.peerConnection;
+      // Judge only on the RTCPeerConnection's own state. `conn.open` is NOT a
+      // liveness signal: an incoming call stays open === false until we answer
+      // it, and answering can take up to 6s while waitForLocalStream polls for
+      // the camera. Reaping on `open` therefore closed pending inbound calls,
+      // and the pending answer() then threw on a dead connection.
+      const dead =
+        !!pc &&
+        (DEAD_ICE_STATES.includes(pc.connectionState) ||
+          DEAD_ICE_STATES.includes(pc.iceConnectionState));
+      if (!dead) live = true;
+      else {
+        // Drop its listeners first: the close handler removes the peer from the
+        // roster and tile list, which is right for a departure but wrong here —
+        // we are discarding a corpse and re-dialing the same person immediately.
+        conn.removeAllListeners?.();
+        conn.close();
+      }
+    }
+    return live;
+  };
+
+  const callPeerIfReady = (peerId: string, stream: MediaStream) => {
+    if (!peerRef.current || !peerReadyRef.current) { pendingPeerIdsRef.current.add(peerId); return; }
+    if (hasLiveConnectionTo(peerId)) return;
 
     const callStream = screenTrackRef.current
       ? new MediaStream([screenTrackRef.current, ...stream.getAudioTracks()])
@@ -595,7 +936,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
     if (hasSentJoinRef.current || !room || !openPeerIdRef.current || !wsReadyRef.current) return;
     const ws = socketRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    ws.send(JSON.stringify({ type: "join", room, peerId: openPeerIdRef.current, displayName: displayName || "Participant", role: role || undefined }));
+    ws.send(JSON.stringify({ type: "join", room, peerId: openPeerIdRef.current, displayName: displayNameRef.current || "Participant", role: role || undefined, npub: npubRef.current }));
     hasSentJoinRef.current = true;
   };
 
@@ -603,14 +944,14 @@ const VideoChat: React.FC<VideoChatProps> = ({
     if (!room || !openPeerIdRef.current || !wsReadyRef.current) return;
     const ws = socketRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    ws.send(JSON.stringify({ type: "join", room, peerId: openPeerIdRef.current, displayName: displayName || "Participant", role: role || undefined }));
+    ws.send(JSON.stringify({ type: "join", room, peerId: openPeerIdRef.current, displayName: displayNameRef.current || "Participant", role: role || undefined, npub: npubRef.current }));
   };
 
   const trySendKnock = () => {
     if (!room || !openPeerIdRef.current) return;
     const ws = socketRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    ws.send(JSON.stringify({ type: "knock", room, peerId: openPeerIdRef.current, displayName: displayName || "Participant" }));
+    ws.send(JSON.stringify({ type: "knock", room, peerId: openPeerIdRef.current, displayName: displayNameRef.current || "Participant", npub: npubRef.current }));
   };
 
   // Stop retrying the client (non-admin) knock — called as soon as lobbyState
@@ -628,8 +969,18 @@ const VideoChat: React.FC<VideoChatProps> = ({
     console.log("[rejoin] VideoConference mount, room=", room, "role=", role, "url=", window.location.href);
     stopAllLocalMediaTracks();
     clearParticipants();
+    // peers/remotePeerIds live in the same Zustand store, not component state, so
+    // they survive a remount (e.g. SessionPage's key={sessionRetryKey} retry) unless
+    // explicitly cleared here too. Left alone, a stale peer id from the previous
+    // connection sits in remotePeerIds — the [...ids, newId] dedup only catches an
+    // exact id match, never a reconnect that gets a fresh PeerJS id for the same
+    // person — and renders as a second, ghost tile alongside the real one.
+    setRemotePeerIds([]);
+    setPeers({});
     intentionalCloseRef.current = false;
     presenceReconnectAttemptsRef.current = 0;
+    teardownRef.current = false;
+    peerRetriesRef.current = 0;
 
     // Non-admins start in "joining" with no server response yet. If nothing arrives
     // within a reasonable window (dead presence socket, unreachable backend), stop
@@ -697,6 +1048,16 @@ const VideoChat: React.FC<VideoChatProps> = ({
       if (type === "room-full") {
         clearKnockRetry();
         clearJoiningTimeout();
+        // The host is never turned away from their own room. Acting on this as
+        // admin set lobbyState "full", which fails the render gate below and
+        // unmounts the entire session UI — video AND the control bar — while
+        // SessionPage shows no lobby overlay for admins, so the lawyer was left
+        // with a blank room and no explanation. Only ever a server-side
+        // occupancy bug when it reaches a host, so log it rather than act on it.
+        if (role === "admin") {
+          console.warn("[presence] ignoring room-full addressed to the host");
+          return;
+        }
         setLobbyState("full");
         intentionalCloseRef.current = true;
         ws?.close();
@@ -705,8 +1066,24 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
       if (type === "room-participants") {
         const snapshot = msg.participants || {};
+        const npubSnapshot = msg.participantNpubs || {};
         clearParticipants();
-        Object.entries(snapshot).forEach(([peerId, name]) => { upsertParticipant(peerId, name || "Participant"); });
+        Object.entries(snapshot).forEach(([peerId, name]) => {
+          upsertParticipant(peerId, name || "Participant");
+          upsertParticipantNpub(peerId, npubSnapshot[peerId] ?? null);
+        });
+        // The snapshot is the only authoritative roster we get, but it used to feed
+        // participants alone — so anyone it named whose `new-user` we missed (or who
+        // arrived while our peer was down) got a roster row and no tile at all. Dial
+        // them the same way new-user does; callPeerIfReady parks them if we aren't
+        // ready yet, and no-ops when a live connection already exists.
+        Object.keys(snapshot).forEach((peerId) => {
+          if (peerId === openPeerIdRef.current) return;
+          setRemotePeerIds((ids) => Array.from(new Set([...ids, peerId])));
+          const stream = localStreamRef.current;
+          if (!stream || !peerReadyRef.current) { pendingPeerIdsRef.current.add(peerId); return; }
+          callPeerIfReady(peerId, stream);
+        });
         if (joinRetryTimerRef.current && Object.keys(snapshot).length > 1) {
           window.clearInterval(joinRetryTimerRef.current);
           joinRetryTimerRef.current = null;
@@ -721,6 +1098,31 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
       if (type === "screen-share-stop" && from) {
         setSpotlightPeerId((prev) => (prev === from ? null : prev));
+        return;
+      }
+
+      if (type === "raise-hand" && from) {
+        setRaisedHands((prev) => new Set(prev).add(from));
+        return;
+      }
+
+      if (type === "lower-hand" && from) {
+        setRaisedHands((prev) => {
+          if (!prev.has(from)) return prev;
+          const next = new Set(prev);
+          next.delete(from);
+          return next;
+        });
+        return;
+      }
+
+      if (type === "present-doc" && from && from !== openPeerIdRef.current) {
+        onRemoteDocPresented?.(msg.doc ?? null);
+        return;
+      }
+
+      if (type === "stop-present-doc" && from && from !== openPeerIdRef.current) {
+        onRemoteDocPresented?.(null);
         return;
       }
 
@@ -742,6 +1144,12 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
       if (type === "user-left" && from) {
         if (spotlightPeerIdRef.current === from) setSpotlightPeerId(null);
+        setRaisedHands((prev) => {
+          if (!prev.has(from)) return prev;
+          const next = new Set(prev);
+          next.delete(from);
+          return next;
+        });
         const leftName = participants[from] || "Participant";
         showAlert(`${leftName} left the session`, "info");
         removeParticipant(from);
@@ -755,6 +1163,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
         });
         pendingPeerIdsRef.current.delete(from);
         streamRegistryRef.current.delete(from);
+        setStreamedPeerIds((prev) => {
+          if (!prev.has(from)) return prev;
+          const next = new Set(prev); next.delete(from); return next;
+        });
         removeSpeakerAnalyser(from);
         return;
       }
@@ -762,6 +1174,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
       if (type !== "new-user" || !from || from === openPeerIdRef.current) return;
 
       upsertParticipant(from, msg.displayName || "Participant");
+      upsertParticipantNpub(from, msg.npub ?? null);
       showAlert(`${msg.displayName || "Participant"} joined the session`, "info");
       setRemotePeerIds((ids) => Array.from(new Set([...ids, from])));
 
@@ -864,49 +1277,91 @@ const VideoChat: React.FC<VideoChatProps> = ({
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
 
-    const myPeerId = uuidv4();
-    setLocalPeerId(myPeerId);
-    openPeerIdRef.current = myPeerId;
-    upsertParticipant(myPeerId, displayName || "Participant");
+    // Logged once per Peer so a report of the banner below identifies its own
+    // cause: nearly every signaling failure here is the peer server being down or
+    // addressed wrongly, and the resolved host/port/secure triple settles that
+    // immediately (VITE_WS_URL_PEER is easy to point at the wrong scheme or host).
+    console.info("🔗 PeerJS signaling target", { ...PEER_CONFIG });
 
-    const peer = new Peer(myPeerId, { ...PEER_CONFIG, debug: 0 });
-    peerRef.current = peer;
 
-    peer.on("open", (id) => {
-      if (id !== myPeerId) console.warn("⚠️ PeerJS id mismatch", { expected: myPeerId, actual: id });
-      peerReadyRef.current = true;
-      setMediaLinkError(null);
-      trySendJoin();
-      const readyStream = localStreamRef.current;
-      if (readyStream) {
-        pendingPeerIdsRef.current.forEach((peerId) => callPeerIfReady(peerId, readyStream));
-        pendingPeerIdsRef.current.clear();
-      }
-    });
+    const MAX_PEER_REBUILDS = 3;
+    // createPeer and rebuildPeer are mutually recursive — a peer's error handler
+    // triggers a rebuild, and a rebuild creates a peer — so both are function
+    // declarations, which hoist, rather than const arrows that would not.
 
-    // Without this handler, a failed/blocked PeerJS signaling connection (the
-    // common mobile case — cert not trusted, TURN blocked, network flip) is
-    // silently swallowed by eventemitter3: peerReadyRef never becomes true,
-    // callPeerIfReady parks every peer in pendingPeerIdsRef forever, and the
-    // roster shows both participants while video shows neither, with no error
-    // anywhere.
-    peer.on("error", (err: Error & { type?: string }) => {
-      console.error("🛑 PeerJS error", err);
-      if (err.type === "network" || err.type === "server-error" || err.type === "socket-error") {
+    // The whole Peer, rebuildable. PeerJS destroys a peer outright when signaling
+    // fails before it ever opened (_abort -> destroy when _lastServerId is null),
+    // and a destroyed peer can never be revived — reconnect() throws on it. So a
+    // single bad moment used to strand the room permanently: peerReadyRef stayed
+    // false, every participant parked in pendingPeerIdsRef, and no code path
+    // anywhere built a replacement. Now failure means a fresh Peer with a fresh id.
+    function createPeer() {
+      const myPeerId = uuidv4();
+      setLocalPeerId(myPeerId);
+      openPeerIdRef.current = myPeerId;
+      upsertParticipant(myPeerId, displayName || "Participant");
+      // Re-announced per rebuild: peerId is ephemeral, npub is the stable identity
+      // main keys pairwise MLS chat lines on, so a fresh peer must re-assert it.
+      upsertParticipantNpub(myPeerId, npubRef.current);
+
+      const peer = new Peer(myPeerId, { ...PEER_CONFIG, debug: 0 });
+      peerRef.current = peer;
+
+      peer.on("open", (id) => {
+        if (id !== myPeerId) console.warn("⚠️ PeerJS id mismatch", { expected: myPeerId, actual: id });
+        peerReadyRef.current = true;
+        peerRetriesRef.current = 0;
+        setMediaLinkError(null);
+        trySendJoin();
+        const readyStream = localStreamRef.current;
+        if (readyStream) {
+          pendingPeerIdsRef.current.forEach((peerId) => callPeerIfReady(peerId, readyStream));
+          pendingPeerIdsRef.current.clear();
+        }
+      });
+
+      // Without this handler, a failed/blocked PeerJS signaling connection (the
+      // common mobile case — cert not trusted, TURN blocked, network flip) is
+      // silently swallowed by eventemitter3: peerReadyRef never becomes true,
+      // callPeerIfReady parks every peer in pendingPeerIdsRef forever, and the
+      // roster shows both participants while video shows neither, with no error
+      // anywhere.
+      peer.on("error", (err: Error & { type?: string }) => {
+        console.error("🛑 PeerJS error", err);
+        const type = err.type ?? "unknown";
+        // `network` is the recoverable one: peerjs only disconnects, keeping
+        // _lastServerId, so the `disconnected` handler's reconnect() genuinely
+        // restores this same peer and re-emits "open". Everything else here is
+        // terminal for this Peer object — either it was destroyed outright (any
+        // abort before the first open) or its id is now burnt on the server
+        // (unavailable-id), which reconnecting with the same id cannot fix.
+        if (type === "network") {
+          peerReadyRef.current = false;
+          setMediaLinkError(`Video connection interrupted (${type}) — reconnecting…`);
+          return;
+        }
+        if (["server-error", "socket-error", "socket-closed", "unavailable-id"].includes(type)) {
+          peerReadyRef.current = false;
+          rebuildPeer(type);
+        }
+      });
+      peer.on("disconnected", () => {
         peerReadyRef.current = false;
-        setMediaLinkError("Video connection unavailable — you may not see or be seen by other participants.");
-      }
-    });
-    peer.on("disconnected", () => {
-      peerReadyRef.current = false;
-      // PeerJS's own signaling reconnect — distinct from our presence-socket
-      // reconnect above. Safe to call even if peer.destroy() is about to run
-      // during unmount; PeerJS no-ops reconnect() on a destroyed peer.
-      peer.reconnect();
-    });
-    peer.on("close", () => { peerReadyRef.current = false; });
+        // PeerJS's own signaling reconnect — distinct from our presence-socket
+        // reconnect above. Both guards are load-bearing: destroy() emits
+        // "disconnected" on its way out (before setting _destroyed), and
+        // reconnect() throws rather than no-oping once a peer is destroyed.
+        if (peer.destroyed || teardownRef.current) return;
+        try {
+          peer.reconnect();
+        } catch (e) {
+          console.warn("⚠️ PeerJS reconnect refused, rebuilding", e);
+          rebuildPeer("reconnect-refused");
+        }
+      });
+      peer.on("close", () => { peerReadyRef.current = false; });
 
-    peer.on("call", (call) => {
+      peer.on("call", (call) => {
       const cleanupCall = () => {
         setRemotePeerIds((ids) => ids.filter((id) => id !== call.peer));
         setPeers((prev) => { const next = { ...prev }; delete next[call.peer]; return next; });
@@ -917,13 +1372,19 @@ const VideoChat: React.FC<VideoChatProps> = ({
       call.on("error", (err) => console.error("🛑 incoming call err", err));
 
       let waitAttempts = 0;
+      const answered = (fn: () => void) => {
+        // peerjs throws (reading 'startConnection' of null) when answer() lands on
+        // a connection that was torn down while we waited for the camera.
+        try { fn(); } catch (e) { console.warn("⚠️ could not answer call, peer gone", e); }
+      };
       const waitForLocalStream = () => {
-        if (localStreamRef?.current) {
-          call.answer(
+        const localStream = localStreamRef?.current;
+        if (localStream) {
+          answered(() => call.answer(
             screenTrackRef.current
-              ? new MediaStream([screenTrackRef.current, ...(localStreamRef.current?.getAudioTracks() ?? [])])
-              : localStreamRef.current
-          );
+              ? new MediaStream([screenTrackRef.current, ...localStream.getAudioTracks()])
+              : localStream
+          ));
           call.on("stream", (remoteStream: MediaStream) => { attachStream(call.peer, remoteStream); });
           setPeers((prev) => ({ ...prev, [call.peer]: call }));
           setRemotePeerIds((ids) => Array.from(new Set([...ids, call.peer])));
@@ -932,14 +1393,52 @@ const VideoChat: React.FC<VideoChatProps> = ({
           setTimeout(waitForLocalStream, 200);
         } else {
           // Camera unavailable — answer without local stream so we can still receive remote video.
-          call.answer(screenTrackRef.current ? new MediaStream([screenTrackRef.current]) : new MediaStream());
+          answered(() => call.answer(screenTrackRef.current ? new MediaStream([screenTrackRef.current]) : new MediaStream()));
           call.on("stream", (remoteStream: MediaStream) => { attachStream(call.peer, remoteStream); });
           setPeers((prev) => ({ ...prev, [call.peer]: call }));
           setRemotePeerIds((ids) => Array.from(new Set([...ids, call.peer])));
         }
       };
       waitForLocalStream();
-    });
+      });
+    }
+
+    // Replace a dead Peer with a new one, bounded so a peer server that is simply
+    // down doesn't spin. The abandoned peerId is left for the presence server's
+    // liveness reap to clear (see RegisterSession) — it is already built for
+    // exactly this, since PeerJS mints a new id per rejoin anyway.
+    function rebuildPeer(reason: string) {
+      if (teardownRef.current) return;
+      if (peerRetriesRef.current >= MAX_PEER_REBUILDS) {
+        setMediaLinkError(
+          `Video connection unavailable (${reason}) — reconnecting failed ${MAX_PEER_REBUILDS} times. Use Retry, or rejoin the session.`
+        );
+        return;
+      }
+      const attempt = (peerRetriesRef.current += 1);
+      const delay = 1000 * 2 ** (attempt - 1);
+      setMediaLinkError(
+        `Video connection unavailable (${reason}) — retrying (${attempt}/${MAX_PEER_REBUILDS})…`
+      );
+      try { peerRef.current?.destroy(); } catch (e) { console.debug("peer already destroyed", e); }
+      peerRef.current = null;
+      window.clearTimeout(peerRebuildTimerRef.current ?? undefined);
+      peerRebuildTimerRef.current = window.setTimeout(() => {
+        if (teardownRef.current) return;
+        createPeer();
+      }, delay);
+    }
+    // Exposed so the banner's Retry button can force an immediate attempt.
+    retryMediaLinkRef.current = () => {
+      peerRetriesRef.current = 0;
+      window.clearTimeout(peerRebuildTimerRef.current ?? undefined);
+      try { peerRef.current?.destroy(); } catch (e) { console.debug("peer already destroyed", e); }
+      peerRef.current = null;
+      setMediaLinkError("Reconnecting video…");
+      createPeer();
+    };
+
+    createPeer();
 
     // No-media mode: user opted out of camera+mic via RecoveryFallback. Skip acquisition.
     if (noMediaMode) {
@@ -1046,6 +1545,13 @@ const VideoChat: React.FC<VideoChatProps> = ({
       document.removeEventListener("visibilitychange", onVisibilityChange);
       connectPresenceRef.current = null;
       intentionalCloseRef.current = true;
+      // Before destroying the peer: destroy() emits "disconnected", and without
+      // this flag that handler would try to reconnect (or schedule a rebuild) on
+      // the way out, leaving an orphan Peer behind after the user left the room.
+      teardownRef.current = true;
+      retryMediaLinkRef.current = null;
+      if (peerRebuildTimerRef.current) { window.clearTimeout(peerRebuildTimerRef.current); peerRebuildTimerRef.current = null; }
+      peerRetriesRef.current = 0;
       screenTrackRef.current?.stop(); screenTrackRef.current = null;
       cameraStreamRef.current = null;
       enhanceCleanupRef.current?.(); enhanceCleanupRef.current = null;
@@ -1096,7 +1602,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
   const attachSpeakerAnalyser = (peerId: string, stream: MediaStream) => {
     const existing = speakerAnalysersRef.current.get(peerId);
-    if (existing) { try { existing.ctx.close(); } catch {} speakerAnalysersRef.current.delete(peerId); }
+    if (existing) { try { existing.ctx.close(); } catch { /* already closed */ } speakerAnalysersRef.current.delete(peerId); }
     if (!stream.getAudioTracks().some(t => t.readyState === "live")) return;
     try {
       const ctx = new AudioContext();
@@ -1106,13 +1612,13 @@ const VideoChat: React.FC<VideoChatProps> = ({
       analyser.fftSize = 512;
       analyser.smoothingTimeConstant = 0.5;
       source.connect(analyser);
-      speakerAnalysersRef.current.set(peerId, { analyser, ctx, data: new Uint8Array(analyser.fftSize) });
+      speakerAnalysersRef.current.set(peerId, { analyser, ctx, data: new Uint8Array(new ArrayBuffer(analyser.fftSize)) });
     } catch { /* non-fatal — some environments block AudioContext */ }
   };
 
   const removeSpeakerAnalyser = (peerId: string) => {
     const entry = speakerAnalysersRef.current.get(peerId);
-    if (entry) { try { entry.ctx.close(); } catch {} speakerAnalysersRef.current.delete(peerId); }
+    if (entry) { try { entry.ctx.close(); } catch { /* already closed */ } speakerAnalysersRef.current.delete(peerId); }
     silenceCountersRef.current.delete(peerId);
     setActiveSpeakers(prev => { if (!prev.has(peerId)) return prev; const next = new Set(prev); next.delete(peerId); return next; });
   };
@@ -1158,13 +1664,16 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
     return () => {
       if (speakerPollerRef.current) window.clearInterval(speakerPollerRef.current);
-      for (const { ctx } of speakerAnalysersRef.current.values()) { try { ctx.close(); } catch {} }
+      for (const { ctx } of speakerAnalysersRef.current.values()) { try { ctx.close(); } catch { /* already closed */ } }
       speakerAnalysersRef.current.clear();
     };
   }, []);
 
   const attachStream = (peerId: string, stream: MediaStream) => {
     streamRegistryRef.current.set(peerId, stream);
+    // The registry is a ref, so tiles can't react to it — mirror membership into
+    // state so a tile can drop its "Connecting…" overlay the moment media lands.
+    setStreamedPeerIds((prev) => (prev.has(peerId) ? prev : new Set(prev).add(peerId)));
     const tryAttach = () => {
       const videoEl = videoRefs.current?.[peerId];
       if (videoEl) {
@@ -1189,15 +1698,62 @@ const VideoChat: React.FC<VideoChatProps> = ({
         el.play().catch(console.warn);
       }
     }
-  }, []);
+    // videoRefs must be a real dependency: useCallTypes' reset() swaps in a fresh
+    // createRef(), and with an empty array this callback would keep writing into
+    // the orphaned object while attachStream (a plain function) reads the new one —
+    // remote video would silently never attach. Benign only while reset() is
+    // immediately followed by unmount; a rejoin-in-place would expose it.
+  }, [videoRefs]);
 
   const spotlightVideoRef = useCallback(
     (el: HTMLVideoElement | null) => { if (spotlightPeerId) attachVideoRef(spotlightPeerId, el); },
     [spotlightPeerId, attachVideoRef],
   );
 
+  // Speaker layout's focused participant (design brief: "pinned, else the
+  // speaking participant"). Only ever consulted when spotlightPeerId is falsy —
+  // screen sharing already forces its own layout via spotlightPeerId above, so
+  // this can't run at the same time as that path.
+  const remoteActiveSpeakerId = remotePeerIds.find((id) => activeSpeakers.has(id));
+  const focusedPeerId = pinnedPeerId ?? remoteActiveSpeakerId ?? remotePeerIds[0] ?? localPeerId;
+  const isFocusedLocal = focusedPeerId === localPeerId;
+  const focusedVideoRef = useCallback(
+    (el: HTMLVideoElement | null) => { if (!isFocusedLocal && focusedPeerId) attachVideoRef(focusedPeerId, el); },
+    [focusedPeerId, isFocusedLocal, attachVideoRef],
+  );
+
   const participantList = Object.entries(participants);
   const isLocalSpotlighted = spotlightPeerId === localPeerId;
+
+  // Gallery tile geometry — recomputed when the tile count changes, and by the
+  // observer/resize listener inside the hook when the window or column does.
+  const galleryTileCount = remotePeerIds.length + 1;
+  const [galleryRef, gallerySpace] = useAvailableTileSpace(
+    [galleryTileCount, isPhone],
+    controlsContainer ?? null,
+  );
+  const galleryTileWidth =
+    isPhone || gallerySpace.width <= 0 || gallerySpace.height <= 0
+      ? null
+      : fitTiles(galleryTileCount, gallerySpace.width, gallerySpace.height);
+
+  const togglePinFromRoster = useCallback((peerId: string) => {
+    setPinnedPeerId((prev) => (prev === peerId ? null : peerId));
+    setLayoutMode("speaker");
+  }, []);
+
+  // Mirror roster state out to SessionPage, which renders the People tab.
+  useEffect(() => {
+    onRosterChange?.({
+      participants: Object.entries(participants),
+      localPeerId,
+      activeSpeakers,
+      pinnedPeerId,
+      raisedHands,
+      handRaised,
+      togglePin: togglePinFromRoster,
+    });
+  }, [participants, localPeerId, activeSpeakers, pinnedPeerId, raisedHands, handRaised, togglePinFromRoster, onRosterChange]);
 
   const qualityColor: Record<ConnectionQuality, string> = { good: "success.main", fair: "warning.main", poor: "error.main", none: "text.disabled" };
   const qualityLabel: Record<ConnectionQuality, string> = { good: "Connection: Good", fair: "Connection: Fair", poor: "Connection: Poor", none: "No remote peers" };
@@ -1214,12 +1770,12 @@ const VideoChat: React.FC<VideoChatProps> = ({
           gap: 2,
         }}>
           <GavelIcon sx={{ fontSize: 56, color: "warning.light" }} />
-          <Typography variant="h5" sx={{ color: "common.white", fontWeight: 700, textAlign: "center" }}>
+          <Typography variant="h5" sx={{ color: "text.primary", fontWeight: 700, textAlign: "center" }}>
             This session has been officially ended.
           </Typography>
           <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-            <CircularProgress size={18} sx={{ color: "grey.400" }} />
-            <Typography variant="body2" sx={{ color: "grey.400" }}>Returning you now...</Typography>
+            <CircularProgress size={18} sx={{ color: "text.secondary" }} />
+            <Typography variant="body2" sx={{ color: "text.secondary" }}>Returning you now...</Typography>
           </Box>
         </Box>
       )}
@@ -1227,7 +1783,22 @@ const VideoChat: React.FC<VideoChatProps> = ({
       {/* ── Main session UI — only shown when admitted ─────────── */}
       {(lobbyState === "admitted" || lobbyState === "joining") && (        <>
       {cameraError && !showRecoveryFallback && <Alert severity="error" sx={{ mb: 1 }}>{cameraError}</Alert>}
-      {mediaLinkError && <Alert severity="warning" sx={{ mb: 1 }} onClose={() => setMediaLinkError(null)}>{mediaLinkError}</Alert>}
+      {/* Dismissal alone left the user with nothing to do about it; Retry rebuilds
+          the PeerJS peer from scratch, which is what actually clears this state. */}
+      {mediaLinkError && (
+        <Alert
+          severity="warning"
+          sx={{ mb: 1 }}
+          onClose={() => setMediaLinkError(null)}
+          action={
+            <Button color="inherit" size="small" onClick={() => retryMediaLinkRef.current?.()}>
+              Retry
+            </Button>
+          }
+        >
+          {mediaLinkError}
+        </Alert>
+      )}
 
       {/* ── Remote audio unmute prompt — mobile browsers block unmuted autoplay,
            so remote tiles attach muted and this single tap unmutes them all ── */}
@@ -1260,8 +1831,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
           bgcolor: "warning.main", borderRadius: 1.5,
           animation: "pulse-border 1.8s ease-in-out infinite",
           "@keyframes pulse-border": {
-            "0%, 100%": { boxShadow: "0 0 0 0 rgba(237,108,2,0.4)" },
-            "50%": { boxShadow: "0 0 0 6px rgba(237,108,2,0)" },
+            "0%, 100%": { boxShadow: `0 0 0 0 ${alpha(theme.palette.warning.main, 0.4)}` },
+            "50%": { boxShadow: `0 0 0 6px ${alpha(theme.palette.warning.main, 0)}` },
           },
         }}>
           <MeetingRoomIcon sx={{ color: "warning.contrastText", flexShrink: 0 }} />
@@ -1273,12 +1844,17 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
       {/* ── Video area ─────────────────────────────────────────── */}
       {spotlightPeerId ? (
-        // SPOTLIGHT MODE
-        <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+        // SPOTLIGHT MODE — capped to 1000px and centered rather than filling the
+        // video column at whatever width it happens to have. The column used to
+        // share the stage with the editor column (max ~75% of it while sharing),
+        // which incidentally kept this reasonably sized; on a wide stage this
+        // tile would otherwise stretch a screen-share capture — fixed source
+        // resolution — well past it, reading as oversized and soft/blurry.
+        <Box sx={{ display: "flex", flexDirection: "column", gap: 1, width: "100%", maxWidth: 1000, mx: "auto" }}>
           {/* Main spotlight tile */}
           <Box ref={spotlightContainerRef} sx={{
             position: "relative", width: "100%", aspectRatio: "16/9",
-            bgcolor: "grey.900", borderRadius: 2, overflow: "hidden",
+            bgcolor: "brand.surface2", borderRadius: 2, overflow: "hidden",
             transition: "all 240ms ease",
           }}>
             <Tooltip title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}>
@@ -1287,7 +1863,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
                 onClick={toggleFullscreen}
                 sx={{
                   position: "absolute", top: "8px", right: "8px", zIndex: 3,
-                  bgcolor: "rgba(0,0,0,0.45)", color: "common.white",
+                  bgcolor: "rgba(0,0,0,0.45)", color: "text.primary",
                   "&:hover": { bgcolor: "rgba(0,0,0,0.7)" },
                 }}
               >
@@ -1308,7 +1884,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
                   <Box sx={{
                     position: "absolute", bottom: 8, right: 8,
                     width: 130, aspectRatio: "16/9",
-                    bgcolor: "grey.800", borderRadius: 1, overflow: "hidden",
+                    bgcolor: "brand.surfaceRaise", borderRadius: 1, overflow: "hidden",
                     boxShadow: "0 4px 12px rgba(0,0,0,0.5)",
                   }}>
                     <video
@@ -1320,7 +1896,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
                       <IconButton
                         size="small"
                         onClick={() => setShowSharePreview(false)}
-                        sx={{ position: "absolute", top: 2, right: 2, bgcolor: "rgba(0,0,0,0.5)", color: "common.white", p: 0.25, "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
+                        sx={{ position: "absolute", top: 2, right: 2, bgcolor: "rgba(0,0,0,0.5)", color: "text.primary", p: 0.25, "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
                       >
                         <CloseIcon sx={{ fontSize: 12 }} />
                       </IconButton>
@@ -1331,7 +1907,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
                     <IconButton
                       size="small"
                       onClick={() => setShowSharePreview(true)}
-                      sx={{ position: "absolute", bottom: 8, right: 8, bgcolor: "rgba(0,0,0,0.45)", color: "common.white", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
+                      sx={{ position: "absolute", bottom: 8, right: 8, bgcolor: "rgba(0,0,0,0.45)", color: "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
                     >
                       <VideocamIcon fontSize="small" />
                     </IconButton>
@@ -1340,7 +1916,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
                 <NameBar>
                   {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: 14 }} />}
-                  <Typography variant="body2" sx={{ color: "common.white", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+                  <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
                     Sharing screen · {displayName}
                   </Typography>
                 </NameBar>
@@ -1349,7 +1925,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
               // Remote peer is sharing — show their stream full-size
               <>
                 {isCameraLoading ? (
-                  <Skeleton variant="rectangular" sx={{ width: "100%", height: "100%", bgcolor: "grey.800" }} />
+                  <Skeleton variant="rectangular" sx={{ width: "100%", height: "100%", bgcolor: "brand.surfaceRaise" }} />
                 ) : (
                   <video
                     ref={spotlightVideoRef}
@@ -1358,7 +1934,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
                   />
                 )}
                 <NameBar>
-                  <Typography variant="body2" sx={{ color: "common.white", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+                  <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
                     {participants[spotlightPeerId] || "Participant"}'s screen
                   </Typography>
                 </NameBar>
@@ -1393,31 +1969,154 @@ const VideoChat: React.FC<VideoChatProps> = ({
               ))}
           </Box>
         </Box>
+      ) : layoutMode === "speaker" ? (
+        // SPEAKER MODE (design brief §3) — focused tile (pinned, else the active
+        // speaker) + a column of everyone else. Only reachable when nobody is
+        // screen sharing, so it can never interact with the block above.
+        // Stacks on phones so the side column becomes a horizontal filmstrip under
+        // the focused tile — a 200px column would take over half a 360px screen.
+        // sx-only: the render tree is identical at every width, so this is not the
+        // conditional-render class of change that produced the f7d8203 regression.
+        <Box sx={{ display: "flex", flexDirection: { xs: "column", sm: "row" }, gap: 1 }}>
+          <Box sx={{
+            position: "relative", flex: 1, minWidth: 0, aspectRatio: "16/9",
+            bgcolor: "brand.surface2", borderRadius: 2, overflow: "hidden",
+          }}>
+            {isFocusedLocal ? (
+              <>
+                {isCameraLoading && (
+                  <Skeleton variant="rectangular" sx={{ position: "absolute", inset: 0, bgcolor: "brand.surfaceRaise", zIndex: 1 }} />
+                )}
+                {localStreamReady && (
+                  <video ref={attachLocalVideo} autoPlay playsInline muted style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+                )}
+                {isCameraOff && (
+                  <Box sx={{ position: "absolute", inset: 0, bgcolor: "brand.surface2", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                    <VideocamOffIcon sx={{ color: "text.disabled", fontSize: 32 }} />
+                  </Box>
+                )}
+                <NameBar>
+                  {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: 14 }} />}
+                  <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+                    You · {displayName}
+                  </Typography>
+                </NameBar>
+              </>
+            ) : (
+              <>
+                <video
+                  ref={focusedVideoRef}
+                  autoPlay playsInline
+                  style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                />
+                <NameBar>
+                  <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+                    {participants[focusedPeerId] || "Participant"}
+                  </Typography>
+                </NameBar>
+              </>
+            )}
+            <Box sx={{
+              position: "absolute", inset: 0, borderRadius: "inherit",
+              border: "2.5px solid", borderColor: "success.main",
+              pointerEvents: "none", zIndex: 2,
+              opacity: activeSpeakers.has(isFocusedLocal ? "__local__" : focusedPeerId) ? 1 : 0,
+              transition: "opacity 150ms ease",
+            }} />
+            {pinnedPeerId === focusedPeerId && (
+              <Tooltip title="Unpin">
+                <IconButton
+                  size="small"
+                  onClick={() => setPinnedPeerId(null)}
+                  sx={{ position: "absolute", top: 8, right: 8, zIndex: 3, bgcolor: "rgba(0,0,0,0.45)", "@media (max-width: 640px)": { width: 44, height: 44 }, color: "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
+                >
+                  <PushPinIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
+            )}
+          </Box>
+
+          {/* Right column — everyone except whoever is focused. Reuses the same
+              ThumbnailTile the sharing layout already relies on. */}
+          <Box sx={{
+            width: { xs: "100%", sm: 200 },
+            flexShrink: 0,
+            display: "flex",
+            flexDirection: { xs: "row", sm: "column" },
+            gap: 1,
+            overflowY: { xs: "visible", sm: "auto" },
+            overflowX: { xs: "auto", sm: "visible" },
+            pb: { xs: 0.5, sm: 0 },
+          }}>
+            {!isFocusedLocal && (
+              <ThumbnailTile
+                id={localPeerId} isLocal
+                localStreamReady={localStreamReady}
+                attachLocalVideo={attachLocalVideo}
+                isCameraOff={isCameraOff}
+                isMuted={isMuted}
+              />
+            )}
+            {remotePeerIds
+              .filter((id) => id !== focusedPeerId)
+              .map((id) => (
+                <ThumbnailTile
+                  key={id} id={id}
+                  attachVideoRef={attachVideoRef}
+                  displayName={participants[id] || "Participant"}
+                  isActiveSpeaker={activeSpeakers.has(id)}
+                />
+              ))}
+          </Box>
+        </Box>
       ) : (
         // GRID MODE
-        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
+        <Box
+          ref={galleryRef}
+          sx={{
+            display: "flex", flexWrap: "wrap", gap: 1,
+            // Centring is what turns spare space into breathing room around the
+            // tiles instead of a dead band underneath them.
+            justifyContent: "center", alignContent: "center",
+            flex: 1, minHeight: 0,
+            // Phones keep the scrolling single column of the mobile spec. Wider
+            // layouts fit the grid to the space, so this rarely engages — but
+            // tiles bottom out at MIN_TILE_WIDTH_PX, and a scrollbar beats
+            // clipping a participant when even that can't fit.
+            ...(isPhone ? {} : { overflowY: "auto" }),
+          }}
+        >
           {/* Local tile */}
           <Box sx={{
-            position: "relative", flex: "1 1 160px", minWidth: 0,
-            aspectRatio: "16/9", bgcolor: "grey.900", borderRadius: 2, overflow: "hidden",
+            position: "relative",
+      // Single-column gallery below 640px per the mobile spec — a 160px basis
+      // otherwise packs two tiles per row on a phone and neither is legible.
+      ...(galleryTileWidth ? { flex: `0 0 ${galleryTileWidth}px` } : { flex: { xs: "1 1 100%", sm: "1 1 160px" } }),
+      minWidth: 0,
+            aspectRatio: "16/9", bgcolor: "brand.surface2", borderRadius: 2, overflow: "hidden",
             outline: "2px solid", outlineColor: "primary.main", outlineOffset: "2px",
           }}>
             {isCameraLoading && (
-              <Skeleton variant="rectangular" sx={{ position: "absolute", inset: 0, bgcolor: "grey.800", zIndex: 1 }} />
+              <Skeleton variant="rectangular" sx={{ position: "absolute", inset: 0, bgcolor: "brand.surfaceRaise", zIndex: 1 }} />
             )}
             {localStreamReady && (
               <video ref={attachLocalVideo} autoPlay playsInline muted style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
             )}
             {isCameraOff && (
-              <Box sx={{ position: "absolute", inset: 0, bgcolor: "grey.900", display: "flex", alignItems: "center", justifyContent: "center" }}>
+              <Box sx={{ position: "absolute", inset: 0, bgcolor: "brand.surface2", display: "flex", alignItems: "center", justifyContent: "center" }}>
                 <VideocamOffIcon sx={{ color: "text.disabled", fontSize: 32 }} />
               </Box>
             )}
             <NameBar>
               {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: 14 }} />}
-              <Typography variant="body2" sx={{ color: "common.white", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+              <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
                 You · {displayName}
               </Typography>
+              {role === "admin" && (
+                <Typography variant="caption" sx={{ color: "warning.main", fontWeight: 700, ml: 0.25 }}>
+                  HOST
+                </Typography>
+              )}
             </NameBar>
             <Box sx={{
               position: "absolute", inset: 0, borderRadius: "inherit",
@@ -1426,6 +2125,15 @@ const VideoChat: React.FC<VideoChatProps> = ({
               opacity: activeSpeakers.has("__local__") ? 1 : 0,
               transition: "opacity 150ms ease",
             }} />
+            <Tooltip title={pinnedPeerId === localPeerId ? "Unpin" : "Pin to speaker view"}>
+              <IconButton
+                size="small"
+                onClick={() => setPinnedPeerId((prev) => (prev === localPeerId ? null : localPeerId))}
+                sx={{ position: "absolute", top: 8, right: 8, zIndex: 3, bgcolor: "rgba(0,0,0,0.45)", "@media (max-width: 640px)": { width: 44, height: 44 }, color: pinnedPeerId === localPeerId ? "primary.light" : "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
+              >
+                {pinnedPeerId === localPeerId ? <PushPinIcon fontSize="small" /> : <PushPinOutlinedIcon fontSize="small" />}
+              </IconButton>
+            </Tooltip>
           </Box>
 
           {/* Remote tiles */}
@@ -1436,52 +2144,159 @@ const VideoChat: React.FC<VideoChatProps> = ({
               attachVideoRef={attachVideoRef}
               displayName={participants[peerId] || "Participant"}
               isActiveSpeaker={activeSpeakers.has(peerId)}
+              isPinned={pinnedPeerId === peerId}
+              onTogglePin={(id) => setPinnedPeerId((prev) => (prev === id ? null : id))}
               remoteMuted={remoteAudioMuted}
+              hasStream={streamedPeerIds.has(peerId)}
+              tileWidth={galleryTileWidth}
             />
           ))}
         </Box>
       )}
 
       {/* ── Controls bar ───────────────────────────────────────── */}
+      <ControlsHost container={controlsContainer}>
       <Box sx={{
-        display: "flex", alignItems: "center", flexWrap: { xs: "wrap", sm: "nowrap" }, gap: 1,
-        bgcolor: "background.paper", borderRadius: 2, py: { xs: 1.5, sm: 1 }, px: { xs: 2, sm: 1.5 },
-        boxShadow: "0 2px 12px rgba(0,0,0,0.06)",
+        // No wrapping any more: on phones every control is a circular icon, so the
+        // whole bar fits one row. Wrapping only existed for the full-width text
+        // exit buttons, which no longer render at that width.
+        display: "flex", alignItems: "center", flexWrap: "nowrap", gap: { xs: 0.5, sm: 1 },
+        // In the shell band it fills the band and lets the band own the chrome;
+        // standalone it keeps the original card so the lobby view is unchanged.
+        ...(controlsContainer
+          ? { width: "100%", height: "100%", px: { xs: 2, sm: 3 } }
+          : { bgcolor: "background.paper", borderRadius: 2, py: { xs: 1.5, sm: 1 }, px: { xs: 2, sm: 1.5 }, boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }),
         "@media (prefers-reduced-motion: reduce)": { transition: "none" },
       }}>
-        <Typography variant="caption" sx={{ color: "text.secondary", fontWeight: 600, mr: { xs: 0, sm: "auto" }, fontVariantNumeric: "tabular-nums", minWidth: "3ch" }}>
-          {formatElapsed(elapsedSeconds)}
-        </Typography>
+        {/* Three equal zones (left timer / centre controls / right actions). The
+            side zones are both flex:1, so the centre group lands dead-centre in the
+            bar no matter how wide either side is — which is what keeps the lawyer's
+            bar reading identically to the client's despite the extra End Session
+            button. Previously the icons were pushed left by whatever sat to their
+            right, so the two roles saw visibly different control layouts. */}
+        <Box sx={{ display: "flex", alignItems: "center", flex: { sm: 1 }, minWidth: 0 }}>
+          {/* Elapsed time. The value comes from SessionPage so this and the header
+              band can never disagree. */}
+          {elapsedSeconds !== undefined && (
+            <Typography
+              variant="caption"
+              sx={{
+                color: "text.secondary", fontWeight: 600,
+                fontVariantNumeric: "tabular-nums", minWidth: "3ch",
+              }}
+            >
+              {formatElapsed(elapsedSeconds)}
+            </Typography>
+          )}
+        </Box>
 
-        {/* Icon buttons + quality dot — flex:1 on mobile spreads them evenly (Fitts's Law) */}
-        <Box sx={{ display: "flex", gap: 1, alignItems: "center", flex: { xs: 1, sm: 0 }, justifyContent: { xs: "space-around", sm: "flex-start" } }}>
+        {/* Icon buttons + quality dot — flex:1 on mobile spreads them evenly (Fitts's Law). */}
+        <Box sx={{ display: "flex", gap: 1, alignItems: "center", flex: { xs: 1, sm: "0 0 auto" }, justifyContent: { xs: "space-around", sm: "center" } }}>
           <Tooltip title={isMuted ? "Unmute" : "Mute"}>
-            <IconButton onClick={toggleMute} size="medium" sx={{ color: isMuted ? "error.main" : "text.primary", bgcolor: isMuted ? "error.light" : "grey.100", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isMuted ? "error.light" : "grey.200" } }}>
+            <IconButton onClick={toggleMute} size="medium" sx={{ color: isMuted ? "error.main" : "text.primary", bgcolor: isMuted ? "error.light" : "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isMuted ? "error.light" : "action.selected" } }}>
               {isMuted ? <MicOffIcon /> : <MicIcon />}
             </IconButton>
           </Tooltip>
 
           <Tooltip title={isCameraOff ? "Turn camera on" : "Turn camera off"}>
-            <IconButton onClick={toggleCamera} size="medium" sx={{ color: isCameraOff ? "error.main" : "text.primary", bgcolor: isCameraOff ? "error.light" : "grey.100", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isCameraOff ? "error.light" : "grey.200" } }}>
+            <IconButton onClick={toggleCamera} size="medium" sx={{ color: isCameraOff ? "error.main" : "text.primary", bgcolor: isCameraOff ? "error.light" : "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isCameraOff ? "error.light" : "action.selected" } }}>
               {isCameraOff ? <VideocamOffIcon /> : <VideocamIcon />}
             </IconButton>
           </Tooltip>
 
           <Tooltip title={isSharingScreen ? "Stop sharing" : "Share screen"}>
             <IconButton
-              onClick={isSharingScreen ? stopScreenShare : () => setShowAudioPrompt(true)}
+              onClick={isSharingScreen ? confirmStopScreenShare : () => setShowAudioPrompt(true)}
               size="medium"
-              sx={{ color: isSharingScreen ? "primary.main" : "text.primary", bgcolor: isSharingScreen ? "primary.light" : "grey.100", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isSharingScreen ? "primary.light" : "grey.200" } }}
+              sx={{ color: isSharingScreen ? "primary.main" : "text.primary", bgcolor: isSharingScreen ? "primary.light" : "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isSharingScreen ? "primary.light" : "action.selected" } }}
             >
               {isSharingScreen ? <StopScreenShareIcon /> : <ScreenShareIcon />}
             </IconButton>
           </Tooltip>
 
-          <Tooltip title="Device settings">
-            <IconButton onClick={() => setShowSettings(true)} size="medium" sx={{ color: "text.primary", bgcolor: "grey.100", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: "grey.200" } }}>
-              <SettingsIcon />
-            </IconButton>
-          </Tooltip>
+          {/* Demoted into the More menu on phones, per the mobile spec's reduced bar
+              (Mic/Cam/Share/Chat/Leave + More). Still reachable, one tap deeper. */}
+          {!isPhone && (
+            <Tooltip title={handRaised ? "Lower hand" : "Raise hand"}>
+              <IconButton
+                onClick={toggleRaiseHand}
+                size="medium"
+                sx={{ color: handRaised ? "warning.main" : "text.primary", bgcolor: handRaised ? "warning.light" : "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: handRaised ? "warning.light" : "action.selected" } }}
+              >
+                {handRaised ? <PanToolIcon /> : <PanToolOutlinedIcon />}
+              </IconButton>
+            </Tooltip>
+          )}
+
+          {onOpenPanel && (
+            <>
+              {/* Chat survives on the phone bar, People demotes — the spec's reduced
+                  set names Chat specifically, and both open the same panel. */}
+              {!isPhone && (
+                <Tooltip title="People">
+                  <IconButton
+                    onClick={() => onOpenPanel("people")}
+                    size="medium"
+                    sx={{ color: "text.primary", bgcolor: "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: "action.selected" } }}
+                  >
+                    <Badge badgeContent={participantList.length} color="primary" max={99}>
+                      <PeopleOutlinedIcon />
+                    </Badge>
+                  </IconButton>
+                </Tooltip>
+              )}
+
+              <Tooltip title="Chat">
+                <IconButton
+                  onClick={() => onOpenPanel("chat")}
+                  size="medium"
+                  sx={{ color: "text.primary", bgcolor: "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: "action.selected" } }}
+                >
+                  <Badge badgeContent={panelUnreadCount} color="error" max={99}>
+                    <ChatBubbleOutlineIcon />
+                  </Badge>
+                </IconButton>
+              </Tooltip>
+            </>
+          )}
+
+          {/* Gallery/speaker toggle — disabled while screen sharing, since that
+              already forces its own spotlight layout regardless of this state. */}
+          {!isPhone && !isSharingScreen && remotePeerIds.length > 0 && (
+            <Tooltip title={layoutMode === "gallery" ? "Switch to speaker view" : "Switch to gallery view"}>
+              <IconButton
+                onClick={() => setLayoutMode((m) => (m === "gallery" ? "speaker" : "gallery"))}
+                size="medium"
+                sx={{ color: "text.primary", bgcolor: "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: "action.selected" } }}
+              >
+                {layoutMode === "gallery" ? <ViewSidebarIcon /> : <GridViewIcon />}
+              </IconButton>
+            </Tooltip>
+          )}
+
+          {!isPhone && (
+            <Tooltip title="Device settings">
+              <IconButton onClick={() => setShowSettings(true)} size="medium" sx={{ color: "text.primary", bgcolor: "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: "action.selected" } }}>
+                <SettingsIcon />
+              </IconButton>
+            </Tooltip>
+          )}
+
+          {/* More — phone-only overflow holding everything the reduced bar demotes.
+              Rendered inside the same centre zone so the bar stays balanced. */}
+          {isPhone && (
+            <Tooltip title="More">
+              <IconButton
+                onClick={(e) => setMoreAnchor(e.currentTarget)}
+                size="medium"
+                aria-label="More controls"
+                aria-haspopup="true"
+                sx={{ color: "text.primary", bgcolor: "action.hover", p: 1.5, "&:hover": { bgcolor: "action.selected" } }}
+              >
+                <MoreHorizIcon />
+              </IconButton>
+            </Tooltip>
+          )}
 
           {remotePeerIds.length > 0 && (
             <Tooltip title={qualityLabel[connQuality]}>
@@ -1490,71 +2305,139 @@ const VideoChat: React.FC<VideoChatProps> = ({
           )}
         </Box>
 
-        <Button
-          variant="contained" color="error" size="large" startIcon={<CallEndIcon />}
-          onClick={async () => {
-            const confirmed = await showConfirm("Leave call?", "This will disconnect you from the session.", "Leave Call", "Cancel");
-            if (confirmed) onEndCall();
-          }}
-          sx={{ width: { xs: "100%", sm: "auto" }, mt: { xs: 0.5, sm: 0 }, ml: { xs: 0, sm: 1 } }}
-        >
-          Leave Call
-        </Button>
-
-        {role === "admin" && (
-          <Button
-            variant="outlined" color="error" size="large" startIcon={<GavelIcon />}
-            onClick={async () => {
-              const confirmed = await showConfirm(
-                "End session for all?",
-                "This will immediately end the session for every participant. This cannot be undone.",
-                "End Session",
-                "Cancel",
-              );
-              if (confirmed) {
-                socketRef.current?.send(JSON.stringify({ type: "end-session", room, peerId: localPeerId }));
-                onEndCall();
-              }
-            }}
-            sx={{ width: { xs: "100%", sm: "auto" }, mt: { xs: 0.5, sm: 0 }, ml: { xs: 0, sm: 0.5 } }}
-          >
-            End Session
-          </Button>
-        )}
-      </Box>
-
-      {/* ── Participant roster ─────────────────────────────────── */}
-      {participantList.length > 0 && (
+        {/* Right zone — session-exit actions. flex:1 mirrors the left zone so the
+            centre group stays centred; both actions keep their own handlers. */}
         <Box sx={{
-          display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1,
-          px: { xs: 2, sm: 0.5 },
-          py: { xs: 1.5, sm: 0 },
-          bgcolor: { xs: "background.paper", sm: "transparent" },
-          borderRadius: { xs: 2, sm: 0 },
-          boxShadow: { xs: "0 2px 12px rgba(0,0,0,0.06)", sm: "none" },
-          mb: { xs: 9, sm: 0 },
+          display: "flex", alignItems: "center", gap: 1,
+          flex: { sm: 1 }, justifyContent: { sm: "flex-end" },
         }}>
-          <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5 }}>
-            In this session ({participantList.length})
-          </Typography>
-          {role === "admin" && participantList.length >= 5 && (
-            <Chip
-              label="Room Full"
-              size="small"
-              color="warning"
-              sx={{ fontWeight: 700, fontSize: "0.65rem" }}
-            />
-          )}
-          {participantList.map(([peerId, name]) => (
-            <Box key={peerId} sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-              <Avatar sx={{ width: { xs: 32, sm: 24 }, height: { xs: 32, sm: 24 }, fontSize: { xs: "0.75rem", sm: "0.65rem" }, fontWeight: 700, bgcolor: peerId === localPeerId ? "primary.main" : "grey.400" }}>
-                {getInitials(name)}
-              </Avatar>
-              <Typography variant="caption" color="text.secondary">{name}</Typography>
-            </Box>
-          ))}
+        {/* On phones these become circular icons matching the rest of the bar. As
+            full-width text buttons they wrapped onto their own row, which is what
+            made the phone bar read as two stacked strips rather than one control
+            bar. Same handlers and same confirm dialogs either way — only the
+            presentation differs, and the dialogs still carry the wording, so the
+            destructive action is never a bare unlabelled tap. */}
+        {isPhone ? (
+          <>
+            <Tooltip title="Leave call">
+              <IconButton
+                aria-label="Leave call"
+                onClick={async () => {
+                  const confirmed = await showConfirm("Leave call?", "This will disconnect you from the session.", "Leave Call", "Cancel");
+                  if (confirmed) onEndCall();
+                }}
+                sx={{ p: 1.5, flexShrink: 0, bgcolor: "error.main", color: "error.contrastText", "&:hover": { bgcolor: "error.dark" } }}
+              >
+                <CallEndIcon />
+              </IconButton>
+            </Tooltip>
+
+            {role === "admin" && (
+              <Tooltip title="End session for all">
+                <IconButton
+                  aria-label="End session for all"
+                  onClick={async () => {
+                    const confirmed = await showConfirm(
+                      "End session for all?",
+                      "This will immediately end the session for every participant. This cannot be undone.",
+                      "End Session",
+                      "Cancel",
+                    );
+                    if (confirmed) {
+                      socketRef.current?.send(JSON.stringify({ type: "end-session", room, peerId: localPeerId }));
+                      onEndCall();
+                    }
+                  }}
+                  sx={{ p: 1.5, flexShrink: 0, color: "error.main", border: "1px solid", borderColor: "error.main", "&:hover": { bgcolor: "error.light" } }}
+                >
+                  <GavelIcon />
+                </IconButton>
+              </Tooltip>
+            )}
+          </>
+        ) : (
+          <>
+            <Button
+              variant="contained" color="error" size="large" startIcon={<CallEndIcon />}
+              onClick={async () => {
+                const confirmed = await showConfirm("Leave call?", "This will disconnect you from the session.", "Leave Call", "Cancel");
+                if (confirmed) onEndCall();
+              }}
+              sx={{ flexShrink: 0 }}
+            >
+              Leave Call
+            </Button>
+
+            {role === "admin" && (
+              <Button
+                variant="outlined" color="error" size="large" startIcon={<GavelIcon />}
+                onClick={async () => {
+                  const confirmed = await showConfirm(
+                    "End session for all?",
+                    "This will immediately end the session for every participant. This cannot be undone.",
+                    "End Session",
+                    "Cancel",
+                  );
+                  if (confirmed) {
+                    socketRef.current?.send(JSON.stringify({ type: "end-session", room, peerId: localPeerId }));
+                    onEndCall();
+                  }
+                }}
+                sx={{ flexShrink: 0 }}
+              >
+                End Session
+              </Button>
+            )}
+          </>
+        )}
         </Box>
-      )}
+      </Box>
+      </ControlsHost>
+
+      {/* Overflow for the phone bar's demoted controls. Rendered outside ControlsHost
+          so the Menu portals from the document root rather than from inside the
+          control band, which would clip it against the band's 82px height. */}
+      <Menu
+        anchorEl={moreAnchor}
+        open={Boolean(moreAnchor)}
+        onClose={() => setMoreAnchor(null)}
+        anchorOrigin={{ vertical: "top", horizontal: "center" }}
+        transformOrigin={{ vertical: "bottom", horizontal: "center" }}
+      >
+        <MenuItem onClick={() => { setMoreAnchor(null); toggleRaiseHand(); }}>
+          <ListItemIcon>
+            {handRaised
+              ? <PanToolIcon fontSize="small" sx={{ color: "warning.main" }} />
+              : <PanToolOutlinedIcon fontSize="small" />}
+          </ListItemIcon>
+          <ListItemText>{handRaised ? "Lower hand" : "Raise hand"}</ListItemText>
+        </MenuItem>
+
+        {onOpenPanel && (
+          <MenuItem onClick={() => { setMoreAnchor(null); onOpenPanel("people"); }}>
+            <ListItemIcon><PeopleOutlinedIcon fontSize="small" /></ListItemIcon>
+            <ListItemText>People ({participantList.length})</ListItemText>
+          </MenuItem>
+        )}
+
+        {!isSharingScreen && remotePeerIds.length > 0 && (
+          <MenuItem onClick={() => { setMoreAnchor(null); setLayoutMode((m) => (m === "gallery" ? "speaker" : "gallery")); }}>
+            <ListItemIcon>
+              {layoutMode === "gallery" ? <ViewSidebarIcon fontSize="small" /> : <GridViewIcon fontSize="small" />}
+            </ListItemIcon>
+            <ListItemText>{layoutMode === "gallery" ? "Speaker view" : "Gallery view"}</ListItemText>
+          </MenuItem>
+        )}
+
+        <MenuItem onClick={() => { setMoreAnchor(null); setShowSettings(true); }}>
+          <ListItemIcon><SettingsIcon fontSize="small" /></ListItemIcon>
+          <ListItemText>Device settings</ListItemText>
+        </MenuItem>
+      </Menu>
+
+      {/* Participant roster now lives in the room panel's People tab
+          (SessionPage → RoomPanel → ParticipantRoster); this component mirrors
+          the state out via onRosterChange rather than rendering a second copy. */}
 
       {/* ── Screen share audio prompt ──────────────────────────── */}
       <Dialog open={showAudioPrompt} maxWidth="xs" fullWidth onClose={() => setShowAudioPrompt(false)}>

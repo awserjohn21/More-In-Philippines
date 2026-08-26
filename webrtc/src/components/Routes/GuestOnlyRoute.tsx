@@ -23,12 +23,14 @@ const GuestOnlyRoute: React.FC<GuestOnlyRouteProps> = ({
   const location = useLocation();
   const [isGuest, setIsGuest] = useState<boolean | null>(null);
   const [role, setRole] = useState<string | null>(null);
+  const [approvalStatus, setApprovalStatus] = useState<string | null>(null);
 
   useEffect(() => {
     api
       .get(`/api/verify_bearer`)
       .then((resp) => {
         setRole(resp?.data?.role ?? null);
+        setApprovalStatus(resp?.data?.approval_status ?? null);
         setIsGuest(false);
       })
       .catch(() => setIsGuest(true));
@@ -39,9 +41,16 @@ const GuestOnlyRoute: React.FC<GuestOnlyRouteProps> = ({
   }
 
   if (!isGuest) {
-    // The hardcoded `lawyer -> /admin/dashboard` special case this replaces is now just one
-    // entry in `ROLE_HOME`.
-    const resolvedFallback = (role && roleFallbacks?.[role]) ?? fallbackPath;
+    // A lawyer who isn't approved yet (pending/rejected) goes to /profile instead of
+    // ROLE_HOME.lawyer ("/admin/dashboard") — that route requires approval, so sending
+    // them there would just bounce back here via ProtectedRoute's own approval check,
+    // looping. Approved lawyers and every other role fall through to the generic
+    // per-role map (`ROLE_HOME`), which is now just one entry per role rather than a
+    // hardcoded `lawyer -> /admin/dashboard` special case here.
+    const resolvedFallback =
+      role === "lawyer" && approvalStatus !== "approved"
+        ? "/profile"
+        : (role && roleFallbacks?.[role]) ?? fallbackPath;
     return (
       <Navigate
         to={resolvedFallback}

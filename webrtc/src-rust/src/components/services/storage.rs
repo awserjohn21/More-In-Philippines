@@ -23,6 +23,7 @@ struct StorageBuckets {
     media: String,
     documents: String,
     messaging: String,
+    identity: String,
 }
 
 fn buckets() -> &'static StorageBuckets {
@@ -33,6 +34,8 @@ fn buckets() -> &'static StorageBuckets {
             .unwrap_or_else(|| "autodrafter-document".into()),
         messaging: non_empty_env("STORAGE_MESSAGING_BUCKET")
             .unwrap_or_else(|| "autovisiondrafter-messaging-001".into()),
+        identity: non_empty_env("STORAGE_IDENTITY_BUCKET")
+            .unwrap_or_else(|| "autodrafter-identity".into()),
     })
 }
 
@@ -50,6 +53,13 @@ pub fn document_bucket() -> &'static str {
 /// a public URL for it.
 pub fn messaging_bucket() -> &'static str {
     &buckets().messaging
+}
+
+/// Onboarding identity documents (lawyer affidavit/ID/face verification, tech-admin
+/// ID/selfie) — the most sensitive upload category, kept in its own bucket so it can
+/// carry tighter IAM/CMEK/retention than case-related documents in `document_bucket()`.
+pub fn identity_bucket() -> &'static str {
+    &buckets().identity
 }
 
 /// Builds an S3-compatible client. `STORAGE_ENDPOINT_URL` / `STORAGE_REGION` /

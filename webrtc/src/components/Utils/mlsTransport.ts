@@ -26,6 +26,14 @@ const KIND_GIFT_WRAP = 1059;
 
 const EOSE_TIMEOUT_MS = 4_000;
 /**
+ * Per-relay publish cap. `pool.publish` returns one promise per relay, and a
+ * relay that never settles (e.g. an unreachable LAN relay) would otherwise pin
+ * `Promise.all`/`allSettled` to the browser's ~30s+ default WebSocket connect
+ * timeout. We treat any relay that doesn't settle within this window as a
+ * rejection so publishing proceeds as soon as the reachable relays answer.
+ */
+const PUBLISH_RELAY_TIMEOUT_MS = 4_500;
+/**
  * A decrypted welcome older than this is almost certainly a leftover from an
  * earlier (unpersisted, M2 deferred) session, not a genuine current handshake
  * — mirrors `MlsChatSocket`'s `STALE_KEY_PACKAGE_MAX_AGE_S`.
@@ -64,6 +72,32 @@ export function defaultPool(): RelayPool {
 
 const anyAccepted = (results: PromiseSettledResult<string>[]): boolean =>
   results.some((r) => r.status === "fulfilled" && !r.value.startsWith("connection failure:"));
+
+/**
+ * Settles every per-relay publish promise with a hard timeout, so one dead
+ * relay can't stall the whole fan-out on the browser's default WS timeout.
+ * A promise that doesn't settle within `timeoutMs` is reported as a rejection
+ * with a `"connection failure:"`-prefixed reason (the same convention
+ * `anyAccepted` already ignores), and the returned promises never reject — so
+ * the caller's `Promise.all` resolves within the cap. The underlying publishes
+ * keep running in the background for relays that are merely slow.
+ */
+function settleWithTimeout(
+  promises: Promise<string>[],
+  timeoutMs: number,
+): Promise<PromiseSettledResult<string>>[] {
+  return promises.map((p) =>
+    Promise.race<PromiseSettledResult<string>>([
+      p.then(
+        (value): PromiseSettledResult<string> => ({ status: "fulfilled", value }),
+        (reason): PromiseSettledResult<string> => ({ status: "rejected", reason }),
+      ),
+      new Promise<PromiseSettledResult<string>>((res) =>
+        setTimeout(() => res({ status: "rejected", reason: "connection failure: publish timeout" }), timeoutMs),
+      ),
+    ]),
+  );
+}
 
 /**
  * Diagnostic only (AD-65 M2 live-retest follow-up), zero behavior change: logs
@@ -109,7 +143,7 @@ export async function publishKeyPackage(
   pool: RelayPool = defaultPool(),
 ): Promise<boolean> {
   const event = JSON.parse(await session.createKeyPackage(relays)) as NostrEvent;
-  const results = await Promise.allSettled(pool.publish(relays, event));
+  const results = await Promise.all(settleWithTimeout(pool.publish(relays, event), PUBLISH_RELAY_TIMEOUT_MS));
   logPerRelayPublishResult("key package publish", relays, results);
   return anyAccepted(results);
 }
@@ -130,6 +164,7 @@ export function fetchPeerKeyPackage(
   peerPubkeyHex: string,
   relays: string[],
   pool: RelayPool = defaultPool(),
+  minCreatedAtSec?: number,
 ): Promise<FetchedKeyPackage | null> {
   return new Promise((resolve) => {
     let newest: NostrEvent | null = null;
@@ -143,11 +178,22 @@ export function fetchPeerKeyPackage(
       resolve(newest ? { eventJson: JSON.stringify(newest), createdAt: newest.created_at } : null);
     };
     const sub = pool.subscribeMany(
+      // `limit` caps the per-relay backlog: mdk mints a fresh `d` tag on every
+      // key-package publish, so without it every historical package is
+      // re-downloaded on each attempt.
       relays,
-      { kinds: [KIND_KEY_PACKAGE], authors: [peerPubkeyHex] },
+      { kinds: [KIND_KEY_PACKAGE], authors: [peerPubkeyHex], limit: 5 },
       {
         onevent: (e) => {
           if (!newest || e.created_at > newest.created_at) newest = e;
+          // Short-circuit: the moment a fresh-enough package arrives, resolve
+          // immediately instead of waiting out EOSE_TIMEOUT_MS for every relay
+          // to EOSE (one dead relay otherwise pins this to the full 4s each
+          // attempt). The 4s ceiling then only applies while nothing fresh has
+          // shown up yet, which is the legitimate "still waiting" case.
+          if (minCreatedAtSec !== undefined && e.created_at >= minCreatedAtSec) {
+            finish();
+          }
         },
         oneose: finish,
       },
@@ -169,7 +215,7 @@ export async function sendWelcome(
 ): Promise<boolean> {
   const rumor = JSON.parse(welcomeRumorJson);
   const wrap = nip59.wrapEvent(rumor, ownSecretKey, peerPubkeyHex);
-  const results = await Promise.allSettled(pool.publish(relays, wrap));
+  const results = await Promise.all(settleWithTimeout(pool.publish(relays, wrap), PUBLISH_RELAY_TIMEOUT_MS));
   logPerRelayPublishResult("welcome publish", relays, results);
   return anyAccepted(results);
 }
@@ -181,13 +227,19 @@ export async function sendGroupMessage(
   pool: RelayPool = defaultPool(),
 ): Promise<boolean> {
   const event = JSON.parse(messageEventJson) as NostrEvent;
-  const results = await Promise.allSettled(pool.publish(relays, event));
+  const results = await Promise.all(settleWithTimeout(pool.publish(relays, event), PUBLISH_RELAY_TIMEOUT_MS));
   logPerRelayPublishResult("group message publish", relays, results);
   return anyAccepted(results);
 }
 
 export interface InboxHandlers {
-  onMessage?: (msg: { id: string; sender: string; content: string; tags: string[][]; createdAt: number }) => void;
+  /** `nostrGroupId` is the relay-visible `#h` tag value the message arrived on —
+   * callers that multiplex several groups (see mlsInboxShared.ts) use it to
+   * route to the right conversation without needing a second lookup. */
+  onMessage?: (
+    msg: { id: string; sender: string; content: string; tags: string[][]; createdAt: number },
+    nostrGroupId: string,
+  ) => void;
   onGroupJoined?: (info: { mlsGroupId: string }) => void;
   onError?: (code: string) => void;
 }
@@ -222,10 +274,11 @@ export function openInbox(
   const onGroupMessage = async (e: NostrEvent) => {
     if (seen.has(e.id)) return;
     seen.add(e.id);
+    const nostrGroupId = e.tags.find((t) => t[0] === "h")?.[1] ?? "";
     try {
       const res = await session.processMessage(JSON.stringify(e));
       console.debug("[mls] group message event processed", res.type);
-      if (res.type === "message") handlers.onMessage?.(res);
+      if (res.type === "message") handlers.onMessage?.(res, nostrGroupId);
     } catch {
       console.debug("[mls] group message event failed to process", e.id);
       handlers.onError?.("PROCESS_FAILED");

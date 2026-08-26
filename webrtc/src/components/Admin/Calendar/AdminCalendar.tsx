@@ -122,7 +122,6 @@ const OwnCalendarPane: React.FC<{ myUserId: number | null }> = ({ myUserId }) =>
 
   useEffect(() => {
     load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const events = useMemo(() => rows.map((r) => toAppCalendarEvent(r, false)), [rows]);
@@ -338,7 +337,6 @@ const ParalegalsResourceView: React.FC<{ myUserId: number | null }> = ({ myUserI
 
   useEffect(() => {
     load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const events = useMemo(() => rows.map((r) => toAppCalendarEvent(r, true)), [rows]);

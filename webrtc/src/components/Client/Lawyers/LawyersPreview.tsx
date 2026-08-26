@@ -23,6 +23,7 @@ interface Lawyer {
   location: string;
   npub: string;
   isPlaceholder?: boolean;
+  specialization?: string[];
 }
 
 type Phase = "loading" | "fallback" | "loaded";
@@ -85,7 +86,7 @@ export default function LawyersPreview() {
         const resp = await api.get("/db_api/lawyers");
         if (cancelled) return;
 
-        const raw: { id: number; npub: string }[] = resp.data ?? [];
+        const raw: { id: number; npub: string; specialization?: string[] }[] = resp.data ?? [];
         if (raw.length === 0) {
           setLawyers(PLACEHOLDERS);
           setPhase("fallback");
@@ -99,6 +100,7 @@ export default function LawyersPreview() {
           image: "",
           about: "",
           location: "",
+          specialization: l.specialization,
         }));
 
         setLawyers(initial);
@@ -236,6 +238,12 @@ export default function LawyersPreview() {
               {lawyer.location && (
                 <Typography variant="caption" color="text.secondary">
                   📍 {lawyer.location}
+                </Typography>
+              )}
+
+              {lawyer.specialization && lawyer.specialization.length > 0 && (
+                <Typography variant="caption" color="text.secondary">
+                  {lawyer.specialization.join(", ")}
                 </Typography>
               )}
 

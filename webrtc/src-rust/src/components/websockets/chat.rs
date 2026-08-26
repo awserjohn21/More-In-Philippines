@@ -163,7 +163,7 @@ impl Handler<DeliverMessage> for ChatManager {
                     {
                         continue;
                     }
-                    let _ = entry.addr.do_send(ChatOut(msg.payload.clone()));
+                    entry.addr.do_send(ChatOut(msg.payload.clone()));
                     if uid == msg.recipient_user_id {
                         delivered_to_recipient = true;
                     }

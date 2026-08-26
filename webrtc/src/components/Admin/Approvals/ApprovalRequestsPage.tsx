@@ -1,5 +1,19 @@
 import { useState, useEffect } from "react";
-import { Container, Card, ListGroup, Button, Badge, Spinner, Alert, Nav } from "react-bootstrap";
+import { useNavigate } from "react-router-dom";
+import {
+    Box,
+    Container,
+    Card,
+    CardContent,
+    Button,
+    Chip,
+    CircularProgress,
+    Alert,
+    Tabs,
+    Tab,
+    Typography,
+} from "@mui/material";
+import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import { FaFileAlt, FaCheck, FaTimes } from "react-icons/fa";
 import api from "../../Utils/apiClient";
 import { resolveDocumentUrl } from "../../Utils/documentViewer";
@@ -17,15 +31,16 @@ interface ApprovalRequest {
 
 type StatusFilter = "pending" | "approved" | "rejected" | "all";
 
-const STATUS_TABS: { key: StatusFilter; label: string; variant: string }[] = [
-    { key: "pending", label: "Pending", variant: "warning" },
-    { key: "approved", label: "Approved", variant: "success" },
-    { key: "rejected", label: "Rejected", variant: "danger" },
-    { key: "all", label: "All", variant: "secondary" },
+const STATUS_TABS: { key: StatusFilter; label: string; color: "warning" | "success" | "error" | "default" }[] = [
+    { key: "pending", label: "Pending", color: "warning" },
+    { key: "approved", label: "Approved", color: "success" },
+    { key: "rejected", label: "Rejected", color: "error" },
+    { key: "all", label: "All", color: "default" },
 ];
 
 /** Admin page listing approval requests with approve/reject and document preview; filterable by status. */
 export default function ApprovalRequests() {
+    const navigate = useNavigate();
     const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
@@ -137,143 +152,145 @@ export default function ApprovalRequests() {
             ? approvals
             : approvals.filter((a) => a.status === activeTab);
 
+    const statusChipColor = (status: string): "success" | "error" | "warning" =>
+        status === "approved" ? "success" : status === "rejected" ? "error" : "warning";
+
     return (
-        <Container className="py-4">
-            {/* Header */}
-            <div className="d-flex align-items-center mb-3">
-                <FaFileAlt size={24} className="me-2 text-primary" />
-                <h2 className="mb-0">Approval Requests</h2>
-            </div>
+        <Container sx={{ py: 4 }}>
+            {/* This route is not one of LawyerTopBar's tabs, so the top bar offers no
+                way back to the dashboard from here. */}
+            <Button
+                startIcon={<ArrowBackIcon />}
+                onClick={() => navigate("/admin/dashboard")}
+                sx={{ mb: 2, textTransform: "none", color: "text.secondary" }}
+            >
+                Back to Dashboard
+            </Button>
 
-            {/* Status Tabs */}
-            <Nav variant="tabs" className="mb-3">
-                {STATUS_TABS.map(({ key, label, variant }) => (
-                    <Nav.Item key={key}>
-                        <Nav.Link
-                            active={activeTab === key}
-                            onClick={() => setActiveTab(key)}
-                            className="d-flex align-items-center gap-2"
-                        >
-                            {label}
-                            <Badge bg={activeTab === key ? variant : "secondary"}>
-                                {countFor(key)}
-                            </Badge>
-                        </Nav.Link>
-                    </Nav.Item>
+            <Box sx={{ display: 'flex', alignItems: 'center', mb: 2 }}>
+                <FaFileAlt size={24} style={{ marginRight: 8 }} color="var(--mui-palette-primary-main, #1976d2)" />
+                <Typography variant="h5" sx={{ mb: 0 }}>Approval Requests</Typography>
+            </Box>
+
+            <Tabs
+                value={activeTab}
+                onChange={(_, value: StatusFilter) => setActiveTab(value)}
+                sx={{ mb: 2, borderBottom: 1, borderColor: 'divider' }}
+            >
+                {STATUS_TABS.map(({ key, label, color }) => (
+                    <Tab
+                        key={key}
+                        value={key}
+                        label={
+                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                                {label}
+                                <Chip
+                                    label={countFor(key)}
+                                    size="small"
+                                    color={activeTab === key ? color : "default"}
+                                />
+                            </Box>
+                        }
+                    />
                 ))}
-            </Nav>
+            </Tabs>
 
-            {/* Content */}
             {loading ? (
-                <div className="text-center py-4">
-                    <Spinner animation="border" variant="primary" />
-                    <p className="mt-2 text-muted">Loading requests...</p>
-                </div>
+                <Box sx={{ textAlign: 'center', py: 4 }}>
+                    <CircularProgress />
+                    <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>Loading requests...</Typography>
+                </Box>
             ) : error ? (
-                <Alert variant="danger" className="mb-0">
+                <Alert severity="error" sx={{ mb: 0 }}>
                     {error}
-                    <Button
-                        variant="link"
-                        size="sm"
-                        onClick={fetchApprovals}
-                        className="ms-2"
-                    >
+                    <Button size="small" onClick={fetchApprovals} sx={{ ml: 1 }}>
                         Retry
                     </Button>
                 </Alert>
             ) : filtered.length === 0 ? (
-                <Alert variant="info" className="mb-0">
+                <Alert severity="info" sx={{ mb: 0 }}>
                     No {activeTab === "all" ? "" : activeTab} approval requests at this time.
                 </Alert>
             ) : (
-                <ListGroup>
+                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
                     {filtered.map((request) => (
-                        <ListGroup.Item key={request.id} className="mb-3 border rounded">
-                            <Card className="border-0">
-                                <Card.Body>
-                                    <div className="d-flex justify-content-between align-items-start mb-3">
-                                        <div>
-                                            <h5 className="mb-1">Approval #{request.id}</h5>
-                                            <small className="text-muted">
-                                                Submitted: {request.created_at ? new Date(request.created_at).toLocaleDateString() : "N/A"}
-                                            </small>
-                                            <div className="mt-1">
-                                                <Badge bg="secondary" className="me-2">
-                                                    Lawyer ID: {request.lawyer_id}
-                                                </Badge>
-                                                <Badge
-                                                    bg={
-                                                        request.status === "approved"
-                                                            ? "success"
-                                                            : request.status === "rejected"
-                                                                ? "danger"
-                                                                : "warning"
-                                                    }
-                                                >
-                                                    {request.status}
-                                                </Badge>
-                                            </div>
-                                        </div>
-                                    </div>
+                        <Card key={request.id} variant="outlined">
+                            <CardContent>
+                                <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 1.5 }}>
+                                    <Box>
+                                        <Typography variant="subtitle1" sx={{ mb: 0.5 }}>Approval #{request.id}</Typography>
+                                        <Typography variant="caption" color="text.secondary">
+                                            Submitted: {request.created_at ? new Date(request.created_at).toLocaleDateString() : "N/A"}
+                                        </Typography>
+                                        <Box sx={{ mt: 0.5, display: 'flex', gap: 1 }}>
+                                            <Chip label={`Lawyer ID: ${request.lawyer_id}`} size="small" color="default" />
+                                            <Chip label={request.status} size="small" color={statusChipColor(request.status)} />
+                                        </Box>
+                                    </Box>
+                                </Box>
 
-                                    <div className="mb-2">
-                                        <strong>Document 1:</strong>{" "}
-                                        {request.document1 ? (
-                                            <Button
-                                                variant="link"
-                                                className="p-0"
-                                                onClick={() => request.document1 && openDocument(request.document1)}
-                                            >
-                                                View File
-                                            </Button>
-                                        ) : "N/A"}
-                                    </div>
-                                    <div className="mb-2">
-                                        <strong>Document 2:</strong>{" "}
-                                        {request.document2 ? (
-                                            <Button
-                                                variant="link"
-                                                className="p-0"
-                                                onClick={() => request.document2 && openDocument(request.document2)}
-                                            >
-                                                View File
-                                            </Button>
-                                        ) : "N/A"}
-                                    </div>
-                                    <div className="text-muted" style={{ fontSize: "0.9rem" }}>
-                                        Created: {request.created_at ? new Date(request.created_at).toLocaleString() : "N/A"}
-                                        {"  |  "}
-                                        Updated: {request.updated_at ? new Date(request.updated_at).toLocaleString() : "N/A"}
-                                    </div>
+                                <Typography variant="body2" sx={{ mb: 1 }}>
+                                    <strong>Document 1:</strong>{" "}
+                                    {request.document1 ? (
+                                        <Button
+                                            variant="text"
+                                            size="small"
+                                            sx={{ p: 0, minWidth: 0, textTransform: 'none' }}
+                                            onClick={() => request.document1 && openDocument(request.document1)}
+                                        >
+                                            View File
+                                        </Button>
+                                    ) : "N/A"}
+                                </Typography>
+                                <Typography variant="body2" sx={{ mb: 1 }}>
+                                    <strong>Document 2:</strong>{" "}
+                                    {request.document2 ? (
+                                        <Button
+                                            variant="text"
+                                            size="small"
+                                            sx={{ p: 0, minWidth: 0, textTransform: 'none' }}
+                                            onClick={() => request.document2 && openDocument(request.document2)}
+                                        >
+                                            View File
+                                        </Button>
+                                    ) : "N/A"}
+                                </Typography>
+                                <Typography variant="body2" color="text.secondary" sx={{ fontSize: "0.9rem" }}>
+                                    Created: {request.created_at ? new Date(request.created_at).toLocaleString() : "N/A"}
+                                    {"  |  "}
+                                    Updated: {request.updated_at ? new Date(request.updated_at).toLocaleString() : "N/A"}
+                                </Typography>
 
-                                    {/* Action buttons — only shown for pending */}
-                                    {request.status === "pending" && (
-                                        <div className="d-flex gap-2 mt-3">
-                                            <Button
-                                                variant="success"
-                                                size="sm"
-                                                onClick={() => handleApprove(request.id)}
-                                                disabled={processingId === request.id}
-                                            >
-                                                <FaCheck className="me-1" />
-                                                {processingId === request.id ? "Processing..." : "Approve"}
-                                            </Button>
-                                            <Button
-                                                variant="danger"
-                                                size="sm"
-                                                onClick={() => handleReject(request.id)}
-                                                disabled={processingId === request.id}
-                                            >
-                                                <FaTimes className="me-1" />
-                                                {processingId === request.id ? "Processing..." : "Reject"}
-                                            </Button>
-                                        </div>
-                                    )}
-                                </Card.Body>
-                            </Card>
-                        </ListGroup.Item>
+                                {request.status === "pending" && (
+                                    <Box sx={{ display: 'flex', gap: 1, mt: 1.5 }}>
+                                        <Button
+                                            variant="contained"
+                                            color="success"
+                                            size="small"
+                                            startIcon={<FaCheck />}
+                                            onClick={() => handleApprove(request.id)}
+                                            disabled={processingId === request.id}
+                                            sx={{ textTransform: 'none' }}
+                                        >
+                                            {processingId === request.id ? "Processing..." : "Approve"}
+                                        </Button>
+                                        <Button
+                                            variant="contained"
+                                            color="error"
+                                            size="small"
+                                            startIcon={<FaTimes />}
+                                            onClick={() => handleReject(request.id)}
+                                            disabled={processingId === request.id}
+                                            sx={{ textTransform: 'none' }}
+                                        >
+                                            {processingId === request.id ? "Processing..." : "Reject"}
+                                        </Button>
+                                    </Box>
+                                )}
+                            </CardContent>
+                        </Card>
                     ))}
-                </ListGroup>
+                </Box>
             )}
         </Container>
     );

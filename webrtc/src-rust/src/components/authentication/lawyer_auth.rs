@@ -1,4 +1,4 @@
-use actix_web::{http::StatusCode, web, HttpMessage, HttpRequest, HttpResponse};
+use actix_web::{http::StatusCode, web, HttpMessage, HttpRequest, HttpResponse, ResponseError};
 
 use bardecoder::default_decoder;
 use base64::{engine::general_purpose, Engine as _};
@@ -6,10 +6,13 @@ use nostr::prelude::*;
 use rand::Rng;
 use reqwest::Client;
 use scraper::{Html, Selector};
+use serde_json::json;
+use sqlx::PgPool;
 use std::time::Duration as StdDuration;
 use tracing::{debug, error, warn};
 
 use crate::components::errors::ApiError;
+use crate::components::services::audit_log::{log_event, LogEventParams};
 
 use crate::components::authentication::global_auth::{
     build_refresh_cookie, claims_from_req, error_response, get_or_create_user, issue_token,
@@ -26,6 +29,20 @@ use crate::components::structs::auth::{
     VerificationResponse, VerifyLoginRequest,
 };
 
+/// Maximum total pixel count accepted for a decoded `/idp_verify` image, checked from the
+/// file's header before the full pixel decode — see [`decode_qr`]. A per-side dimension
+/// check isn't the right guard here: nothing about QR scanning cares about a single side in
+/// isolation, and an image can stay under any such per-side limit while still being huge in
+/// total (e.g. 11,999x11,999 is ~144 megapixels) — a solid/low-entropy image that size still
+/// compresses to a small, ordinary-looking file. Total pixel count is what actually bounds
+/// the decoder's work regardless of aspect ratio. 25 megapixels comfortably covers a real
+/// phone photo (a 12MP sensor shooting 4:3 is ~12MP; generous headroom for cropping/higher-
+/// end sensors) while keeping the QR scanner's worst-case work to a fraction of a second.
+const MAX_QR_IMAGE_PIXELS: u64 = 25_000_000;
+
+/// Whether the given user's account is Super-Admin-approved. Always hits the DB
+/// directly — see [`is_approved_lawyer_cached`] for the cached fast path used by
+/// the actual guards.
 /// Single source of truth for "is this user id an approved lawyer?".
 ///
 /// `is_lawyer = true` is part of the predicate, not just `approval_status`: a row that
@@ -172,6 +189,34 @@ pub async fn require_approved_lawyer_role(
             );
             return Ok(req.into_response(resp).map_into_boxed_body());
         }
+    }
+
+    next.call(req).await.map(|res| res.map_into_boxed_body())
+}
+
+/// `middleware::from_fn` guard for scopes that require only lawyer *role*, not approval.
+///
+/// Use this for routes that edit ordinary profile data a lawyer should be able to
+/// touch before Super Admin approval (e.g. practice areas) — per AD-78, a pending
+/// lawyer keeps end-user access plus affidavit submission/status, but isn't meant
+/// to be locked out of editing their own basic profile fields. For anything
+/// earning/booking/dashboard-related, use `require_approved_lawyer_role` instead.
+///
+/// Must be registered *before* `bearer_auth_middleware` in `.wrap()` order, same as
+/// `require_approved_lawyer_role`.
+pub async fn require_lawyer_role(
+    req: actix_web::dev::ServiceRequest,
+    next: actix_web::middleware::Next<impl actix_web::body::MessageBody + 'static>,
+) -> Result<actix_web::dev::ServiceResponse<actix_web::body::BoxBody>, actix_web::Error> {
+    let claims = match claims_from_req(req.request()) {
+        Ok(c) => c,
+        Err(e) => return Ok(req.into_response(e.error_response()).map_into_boxed_body()),
+    };
+
+    if claims.role != "lawyer" {
+        warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] lawyer access denied (wrong role)");
+        let resp = ApiError::Forbidden("Lawyer access required".into()).error_response();
+        return Ok(req.into_response(resp).map_into_boxed_body());
     }
 
     next.call(req).await.map(|res| res.map_into_boxed_body())
@@ -339,6 +384,22 @@ fn decode_qr(base64_str: &str) -> Result<String, Box<dyn std::error::Error>> {
     let decoded_data = general_purpose::STANDARD
         .decode(base64_data)
         .map_err(|e| format!("Invalid base64 image data: {e}"))?;
+
+    // Peek the declared dimensions from the header before committing to a full decode —
+    // a small file can still claim an enormous width/height, forcing a huge in-memory
+    // allocation once decoded. Reject oversized claims here, before that allocation happens.
+    let (width, height) = ::image::io::Reader::new(std::io::Cursor::new(&decoded_data))
+        .with_guessed_format()?
+        .into_dimensions()?;
+    let total_pixels = width as u64 * height as u64;
+    if total_pixels > MAX_QR_IMAGE_PIXELS {
+        return Err(format!(
+            "Image dimensions {width}x{height} ({total_pixels} pixels) exceed the \
+             {MAX_QR_IMAGE_PIXELS}px total pixel limit"
+        )
+        .into());
+    }
+
     let img = ::image::load_from_memory(&decoded_data)?.to_rgba8();
 
     let decoder = default_decoder();
@@ -526,13 +587,29 @@ async fn request_api() -> Result<String, Box<dyn std::error::Error>> {
 /// Verifies a user's IBP ID via a scanned QR code image.
 ///
 /// Decodes the QR, obtains an API key from IBP, and performs the verification request.
-pub async fn verify_id(req: web::Json<Base64Request>) -> Result<HttpResponse, ApiError> {
+pub async fn verify_id(
+    pool: Option<web::Data<PgPool>>,
+    req: web::Json<Base64Request>,
+) -> Result<HttpResponse, ApiError> {
     debug!("verifying ID");
 
-    let base_url = decode_qr(&req.data).map_err(|e| {
-        error!(err = %e, "QR decode error");
-        ApiError::BadRequest("Invalid QR code format".into())
-    })?;
+    // decode_qr is CPU-bound (image decode + QR scan) and synchronous — run it on the
+    // blocking thread pool so a worst-case-but-under-the-cap image can't stall the async
+    // reactor thread this request is running on, which would also stall every other
+    // request multiplexed on that same worker.
+    let data = req.data.clone();
+    // decode_qr's error type (`Box<dyn Error>`) isn't `Send`, so it can't cross the
+    // web::block thread boundary directly — stringify it inside the closure instead.
+    let base_url = web::block(move || decode_qr(&data).map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| {
+            error!(err = %e, "QR decode task panicked");
+            ApiError::Internal("Image processing failed".into())
+        })?
+        .map_err(|e| {
+            error!(err = %e, "QR decode error");
+            ApiError::BadRequest("Invalid QR code format".into())
+        })?;
 
     let key = request_api().await.map_err(|e| {
         error!(err = %e, "API key error");
@@ -541,7 +618,7 @@ pub async fn verify_id(req: web::Json<Base64Request>) -> Result<HttpResponse, Ap
 
     let client = Client::new();
     let response = client
-        .get(base_url)
+        .get(base_url.clone())
         .query(&[("key", key)])
         .send()
         .await
@@ -550,7 +627,7 @@ pub async fn verify_id(req: web::Json<Base64Request>) -> Result<HttpResponse, Ap
             ApiError::Upstream("Failed to reach IBP verification service".into())
         })?;
 
-    match response.status().as_u16() {
+    let outcome = match response.status().as_u16() {
         200 => {
             let body = response.text().await.map_err(|e| {
                 error!(err = %e, "Failed to read IBP response body");
@@ -566,28 +643,59 @@ pub async fn verify_id(req: web::Json<Base64Request>) -> Result<HttpResponse, Ap
                 Some(url) => fetch_photo_as_base64(url).await,
                 None => None,
             };
-            Ok(HttpResponse::Ok().json(VerificationResponse {
+            Ok(VerificationResponse {
                 valid: true,
                 name: Some(data.name),
                 roll_number: data.roll_number,
                 photo_url: data.photo_url,
                 photo_base64,
-            }))
+                registry_url: Some(base_url),
+            })
         }
-        404 => Ok(HttpResponse::Ok().json(VerificationResponse {
+        404 => Ok(VerificationResponse {
             valid: false,
             name: None,
             roll_number: None,
             photo_url: None,
             photo_base64: None,
-        })),
+            registry_url: None,
+        }),
         other => {
             error!(status = other, "Unexpected status code from IBP");
             Err(ApiError::Upstream(
                 "Verification service returned an unexpected error".into(),
             ))
         }
+    };
+
+    if let Some(ref p) = pool {
+        let (matched, name_opt, roll_opt) = match &outcome {
+            Ok(resp) => (resp.valid, resp.name.clone(), resp.roll_number.clone()),
+            Err(_) => (false, None, None),
+        };
+        log_event(
+            p.get_ref(),
+            LogEventParams {
+                category: "auth",
+                event_type: "auth.lawyer_ibp_verification_checked",
+                severity: "info",
+                actor_user_id: None,
+                actor_npub: None,
+                actor_role: None,
+                message: "IBP lawyer verification processed",
+                details: Some(json!({
+                    "matched": matched,
+                    "name": name_opt,
+                    "roll_number": roll_opt,
+                    "method": "ibp"
+                })),
+            },
+        )
+        .await;
     }
+
+    let resp_payload = outcome?;
+    Ok(HttpResponse::Ok().json(resp_payload))
 }
 
 // NOTE: The former `sign_lawyer` handler (a standalone client-callable endpoint
@@ -596,14 +704,15 @@ pub async fn verify_id(req: web::Json<Base64Request>) -> Result<HttpResponse, Ap
 // issuance is now driven entirely server-side from the approval chokepoint
 // (`approve_lawyer` → `services::nostr_badge::publish_lawyer_badge`), where the
 // event is Host-authored and signed with the Host operator key.
-
-// `verify_attribute`, `hash_metadata`, `sign_hash`, and `create_secp` were removed
-// 2026-07-27: dead code orphaned by the `sign_lawyer` removal above — nothing in
-// the codebase called them (confirmed: no route registration, no other caller),
-// and no verifier endpoint has ever consumed their AUTODRAFTER_SECRET-signature
-// check. Badge verification does not need an MIL-Online-hosted endpoint at all —
-// the Nostr layer is verified by checking the event's own signature against the
-// issuing Host's key (see `services::nostr_badge`), not by asking this server.
+//
+// `verify_attribute`, `hash_metadata`, `sign_hash`, `create_secp`, and
+// `frontend_domain` were removed along with it: dead code orphaned by the
+// `sign_lawyer` removal above — nothing in the codebase called them (confirmed:
+// no route registration, no other caller), and no verifier endpoint has ever
+// consumed their AUTODRAFTER_SECRET-signature check. Badge verification does not
+// need an MIL-Online-hosted endpoint at all — the Nostr layer is verified by
+// checking the event's own signature against the issuing Host's key (see
+// `services::nostr_badge`), not by asking this server.
 
 #[cfg(test)]
 mod ibp_verification_tests {
@@ -747,6 +856,29 @@ mod decode_qr_tests {
         // test_verify_id.sh sends raw base64 with no "data:...;base64," prefix at all.
         let b64 = general_purpose::STANDARD.encode(QR_PNG_BYTES);
         assert!(decode_qr(&b64).is_ok());
+    }
+
+    #[test]
+    fn rejects_image_exceeding_pixel_limit() {
+        // A short, wide image is cheap to actually allocate/encode in the test itself
+        // (100 rows), but its total pixel count still exceeds MAX_QR_IMAGE_PIXELS — enough
+        // to exercise the pixel-count guard without the test itself doing a huge allocation.
+        let width = (MAX_QR_IMAGE_PIXELS / 100) as u32 + 1;
+        let oversized = ::image::RgbaImage::new(width, 100);
+        let mut png_bytes = Vec::new();
+        ::image::DynamicImage::ImageRgba8(oversized)
+            .write_to(
+                &mut std::io::Cursor::new(&mut png_bytes),
+                ::image::ImageOutputFormat::Png,
+            )
+            .expect("failed to encode test PNG");
+
+        let b64 = general_purpose::STANDARD.encode(&png_bytes);
+        let err = decode_qr(&b64).expect_err("oversized image should be rejected");
+        assert!(
+            err.to_string().contains("exceed"),
+            "expected a pixel-limit error, got: {err}"
+        );
     }
 }
 

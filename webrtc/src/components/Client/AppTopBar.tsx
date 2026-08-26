@@ -1,0 +1,340 @@
+import { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  AppBar,
+  Toolbar,
+  Box,
+  Typography,
+  Button,
+  Avatar,
+  IconButton,
+  Badge,
+  Popover,
+  Drawer,
+  List,
+  ListItem,
+  ListItemButton,
+  ListItemText,
+  ListItemIcon,
+  Divider,
+  Menu,
+  MenuItem,
+  useTheme,
+  useMediaQuery,
+} from '@mui/material';
+import MenuIcon from '@mui/icons-material/Menu';
+import BalanceIcon from '@mui/icons-material/Balance';
+import HomeOutlinedIcon from '@mui/icons-material/HomeOutlined';
+import EventAvailableOutlinedIcon from '@mui/icons-material/EventAvailableOutlined';
+import PersonOutlineIcon from '@mui/icons-material/PersonOutlined';
+import NotificationsOutlinedIcon from '@mui/icons-material/NotificationsOutlined';
+import LightModeOutlinedIcon from '@mui/icons-material/LightModeOutlined';
+import DarkModeOutlinedIcon from '@mui/icons-material/DarkModeOutlined';
+import LogoutIcon from '@mui/icons-material/Logout';
+import api from '../Utils/apiClient';
+import { useTokenState } from '../States/AuthStates';
+import { clearNamespacedAccountInfo } from '../Utils/AuthContext';
+import { clearChatCache } from '../Utils/chatCache';
+import { clearMlsStateCache } from '../Utils/mlsStateCache';
+import { resetSharedMlsEngine } from '../Utils/mlsEngineShared';
+import { useThemeState } from '../States/ThemeState';
+import { useUnreadMessages } from '../../hooks/useUnreadMessages';
+import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutlined';
+
+export type ClientTab = 'home' | 'consultations' | 'messages';
+
+const TAB_ROUTES: Record<ClientTab, string> = {
+  home: '/home',
+  consultations: '/consultations',
+  messages: '/messages',
+};
+
+const TAB_ITEMS: { tab: ClientTab; label: string; icon: React.ReactNode }[] = [
+  { tab: 'home', label: 'Dashboard', icon: <HomeOutlinedIcon sx={{ fontSize: 20 }} /> },
+  { tab: 'consultations', label: 'My Consultations', icon: <EventAvailableOutlinedIcon sx={{ fontSize: 20 }} /> },
+  { tab: 'messages', label: 'Messages', icon: <ChatBubbleOutlineIcon sx={{ fontSize: 20 }} /> },
+];
+
+/**
+ * Persistent top bar shared by every logged-in Client View screen (Dashboard,
+ * Bookings, Profile) — same 74px fixed-teal bar, folder-style tabs,
+ * notifications popover, and avatar menu as the Lawyer View's `LawyerTopBar`,
+ * so switching between roles (e.g. a client-turned-lawyer, or just visually
+ * moving between the two portals) reads as one consistent app rather than
+ * two different ones. Kept as its own component rather than importing
+ * `LawyerTopBar` directly: the tab sets, page-theme mapping, and display-name
+ * fetch are genuinely different, and this component's exact `Hi, {name}`
+ * text is asserted by existing tests (`HomeRoomsState.test.tsx`) — that text
+ * stays directly visible (not hidden behind a menu open) so those tests
+ * keep working unmodified. Owns display-name fetch and logout so pages using
+ * it don't duplicate that logic.
+ */
+export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
+  const navigate = useNavigate();
+  const theme = useTheme();
+  const isMobile = useMediaQuery(theme.breakpoints.down('md'));
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [notifAnchor, setNotifAnchor] = useState<HTMLElement | null>(null);
+  const [avatarAnchor, setAvatarAnchor] = useState<HTMLElement | null>(null);
+  const [displayName, setDisplayName] = useState('');
+  const { unread: unreadMessages, clearUnread } = useUnreadMessages('client_unread_messages');
+  const mode = useThemeState((s) => s.mode);
+  const toggleMode = useThemeState((s) => s.toggleMode);
+
+  // Sliding active-tab indicator — measures the active button's real position/
+  // width (tabs vary in width, e.g. "My Consultations" vs "Profile", so a
+  // fixed-fraction slide wouldn't line up) and animates a pill behind the
+  // tabs to it via a plain CSS transition. This only visibly slides because
+  // AppTopBar now persists across navigation (Routes.tsx's ClientLayout) —
+  // recomputed on every activeTab change and on resize.
+  const tabRefs = useRef<Partial<Record<ClientTab, HTMLButtonElement | null>>>({});
+  const [indicator, setIndicator] = useState<{ left: number; width: number } | null>(null);
+
+  useLayoutEffect(() => {
+    const measure = () => {
+      const el = tabRefs.current[activeTab];
+      if (el) setIndicator({ left: el.offsetLeft, width: el.offsetWidth });
+    };
+    measure();
+    const rafId = requestAnimationFrame(measure);
+    window.addEventListener('resize', measure);
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', measure);
+    };
+  }, [activeTab]);
+
+  useEffect(() => {
+    const fetchUser = async () => {
+      try {
+        const res = await api.get('/db_api/user');
+        const name = res.data.user?.display_name || res.data.user?.npub?.slice(0, 8) || 'User';
+        setDisplayName(name);
+      } catch {
+        setDisplayName('User');
+      }
+    };
+    fetchUser();
+  }, []);
+
+  // Logout clears server session, local auth state, and the client-side encrypted
+  // chat/MLS caches — this must run even if the API call fails, so a user can never
+  // get stuck signed in locally after clicking logout.
+  const handleLogout = async () => {
+    const npub = useTokenState.getState().npub;
+    const cleanup = () => {
+      useTokenState.getState().clearAccessToken();
+      clearNamespacedAccountInfo('client');
+      localStorage.removeItem('accountInfo');
+      if (npub) void clearChatCache(npub);
+      if (npub) void clearMlsStateCache(npub);
+      resetSharedMlsEngine();
+      navigate('/login');
+    };
+    try {
+      await api.post('/api/logout', {}, { withCredentials: true });
+      cleanup();
+    } catch (e) {
+      console.error('Logout failed:', e);
+      cleanup();
+    }
+  };
+
+  const goToTab = (tab: ClientTab) => {
+    if (tab === 'messages') clearUnread();
+    navigate(TAB_ROUTES[tab]);
+    setDrawerOpen(false);
+  };
+
+  return (
+    <>
+      <AppBar
+        position="sticky"
+        sx={{ bgcolor: '#102D37', color: '#F7EDE4', height: 74, justifyContent: 'center', zIndex: (t) => t.zIndex.drawer + 1 }}
+      >
+        <Toolbar sx={{ height: 74, minHeight: '74px !important', gap: 1.5 }}>
+          <BalanceIcon sx={{ fontSize: 22, flexShrink: 0 }} />
+          <Box sx={{ flexShrink: 0, lineHeight: 1 }}>
+            <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: '1.05rem', letterSpacing: '0.12em' }}>
+              main-dev LAW
+            </Typography>
+            <Typography sx={{ fontSize: '0.58rem', letterSpacing: '0.22em', color: 'rgba(247,237,228,0.55)', mt: 0.3 }}>
+              CLIENT PORTAL
+            </Typography>
+          </Box>
+
+          {!isMobile && (
+            <Box sx={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'flex-end', gap: 0.5, height: '100%', overflowX: 'auto', ml: 2 }}>
+              {/* Sliding active-tab pill — a real element behind the tab
+                  buttons rather than each button toggling its own bgcolor,
+                  so switching tabs animates a smooth slide instead of an
+                  instant snap. Rendered only once measured, so it doesn't
+                  flash at (0,0) before the first layout pass. */}
+              {indicator && (
+                <Box
+                  sx={{
+                    position: 'absolute',
+                    bottom: 0,
+                    left: indicator.left,
+                    width: indicator.width,
+                    height: '100%',
+                    bgcolor: 'background.default',
+                    borderRadius: '14px 14px 0 0',
+                    transition: 'left 260ms cubic-bezier(0.4,0,0.2,1), width 260ms cubic-bezier(0.4,0,0.2,1)',
+                    zIndex: 0,
+                  }}
+                />
+              )}
+              {TAB_ITEMS.map(({ tab, label, icon }) => {
+                const isActive = activeTab === tab;
+                return (
+                  <Button
+                    key={tab}
+                    ref={(el: HTMLButtonElement | null) => { tabRefs.current[tab] = el; }}
+                    onClick={() => goToTab(tab)}
+                    sx={{
+                      position: 'relative',
+                      zIndex: 1,
+                      flexDirection: 'column',
+                      gap: 0.5,
+                      minWidth: 0,
+                      px: 1.5,
+                      py: 1.4,
+                      borderRadius: '14px 14px 0 0',
+                      fontSize: '0.72rem',
+                      letterSpacing: '0.05em',
+                      textTransform: 'none',
+                      whiteSpace: 'nowrap',
+                      color: isActive ? 'text.primary' : 'rgba(247,237,228,0.72)',
+                      bgcolor: 'transparent',
+                      '&:hover': { color: '#F7EDE4', bgcolor: isActive ? 'transparent' : 'rgba(255,255,255,0.06)' },
+                    }}
+                  >
+                    {tab === 'messages' && unreadMessages > 0 ? (
+                      <Badge badgeContent={unreadMessages} color="error">
+                        {icon}
+                      </Badge>
+                    ) : icon}
+                    {label}
+                  </Button>
+                );
+              })}
+            </Box>
+          )}
+          {isMobile && <Box sx={{ flex: 1 }} />}
+
+          {isMobile && (
+            <IconButton sx={{ color: '#F7EDE4' }} onClick={() => setDrawerOpen(true)}>
+              <MenuIcon />
+            </IconButton>
+          )}
+
+          <IconButton
+            sx={{ color: '#F7EDE4', border: '1px solid rgba(255,255,255,0.2)', borderRadius: '10px' }}
+            onClick={(e) => setNotifAnchor(e.currentTarget)}
+          >
+            <Badge badgeContent={0} color="primary" invisible>
+              <NotificationsOutlinedIcon sx={{ fontSize: 20 }} />
+            </Badge>
+          </IconButton>
+
+          {!isMobile && (
+            <Button
+              onClick={(e) => setAvatarAnchor(e.currentTarget)}
+              sx={{ ml: 1, textTransform: 'none', color: '#F7EDE4' }}
+              startIcon={
+                <Avatar
+                  data-testid="user-avatar"
+                  sx={{ width: 32, height: 32, fontSize: '0.9rem', border: '1px solid rgba(255,255,255,0.2)' }}
+                >
+                  {displayName[0]}
+                </Avatar>
+              }
+            >
+              Hi, {displayName}
+            </Button>
+          )}
+
+          <Menu anchorEl={avatarAnchor} open={Boolean(avatarAnchor)} onClose={() => setAvatarAnchor(null)}>
+            <MenuItem onClick={() => { setAvatarAnchor(null); navigate('/profile'); }}>
+              <ListItemIcon><PersonOutlineIcon fontSize="small" /></ListItemIcon>
+              Profile
+            </MenuItem>
+            <MenuItem onClick={() => { setAvatarAnchor(null); handleLogout(); }}>
+              <ListItemIcon><LogoutIcon fontSize="small" /></ListItemIcon>
+              Logout
+            </MenuItem>
+          </Menu>
+        </Toolbar>
+      </AppBar>
+
+      <Popover
+        open={Boolean(notifAnchor)}
+        anchorEl={notifAnchor}
+        onClose={() => setNotifAnchor(null)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+        transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+      >
+        <Box sx={{ width: 340, maxHeight: 420, overflowY: 'auto' }}>
+          <Box sx={{ px: 2, py: 1.75, borderBottom: '1px solid', borderColor: 'divider' }}>
+            <Typography variant="h6" sx={{ fontWeight: 500 }}>Activity</Typography>
+          </Box>
+          <Box sx={{ p: 4, textAlign: 'center' }}>
+            <Typography variant="caption" color="text.secondary">No activity yet.</Typography>
+          </Box>
+        </Box>
+      </Popover>
+
+      <Drawer anchor="left" open={drawerOpen} onClose={() => setDrawerOpen(false)}>
+        <List sx={{ width: 250 }}>
+          <ListItem>
+            <ListItemText primary={`Hi, ${displayName}`} />
+          </ListItem>
+          <Divider />
+          {TAB_ITEMS.map(({ tab, label }) => (
+            <ListItemButton
+              key={tab}
+              selected={activeTab === tab}
+              onClick={() => goToTab(tab)}
+            >
+              <ListItemText primary={label} />
+              {tab === 'messages' && unreadMessages > 0 && (
+                <Badge badgeContent={unreadMessages} color="error" sx={{ mr: 1.5 }} />
+              )}
+            </ListItemButton>
+          ))}
+          <ListItemButton onClick={handleLogout}>
+            <ListItemText primary="Logout" />
+          </ListItemButton>
+        </List>
+      </Drawer>
+
+      {/* Theme toggle FAB — same persisted mode/toggleMode store the Lawyer
+          View shell and Account.tsx's settings switch both already drive,
+          not a second theme mechanism. Bottom-right is clear here since the
+          global "Report an issue" FAB (EscalationWidget) lives bottom-left. */}
+      <IconButton
+        onClick={toggleMode}
+        aria-label={mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+        sx={{
+          position: 'fixed',
+          bottom: 24,
+          right: 24,
+          zIndex: (t) => t.zIndex.speedDial,
+          bgcolor: 'background.paper',
+          border: '1px solid',
+          borderColor: 'divider',
+          boxShadow: (t) => t.shadows[6],
+          px: 2,
+          py: 1,
+          borderRadius: 999,
+          gap: 1,
+          '&:hover': { borderColor: 'primary.main', color: 'primary.dark' },
+        }}
+      >
+        {mode === 'dark' ? <LightModeOutlinedIcon sx={{ fontSize: 18 }} /> : <DarkModeOutlinedIcon sx={{ fontSize: 18 }} />}
+        <Typography variant="caption" sx={{ fontWeight: 600 }}>{mode === 'dark' ? 'Light' : 'Dark'}</Typography>
+      </IconButton>
+    </>
+  );
+}

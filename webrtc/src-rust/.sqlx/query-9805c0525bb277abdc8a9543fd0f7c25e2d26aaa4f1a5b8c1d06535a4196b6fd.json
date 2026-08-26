@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE affidavit_screening_submissions\n         SET selfie_key = COALESCE($1, selfie_key),\n             face_match_distance = COALESCE($2, face_match_distance)\n         WHERE id = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Float8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9805c0525bb277abdc8a9543fd0f7c25e2d26aaa4f1a5b8c1d06535a4196b6fd"
+}

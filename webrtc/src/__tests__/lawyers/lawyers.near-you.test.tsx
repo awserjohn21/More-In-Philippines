@@ -275,5 +275,9 @@ describe('LawyersPage — Near You section', () => {
     });
 
     expect(screen.getByText('Atty. Cruz')).toBeInTheDocument();
-  });
+    // Three sequential dropdown interactions over the full 17-lawyer directory.
+    // It runs in ~3s alone but crosses jest's 5s default under parallel load,
+    // which made it look flaky. The work is genuinely this slow, so give it room
+    // rather than thinning out what it exercises.
+  }, 20000);
 });

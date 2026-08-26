@@ -12,6 +12,9 @@ export interface CallState {
   remotePeerIds: string[];
   localPeerId: string;
   participants: Record<string, string>;
+  /** Stable Nostr identity (npub) per peer, parallel to `participants` — populated
+   * from the presence WS join payload, used to key pairwise room-chat MLS lines. */
+  participantNpubs: Record<string, string | null>;
 
   setPeers: (
     peers: Record<string, MediaConnection> |
@@ -22,5 +25,6 @@ export interface CallState {
   upsertParticipant: (peerId: string, displayName: string) => void;
   removeParticipant: (peerId: string) => void;
   clearParticipants: () => void;
+  upsertParticipantNpub: (peerId: string, npub: string | null) => void;
   reset: () => void;
 }

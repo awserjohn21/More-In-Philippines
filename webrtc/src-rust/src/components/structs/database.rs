@@ -1,4 +1,3 @@
-use crate::components::structs::auth::LawyerInfo;
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -34,21 +33,6 @@ pub struct DataInfo {
     pub lawyer_id: Option<i32>,
     /// Date when the record was created.
     pub created_at: Option<NaiveDate>,
-}
-
-/// Representation of a basic calendar slot.
-#[derive(Debug, Serialize, Deserialize)]
-pub struct CalendarSlot {
-    /// Unique identifier for the slot.
-    pub id: i32,
-    /// ID of the lawyer who owns the slot.
-    pub lawyer_id: i32,
-    /// ID of the client who booked the slot, if booked.
-    pub client_id: Option<i32>,
-    /// Start time of the slot.
-    pub start_time: DateTime<Utc>,
-    /// Status of the slot (e.g., "available", "booked").
-    pub status: String,
 }
 
 /// Detailed time slot information for lawyer availability.
@@ -87,6 +71,63 @@ pub struct LawyerTimeSlot {
     /// fallback for wallets that never expose a preimage, e.g. Wallet of Satoshi). None for
     /// calendar_events rows.
     pub payment_proof_key: Option<String>,
+}
+
+/// A booked/unavailable time slot enriched with the client's npub, so the
+/// lawyer-facing UI can resolve a display name via the same Nostr
+/// kind-0-metadata lookup used everywhere else (clients have no separate
+/// name column — npub is the only identity the backend holds for them).
+#[derive(Debug, Serialize, Deserialize)]
+pub struct LawyerTimeSlotWithClientNpub {
+    /// Unique identifier for the time slot.
+    pub id: i64,
+    /// ID of the lawyer.
+    pub lawyer_id: i64,
+    /// ID of the client, if any.
+    pub client_id: Option<i64>,
+    /// The client's Nostr public key, if the slot has a client and that user still exists.
+    pub client_npub: Option<String>,
+    /// Start time of the availability/booking.
+    pub start_time: DateTime<Utc>,
+    /// End time of the availability/booking.
+    pub end_time: DateTime<Utc>,
+    /// Current status (e.g., "unavailable", "booked").
+    pub status: String,
+    /// Optional reason for unavailability.
+    pub reason: Option<String>,
+    /// Whether the lawyer has confirmed this booking (if status='booked').
+    pub attorney_confirmed: bool,
+    pub payment_tier: Option<String>,
+    pub lightning_payment_hash: Option<String>,
+    /// S3 key for a client-submitted payment-proof screenshot (lud16_manual_confirm
+    /// fallback for wallets that never expose a preimage, e.g. Wallet of Satoshi).
+    pub payment_proof_key: Option<String>,
+}
+
+/// A client's own booking, enriched with the lawyer's npub so the client view can
+/// resolve the lawyer's display name from Nostr without a second round trip.
+///
+/// Distinct from `LawyerTimeSlotWithClientNpub`, which is the mirror image used by
+/// the lawyer's dashboard (that one carries the *client's* npub).
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ClientBookingWithLawyerNpub {
+    /// Unique identifier for the time slot.
+    pub id: i64,
+    /// ID of the lawyer this booking is with.
+    pub lawyer_id: i64,
+    /// The lawyer's Nostr public key, if that user still exists.
+    pub lawyer_npub: Option<String>,
+    /// Start time of the booking.
+    pub start_time: DateTime<Utc>,
+    /// End time of the booking.
+    pub end_time: DateTime<Utc>,
+    /// Current status (always 'booked' for this query, kept for symmetry).
+    pub status: String,
+    /// Optional reason/subject captured at booking time.
+    pub reason: Option<String>,
+    /// Whether the lawyer has confirmed this booking. False for the
+    /// lud16_manual_confirm tier until the lawyer reviews the payment proof.
+    pub attorney_confirmed: bool,
 }
 
 /// Wrapper for a lawyer's Nostr public key.
@@ -235,6 +276,14 @@ pub struct UpdatePaymentSettingsRequest {
     /// Reusable BOLT12 Lightning offer (`lno1...`), advertised alongside the BOLT11 as
     /// an alternate way for clients to pay. Non-secret. Empty string clears it.
     pub bolt12_offer: Option<String>,
+}
+
+/// Data for a lawyer updating their selected practice areas.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct UpdatePracticeAreasRequest {
+    /// Practice areas the lawyer selected, must be a subset of the predefined vocabulary
+    /// (mirrors `src/constants/practiceAreas.ts` on the frontend).
+    pub practice_areas: Vec<String>,
 }
 
 /// Data for booking a new time slot with a lawyer.

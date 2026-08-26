@@ -20,18 +20,22 @@ import { publishMetadata } from "../../../Utils/NostrUtilsMan";
 import { publishMetadataExtension } from "../../../Utils/NostrUtilsExt";
 import { showAlert } from "../../../Utils/AlertContext";
 import { extractApiError } from "../../../Utils/apiClient";
+import AuthPageShell from "../../../Auth/AuthPageShell";
 
 type Phase = "intro" | "details" | "keys";
 type KeyPhase = "idle" | "generating" | "complete";
 
 const requirements = [
     {
-        icon: <BadgeIcon sx={{ fontSize: 28, color: "#1565c0" }} />,
-        bg: "#e3f2fd",
+        icon: <BadgeIcon sx={{ fontSize: 28, color: "primary.dark" }} />,
+        bg: "primary.light",
         label: "Name, Country & Address",
         detail: "Your legal name, country of practice, and address — used to route you to the right verification path.",
     },
 ];
+
+const authButtonSx = { borderRadius: 5, textTransform: "uppercase", letterSpacing: "0.08em", fontWeight: 700 };
+const authTitleSx = { fontFamily: '"Cormorant Garamond", serif', fontSize: "2rem", color: "text.primary", mb: 0.5 };
 
 /**
  * Lawyer Sign Up — the entire signup flow. Captures name, country, and address,
@@ -156,7 +160,6 @@ const AccountCreation = () => {
             // held in this component's own local state below).
             clearAffidavitData();
             clearIdData();
-
             setNpub(newNpub);
             setNsec(newNsec);
             setGenProgress(100);
@@ -172,191 +175,183 @@ const AccountCreation = () => {
     // ── Phase: Intro ──────────────────────────────────────────────────────────────
     if (phase === "intro") {
         return (
-            <Box sx={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", bgcolor: "grey.50", px: 2 }}>
-                <Box sx={{ width: "100%", maxWidth: 460, bgcolor: "white", borderRadius: 3, border: "1px solid", borderColor: "divider", p: { xs: 3, sm: 4 }, boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }}>
-                    <Typography variant="h5" gutterBottom sx={{ fontWeight: 700 }}>
-                        Lawyer Signup
-                    </Typography>
-                    <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-                        Before you begin, make sure you have the following ready.
-                    </Typography>
+            <AuthPageShell maxWidth={480}>
+                <Typography sx={authTitleSx}>Lawyer Signup</Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
+                    Before you begin, make sure you have the following ready.
+                </Typography>
 
-                    <Stack spacing={2} sx={{ mb: 4 }}>
-                        {requirements.map(({ icon, bg, label, detail }) => (
-                            <Box key={label} sx={{ display: "flex", alignItems: "flex-start", gap: 2 }}>
-                                <Box sx={{ width: 52, height: 52, borderRadius: 2, bgcolor: bg, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                                    {icon}
-                                </Box>
-                                <Box>
-                                    <Typography variant="body2" sx={{ fontWeight: 600 }}>{label}</Typography>
-                                    <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.5 }}>{detail}</Typography>
-                                </Box>
+                <Stack spacing={2} sx={{ mb: 4 }}>
+                    {requirements.map(({ icon, bg, label, detail }) => (
+                        <Box key={label} sx={{ display: "flex", alignItems: "flex-start", gap: 2 }}>
+                            <Box sx={{ width: 52, height: 52, borderRadius: 2, bgcolor: bg, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                                {icon}
                             </Box>
-                        ))}
-                    </Stack>
+                            <Box>
+                                <Typography variant="body2" sx={{ fontWeight: 600 }}>{label}</Typography>
+                                <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.5 }}>{detail}</Typography>
+                            </Box>
+                        </Box>
+                    ))}
+                </Stack>
 
-                    <Button variant="contained" fullWidth size="large" onClick={() => setPhase("details")} sx={{ borderRadius: 2, textTransform: "none", fontWeight: 600, mb: 2 }}>
-                        I'm ready — Start
-                    </Button>
+                <Button variant="contained" fullWidth onClick={() => setPhase("details")} sx={{ ...authButtonSx, mb: 2 }}>
+                    I'm ready — Start
+                </Button>
 
-                    <Divider sx={{ mb: 2 }} />
+                <Divider sx={{ mb: 2 }} />
 
-                    <Typography variant="caption" color="text.secondary">
-                        Already have an account?{" "}
-                        <Link to="/admin" style={{ color: "inherit" }}>Log in</Link>
-                    </Typography>
+                <Box sx={{ textAlign: "center" }}>
+                    <Link to="/admin" style={{ color: "inherit", textDecoration: "none" }}>
+                        <Typography variant="body2" color="text.secondary">Already have an account? Log in</Typography>
+                    </Link>
                 </Box>
-            </Box>
+            </AuthPageShell>
         );
     }
 
     // ── Phase: Details (name, country, address) ──────────────────────────────────
     if (phase === "details") {
         return (
-            <Box sx={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", bgcolor: "grey.50", px: 2 }}>
-                <Box sx={{ width: "100%", maxWidth: 460, bgcolor: "white", borderRadius: 3, border: "1px solid", borderColor: "divider", p: { xs: 3, sm: 4 }, boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }}>
-                    <LinearProgress variant="determinate" value={50} sx={{ mb: 3, borderRadius: 1 }} />
+            <AuthPageShell maxWidth={480}>
+                <LinearProgress variant="determinate" value={50} sx={{ mb: 3, borderRadius: 1 }} />
 
-                    <Typography variant="h5" sx={{ fontWeight: 700, mb: 0.5 }}>Tell us about yourself</Typography>
-                    <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-                        This autofills your affidavit later, so you won't need to enter it twice.
-                    </Typography>
+                <Typography sx={authTitleSx}>Tell us about yourself</Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
+                    This autofills your affidavit later, so you won't need to enter it twice.
+                </Typography>
 
-                    <Stack spacing={2}>
-                        <TextField
-                            label="Full name"
-                            size="small"
-                            fullWidth
-                            value={formData.fullName}
-                            onChange={(e) => setFormData("fullName", e.target.value)}
-                        />
-
-                        <Autocomplete<CountryOption>
-                            options={COUNTRIES}
-                            value={COUNTRIES.find(c => c.label === formData.country) ?? null}
-                            onChange={(_, val) => setFormData("country", val?.label ?? "")}
-                            getOptionLabel={(opt) => opt.label}
-                            isOptionEqualToValue={(opt, val) => opt.label === val.label}
-                            renderOption={(props, opt) => (
-                                <li {...props} key={opt.label}>
-                                    <span style={{ marginRight: 8, fontSize: "1.2em" }}>{opt.flag}</span>
-                                    {opt.label}
-                                </li>
-                            )}
-                            renderInput={(params) => <TextField {...params} label="Country" size="small" fullWidth />}
-                        />
-
-                        <TextField
-                            label="Address"
-                            size="small"
-                            fullWidth
-                            value={formData.address}
-                            onChange={(e) => setFormData("address", e.target.value)}
-                        />
-                    </Stack>
-
-                    <Button
+                <Stack spacing={2}>
+                    <TextField
+                        label="Full name"
+                        size="small"
                         fullWidth
-                        variant="contained"
-                        size="large"
-                        disabled={!detailsValid}
-                        onClick={() => setPhase("keys")}
-                        sx={{ mt: 3, textTransform: "none", fontWeight: 600, borderRadius: 2 }}
-                    >
-                        Continue
-                    </Button>
-                </Box>
-            </Box>
+                        value={formData.fullName}
+                        onChange={(e) => setFormData("fullName", e.target.value)}
+                    />
+
+                    <Autocomplete<CountryOption>
+                        options={COUNTRIES}
+                        value={COUNTRIES.find(c => c.label === formData.country) ?? null}
+                        onChange={(_, val) => setFormData("country", val?.label ?? "")}
+                        getOptionLabel={(opt) => opt.label}
+                        isOptionEqualToValue={(opt, val) => opt.label === val.label}
+                        renderOption={(props, opt) => (
+                            <li {...props} key={opt.label}>
+                                <span style={{ marginRight: 8, fontSize: "1.2em" }}>{opt.flag}</span>
+                                {opt.label}
+                            </li>
+                        )}
+                        renderInput={(params) => <TextField {...params} label="Country" size="small" fullWidth />}
+                    />
+
+                    <TextField
+                        label="Address"
+                        size="small"
+                        fullWidth
+                        value={formData.address}
+                        onChange={(e) => setFormData("address", e.target.value)}
+                    />
+                </Stack>
+
+                <Button
+                    fullWidth
+                    variant="contained"
+                    disabled={!detailsValid}
+                    onClick={() => setPhase("keys")}
+                    sx={{ ...authButtonSx, mt: 3 }}
+                >
+                    Continue
+                </Button>
+            </AuthPageShell>
         );
     }
 
     // ── Phase: Keys (idle / generating / complete) ───────────────────────────────
     return (
-        <Box sx={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", bgcolor: "grey.50", p: 2 }}>
-            <Box sx={{ width: "100%", maxWidth: 500, bgcolor: "white", borderRadius: 3, border: "1px solid", borderColor: "divider", p: { xs: 3, sm: 4 }, boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }}>
-                <LinearProgress variant="determinate" value={100} sx={{ mb: 3, borderRadius: 1 }} />
+        <AuthPageShell maxWidth={500}>
+            <LinearProgress variant="determinate" value={100} sx={{ mb: 3, borderRadius: 1 }} />
 
-                {keyPhase === "idle" && (
-                    <Stack spacing={3} sx={{ alignItems: "center" }}>
-                        <Box sx={{ width: 72, height: 72, borderRadius: "50%", bgcolor: "#e3f2fd", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                            <VpnKeyIcon sx={{ fontSize: 36, color: "#1565c0" }} />
-                        </Box>
-                        <Box sx={{ textAlign: "center" }}>
-                            <Typography variant="h5" sx={{ fontWeight: 600, mb: 0.75 }}>
-                                {hasPendingKey ? "Register Your Key" : "Generate Your Keys"}
-                            </Typography>
-                            <Typography variant="body2" color="text.secondary">
-                                {hasPendingKey
-                                    ? "The key you signed in with isn't registered yet — we'll create your lawyer account with it."
-                                    : "MIL - Online uses Nostr — a decentralized protocol. Your keys are generated locally and never stored on our servers."}
-                            </Typography>
-                        </Box>
-                        <Button fullWidth variant="contained" size="large" onClick={handleSignup} sx={{ textTransform: "none", fontWeight: 600, borderRadius: 2 }}>
-                            {hasPendingKey ? "Register" : "Generate Keys"}
-                        </Button>
-                    </Stack>
-                )}
-
-                {keyPhase === "generating" && (
-                    <Box sx={{ py: 6, display: "flex", flexDirection: "column", gap: 2 }}>
-                        <Typography variant="body1" sx={{ fontWeight: 500 }}>{genLabel}</Typography>
-                        <LinearProgress variant="determinate" value={genProgress} sx={{ height: 8, borderRadius: 1 }} />
-                        <Typography variant="body2" color="text.secondary">This may take a moment.</Typography>
+            {keyPhase === "idle" && (
+                <Stack spacing={3} sx={{ alignItems: "center" }}>
+                    <Box sx={{ width: 72, height: 72, borderRadius: "50%", bgcolor: "primary.light", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                        <VpnKeyIcon sx={{ fontSize: 36, color: "primary.dark" }} />
                     </Box>
-                )}
+                    <Box sx={{ textAlign: "center" }}>
+                        <Typography sx={{ ...authTitleSx, mb: 0.75 }}>
+                            {hasPendingKey ? "Register Your Key" : "Generate Your Keys"}
+                        </Typography>
+                        <Typography variant="body2" color="text.secondary">
+                            {hasPendingKey
+                                ? "The key you signed in with isn't registered yet — we'll create your lawyer account with it."
+                                : "MIL - Online uses Nostr — a decentralized protocol. Your keys are generated locally and never stored on our servers."}
+                        </Typography>
+                    </Box>
+                    <Button fullWidth variant="contained" onClick={handleSignup} sx={authButtonSx}>
+                        {hasPendingKey ? "Register" : "Generate Keys"}
+                    </Button>
+                </Stack>
+            )}
 
-                {keyPhase === "complete" && (
-                    <Stack spacing={2.5}>
-                        <Alert severity="success" icon={<CheckCircleIcon />}>
-                            <AlertTitle>Account Created</AlertTitle>
-                            Save your keys above — you'll need them to log back in.
-                        </Alert>
+            {keyPhase === "generating" && (
+                <Box sx={{ py: 6, display: "flex", flexDirection: "column", gap: 2 }}>
+                    <Typography variant="body1" sx={{ fontWeight: 500 }}>{genLabel}</Typography>
+                    <LinearProgress variant="determinate" value={genProgress} sx={{ height: 8, borderRadius: 1 }} />
+                    <Typography variant="body2" color="text.secondary">This may take a moment.</Typography>
+                </Box>
+            )}
 
+            {keyPhase === "complete" && (
+                <Stack spacing={2.5}>
+                    <Alert severity="success" icon={<CheckCircleIcon />}>
+                        <AlertTitle>Account Created</AlertTitle>
+                        Save your keys above — you'll need them to log back in.
+                    </Alert>
+
+                    <Box>
+                        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5 }}>
+                            Your Public Key (npub)
+                        </Typography>
+                        <Box sx={{ display: "flex", gap: 1 }}>
+                            <TextField value={npub} size="small" fullWidth slotProps={{ input: { readOnly: true, style: { fontFamily: "monospace", fontSize: "0.78rem" } } }} />
+                            <IconButton onClick={() => copyToClipboard(npub)} size="small" sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1, px: 1.5, flexShrink: 0 }}>
+                                <ContentCopyIcon fontSize="small" />
+                            </IconButton>
+                        </Box>
+                    </Box>
+
+                    {nsec ? (
                         <Box>
                             <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5 }}>
-                                Your Public Key (npub)
+                                Your Private Key (nsec)
                             </Typography>
                             <Box sx={{ display: "flex", gap: 1 }}>
-                                <TextField value={npub} size="small" fullWidth slotProps={{ input: { readOnly: true, style: { fontFamily: "monospace", fontSize: "0.78rem" } } }} />
-                                <IconButton onClick={() => copyToClipboard(npub)} size="small" sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1, px: 1.5, flexShrink: 0 }}>
+                                <TextField value={nsec} type={showNsec ? "text" : "password"} size="small" fullWidth slotProps={{ input: { readOnly: true, style: { fontFamily: "monospace", fontSize: "0.78rem" } } }} />
+                                <IconButton onClick={() => setShowNsec(!showNsec)} size="small" sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1, px: 1.5, flexShrink: 0 }}>
+                                    {showNsec ? <VisibilityOffIcon fontSize="small" /> : <VisibilityIcon fontSize="small" />}
+                                </IconButton>
+                                <IconButton onClick={() => copyToClipboard(nsec)} size="small" sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1, px: 1.5, flexShrink: 0 }}>
                                     <ContentCopyIcon fontSize="small" />
                                 </IconButton>
                             </Box>
+                            <Alert severity="error" sx={{ mt: 1 }}>
+                                Save your nsec somewhere safe. It cannot be recovered if lost.
+                            </Alert>
                         </Box>
+                    ) : (
+                        <Typography variant="body2" color="text.secondary">
+                            Your private key stays in your Nostr extension — it was never shared with this page.
+                        </Typography>
+                    )}
 
-                        {nsec ? (
-                            <Box>
-                                <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5 }}>
-                                    Your Private Key (nsec)
-                                </Typography>
-                                <Box sx={{ display: "flex", gap: 1 }}>
-                                    <TextField value={nsec} type={showNsec ? "text" : "password"} size="small" fullWidth slotProps={{ input: { readOnly: true, style: { fontFamily: "monospace", fontSize: "0.78rem" } } }} />
-                                    <IconButton onClick={() => setShowNsec(!showNsec)} size="small" sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1, px: 1.5, flexShrink: 0 }}>
-                                        {showNsec ? <VisibilityOffIcon fontSize="small" /> : <VisibilityIcon fontSize="small" />}
-                                    </IconButton>
-                                    <IconButton onClick={() => copyToClipboard(nsec)} size="small" sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1, px: 1.5, flexShrink: 0 }}>
-                                        <ContentCopyIcon fontSize="small" />
-                                    </IconButton>
-                                </Box>
-                                <Alert severity="error" sx={{ mt: 1 }}>
-                                    Save your nsec somewhere safe. It cannot be recovered if lost.
-                                </Alert>
-                            </Box>
-                        ) : (
-                            <Typography variant="body2" color="text.secondary">
-                                Your private key stays in your Nostr extension — it was never shared with this page.
-                            </Typography>
-                        )}
+                    <Divider />
 
-                        <Divider />
-
-                        <Button fullWidth variant="contained" component={Link} to="/admin" sx={{ textTransform: "none", fontWeight: 600 }}>
-                            Go to Login
-                        </Button>
-                    </Stack>
-                )}
-            </Box>
-        </Box>
+                    <Button fullWidth variant="contained" component={Link} to="/admin" sx={authButtonSx}>
+                        Go to Login
+                    </Button>
+                </Stack>
+            )}
+        </AuthPageShell>
     );
 };
 

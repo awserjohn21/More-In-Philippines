@@ -1,0 +1,128 @@
+/**
+ * mlsInboxShared tests — the shared per-user relay inbox that fixes the
+ * cross-talk / duplicate-processing bug found while planning the room-chat
+ * MLS migration: `mlsTransport.openInbox` has no concept of "which
+ * conversation" a message belongs to, so opening several conversations
+ * concurrently (exactly what pairwise room-chat fan-out does) previously
+ * meant N independent inboxes each re-decrypting every group's messages.
+ *
+ * `mlsTransport` is mocked here so these tests control exactly what the
+ * "real" relay inbox delivers, and assert mlsInboxShared's routing/lifecycle
+ * on top of it.
+ */
+jest.mock("../../components/Utils/mlsTransport", () => ({
+	openInbox: jest.fn(),
+}));
+
+import { getSharedInbox, resetSharedInbox } from "../../components/Utils/mlsInboxShared";
+import { openInbox } from "../../components/Utils/mlsTransport";
+import type { MlsSession, MlsGroupInfo } from "../../components/Utils/mlsEngine";
+import type { InboxHandlers } from "../../components/Utils/mlsTransport";
+
+const makeSession = (groups: MlsGroupInfo[]): MlsSession => ({
+	publicKeyHex: jest.fn(async () => "own"),
+	createKeyPackage: jest.fn(async () => "{}"),
+	createGroup: jest.fn(),
+	joinGroup: jest.fn(),
+	createMessage: jest.fn(),
+	processMessage: jest.fn(),
+	getGroups: jest.fn(async () => groups),
+	getMessages: jest.fn(async () => []),
+	exportSnapshot: jest.fn(async () => ""),
+});
+
+let capturedHandlers: Required<InboxHandlers>;
+const fakeRefresh = jest.fn(async () => {});
+const fakeClose = jest.fn();
+
+beforeEach(() => {
+	// Order matters: resetSharedInbox() tears down the PREVIOUS test's entry
+	// (most tests never explicitly unregister), which calls the previous
+	// test's mocked `close()` — clearAllMocks() must run after that, not
+	// before, or this cleanup call itself contaminates the next test's count.
+	resetSharedInbox();
+	jest.clearAllMocks();
+	(openInbox as jest.Mock).mockImplementation((...args: unknown[]) => {
+		capturedHandlers = args[4] as Required<InboxHandlers>;
+		return { refresh: fakeRefresh, close: fakeClose };
+	});
+});
+
+test("opens the real inbox exactly once for one identity, no matter how many conversations register", () => {
+	const session = makeSession([]);
+	const a = getSharedInbox(session, "own", new Uint8Array(), ["wss://r"]);
+	const b = getSharedInbox(session, "own", new Uint8Array(), ["wss://r"]);
+	a.registerGroupListener("g1", {});
+	b.registerGroupListener("g2", {});
+	expect(openInbox).toHaveBeenCalledTimes(1);
+});
+
+test("a different identity gets its own real inbox", () => {
+	const session = makeSession([]);
+	getSharedInbox(session, "own-a", new Uint8Array(), ["wss://r"]);
+	getSharedInbox(session, "own-b", new Uint8Array(), ["wss://r"]);
+	expect(openInbox).toHaveBeenCalledTimes(2);
+});
+
+test("routes an incoming message only to the listener for its own group — no cross-talk", async () => {
+	const session = makeSession([
+		{ mlsGroupId: "mls-a", nostrGroupId: "nostr-a", name: "", memberPubkeys: [] },
+		{ mlsGroupId: "mls-b", nostrGroupId: "nostr-b", name: "", memberPubkeys: [] },
+	]);
+	const shared = getSharedInbox(session, "own", new Uint8Array(), ["wss://r"]);
+	const onMessageA = jest.fn();
+	const onMessageB = jest.fn();
+	shared.registerGroupListener("mls-a", { onMessage: onMessageA });
+	shared.registerGroupListener("mls-b", { onMessage: onMessageB });
+	await shared.refresh(); // builds the nostrGroupId -> mlsGroupId map
+
+	const msg = { id: "e1", sender: "peer", content: "hi", createdAt: 1 };
+	capturedHandlers.onMessage(msg, "nostr-a");
+
+	expect(onMessageA).toHaveBeenCalledWith(msg);
+	expect(onMessageB).not.toHaveBeenCalled();
+});
+
+test("drops a message for a group with no registered listener instead of throwing", async () => {
+	const session = makeSession([{ mlsGroupId: "mls-a", nostrGroupId: "nostr-a", name: "", memberPubkeys: [] }]);
+	const shared = getSharedInbox(session, "own", new Uint8Array(), ["wss://r"]);
+	await shared.refresh();
+	expect(() =>
+		capturedHandlers.onMessage({ id: "e1", sender: "p", content: "x", createdAt: 1 }, "nostr-a"),
+	).not.toThrow();
+});
+
+test("broadcasts onGroupJoined to every registered welcome listener", () => {
+	const session = makeSession([]);
+	const shared = getSharedInbox(session, "own", new Uint8Array(), ["wss://r"]);
+	const l1 = jest.fn();
+	const l2 = jest.fn();
+	shared.registerWelcomeListener({ onGroupJoined: l1 });
+	shared.registerWelcomeListener({ onGroupJoined: l2 });
+	capturedHandlers.onGroupJoined({ mlsGroupId: "g1" });
+	expect(l1).toHaveBeenCalledWith({ mlsGroupId: "g1" });
+	expect(l2).toHaveBeenCalledWith({ mlsGroupId: "g1" });
+});
+
+test("closes the real inbox only once every listener (group + welcome) has unregistered", () => {
+	const session = makeSession([]);
+	const shared = getSharedInbox(session, "own", new Uint8Array(), ["wss://r"]);
+	const unregisterGroup = shared.registerGroupListener("g1", {});
+	const unregisterWelcome = shared.registerWelcomeListener({});
+	unregisterGroup();
+	expect(fakeClose).not.toHaveBeenCalled();
+	unregisterWelcome();
+	expect(fakeClose).toHaveBeenCalledTimes(1);
+});
+
+test("unregistering the same listener twice is a no-op (doesn't double-decrement the refcount)", () => {
+	const session = makeSession([]);
+	const shared = getSharedInbox(session, "own", new Uint8Array(), ["wss://r"]);
+	const unregisterA = shared.registerGroupListener("g1", {});
+	const unregisterB = shared.registerWelcomeListener({});
+	unregisterA();
+	unregisterA(); // double-call must not under-count refCount and close early
+	expect(fakeClose).not.toHaveBeenCalled();
+	unregisterB();
+	expect(fakeClose).toHaveBeenCalledTimes(1);
+});

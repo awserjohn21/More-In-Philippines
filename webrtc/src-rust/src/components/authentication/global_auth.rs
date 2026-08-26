@@ -60,7 +60,7 @@ pub async fn register_user(
         DO UPDATE SET
             is_lawyer = users.is_lawyer OR EXCLUDED.is_lawyer,
             approval_status = CASE
-                WHEN NOT users.is_lawyer AND EXCLUDED.is_lawyer THEN 'pending'
+                WHEN EXCLUDED.is_lawyer THEN 'pending'
                 ELSE users.approval_status
             END,
             profile_pic_url = COALESCE(EXCLUDED.profile_pic_url, users.profile_pic_url),
@@ -155,8 +155,8 @@ pub fn create_jwt(
 
     let claims = Claims {
         sub: npub,
-        user_id: user_id,
-        role: role,
+        user_id,
+        role,
         token_type: token_type_label.to_string(),
         jti: match token_type_label {
             "access" => None,
@@ -209,6 +209,13 @@ pub async fn get_challenge(
     let challenge_keys: Vec<String> = challenges.keys().cloned().collect();
     drop(challenges);
 
+    // Tracked separately from `challenges` so the sweeper can purge abandoned entries
+    // (a npub that requests a challenge and never verifies) without verify-side code
+    // needing to know this map exists — see the login-challenge DoS write-up.
+    let mut created_at = store.created_at.lock().unwrap();
+    created_at.insert(query.npub.clone(), Utc::now());
+    drop(created_at);
+
     info!(
         npub = %query.npub,
         challenge_len = challenge.len(),
@@ -248,7 +255,7 @@ pub fn verify_signature(event: &NostrEventPayload, sig_hex: &str) -> bool {
     .to_string();
 
     let hash = Sha256::digest(serialized.as_bytes());
-    let hash_hex = hex::encode(&hash);
+    let hash_hex = hex::encode(hash);
 
     debug!(pubkey = %event.pubkey, hash = %hash_hex, "[NOSTR] verification payload prepared");
 
@@ -941,6 +948,19 @@ pub async fn issue_token(
     )
     .execute(pool)
     .await?;
+
+    // Login-activity stamp, used by the inactive-account cleanup tool. Best-effort:
+    // a failure here must not fail an otherwise successful login (§7.1) -- matches
+    // lawyer_auth.rs::promote_user's log-and-continue on create_room_for_user.
+    if let Err(e) = sqlx::query!(
+        "UPDATE users SET last_login_at = NOW() WHERE id = $1",
+        user.id
+    )
+    .execute(pool)
+    .await
+    {
+        tracing::warn!(user_id = user.id, error = %e, "failed to stamp last_login_at");
+    }
 
     Ok((access_token, refresh_token))
 }

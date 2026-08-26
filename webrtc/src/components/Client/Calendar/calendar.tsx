@@ -2,11 +2,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useParams, useLocation, useNavigate } from "react-router-dom";
 import {
   format,
-  parseISO,
-  setHours,
-  setMinutes,
   startOfDay,
-  endOfDay,
   isBefore,
 } from "date-fns";
 import axios from "axios";
@@ -15,7 +11,7 @@ import styles from "./Calendar.module.css";
 import type { UnavailableSlotsWithNpub, UnavailableSlot } from "./NostrCalendar";
 import { fetchLawyerNostrCalendarEvents } from "./NostrCalendar";
 import PaymentModal from "./PaymentModal";
-import { readPendingPayment, clearPendingPayment, isPendingPaymentStale, type PendingPayment } from "./pendingPayment";
+import { readPendingPayment, clearPendingPayment, isPendingPaymentStale, isLightningResumable, type PendingPayment } from "./pendingPayment";
 import { notifyLawyer, bookingDmBody } from "./notifyLawyer";
 import { useChat } from "../../../hooks/useChat";
 import type { ChatAttachment } from "../../Utils/chatSocket";
@@ -28,9 +24,13 @@ import OnchainPaymentModal from "./OnchainPaymentModal";
 import { showAlert } from "../../Utils/AlertContext";
 import AppCalendar from "../../Calendar/AppCalendar";
 import { unavailableSlotToEvent } from "../../Calendar/types";
-import { isHoliday } from "../../Calendar/holidays";
 import { detectUserCountry, toRealUtcDate } from "../../Calendar/timezone";
 import { useHolidays } from "../../Calendar/useHolidays";
+import {
+  isDayCompletelyUnavailable as isDayCompletelyUnavailableShared,
+  getAvailableSlotsForDate as getAvailableSlotsForDateShared,
+  getAvailabilityIndicator as getAvailabilityIndicatorShared,
+} from "./bookingAvailability";
 import {
   Box,
   Typography,
@@ -270,12 +270,12 @@ export default function Calendar() {
       return taken;
     };
 
-    // Screenshot-proof sub-path: nothing ever sets invoices.paid for this (no preimage was
-    // submitted), so check-payment would never resolve true. Book directly instead of
-    // polling a dead end — the lawyer's own Confirm/Decline is the real gate here, and the
-    // client can watch that from their booking list (this quiet path never reopens the
-    // in-modal progress bar).
-    if (rec.method === "lightning" && rec.paymentTier === "lud16_manual_confirm" && rec.paymentProofKey) {
+    // Screenshot-proof sub-path (lud16_manual_confirm, or a zap payment proved via the
+    // same upload UI): nothing ever sets invoices.paid for these — check-payment would
+    // never resolve true. Book directly instead of polling a dead end — the lawyer's own
+    // Confirm/Decline is the real gate here, and the client can watch that from their
+    // booking list (this quiet path never reopens the in-modal progress bar).
+    if (rec.method === "lightning" && rec.paymentProofKey) {
       const taken = await bookNow();
       showAlert(
         taken
@@ -323,11 +323,18 @@ export default function Calendar() {
     // away a payment that settled while the user was away either.
     if (isPendingPaymentStale(rec)) { void settleQuietly(rec); return; }
 
-    // Lightning can't be resumed visually (5-min TTL, no bolt11 endpoint) — settle silently.
-    if (rec.method === "lightning") { void settleQuietly(rec); return; }
+    // Any lightning record with a cached invoice reopens the modal, same as onchain —
+    // even bolt11/bolt12/nip57_zap_verify, which can resolve on their own via the
+    // check-payment poll: dropping the record here instead would leave the DB-side hold
+    // intact but no UI left to finish paying, or to manually re-check a BOLT12-offer
+    // match, for the rest of the 30-minute hold. Only records with no cached invoice at
+    // all (nothing to render) fall through to the quiet settle-and-drop path.
+    if (rec.method === "lightning" && !isLightningResumable(rec)) {
+      void settleQuietly(rec); return;
+    }
 
-    // Anything that isn't a real, resumable on-chain payment for a real slot is junk.
-    if (rec.method !== "onchain" || (!rec.isHire && !rec.slotStartISO)) {
+    // Anything that isn't a real, resumable payment for a real slot is junk.
+    if ((rec.method !== "onchain" && rec.method !== "lightning") || (!rec.isHire && !rec.slotStartISO)) {
       clearPendingPayment(lawyerId);
       return;
     }
@@ -373,75 +380,17 @@ export default function Calendar() {
   const [showOnchainModal, setShowOnchainModal] = useState(false);
 
   // ---------------------- helpers ----------------------
-  const generateDayTimeSlots = (date: Date): TimeSlot[] => {
-    const slots: TimeSlot[] = [];
-    const hours = [
-      { start: 8, end: 9 },
-      { start: 9, startMin: 30, end: 10, endMin: 30 },
-      { start: 11, end: 12 },
-      { start: 12, startMin: 30, end: 13, endMin: 30 },
-      { start: 14, end: 15 },
-      { start: 15, startMin: 30, end: 16, endMin: 30 },
-    ];
+  // Real availability logic lives in bookingAvailability.ts (shared with the new
+  // Dashboard BookingModal) — these are thin wrappers binding the page's current
+  // unavailableSlots/holidays state, so every call site below is unchanged.
+  const isDayCompletelyUnavailable = (date: Date): boolean =>
+    isDayCompletelyUnavailableShared(date, unavailableSlots, holidays);
 
-    hours.forEach((slot, index) => {
-      const startTime = setMinutes(setHours(new Date(date), slot.start), slot.startMin || 0);
-      const endTime = setMinutes(setHours(new Date(date), slot.end), slot.endMin || 0);
+  const getAvailableSlotsForDate = (date: Date): TimeSlot[] =>
+    getAvailableSlotsForDateShared(date, unavailableSlots, holidays);
 
-      const formatTime = (d: Date) => {
-        const h = d.getHours();
-        const m = d.getMinutes();
-        const period = h >= 12 ? "PM" : "AM";
-        const hour12 = h > 12 ? h - 12 : h === 0 ? 12 : h;
-        return m > 0 ? `${hour12}:${m.toString().padStart(2, "0")} ${period}` : `${hour12} ${period}`;
-      };
-
-      slots.push({
-        id: `slot-${format(date, "yyyyMMdd")}-${index}`,
-        startTime,
-        endTime,
-        display: `${formatTime(startTime)} – ${formatTime(endTime)}`,
-        available: true,
-      });
-    });
-
-    return slots;
-  };
-
-  const isSlotUnavailable = (slotStart: Date, slotEnd: Date): boolean => {
-    return unavailableSlots.some((unavailable) => {
-      const unavailableStart = parseISO(unavailable.start_time);
-      const unavailableEnd = parseISO(unavailable.end_time);
-      return slotStart < unavailableEnd && slotEnd > unavailableStart;
-    });
-  };
-
-  const isDayCompletelyUnavailable = (date: Date): boolean => {
-    // Public holidays are treated as fully unavailable, blocking booking for the whole day.
-    if (isHoliday(date, holidays)) return true;
-
-    const dayStart = startOfDay(date);
-    const dayEnd = endOfDay(date);
-    return unavailableSlots.some((unavailable) => {
-      const unavailableStart = parseISO(unavailable.start_time);
-      const unavailableEnd = parseISO(unavailable.end_time);
-      return unavailableStart <= dayStart && unavailableEnd >= dayEnd;
-    });
-  };
-
-  const getAvailableSlotsForDate = (date: Date): TimeSlot[] => {
-    if (isDayCompletelyUnavailable(date)) return [];
-    const allSlots = generateDayTimeSlots(date);
-    return allSlots.filter((slot) => !isSlotUnavailable(slot.startTime, slot.endTime));
-  };
-
-  const getAvailabilityIndicator = (date: Date): "green" | "yellow" | "red" => {
-    if (isDayCompletelyUnavailable(date)) return "red";
-    const availableSlots = getAvailableSlotsForDate(date);
-    if (availableSlots.length === 0) return "red";
-    if (availableSlots.length <= 2) return "yellow";
-    return "green";
-  };
+  const getAvailabilityIndicator = (date: Date): "green" | "yellow" | "red" =>
+    getAvailabilityIndicatorShared(date, unavailableSlots, holidays);
 
     /** A live, resumable on-chain payment for exactly this slot — else null. */
   const findResumableFor = (start: Date, end: Date): PendingPayment | null => {

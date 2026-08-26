@@ -4,6 +4,14 @@ import { MemoryRouter } from 'react-router-dom';
 
 import AccountCreation from '../../components/Admin/Auth/signup/accountCreation';
 import { useAffidavitState, useIdState } from '../../components/States/AuthStates';
+import { publishMetadata } from '../../components/Utils/NostrUtilsMan';
+
+// Every test here drives the full details phase through userEvent (typing plus an
+// MUI Autocomplete selection), which runs comfortably under a second in isolation
+// but crosses jest's 5s default when the suite runs in parallel with the rest.
+// Same genuine-timeout-not-flake situation already diagnosed for lawyers.near-you;
+// raising it here rather than globally keeps a real hang elsewhere still visible.
+jest.setTimeout(20000);
 
 jest.mock('../../components/Utils/apiClient', () => ({
   __esModule: true,
@@ -88,7 +96,8 @@ describe('AccountCreation — details phase', () => {
     useAffidavitState.setState({
       formData: {
         npub: '', submissionId: null, fullName: '', country: '', address: '',
-        idCardImage: '', lawyerRegistryWebsite: '', generatedPdfBlob: null, uploadedAffidavit: '',
+        idCardImage: '', lawyerRegistryWebsite: '', verifiedRegistryUrl: '',
+        generatedPdfBlob: null, uploadedAffidavit: '', affidavitKey: '', idCardKey: '',
       },
     });
     useIdState.setState({ formData: { id: '', liveCheckPhoto: '' } });
@@ -120,7 +129,8 @@ describe('AccountCreation — key generation and terminal screen', () => {
     useAffidavitState.setState({
       formData: {
         npub: '', submissionId: null, fullName: '', country: '', address: '',
-        idCardImage: '', lawyerRegistryWebsite: '', generatedPdfBlob: null, uploadedAffidavit: '',
+        idCardImage: '', lawyerRegistryWebsite: '', verifiedRegistryUrl: '',
+        generatedPdfBlob: null, uploadedAffidavit: '', affidavitKey: '', idCardKey: '',
       },
     });
     useIdState.setState({ formData: { id: '', liveCheckPhoto: '' } });
@@ -157,5 +167,50 @@ describe('AccountCreation — key generation and terminal screen', () => {
 
     expect(useAffidavitState.getState().formData.fullName).toBe('');
     expect(useIdState.getState().formData.id).toBe('');
+  });
+
+  it('passes geohash/label through to publishMetadata when geocoding succeeds', async () => {
+    mockedAxiosPost.mockImplementation((url: string) => {
+      if (url === 'http://localhost:6969/api/geocode') {
+        return Promise.resolve({ data: { geohash: 'abc123', label: { country: 'Japan' } } });
+      }
+      return Promise.resolve({ data: {} });
+    });
+
+    await fillAllDetails('Japan');
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await screen.findByText('Generate Your Keys');
+    await userEvent.click(screen.getByRole('button', { name: 'Generate Keys' }));
+    await screen.findByRole('link', { name: 'Go to Login' });
+
+    expect(publishMetadata).toHaveBeenCalledWith(
+      'nsec1fake',
+      expect.objectContaining({ geohash: 'abc123', label: { country: 'Japan' } })
+    );
+  });
+
+  it('still completes signup and publishes metadata when geocoding fails', async () => {
+    mockedAxiosPost.mockImplementation((url: string) => {
+      if (url === 'http://localhost:6969/api/geocode') {
+        return Promise.reject(new Error('geocode failed'));
+      }
+      return Promise.resolve({ data: {} });
+    });
+
+    await fillAllDetails('Japan');
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await screen.findByText('Generate Your Keys');
+    await userEvent.click(screen.getByRole('button', { name: 'Generate Keys' }));
+
+    // Proves the swallowed geocode rejection never reached the outer catch — the
+    // terminal screen still renders instead of falling back to keyPhase "idle".
+    const loginLink = await screen.findByRole('link', { name: 'Go to Login' });
+    expect(loginLink).toHaveAttribute('href', '/admin');
+
+    // Proves the profile itself still publishes despite the geocode failure.
+    expect(publishMetadata).toHaveBeenCalledWith(
+      'nsec1fake',
+      expect.objectContaining({ geohash: undefined })
+    );
   });
 });

@@ -4,6 +4,7 @@ use tracing::error;
 
 use crate::components::api::aws::presign_document_key;
 use crate::components::errors::ApiError;
+use crate::components::services::storage;
 use crate::components::structs::screening::ScreeningSubmission;
 
 /// List item returned by GET /api/superadmin/screenings — includes the assigned
@@ -29,7 +30,9 @@ async fn resolve_certificate_key(key: &str) -> Option<String> {
     if key.starts_with("data:") {
         Some(key.to_string())
     } else if !key.is_empty() {
-        presign_document_key(key).await.ok()
+        presign_document_key(key, storage::document_bucket())
+            .await
+            .ok()
     } else {
         None
     }
