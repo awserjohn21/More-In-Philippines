@@ -20,6 +20,12 @@ import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import CloseIcon from "@mui/icons-material/Close";
 import { WS_URL_YJS } from "../../config/api";
 
+export interface SessionDocMeta {
+  id: number;
+  title: string;
+  author: string;
+}
+
 export interface SessionDoc {
   id: number;
   title: string;

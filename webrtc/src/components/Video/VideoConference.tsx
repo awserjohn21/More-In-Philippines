@@ -81,6 +81,9 @@ interface VideoChatProps {
   isRecording?: boolean;
   /** Called when user clicks the Record button to toggle recording state. */
   onRecordingChange?: (recording: boolean) => void;
+  /** Fired once MediaRecorder.onstop finalizes a Blob from recording. Null clears
+   *  any previous recording (called at start to reset before capturing new one). */
+  onRecordingReady?: (blob: Blob | null) => void;
   /** Roster state lifted to SessionPage so the room panel's People tab can render
    *  it. Media/presence state stays owned here; this only mirrors it outward. */
   onRosterChange?: (roster: RoomRosterState) => void;
@@ -407,6 +410,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
   elapsedSeconds,
   isRecording = false,
   onRecordingChange,
+  onRecordingReady,
   onRosterChange,
   presentSenderRef,
   onRemoteDocPresented,
@@ -526,6 +530,12 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const cameraPreviewRef = useRef<HTMLVideoElement | null>(null);
   const screenShareAudioActiveRef = useRef(false);
   const spotlightPeerIdRef = useRef<string | null>(null);
+
+  // Recording refs (lawyer-only full-room capture via getDisplayMedia)
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordingChunksRef = useRef<Blob[]>([]);
+  const recordingDisplayStreamRef = useRef<MediaStream | null>(null);
+  const recordingAudioContextRef = useRef<AudioContext | null>(null);
   // Holds the MediaStream for each remote peer so it can be re-attached when
   // video elements remount during layout switches (grid ↔ spotlight).
   const streamRegistryRef = useRef<Map<string, MediaStream>>(new Map());
@@ -584,6 +594,13 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
   // Keep spotlight ref in sync for use inside ws closure.
   useEffect(() => { spotlightPeerIdRef.current = spotlightPeerId; }, [spotlightPeerId]);
+
+  // Stop recording if role changes away from admin
+  useEffect(() => {
+    if (role !== "admin" && isRecording) {
+      stopRecording();
+    }
+  }, [role]);
 
   // Drop a pin that no longer points at anyone in the room, rather than hooking
   // into the websocket message handler — this is plain React state derived from
@@ -814,6 +831,112 @@ const VideoChat: React.FC<VideoChatProps> = ({
       from: openPeerIdRef.current,
     }));
     onScreenShareChange?.(false);
+  };
+
+  const startRecording = async () => {
+    try {
+      onRecordingReady?.(null);
+      recordingChunksRef.current = [];
+
+      const displayStream = await navigator.mediaDevices.getDisplayMedia({
+        video: true,
+        audio: true,
+        preferCurrentTab: true,
+      });
+      recordingDisplayStreamRef.current = displayStream;
+
+      const audioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
+      recordingAudioContextRef.current = audioContext;
+
+      const tabAudioTracks = displayStream.getAudioTracks();
+      const localAudioTracks = localStreamRef.current?.getAudioTracks();
+
+      let combinedStream = displayStream;
+
+      if (localAudioTracks && localAudioTracks.length > 0) {
+        const destination = audioContext.createMediaStreamAudioDestinationNode();
+        const videoTrack = displayStream.getVideoTracks()[0];
+
+        if (tabAudioTracks.length > 0) {
+          const tabAudioSource = audioContext.createMediaStreamSource(displayStream);
+          tabAudioSource.connect(destination);
+        } else {
+          showAlert("Tab audio not available — recording local audio only.", "info");
+        }
+
+        const micAudioSource = audioContext.createMediaStreamSource(
+          new MediaStream(localAudioTracks)
+        );
+        micAudioSource.connect(destination);
+
+        combinedStream = new MediaStream([videoTrack, ...destination.stream.getAudioTracks()]);
+      }
+
+      const mimeTypes = [
+        "video/webm;codecs=vp9,opus",
+        "video/webm;codecs=vp8,opus",
+        "video/webm",
+      ];
+      let selectedMimeType = "";
+      for (const mime of mimeTypes) {
+        if (MediaRecorder.isTypeSupported(mime)) {
+          selectedMimeType = mime;
+          break;
+        }
+      }
+
+      if (!selectedMimeType) {
+        showAlert("MediaRecorder not supported in this browser.", "error");
+        displayStream.getTracks().forEach((t) => t.stop());
+        audioContext.close();
+        return;
+      }
+
+      const recorder = new MediaRecorder(combinedStream, { mimeType: selectedMimeType });
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) recordingChunksRef.current.push(e.data);
+      };
+
+      recorder.onstop = () => {
+        const blob = new Blob(recordingChunksRef.current, { type: selectedMimeType });
+        recordingChunksRef.current = [];
+        onRecordingReady?.(blob);
+        mediaRecorderRef.current = null;
+      };
+
+      recorder.onerror = (e) => {
+        showAlert(`Recording error: ${e.error}`, "error");
+        stopRecording();
+      };
+
+      recorder.start(1000);
+      onRecordingChange?.(true);
+
+      displayStream.getVideoTracks()[0].onended = stopRecording;
+    } catch (err: unknown) {
+      if (err instanceof Error && err.name !== "NotAllowedError") {
+        showAlert("Failed to start recording. Check browser permissions.", "warning");
+      }
+    }
+  };
+
+  const stopRecording = () => {
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== "inactive") {
+      recorder.stop();
+    }
+
+    recordingDisplayStreamRef.current?.getTracks().forEach((t) => t.stop());
+    recordingDisplayStreamRef.current = null;
+
+    if (recordingAudioContextRef.current) {
+      recordingAudioContextRef.current.close();
+      recordingAudioContextRef.current = null;
+    }
+
+    onRecordingChange?.(false);
   };
 
   // Published through the same presence socket as raise-hand. Late joiners do
@@ -1577,6 +1700,17 @@ const VideoChat: React.FC<VideoChatProps> = ({
       wsReadyRef.current = false; peerReadyRef.current = false;
       openPeerIdRef.current = null; hasSentJoinRef.current = false;
       pendingPeerIdsRef.current.clear();
+
+      // Recording cleanup
+      if (mediaRecorderRef.current?.state !== "inactive") {
+        mediaRecorderRef.current?.stop();
+      }
+      recordingDisplayStreamRef.current?.getTracks().forEach((t) => t.stop());
+      recordingDisplayStreamRef.current = null;
+      recordingAudioContextRef.current?.close();
+      recordingAudioContextRef.current = null;
+      mediaRecorderRef.current = null;
+      recordingChunksRef.current = [];
     };
     // acquireNonce/audioOnlyMode/noMediaMode are bumped by recovery handlers below to retrigger the effect.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2280,10 +2414,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
             </Tooltip>
           )}
 
-          {!isPhone && (
+          {!isPhone && role === "admin" && (
             <Tooltip title={isRecording ? "Stop recording" : "Start recording"}>
               <IconButton
-                onClick={() => onRecordingChange?.(!isRecording)}
+                onClick={() => (isRecording ? stopRecording() : startRecording())}
                 size="medium"
                 sx={{
                   color: isRecording ? "error.main" : "text.primary",
@@ -2456,12 +2590,14 @@ const VideoChat: React.FC<VideoChatProps> = ({
           </MenuItem>
         )}
 
-        <MenuItem onClick={() => { setMoreAnchor(null); onRecordingChange?.(!isRecording); }}>
-          <ListItemIcon>
-            <Box sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: isRecording ? "error.main" : "text.primary" }} />
-          </ListItemIcon>
-          <ListItemText>{isRecording ? "Stop recording" : "Start recording"}</ListItemText>
-        </MenuItem>
+        {role === "admin" && (
+          <MenuItem onClick={() => { setMoreAnchor(null); (isRecording ? stopRecording() : startRecording()); }}>
+            <ListItemIcon>
+              <Box sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: isRecording ? "error.main" : "text.primary" }} />
+            </ListItemIcon>
+            <ListItemText>{isRecording ? "Stop recording" : "Start recording"}</ListItemText>
+          </MenuItem>
+        )}
 
         <MenuItem onClick={() => { setMoreAnchor(null); setShowSettings(true); }}>
           <ListItemIcon><SettingsIcon fontSize="small" /></ListItemIcon>

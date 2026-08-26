@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
+import DOMPurify from "dompurify";
 import {
   Box,
   Button,
@@ -80,6 +81,7 @@ function SessionPage() {
   };
   const [isScreenSharing, setIsScreenSharing] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
+  const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
   const [selectedCameraId, setSelectedCameraId] = useState("");
   const [selectedMicId, setSelectedMicId] = useState("");
   const [noiseCancellation, setNoiseCancellation] = useState(true);
@@ -596,9 +598,12 @@ function SessionPage() {
                     {presentedDoc.title}
                   </Typography>
                   <Typography variant="caption" sx={{ opacity: 0.7 }}>{presentedDoc.author}</Typography>
-                  <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.05rem", mt: 2, whiteSpace: "pre-wrap" }}>
-                    {presentedDoc.body || "This document is empty."}
-                  </Typography>
+                  <Box
+                    sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.05rem", mt: 2, color: PARCHMENT_INK }}
+                    dangerouslySetInnerHTML={{
+                      __html: DOMPurify.sanitize(presentedDoc.body || "<p>This document is empty.</p>"),
+                    }}
+                  />
                 </Box>
               ) : (
                 <QuillEditor />
@@ -621,6 +626,7 @@ function SessionPage() {
                   setIsRecording(recording);
                   showAlert(recording ? "Recording started" : "Recording stopped");
                 }}
+                onRecordingReady={(blob) => setRecordedBlob(blob)}
                 onLobbyStateChange={role !== "admin" ? (state) => {
                   setClientLobbyState(state);
                   if (state === "full") setRoomUserCount(5);
