@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import * as Y from "yjs";
 import { WebsocketProvider } from "y-websocket";
+import Quill from "quill";
+import { QuillBinding } from "y-quill";
 import {
   Box,
   Button,
@@ -10,8 +12,8 @@ import {
   DialogContent,
   IconButton,
   TextField,
-  Tooltip,
   Typography,
+  Tooltip,
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import AddIcon from "@mui/icons-material/Add";
@@ -34,33 +36,16 @@ export interface SessionDoc {
 }
 
 interface SessionDocumentsProps {
-  /** Display name stamped on documents this participant creates. */
   userName: string;
-  /** Currently presented document id, owned by the room so the stage can render it. */
   presentedId?: number | null;
   onPresentChange?: (doc: SessionDoc | null) => void;
-  /**
-   * Whether this participant may author documents (create and edit). Clients are
-   * read-only so the lawyer keeps editorial control of the record; they can still
-   * download and present what exists.
-   *
-   * UI-level only. Session documents live in a Yjs array synced over y-websocket
-   * with no server-side authorisation, so this hides the affordance — it does not
-   * enforce anything against a modified client. Real enforcement needs the
-   * documents to move behind the backend, which is Stage 6 phase 4 work.
-   */
   canAuthor?: boolean;
+  recordedBlob?: Blob | null;
 }
 
-/** Serif-on-parchment, per the brief: the compose sheet and the presented page are
- *  a deliberate light island inside the dark room, not a theming mistake. */
 export const PARCHMENT = "#F7EDE4";
 export const PARCHMENT_INK = "#102D37";
 
-/** The compose sheet is a light parchment surface inside the always-dark room, so
- *  MUI inputs inherit roomTheme's near-white text.primary and render illegibly on
- *  it. The wrapper's `color` does not reach them — MUI sets input colour itself —
- *  so the ink has to be applied to the input, placeholder and underline directly. */
 const parchmentFieldSx = {
   "& .MuiInputBase-input": { color: PARCHMENT_INK },
   "& .MuiInputBase-input::placeholder": { color: PARCHMENT_INK, opacity: 0.55 },
@@ -70,40 +55,87 @@ const parchmentFieldSx = {
 };
 
 const downloadDoc = (doc: SessionDoc) => {
-  // Download is the only export path the brief allows, so it has to be a real
-  // file write rather than a copy-to-clipboard or a server round-trip.
-  const blob = new Blob([`${doc.title}\n\n${doc.body}`], { type: "text/plain;charset=utf-8" });
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${doc.title}</title><style>body { font-family: "Cormorant Garamond", serif; color: ${PARCHMENT_INK}; background: ${PARCHMENT}; padding: 2rem; } h1, h2, h3 { font-family: "Cormorant Garamond", serif; } strong { font-weight: 600; }</style></head><body><h1>${doc.title}</h1><p style="opacity: 0.7;">${doc.author}</p>${doc.body || "<p>This document is empty.</p>"}</body></html>`;
+  const blob = new Blob([html], { type: "text/html;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `${doc.title.trim() || "document"}.txt`;
+  link.download = `${doc.title.trim() || "document"}.html`;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
 };
 
-/**
- * Session-scoped documents for the room panel's Docs tab.
- *
- * Backed by a Yjs array so every participant sees the same list — the same
- * transport chat uses. NOTE: the doc name is the room id, so documents persist
- * across sessions in the same room; they are session documents by intent, not
- * yet by enforcement.
- */
-export default function SessionDocuments({ userName, presentedId, onPresentChange, canAuthor = true }: SessionDocumentsProps) {
-  const { room } = useParams();
-  const [docs, setDocs] = useState<SessionDoc[]>([]);
-  const [composing, setComposing] = useState<SessionDoc | "new" | null>(null);
-  const [draftTitle, setDraftTitle] = useState("");
-  const [draftBody, setDraftBody] = useState("");
-  const yArrayRef = useRef<Y.Array<SessionDoc> | null>(null);
+/** Fetch a document's body HTML from a transient Yjs connection (no live provider). */
+const getDocBodyHtml = async (room: string, docId: number): Promise<string> => {
+  return new Promise((resolve) => {
+    const ydoc = new Y.Doc();
+    const provider = new WebsocketProvider(
+      WS_URL_YJS,
+      `${room}-doc-${docId}`,
+      ydoc
+    );
 
+    const checkSync = () => {
+      const ytext = ydoc.getText("body");
+      const html = ytext.toDelta().map((d: any) => {
+        if (!d.insert) return "";
+        const text = typeof d.insert === "string" ? d.insert : "";
+        if (!d.attributes) return escapeHtml(text);
+        const attrs = d.attributes;
+        let result = text;
+        if (attrs.bold) result = `<strong>${result}</strong>`;
+        if (attrs.italic) result = `<em>${result}</em>`;
+        if (attrs.underline) result = `<u>${result}</u>`;
+        if (attrs.code) result = `<code>${result}</code>`;
+        return result;
+      }).join("");
+
+      provider.destroy();
+      ydoc.destroy();
+      resolve(html || "<p>This document is empty.</p>");
+    };
+
+    setTimeout(checkSync, 200);
+  });
+};
+
+const escapeHtml = (text: string) => {
+  const map: Record<string, string> = {
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#039;",
+  };
+  return text.replace(/[&<>"']/g, (c) => map[c]);
+};
+
+export default function SessionDocuments({
+  userName,
+  presentedId,
+  onPresentChange,
+  canAuthor = true,
+  recordedBlob,
+}: SessionDocumentsProps) {
+  const { room } = useParams();
+  const [docs, setDocs] = useState<SessionDocMeta[]>([]);
+  const [composing, setComposing] = useState<SessionDocMeta | "new" | null>(null);
+  const [draftTitle, setDraftTitle] = useState("");
+
+  const yArrayRef = useRef<Y.Array<any> | null>(null);
+  const ydocRef = useRef<Y.Doc | null>(null);
+  const providerRef = useRef<WebsocketProvider | null>(null);
+  const quillRef = useRef<Quill | null>(null);
+  const editorContainerRef = useRef<HTMLDivElement | null>(null);
+
+  // Room-level metadata array (stores SessionDocMeta items only)
   useEffect(() => {
     if (!room) return;
     const ydoc = new Y.Doc();
     const provider = new WebsocketProvider(WS_URL_YJS, room, ydoc);
-    const yArray = ydoc.getArray<SessionDoc>("sessionDocs");
+    const yArray = ydoc.getArray<any>("sessionDocs");
     yArrayRef.current = yArray;
 
     const sync = () => setDocs([...yArray.toArray()]);
@@ -117,10 +149,79 @@ export default function SessionDocuments({ userName, presentedId, onPresentChang
     };
   }, [room]);
 
-  const openCompose = (doc: SessionDoc | "new") => {
+  // Per-document Yjs connection (opened when composing)
+  useEffect(() => {
+    if (!room || composing === null || !editorContainerRef.current) return;
+
+    const docId = composing === "new" ? Date.now() : composing.id;
+    const ydoc = new Y.Doc();
+    const provider = new WebsocketProvider(
+      WS_URL_YJS,
+      `${room}-doc-${docId}`,
+      ydoc
+    );
+
+    ydocRef.current = ydoc;
+    providerRef.current = provider;
+
+    const ytext = ydoc.getText("body");
+
+    // Clear container and create editor
+    editorContainerRef.current.innerHTML = "";
+    const editorElement = document.createElement("div");
+    editorContainerRef.current.appendChild(editorElement);
+
+    const quill = new Quill(editorElement, {
+      theme: "snow",
+      placeholder: "Start typing — meeting notes, engagement memo, terms agreed…",
+      modules: {
+        toolbar: canAuthor
+          ? [
+              [{ header: [1, 2, false] }],
+              ["bold", "italic", "underline"],
+              [{ list: "ordered" }, { list: "bullet" }],
+              ["blockquote", "code-block"],
+              ["link"],
+              ["clean"],
+            ]
+          : false,
+      },
+      readOnly: !canAuthor,
+    });
+
+    quillRef.current = quill;
+
+    // Apply parchment styling
+    (editorElement.parentElement as HTMLElement).style.backgroundColor = PARCHMENT;
+    editorElement.style.color = PARCHMENT_INK;
+    editorElement.style.fontFamily = '"Cormorant Garamond", serif';
+    editorElement.style.fontSize = "1.05rem";
+    const toolbar = editorContainerRef.current.querySelector(".ql-toolbar");
+    if (toolbar) {
+      (toolbar as HTMLElement).style.backgroundColor = alpha(PARCHMENT, 0.9);
+      (toolbar as HTMLElement).style.borderColor = alpha(PARCHMENT_INK, 0.2);
+      const icons = toolbar.querySelectorAll(".ql-stroke, .ql-fill");
+      icons.forEach((icon) => {
+        (icon as SVGElement).setAttribute("stroke", PARCHMENT_INK);
+        (icon as SVGElement).setAttribute("fill", PARCHMENT_INK);
+      });
+    }
+
+    // Bind to Yjs
+    new QuillBinding(ytext, quill, canAuthor ? provider.awareness : undefined);
+
+    return () => {
+      provider.destroy();
+      ydoc.destroy();
+      quillRef.current = null;
+      ydocRef.current = null;
+      providerRef.current = null;
+    };
+  }, [room, composing, canAuthor]);
+
+  const openCompose = (doc: SessionDocMeta | "new") => {
     setComposing(doc);
     setDraftTitle(doc === "new" ? "" : doc.title);
-    setDraftBody(doc === "new" ? "" : doc.body);
   };
 
   const saveDraft = () => {
@@ -129,20 +230,45 @@ export default function SessionDocuments({ userName, presentedId, onPresentChang
     const title = draftTitle.trim() || "Untitled document";
 
     if (composing === "new") {
-      arr.push([{ id: Date.now(), title, body: draftBody, author: userName }]);
+      arr.push([{ id: Date.now(), title, author: userName }]);
     } else {
-      // Yjs arrays have no in-place replace, so swap the entry at its index.
       const i = arr.toArray().findIndex((d) => d.id === composing.id);
       if (i !== -1) {
         arr.delete(i, 1);
-        arr.insert(i, [{ ...composing, title, body: draftBody }]);
+        arr.insert(i, [{ ...composing, title }]);
       }
     }
     setComposing(null);
   };
 
+  const downloadRecording = () => {
+    if (!recordedBlob) return;
+    const url = URL.createObjectURL(recordedBlob);
+    const link = document.createElement("a");
+    link.href = url;
+    const timestamp = new Date().toISOString().slice(0, 19).replace(/:/g, "-");
+    link.download = `recording-${room}-${timestamp}.webm`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <Box>
+      {canAuthor && recordedBlob && (
+        <Button
+          fullWidth
+          variant="contained"
+          color="success"
+          startIcon={<DownloadIcon />}
+          onClick={downloadRecording}
+          sx={{ textTransform: "none", mb: 1.5 }}
+        >
+          Download recording
+        </Button>
+      )}
+
       {canAuthor && (
         <Button
           fullWidth
@@ -186,8 +312,6 @@ export default function SessionDocuments({ userName, presentedId, onPresentChang
                     {isPresented ? "Presenting" : doc.author}
                   </Typography>
                 </Box>
-                {/* Gated with Create: hiding one but not the other would still let a
-                    client rewrite the lawyer's document, which defeats the point. */}
                 {canAuthor && (
                   <Tooltip title="Edit">
                     <IconButton size="small" onClick={() => openCompose(doc)}>
@@ -196,7 +320,13 @@ export default function SessionDocuments({ userName, presentedId, onPresentChang
                   </Tooltip>
                 )}
                 <Tooltip title="Download">
-                  <IconButton size="small" onClick={() => downloadDoc(doc)}>
+                  <IconButton
+                    size="small"
+                    onClick={async () => {
+                      const html = await getDocBodyHtml(room!, doc.id);
+                      downloadDoc({ ...doc, body: html });
+                    }}
+                  >
                     <DownloadIcon sx={{ fontSize: 16 }} />
                   </IconButton>
                 </Tooltip>
@@ -204,7 +334,13 @@ export default function SessionDocuments({ userName, presentedId, onPresentChang
                   size="small"
                   variant={isPresented ? "contained" : "outlined"}
                   color={isPresented ? "success" : "primary"}
-                  onClick={() => onPresentChange?.(isPresented ? null : doc)}
+                  onClick={() => {
+                    getDocBodyHtml(room!, doc.id).then((html) => {
+                      onPresentChange?.(
+                        isPresented ? null : { ...doc, body: html }
+                      );
+                    });
+                  }}
                   sx={{ textTransform: "none", flexShrink: 0 }}
                 >
                   {isPresented ? "Stop" : "Present"}
@@ -215,7 +351,7 @@ export default function SessionDocuments({ userName, presentedId, onPresentChang
         </Box>
       )}
 
-      {/* Compose sheet — light parchment island, per the brief. */}
+      {/* Compose sheet — light parchment island */}
       <Dialog open={composing !== null} onClose={() => setComposing(null)} maxWidth="sm" fullWidth>
         <Box sx={{ bgcolor: PARCHMENT, color: PARCHMENT_INK }}>
           <Box sx={{ display: "flex", alignItems: "center", px: 3, pt: 2 }}>
@@ -233,34 +369,21 @@ export default function SessionDocuments({ userName, presentedId, onPresentChang
               value={draftTitle}
               onChange={(e) => setDraftTitle(e.target.value)}
               fullWidth
+              disabled={!canAuthor}
               slotProps={{ htmlInput: { style: { fontFamily: '"Cormorant Garamond", serif', fontSize: "1.6rem" } } }}
               sx={{ mb: 2, ...parchmentFieldSx }}
             />
-            <TextField
-              placeholder="Start typing — meeting notes, an engagement memo, terms agreed on the call…"
-              value={draftBody}
-              onChange={(e) => setDraftBody(e.target.value)}
-              fullWidth
-              multiline
-              minRows={10}
-              variant="standard"
-              slotProps={{
-                input: { disableUnderline: true },
-                htmlInput: { style: { fontFamily: '"Cormorant Garamond", serif', fontSize: "1.05rem" } },
-              }}
-              sx={parchmentFieldSx}
-            />
+            <Box ref={editorContainerRef} sx={{ minHeight: "400px" }} />
           </DialogContent>
           <DialogActions sx={{ px: 3, pb: 2 }}>
-            <Typography variant="caption" sx={{ flex: 1, opacity: 0.7 }}>
-              {draftBody.trim() ? `${draftBody.trim().split(/\s+/).length} words` : "0 words"}
-            </Typography>
             <Button onClick={() => setComposing(null)} sx={{ color: PARCHMENT_INK, textTransform: "none" }}>
               Cancel
             </Button>
-            <Button variant="contained" onClick={saveDraft} sx={{ textTransform: "none" }}>
-              Save
-            </Button>
+            {canAuthor && (
+              <Button variant="contained" onClick={saveDraft} sx={{ textTransform: "none" }}>
+                Done
+              </Button>
+            )}
           </DialogActions>
         </Box>
       </Dialog>

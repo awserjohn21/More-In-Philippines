@@ -515,6 +515,7 @@ function SessionPage() {
                 // present what exists but not create or edit it. UI-level only —
                 // see the prop's own note on why this isn't enforcement.
                 canAuthor={role === "admin"}
+                recordedBlob={recordedBlob}
               />
             }
             roster={{

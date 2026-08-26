@@ -600,6 +600,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
     if (role !== "admin" && isRecording) {
       stopRecording();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [role]);
 
   // Drop a pin that no longer points at anyone in the room, rather than hooking
@@ -842,7 +843,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
         video: true,
         audio: true,
         preferCurrentTab: true,
-      });
+      } as any);
       recordingDisplayStreamRef.current = displayStream;
 
       const audioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
@@ -854,7 +855,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
       let combinedStream = displayStream;
 
       if (localAudioTracks && localAudioTracks.length > 0) {
-        const destination = audioContext.createMediaStreamAudioDestinationNode();
+        const destination = audioContext.createMediaStreamDestination();
         const videoTrack = displayStream.getVideoTracks()[0];
 
         if (tabAudioTracks.length > 0) {
@@ -886,7 +887,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
       }
 
       if (!selectedMimeType) {
-        showAlert("MediaRecorder not supported in this browser.", "error");
+        showAlert("MediaRecorder not supported in this browser.", "danger");
         displayStream.getTracks().forEach((t) => t.stop());
         audioContext.close();
         return;
@@ -907,7 +908,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
       };
 
       recorder.onerror = (e) => {
-        showAlert(`Recording error: ${e.error}`, "error");
+        showAlert(`Recording error: ${e.error}`, "danger");
         stopRecording();
       };
 
@@ -2591,7 +2592,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
         )}
 
         {role === "admin" && (
-          <MenuItem onClick={() => { setMoreAnchor(null); (isRecording ? stopRecording() : startRecording()); }}>
+          <MenuItem onClick={() => { setMoreAnchor(null); isRecording ? stopRecording() : startRecording(); }}>
             <ListItemIcon>
               <Box sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: isRecording ? "error.main" : "text.primary" }} />
             </ListItemIcon>
