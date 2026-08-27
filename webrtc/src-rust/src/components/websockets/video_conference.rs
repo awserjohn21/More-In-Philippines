@@ -71,6 +71,11 @@ pub struct WebSocketManager {
     /// Retained so a late joiner is shown what is already on the room's stage,
     /// mirroring `screen_shares`. Cleared on stop-present-doc and session end.
     presented_docs: Arc<Mutex<HashMap<String, String>>>,
+    /// Rooms whose shared document editor is open: room_id → raw editor-open JSON.
+    /// Broadcast rather than local, because opening the editor has to open it for
+    /// everyone — `selectedQuill` is the lawyer's own Zustand state and reaches nobody
+    /// else, which is why gating the editor column on it alone hid it from every client.
+    shared_editor: Arc<Mutex<HashMap<String, String>>>,
     /// Peers with a raised hand, per room. Same reason: without this a joiner
     /// sees every hand as lowered. Entries are dropped when the peer leaves.
     raised_hands: Arc<Mutex<HashMap<String, HashSet<String>>>>,
@@ -90,6 +95,7 @@ impl WebSocketManager {
             recordings: Arc::new(Mutex::new(HashMap::new())),
             host_absent_since: Arc::new(Mutex::new(HashMap::new())),
             presented_docs: Arc::new(Mutex::new(HashMap::new())),
+            shared_editor: Arc::new(Mutex::new(HashMap::new())),
             raised_hands: Arc::new(Mutex::new(HashMap::new())),
             db_pool,
         }
@@ -238,6 +244,8 @@ impl WebSocketManager {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner());
             presented.remove(room_id);
+            let mut editor = self.shared_editor.lock().unwrap_or_else(|p| p.into_inner());
+            editor.remove(room_id);
             let mut hands = self.raised_hands.lock().unwrap_or_else(|p| p.into_inner());
             hands.remove(room_id);
         }
@@ -831,7 +839,21 @@ impl Handler<RegisterSession> for WebSocketManager {
             });
         }
 
-        // 2c. Replay the presented document and any raised hands, for the same
+        // 2c. Replay the shared editor's open state — a joiner who missed the
+        // editor-open would otherwise sit looking at video while everyone else edits.
+        {
+            let editor = self.shared_editor.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(content) = editor.get(&msg.room_id) {
+                let _ = msg.addr.try_send(WebRTCMessage {
+                    from: "server".to_string(),
+                    to: Some(msg.id.clone()),
+                    room_id: msg.room_id.clone(),
+                    content: content.clone(),
+                });
+            }
+        }
+
+        // 2d. Replay the presented document and any raised hands, for the same
         // reason as the screen share below: these are room state, and a joiner
         // that only ever receives *changes* would render them as absent.
         {
@@ -1436,6 +1458,12 @@ impl Handler<RoomBroadcast> for WebSocketManager {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner());
             presented.remove(&msg.room_id);
+        } else if msg.content.contains("\"editor-open\"") {
+            let mut editor = self.shared_editor.lock().unwrap_or_else(|p| p.into_inner());
+            editor.insert(msg.room_id.clone(), msg.content.clone());
+        } else if msg.content.contains("\"editor-close\"") {
+            let mut editor = self.shared_editor.lock().unwrap_or_else(|p| p.into_inner());
+            editor.remove(&msg.room_id);
         } else if msg.content.contains("\"raise-hand\"") {
             let mut hands = self.raised_hands.lock().unwrap_or_else(|p| p.into_inner());
             hands
@@ -1651,7 +1679,8 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                             content: text.to_string(),
                         });
                     }
-                    "raise-hand" | "lower-hand" | "present-doc" | "stop-present-doc" => {
+                    "raise-hand" | "lower-hand" | "present-doc" | "stop-present-doc"
+                    | "editor-open" | "editor-close" => {
                         let from_peer_id = self.id.clone().unwrap_or_default();
                         info!(
                             peer_id = from_peer_id,

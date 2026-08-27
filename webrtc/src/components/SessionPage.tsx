@@ -73,12 +73,35 @@ function SessionPage() {
   // Sender is owned by VideoConference (it holds the presence socket); this ref
   // is how the panel reaches it without opening a second connection.
   const presentSenderRef = useRef<((doc: SessionDoc | null) => void) | null>(null);
+  const clearQuill = useQuillState((state) => state.clearQuill);
+  // The lawyer's Docs tab sets this when a case file is opened. Local to them, so it is
+  // the *trigger* for opening the shared editor, never the condition for showing it.
+  const selectedQuill = useQuillState((state) => state.selectedQuill);
+  /** Whether the room's shared Quill editor is on the stage. Room state, not local:
+   *  opening it has to open it for everyone, so it rides the presence socket the same
+   *  way a presented document does. The stage is video-only until something opens it. */
+  const [sharedEditorOpen, setSharedEditorOpen] = useState(false);
+  const sharedEditorSenderRef = useRef<((open: boolean) => void) | null>(null);
+
+  /** Open or close the shared editor for the whole room. */
+  const setSharedEditor = (open: boolean) => {
+    setSharedEditorOpen(open);
+    sharedEditorSenderRef.current?.(open);
+    if (!open) clearQuill();
+  };
 
   /** Present locally and tell the room, so "Present" means the same thing for everyone. */
   const presentDocument = (doc: SessionDoc | null) => {
     setPresentedDoc(doc);
     presentSenderRef.current?.(doc);
   };
+  // Opening a case file from the Docs tab is one of the two ways the editor reaches the
+  // stage; the other is a presented document. Broadcasts so the client sees it too.
+  useEffect(() => {
+    if (selectedQuill) setSharedEditor(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedQuill]);
+
   const [isScreenSharing, setIsScreenSharing] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
@@ -671,11 +694,17 @@ function SessionPage() {
               p: { xs: 2, sm: 3 },
             }}
           >
-            {/* Editor column — always rendered. The shared Yjs editor is the fallback,
-                not an opt-in: `selectedQuill` is local Zustand state only the lawyer's
-                sidebar sets and it is never broadcast, so gating this column on it hid
-                the co-edited editor from every client. */}
-            <Box sx={{ flexGrow: isScreenSharing ? 1 : 2, flexShrink: 1, flexBasis: 0, minWidth: 0, transition: "flex-grow 0.35s ease" }}>
+            {/* Document column — only on stage when there is a document to show: one
+                presented, or the shared editor opened from the Docs tab. The room is a
+                video call first; an always-present empty editor took half the stage and
+                overflowed the body band.
+
+                Gated on `sharedEditorOpen`, which is broadcast, NOT on `selectedQuill`,
+                which is the lawyer's own Zustand state and reaches nobody else — gating
+                on that directly is what previously hid the co-edited editor from every
+                client. */}
+            {(presentedDoc || sharedEditorOpen) && (
+            <Box sx={{ flexGrow: isScreenSharing ? 1 : 2, flexShrink: 1, flexBasis: 0, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0, transition: "flex-grow 0.35s ease" }}>
               {presentedDoc ? (
                 <Box sx={{ bgcolor: PARCHMENT, color: PARCHMENT_INK, borderRadius: 2, p: 4, height: { xs: "50vh", lg: "75vh" }, overflowY: "auto" }}>
                   <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1 }}>
@@ -698,12 +727,28 @@ function SessionPage() {
                   />
                 </Box>
               ) : (
-                <QuillEditor sessionEpoch={sessionEpoch} />
+                <>
+                  <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1 }}>
+                    <Typography variant="caption" sx={{ flex: 1, color: "text.secondary", letterSpacing: "0.12em" }}>
+                      SHARED DOCUMENT
+                    </Typography>
+                    <Button
+                      size="small"
+                      onClick={() => setSharedEditor(false)}
+                      sx={{ textTransform: "none" }}
+                    >
+                      Close for everyone
+                    </Button>
+                  </Box>
+                  <QuillEditor sessionEpoch={sessionEpoch} fillHeight />
+                </>
               )}
             </Box>
+            )}
 
             {/* Video column — shares the stage with the editor column. */}
-            <Box sx={{ flexGrow: isScreenSharing ? 3 : 1, flexShrink: 1, flexBasis: 0, minWidth: { xs: 0, lg: 320 }, transition: "flex-grow 0.35s ease" }}>
+            {/* Takes the whole stage when no document is open — which is the default. */}
+            <Box sx={{ flexGrow: isScreenSharing ? 3 : 1, flexShrink: 1, flexBasis: 0, minWidth: { xs: 0, lg: 320 }, minHeight: 0, transition: "flex-grow 0.35s ease" }}>
               <VideoConference
                 key={sessionRetryKey}
                 displayName={username}
@@ -730,6 +775,8 @@ function SessionPage() {
                 onScreenShareChange={(sharing) => { if (sharing) setIsChatOpen(true); setIsScreenSharing(sharing); }}
                 onRosterChange={setRoster}
                 presentSenderRef={presentSenderRef}
+                sharedEditorSenderRef={sharedEditorSenderRef}
+                onSharedEditorChange={setSharedEditorOpen}
                 onRemoteDocPresented={setPresentedDoc}
                 panelUnreadCount={chatUnread}
                 onOpenPanel={(tab) => { setPanelTab(tab); setIsChatOpen(true); }}

@@ -34,6 +34,8 @@ import CallEndIcon from "@mui/icons-material/CallEnd";
 import SettingsIcon from "@mui/icons-material/Settings";
 import ScreenShareIcon from "@mui/icons-material/ScreenShare";
 import StopScreenShareIcon from "@mui/icons-material/StopScreenShare";
+import FiberManualRecordIcon from "@mui/icons-material/FiberManualRecord";
+import StopCircleIcon from "@mui/icons-material/StopCircle";
 import CloseIcon from "@mui/icons-material/Close";
 import FullscreenIcon from "@mui/icons-material/Fullscreen";
 import FullscreenExitIcon from "@mui/icons-material/FullscreenExit";
@@ -96,6 +98,12 @@ interface VideoChatProps {
   /** Filled with a sender so the panel (which owns the document list) can present
    *  through this component's presence socket instead of opening a second one. */
   presentSenderRef?: React.MutableRefObject<((doc: PresentedDoc | null) => void) | null>;
+  /** Filled with a sender so the panel can open/close the shared editor for the whole
+   *  room. Opening it locally would show it to the opener only — `selectedQuill` never
+   *  leaves the lawyer's tab. */
+  sharedEditorSenderRef?: React.MutableRefObject<((open: boolean) => void) | null>;
+  /** A peer opened or closed the shared document editor. */
+  onSharedEditorChange?: (open: boolean) => void;
   /** A peer started or stopped presenting a document. */
   onRemoteDocPresented?: (doc: PresentedDoc | null) => void;
   /** Control-bar buttons for the room panel, owned by SessionPage. */
@@ -435,6 +443,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
   recordingResolvedTick,
   onRosterChange,
   presentSenderRef,
+  sharedEditorSenderRef,
+  onSharedEditorChange,
   onRemoteDocPresented,
   onOpenPanel,
   panelUnreadCount = 0,
@@ -1178,6 +1188,20 @@ const VideoChat: React.FC<VideoChatProps> = ({
     return () => { presentSenderRef.current = null; };
   }, [presentSenderRef, room, socketRef]);
 
+  // Same presence socket as present-doc, so opening the editor is room state rather
+  // than one participant's local view.
+  useEffect(() => {
+    if (!sharedEditorSenderRef) return;
+    sharedEditorSenderRef.current = (open: boolean) => {
+      socketRef.current?.send(JSON.stringify({
+        type: open ? "editor-open" : "editor-close",
+        room,
+        from: openPeerIdRef.current,
+      }));
+    };
+    return () => { sharedEditorSenderRef.current = null; };
+  }, [sharedEditorSenderRef, room, socketRef]);
+
   const toggleRaiseHand = () => {
     const next = !handRaised;
     setHandRaised(next);
@@ -1452,6 +1476,16 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
       if (type === "screen-share-stop" && from) {
         setSpotlightPeerId((prev) => (prev === from ? null : prev));
+        return;
+      }
+
+      if (type === "editor-open" && from && from !== openPeerIdRef.current) {
+        onSharedEditorChange?.(true);
+        return;
+      }
+
+      if (type === "editor-close" && from && from !== openPeerIdRef.current) {
+        onSharedEditorChange?.(false);
         return;
       }
 
@@ -2648,6 +2682,31 @@ const VideoChat: React.FC<VideoChatProps> = ({
             </IconButton>
           </Tooltip>
 
+          {/* Sits next to Share screen: both capture and broadcast the session, so they
+              group naturally, and it stays clear of the destructive exit buttons on the
+              right. Sized like every other control — it was a 10px Box dot against 24px
+              icons, which read as a rendering glitch rather than a button. */}
+          {!isPhone && role === "admin" && (
+            <Tooltip title={isRecording ? "Stop recording" : "Start recording"}>
+              <IconButton
+                onClick={() => (isRecording ? stopRecording() : startRecording())}
+                size="medium"
+                aria-label={isRecording ? "Stop recording" : "Start recording"}
+                sx={{
+                  color: isRecording ? "error.main" : "text.primary",
+                  bgcolor: isRecording ? "error.light" : "action.hover",
+                  p: { xs: 1.5, sm: 1 },
+                  "&:hover": { bgcolor: isRecording ? "error.light" : "action.selected" },
+                  ...(isRecording && {
+                    animation: "record-pulse 1.5s ease-in-out infinite",
+                  }),
+                }}
+              >
+                {isRecording ? <StopCircleIcon /> : <FiberManualRecordIcon />}
+              </IconButton>
+            </Tooltip>
+          )}
+
           {/* Demoted into the More menu on phones, per the mobile spec's reduced bar
               (Mic/Cam/Share/Chat/Leave + More). Still reachable, one tap deeper. */}
           {!isPhone && (
@@ -2708,26 +2767,6 @@ const VideoChat: React.FC<VideoChatProps> = ({
             </Tooltip>
           )}
 
-          {!isPhone && role === "admin" && (
-            <Tooltip title={isRecording ? "Stop recording" : "Start recording"}>
-              <IconButton
-                onClick={() => (isRecording ? stopRecording() : startRecording())}
-                size="medium"
-                sx={{
-                  color: isRecording ? "error.main" : "text.primary",
-                  bgcolor: isRecording ? "error.light" : "action.hover",
-                  p: { xs: 1.5, sm: 1 },
-                  "&:hover": { bgcolor: isRecording ? "error.light" : "action.selected" },
-                }}
-              >
-                {isRecording ? (
-                  <Box sx={{ width: 10, height: 10, borderRadius: "50%", bgcolor: "error.main", animation: "record-pulse 1.5s ease-in-out infinite" }} />
-                ) : (
-                  <Box sx={{ width: 10, height: 10, borderRadius: "50%", bgcolor: "text.primary" }} />
-                )}
-              </IconButton>
-            </Tooltip>
-          )}
 
           {!isPhone && (
             <Tooltip title="Device settings">
@@ -2885,7 +2924,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
         {role === "admin" && (
           <MenuItem onClick={() => { setMoreAnchor(null); if (isRecording) stopRecording(); else startRecording(); }}>
             <ListItemIcon>
-              <Box sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: isRecording ? "error.main" : "text.primary" }} />
+              {isRecording
+                ? <StopCircleIcon fontSize="small" sx={{ color: "error.main" }} />
+                : <FiberManualRecordIcon fontSize="small" />}
             </ListItemIcon>
             <ListItemText>{isRecording ? "Stop recording" : "Start recording"}</ListItemText>
           </MenuItem>

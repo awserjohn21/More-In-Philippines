@@ -18,10 +18,15 @@ interface QuillEditorProps {
    *  room would reuse one Yjs doc, so the previous client's draft would still be on
    *  screen for the next one. */
   sessionEpoch: number;
+  /** Fill the parent instead of claiming a fixed slice of the viewport. The room's body
+   *  band is already `100vh` minus the 52px header and 82px control bar, so a `75vh`
+   *  editor plus its toolbar and status line overflowed it and put a scrollbar on the
+   *  band. Callers outside the room keep the viewport-relative sizing. */
+  fillHeight?: boolean;
 }
 
 /** Collaborative Quill editor bound to Yjs over WebSocket; supports selected doc delta and Word export. */
-const QuillEditor: React.FC<QuillEditorProps> = ({ sessionEpoch }) => {
+const QuillEditor: React.FC<QuillEditorProps> = ({ sessionEpoch, fillHeight = false }) => {
   const { room } = useParams(); // Get session key from URL
   const editorContainerRef = useRef<HTMLDivElement | null>(null);
   const quillInstance = useRef<Quill | null>(null);
@@ -159,7 +164,13 @@ const QuillEditor: React.FC<QuillEditorProps> = ({ sessionEpoch }) => {
   }
 
   return (
-    <div style={{ width: "100%" }}>
+    <div
+      style={
+        fillHeight
+          ? { width: "100%", height: "100%", display: "flex", flexDirection: "column", minHeight: 0 }
+          : { width: "100%" }
+      }
+    >
       {syncStatus === "disconnected" && (
         <div
           style={{
@@ -182,7 +193,11 @@ const QuillEditor: React.FC<QuillEditorProps> = ({ sessionEpoch }) => {
 
       <div
         ref={editorContainerRef}
-        style={{ height: isStackedLayout ? "50vh" : "75vh", width: "100%" }}
+        style={
+          fillHeight
+            ? { flex: 1, minHeight: 0, width: "100%", display: "flex", flexDirection: "column" }
+            : { height: isStackedLayout ? "50vh" : "75vh", width: "100%" }
+        }
       />
     </div>
   );
