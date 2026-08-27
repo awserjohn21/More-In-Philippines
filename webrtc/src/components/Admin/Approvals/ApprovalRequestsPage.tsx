@@ -172,9 +172,15 @@ export default function ApprovalRequests() {
                 <Typography variant="h5" sx={{ mb: 0 }}>Approval Requests</Typography>
             </Box>
 
+            {/* Four tabs each carrying a count Chip come to ~468px. Non-scrollable Tabs
+                set `overflowX: hidden` on their scroller, so without this the last tab is
+                clipped with no way to reach it — the page does not even scroll to reveal it. */}
             <Tabs
                 value={activeTab}
                 onChange={(_, value: StatusFilter) => setActiveTab(value)}
+                variant="scrollable"
+                scrollButtons="auto"
+                allowScrollButtonsMobile
                 sx={{ mb: 2, borderBottom: 1, borderColor: 'divider' }}
             >
                 {STATUS_TABS.map(({ key, label, color }) => (

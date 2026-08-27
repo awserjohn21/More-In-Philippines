@@ -633,7 +633,10 @@ const HostCalendarView: React.FC<{ myUserId: number | null }> = ({ myUserId }) =
       <div className={styles.container}>
         <div className={styles.header}>
           <h1 className={styles.title}>Admin Calendar</h1>
-          <div style={{ display: "flex", gap: "0.5rem" }}>
+          {/* Wraps: .addButton's 1.5rem side padding is fixed, so the three segments
+              cannot shrink below ~355px, and the module's 768px block restyles .header
+              and .addButton but never this inner row. */}
+          <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
             {SEGMENTS.map((s) => (
               <button
                 key={s.key}

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   Alert, Box, Button, Card, Chip, CircularProgress, MenuItem, Select,
-  Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography,
+  Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography,
 } from "@mui/material";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
@@ -130,6 +130,11 @@ function CreateInvitePage() {
       {loadingInvites ? (
         <CircularProgress size={24} />
       ) : (
+        // Six columns of `size="small"` cells are ~192px of padding alone, so this runs
+        // well past a phone viewport. Its sibling lists (PendingLawyersList,
+        // PendingScreeningsList) already wrap theirs; this one was the outlier and pushed
+        // the whole page sideways instead of scrolling itself.
+        <TableContainer sx={{ overflowX: "auto" }}>
         <Table size="small">
           <TableHead>
             <TableRow>
@@ -162,6 +167,7 @@ function CreateInvitePage() {
             ))}
           </TableBody>
         </Table>
+        </TableContainer>
       )}
     </Box>
   );

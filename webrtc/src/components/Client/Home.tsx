@@ -63,6 +63,10 @@ export interface Consultation {
   room?: string;
 }
 
+/** Above this many lawyers the carousel shows a counter instead of one dot each —
+ *  20 dots plus gaps is already ~290px, and the row cannot shrink. */
+const DOT_INDICATOR_LIMIT = 12;
+
 const PRACTICE_AREAS: { label: string; value: PracticeArea }[] = [
   { label: 'All Attorneys', value: 'all' },
   { label: 'Corporate & M&A', value: 'corporate' },
@@ -1008,20 +1012,33 @@ function CHome() {
                     );
                   })}
                 </Box>
-                <Box sx={{ display: 'flex', justifyContent: 'center', gap: 0.75, mt: 1.5 }}>
-                  {filteredLawyers.map((lawyer, i) => (
-                    <Box
-                      key={lawyer.id}
-                      sx={{
-                        width: i === activeCardIndex ? 22 : 8,
-                        height: 8,
-                        borderRadius: 999,
-                        bgcolor: i === activeCardIndex ? 'primary.main' : 'divider',
-                        transition: 'width 150ms ease, background-color 150ms ease',
-                      }}
-                    />
-                  ))}
-                </Box>
+                {/* One dot per lawyer is unbounded: a dot's specified size IS its minimum,
+                    so the row cannot shrink and crosses a phone viewport at ~23 lawyers.
+                    Past that a counter says the same thing in constant width. */}
+                {filteredLawyers.length > DOT_INDICATOR_LIMIT ? (
+                  <Typography
+                    variant="caption"
+                    color="text.secondary"
+                    sx={{ display: 'block', textAlign: 'center', mt: 1.5 }}
+                  >
+                    {activeCardIndex + 1} / {filteredLawyers.length}
+                  </Typography>
+                ) : (
+                  <Box sx={{ display: 'flex', justifyContent: 'center', gap: 0.75, mt: 1.5 }}>
+                    {filteredLawyers.map((lawyer, i) => (
+                      <Box
+                        key={lawyer.id}
+                        sx={{
+                          width: i === activeCardIndex ? 22 : 8,
+                          height: 8,
+                          borderRadius: 999,
+                          bgcolor: i === activeCardIndex ? 'primary.main' : 'divider',
+                          transition: 'width 150ms ease, background-color 150ms ease',
+                        }}
+                      />
+                    ))}
+                  </Box>
+                )}
               </>
             )
           )}
