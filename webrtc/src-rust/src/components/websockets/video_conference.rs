@@ -52,6 +52,13 @@ pub struct WebSocketManager {
     /// Peers with a raised hand, per room. Same reason: without this a joiner
     /// sees every hand as lowered. Entries are dropped when the peer leaves.
     raised_hands: Arc<Mutex<HashMap<String, HashSet<String>>>>,
+    /// Peers whose camera is currently off, per room. Same replay need as
+    /// `raised_hands` — without this, a joiner who arrives after someone has
+    /// already turned their camera off never learns that peer's camera state,
+    /// since "camera-off"/"camera-on" are otherwise one-shot broadcasts to
+    /// whoever happens to already be connected. Entries are dropped when the
+    /// peer leaves.
+    cameras_off: Arc<Mutex<HashMap<String, HashSet<String>>>>,
     /// Shared database pool used to persist denormalized live occupancy.
     db_pool: PgPool,
 }
@@ -68,6 +75,7 @@ impl WebSocketManager {
             host_absent_since: Arc::new(Mutex::new(HashMap::new())),
             presented_docs: Arc::new(Mutex::new(HashMap::new())),
             raised_hands: Arc::new(Mutex::new(HashMap::new())),
+            cameras_off: Arc::new(Mutex::new(HashMap::new())),
             db_pool,
         }
     }
@@ -198,6 +206,8 @@ impl WebSocketManager {
             presented.remove(room_id);
             let mut hands = self.raised_hands.lock().unwrap_or_else(|p| p.into_inner());
             hands.remove(room_id);
+            let mut cameras_off = self.cameras_off.lock().unwrap_or_else(|p| p.into_inner());
+            cameras_off.remove(room_id);
         }
 
         let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
@@ -799,6 +809,24 @@ impl Handler<RegisterSession> for WebSocketManager {
             }
         }
 
+        // Replay current camera-off state, same reason as raised hands above:
+        // a peer who joins after someone already turned their camera off would
+        // otherwise never learn that peer's camera is off, since camera-off/on
+        // are one-shot broadcasts to whoever is already connected at send time.
+        {
+            let cameras_off = self.cameras_off.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(set) = cameras_off.get(&msg.room_id) {
+                for peer_id in set.iter() {
+                    let _ = msg.addr.try_send(WebRTCMessage {
+                        from: peer_id.clone(),
+                        to: Some(msg.id.clone()),
+                        room_id: msg.room_id.clone(),
+                        content: json!({ "type": "camera-off", "from": peer_id }).to_string(),
+                    });
+                }
+            }
+        }
+
         // 2b. Replay active screen share to the new joiner if one is in progress.
         {
             let screen_shares = self.screen_shares.lock().unwrap_or_else(|p| p.into_inner());
@@ -883,6 +911,14 @@ impl Handler<UnregisterSession> for WebSocketManager {
         {
             let mut hands = self.raised_hands.lock().unwrap_or_else(|p| p.into_inner());
             if let Some(set) = hands.get_mut(&msg.room_id) {
+                set.remove(&msg.id);
+            }
+        }
+        // Same idea for camera-off: a peer that leaves with their camera off would
+        // otherwise be replayed to every future joiner as still off.
+        {
+            let mut cameras_off = self.cameras_off.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(set) = cameras_off.get_mut(&msg.room_id) {
                 set.remove(&msg.id);
             }
         }
@@ -1294,6 +1330,17 @@ impl Handler<RoomBroadcast> for WebSocketManager {
             if let Some(set) = hands.get_mut(&msg.room_id) {
                 set.remove(&msg.from_peer_id);
             }
+        } else if msg.content.contains("\"camera-off\"") {
+            let mut cameras_off = self.cameras_off.lock().unwrap_or_else(|p| p.into_inner());
+            cameras_off
+                .entry(msg.room_id.clone())
+                .or_default()
+                .insert(msg.from_peer_id.clone());
+        } else if msg.content.contains("\"camera-on\"") {
+            let mut cameras_off = self.cameras_off.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(set) = cameras_off.get_mut(&msg.room_id) {
+                set.remove(&msg.from_peer_id);
+            }
         }
 
         let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
@@ -1483,7 +1530,8 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                             content: text.to_string(),
                         });
                     }
-                    "raise-hand" | "lower-hand" | "present-doc" | "stop-present-doc" => {
+                    "raise-hand" | "lower-hand" | "present-doc" | "stop-present-doc"
+                    | "camera-off" | "camera-on" => {
                         let from_peer_id = self.id.clone().unwrap_or_default();
                         info!(
                             peer_id = from_peer_id,

@@ -274,9 +274,10 @@ interface RemoteGridTileProps {
   // Explicit fitted width in px (see fitTiles). Null on phones, where the mobile
   // spec keeps one full-width tile per row.
   tileWidth: number | null;
+  isCameraOff: boolean;
 }
 
-const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isActiveSpeaker, isPinned, onTogglePin, remoteMuted, hasStream, tileWidth }: RemoteGridTileProps) => {
+const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isActiveSpeaker, isPinned, onTogglePin, remoteMuted, hasStream, tileWidth, isCameraOff }: RemoteGridTileProps) => {
   const videoRef = useCallback(
     (el: HTMLVideoElement | null) => attachVideoRef(peerId, el),
     [peerId, attachVideoRef],
@@ -311,6 +312,11 @@ const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isActi
           <Typography variant="caption" sx={{ color: "text.secondary" }}>
             Connecting…
           </Typography>
+        </Box>
+      )}
+      {hasStream && isCameraOff && (
+        <Box sx={{ position: "absolute", inset: 0, bgcolor: "brand.surface2", display: "flex", alignItems: "center", justifyContent: "center" }}>
+          <VideocamOffIcon sx={{ color: "text.disabled", fontSize: 32 }} />
         </Box>
       )}
       <NameBar>
@@ -390,6 +396,11 @@ const ThumbnailTile = React.memo(({
             autoPlay playsInline muted={remoteMuted}
             style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
           />
+          {isCameraOff && (
+            <Box sx={{ position: "absolute", inset: 0, bgcolor: "brand.surface2", display: "flex", alignItems: "center", justifyContent: "center" }}>
+              <VideocamOffIcon sx={{ color: "text.disabled", fontSize: 20 }} />
+            </Box>
+          )}
           <NameBar small>
             <Typography variant="caption" sx={{ color: "text.primary", fontWeight: 700, fontSize: "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
               {displayName}
@@ -514,6 +525,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // (RoomBroadcast on the backend), same pattern as screen-share start/stop.
   const [raisedHands, setRaisedHands] = useState<Set<string>>(new Set());
   const [handRaised, setHandRaised] = useState(false);
+  // Remote camera-off state, relayed room-wide via the presence socket, same
+  // pattern as raise-hand above — without this, other participants have no
+  // signal a peer's camera is off and just see a black/frozen tile.
+  const [camerasOff, setCamerasOff] = useState<Set<string>>(new Set());
   // Remote video elements start muted so mobile browsers allow autoplay to render
   // the picture at all (they block unmuted autoplay without a prior user gesture).
   // Flipped to false by the "Tap to enable sound" banner below — moving an
@@ -580,6 +595,16 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const openPeerIdRef = useRef<string | null>(null);
   const peerReadyRef = useRef(false);
   const hasSentJoinRef = useRef(false);
+  // Camera-off initial-state broadcast: a late joiner's true starting camera
+  // state (which may already be off — pre-join preference, audioOnlyMode, or
+  // noMediaMode) has to reach existing participants once, not just future
+  // toggles. mediaAcquiredRef/initialCameraStateSentRef gate that single send
+  // until both the media acquisition and the presence join have completed;
+  // isCameraOffRef mirrors isCameraOff for read access inside async closures,
+  // the same pattern spotlightPeerIdRef uses below.
+  const mediaAcquiredRef = useRef(false);
+  const initialCameraStateSentRef = useRef(false);
+  const isCameraOffRef = useRef(isCameraOff);
   // `npub` itself can't be read directly inside connectPresence's ws.onopen/interval
   // closures — those are bound once when the presence effect (re)runs and never see
   // a later render's updated `npub` (e.g. once the post-reload token refresh resolves
@@ -622,6 +647,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
   // Keep spotlight ref in sync for use inside ws closure.
   useEffect(() => { spotlightPeerIdRef.current = spotlightPeerId; }, [spotlightPeerId]);
+  useEffect(() => { isCameraOffRef.current = isCameraOff; }, [isCameraOff]);
 
   // Drop a pin that no longer points at anyone in the room, rather than hooking
   // into the websocket message handler — this is plain React state derived from
@@ -761,8 +787,25 @@ const VideoChat: React.FC<VideoChatProps> = ({
   };
 
   const toggleCamera = () => {
+    const next = !isCameraOff;
     localStreamRef.current?.getVideoTracks().forEach((t) => { t.enabled = !t.enabled; });
-    setIsCameraOff((c) => !c);
+    setIsCameraOff(next);
+    socketRef.current?.send(JSON.stringify({
+      type: next ? "camera-off" : "camera-on",
+      room, from: openPeerIdRef.current,
+    }));
+  };
+
+  /** Fires once, as soon as both media acquisition and the presence join have
+   * completed, so existing participants learn this device's true starting
+   * camera state — not just future toggles. See mediaAcquiredRef above. */
+  const maybeSendInitialCameraState = (cameraOffNow: boolean) => {
+    if (initialCameraStateSentRef.current) return;
+    if (!mediaAcquiredRef.current || !hasSentJoinRef.current) return;
+    const ws = socketRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({ type: cameraOffNow ? "camera-off" : "camera-on", room, from: openPeerIdRef.current }));
+    initialCameraStateSentRef.current = true;
   };
 
   const replaceVideoTrackInPeers = (track: MediaStreamTrack) => {
@@ -1315,6 +1358,7 @@ const buildDspChain = async (
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     ws.send(JSON.stringify({ type: "join", room, peerId: openPeerIdRef.current, displayName: displayNameRef.current || "Participant", role: role || undefined, npub: npubRef.current }));
     hasSentJoinRef.current = true;
+    maybeSendInitialCameraState(isCameraOffRef.current);
   };
 
   const forceSendJoin = () => {
@@ -1358,6 +1402,8 @@ const buildDspChain = async (
     presenceReconnectAttemptsRef.current = 0;
     teardownRef.current = false;
     peerRetriesRef.current = 0;
+    mediaAcquiredRef.current = false;
+    initialCameraStateSentRef.current = false;
 
     // Non-admins start in "joining" with no server response yet. If nothing arrives
     // within a reasonable window (dead presence socket, unreachable backend), stop
@@ -1493,6 +1539,21 @@ const buildDspChain = async (
         return;
       }
 
+      if (type === "camera-off" && from) {
+        setCamerasOff((prev) => new Set(prev).add(from));
+        return;
+      }
+
+      if (type === "camera-on" && from) {
+        setCamerasOff((prev) => {
+          if (!prev.has(from)) return prev;
+          const next = new Set(prev);
+          next.delete(from);
+          return next;
+        });
+        return;
+      }
+
       if (type === "present-doc" && from && from !== openPeerIdRef.current) {
         onRemoteDocPresented?.(msg.doc ?? null);
         return;
@@ -1522,6 +1583,12 @@ const buildDspChain = async (
       if (type === "user-left" && from) {
         if (spotlightPeerIdRef.current === from) setSpotlightPeerId(null);
         setRaisedHands((prev) => {
+          if (!prev.has(from)) return prev;
+          const next = new Set(prev);
+          next.delete(from);
+          return next;
+        });
+        setCamerasOff((prev) => {
           if (!prev.has(from)) return prev;
           const next = new Set(prev);
           next.delete(from);
@@ -1614,6 +1681,10 @@ const buildDspChain = async (
           // Reconnecting after having already been admitted (e.g. socket dropped
           // mid-session) — the actor lost our registration, so re-join.
           hasSentJoinRef.current = false;
+          // Re-announce current camera state too — peers may have missed the
+          // drop and still show whatever state they last saw. Hardware itself
+          // didn't change, so mediaAcquiredRef stays as-is.
+          initialCameraStateSentRef.current = false;
           trySendJoin();
         } else {
           trySendKnock();
@@ -1822,6 +1893,8 @@ const buildDspChain = async (
       setIsCameraLoading(false);
       setIsCameraOff(true);
       setIsMuted(true);
+      mediaAcquiredRef.current = true;
+      maybeSendInitialCameraState(true);
     } else if (!navigator.mediaDevices?.getUserMedia) {
       setIsCameraLoading(false);
       setCameraError("Camera/microphone access requires HTTPS or a local network connection.");
@@ -1939,6 +2012,13 @@ const buildDspChain = async (
             localVideoRef.current.play().catch(console.warn);
           }
           if (audioOnlyMode) setIsCameraOff(true);
+
+          // Ground truth from the actual acquired tracks — covers audioOnlyMode
+          // (no video track at all), the pre-join preference (track disabled
+          // above), and the ordinary both-on case, in one check.
+          const cameraOffNow = stream.getVideoTracks().length === 0 || stream.getVideoTracks().every((t) => !t.enabled);
+          mediaAcquiredRef.current = true;
+          maybeSendInitialCameraState(cameraOffNow);
 
           setIsCameraLoading(false);
           setShowRecoveryFallback(false);
@@ -2407,6 +2487,7 @@ const buildDspChain = async (
                   displayName={participants[id] || "Participant"}
                   isActiveSpeaker={activeSpeakers.has(id)}
                   remoteMuted={remoteAudioMuted}
+                  isCameraOff={camerasOff.has(id)}
                 />
               ))}
           </Box>
@@ -2507,6 +2588,7 @@ const buildDspChain = async (
                   attachVideoRef={attachVideoRef}
                   displayName={participants[id] || "Participant"}
                   isActiveSpeaker={activeSpeakers.has(id)}
+                  isCameraOff={camerasOff.has(id)}
                 />
               ))}
           </Box>
@@ -2591,6 +2673,7 @@ const buildDspChain = async (
               remoteMuted={remoteAudioMuted}
               hasStream={streamedPeerIds.has(peerId)}
               tileWidth={galleryTileWidth}
+              isCameraOff={camerasOff.has(peerId)}
             />
           ))}
         </Box>
