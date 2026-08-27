@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Avatar, Box, Container, Typography, CardContent, Button, TextField, InputAdornment, Skeleton } from "@mui/material";
+import { Avatar, Box, Chip, Container, Typography, CardContent, Button, TextField, InputAdornment, Skeleton } from "@mui/material";
 import SearchIcon from "@mui/icons-material/Search";
 import CheckIcon from "@mui/icons-material/Check";
 import PlaceOutlinedIcon from "@mui/icons-material/PlaceOutlined";
@@ -8,6 +8,7 @@ import api from "../../Utils/apiClient";
 import { convertToHex, fetchMetadata } from "../../Utils/NostrUtilsGlobal";
 import { showAlert } from "../../Utils/AlertContext";
 import { AccentCard } from "../../Utils/LawyerPrimitives";
+import { PRACTICE_AREAS } from "../../../constants/practiceAreas";
 
 interface Colleague {
   id: number;
@@ -15,6 +16,10 @@ interface Colleague {
   name: string;
   image?: string;
   location?: string;
+  /** From `GET /db_api/lawyers`, which aggregates `lawyer_practice_areas` server-side.
+   *  Sourced from Postgres rather than the Nostr kind-0 `specialization` field, so it is
+   *  present even for a colleague whose relay metadata has not resolved. */
+  practiceAreas: string[];
 }
 
 /**
@@ -33,6 +38,8 @@ export default function CounselPage() {
   const [colleagues, setColleagues] = useState<Colleague[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  /** `null` = no practice-area filter. */
+  const [area, setArea] = useState<string | null>(null);
   const [sentState, setSentState] = useState<Record<number, "consult" | "refer">>({});
 
   useEffect(() => {
@@ -42,7 +49,9 @@ export default function CounselPage() {
         const { data: userRes } = await api.get("/db_api/user");
         const ownNpub: string | undefined = userRes?.user?.npub;
 
-        const { data: raw } = await api.get<{ npub: string; id: number }[]>("/db_api/lawyers");
+        const { data: raw } = await api.get<{ npub: string; id: number; specialization?: string[] }[]>(
+          "/db_api/lawyers",
+        );
         const others = (raw ?? []).filter((l) => l.npub !== ownNpub);
 
         const resolved = await Promise.all(
@@ -55,6 +64,7 @@ export default function CounselPage() {
               name: meta?.display_name || meta?.name || l.npub,
               image: meta?.picture || undefined,
               location: meta?.address || undefined,
+              practiceAreas: l.specialization ?? [],
             };
           })
         );
@@ -68,11 +78,26 @@ export default function CounselPage() {
     return () => { mounted = false; };
   }, []);
 
+  /** Only offer areas somebody in the directory actually practises — a filter that
+   *  always returns nothing is worse than no filter. */
+  const availableAreas = useMemo(() => {
+    const present = new Set(colleagues.flatMap((c) => c.practiceAreas));
+    return PRACTICE_AREAS.filter((a) => present.has(a));
+  }, [colleagues]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return colleagues;
-    return colleagues.filter((c) => c.name.toLowerCase().includes(q));
-  }, [colleagues, search]);
+    return colleagues.filter((c) => {
+      if (area && !c.practiceAreas.includes(area)) return false;
+      return !q || c.name.toLowerCase().includes(q);
+    });
+  }, [colleagues, search, area]);
+
+  // Drop a filter that no longer matches anyone once the roster resolves, so the page
+  // cannot get stuck showing an empty list under a selection the user cannot see.
+  useEffect(() => {
+    if (area && !availableAreas.includes(area as typeof PRACTICE_AREAS[number])) setArea(null);
+  }, [area, availableAreas]);
 
   const refer = (c: Colleague) => {
     setSentState((prev) => ({ ...prev, [c.id]: "refer" }));
@@ -106,9 +131,39 @@ export default function CounselPage() {
             placeholder="Search name"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            sx={{ mt: 3, mb: 2.5, maxWidth: 420 }}
+            sx={{ mt: 3, mb: 2, maxWidth: 420 }}
             slotProps={{ input: { startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> } }}
           />
+
+          {/* Practice-area filter. Same pill treatment as the client roster's FilterBar,
+              but functional: that one disables every option behind a "coming soon"
+              tooltip, because it predates practice areas existing. They exist now —
+              GET /db_api/lawyers aggregates lawyer_practice_areas server-side — so this
+              filters for real rather than copying a placeholder.
+
+              Wraps rather than scrolling: unlike the client carousel's filter strip this
+              sits above a plain grid, and a wrapped row cannot push the page sideways. */}
+          {availableAreas.length > 0 && (
+            <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, mb: 2.5 }}>
+              <Chip
+                label="All areas"
+                size="small"
+                color={area === null ? "primary" : "default"}
+                variant={area === null ? "filled" : "outlined"}
+                onClick={() => setArea(null)}
+              />
+              {availableAreas.map((a) => (
+                <Chip
+                  key={a}
+                  label={a}
+                  size="small"
+                  color={area === a ? "primary" : "default"}
+                  variant={area === a ? "filled" : "outlined"}
+                  onClick={() => setArea(area === a ? null : a)}
+                />
+              ))}
+            </Box>
+          )}
 
           {loading ? (
             <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(340px,1fr))", gap: 3.5 }}>
@@ -116,7 +171,11 @@ export default function CounselPage() {
             </Box>
           ) : filtered.length === 0 ? (
             <Typography variant="body2" color="text.disabled" sx={{ py: 5, textAlign: "center" }}>
-              No colleagues match that search.
+              {area && search.trim()
+                ? `No colleagues in ${area} match that search.`
+                : area
+                  ? `No colleagues practise ${area}.`
+                  : "No colleagues match that search."}
             </Typography>
           ) : (
             <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(340px,1fr))", gap: 3.5 }}>
@@ -154,6 +213,31 @@ export default function CounselPage() {
                         {c.location || "Location not listed"}
                       </Typography>
                     </Box>
+
+                    {/* Shows what the filter is filtering on. Capped at three so a
+                        colleague who selected every area cannot stretch the card. */}
+                    {c.practiceAreas.length > 0 && (
+                      <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
+                        {c.practiceAreas.slice(0, 3).map((a) => (
+                          <Chip
+                            key={a}
+                            label={a}
+                            size="small"
+                            variant="outlined"
+                            onClick={() => setArea(a)}
+                            sx={{ height: 22, fontSize: "0.7rem" }}
+                          />
+                        ))}
+                        {c.practiceAreas.length > 3 && (
+                          <Chip
+                            label={`+${c.practiceAreas.length - 3}`}
+                            size="small"
+                            variant="outlined"
+                            sx={{ height: 22, fontSize: "0.7rem" }}
+                          />
+                        )}
+                      </Box>
+                    )}
 
                     <Box sx={{ display: "flex", gap: 1, mt: "auto", flexWrap: "wrap" }}>
                       {sentState[c.id] === "consult" ? (

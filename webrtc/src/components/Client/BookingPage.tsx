@@ -264,7 +264,12 @@ export default function BookingPage() {
   };
 
   const Header = (
-    <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 2, mb: 3 }}>
+    // Tighter gap and a smaller avatar on phones. Everything in this row is
+    // unshrinkable — MUI gives Avatar `flexShrink: 0`, and each IconButton is a 24px
+    // glyph in 8px padding — so at the desktop sizing the fixed children alone came to
+    // ~248px of a ~296px phone viewport, leaving the lawyer's name to push the page
+    // sideways. Nothing clips horizontal overflow globally, so it scrolled the document.
+    <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: { xs: 1, sm: 2 }, mb: 3 }}>
       {/* Back leaves the booking flow entirely; the payment step has its own
           in-flow back that returns to scheduling rather than exiting. */}
       {step === 'schedule' && (
@@ -272,16 +277,30 @@ export default function BookingPage() {
           <ArrowBackIcon />
         </IconButton>
       )}
-      <Avatar src={lawyer.image || undefined} variant="rounded" sx={{ width: 64, height: 64 }}>
+      <Avatar
+      src={lawyer.image || undefined}
+      variant="rounded"
+      sx={{ width: { xs: 44, sm: 64 }, height: { xs: 44, sm: 64 }, flexShrink: 0 }}
+    >
         {lawyer.name.charAt(0).toUpperCase()}
       </Avatar>
-      <Box sx={{ flex: 1 }}>
+      {/* `minWidth: 0` is the load-bearing part: without it a flex child's automatic
+          minimum size is its min-content, so a long name refuses to wrap or ellipsise
+          and widens the row instead. */}
+      <Box sx={{ flex: 1, minWidth: 0 }}>
         <Typography variant="overline" color="primary.main">
           {step === 'schedule' && 'Step 1 of 2 · Schedule'}
           {step === 'payment' && (paymentEyebrow ?? 'Step 2 of 2 · Payment')}
           {step === 'success' && 'Booking Confirmed'}
         </Typography>
-        <Typography variant="h5" sx={{ fontWeight: 600 }}>{lawyer.name}</Typography>
+        {/* Slightly smaller on phones, and allowed to break a long unbroken name rather
+            than widen the row. */}
+        <Typography
+          variant="h5"
+          sx={{ fontWeight: 600, fontSize: { xs: '1.25rem', sm: '1.5rem' }, overflowWrap: 'anywhere' }}
+        >
+          {lawyer.name}
+        </Typography>
         {lawyer.address && (
           <Typography variant="body2" color="text.secondary">{lawyer.address}</Typography>
         )}
