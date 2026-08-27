@@ -1,0 +1,121 @@
+import { Box, Typography } from '@mui/material';
+import { NotificationItem, parseNotificationBody } from '../Utils/notificationsApi';
+import { useLawyerDisplayName } from './useLawyerDisplayName';
+import ProBonoNotificationBody from './ProBonoNotificationBody';
+
+/** The attorney's own words, set apart from app copy so it reads as a quote, not a status. */
+function ReasonQuote({ reason }: { reason?: string | null }) {
+  if (!reason) return null;
+  return (
+    <Box sx={{ mt: 0.5, pl: 1, borderLeft: '2px solid', borderColor: 'divider' }}>
+      <Typography variant="caption" color="text.secondary" sx={{ fontStyle: 'italic' }}>
+        {reason}
+      </Typography>
+    </Box>
+  );
+}
+
+function Caption({ children }: { children: React.ReactNode }) {
+  return (
+    <Typography variant="caption" color="text.secondary">
+      {children}
+    </Typography>
+  );
+}
+
+/**
+ * Renders the body of any notification, switching on `notif_type`.
+ *
+ * Parsing and lawyer-name resolution live here rather than in per-type components so the
+ * Nostr lookup happens once per row — it's the only non-trivial logic in the render path,
+ * and duplicating it across five siblings was the reason for centralizing.
+ *
+ * Two fallbacks, both load-bearing:
+ *  - Unparseable body → render it raw. Rows created before the structured-JSON convention
+ *    hold plain prose, and there's deliberately no backfill for them.
+ *  - `lawyerName === null` → generic copy that names no one. The name legitimately fails to
+ *    resolve (unreachable relay, no kind-0 profile), and "Atty. undefined" is worse than
+ *    a sentence that simply doesn't mention them.
+ */
+export default function NotificationBody({
+  n,
+  copied,
+}: {
+  n: NotificationItem;
+  copied: boolean;
+}) {
+  const parsed = parseNotificationBody(n.body);
+  const lawyerName = useLawyerDisplayName(parsed?.lawyer_npub);
+
+  if (!parsed) {
+    return <Caption>{n.body}</Caption>;
+  }
+
+  switch (n.notif_type) {
+    case 'probono_approved':
+      return (
+        <ProBonoNotificationBody
+          code={parsed.code ?? ''}
+          lawyerName={lawyerName}
+          copied={copied}
+        />
+      );
+
+    case 'probono_rejected':
+      return (
+        <Box>
+          <Caption>
+            {lawyerName
+              ? `Atty. ${lawyerName} could not approve your pro bono request.`
+              : 'Your pro bono request was declined.'}
+          </Caption>
+          <ReasonQuote reason={parsed.reason} />
+        </Box>
+      );
+
+    case 'payment_verified':
+    case 'manual_verified':
+      return (
+        <Caption>
+          {lawyerName
+            ? `Atty. ${lawyerName} has verified your payment.`
+            : 'Your payment has been verified.'}
+        </Caption>
+      );
+
+    case 'manual_rejected':
+      return (
+        <Box>
+          <Caption>
+            {lawyerName
+              ? `Atty. ${lawyerName} could not verify your payment.`
+              : 'Your payment could not be verified.'}
+          </Caption>
+          <ReasonQuote reason={parsed.reason} />
+        </Box>
+      );
+
+    case 'onchain_success':
+      return (
+        <Box>
+          <Caption>
+            {lawyerName
+              ? `Your payment to Atty. ${lawyerName} has been confirmed`
+              : 'Your onchain payment has been confirmed.'}
+          </Caption>
+          {typeof parsed.amount_sats === 'number' ? (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              sx={{ display: 'block', mt: 0.25, opacity: 0.6 }}
+            >
+              {parsed.amount_sats.toLocaleString()} sats
+            </Typography>
+          ) : null}
+        </Box>
+      );
+
+    default:
+      return <Caption>{n.body}</Caption>;
+  }
+}

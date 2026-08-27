@@ -43,9 +43,10 @@ import {
   fetchNotifications,
   fetchUnreadCount,
   markNotificationRead,
+  parseNotificationBody,
   NotificationItem,
 } from '../Utils/notificationsApi';
-import ProBonoNotificationBody from './ProBonoNotificationBody';
+import NotificationBody from './NotificationBody';
 import { copyTextToClipboard } from '../Utils/clipboard';
 import { showAlert } from '../Utils/AlertContext';
 
@@ -185,26 +186,35 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
         console.warn('Could not mark notification read', err);
       }
     }
-    if (n.notif_type === 'probono_approved') {
-      // Copying on a tap anywhere on the row (rather than a small nested button) is what
-      // makes this usable on mobile — a precise tap on a tiny icon is unreliable there.
-      let code: string | null = null;
-      try {
-        const parsed = JSON.parse(n.body ?? '');
-        code = typeof parsed?.code === 'string' ? parsed.code : null;
-      } catch {
-        code = n.body; // legacy plain-text body, predates the structured JSON format
+    switch (n.notif_type) {
+      case 'probono_approved': {
+        // Copying on a tap anywhere on the row (rather than a small nested button) is what
+        // makes this usable on mobile — a precise tap on a tiny icon is unreliable there.
+        const code = parseNotificationBody(n.body)?.code ?? n.body;
+        if (code) {
+          const ok = await copyTextToClipboard(code);
+          setCopiedNotificationId(n.id);
+          setTimeout(() => setCopiedNotificationId((cur) => (cur === n.id ? null : cur)), 2000);
+          showAlert(ok ? 'Pro bono code copied to clipboard.' : `Could not copy automatically — code: ${code}`, ok ? 'success' : 'warning');
+        }
+        break;
       }
-      if (code) {
-        const ok = await copyTextToClipboard(code);
-        setCopiedNotificationId(n.id);
-        setTimeout(() => setCopiedNotificationId((cur) => (cur === n.id ? null : cur)), 2000);
-        showAlert(ok ? 'Pro bono code copied to clipboard.' : `Could not copy automatically — code: ${code}`, ok ? 'success' : 'warning');
-      }
-    }
-    if (n.notif_type === 'payment_verified') {
-      setNotifAnchor(null);
-      navigate('/consultations');
+      case 'payment_verified':
+      case 'manual_verified':
+      case 'onchain_success':
+      case 'manual_rejected':
+        // Rejections land here too: the booking is now cancelled, and /consultations is
+        // where the client sees that and can rebook. Deliberately no clipboard write —
+        // there's nothing actionable to copy, and a silent copy on a rejection is baffling.
+        setNotifAnchor(null);
+        navigate('/consultations');
+        break;
+      case 'probono_rejected':
+        // Mark-read only. The reason IS the payload and is already fully visible in the
+        // popover, and there's no client-facing screening-status route to land on — the
+        // only screening route is the blank submission form, and dumping a just-rejected
+        // client back into it reads as the app not having registered the rejection.
+        break;
     }
   };
 
@@ -384,19 +394,10 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
                     bgcolor: n.read_at ? 'transparent' : 'action.hover',
                   }}
                 >
-                  {n.notif_type === 'probono_approved' ? (
-                    <Box sx={{ width: '100%' }}>
-                      <Typography variant="body2" sx={{ fontWeight: n.read_at ? 600 : 700 }}>{n.title}</Typography>
-                      <ProBonoNotificationBody body={n.body ?? ''} copied={copiedNotificationId === n.id} />
-                    </Box>
-                  ) : (
-                    <ListItemText
-                      primary={n.title}
-                      secondary={n.body}
-                      primaryTypographyProps={{ variant: 'body2', fontWeight: n.read_at ? 600 : 700 }}
-                      secondaryTypographyProps={{ variant: 'caption' }}
-                    />
-                  )}
+                  <Box sx={{ width: '100%' }}>
+                    <Typography variant="body2" sx={{ fontWeight: n.read_at ? 600 : 700 }}>{n.title}</Typography>
+                    <NotificationBody n={n} copied={copiedNotificationId === n.id} />
+                  </Box>
                 </ListItemButton>
               ))}
             </List>

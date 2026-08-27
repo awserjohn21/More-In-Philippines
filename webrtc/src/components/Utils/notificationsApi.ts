@@ -1,6 +1,54 @@
 import api from './apiClient';
 
-export type NotificationType = 'probono_approved' | 'payment_verified';
+/**
+ * Wire contract shared with the Rust `NotifType` enum
+ * (`src-rust/src/components/services/notifications.rs`) plus the `onchain_success` literal
+ * the paywall crate emits — changing one means changing the other. There is no DB CHECK
+ * policing this anymore (dropped in migration 057, because a missing value rolled back the
+ * whole triggering transaction); the allowlist assertion in
+ * `postman/collections/notifications.json` is the drift guard.
+ */
+export const NOTIFICATION_TYPES = [
+  'probono_approved',
+  'probono_rejected',
+  'payment_verified',
+  'manual_verified',
+  'manual_rejected',
+  'onchain_success',
+] as const;
+
+export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
+
+/**
+ * Shared body shape across every notification kind — all fields optional, since which ones
+ * are populated depends on the type. `lawyer_npub` is present on all kinds so the frontend
+ * can resolve the lawyer's name live (see `useLawyerDisplayName`).
+ */
+export interface NotificationBodyPayload {
+  lawyer_npub?: string;
+  /** probono_approved only. */
+  code?: string;
+  /** probono_rejected / manual_rejected — the attorney's own note. Absent = none given. */
+  reason?: string | null;
+  /** onchain_success only. */
+  amount_sats?: number;
+  /** onchain_success only. */
+  txid?: string;
+}
+
+/**
+ * Parses a notification body, returning `null` for rows that predate the structured-JSON
+ * convention (their bodies are plain prose) so callers can render those raw instead.
+ */
+export function parseNotificationBody(body: string | null): NotificationBodyPayload | null {
+  if (!body) return null;
+  try {
+    const value = JSON.parse(body);
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
 
 export interface NotificationItem {
   id: number;

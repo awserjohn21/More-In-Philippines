@@ -5,7 +5,9 @@ use tracing::error;
 
 //use crate::components::authentication::lawyer_auth;
 use crate::components::errors::ApiError;
-use crate::components::services::notifications::{create_notification, CreateNotificationParams};
+use crate::components::services::notifications::{
+    create_notification, CreateNotificationParams, NotifType,
+};
 use crate::components::structs::auth::Claims;
 use crate::components::structs::screening::{
     CreateSubmissionRequest, ListSubmissionsQuery, ScreeningSubmission, UpdateDecisionRequest,
@@ -310,19 +312,43 @@ pub async fn update_screening_decision(
     .await
     .map_err(ApiError::Db)?;
 
+    // Structured body so the frontend can resolve the lawyer's display name from their
+    // npub (via the existing Nostr metadata fetch) instead of storing a name snapshot
+    // that could go stale. `claims.sub` is the deciding lawyer's own npub -- no extra
+    // query needed since they're the caller (non-lawyers are rejected at the top).
     if status == "approved" {
         let code = submission.pro_bono_code.as_deref().unwrap_or("");
-        // Structured body so the frontend can resolve the lawyer's display name from their
-        // npub (via the existing Nostr metadata fetch) instead of storing a name snapshot
-        // that could go stale. `claims.sub` is the approving lawyer's own npub -- no extra
-        // query needed since they're the caller.
         let body = serde_json::json!({ "code": code, "lawyer_npub": claims.sub }).to_string();
         create_notification(
             &mut *tx,
             CreateNotificationParams {
                 recipient_user_id: client_id,
-                notif_type: "probono_approved",
-                title: "Pro bono request approved",
+                notif_type: NotifType::ProBonoApproved,
+                body: Some(&body),
+                reference_id: Some(submission_id),
+            },
+        )
+        .await
+        .map_err(ApiError::Db)?;
+    } else {
+        // A rejection's only explanation to the client is the reviewer's own note, so the
+        // note IS the body. It's optional end-to-end -- LawyerScreeningQueuePage's decide()
+        // posts `reviewerNotes.trim() || undefined` -- so a blank note arrives as NULL and
+        // the frontend renders generic copy instead of an empty quote block.
+        let body = serde_json::json!({
+            "lawyer_npub": claims.sub,
+            "reason": payload
+                .reviewer_notes
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
+        })
+        .to_string();
+        create_notification(
+            &mut *tx,
+            CreateNotificationParams {
+                recipient_user_id: client_id,
+                notif_type: NotifType::ProBonoRejected,
                 body: Some(&body),
                 reference_id: Some(submission_id),
             },

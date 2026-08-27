@@ -45,6 +45,8 @@ const NOTIFICATIONS = [
     read_at: null,
   },
   {
+    // Legacy prose body, predating the structured-JSON convention. Deliberately not
+    // backfilled, so this row also locks in the raw-text fallback.
     id: 2,
     notif_type: 'payment_verified',
     title: 'Payment verified',
@@ -52,6 +54,40 @@ const NOTIFICATIONS = [
     reference_id: 20,
     created_at: '2026-08-02T00:00:00Z',
     read_at: '2026-08-02T01:00:00Z',
+  },
+  {
+    id: 3,
+    notif_type: 'manual_rejected',
+    title: 'Payment could not be verified',
+    body: JSON.stringify({
+      lawyer_npub: 'npub1notarealnpub',
+      reason: 'Screenshot shows a different amount.',
+    }),
+    reference_id: 30,
+    created_at: '2026-08-03T00:00:00Z',
+    read_at: null,
+  },
+  {
+    id: 4,
+    notif_type: 'probono_rejected',
+    title: 'Pro bono request declined',
+    body: JSON.stringify({ lawyer_npub: 'npub1notarealnpub', reason: null }),
+    reference_id: 40,
+    created_at: '2026-08-04T00:00:00Z',
+    read_at: null,
+  },
+  {
+    id: 5,
+    notif_type: 'onchain_success',
+    title: 'Onchain payment success',
+    body: JSON.stringify({
+      lawyer_npub: 'npub1notarealnpub',
+      amount_sats: 50000,
+      txid: 'abc123',
+    }),
+    reference_id: 50,
+    created_at: '2026-08-05T00:00:00Z',
+    read_at: null,
   },
 ];
 

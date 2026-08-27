@@ -2,15 +2,74 @@
 //! NOT fire-and-forget -- callers run it inside their own transaction so a failed insert
 //! rolls back the approval/booking it's attached to, per the requirement that the
 //! notification be created atomically with the event it announces.
+//!
+//! That contract is also why `notif_type` is an enum rather than a `&str`: the DB CHECK
+//! that used to police the column was dropped in
+//! `db/migrations/057_notification_types_drop_check.sql`, because a value missing from it
+//! failed the INSERT and therefore rolled back the whole approval/booking. `NotifType`
+//! moves that guarantee to compile time instead, which is strictly stronger -- a typo is
+//! now a build error rather than a runtime 500.
 
-/// Parameters for one notification row. `notif_type` must be one of the values allowed
-/// by `notifications_notif_type_check` (see `db/migrations/053_notifications.sql`) --
-/// a value missing from that CHECK fails the insert loudly here (unlike audit_logs,
-/// which swallows the error).
+/// The closed set of notification kinds the main backend emits.
+///
+/// The string values are a wire contract shared with the frontend's `NotificationType`
+/// union (`webrtc/src/components/Utils/notificationsApi.ts`) -- changing one means
+/// changing the other.
+///
+/// `onchain_success` is deliberately absent: it's emitted only by the `paywall` crate,
+/// which is a separate workspace member with no dependency on this one and so passes the
+/// literal directly (see `paywall/src/services/notifications.rs`). The `notif_type`
+/// allowlist assertion in `postman/collections/notifications.json` is the drift guard for
+/// that one site.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotifType {
+    ProBonoApproved,
+    ProBonoRejected,
+    /// Server-side auto-verified payment (the Lightning/zap tiers on the `auto_confirmed`
+    /// allowlist in `add_booked_slot`) -- no lawyer action involved. Distinct from
+    /// `ManualVerified`, which is a lawyer reviewing proof by hand.
+    PaymentVerified,
+    ManualVerified,
+    ManualRejected,
+}
+
+impl NotifType {
+    /// The `notifications.notif_type` column value.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ProBonoApproved => "probono_approved",
+            Self::ProBonoRejected => "probono_rejected",
+            Self::PaymentVerified => "payment_verified",
+            Self::ManualVerified => "manual_verified",
+            Self::ManualRejected => "manual_rejected",
+        }
+    }
+
+    /// The notification's title. Fixed per kind and derived here rather than passed in,
+    /// so a call site can't pair the wrong headline with a type. The descriptive sentence
+    /// is composed client-side from the body's `lawyer_npub`, which is why these stay
+    /// short and name no one.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::ProBonoApproved => "Pro bono request approved",
+            Self::ProBonoRejected => "Pro bono request declined",
+            Self::PaymentVerified | Self::ManualVerified => "Payment verified",
+            Self::ManualRejected => "Payment could not be verified",
+        }
+    }
+}
+
+/// Parameters for one notification row. `title` is not a field -- it comes from
+/// `notif_type.title()`.
+///
+/// `body` is a JSON object string, shared shape across every kind (all fields optional):
+/// `{"lawyer_npub", "code", "reason", "amount_sats", "txid"}`. `lawyer_npub` is present on
+/// all kinds so the frontend can resolve the lawyer's display name live from Nostr rather
+/// than storing a name snapshot that could go stale. Rows predating this convention hold
+/// plain prose; the frontend parser falls back to rendering those raw.
 pub struct CreateNotificationParams<'a> {
     pub recipient_user_id: i32,
-    pub notif_type: &'a str,
-    pub title: &'a str,
+    pub notif_type: NotifType,
     pub body: Option<&'a str>,
     pub reference_id: Option<i64>,
 }
@@ -26,8 +85,8 @@ where
         "INSERT INTO notifications (recipient_user_id, notif_type, title, body, reference_id)
          VALUES ($1, $2, $3, $4, $5)",
         params.recipient_user_id,
-        params.notif_type,
-        params.title,
+        params.notif_type.as_str(),
+        params.notif_type.title(),
         params.body,
         params.reference_id
     )
