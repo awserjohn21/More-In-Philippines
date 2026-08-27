@@ -134,40 +134,6 @@ function persistCachedLawyers(lawyers: Lawyer[]) {
 const formatRoomCode = (room: string) =>
   /^\d+$/.test(room) ? `SAL-${room.padStart(4, '0')}-AX` : room;
 
-export const SEED_CONSULTATIONS: Consultation[] = [
-  {
-    id: 'cons-1',
-    lawyerId: 'law-1',
-    lawyerName: 'Sarah Martinez',
-    date: '2026-07-22',
-    time: '11:30 AM',
-    duration: 45,
-    status: 'ready',
-    matter: 'Contract Review',
-    room: '1',
-  },
-  {
-    id: 'cons-2',
-    lawyerId: 'law-3',
-    lawyerName: 'Michelle Williams',
-    date: '2026-07-23',
-    time: '2:00 PM',
-    duration: 30,
-    status: 'upcoming',
-    matter: 'Custody Agreement',
-  },
-  {
-    id: 'cons-3',
-    lawyerId: 'law-2',
-    lawyerName: 'James Chen',
-    date: '2026-07-10',
-    time: '9:00 AM',
-    duration: 45,
-    status: 'completed',
-    matter: 'Civil Appeal Review',
-  },
-];
-
 // ── Placeholder Components (unstyled, structure only) ───────────────────────
 
 /** Upcoming consultation ribbon — fixed teal brand bar, doesn't invert in dark mode (matches the top bar).
@@ -1052,8 +1018,9 @@ function CHome() {
           </Box>
           <Box sx={{ display: 'flex', gap: 2, overflowX: 'auto', pb: 2 }}>
             {/* Preview upcoming sessions only — past/completed ones belong on the
-                Bookings page's "Past rooms" section, not this "what's next" strip. */}
-            {SEED_CONSULTATIONS.filter(c => c.status !== 'completed').map(cons => (
+                Bookings page's "Past rooms" section, not this "what's next" strip.
+                Same hook the ribbon above already uses, so both read one source. */}
+            {myConsultations.filter(c => c.status !== 'completed').map(cons => (
               <Box key={cons.id} sx={{ minWidth: 300 }}>
                 <ConsultationCard consultation={cons} />
               </Box>

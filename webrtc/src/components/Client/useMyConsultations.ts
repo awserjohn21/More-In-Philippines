@@ -63,8 +63,12 @@ function toConsultation(b: ClientBooking, now: Date): Consultation {
     time: formatTime(start),
     duration: Math.max(0, Math.round((end.getTime() - start.getTime()) / 60000)),
     status: classifyStatus(start, end, now),
-    // No `matter` field exists on the real booking model (NewBookedSlot carries no
-    // subject/notes at booking time) — left undefined rather than fabricated.
+    // `reason` is the closest thing the booking model has to a subject line. It was
+    // fetched and discarded here on the grounds that no `matter` field exists — but the
+    // backend does return it (ClientBookingWithLawyerNpub), so surface it rather than
+    // leaving the card's matter row permanently blank. Still undefined when absent:
+    // blank beats fabricated.
+    matter: b.reason?.trim() || undefined,
     room: String(b.lawyer_id),
   };
 }

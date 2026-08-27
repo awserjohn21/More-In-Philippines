@@ -89,8 +89,8 @@ use crate::components::database::database_query::{
     get_booking_by_id, get_lawyer_unavailable_slots, get_lawyers, get_my_bookings,
     get_my_client_bookings, get_my_unavailable_slots, get_paralegal_resources, get_rooms,
     get_user_bookings_from_a_lawyer, get_users_table, join_room, leave_room, log_location,
-    release_slot, reserve_slot, store_probono_docs, update_admin_calendar_event,
-    update_task_status, update_unavailable_slot,
+    release_slot, reschedule_booking, reserve_slot, store_probono_docs,
+    update_admin_calendar_event, update_task_status, update_unavailable_slot,
 };
 
 use crate::components::api::aws::{
@@ -905,6 +905,14 @@ async fn main() -> std::io::Result<()> {
                                 web::scope("/decline_booking/{id}")
                                     .wrap(from_fn(require_approved_lawyer_role))
                                     .route("", web::post().to(decline_booking)),
+                            )
+                            // Client route, deliberately NOT under require_approved_lawyer_role
+                            // like its confirm/decline neighbours: the booking's own client
+                            // moves it, and the handler binds client_id from the token and
+                            // matches it against the row, so ownership cannot come from the path.
+                            .route(
+                                "/bookings/{id}/reschedule",
+                                web::post().to(reschedule_booking),
                             )
                             .route(
                                 "/get_my_bookings/{lawyer_id}",

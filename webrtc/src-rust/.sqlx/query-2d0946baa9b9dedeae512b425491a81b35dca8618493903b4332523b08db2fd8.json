@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS(\n             SELECT 1 FROM public.lawyer_time_slots\n             WHERE lawyer_id = $1 AND id <> $2\n               AND (status = 'booked' OR (status = 'pending' AND reserved_until > now()))\n               AND start_time < $4 AND end_time > $3\n             UNION ALL\n             SELECT 1 FROM public.calendar_events\n             WHERE owner_user_id = $1 AND status = 'active' AND event_type = 'unavailable'\n               AND start_time < $4 AND end_time > $3\n           ) AS \"conflict!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "conflict!",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "2d0946baa9b9dedeae512b425491a81b35dca8618493903b4332523b08db2fd8"
+}
