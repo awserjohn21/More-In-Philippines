@@ -388,11 +388,19 @@ const AdminMain = () => {
                                                 {b.reason && (
                                                     <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>{b.reason}</Typography>
                                                 )}
-                                                <Box sx={{ mt: 1.25 }}>
-                                                    <BookingActionButtons
-                                                        bookingId={b.id}
-                                                        onActed={() => setRequests((prev) => prev.filter((x) => x.id !== b.id))}
-                                                    />
+                                                <Box sx={{ mt: 1.25, display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap" }}>
+                                                  <BookingActionButtons
+                                                      bookingId={b.id}
+                                                      onActed={() => setRequests((prev) => prev.filter((x) => x.id !== b.id))}
+                                                  />
+                                                    <Button
+                                                        size="small"
+                                                        variant="text"
+                                                        onClick={() => navigate(`/admin/bookings/${b.id}`)}
+                                                        sx={{ textTransform: "none" }}
+                                                    >
+                                                        View submission
+                                                    </Button>
                                                 </Box>
                                             </CardContent>
                                         </AccentCard>

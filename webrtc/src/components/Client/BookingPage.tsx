@@ -71,6 +71,13 @@ interface BookingLawyer {
   image?: string;
 }
 
+// Minimal shape needed to re-verify a resumed pendingPayment record against the
+// server's current booking state — mirrors PaymentReturnView.tsx's local type.
+interface ResumeBookingSlot {
+  start_time: string;
+  end_time: string;
+}
+
 // Payment is not a step here: once a slot is chosen this page hands off to
 // PaymentModal, which owns every payment path (pro bono, Lightning, on-chain)
 // end to end. See the note on the component below for why.
@@ -147,9 +154,45 @@ export default function BookingPage() {
       clearPendingPayment(lawyerId);
       return;
     }
-    setResumePayment(rec);
-    setStep('payment');
-    setPaymentOpen(true);
+
+    // No booking attempt in flight yet (no proof/hash submitted, not yet booked) —
+    // nothing could have been declined server-side, so resume without a round trip.
+    if (!rec.booked && !rec.paymentProofKey && !rec.lightningPaymentHash) {
+      setResumePayment(rec);
+      setStep('payment');
+      setPaymentOpen(true);
+      return;
+    }
+
+    // A booking attempt was made (e.g. manual-verification proof submitted) — the
+    // lawyer may have since declined it, which frees the slot and never revisits this
+    // localStorage record. Confirm against the server before trusting it, otherwise a
+    // declined booking's stale record permanently reopens the "awaiting confirmation"
+    // screen instead of the calendar.
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data } = await api.get<ResumeBookingSlot[]>(`/db_api/get_my_bookings/${lawyerId}`);
+        const stillActive = data.some((b) =>
+          rec.slotStartISO && rec.slotEndISO &&
+          new Date(b.start_time).getTime() === new Date(rec.slotStartISO).getTime() &&
+          new Date(b.end_time).getTime() === new Date(rec.slotEndISO).getTime()
+        );
+        if (cancelled) return;
+        if (stillActive) {
+          setResumePayment(rec);
+          setStep('payment');
+          setPaymentOpen(true);
+        } else {
+          clearPendingPayment(lawyerId);
+        }
+      } catch {
+        // Can't confirm either way — fail safe by not resuming into a possibly-dead
+        // awaiting screen; the calendar is always a safe fallback.
+        if (!cancelled) clearPendingPayment(lawyerId);
+      }
+    })();
+    return () => { cancelled = true; };
   }, [lawyerId]);
 
   // lawyerId (URL param) is the canonical id for API calls, matching the

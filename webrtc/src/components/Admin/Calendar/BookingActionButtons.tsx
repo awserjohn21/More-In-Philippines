@@ -14,9 +14,8 @@ import { extractApiError } from '../../Utils/apiClient';
 import { showAlert } from '../../Utils/AlertContext';
 
 /**
- * Confirm/Decline buttons for a single booking, shared between the compact
- * list (BookingRequests.tsx), AdminMain.tsx's booking-requests panel, and the
- * "view submission" detail page.
+ * Confirm/Decline buttons for a single booking, shared between AdminMain.tsx's
+ * booking-requests panel and the "view submission" detail page (BookingDetailPage.tsx).
  *
  * Declining opens a dialog for an optional reason, which is delivered to the client
  * verbatim as their `manual_rejected` notification — it's the only explanation they get,
@@ -62,11 +61,9 @@ export default function BookingActionButtons({
       <Box sx={{ display: 'flex', gap: 1 }}>
         <Button
           variant="contained"
-          color="success"
           size="small"
           disabled={acting}
           onClick={() => act('confirm')}
-          sx={{ textTransform: 'none' }}
         >
           {acting ? 'Working…' : 'Confirm'}
         </Button>
@@ -76,7 +73,6 @@ export default function BookingActionButtons({
           size="small"
           disabled={acting}
           onClick={() => setDeclineOpen(true)}
-          sx={{ textTransform: 'none' }}
         >
           Decline
         </Button>

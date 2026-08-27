@@ -13,8 +13,6 @@ import {
   Autocomplete,
   Chip,
 } from "@mui/material";
-import ContentCopyIcon from "@mui/icons-material/ContentCopy";
-import CheckIcon from "@mui/icons-material/Check";
 import axios from "axios";
 import api from "../../Utils/apiClient";
 import { API_URL } from "../../../config/api";
