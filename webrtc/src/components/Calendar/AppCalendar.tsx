@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useMemo } from "react";
-import { useTheme } from "@mui/material/styles";
+import { alpha, useTheme } from "@mui/material/styles";
 import { createCalendar, destroyCalendar, DayGrid, TimeGrid, List, Interaction, ResourceTimeline, ResourceTimeGrid } from "@event-calendar/core";
 import type { Calendar as EventCalendar } from "@event-calendar/core";
 import "@event-calendar/core/index.css";
@@ -46,9 +46,10 @@ export interface AppCalendarProps {
  * every theme toggle, for every consumer. That behaviour change is exactly why the
  * plan deferred this.
  *
- * Instead the callback now emits a *class*, and the colour arrives through a CSS
- * custom property set on the wrapper from the theme. React re-renders the wrapper on
- * a theme change, CSS repaints the dots, and the calendar instance is never touched.
+ * Instead the callback emits `var(--cal-dot-*)`, and the wrapper sets those custom
+ * properties from the theme. React re-renders the wrapper on a theme change, CSS
+ * repaints the dots, and the calendar instance is never touched. Every other colour
+ * the calendar paints now arrives the same way.
  *
  * Kept exported: it was already part of this module's public surface, and it still
  * documents the canonical mapping even though the values now come from the palette.
@@ -113,6 +114,9 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
   getDayAvailability,
 }) => {
   const theme = useTheme();
+  // `brand` is our own palette augmentation — absent from MUI's default theme, which is
+  // what a consumer (or a test) rendering outside the app's ThemeProvider receives.
+  const brand = theme.palette.brand as typeof theme.palette.brand | undefined;
   const containerRef = useRef<HTMLDivElement>(null);
   const calendarRef = useRef<EventCalendar | null>(null);
   const destroyingRef = useRef<Promise<void> | null>(null);
@@ -316,11 +320,27 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
   return (
     <div
       className={styles.wrapper}
-      // Availability-dot colours as CSS custom properties, resolved from the palette
-      // on every render. This is what makes the dots theme-aware without re-running
-      // the mount-once create/destroy effect that owns the calendar instance.
+      // Every colour the calendar paints, resolved from the palette on each render.
+      // These are deliberately our own `--cal-*` names, not the library's `--ec-*`:
+      // the library declares those on `.ec` itself, which shadows anything set on an
+      // ancestor. AppCalendar.module.css maps `--cal-*` onto `--ec-*` at a
+      // specificity that outranks `.ec` — see the comment at the top of that file.
       style={
         {
+          "--cal-bg": theme.palette.background.paper,
+          "--cal-text": theme.palette.text.primary,
+          "--cal-border": theme.palette.divider,
+          "--cal-today": alpha(brand?.gold ?? theme.palette.primary.main, 0.14),
+          "--cal-highlight": alpha(theme.palette.primary.main, 0.12),
+          "--cal-accent": theme.palette.primary.main,
+          "--cal-accent-strong": theme.palette.primary.dark,
+          // The library derives button/event text from --ec-text-color unless told
+          // otherwise, which would put dark teal ink on a terracotta fill.
+          "--cal-on-accent": theme.palette.primary.contrastText,
+          "--cal-bg-event": theme.palette.action.selected,
+          "--cal-now": theme.palette.error.main,
+          "--cal-holiday-color": theme.palette.error.main,
+          "--cal-holiday-bg": theme.palette.error.light,
           "--cal-dot-green": theme.palette.success.main,
           "--cal-dot-yellow": theme.palette.warning.main,
           "--cal-dot-red": theme.palette.error.main,
