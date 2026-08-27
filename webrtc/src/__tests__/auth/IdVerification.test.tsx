@@ -21,16 +21,27 @@ jest.mock('../../components/Utils/AlertContext', () => ({
   showAlert: jest.fn(),
 }));
 
+// imageUtils' validateAndCompress relies on the browser Image/canvas APIs (draws the
+// upload into a canvas to downscale/re-encode it) which jsdom doesn't implement — the
+// real Image never fires onload in these tests, so the promise hangs forever. Mock it
+// to resolve immediately with a fake compressed data URL, the same shape the real
+// function returns.
+jest.mock('../../components/Utils/imageUtils', () => ({
+  validateAndCompress: jest.fn().mockResolvedValue('data:image/jpeg;base64,COMPRESSED'),
+}));
+
 const mockedApi = api as unknown as { post: jest.Mock };
 const mockedShowAlert = showAlert as jest.Mock;
 
-/** Selects a fake file into the QR upload input, exercising the same FileReader path a real upload would. */
+/** Selects a fake file into the QR upload input, exercising the same validate/compress path a real upload would. */
 async function uploadFakeQrPhoto() {
   const file = new File(['qr-bytes'], 'qr.jpg', { type: 'image/jpeg' });
   const input = document.getElementById('ibp_qr') as HTMLInputElement;
   await userEvent.upload(input, file);
-  // FileReader resolves asynchronously even in jsdom.
-  await waitFor(() => expect(input.files?.[0]).toBe(file));
+  // handleImageUpload resets input.value once validateAndCompress resolves, so by
+  // then input.files is already cleared — wait for the QR preview it sets qrImage
+  // state for instead, which is the actual signal the upload finished processing.
+  await waitFor(() => expect(screen.getByAltText('QR code preview')).toBeInTheDocument());
 }
 
 describe('IdVerification (IBP QR-scan step)', () => {
