@@ -96,7 +96,8 @@ use crate::components::api::aws::{
     get_pro_bono_upload_url, get_upload_url, sign_url,
 };
 use crate::components::api::blossom::{
-    get_blob, mirror_blob, preflight_upload, restore_blob, upload_blob, verify_nominated_server,
+    get_blob, list_conversation_attachments, mirror_blob, preflight_upload, restore_blob,
+    upload_blob, verify_nominated_server,
 };
 use crate::components::api::host_github_config::{
     get_host_github_config, update_host_github_config,
@@ -574,6 +575,19 @@ async fn main() -> std::io::Result<()> {
                                 web::get().to(conversation_with),
                             )
                             .route("/conversations/{id}/messages", web::get().to(list_messages))
+                            .route(
+                                // Chat-attachment lifecycle index (AD-101 Phase 6 recovery
+                                // panel). Deliberately in the /chat scope, not /api/blossom: this
+                                // is our own metadata about our own `blobs` rows, and
+                                // `require_chat_participant` is exactly the gate it needs (a
+                                // rejected lawyer holds a full lawyer-role JWT, so plain bearer
+                                // auth would let them enumerate a conversation's attachment
+                                // index). Blob *bytes* still require a per-blob signed kind-24242
+                                // grant -- this route returns none, and no filename/MIME (the
+                                // server never learns either).
+                                "/conversations/{id}/attachments",
+                                web::get().to(list_conversation_attachments),
+                            )
                             .route("/conversations/{id}/read", web::post().to(mark_read)),
                     )
                     // Add-time verification for a user-nominated Blossom server (AD-101 M8).

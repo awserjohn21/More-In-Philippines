@@ -24,6 +24,19 @@ function decodeNsec(nsec: string): Uint8Array {
 }
 
 /**
+ * Extracts the ciphertext content-address hash from a Blossom blob URL
+ * (`{server}/media/{sha256}`) -- this is a different value from the `imeta` tag's own `x` field
+ * (the plaintext hash), and is what the server's BUD-11 `x` check on `GET`/`restore` actually
+ * validates against, and what the recovery panel (`useConversationAttachments`) joins the
+ * server's `blobs` status rows against. Moved here from `AttachmentBubble.tsx` so both the bubble
+ * and the panel share one definition of the URL<->hash mapping.
+ */
+export function ciphertextHashFromUrl(url: string): string {
+  const segments = url.split("/").filter(Boolean);
+  return segments[segments.length - 1] ?? "";
+}
+
+/**
  * An HTTP failure from our own Blossom endpoints, carrying the response's machine-readable
  * `code` (this repo's mandated `{error, code, details}` shape -- see M5) so callers can branch
  * on *why* a request failed, not just that it did. `AttachmentBubble.tsx` uses this to tell

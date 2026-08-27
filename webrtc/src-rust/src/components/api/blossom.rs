@@ -14,11 +14,12 @@ use sqlx::PgPool;
 use std::time::Duration;
 use tracing::{error, info, warn};
 
-use crate::components::api::chat::get_or_create_conversation;
+use crate::components::api::chat::{ensure_participant, get_or_create_conversation};
 use crate::components::authentication::blossom_auth::{
     authorize_blossom_request, hex_pubkey_to_npub, tag_value,
 };
 use crate::components::errors::ApiError;
+use crate::components::services::attachment_lifecycle::lifecycle_config;
 use crate::components::services::audit_log;
 use crate::components::services::blossom_store;
 use crate::components::structs::auth::Claims;
@@ -254,6 +255,22 @@ pub async fn get_blob(
         ));
     }
 
+    // Feeds the lifecycle sweeper's withdrawal check (`services::attachment_lifecycle`).
+    // Best-effort, never blocks the response. Recorded *before* the storage read, not after:
+    // the authorization above is what proves this was a real, permitted access, and a transient
+    // storage failure shouldn't cost the blob a week of its retention clock.
+    //
+    // This is a backstop, not the primary signal -- see `touch_conversation_blobs`, which bumps
+    // the whole conversation on open. Keeping this per-blob bump too is deliberate: it covers a
+    // direct fetch that doesn't go through opening the thread. It also fires on HEAD, which is
+    // correct -- a HEAD is a deliberate reachability check, not a render.
+    let _ = sqlx::query!(
+        "UPDATE blobs SET last_accessed_at = now() WHERE sha256 = $1",
+        sha_hex
+    )
+    .execute(pool.get_ref())
+    .await;
+
     let bytes = blossom_store::get_blob(&sha_hex)
         .await
         .map_err(|e| {
@@ -261,15 +278,6 @@ pub async fn get_blob(
             ApiError::Internal("Failed to read blob".into())
         })?
         .ok_or_else(|| ApiError::NotFound("Blob not found in storage".into()))?;
-
-    // Feeds the lifecycle sweeper's "~7 days unaccessed" withdrawal check
-    // (`services::attachment_lifecycle`) -- best-effort, never blocks the response on it.
-    let _ = sqlx::query!(
-        "UPDATE blobs SET last_accessed_at = now() WHERE sha256 = $1",
-        sha_hex
-    )
-    .execute(pool.get_ref())
-    .await;
 
     let mut response = HttpResponse::Ok();
     response
@@ -367,15 +375,10 @@ pub async fn restore_blob(
 
         info!(sha256 = %sha_hex, user_id = auth.user_id, "[blossom] attachment self-service restored");
 
-        // Logged under "other", not a dedicated "attachment"/"blob" category -- adding a new
-        // category value here would need the audit_logs CHECK constraint updated in both the
-        // migration and dump.sql (see CLAUDE.md's audit-logging caveat), which isn't worth doing
-        // for one event type until the counterpart automated withdrawal/erasure sweeper exists.
-        // Revisit together when that lifecycle worker is built.
         audit_log::log_event(
             pool.get_ref(),
             audit_log::LogEventParams {
-                category: "other",
+                category: "attachment",
                 event_type: "attachment.restored",
                 severity: "info",
                 actor_user_id: Some(auth.user_id),
@@ -389,6 +392,112 @@ pub async fn restore_blob(
     }
 
     Ok(HttpResponse::Ok().json(serde_json::json!({ "sha256": sha_hex, "restored": true })))
+}
+
+/// Marks every live blob in a conversation as accessed. Called when a participant opens the
+/// conversation (`chat::mark_read`) and when they open the recovery panel
+/// (`list_conversation_attachments`) -- this is the signal the withdrawal sweep should actually
+/// key on: "nobody has opened this conversation in N days," not "nobody clicked this particular
+/// file." Without it the clock is asymmetric -- `AttachmentBubble` decrypts images and videos
+/// eagerly on render (a URL-leak-hardening decision) so they bump on scroll-past, while documents
+/// only bump on an explicit download. Two files with identical relevance would then expire on
+/// different schedules for a purely presentational reason.
+///
+/// - `withdrawn_at IS NULL` guard: opening a conversation must never un-withdraw anything.
+///   Un-withdrawal is the explicit, audited `restore_blob` action, not a side effect of scrolling.
+/// - The one-hour floor makes this a no-op on all but the first open per hour, so a chatty client
+///   can't rewrite every row on every reconnect. Withdrawal granularity is measured in days;
+///   hourly resolution is far finer than it needs to be.
+pub async fn touch_conversation_blobs(pool: &PgPool, conversation_id: i64) {
+    let _ = sqlx::query!(
+        "UPDATE blobs SET last_accessed_at = now()
+         WHERE conversation_id = $1
+           AND withdrawn_at IS NULL
+           AND last_accessed_at < now() - interval '1 hour'",
+        conversation_id
+    )
+    .execute(pool)
+    .await;
+}
+
+#[derive(serde::Serialize)]
+struct AttachmentStatus {
+    sha256: String,
+    size_bytes: i64,
+    uploaded_at: chrono::DateTime<chrono::Utc>,
+    last_accessed_at: chrono::DateTime<chrono::Utc>,
+    withdrawn_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// When the sweeper will withdraw this blob if nothing touches it first. `None` once already
+    /// withdrawn -- server-computed so the client never hardcodes the withdrawal default, which
+    /// is env-tunable (`ATTACHMENT_WITHDRAWAL_AFTER_SECS`).
+    withdraws_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// When the sweeper will permanently erase this blob. `None` while still live.
+    erases_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// `GET /api/chat/conversations/{id}/attachments` -- the lifecycle status of every blob recorded
+/// against this conversation, for the archive/recovery panel (AD-101 Phase 6). Mounted under the
+/// `/chat` scope (not `/api/blossom`) so it inherits `require_chat_participant`: a pending or
+/// rejected lawyer holds a full lawyer-role JWT by design (see `authentication::lawyer_auth`), and
+/// plain bearer auth alone would let them enumerate a conversation's attachment index.
+///
+/// JWT-authed rather than a Blossom kind-24242 token -- this is our own metadata about our own
+/// `blobs` rows, not a Blossom protocol operation (same reasoning as `verify_nominated_server`
+/// below). Blob *bytes* still require a per-blob signed token; this route returns none.
+///
+/// Returns hashes and timestamps only. It structurally cannot return filenames or real MIME
+/// types: `record_blob` stores `'application/octet-stream'` and the real values live only inside
+/// the MLS-encrypted `imeta` tag, which the server never sees. The panel joins this against its
+/// own decrypted message history, client-side, keyed on sha256.
+pub async fn list_conversation_attachments(
+    claims: Claims,
+    pool: web::Data<PgPool>,
+    path: web::Path<i64>,
+) -> Result<HttpResponse, ApiError> {
+    let conversation_id = path.into_inner();
+    ensure_participant(pool.get_ref(), conversation_id, claims.user_id).await?;
+
+    // Opening the archive panel is unambiguously deliberate access to the whole set.
+    touch_conversation_blobs(pool.get_ref(), conversation_id).await;
+
+    let cfg = lifecycle_config();
+
+    let rows = sqlx::query!(
+        "SELECT sha256, size_bytes, uploaded_at, last_accessed_at, withdrawn_at
+         FROM blobs
+         WHERE conversation_id = $1
+         ORDER BY uploaded_at DESC",
+        conversation_id
+    )
+    .fetch_all(pool.get_ref())
+    .await?;
+
+    let blobs: Vec<AttachmentStatus> = rows
+        .into_iter()
+        .map(|r| {
+            let (withdraws_at, erases_at) = cfg.projected_dates(r.withdrawn_at, r.last_accessed_at);
+            AttachmentStatus {
+                sha256: r.sha256,
+                size_bytes: r.size_bytes,
+                uploaded_at: r.uploaded_at,
+                last_accessed_at: r.last_accessed_at,
+                withdrawn_at: r.withdrawn_at,
+                withdraws_at,
+                erases_at,
+            }
+        })
+        .collect();
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "conversation_id": conversation_id,
+        // The client must age-compare against *our* clock, not the browser's -- a skewed device
+        // would otherwise show a wrong "expires in N days" or mislabel a still-mirroring blob as
+        // permanently erased.
+        "server_now": chrono::Utc::now(),
+        "withdrawal_after_secs": cfg.withdrawal_after_secs,
+        "erasure_after_secs": cfg.erasure_after_secs,
+        "blobs": blobs,
+    })))
 }
 
 #[derive(Deserialize)]

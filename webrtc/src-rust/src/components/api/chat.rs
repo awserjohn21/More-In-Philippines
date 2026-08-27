@@ -59,7 +59,11 @@ pub async fn get_or_create_conversation(
 }
 
 /// Confirms `user_id` is one of the two participants of `conversation_id`.
-async fn ensure_participant(
+///
+/// `pub(crate)` so `api::blossom::list_conversation_attachments` binds membership the same way --
+/// a read-only lookup that must never create a conversation as a side effect, which rules out
+/// `get_or_create_conversation`/`conversation_with`.
+pub(crate) async fn ensure_participant(
     pool: &PgPool,
     conversation_id: i64,
     user_id: i32,
@@ -252,6 +256,12 @@ pub async fn mark_read(
     let up_to = body.and_then(|b| b.up_to_message_id);
 
     ensure_participant(pool.get_ref(), conversation_id, claims.user_id).await?;
+
+    // Best-effort, never blocks the read receipt: opening a conversation is what keeps its
+    // attachments' withdrawal clock alive -- see `touch_conversation_blobs`'s doc for why this
+    // is a conversation-wide touch rather than per-blob.
+    crate::components::api::blossom::touch_conversation_blobs(pool.get_ref(), conversation_id)
+        .await;
 
     let result = sqlx::query!(
         r#"

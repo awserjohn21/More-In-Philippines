@@ -5,19 +5,27 @@ import {
   TextField, CircularProgress, Alert, Skeleton,
   useTheme, useMediaQuery,
   Dialog, DialogTitle, DialogContent,
+  Badge, Tooltip,
 } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import SendIcon from "@mui/icons-material/Send";
 import ForumOutlinedIcon from "@mui/icons-material/ForumOutlined";
 import AddCommentOutlinedIcon from "@mui/icons-material/AddCommentOutlined";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
+import FolderOutlinedIcon from "@mui/icons-material/FolderOutlined";
 import api, { extractApiError } from "../Utils/apiClient";
 import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal";
 import { showAlert } from "../Utils/AlertContext";
 import { useChat } from "../../hooks/useChat";
 import type { ChatAttachment } from "../Utils/chatSocket";
+import { getLatestCachedMessageAtByPeer } from "../Utils/chatCache";
+import { ciphertextHashFromUrl } from "../Utils/blossomBlob";
 import { AttachmentPicker, type AttachmentPickerHandle } from "../Chat/AttachmentPicker";
 import { AttachmentBubble } from "../Chat/AttachmentBubble";
+import { AttachmentArchivePanel } from "../Chat/AttachmentArchivePanel";
+import { useConversationAttachments } from "../Chat/useConversationAttachments";
+import { buildArchiveRows } from "../Utils/attachmentArchive";
+import { useTokenState } from "../States/AuthStates";
 
 const CONVERSATIONS_POLL_MS = 15_000;
 
@@ -119,6 +127,19 @@ export default function ClientMessages() {
     activeConv?.peerUserId ?? null,
   );
 
+  // Attachment recovery panel (AD-101 Phase 6) — one status fetch per selected conversation,
+  // shared by the header's withdrawn-count badge and the panel itself.
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const {
+    status: attachmentStatus,
+    loading: attachmentsLoading,
+    error: attachmentsError,
+    refresh: refreshAttachments,
+    withdrawnCount,
+  } = useConversationAttachments(activeConv?.conversationId ?? null);
+  const attachmentStatusBySha = new Map((attachmentStatus?.blobs ?? []).map((b) => [b.sha256, b]));
+  const archiveRows = buildArchiveRows(messages, attachmentStatus, resolvedPeerId);
+
   const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
   const attachmentPickerRef = useRef<AttachmentPickerHandle>(null);
 
@@ -135,7 +156,31 @@ export default function ClientMessages() {
     if (showSpinner) setLoadPhase("loading");
     try {
       const resp = await api.get<{ conversations: ConversationApiRow[] }>("/api/chat/conversations");
-      const convs = resp.data.conversations.map(mapConversation);
+      let convs = resp.data.conversations.map(mapConversation);
+
+      // Merge in the locally-cached last-MLS-message time per peer (see chatCache.ts's doc
+      // comment): under the MLS transport, no message ever reaches the backend, so the server's
+      // last_message_at can be months stale for an actively-chatting conversation. Take the
+      // later of the two, then re-sort -- the server's own ORDER BY is now unreliable for the
+      // same reason. Per-device only: a second device sees only what it received there.
+      const ownNpub = useTokenState.getState().npub;
+      if (ownNpub) {
+        const cached = await getLatestCachedMessageAtByPeer(ownNpub);
+        convs = convs.map((c) => {
+          const cachedAt = cached.get(c.peerNpub);
+          if (!cachedAt) return c;
+          if (!c.lastMessageAt || new Date(cachedAt) > new Date(c.lastMessageAt)) {
+            return { ...c, lastMessageAt: cachedAt };
+          }
+          return c;
+        });
+        convs = [...convs].sort((a, b) => {
+          if (!a.lastMessageAt) return 1;
+          if (!b.lastMessageAt) return -1;
+          return new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime();
+        });
+      }
+
       setConversations((prev) => {
         const prevByNpub = new Map(prev.map((c) => [c.peerNpub, c]));
         return convs.map((c) => {
@@ -189,6 +234,26 @@ export default function ClientMessages() {
     if (threadRef.current) {
       threadRef.current.scrollTop = threadRef.current.scrollHeight;
     }
+  }, [selectedNpub, messages]);
+
+  // Bump the active conversation's sidebar row from the live thread the instant a message
+  // arrives, rather than waiting up to CONVERSATIONS_POLL_MS for the next background poll to
+  // re-read the IndexedDB cache. Only ever moves the timestamp forward.
+  useEffect(() => {
+    if (!selectedNpub || messages.length === 0) return;
+    const latest = messages.reduce((max, m) => (new Date(m.created_at) > new Date(max) ? m.created_at : max), messages[0].created_at);
+    setConversations((prev) => {
+      const updated = prev.map((c) =>
+        c.peerNpub === selectedNpub && (!c.lastMessageAt || new Date(latest) > new Date(c.lastMessageAt))
+          ? { ...c, lastMessageAt: latest }
+          : c,
+      );
+      return [...updated].sort((a, b) => {
+        if (!a.lastMessageAt) return 1;
+        if (!b.lastMessageAt) return -1;
+        return new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime();
+      });
+    });
   }, [selectedNpub, messages]);
 
   /** Approved-lawyer roster for the picker, with real Nostr display names. */
@@ -457,6 +522,13 @@ export default function ClientMessages() {
             <Typography variant="h6" sx={{ fontWeight: 600 }}>
               {activeConv.displayName}
             </Typography>
+            <Tooltip title="Files in this conversation">
+              <IconButton size="small" onClick={() => setArchiveOpen(true)} sx={{ ml: "auto" }}>
+                <Badge badgeContent={withdrawnCount} color="warning">
+                  <FolderOutlinedIcon sx={{ fontSize: 18 }} />
+                </Badge>
+              </IconButton>
+            </Tooltip>
           </Stack>
         </Box>
 
@@ -517,7 +589,13 @@ export default function ClientMessages() {
                 {msg.attachments && msg.attachments.length > 0 && (
                   <Stack spacing={0.75} sx={{ mb: msg.body ? 0.75 : 0 }}>
                     {msg.attachments.map((att) => (
-                      <AttachmentBubble key={att.imetaTagJson} attachment={att} decryptAttachment={decryptAttachment} />
+                      <AttachmentBubble
+                        key={att.imetaTagJson}
+                        attachment={att}
+                        decryptAttachment={decryptAttachment}
+                        status={attachmentStatusBySha.get(ciphertextHashFromUrl(att.url))}
+                        serverNow={attachmentStatus?.server_now}
+                      />
                     ))}
                   </Stack>
                 )}
@@ -598,6 +676,19 @@ export default function ClientMessages() {
           so the thread pane could never appear and clicking a conversation did nothing. */}
       {(!isMobile || mobileView === "list") && renderConversationList()}
       {(!isMobile || mobileView === "thread") && renderThread()}
+
+      {activeConv && (
+        <AttachmentArchivePanel
+          open={archiveOpen}
+          onClose={() => setArchiveOpen(false)}
+          conversationName={activeConv.displayName}
+          rows={archiveRows}
+          loading={attachmentsLoading}
+          error={attachmentsError}
+          onRefresh={refreshAttachments}
+          decryptAttachment={decryptAttachment}
+        />
+      )}
 
       {/* New-message picker. The roster is the same approved-lawyer list the rest
           of the client view uses; selecting one resolves-or-creates the thread. */}

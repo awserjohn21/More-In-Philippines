@@ -17,7 +17,10 @@ interface AuditLogItem {
   details: Record<string, unknown> | null;
 }
 
-const CATEGORIES = ["all", "auth", "account_admin", "ticket", "sla", "other"];
+// Mirrors audit_logs_category_check (db/dump.sql) -- keep in sync. "badge" (040) and
+// "attachment" (061) were both missing here before this fix; a category present in the DB
+// constraint but absent from this list is simply unfilterable in the UI, not an error.
+const CATEGORIES = ["all", "auth", "account_admin", "ticket", "sla", "badge", "attachment", "other"];
 const SEVERITIES = ["all", "debug", "info", "warning", "error", "critical"];
 
 const SEVERITY_COLOR: Record<string, "default" | "info" | "warning" | "error"> = {

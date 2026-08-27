@@ -52,28 +52,25 @@ pub fn hex_pubkey_to_npub(hex: &str) -> Result<String, ApiError> {
         .map_err(|_| ApiError::Internal("Failed to encode pubkey as npub".into()))
 }
 
-/// Parses, verifies, and BUD-11-validates the `Authorization` header, then resolves the signing
-/// pubkey to a known MIL - Online user.
-///
-/// - `expected_verb` is the value the event's `t` tag must carry (`"upload"`, `"get"`, or the
-///   `"upload"` verb again for a mirror -- BUD-04 mirror auth reuses the same upload-scoped
-///   token per this plan's design, since the token was minted for the same underlying blob).
-/// - `expected_hash`, if given, is the ciphertext sha256 the `x` tag must match. Required for
-///   upload/get; the mirror handler also passes it once it knows the fetched bytes' hash.
-/// - `our_host` is this server's own `host` (matching the client's `.host`-based `server` tag,
-///   including a non-default dev port -- see `blossomAuth.ts` on the frontend).
-pub async fn authorize_blossom_request(
-    req: &HttpRequest,
-    pool: &sqlx::PgPool,
+/// A structurally and cryptographically valid Blossom auth event, not yet resolved to a user.
+#[derive(Debug)]
+struct VerifiedBlossomEvent {
+    pubkey: String,
+    tags: Vec<Vec<String>>,
+}
+
+/// Everything about `authorize_blossom_request` that doesn't touch the database: header parsing,
+/// BUD-11 tag validation, and signature verification. Split out purely so it's unit-testable
+/// without a live `PgPool` or an `HttpRequest` -- this repo has no `sqlx::test`/`TestRequest`
+/// harness yet, and every one of these checks is pure/sync.
+fn validate_blossom_token(
+    auth_header: Option<&str>,
     expected_verb: &str,
     expected_hash: Option<&str>,
     our_host: &str,
-) -> Result<BlossomAuth, ApiError> {
-    let header = req
-        .headers()
-        .get("Authorization")
-        .and_then(|v| v.to_str().ok())
-        .ok_or_else(|| ApiError::Unauthorized("Missing Authorization header".into()))?;
+) -> Result<VerifiedBlossomEvent, ApiError> {
+    let header =
+        auth_header.ok_or_else(|| ApiError::Unauthorized("Missing Authorization header".into()))?;
 
     let token = header.strip_prefix("Nostr ").ok_or_else(|| {
         ApiError::Unauthorized("Authorization header must be 'Nostr <token>'".into())
@@ -155,7 +152,36 @@ pub async fn authorize_blossom_request(
         ));
     }
 
-    let npub = hex_pubkey_to_npub(&event.pubkey)
+    Ok(VerifiedBlossomEvent {
+        pubkey: event.pubkey,
+        tags: event.tags,
+    })
+}
+
+/// Parses, verifies, and BUD-11-validates the `Authorization` header, then resolves the signing
+/// pubkey to a known MIL - Online user.
+///
+/// - `expected_verb` is the value the event's `t` tag must carry (`"upload"`, `"get"`, or the
+///   `"upload"` verb again for a mirror -- BUD-04 mirror auth reuses the same upload-scoped
+///   token per this plan's design, since the token was minted for the same underlying blob).
+/// - `expected_hash`, if given, is the ciphertext sha256 the `x` tag must match. Required for
+///   upload/get; the mirror handler also passes it once it knows the fetched bytes' hash.
+/// - `our_host` is this server's own `host` (matching the client's `.host`-based `server` tag,
+///   including a non-default dev port -- see `blossomAuth.ts` on the frontend).
+pub async fn authorize_blossom_request(
+    req: &HttpRequest,
+    pool: &sqlx::PgPool,
+    expected_verb: &str,
+    expected_hash: Option<&str>,
+    our_host: &str,
+) -> Result<BlossomAuth, ApiError> {
+    let auth_header = req
+        .headers()
+        .get("Authorization")
+        .and_then(|v| v.to_str().ok());
+    let verified = validate_blossom_token(auth_header, expected_verb, expected_hash, our_host)?;
+
+    let npub = hex_pubkey_to_npub(&verified.pubkey)
         .map_err(|_| ApiError::Unauthorized("Blossom auth event has an invalid pubkey".into()))?;
 
     let user = sqlx::query!("SELECT id FROM users WHERE npub = $1", npub)
@@ -167,6 +193,210 @@ pub async fn authorize_blossom_request(
 
     Ok(BlossomAuth {
         user_id: user.id,
-        tags: event.tags,
+        tags: verified.tags,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nostr::{EventBuilder, Keys, Kind, Tag, Timestamp};
+
+    const HOST: &str = "backend:6969";
+    const HASH: &str = "9f2c1e7b3d4a5f6e7c8b9a0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f";
+
+    /// Builds a real, correctly-signed kind-24242 event and returns it as the `Nostr <base64>`
+    /// header value `validate_blossom_token` expects. `mutate` runs on the tag list before
+    /// signing, so callers can drop/replace a tag without hand-rolling event JSON -- the
+    /// signature is always genuinely valid for whatever tags/timestamp end up on the wire,
+    /// which is what actually exercises the tag-validation checks in isolation from signature
+    /// verification.
+    fn build_token(
+        keys: &Keys,
+        verb: &str,
+        hash: Option<&str>,
+        server: &str,
+        expiration_secs_from_now: i64,
+        created_at_offset_secs: i64,
+        mutate: impl FnOnce(Vec<Tag>) -> Vec<Tag>,
+    ) -> String {
+        let now = chrono::Utc::now().timestamp();
+        let expiration = (now + expiration_secs_from_now).to_string();
+        let mut tags = vec![
+            Tag::parse(&["t", verb]).unwrap(),
+            Tag::parse(&["server", server]).unwrap(),
+            Tag::parse(&["expiration", &expiration]).unwrap(),
+        ];
+        if let Some(hash) = hash {
+            tags.push(Tag::parse(&["x", hash]).unwrap());
+        }
+        tags = mutate(tags);
+
+        let event = EventBuilder::new(Kind::Custom(24242), "", tags)
+            .custom_created_at(Timestamp::from((now + created_at_offset_secs) as u64))
+            .to_event(keys)
+            .expect("test event should sign successfully");
+
+        let json = serde_json::to_string(&event).expect("event should serialize");
+        format!(
+            "Nostr {}",
+            base64::engine::general_purpose::STANDARD.encode(json)
+        )
+    }
+
+    #[test]
+    fn accepts_a_correctly_signed_token() {
+        let keys = Keys::generate();
+        let header = build_token(&keys, "get", Some(HASH), HOST, 60, 0, |t| t);
+        let verified = validate_blossom_token(Some(&header), "get", Some(HASH), HOST).unwrap();
+        assert_eq!(verified.pubkey, keys.public_key().to_string());
+    }
+
+    #[test]
+    fn rejects_missing_authorization_header() {
+        let err = validate_blossom_token(None, "get", Some(HASH), HOST).unwrap_err();
+        assert!(matches!(err, ApiError::Unauthorized(_)));
+    }
+
+    #[test]
+    fn rejects_header_without_nostr_prefix() {
+        let err =
+            validate_blossom_token(Some("Bearer abc123"), "get", Some(HASH), HOST).unwrap_err();
+        assert!(matches!(err, ApiError::Unauthorized(_)));
+    }
+
+    #[test]
+    fn rejects_malformed_base64() {
+        let err =
+            validate_blossom_token(Some("Nostr not-valid-base64!!!"), "get", Some(HASH), HOST)
+                .unwrap_err();
+        assert!(matches!(err, ApiError::Unauthorized(_)));
+    }
+
+    #[test]
+    fn rejects_missing_expiration_tag() {
+        let keys = Keys::generate();
+        let header = build_token(&keys, "get", Some(HASH), HOST, 60, 0, |tags| {
+            tags.into_iter()
+                .filter(|t| t.as_vec().first().map(String::as_str) != Some("expiration"))
+                .collect()
+        });
+        let err = validate_blossom_token(Some(&header), "get", Some(HASH), HOST).unwrap_err();
+        assert!(matches!(err, ApiError::Unauthorized(_)));
+    }
+
+    #[test]
+    fn rejects_an_already_expired_token() {
+        let keys = Keys::generate();
+        // expiration 60s in the *past*.
+        let header = build_token(&keys, "get", Some(HASH), HOST, -60, 0, |t| t);
+        let err = validate_blossom_token(Some(&header), "get", Some(HASH), HOST).unwrap_err();
+        assert!(matches!(err, ApiError::Unauthorized(_)));
+    }
+
+    #[test]
+    fn rejects_created_at_beyond_the_skew_allowance() {
+        let keys = Keys::generate();
+        // created_at 120s in the future -- past the 60s clock-skew allowance.
+        let header = build_token(&keys, "get", Some(HASH), HOST, 60, 120, |t| t);
+        let err = validate_blossom_token(Some(&header), "get", Some(HASH), HOST).unwrap_err();
+        assert!(matches!(err, ApiError::Unauthorized(_)));
+    }
+
+    #[test]
+    fn accepts_created_at_within_the_skew_allowance() {
+        let keys = Keys::generate();
+        let header = build_token(&keys, "get", Some(HASH), HOST, 60, 30, |t| t);
+        assert!(validate_blossom_token(Some(&header), "get", Some(HASH), HOST).is_ok());
+    }
+
+    #[test]
+    fn rejects_a_get_token_replayed_against_restore() {
+        // The dedicated `t=restore` verb exists specifically so a `get` token can't be replayed
+        // at the restore endpoint -- see `restore_blob`'s doc comment.
+        let keys = Keys::generate();
+        let header = build_token(&keys, "get", Some(HASH), HOST, 60, 0, |t| t);
+        let err = validate_blossom_token(Some(&header), "restore", Some(HASH), HOST).unwrap_err();
+        assert!(matches!(err, ApiError::Unauthorized(_)));
+    }
+
+    #[test]
+    fn rejects_missing_x_tag_when_a_hash_is_expected() {
+        let keys = Keys::generate();
+        let header = build_token(&keys, "get", None, HOST, 60, 0, |t| t);
+        let err = validate_blossom_token(Some(&header), "get", Some(HASH), HOST).unwrap_err();
+        assert!(matches!(err, ApiError::Unauthorized(_)));
+    }
+
+    #[test]
+    fn rejects_x_tag_mismatch() {
+        let keys = Keys::generate();
+        let other_hash = "0000000000000000000000000000000000000000000000000000000000000000";
+        let header = build_token(&keys, "get", Some(other_hash), HOST, 60, 0, |t| t);
+        let err = validate_blossom_token(Some(&header), "get", Some(HASH), HOST).unwrap_err();
+        assert!(matches!(err, ApiError::Unauthorized(_)));
+    }
+
+    #[test]
+    fn rejects_wrong_server_host() {
+        let keys = Keys::generate();
+        let header = build_token(
+            &keys,
+            "get",
+            Some(HASH),
+            "some-other-host:1234",
+            60,
+            0,
+            |t| t,
+        );
+        let err = validate_blossom_token(Some(&header), "get", Some(HASH), HOST).unwrap_err();
+        assert!(matches!(err, ApiError::Unauthorized(_)));
+    }
+
+    #[test]
+    fn rejects_a_server_wide_grant_masquerading_as_a_correct_host() {
+        // Anti-BUD-11: the server tag must match exactly, so a token minted for the right host
+        // but missing/blank still fails rather than being treated as a wildcard grant.
+        let keys = Keys::generate();
+        let header = build_token(&keys, "get", Some(HASH), "", 60, 0, |t| t);
+        let err = validate_blossom_token(Some(&header), "get", Some(HASH), HOST).unwrap_err();
+        assert!(matches!(err, ApiError::Unauthorized(_)));
+    }
+
+    #[test]
+    fn rejects_a_tampered_signature() {
+        let keys = Keys::generate();
+        let header = build_token(&keys, "get", Some(HASH), HOST, 60, 0, |t| t);
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(header.strip_prefix("Nostr ").unwrap())
+            .unwrap();
+        let mut json: serde_json::Value = serde_json::from_slice(&decoded).unwrap();
+        // Flip one hex character of the signature -- still well-formed hex, just wrong.
+        let sig = json["sig"].as_str().unwrap().to_string();
+        let mut chars: Vec<char> = sig.chars().collect();
+        chars[0] = if chars[0] == 'a' { 'b' } else { 'a' };
+        json["sig"] = serde_json::Value::String(chars.into_iter().collect());
+        let tampered = format!(
+            "Nostr {}",
+            base64::engine::general_purpose::STANDARD.encode(json.to_string())
+        );
+        let err = validate_blossom_token(Some(&tampered), "get", Some(HASH), HOST).unwrap_err();
+        assert!(matches!(err, ApiError::Unauthorized(_)));
+    }
+
+    #[test]
+    fn accepts_both_standard_and_url_safe_base64() {
+        let keys = Keys::generate();
+        let header = build_token(&keys, "get", Some(HASH), HOST, 60, 0, |t| t);
+        let json_b64 = header.strip_prefix("Nostr ").unwrap();
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(json_b64)
+            .unwrap();
+        let url_safe_header = format!(
+            "Nostr {}",
+            base64::engine::general_purpose::URL_SAFE.encode(&decoded)
+        );
+        assert!(validate_blossom_token(Some(&url_safe_header), "get", Some(HASH), HOST).is_ok());
+        assert!(validate_blossom_token(Some(&header), "get", Some(HASH), HOST).is_ok());
+    }
 }

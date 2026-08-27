@@ -43,6 +43,15 @@ services:
       JWT_SECRET: ${JWT_SECRET}
       AUTODRAFTER_SECRET: ${AUTODRAFTER_SECRET} # Required for /api/badge lawyer attestation signing
       CHAT_ENCRYPTION_KEY: ${CHAT_ENCRYPTION_KEY} # 32-byte (64-hex) key for chat message encryption-at-rest
+      # Chat-attachment lifecycle sweeper (services/attachment_lifecycle.rs, AD-101 Phase 6).
+      # Unset in real .env so a deployment keeps the 7-day / 182-day defaults; a local manual
+      # run can lower these to exercise a full withdraw -> restore -> erase cycle in one
+      # sitting (see postman/README.md). `${VAR:-}` sets an EMPTY STRING, not an unset var --
+      # safe here (unlike storage.rs's documented `Ok("")` bug) because
+      # LifecycleConfig::resolve parses-then-defaults, and "" fails parse.
+      ATTACHMENT_LIFECYCLE_POLL_MS: ${ATTACHMENT_LIFECYCLE_POLL_MS:-}
+      ATTACHMENT_WITHDRAWAL_AFTER_SECS: ${ATTACHMENT_WITHDRAWAL_AFTER_SECS:-}
+      ATTACHMENT_ERASURE_AFTER_SECS: ${ATTACHMENT_ERASURE_AFTER_SECS:-}
       # /login/challenge rate-limit overrides — unset in real .env, so production keeps the
       # tight 2/sec-burst-10 default; only .env.test loosens this for the Newman auth suite.
       CHALLENGE_RATE_PER_SECOND: ${CHALLENGE_RATE_PER_SECOND:-}

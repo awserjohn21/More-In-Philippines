@@ -8,16 +8,13 @@ import ZoomInIcon from "@mui/icons-material/ZoomIn";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
 import RestoreIcon from "@mui/icons-material/Restore";
 import type { ChatAttachment } from "../Utils/chatSocket";
-import { BlossomHttpError, fetchEncryptedBlob, restoreAttachment } from "../Utils/blossomBlob";
+import { BlossomHttpError, ciphertextHashFromUrl, fetchEncryptedBlob } from "../Utils/blossomBlob";
 import { getNamespacedAccountInfo } from "../Utils/AuthContext";
 import { CHAT_BLOSSOM_URL } from "../../config/api";
 import { formatBytes, isOfficeExtension } from "../Utils/attachmentPolicy";
-
-/** Extracts the ciphertext content-address hash from a Blossom blob URL (`{server}/media/{sha256}`) -- this is a different value from the `imeta` tag's own `x` field (the plaintext hash), and is what the server's BUD-11 `x` check on `GET` actually validates against. */
-function ciphertextHashFromUrl(url: string): string {
-	const segments = url.split("/").filter(Boolean);
-	return segments[segments.length - 1] ?? "";
-}
+import { useAttachmentRestore } from "./useAttachmentRestore";
+import { isAttachmentSaved, markAttachmentSaved } from "../Utils/attachmentSaveLog";
+import { daysUntil, type BlobStatus } from "../Utils/attachmentArchive";
 
 /** `withdrawn` is distinct from `failed` -- it's a self-service-recoverable state (AD-101
  * Phase 6/M5's lifecycle withdrawal), not an error. Only reached when the server's `GET`
@@ -87,6 +84,15 @@ async function extractVideoPosterBitmap(plaintext: Uint8Array, mime: string): Pr
 interface AttachmentBubbleProps {
 	attachment: ChatAttachment;
 	decryptAttachment: (imetaTagJson: string, ciphertext: Uint8Array) => Promise<Uint8Array>;
+	/** This attachment's lifecycle status, from the conversation's status map
+	 * (`useConversationAttachments`) -- optional so every existing call site and test keeps
+	 * working without a status map wired up. Drives the "expires in N days" chip; withdrawn
+	 * detection itself still comes from the fetch's own `ATTACHMENT_WITHDRAWN` code, not this
+	 * prop, since the bubble must work correctly even when the status fetch failed or is stale. */
+	status?: BlobStatus;
+	/** The server clock the status map was computed against -- required alongside `status` so the
+	 * expiry countdown never compares against a possibly-skewed browser clock. */
+	serverNow?: string;
 }
 
 /**
@@ -108,14 +114,19 @@ interface AttachmentBubbleProps {
  *
  * Every other file type stays download-only, unchanged.
  */
-export function AttachmentBubble({ attachment, decryptAttachment }: AttachmentBubbleProps) {
+export function AttachmentBubble({ attachment, decryptAttachment, status, serverNow }: AttachmentBubbleProps) {
 	const isImage = attachment.mime.startsWith("image/");
 	const isVideo = attachment.mime.startsWith("video/");
 	const isMedia = isImage || isVideo;
 	const [state, setState] = useState<LoadState>("idle");
 	const [error, setError] = useState<string | null>(null);
-	const [saved, setSaved] = useState(false);
+	const accountNpub = getNamespacedAccountInfo().npub as string | undefined;
+	const [saved, setSaved] = useState(() => !!accountNpub && isAttachmentSaved(accountNpub, attachment.plaintextSha256));
 	const [enlarged, setEnlarged] = useState(false);
+	const expiresInDays =
+		status && !status.withdrawn_at && status.withdraws_at && serverNow
+			? daysUntil(status.withdraws_at, serverNow)
+			: undefined;
 	const [videoObjectUrl, setVideoObjectUrl] = useState<string | null>(null);
 	const plaintextRef = useRef<Uint8Array | null>(null);
 	const thumbCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -183,29 +194,23 @@ export function AttachmentBubble({ attachment, decryptAttachment }: AttachmentBu
 		}
 	};
 
-	const [restoring, setRestoring] = useState(false);
+	const ciphertextSha = ciphertextHashFromUrl(attachment.url);
+	const { restore, isRestoring, errorFor } = useAttachmentRestore();
+	const restoring = isRestoring(ciphertextSha);
 	const handleRestore = async () => {
 		if (restoring) return;
-		setRestoring(true);
 		setError(null);
-		try {
-			const accountInfo = getNamespacedAccountInfo();
-			const nsec = accountInfo.nsec as string | undefined;
-			if (!nsec) {
-				throw new Error("Sign in with your private key to restore attachments");
-			}
-			await restoreAttachment(ciphertextHashFromUrl(attachment.url), CHAT_BLOSSOM_URL, nsec);
-			setState("idle");
-			if (isImage) {
-				void loadImage();
-			} else if (isVideo) {
-				setPosterLoaded(false);
-				void loadVideoPoster();
-			}
-		} catch (e) {
-			setError(e instanceof Error ? e.message : "Failed to restore this attachment");
-		} finally {
-			setRestoring(false);
+		const ok = await restore(ciphertextSha);
+		if (!ok) {
+			setError(errorFor(ciphertextSha));
+			return;
+		}
+		setState("idle");
+		if (isImage) {
+			void loadImage();
+		} else if (isVideo) {
+			setPosterLoaded(false);
+			void loadVideoPoster();
 		}
 	};
 
@@ -300,6 +305,7 @@ export function AttachmentBubble({ attachment, decryptAttachment }: AttachmentBu
 		a.remove();
 		URL.revokeObjectURL(blobUrl);
 		setSaved(true);
+		if (accountNpub) markAttachmentSaved(accountNpub, attachment.plaintextSha256);
 	};
 
 	if (isMedia) {
@@ -388,8 +394,17 @@ export function AttachmentBubble({ attachment, decryptAttachment }: AttachmentBu
 					</Stack>
 				)}
 				{state === "ready" && (
-					<Stack direction="row" spacing={0.75} alignItems="center" sx={{ mt: 0.5 }}>
+					<Stack direction="row" spacing={0.75} alignItems="center" sx={{ mt: 0.5, flexWrap: "wrap", rowGap: 0.5 }}>
 						{!saved && <Chip label="Not saved" size="small" color="warning" variant="outlined" sx={{ height: 20 }} />}
+						{expiresInDays !== undefined && expiresInDays <= 3 && (
+							<Chip
+								label={`Expires in ${Math.max(expiresInDays, 0)}d`}
+								size="small"
+								color={expiresInDays <= 1 ? "error" : "warning"}
+								variant="outlined"
+								sx={{ height: 20 }}
+							/>
+						)}
 						<Tooltip title="Save to device">
 							<IconButton size="small" onClick={() => void triggerDownload()}>
 								<DownloadIcon sx={{ fontSize: 16 }} />
@@ -453,12 +468,25 @@ export function AttachmentBubble({ attachment, decryptAttachment }: AttachmentBu
 				<Typography variant="body2" noWrap sx={{ fontWeight: 600 }}>
 					{attachment.filename}
 				</Typography>
-				<Stack direction="row" spacing={0.75} alignItems="center">
+				<Stack direction="row" spacing={0.75} alignItems="center" sx={{ flexWrap: "wrap", rowGap: 0.5 }}>
 					<Typography variant="caption" color="text.disabled">
 						{attachment.originalSize ? formatBytes(attachment.originalSize) : ""}
 					</Typography>
-					{state === "ready" && !saved && (
+					{/* Deliberately not gated on `state === "ready"`: a document never fetches until
+					    the user clicks Download, so gating on "ready" made this chip unreachable -- it
+					    only became true in the same tick `setSaved(true)` hid it again. The chip's job
+					    is "this file is not on your device yet," which is knowable before any fetch. */}
+					{state !== "failed" && state !== "withdrawn" && !saved && (
 						<Chip label="Not saved" size="small" color="warning" variant="outlined" sx={{ height: 18 }} />
+					)}
+					{state !== "withdrawn" && expiresInDays !== undefined && expiresInDays <= 3 && (
+						<Chip
+							label={`Expires in ${Math.max(expiresInDays, 0)}d`}
+							size="small"
+							color={expiresInDays <= 1 ? "error" : "warning"}
+							variant="outlined"
+							sx={{ height: 18 }}
+						/>
 					)}
 					{state === "failed" && (
 						<Typography variant="caption" color="error">
