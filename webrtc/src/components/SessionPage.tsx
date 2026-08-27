@@ -29,7 +29,7 @@ import SessionDocuments, { type SessionDoc, PARCHMENT, PARCHMENT_INK } from "./V
 import ChatSidebar from "./Chat/Chat";
 import RoomPanel, { type RoomPanelTab } from "./Video/RoomPanel";
 
-import { useEndCall, leaveRoomBeacon, leaveRoom, joinRoom, fetchRoomUserCount } from "./Utils/RoomUtils";
+import { useEndCall, leaveRoomBeacon, leaveRoom, joinRoom, fetchRoomUserCount, fetchRoomSession } from "./Utils/RoomUtils";
 import { useQuillState } from "./States/QuillStates";
 import { useTokenState } from "./States/AuthStates";
 import { consumeSnapshot } from "./Utils/SessionRecovery";
@@ -94,6 +94,10 @@ function SessionPage() {
     "joining" | "waiting" | "admitted" | "denied" | "full" | "unreachable" | "unauthorized"
   >("joining");
   const [roomUserCount, setRoomUserCount] = useState(0);
+  /** Namespaces every Yjs document in this room to the current session. `null` until
+   *  fetched; the room does not open until it resolves. */
+  const [sessionEpoch, setSessionEpoch] = useState<number | null>(null);
+  const [sessionEpochFailed, setSessionEpochFailed] = useState(false);
   // Bumped by the "unreachable" overlay's Retry button to force a full remount of
   // VideoConference — a clean presence/PeerJS reconnect rather than reusing whatever
   // half-dead state got it into "unreachable" in the first place.
@@ -226,6 +230,26 @@ function SessionPage() {
   // authContext is checked as a fast-path; hasVerifiedAuth ref prevents duplicate API calls.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authContext, role]);
+
+  /**
+   * Fetch the session epoch before anything opens a Yjs document.
+   *
+   * Deliberately its own effect rather than folded into the capacity check below: that one
+   * returns early for `role === "admin"`, so a lawyer would never get an epoch and the
+   * room would never open for them. Both roles need it — the epoch is what stops one
+   * consultation's documents and chat appearing in the next.
+   */
+  useEffect(() => {
+    if (!room) return;
+    let cancelled = false;
+    fetchRoomSession(room)
+      .then(({ sessionEpoch: epoch }) => { if (!cancelled) setSessionEpoch(epoch); })
+      .catch((err) => {
+        console.error("[session] could not resolve session epoch", err);
+        if (!cancelled) setSessionEpochFailed(true);
+      });
+    return () => { cancelled = true; };
+  }, [room]);
 
   // Pre-check room capacity for authenticated clients before showing the name dialog.
   useEffect(() => {
@@ -370,6 +394,50 @@ function SessionPage() {
     };
   }, [room]);
 
+  // Fail closed. Falling back to a bare room-id doc name would silently reinstate the
+  // cross-session leak the epoch exists to close, so the room refuses to open instead.
+  if (sessionEpochFailed || sessionEpoch === null) {
+    return (
+      <ThemeProvider theme={roomTheme}>
+        <CssBaseline />
+        <Box sx={{
+          minHeight: "100vh", bgcolor: "background.default",
+          display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
+          gap: 3, p: 4,
+        }}>
+          {sessionEpochFailed ? (
+            <>
+              <Typography variant="h5" sx={{ color: "error.main", fontWeight: 700 }}>
+                Couldn't start this session
+              </Typography>
+              <Typography variant="body1" sx={{ color: "text.secondary", textAlign: "center" }}>
+                The session could not be prepared securely, so the room was not opened.
+                Check your connection and try again.
+              </Typography>
+              <Box sx={{ display: "flex", gap: 1.5 }}>
+                <Button variant="contained" onClick={() => window.location.reload()}>Retry</Button>
+                <Button
+                  variant="outlined" color="inherit"
+                  sx={{ color: "grey.400", borderColor: "grey.600" }}
+                  onClick={() => navigate(role === "admin" ? "/admin/dashboard" : "/home", { replace: true })}
+                >
+                  Go Back
+                </Button>
+              </Box>
+            </>
+          ) : (
+            <>
+              <LinearProgress sx={{ width: "50%", borderRadius: 1, mb: 1 }} />
+              <Typography variant="h5" sx={{ color: "text.primary", fontWeight: 700 }}>
+                Preparing session…
+              </Typography>
+            </>
+          )}
+        </Box>
+      </ThemeProvider>
+    );
+  }
+
   return (
     <ThemeProvider theme={roomTheme}>
     <CssBaseline />
@@ -513,6 +581,7 @@ function SessionPage() {
             chatContent={
               <ChatSidebar
                 userName={username}
+                sessionEpoch={sessionEpoch}
                 isActive={isChatOpen && panelTab === "chat"}
                 onUnreadChange={setChatUnread}
               />
@@ -521,6 +590,7 @@ function SessionPage() {
             sessionDocs={
               <SessionDocuments
                 userName={username}
+                sessionEpoch={sessionEpoch}
                 presentedId={presentedDoc?.id ?? null}
                 onPresentChange={presentDocument}
                 // Lawyer authors the session record; the client can download and
@@ -628,7 +698,7 @@ function SessionPage() {
                   />
                 </Box>
               ) : (
-                <QuillEditor />
+                <QuillEditor sessionEpoch={sessionEpoch} />
               )}
             </Box>
 

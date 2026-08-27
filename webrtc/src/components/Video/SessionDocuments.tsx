@@ -39,6 +39,10 @@ export interface SessionDoc {
 
 interface SessionDocumentsProps {
   userName: string;
+  /** Scopes both the document list and every document body to one session. This is the
+   *  worst of the three carry-overs if missed — a previous client's drafted document
+   *  sitting in the next consultation. */
+  sessionEpoch: number;
   presentedId?: number | null;
   onPresentChange?: (doc: SessionDoc | null) => void;
   canAuthor?: boolean;
@@ -105,10 +109,10 @@ const downloadDoc = (doc: SessionDoc) => {
  * a genuinely blank document, which previously turned every slow handshake — and, once
  * the socket is authenticated, every access denial — into a blank export.
  */
-const getDocBodyHtml = (room: string, docId: number): Promise<string> =>
+const getDocBodyHtml = (room: string, sessionEpoch: number, docId: number): Promise<string> =>
   new Promise((resolve, reject) => {
     const ydoc = new Y.Doc();
-    const provider = createAuthedProvider(`${room}-doc-${docId}`, ydoc);
+    const provider = createAuthedProvider(`${room}-${sessionEpoch}-doc-${docId}`, ydoc);
     let settled = false;
 
     const settle = (finish: () => void) => {
@@ -140,6 +144,7 @@ const getDocBodyHtml = (room: string, docId: number): Promise<string> =>
 
 export default function SessionDocuments({
   userName,
+  sessionEpoch,
   presentedId,
   onPresentChange,
   canAuthor = true,
@@ -166,7 +171,7 @@ export default function SessionDocuments({
   useEffect(() => {
     if (!room) return;
     const ydoc = new Y.Doc();
-    const provider = createAuthedProvider(room, ydoc);
+    const provider = createAuthedProvider(`${room}-${sessionEpoch}`, ydoc);
     const yArray = ydoc.getArray<SessionDocMeta>("sessionDocs");
     yArrayRef.current = yArray;
 
@@ -179,14 +184,14 @@ export default function SessionDocuments({
       provider.disconnect();
       yArrayRef.current = null;
     };
-  }, [room]);
+  }, [room, sessionEpoch]);
 
   // Per-document Yjs connection (opened when composing)
   useEffect(() => {
     if (!room || composingId === null || !editorContainerRef.current) return;
 
     const ydoc = new Y.Doc();
-    const provider = createAuthedProvider(`${room}-doc-${composingId}`, ydoc);
+    const provider = createAuthedProvider(`${room}-${sessionEpoch}-doc-${composingId}`, ydoc);
 
     const ytext = ydoc.getText("body");
 
@@ -237,7 +242,7 @@ export default function SessionDocuments({
       provider.destroy();
       ydoc.destroy();
     };
-  }, [room, composingId, canAuthor]);
+  }, [room, sessionEpoch, composingId, canAuthor]);
 
   const openCompose = (doc: SessionDocMeta | "new") => {
     if (doc === "new") {
@@ -273,7 +278,7 @@ export default function SessionDocuments({
   const handleDownload = async (doc: SessionDocMeta) => {
     if (!room) return;
     try {
-      downloadDoc({ ...doc, body: await getDocBodyHtml(room, doc.id) });
+      downloadDoc({ ...doc, body: await getDocBodyHtml(room, sessionEpoch, doc.id) });
       logSessionEvent(room, "session.document_downloaded", doc.id);
     } catch {
       showAlert("Could not read that document. Check your connection and try again.", "danger");
@@ -287,7 +292,7 @@ export default function SessionDocuments({
     }
     if (!room) return;
     try {
-      onPresentChange?.({ ...doc, body: await getDocBodyHtml(room, doc.id) });
+      onPresentChange?.({ ...doc, body: await getDocBodyHtml(room, sessionEpoch, doc.id) });
       logSessionEvent(room, "session.document_presented", doc.id);
     } catch {
       showAlert("Could not read that document. Check your connection and try again.", "danger");

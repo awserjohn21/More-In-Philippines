@@ -60,6 +60,31 @@ export const fetchRoomUserCount = async (roomId: string): Promise<number> => {
     return 0;
   }
 };
+
+/** One room's live occupancy and its current session epoch. */
+export interface RoomSession {
+  count: number;
+  sessionEpoch: number;
+}
+
+/**
+ * Reads occupancy and session epoch together.
+ *
+ * Deliberately **throws** rather than returning a default, unlike `fetchRoomUserCount`
+ * above. The epoch namespaces every Yjs document in the room, so a caller that silently
+ * fell back to a bare room id would reinstate exactly the cross-session leak the epoch
+ * exists to close — a previous client's documents and chat showing up in the next
+ * consultation. This is a confidentiality control, so it fails closed and the room
+ * refuses to open.
+ */
+export const fetchRoomSession = async (roomId: string): Promise<RoomSession> => {
+  const result = await api.get(`/ws/rooms/${roomId}/occupancy`);
+  const sessionEpoch = result.data?.session_epoch;
+  if (typeof sessionEpoch !== "number") {
+    throw new Error("Room session epoch missing from occupancy response");
+  }
+  return { count: result.data.count ?? 0, sessionEpoch };
+};
 /** Notifies the backend that the current user joined a room. */
 export const joinRoom = async (
   roomId: string,

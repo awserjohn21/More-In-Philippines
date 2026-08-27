@@ -59,6 +59,10 @@ jest.mock("../../components/Utils/RoomUtils", () => ({
   leaveRoom: (roomId: string, onSuccess: () => void) => mockLeaveRoom(roomId, onSuccess),
   joinRoom: (roomId: string) => mockJoinRoom(roomId),
   fetchRoomUserCount: () => Promise.resolve(1),
+  // SessionPage fails closed without a session epoch — it refuses to open the room rather
+  // than fall back to a bare room-id Yjs doc name, which would leak one consultation's
+  // documents into the next. The mock must supply one or the page renders its error card.
+  fetchRoomSession: () => Promise.resolve({ count: 1, sessionEpoch: 1 }),
 }));
 
 // Non-admin entry verifies the session before rendering; without this the page

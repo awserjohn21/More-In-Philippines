@@ -190,6 +190,25 @@ impl WebSocketManager {
     /// job — the `EndSession` handler checks the sender is the host; the sweep has no
     /// sender to check, since it fires precisely because the host is gone.
     fn end_session_for_room(&self, room_id: &str, source: &str) {
+        // Hand the next session a clean Yjs namespace. Done here rather than in the
+        // EndSession handler because the absent-host sweep ends sessions through this same
+        // function — bumping in the handler alone would give an expired session's
+        // successor the previous client's documents and chat.
+        if let Some(room_id_i32) = parse_room_id(room_id) {
+            let pool = self.db_pool.clone();
+            actix::spawn(async move {
+                if let Err(e) = sqlx::query!(
+                    "UPDATE rooms SET session_epoch = session_epoch + 1 WHERE room_id = $1",
+                    room_id_i32
+                )
+                .execute(&pool)
+                .await
+                {
+                    error!(error = ?e, room_id = room_id_i32, "[session] failed to bump session epoch");
+                }
+            });
+        }
+
         let peer_ids_in_room: Vec<String> = {
             let mut rooms = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
             let ids = rooms
@@ -1695,8 +1714,10 @@ impl Handler<GetRoomOccupancy> for WebSocketManager {
 pub async fn get_room_occupancy(
     path: web::Path<(String,)>,
     manager: web::Data<actix::Addr<WebSocketManager>>,
+    pool: web::Data<PgPool>,
 ) -> Result<HttpResponse, ApiError> {
     let (room_id,) = path.into_inner();
+    let room_id_for_epoch = room_id.clone();
     let count = manager
         .send(GetRoomOccupancy { room_id })
         .await
@@ -1705,7 +1726,32 @@ pub async fn get_room_occupancy(
             ApiError::Internal("Could not read room occupancy".into())
         })?;
 
-    Ok(HttpResponse::Ok().json(serde_json::json!({ "count": count })))
+    // Session epoch rides along on the occupancy fetch the room already performs before
+    // rendering, so isolating sessions costs no extra round trip. Read here rather than
+    // from the actor because the actor holds no DB pool and occupancy is answered from
+    // memory — see adjust_room_presence for the same split.
+    let session_epoch = match parse_room_id(&room_id_for_epoch) {
+        Some(id) => sqlx::query_scalar!("SELECT session_epoch FROM rooms WHERE room_id = $1", id)
+            .fetch_optional(pool.get_ref())
+            .await
+            .map_err(|e| {
+                error!(error = %e, room_id = id, "[presence] session epoch lookup failed");
+                ApiError::Db(e)
+            })?,
+        None => None,
+    };
+
+    // No epoch means no room. Answering with a usable default would let the caller fall
+    // back to a bare room-id doc name, silently reinstating the cross-session leak the
+    // epoch exists to close — so this fails closed instead.
+    let Some(session_epoch) = session_epoch else {
+        return Err(ApiError::NotFound("Room not found".into()));
+    };
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "count": count,
+        "session_epoch": session_epoch,
+    })))
 }
 
 /// Actix-web handler for upgrading HTTP requests to WebSockets.

@@ -13,8 +13,15 @@ import { generateWord } from "quill-to-word";
 import "quill/dist/quill.snow.css"; // Import Quill styles
 import { registerClearYjsContent } from "../Utils/RoomUtils";
 
+interface QuillEditorProps {
+  /** Scopes the shared document to one session. Without it every consultation in this
+   *  room would reuse one Yjs doc, so the previous client's draft would still be on
+   *  screen for the next one. */
+  sessionEpoch: number;
+}
+
 /** Collaborative Quill editor bound to Yjs over WebSocket; supports selected doc delta and Word export. */
-const QuillEditor: React.FC = () => {
+const QuillEditor: React.FC<QuillEditorProps> = ({ sessionEpoch }) => {
   const { room } = useParams(); // Get session key from URL
   const editorContainerRef = useRef<HTMLDivElement | null>(null);
   const quillInstance = useRef<Quill | null>(null);
@@ -44,7 +51,7 @@ const QuillEditor: React.FC = () => {
 
     // Create a Yjs document
     const ydoc = new Y.Doc();
-    const provider = createAuthedProvider(room, ydoc);
+    const provider = createAuthedProvider(`${room}-${sessionEpoch}`, ydoc);
     const ytext = ydoc.getText("quill");
     ytextRef.current = ytext;
 
@@ -90,7 +97,7 @@ const QuillEditor: React.FC = () => {
       ydoc.destroy();
       quillInstance.current = null;
     };
-  }, [room]);
+  }, [room, sessionEpoch]);
 
   /** When selectedQuill changes, applies its HTML-as-delta to Yjs text. */
   useEffect(() => {

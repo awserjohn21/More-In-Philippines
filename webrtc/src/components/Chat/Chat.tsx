@@ -21,6 +21,9 @@ interface Message {
 
 interface ChatSidebarProps {
   userName: string;
+  /** Scopes room chat to one session, so a previous consultation's messages are not
+   *  waiting in the next one. */
+  sessionEpoch: number;
   /** True while the Chat tab is the visible one — drives unread bookkeeping.
    *  The room panel owns visibility now, so this replaces the old internal isOpen. */
   isActive: boolean;
@@ -39,7 +42,7 @@ type EncryptionBadgeStatus = "connecting" | "encrypted" | "unavailable" | "none"
  *    client↔lawyer chat. Genuinely end-to-end encrypted — the backend never
  *    sees plaintext or ciphertext.
  */
-const ChatSidebar = ({ userName, isActive, onUnreadChange }: ChatSidebarProps) => {
+const ChatSidebar = ({ userName, sessionEpoch, isActive, onUnreadChange }: ChatSidebarProps) => {
   const { room } = useParams(); // Get session key from URL
   /** State for the list of chat messages (Yjs transport only). */
   const [messages, setMessages] = useState<Message[]>([]);
@@ -95,7 +98,7 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange }: ChatSidebarProps) =
     // The `?? "default-room"` fallback was already unreachable (the guard above returns on
     // a missing room) and is now actively harmful: the server only accepts numeric room
     // names, so a non-numeric fallback would be rejected on every reconnect forever.
-    const provider = createAuthedProvider(room, ydoc);
+    const provider = createAuthedProvider(`${room}-${sessionEpoch}`, ydoc);
     const yArray = ydoc.getArray<Message>("chat");
     yArrayRef.current = yArray;
 
@@ -115,7 +118,7 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange }: ChatSidebarProps) =
       provider.disconnect();
       yArrayRef.current = null;
     };
-  }, [room]);
+  }, [room, sessionEpoch]);
 
   // --- MLS transport: manager lifecycle ---
   useEffect(() => {

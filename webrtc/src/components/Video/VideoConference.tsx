@@ -937,6 +937,39 @@ const VideoChat: React.FC<VideoChatProps> = ({
     }
   };
 
+  /**
+   * Re-points the recording at the CURRENT local mic.
+   *
+   * `localStreamRef.current` is not stable for the life of a call: the acquisition effect
+   * rebuilds it (recovery retry, device change, audio-only fallback) and stops the tracks
+   * it replaces. A mix that captured the old track at recording start would then hold a
+   * dead one — the lawyer's own voice silently vanishing from the recording partway
+   * through, which is worse than not recording at all.
+   *
+   * INVARIANT: call this after every assignment to `localStreamRef.current` while a
+   * recording may be in progress. It is a no-op when nothing is recording.
+   */
+  const refreshLocalRecordingSource = () => {
+    const mix = recordingMixRef.current;
+    if (!mix) return;
+
+    const existing = mix.sources.get(LOCAL_MIX_KEY);
+    if (existing) {
+      try { existing.disconnect(); } catch { /* already disconnected */ }
+      mix.sources.delete(LOCAL_MIX_KEY);
+    }
+
+    const tracks = localStreamRef.current?.getAudioTracks() ?? [];
+    if (!tracks.some((t) => t.readyState === "live")) return;
+    try {
+      const source = mix.context.createMediaStreamSource(new MediaStream(tracks));
+      source.connect(mix.destination);
+      mix.sources.set(LOCAL_MIX_KEY, source);
+    } catch (e) {
+      console.warn("[recording] could not attach local mic", e);
+    }
+  };
+
   /** Removes a participant from the recording when they leave, so the graph does not
    *  retain a dead source for the rest of the session. */
   const removePeerFromRecordingMix = (peerId: string) => {
@@ -980,13 +1013,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
       // Local mic. A muted mic is a *disabled* track, which feeds silence rather than
       // disappearing, so a muted stretch records as silence — which is what a reviewer
-      // needs to see.
-      const localAudio = localStreamRef.current?.getAudioTracks() ?? [];
-      if (localAudio.length > 0) {
-        const micSource = audioContext.createMediaStreamSource(new MediaStream(localAudio));
-        micSource.connect(destination);
-        recordingMixRef.current.sources.set(LOCAL_MIX_KEY, micSource);
-      }
+      // needs to see. Goes through the same helper the re-acquisition path uses, so there
+      // is one definition of how the mic joins the mix.
+      refreshLocalRecordingSource();
 
       // Every remote participant already in the room. Peers arriving or leaving mid-recording
       // are handled by addPeerToRecordingMix / removePeerFromRecordingMix.
@@ -1861,6 +1890,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
           const existing = localStreamRef.current;
           if (existing && existing !== stream) existing.getTracks().forEach((t) => t.stop());
           localStreamRef.current = stream;
+          // The line above just stopped the tracks an in-progress recording may be holding.
+          // See refreshLocalRecordingSource's INVARIANT — any future code that reassigns
+          // localStreamRef (e.g. rebuilding the audio pipeline mid-call) must call this too.
+          refreshLocalRecordingSource();
           setLocalStreamReady(true);
           attachSpeakerAnalyser("__local__", stream);
 

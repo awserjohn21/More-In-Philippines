@@ -18,7 +18,7 @@ const crypto = require('crypto');
 const WebSocket = require('ws');
 const decoding = require('lib0/dist/decoding.cjs');
 const syncProtocol = require('y-protocols/dist/sync.cjs');
-const { setupWSConnection } = require('y-websocket/bin/utils');
+const { setupWSConnection, docs } = require('y-websocket/bin/utils');
 
 const host = process.env.HOST || '0.0.0.0';
 const port = parseInt(process.env.PORT || '1234', 10);
@@ -65,12 +65,20 @@ const verifyToken = (token) => {
 };
 
 /**
- * Doc names are `<roomId>` (chat, the shared editor, the document list) or
- * `<roomId>-doc-<docId>` (one session document). Anything else is rejected -- including
- * the old "default" / "default-room" client-side fallbacks, which must no longer be sent.
+ * Doc names are `<roomId>-<epoch>` (chat, the shared editor, the document list) or
+ * `<roomId>-<epoch>-doc-<docId>` (one session document).
+ *
+ * The epoch is what makes a document belong to one *session* rather than to the room
+ * forever: the backend bumps it when a session ends, so the next consultation in the same
+ * room gets a fresh namespace instead of the previous client's drafts and chat. Only the
+ * room id is returned, because authorization is per-room -- the epoch is a namespace, not
+ * a permission.
+ *
+ * Anything else is rejected, including bare `<roomId>` (pre-epoch clients) and the old
+ * "default" / "default-room" fallbacks.
  */
 const parseRoomId = (docName) => {
-  const m = /^(\d+)(?:-doc-\d+)?$/.exec(docName);
+  const m = /^(\d+)-\d+(?:-doc-\d+)?$/.exec(docName);
   return m ? m[1] : null;
 };
 
@@ -223,6 +231,21 @@ server.on('upgrade', async (req, socket, head) => {
     } else {
       withMessageFilter(ws, () => setupWSConnection(ws, req, { docName }));
     }
+
+    // Evict the doc once nobody is left in it. y-websocket only does this when a
+    // `persistence` provider is configured (see closeConn in bin/utils.js) and we
+    // configure none, so without this every doc the server has ever opened stays in
+    // memory for the lifetime of the process — one per session, forever, still holding
+    // that consultation's contents. Registered after setupWSConnection so it runs after
+    // y-websocket's own close handler has removed this connection from doc.conns.
+    ws.on('close', () => {
+      const doc = docs.get(docName);
+      if (doc && doc.conns.size === 0) {
+        docs.delete(docName);
+        doc.destroy();
+        console.log(`[yjs] evicted idle doc ${docName}`);
+      }
+    });
   });
 });
 
