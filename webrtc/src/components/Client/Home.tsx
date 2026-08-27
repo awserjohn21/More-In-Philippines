@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Box,
@@ -10,7 +10,6 @@ import {
   Avatar,
   Skeleton,
   Alert,
-  Tooltip,
   LinearProgress,
   IconButton,
   useMediaQuery,
@@ -30,9 +29,10 @@ import JoinSessionPreview from '../Video/JoinSessionPreview';
 import { useMyConsultations } from './useMyConsultations';
 
 // ── Types (Client View data contracts) ────────────────────────────────────
-// Practice-area filtering is UI-only for now — the backend has no per-lawyer
-// area field (same gap flagged for Stage 1's landing carousel), so only "All"
-// is functional; other chips render disabled until the backend supplies it.
+// Practice-area filtering is backed by GET /db_api/lawyers?specialization=...,
+// which matches against the `lawyer_practice_areas` table (see
+// src-rust/.../database_query.rs::get_lawyers). PRACTICE_AREA_LABELS below
+// maps each slug to the canonical label string the backend/DB actually store.
 type PracticeArea = 'all' | 'corporate' | 'litigation' | 'family' | 'realestate' | 'labor' | 'immigration' | 'criminal';
 
 // Real lawyer record — mirrors Client/Lawyers/lawyers.tsx's shape (the only
@@ -73,6 +73,18 @@ const PRACTICE_AREAS: { label: string; value: PracticeArea }[] = [
   { label: 'Immigration', value: 'immigration' },
   { label: 'Criminal Defense', value: 'criminal' },
 ];
+
+// Maps each slug to the exact `practice_area` string stored in Postgres
+// (constants/practiceAreas.ts) so the ?specialization= query param matches.
+const PRACTICE_AREA_LABELS: Record<Exclude<PracticeArea, 'all'>, string> = {
+  corporate: 'Corporate & M&A',
+  litigation: 'Litigation',
+  family: 'Family & Estate',
+  realestate: 'Real Estate',
+  labor: 'Labor & Employment',
+  immigration: 'Immigration',
+  criminal: 'Criminal Defense',
+};
 
 /** Haversine distance (km) between two geohashes — same formula as lawyers.tsx. */
 function getDistanceBetweenGeohashes(h1: string, h2: string): number {
@@ -568,21 +580,15 @@ export function ConsultationCard({ consultation }: { consultation: Consultation 
   );
 }
 
-/**
- * Filter bar — pill chips. Only "All" is functional: the backend has no
- * per-lawyer practice-area field, so specific-area chips are disabled (with
- * an explanatory tooltip) rather than silently returning empty results.
- */
+/** Filter bar — pill chips, backed by GET /db_api/lawyers?specialization=. */
 function FilterBar({ selectedArea, onAreaChange }: { selectedArea: PracticeArea; onAreaChange: (area: PracticeArea) => void }) {
   return (
     <Box sx={{ mb: 3, display: 'flex', gap: 1, overflowX: 'auto', pb: 1 }}>
       {PRACTICE_AREAS.map(({ label, value }) => {
         const isActive = selectedArea === value;
-        const isDisabled = value !== 'all';
-        const button = (
+        return (
           <Button
             key={value}
-            disabled={isDisabled}
             onClick={() => onAreaChange(value)}
             sx={{
               whiteSpace: 'nowrap',
@@ -595,17 +601,11 @@ function FilterBar({ selectedArea, onAreaChange }: { selectedArea: PracticeArea;
               color: isActive ? 'common.white' : 'text.primary',
               bgcolor: isActive ? 'primary.main' : 'transparent',
               '&:hover': { bgcolor: isActive ? 'primary.dark' : 'action.hover' },
-              '&.Mui-disabled': { color: 'text.disabled', borderColor: 'divider' },
             }}
           >
             {label}
           </Button>
         );
-        return isDisabled ? (
-          <Tooltip key={value} title="Practice-area filtering is coming soon">
-            <span>{button}</span>
-          </Tooltip>
-        ) : button;
       })}
     </Box>
   );
@@ -668,12 +668,15 @@ function CHome() {
 
   // Fetch real lawyer roster: /db_api/lawyers, then enrich with Nostr kind-0
   // metadata (name/image/about/address/geohash) — same pattern as lawyers.tsx
-  // and Stage 1's CounselCarousel. If the session cache already had a roster,
-  // this runs as a silent background refresh — no skeleton, no error banner
-  // (the cached, possibly-slightly-stale roster stays visible on failure).
+  // and Stage 1's CounselCarousel. On first mount, if the session cache already
+  // had a roster, this runs as a silent background refresh — no skeleton, no
+  // error banner. Re-runs whenever the practice-area filter changes, since
+  // that's a fresh scoped query to the backend, not a background refresh.
+  const isFirstFetchRef = useRef(true);
   useEffect(() => {
     let cancelled = false;
-    const hadCache = lawyers.length > 0;
+    const hadCache = isFirstFetchRef.current && selectedArea === 'all' && lawyers.length > 0;
+    isFirstFetchRef.current = false;
 
     const fetchLawyers = async () => {
       if (!hadCache) {
@@ -681,7 +684,8 @@ function CHome() {
         setLawyersError(null);
       }
       try {
-        const resp = await api.get('/db_api/lawyers');
+        const params = selectedArea === 'all' ? {} : { specialization: PRACTICE_AREA_LABELS[selectedArea] };
+        const resp = await api.get('/db_api/lawyers', { params });
         if (cancelled) return;
         const raw: { id: number; npub: string }[] = resp.data ?? [];
 
@@ -758,20 +762,22 @@ function CHome() {
     return () => {
       cancelled = true;
     };
-    // hadCache intentionally captures only the mount-time snapshot; this
-    // effect must still run once per mount, not whenever lawyers changes.
+    // hadCache and isFirstFetchRef intentionally read a snapshot rather than
+    // being listed as deps — only `selectedArea` should retrigger this fetch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [selectedArea]);
 
   // Keep the session cache in sync with every roster update (initial fetch,
   // each Nostr enrichment event, and the distance re-sort below) so the next
   // mount of this page can render instantly from cache. Cached data is the
   // lawyer's own public Nostr profile fields — no tokens, no client identity.
+  // Only the unfiltered ("all") roster is cached — a specialty-scoped fetch
+  // must never be replayed as if it were the full roster on the next mount.
   useEffect(() => {
-    if (lawyers.length > 0) {
+    if (lawyers.length > 0 && selectedArea === 'all') {
       persistCachedLawyers(lawyers);
     }
-  }, [lawyers]);
+  }, [lawyers, selectedArea]);
 
   // Real room state per lawyer (/db_api/rooms — bearer-auth only, no role
   // gate, so any logged-in client can read it). Each lawyer's static room id
@@ -819,9 +825,10 @@ function CHome() {
       .sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity));
   }, [lawyers, clientGeohash]);
 
-  // Practice-area filtering is UI-only (see FilterBar) — "all" is the only
-  // functional value, so the distance sort above always governs the full list.
-  const filteredLawyers = selectedArea === 'all' ? sortedLawyers : [];
+  // Practice-area filtering already happened server-side (the fetch above is
+  // re-run with ?specialization= whenever selectedArea changes), so `lawyers`
+  // is already scoped — this is just the distance-sorted view of it.
+  const filteredLawyers = sortedLawyers;
 
   // Keep the carousel anchored at the first lawyer — re-sorting (geolocation)
   // or filtering shouldn't leave it scrolled to the middle of the previous set.

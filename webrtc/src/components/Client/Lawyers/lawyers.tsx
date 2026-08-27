@@ -30,6 +30,7 @@ import * as geohash from 'ngeohash';
 import api from '../../Utils/apiClient';
 import { useGeolocation } from '../../Utils/useGeolocation';
 import PublicNav from '../../Misc/PublicNav';
+import { PRACTICE_AREAS } from '../../../constants/practiceAreas';
 
 
 interface PlaceType {
@@ -101,6 +102,7 @@ const LawyersPage: React.FC = () => {
   const [selectedCountry, setSelectedCountry] = useState<string | null>(null);
   const [selectedRegion, setSelectedRegion] = useState<string | null>(null);
   const [selectedCity, setSelectedCity] = useState<string | null>(null);
+  const [selectedSpecializations, setSelectedSpecializations] = useState<string[]>([]);
 
 
   // --- Derived filter options from real lawyer data ---
@@ -167,12 +169,17 @@ const LawyersPage: React.FC = () => {
       .slice(0, 3);
   }, [lawyers, clientGeohash]);
 
-  const hasFilter = Boolean(selectedCountry);
-  const filterSummary = selectedCity
+  const hasLocationFilter = Boolean(selectedCountry);
+  const hasSpecializationFilter = selectedSpecializations.length > 0;
+  const hasFilter = hasLocationFilter || hasSpecializationFilter;
+  const locationSummary = selectedCity
     ? [selectedCity, selectedRegion, selectedCountry].filter(Boolean).join(', ')
     : selectedRegion
     ? [selectedRegion, selectedCountry].filter(Boolean).join(', ')
     : selectedCountry ?? '';
+  const filterSummary = [locationSummary, selectedSpecializations.join(', ')]
+    .filter(Boolean)
+    .join(' · ');
 
 
   // --- Effects ---
@@ -260,7 +267,10 @@ const LawyersPage: React.FC = () => {
       setIsLoading(true);
       setFetchError(null);
       try {
-        const response = await api.get('/db_api/lawyers');
+        const params = selectedSpecializations.length
+          ? { specialization: selectedSpecializations.join(',') }
+          : {};
+        const response = await api.get('/db_api/lawyers', { params });
         if (response.status === 200) {
           const data: { npub: string; id: number; specialization?: string[] }[] = response.data ?? [];
           setLawyers(data.map(l => ({
@@ -283,7 +293,7 @@ const LawyersPage: React.FC = () => {
     };
 
     fetchLawyers();
-  }, []);
+  }, [selectedSpecializations]);
 
 
   // --- Helpers ---
@@ -309,6 +319,7 @@ const LawyersPage: React.FC = () => {
     setSelectedCountry(null);
     setSelectedRegion(null);
     setSelectedCity(null);
+    setSelectedSpecializations([]);
   };
 
 
@@ -618,6 +629,58 @@ const LawyersPage: React.FC = () => {
             )}
           </Box>
 
+          {/* Specialty filter */}
+          <Box
+            sx={{
+              bgcolor: "brand.surface2",
+              border: "1px solid",
+              borderColor: "divider",
+              borderRadius: 3,
+              p: { xs: 3, sm: 4 },
+              mb: 4,
+            }}
+          >
+            <Typography variant="overline" color="text.secondary" sx={{ display: "block", mb: 2 }}>
+              Filter by Specialty
+            </Typography>
+
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ alignItems: { sm: 'center' } }}>
+              <Autocomplete
+                multiple
+                options={[...PRACTICE_AREAS]}
+                value={selectedSpecializations}
+                onChange={(_, value) => setSelectedSpecializations(value)}
+                disabled={isLoading}
+                sx={{ flex: 1 }}
+                renderInput={(params) => (
+                  <TextField
+                    {...params}
+                    label="Practice area"
+                    placeholder={selectedSpecializations.length ? undefined : "Select one or more"}
+                    size="small"
+                  />
+                )}
+              />
+
+              {hasSpecializationFilter && (
+                <IconButton
+                  onClick={() => setSelectedSpecializations([])}
+                  size="small"
+                  title="Clear specialty filter"
+                  sx={{
+                    border: "1px solid",
+                    borderColor: "divider",
+                    borderRadius: 1.5,
+                    flexShrink: 0,
+                    alignSelf: { xs: 'flex-start', sm: 'center' },
+                  }}
+                >
+                  <ClearIcon fontSize="small" />
+                </IconButton>
+              )}
+            </Stack>
+          </Box>
+
           {/* Loading */}
           {isLoading && (
             <Grid container spacing={3}>
@@ -640,11 +703,11 @@ const LawyersPage: React.FC = () => {
           {!isLoading && !fetchError && displayedLawyers.length === 0 && (
             <Box sx={{ textAlign: "center", py: 10 }}>
               <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.5rem", color: "text.primary", mb: 1 }}>
-                {hasFilter ? `No lawyers found in ${filterSummary}` : "No lawyers available"}
+                {hasFilter ? `No lawyers match: ${filterSummary}` : "No lawyers available"}
               </Typography>
               <Typography variant="body2" color="text.secondary" sx={{ mb: hasFilter ? 2 : 0 }}>
                 {hasFilter
-                  ? "Try broadening your search by selecting a wider region."
+                  ? "Try broadening your search — a wider region or fewer specialties."
                   : "Please check back later for available appointments."}
               </Typography>
               {hasFilter && (
