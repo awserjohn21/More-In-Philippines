@@ -118,9 +118,7 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
   const [displayName, setDisplayName] = useState('');
   const [pendingApprovals, setPendingApprovals] = useState(0);
   const [pendingScreenings, setPendingScreenings] = useState(0);
-  const [unreadMessages, setUnreadMessages] = useState(
-    parseInt(localStorage.getItem('lawyer_unread_messages') || '0', 10)
-  );
+  const [unreadMessages, setUnreadMessages] = useState(0);
   const mode = useThemeState((s) => s.mode);
   const toggleMode = useThemeState((s) => s.toggleMode);
 
@@ -195,6 +193,26 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
     };
     fetchPendingApprovals();
     const interval = setInterval(fetchPendingApprovals, 30000);
+    return () => { mounted = false; clearInterval(interval); };
+  }, []);
+
+  // Live unread-message count for the Messages/chat badge. Polls the same conversations
+  // endpoint LawyerMessages.tsx uses, so the badge reflects reality even if the lawyer
+  // never opens that tab (localStorage-based tracking only updated on a full page load).
+  useEffect(() => {
+    let mounted = true;
+    const fetchUnreadMessages = async () => {
+      try {
+        const resp = await api.get('/api/chat/conversations');
+        const list: { unread_count?: number }[] = resp.data?.conversations || [];
+        const total = list.reduce((sum, c) => sum + (c.unread_count || 0), 0);
+        if (mounted) setUnreadMessages(total);
+      } catch (err) {
+        console.warn('Could not fetch unread message count', err);
+      }
+    };
+    fetchUnreadMessages();
+    const interval = setInterval(fetchUnreadMessages, 30000);
     return () => { mounted = false; clearInterval(interval); };
   }, []);
 

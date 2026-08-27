@@ -39,6 +39,15 @@ import { clearMlsStateCache } from '../Utils/mlsStateCache';
 import { resetSharedMlsEngine } from '../Utils/mlsEngineShared';
 import { useThemeState } from '../States/ThemeState';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutlined';
+import {
+  fetchNotifications,
+  fetchUnreadCount,
+  markNotificationRead,
+  NotificationItem,
+} from '../Utils/notificationsApi';
+import ProBonoNotificationBody from './ProBonoNotificationBody';
+import { copyTextToClipboard } from '../Utils/clipboard';
+import { showAlert } from '../Utils/AlertContext';
 
 export type ClientTab = 'home' | 'consultations' | 'messages';
 
@@ -76,9 +85,10 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
   const [notifAnchor, setNotifAnchor] = useState<HTMLElement | null>(null);
   const [avatarAnchor, setAvatarAnchor] = useState<HTMLElement | null>(null);
   const [displayName, setDisplayName] = useState('');
-  const [unreadMessages, setUnreadMessages] = useState(
-    parseInt(localStorage.getItem('client_unread_messages') || '0', 10)
-  );
+  const [unreadMessages, setUnreadMessages] = useState(0);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [copiedNotificationId, setCopiedNotificationId] = useState<number | null>(null);
 
   const mode = useThemeState((s) => s.mode);
   const toggleMode = useThemeState((s) => s.toggleMode);
@@ -119,6 +129,84 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
     };
     fetchUser();
   }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    const pollUnreadCount = async () => {
+      try {
+        const count = await fetchUnreadCount();
+        if (mounted) setUnreadNotifications(count);
+      } catch (err) {
+        console.warn('Could not fetch unread notification count', err);
+      }
+    };
+    pollUnreadCount();
+    const interval = setInterval(pollUnreadCount, 30000);
+    return () => { mounted = false; clearInterval(interval); };
+  }, []);
+
+  // Live unread-message count for the Messages tab badge. Polls the same
+  // conversations endpoint ClientMessages.tsx uses, so the badge reflects reality even
+  // if the user never opens the Messages tab (localStorage-based tracking couldn't do
+  // that — it only ever updated when a thread was actually opened).
+  useEffect(() => {
+    let mounted = true;
+    const pollUnreadMessages = async () => {
+      try {
+        const resp = await api.get<{ conversations: { unread_count: number }[] }>('/api/chat/conversations');
+        const total = resp.data.conversations.reduce((sum, c) => sum + (c.unread_count || 0), 0);
+        if (mounted) setUnreadMessages(total);
+      } catch (err) {
+        console.warn('Could not fetch unread message count', err);
+      }
+    };
+    pollUnreadMessages();
+    const interval = setInterval(pollUnreadMessages, 30000);
+    return () => { mounted = false; clearInterval(interval); };
+  }, []);
+
+  const openNotifications = async (e: React.MouseEvent<HTMLElement>) => {
+    setNotifAnchor(e.currentTarget);
+    try {
+      const list = await fetchNotifications();
+      setNotifications(list);
+    } catch (err) {
+      console.warn('Could not fetch notifications', err);
+    }
+  };
+
+  const handleNotificationClick = async (n: NotificationItem) => {
+    if (!n.read_at) {
+      setNotifications((prev) => prev.map((item) => (item.id === n.id ? { ...item, read_at: new Date().toISOString() } : item)));
+      setUnreadNotifications((prev) => Math.max(0, prev - 1));
+      try {
+        await markNotificationRead(n.id);
+      } catch (err) {
+        console.warn('Could not mark notification read', err);
+      }
+    }
+    if (n.notif_type === 'probono_approved') {
+      // Copying on a tap anywhere on the row (rather than a small nested button) is what
+      // makes this usable on mobile — a precise tap on a tiny icon is unreliable there.
+      let code: string | null = null;
+      try {
+        const parsed = JSON.parse(n.body ?? '');
+        code = typeof parsed?.code === 'string' ? parsed.code : null;
+      } catch {
+        code = n.body; // legacy plain-text body, predates the structured JSON format
+      }
+      if (code) {
+        const ok = await copyTextToClipboard(code);
+        setCopiedNotificationId(n.id);
+        setTimeout(() => setCopiedNotificationId((cur) => (cur === n.id ? null : cur)), 2000);
+        showAlert(ok ? 'Pro bono code copied to clipboard.' : `Could not copy automatically — code: ${code}`, ok ? 'success' : 'warning');
+      }
+    }
+    if (n.notif_type === 'payment_verified') {
+      setNotifAnchor(null);
+      navigate('/consultations');
+    }
+  };
 
   // Logout clears server session, local auth state, and the client-side encrypted
   // chat/MLS caches — this must run even if the API call fails, so a user can never
@@ -228,9 +316,10 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
 
           <IconButton
             sx={{ color: '#F7EDE4', border: '1px solid rgba(255,255,255,0.2)', borderRadius: '10px' }}
-            onClick={(e) => setNotifAnchor(e.currentTarget)}
+            onClick={openNotifications}
+            aria-label="Notifications"
           >
-            <Badge badgeContent={0} color="primary" invisible>
+            <Badge badgeContent={unreadNotifications > 0 ? unreadNotifications : null} color="primary">
               <NotificationsOutlinedIcon sx={{ fontSize: 20 }} />
             </Badge>
           </IconButton>
@@ -272,13 +361,46 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
         anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
         transformOrigin={{ vertical: 'top', horizontal: 'right' }}
       >
-        <Box sx={{ width: 340, maxHeight: 420, overflowY: 'auto' }}>
+        <Box sx={{ width: 400, maxHeight: 420, overflowY: 'auto' }}>
           <Box sx={{ px: 2, py: 1.75, borderBottom: '1px solid', borderColor: 'divider' }}>
             <Typography variant="h6" sx={{ fontWeight: 500 }}>Activity</Typography>
           </Box>
-          <Box sx={{ p: 4, textAlign: 'center' }}>
-            <Typography variant="caption" color="text.secondary">No activity yet.</Typography>
-          </Box>
+          {notifications.length === 0 ? (
+            <Box sx={{ p: 4, textAlign: 'center' }}>
+              <Typography variant="caption" color="text.secondary">No activity yet.</Typography>
+            </Box>
+          ) : (
+            <List disablePadding>
+              {notifications.map((n) => (
+                <ListItemButton
+                  key={n.id}
+                  onClick={() => handleNotificationClick(n)}
+                  sx={{
+                    px: 2,
+                    py: 1.25,
+                    alignItems: 'flex-start',
+                    borderBottom: '1px solid',
+                    borderColor: 'divider',
+                    bgcolor: n.read_at ? 'transparent' : 'action.hover',
+                  }}
+                >
+                  {n.notif_type === 'probono_approved' ? (
+                    <Box sx={{ width: '100%' }}>
+                      <Typography variant="body2" sx={{ fontWeight: n.read_at ? 600 : 700 }}>{n.title}</Typography>
+                      <ProBonoNotificationBody body={n.body ?? ''} copied={copiedNotificationId === n.id} />
+                    </Box>
+                  ) : (
+                    <ListItemText
+                      primary={n.title}
+                      secondary={n.body}
+                      primaryTypographyProps={{ variant: 'body2', fontWeight: n.read_at ? 600 : 700 }}
+                      secondaryTypographyProps={{ variant: 'caption' }}
+                    />
+                  )}
+                </ListItemButton>
+              ))}
+            </List>
+          )}
         </Box>
       </Popover>
 

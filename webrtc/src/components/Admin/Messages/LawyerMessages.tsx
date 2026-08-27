@@ -149,9 +149,6 @@ export default function LawyerMessages() {
         });
       });
       setLoadPhase(convs.length === 0 ? "empty" : "loaded");
-
-      const totalUnread = convs.reduce((sum, c) => sum + c.unread, 0);
-      localStorage.setItem("lawyer_unread_messages", totalUnread.toString());
     } catch (err) {
       // Background polls should not blow away a working view.
       if (showSpinner) {
@@ -205,16 +202,9 @@ export default function LawyerMessages() {
     setMobileView("thread");
 
     // Clear unread locally and persist on the server.
-    setConversations((prev) => {
-      const updated = prev.map((c) =>
-        c.conversationId === conv.conversationId ? { ...c, unread: 0 } : c
-      );
-      localStorage.setItem(
-        "lawyer_unread_messages",
-        updated.reduce((s, c) => s + c.unread, 0).toString()
-      );
-      return updated;
-    });
+    setConversations((prev) =>
+      prev.map((c) => (c.conversationId === conv.conversationId ? { ...c, unread: 0 } : c))
+    );
 
     try {
       await api.post(`/api/chat/conversations/${conv.conversationId}/read`, {});

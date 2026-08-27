@@ -20,10 +20,7 @@ fn is_valid_status(status: &str) -> bool {
 /// race-safe claim still happens via `FOR UPDATE SKIP LOCKED` in
 /// `update_screening_decision`; this is for callers that only need to know
 /// "is it worth trying" (the availability endpoint, and an early-exit there).
-async fn pro_bono_code_available(
-    pool: &sqlx::PgPool,
-    lawyer_id: i32,
-) -> Result<bool, sqlx::Error> {
+async fn pro_bono_code_available(pool: &sqlx::PgPool, lawyer_id: i32) -> Result<bool, sqlx::Error> {
     let now = Utc::now();
     sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS(
@@ -222,7 +219,11 @@ pub async fn update_screening_decision(
 
     let submission_id = path.into_inner();
 
-    if status == "approved" && !pro_bono_code_available(pool.get_ref(), claims.user_id).await.map_err(ApiError::Db)? {
+    if status == "approved"
+        && !pro_bono_code_available(pool.get_ref(), claims.user_id)
+            .await
+            .map_err(ApiError::Db)?
+    {
         return Err(ApiError::ConflictWithCode(
             "Generate a pro bono code for this month before approving requests.".into(),
             "NO_PROBONO_CODE_AVAILABLE",
@@ -311,13 +312,18 @@ pub async fn update_screening_decision(
 
     if status == "approved" {
         let code = submission.pro_bono_code.as_deref().unwrap_or("");
+        // Structured body so the frontend can resolve the lawyer's display name from their
+        // npub (via the existing Nostr metadata fetch) instead of storing a name snapshot
+        // that could go stale. `claims.sub` is the approving lawyer's own npub -- no extra
+        // query needed since they're the caller.
+        let body = serde_json::json!({ "code": code, "lawyer_npub": claims.sub }).to_string();
         create_notification(
             &mut *tx,
             CreateNotificationParams {
                 recipient_user_id: client_id,
                 notif_type: "probono_approved",
                 title: "Pro bono request approved",
-                body: Some(&format!("Your pro bono code is: {code}")),
+                body: Some(&body),
                 reference_id: Some(submission_id),
             },
         )
