@@ -358,7 +358,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
         anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
         transformOrigin={{ vertical: 'top', horizontal: 'right' }}
       >
-        <Box sx={{ width: 400, maxHeight: 420, overflowY: 'auto' }}>
+        <Box sx={{ width: 400, maxWidth: '100vw', maxHeight: 420, overflowY: 'auto', overflowX: 'hidden' }}>
           <Box sx={{ px: 2, py: 1.75, borderBottom: '1px solid', borderColor: 'divider' }}>
             <Typography variant="h6" sx={{ fontWeight: 500 }}>Activity</Typography>
           </Box>
@@ -381,8 +381,13 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
                     bgcolor: n.read_at ? 'transparent' : 'action.hover',
                   }}
                 >
-                  <Box sx={{ width: '100%' }}>
-                    <Typography variant="body2" sx={{ fontWeight: n.read_at ? 600 : 700 }}>{n.title}</Typography>
+                  <Box sx={{ width: '100%', minWidth: 0 }}>
+                    <Typography
+                      variant="body2"
+                      sx={{ fontWeight: n.read_at ? 600 : 700, overflowWrap: 'anywhere' }}
+                    >
+                      {n.title}
+                    </Typography>
                     <NotificationBody n={n} copied={copiedNotificationId === n.id} />
                   </Box>
                 </ListItemButton>

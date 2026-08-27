@@ -3,12 +3,19 @@ import { NotificationItem, parseNotificationBody } from '../Utils/notificationsA
 import { useLawyerDisplayName } from './useLawyerDisplayName';
 import ProBonoNotificationBody from './ProBonoNotificationBody';
 
+/**
+ * Shared word-break so a legacy plain-prose body — or, in principle, any string this
+ * component didn't compose itself — can never force the popover to overflow
+ * horizontally, regardless of how long an unbroken run of characters it contains.
+ */
+const NO_OVERFLOW_SX = { overflowWrap: 'anywhere', wordBreak: 'break-word' } as const;
+
 /** The attorney's own words, set apart from app copy so it reads as a quote, not a status. */
 function ReasonQuote({ reason }: { reason?: string | null }) {
   if (!reason) return null;
   return (
-    <Box sx={{ mt: 0.5, pl: 1, borderLeft: '2px solid', borderColor: 'divider' }}>
-      <Typography variant="caption" color="text.secondary" sx={{ fontStyle: 'italic' }}>
+    <Box sx={{ mt: 0.5, pl: 1, borderLeft: '2px solid', borderColor: 'divider', minWidth: 0 }}>
+      <Typography variant="caption" color="text.secondary" sx={{ fontStyle: 'italic', ...NO_OVERFLOW_SX }}>
         {reason}
       </Typography>
     </Box>
@@ -17,7 +24,7 @@ function ReasonQuote({ reason }: { reason?: string | null }) {
 
 function Caption({ children }: { children: React.ReactNode }) {
   return (
-    <Typography variant="caption" color="text.secondary">
+    <Typography variant="caption" color="text.secondary" sx={NO_OVERFLOW_SX}>
       {children}
     </Typography>
   );
@@ -107,7 +114,7 @@ export default function NotificationBody({
             <Typography
               variant="caption"
               color="text.secondary"
-              sx={{ display: 'block', mt: 0.25, opacity: 0.6 }}
+              sx={{ display: 'block', mt: 0.25, opacity: 0.6, ...NO_OVERFLOW_SX }}
             >
               {parsed.amount_sats.toLocaleString()} sats
             </Typography>
