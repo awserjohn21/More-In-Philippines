@@ -1,4 +1,3 @@
-import React from "react";
 import { render, screen, waitFor, cleanup, fireEvent } from "@testing-library/react";
 
 // AppCalendar pulls in @event-calendar/core (Svelte ESM, unparseable under Jest — see

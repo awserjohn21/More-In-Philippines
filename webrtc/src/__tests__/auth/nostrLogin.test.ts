@@ -61,7 +61,8 @@ describe("signerFromExtension", () => {
   });
 
   it("throws NoExtensionError when window.nostr is absent", async () => {
-    // @ts-expect-error -- simulating no extension installed
+    // `nostr` is declared optional (src/nostr.d.ts), so deleting it is now valid
+    // TypeScript — the @ts-expect-error that used to sit here became unused.
     delete window.nostr;
     await expect(signerFromExtension()).rejects.toThrow(NoExtensionError);
   });

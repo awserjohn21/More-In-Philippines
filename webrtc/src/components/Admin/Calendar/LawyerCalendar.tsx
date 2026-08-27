@@ -148,7 +148,14 @@ const LawyerCalendar: React.FC = () => {
         ]);
 
         // Combine events from both sources, tagging each with its origin
-        const taggedApiEvents = apiEvents.map(e => ({ ...e, source: 'api' as const }));
+        // `event_type` is nullable on the API response but non-nullable on CalendarEvent;
+        // normalise null to undefined rather than widening the shared type, since "absent"
+        // and "explicitly null" mean the same thing to every consumer here.
+        const taggedApiEvents = apiEvents.map(e => ({
+          ...e,
+          event_type: e.event_type ?? undefined,
+          source: 'api' as const,
+        }));
         const taggedNostrEvents = nostrEvents.map(e => ({ ...e, source: 'nostr' as const }));
         const combinedEvents = [...taggedApiEvents, ...taggedNostrEvents];
         setEvents(combinedEvents);

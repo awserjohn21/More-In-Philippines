@@ -54,6 +54,11 @@ const AdminMain = () => {
     // replaced the inline error banner main used to show. Kept so the handler's
     // non-auth error path still has somewhere to go; surfacing it again is a follow-up.
     const [, setFetchError] = useState<string | null>(null)
+    // Ported from main: null while /db_api/user loads; an explicit false blocks the
+    // dashboard below, covering an unverified lawyer (is_lawyer=false) who reaches this
+    // route directly — ProtectedRoute's approval check alone can't tell them apart from
+    // an approved one.
+    const [isLawyer, setIsLawyer] = useState<boolean | null>(null)
     const redirectedRef = useRef(false)
     const [previewOpen, setPreviewOpen] = useState(false)
 
@@ -121,6 +126,9 @@ const AdminMain = () => {
                 const md = metadata as any
                 db_result.data.user.name = md?.display_name || md?.name || npub
                 if (mounted) setName(db_result.data.user.name)
+                // Fail open (undefined/null -> verified) so a data hiccup can't lock out a
+                // real approved lawyer; only an explicit false blocks the dashboard.
+                if (mounted) setIsLawyer(db_result.data.user.is_lawyer !== false)
             } catch (error) {
                 handleCriticalFetchError(error)
             }
@@ -190,6 +198,28 @@ const AdminMain = () => {
         const d = new Date(e.start_time)
         return d.toDateString() === now.toDateString()
     }).length
+
+    if (isLawyer === false) {
+        return (
+            <Box sx={{ minHeight: "100vh", bgcolor: "background.default", display: "flex", flexDirection: "column" }}>
+                <Box sx={{ flex: 1, overflowY: "auto", py: 4 }}>
+                    <Container maxWidth="sm">
+                        <Alert severity="warning" sx={{ mb: 3 }}>
+                            Your account isn't verified as a lawyer yet, so the dashboard isn't available.
+                            Complete verification to get access.
+                        </Alert>
+                        <Button
+                            variant="contained"
+                            fullWidth
+                            onClick={() => navigate("/profile", { state: { openVerificationTab: true } })}
+                        >
+                            Go to Verification
+                        </Button>
+                    </Container>
+                </Box>
+            </Box>
+        )
+    }
 
     return (
         <Box sx={{ minHeight: "100vh", bgcolor: "background.default", display: "flex", flexDirection: "column" }}>

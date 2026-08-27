@@ -30,7 +30,9 @@ async fn resolve_certificate_key(key: &str) -> Option<String> {
     if key.starts_with("data:") {
         Some(key.to_string())
     } else if !key.is_empty() {
-        presign_document_key(key, storage::document_bucket()).await.ok()
+        presign_document_key(key, storage::document_bucket())
+            .await
+            .ok()
     } else {
         None
     }

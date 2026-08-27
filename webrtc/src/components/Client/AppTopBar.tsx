@@ -38,6 +38,7 @@ import { clearChatCache } from '../Utils/chatCache';
 import { clearMlsStateCache } from '../Utils/mlsStateCache';
 import { resetSharedMlsEngine } from '../Utils/mlsEngineShared';
 import { useThemeState } from '../States/ThemeState';
+import { useUnreadMessages } from '../../hooks/useUnreadMessages';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutlined';
 import {
   fetchNotifications,
@@ -86,11 +87,11 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
   const [notifAnchor, setNotifAnchor] = useState<HTMLElement | null>(null);
   const [avatarAnchor, setAvatarAnchor] = useState<HTMLElement | null>(null);
   const [displayName, setDisplayName] = useState('');
-  const [unreadMessages, setUnreadMessages] = useState(0);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [copiedNotificationId, setCopiedNotificationId] = useState<number | null>(null);
 
+  const { unread: unreadMessages, clearUnread } = useUnreadMessages('client_unread_messages');
   const mode = useThemeState((s) => s.mode);
   const toggleMode = useThemeState((s) => s.toggleMode);
 
@@ -143,26 +144,6 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
     };
     pollUnreadCount();
     const interval = setInterval(pollUnreadCount, 30000);
-    return () => { mounted = false; clearInterval(interval); };
-  }, []);
-
-  // Live unread-message count for the Messages tab badge. Polls the same
-  // conversations endpoint ClientMessages.tsx uses, so the badge reflects reality even
-  // if the user never opens the Messages tab (localStorage-based tracking couldn't do
-  // that — it only ever updated when a thread was actually opened).
-  useEffect(() => {
-    let mounted = true;
-    const pollUnreadMessages = async () => {
-      try {
-        const resp = await api.get<{ conversations: { unread_count: number }[] }>('/api/chat/conversations');
-        const total = resp.data.conversations.reduce((sum, c) => sum + (c.unread_count || 0), 0);
-        if (mounted) setUnreadMessages(total);
-      } catch (err) {
-        console.warn('Could not fetch unread message count', err);
-      }
-    };
-    pollUnreadMessages();
-    const interval = setInterval(pollUnreadMessages, 30000);
     return () => { mounted = false; clearInterval(interval); };
   }, []);
 
@@ -241,6 +222,12 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
     }
   };
 
+  const goToTab = (tab: ClientTab) => {
+    if (tab === 'messages') clearUnread();
+    navigate(TAB_ROUTES[tab]);
+    setDrawerOpen(false);
+  };
+
   return (
     <>
       <AppBar
@@ -286,7 +273,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
                   <Button
                     key={tab}
                     ref={(el: HTMLButtonElement | null) => { tabRefs.current[tab] = el; }}
-                    onClick={() => {if (tab === 'messages') setUnreadMessages(0); navigate(TAB_ROUTES[tab]) }}
+                    onClick={() => goToTab(tab)}
                     sx={{
                       position: 'relative',
                       zIndex: 1,
@@ -415,11 +402,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
             <ListItemButton
               key={tab}
               selected={activeTab === tab}
-              onClick={() => {
-                if (tab === 'messages') setUnreadMessages(0);
-                setDrawerOpen(false);
-                navigate(TAB_ROUTES[tab]);
-              }}
+              onClick={() => goToTab(tab)}
             >
               <ListItemText
                 primary={

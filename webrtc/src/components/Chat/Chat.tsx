@@ -18,7 +18,7 @@ interface Message {
 interface ChatSidebarProps {
   userName: string;
   /** True while the Chat tab is the visible one — drives unread bookkeeping.
-   *  The panel owns visibility now, so this replaces the old internal isOpen. */
+   *  The room panel owns visibility now, so this replaces the old internal isOpen. */
   isActive: boolean;
   onUnreadChange?: (count: number) => void;
 }
@@ -116,6 +116,7 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange }: ChatSidebarProps) =
     if (isActive) setUnreadCount(0);
   }, [isActive]);
 
+  /** Publishes the count so the panel can render its tab badge. */
   useEffect(() => {
     onUnreadChange?.(unreadCount);
   }, [unreadCount, onUnreadChange]);
@@ -242,7 +243,7 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange }: ChatSidebarProps) =
         />
         <IconButton
           onClick={sendMessage}
-          disabled={isConnecting || !input.trim()}
+          disabled={isConnecting || !input.trim() || !userName.trim()}
           sx={{
             bgcolor: "success.main",
             color: "success.contrastText",

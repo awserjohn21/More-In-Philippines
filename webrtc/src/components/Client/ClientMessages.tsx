@@ -132,6 +132,11 @@ export default function ClientMessages() {
         });
       });
       setLoadPhase(convs.length === 0 ? "empty" : "loaded");
+
+      // Mirrors LawyerMessages: the top bar's badge reads this key, so the
+      // count must be published on every poll, not only on thread select.
+      const totalUnread = convs.reduce((sum, c) => sum + c.unread, 0);
+      localStorage.setItem("client_unread_messages", totalUnread.toString());
     } catch (err) {
       if (showSpinner) {
         setErrorMsg(extractApiError(err));

@@ -96,7 +96,8 @@ describe('AccountCreation — details phase', () => {
     useAffidavitState.setState({
       formData: {
         npub: '', submissionId: null, fullName: '', country: '', address: '',
-        idCardImage: '', lawyerRegistryWebsite: '', generatedPdfBlob: null, uploadedAffidavit: '',
+        idCardImage: '', lawyerRegistryWebsite: '', verifiedRegistryUrl: '',
+        generatedPdfBlob: null, uploadedAffidavit: '', affidavitKey: '', idCardKey: '',
       },
     });
     useIdState.setState({ formData: { id: '', liveCheckPhoto: '' } });
@@ -128,7 +129,8 @@ describe('AccountCreation — key generation and terminal screen', () => {
     useAffidavitState.setState({
       formData: {
         npub: '', submissionId: null, fullName: '', country: '', address: '',
-        idCardImage: '', lawyerRegistryWebsite: '', generatedPdfBlob: null, uploadedAffidavit: '',
+        idCardImage: '', lawyerRegistryWebsite: '', verifiedRegistryUrl: '',
+        generatedPdfBlob: null, uploadedAffidavit: '', affidavitKey: '', idCardKey: '',
       },
     });
     useIdState.setState({ formData: { id: '', liveCheckPhoto: '' } });

@@ -1,4 +1,6 @@
 import { useState, useRef, ChangeEvent, FormEvent } from "react";
+import ContentCopyIcon from "@mui/icons-material/ContentCopy";
+import CheckIcon from "@mui/icons-material/Check";
 import { useNavigate } from "react-router-dom";
 import {
   Box,
@@ -186,7 +188,10 @@ export default function AccountSettings({
         });
       } else {
         if (!accountInfo.nsec) {
-          throw new Error("Missing nsec for nsec-based profile update");
+          // Local-key signing with no key stored: nothing can be signed, and silently
+          // continuing would report a successful save that never reached a relay.
+          showAlert("No signing key found for this account. Please log in again.", "danger");
+          return;
         }
         await publishMetadata(accountInfo.nsec, {
           displayName: name,

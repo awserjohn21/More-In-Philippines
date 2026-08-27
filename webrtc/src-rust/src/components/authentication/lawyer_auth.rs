@@ -867,7 +867,10 @@ mod decode_qr_tests {
         let oversized = ::image::RgbaImage::new(width, 100);
         let mut png_bytes = Vec::new();
         ::image::DynamicImage::ImageRgba8(oversized)
-            .write_to(&mut std::io::Cursor::new(&mut png_bytes), ::image::ImageOutputFormat::Png)
+            .write_to(
+                &mut std::io::Cursor::new(&mut png_bytes),
+                ::image::ImageOutputFormat::Png,
+            )
             .expect("failed to encode test PNG");
 
         let b64 = general_purpose::STANDARD.encode(&png_bytes);

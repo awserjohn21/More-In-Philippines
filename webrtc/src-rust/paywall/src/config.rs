@@ -1,11 +1,11 @@
 // src/config.rs
 use crate::services::btcpay::BtcPayClient;
+use nostr_sdk::Keys;
 use reqwest::Client;
 use std::collections::HashMap;
 use std::env;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
-use nostr_sdk::Keys;
 
 #[derive(Clone)]
 pub struct Config {
