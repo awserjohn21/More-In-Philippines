@@ -103,7 +103,7 @@ function SessionPage() {
   const hasVerifiedAdminAuth = useRef(false);
   const hasCheckedCapacity = useRef(false);
 
-  const { handleEndCall } = useEndCall();
+  const { handleEndCall, handleLeaveCall } = useEndCall();
   const clearYjsContent = useQuillState((state) => state.clearYjsContent);
 
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
@@ -516,6 +516,7 @@ function SessionPage() {
                 userName={username}
                 isActive={isChatOpen && panelTab === "chat"}
                 onUnreadChange={setChatUnread}
+                role={role}
               />
             }
             docsContent={role === "admin" ? <AdminSidebar /> : undefined}
@@ -643,6 +644,9 @@ function SessionPage() {
                 } : undefined}
                 onEndCall={() =>
                   handleEndCall(room, role, navigate, clearYjsContent, leaveRoomOnce)
+                }
+                onLeaveCall={() =>
+                  handleLeaveCall(room, role, navigate, clearYjsContent, leaveRoomOnce)
                 }
                 onScreenShareChange={(sharing) => { if (sharing) setIsChatOpen(true); setIsScreenSharing(sharing); }}
                 onRosterChange={setRoster}

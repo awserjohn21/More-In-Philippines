@@ -72,7 +72,13 @@ import { getInitials } from "./participantVisuals";
 
 interface VideoChatProps {
   displayName: string;
+  /** "End Session for all" (lawyer only) — ends the session for every
+   * participant and, for the lawyer, clears their persisted room chat. */
   onEndCall: () => void;
+  /** "Leave Call" — disconnects just this participant. Same teardown as
+   * onEndCall, but for the lawyer it leaves persisted room chat intact so
+   * it's there on rejoin. Falls back to onEndCall if not provided. */
+  onLeaveCall?: () => void;
   cameraDeviceId?: string;
   micDeviceId?: string;
   noiseCancellation?: boolean;
@@ -404,6 +410,7 @@ const ThumbnailTile = React.memo(({
 const VideoChat: React.FC<VideoChatProps> = ({
   displayName,
   onEndCall,
+  onLeaveCall = onEndCall,
   cameraDeviceId,
   micDeviceId,
   noiseCancellation = true,
@@ -2736,7 +2743,7 @@ const buildDspChain = async (
                 aria-label="Leave call"
                 onClick={async () => {
                   const confirmed = await showConfirm("Leave call?", "This will disconnect you from the session.", "Leave Call", "Cancel");
-                  if (confirmed) onEndCall();
+                  if (confirmed) onLeaveCall();
                 }}
                 sx={{ p: 1.5, flexShrink: 0, bgcolor: "error.main", color: "error.contrastText", "&:hover": { bgcolor: "error.dark" } }}
               >
@@ -2773,7 +2780,7 @@ const buildDspChain = async (
               variant="contained" color="error" size="large" startIcon={<CallEndIcon />}
               onClick={async () => {
                 const confirmed = await showConfirm("Leave call?", "This will disconnect you from the session.", "Leave Call", "Cancel");
-                if (confirmed) onEndCall();
+                if (confirmed) onLeaveCall();
               }}
               sx={{ flexShrink: 0 }}
             >

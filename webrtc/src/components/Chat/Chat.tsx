@@ -25,6 +25,10 @@ interface ChatSidebarProps {
    *  The room panel owns visibility now, so this replaces the old internal isOpen. */
   isActive: boolean;
   onUnreadChange?: (count: number) => void;
+  /** `"admin"` for the lawyer/host, matching SessionPage's `?role=` query param.
+   *  Only the lawyer's chat is persisted locally across reloads — see
+   *  RoomMlsManager's `persistRoomId`. */
+  role?: string | null;
 }
 
 type EncryptionBadgeStatus = "connecting" | "encrypted" | "unavailable" | "none";
@@ -43,7 +47,7 @@ type EncryptionBadgeStatus = "connecting" | "encrypted" | "unavailable" | "none"
  *    client↔lawyer chat. Genuinely end-to-end encrypted — the backend never
  *    sees plaintext or ciphertext.
  */
-const ChatSidebar = ({ userName, isActive, onUnreadChange }: ChatSidebarProps) => {
+const ChatSidebar = ({ userName, isActive, onUnreadChange, role }: ChatSidebarProps) => {
   const { room } = useParams(); // Get session key from URL
   /** State for the list of chat messages (Yjs transport only). */
   const [messages, setMessages] = useState<Message[]>([]);
@@ -121,17 +125,20 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange }: ChatSidebarProps) =
   // --- MLS transport: manager lifecycle ---
   useEffect(() => {
     if (ROOM_CHAT_TRANSPORT !== "mls") return;
-    const manager = new RoomMlsManager({
-      onMessagesChanged: setMlsMessages,
-      onStatusChanged: setLineStatuses,
-    });
+    const manager = new RoomMlsManager(
+      {
+        onMessagesChanged: setMlsMessages,
+        onStatusChanged: setLineStatuses,
+      },
+      role === "admin" && room ? room : undefined,
+    );
     managerRef.current = manager;
     return () => {
       manager.closeAll();
       managerRef.current = null;
       prevPeerNpubsRef.current = new Set();
     };
-  }, [room]);
+  }, [room, role]);
 
   // --- MLS transport: open/close a private line as the room roster's npubs change ---
   useEffect(() => {
@@ -253,7 +260,12 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange }: ChatSidebarProps) =
       )}
 
       <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 1.5, py: 1.5, display: "flex", flexDirection: "column", gap: 1.5 }}>
-        {isConnecting ? (
+        {/* Restored local history (lawyer only) renders immediately, even while
+            the live MLS handshake is still in progress — only fall back to the
+            full-block "connecting" placeholder when there's truly nothing local
+            to show yet. Once connected, the header pill above already covers
+            live status, so no separate inline indicator is needed here. */}
+        {isConnecting && displayMessages.length === 0 ? (
           <Box sx={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center" }}>
             <Stack direction="row" spacing={1} sx={{ alignItems: "center", color: "text.disabled" }} aria-hidden="true">
               {[0, 1, 2, 3, 4].map((i) => (
