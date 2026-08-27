@@ -28,6 +28,7 @@ import { useGeolocation } from '../Utils/useGeolocation';
 import { DEFAULT_RELAYS } from '../Utils/NostrUtilsGlobal';
 import JoinSessionPreview from '../Video/JoinSessionPreview';
 import { useMyConsultations } from './useMyConsultations';
+import RescheduleDialog from './RescheduleDialog';
 
 // ── Types (Client View data contracts) ────────────────────────────────────
 // Practice-area filtering is UI-only for now — the backend has no per-lawyer
@@ -432,7 +433,15 @@ export const STATUS_META: Record<Consultation['status'], { label: string; color:
 };
 
 /** Consultation card — solid accent top-bar keyed to status, status chip, avatar medallion. */
-export function ConsultationCard({ consultation }: { consultation: Consultation }) {
+export function ConsultationCard({
+  consultation,
+  onReschedule,
+}: {
+  consultation: Consultation;
+  /** Omitted where rescheduling has nowhere to go — the button disables rather than
+   *  sitting there doing nothing when clicked. */
+  onReschedule?: (consultation: Consultation) => void;
+}) {
   const [previewOpen, setPreviewOpen] = useState(false);
   const meta = STATUS_META[consultation.status];
   const accentSx = meta.color === 'default'
@@ -519,7 +528,15 @@ export function ConsultationCard({ consultation }: { consultation: Consultation 
             {consultation.status === 'upcoming' && 'Not yet time'}
             {consultation.status === 'completed' && 'View summary'}
           </Button>
-          <Button variant="outlined" size="small" sx={{ textTransform: 'none' }}>
+          <Button
+            variant="outlined"
+            size="small"
+            // Completed consultations show "Receipt", which has no destination yet —
+            // disabled rather than inert, so it does not read as a broken control.
+            disabled={consultation.status === 'completed' || !onReschedule}
+            onClick={() => onReschedule?.(consultation)}
+            sx={{ textTransform: 'none' }}
+          >
             {consultation.status === 'completed' ? 'Receipt' : 'Reschedule'}
           </Button>
         </Box>
@@ -626,7 +643,8 @@ function CHome() {
 
   // Real bookings for the ribbon below — same source and shape the full
   // Consultations page uses, so "ready to join" agrees in both places.
-  const { consultations: myConsultations } = useMyConsultations();
+  const { consultations: myConsultations, refetch: refetchConsultations } = useMyConsultations();
+  const [reschedulingConsultation, setReschedulingConsultation] = useState<Consultation | null>(null);
   const upNextConsultation = useMemo(
     () => myConsultations.find((c) => c.status === 'ready') ?? null,
     [myConsultations]
@@ -1022,7 +1040,7 @@ function CHome() {
                 Same hook the ribbon above already uses, so both read one source. */}
             {myConsultations.filter(c => c.status !== 'completed').map(cons => (
               <Box key={cons.id} sx={{ minWidth: 300 }}>
-                <ConsultationCard consultation={cons} />
+                <ConsultationCard consultation={cons} onReschedule={setReschedulingConsultation} />
               </Box>
             ))}
             <Box sx={{
@@ -1042,6 +1060,15 @@ function CHome() {
             </Box>
           </Box>
         </Box>
+
+        {reschedulingConsultation && (
+          <RescheduleDialog
+            consultation={reschedulingConsultation}
+            open
+            onClose={() => setReschedulingConsultation(null)}
+            onRescheduled={refetchConsultations}
+          />
+        )}
 
         {/* Preview dialog for joining available lawyer rooms */}
         {previewLawyer && (

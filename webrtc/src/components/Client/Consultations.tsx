@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Box, Container, Typography, Button, Card, CardContent, Chip, CircularProgress, Alert } from '@mui/material';
 import { ConsultationCard, type Consultation } from './Home';
 import { useMyConsultations } from './useMyConsultations';
+import RescheduleDialog from './RescheduleDialog';
 import { CollapsibleSection } from '../Utils/LawyerPrimitives';
 import JoinSessionPreview from '../Video/JoinSessionPreview';
 
@@ -13,7 +14,8 @@ import JoinSessionPreview from '../Video/JoinSessionPreview';
  * views render identically.
  */
 export default function ConsultationsPage() {
-  const { consultations, loading, error } = useMyConsultations();
+  const { consultations, loading, error, refetch } = useMyConsultations();
+  const [rescheduling, setRescheduling] = useState<Consultation | null>(null);
 
   const upNext = useMemo(
     () => consultations.find(c => c.status === 'ready'),
@@ -81,7 +83,9 @@ export default function ConsultationsPage() {
                 <Typography variant="body2" color="text.secondary">Nothing here yet.</Typography>
               ) : (
                 <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(auto-fill, minmax(262px, 1fr))' }, gap: 2 }}>
-                  {scheduled.map(c => <ConsultationCard key={c.id} consultation={c} />)}
+                  {scheduled.map(c => (
+                    <ConsultationCard key={c.id} consultation={c} onReschedule={setRescheduling} />
+                  ))}
                 </Box>
               )}
             </Box>
@@ -153,6 +157,15 @@ export default function ConsultationsPage() {
           )}
         </CollapsibleSection>
       </Container>
+
+      {rescheduling && (
+        <RescheduleDialog
+          consultation={rescheduling}
+          open
+          onClose={() => setRescheduling(null)}
+          onRescheduled={refetch}
+        />
+      )}
     </Box>
   );
 }

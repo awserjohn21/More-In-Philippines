@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { SimplePool, nip19 } from 'nostr-tools';
 import api from '../Utils/apiClient';
 import type { Consultation } from './Home';
@@ -84,6 +84,10 @@ export function useMyConsultations() {
   const [consultations, setConsultations] = useState<Consultation[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  /** Bumped to re-run the fetch. Needed once a booking can be mutated in-session —
+   *  without it a rescheduled card keeps showing the old time until a full reload. */
+  const [reloadTick, setReloadTick] = useState(0);
+  const refetch = useCallback(() => setReloadTick((t) => t + 1), []);
 
   useEffect(() => {
     let cancelled = false;
@@ -147,7 +151,7 @@ export function useMyConsultations() {
 
     fetchBookings();
     return () => { cancelled = true; };
-  }, []);
+  }, [reloadTick]);
 
-  return { consultations, loading, error };
+  return { consultations, loading, error, refetch };
 }
