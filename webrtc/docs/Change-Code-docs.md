@@ -157,9 +157,19 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `024` | ann-dev | `024_user_activity_timestamps.sql` |
 | `025` | teammate-d-dev (calendar audit) | `025_calendar_event_title_description.sql` — adds `title`/`description` to `calendar_events` |
 | `048, 049` | teammate-d-dev (admin calendar) | `048_calendar_events_task_assignment.sql`, `049_calendar_events_task_status_check.sql` — assignee/creator columns and task-status CHECKs on `calendar_events`, backing Host-assigned paralegal tasks (047 was the highest claimed number at the time of this allocation) |
+| `050` | UI/UX-Rework | `050_ticket_attached_logs.sql`. **Double-claimed** — `teammate-d-dev` holds `050_blossom_attachments.sql` at the same number. Not resolved here; whoever merges second renames. |
+| `051` | teammate-a-dev | `051_probono_code_reservation.sql` — reserves a pro-bono code against a screening submission |
+| `052` | teammate-d-dev | `052_blob_last_accessed.sql` |
+| `053` | teammate-a-dev | `053_notifications.sql` — **claimed on #253 but not yet in any branch's tree**, so `ls db/migrations/` under-reports it |
+| `054, 055, 056` | UI/UX-Rework (room security) | `054_room_admissions.sql` (durable admit record so the knock/admit lobby survives socket auth), `055_audit_log_session_category.sql` (widens `audit_logs_category_check` with `session`), `056_room_session_epoch.sql` (`rooms.session_epoch`, so Yjs doc names become `${room}-${epoch}`) |
+
+Next free number at the time of writing: **057**.
 
 Anyone adding a migration should check #253's comments first and post their own claim in the
 established format before creating the file.
+
+`053` is the standing proof of why: it is claimed on the issue and absent from every branch's
+`db/migrations/`, so a dev who trusts `ls` will take it and collide.
 
 ## Super Admin vs Host
 
