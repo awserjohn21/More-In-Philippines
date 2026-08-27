@@ -75,10 +75,15 @@ export default function RescheduleDialog({
     return () => { cancelled = true; };
   }, [open, consultation.lawyerId, bookingId]);
 
-  const slots = useMemo(
-    () => (selectedDate ? getAllSlotsForDate(selectedDate, unavailableSlots, holidays) : []),
-    [selectedDate, unavailableSlots, holidays],
-  );
+  const slots = useMemo(() => {
+    if (!selectedDate) return [];
+    // The grid is a fixed daily set, so on today it still offers this morning. Offering a
+    // slot the server will reject with a bare 400 is worse than not offering it.
+    const now = new Date();
+    return getAllSlotsForDate(selectedDate, unavailableSlots, holidays).map((slot) =>
+      slot.startTime <= now ? { ...slot, available: false } : slot,
+    );
+  }, [selectedDate, unavailableSlots, holidays]);
 
   const submit = async () => {
     if (!selectedSlot) return;

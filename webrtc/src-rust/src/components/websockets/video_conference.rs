@@ -196,25 +196,6 @@ impl WebSocketManager {
     /// job — the `EndSession` handler checks the sender is the host; the sweep has no
     /// sender to check, since it fires precisely because the host is gone.
     fn end_session_for_room(&self, room_id: &str, source: &str) {
-        // Hand the next session a clean Yjs namespace. Done here rather than in the
-        // EndSession handler because the absent-host sweep ends sessions through this same
-        // function — bumping in the handler alone would give an expired session's
-        // successor the previous client's documents and chat.
-        if let Some(room_id_i32) = parse_room_id(room_id) {
-            let pool = self.db_pool.clone();
-            actix::spawn(async move {
-                if let Err(e) = sqlx::query!(
-                    "UPDATE rooms SET session_epoch = session_epoch + 1 WHERE room_id = $1",
-                    room_id_i32
-                )
-                .execute(&pool)
-                .await
-                {
-                    error!(error = ?e, room_id = room_id_i32, "[session] failed to bump session epoch");
-                }
-            });
-        }
-
         let peer_ids_in_room: Vec<String> = {
             let mut rooms = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
             let ids = rooms
@@ -246,25 +227,56 @@ impl WebSocketManager {
             presented.remove(room_id);
             let mut editor = self.shared_editor.lock().unwrap_or_else(|p| p.into_inner());
             editor.remove(room_id);
+            let mut recordings = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
+            recordings.remove(room_id);
             let mut hands = self.raised_hands.lock().unwrap_or_else(|p| p.into_inner());
             hands.remove(room_id);
         }
 
-        let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
-        let session_ended_content = json!({ "type": "session-ended" }).to_string();
+        let recipients: Vec<(String, _)> = {
+            let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+            peer_ids_in_room
+                .iter()
+                .filter_map(|id| sessions.get(id).map(|addr| (id.clone(), addr.clone())))
+                .collect()
+        };
 
-        for peer_id in &peer_ids_in_room {
-            if let Some(addr) = sessions.get(peer_id) {
+        // Hand the next session a clean Yjs namespace. Done here rather than in the
+        // EndSession handler because the absent-host sweep ends sessions through this same
+        // function — bumping in the handler alone would give an expired session's
+        // successor the previous client's documents and chat.
+        //
+        // The bump must land BEFORE anyone is told the session ended: `session-ended` is
+        // what sends a client back to rejoin, and rejoining reads the epoch. So the
+        // broadcast rides inside this future rather than racing it, and a failed bump
+        // still ends the session — leaving everyone stuck in a dead room would be worse
+        // than a shared namespace.
+        let room_id_i32 = parse_room_id(room_id);
+        let pool = self.db_pool.clone();
+        let room_id_owned = room_id.to_string();
+        actix::spawn(async move {
+            if let Some(id) = room_id_i32 {
+                if let Err(e) = sqlx::query!(
+                    "UPDATE rooms SET session_epoch = session_epoch + 1 WHERE room_id = $1",
+                    id
+                )
+                .execute(&pool)
+                .await
+                {
+                    error!(error = ?e, room_id = id, "[session] failed to bump session epoch");
+                }
+            }
+
+            let session_ended_content = json!({ "type": "session-ended" }).to_string();
+            for (peer_id, addr) in recipients {
                 let _ = addr.try_send(WebRTCMessage {
                     from: "server".to_string(),
-                    to: Some(peer_id.clone()),
-                    room_id: room_id.to_string(),
+                    to: Some(peer_id),
+                    room_id: room_id_owned.clone(),
                     content: session_ended_content.clone(),
                 });
             }
-        }
-
-        drop(sessions);
+        });
 
         // Decrement DB count for each peer that was removed from the room.
         let peer_count = peer_ids_in_room.len() as i32;
@@ -279,7 +291,7 @@ impl WebSocketManager {
 
         info!(
             room_id,
-            peer_count, source, "[session] session-ended broadcast complete"
+            peer_count, source, "[session] room torn down; session-ended queued"
         );
     }
 
@@ -988,13 +1000,40 @@ impl Handler<UnregisterSession> for WebSocketManager {
 
         // A recorder that drops without sending `recording-stop` (tab crash, network loss)
         // would otherwise leave every future joiner told they are being recorded.
-        {
+        let recorder_left = {
             let mut recordings = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
             if recordings
                 .get(&msg.room_id)
                 .is_some_and(|(peer, _)| peer == &msg.id)
             {
                 recordings.remove(&msg.room_id);
+                true
+            } else {
+                false
+            }
+        };
+
+        // Clearing the server's copy is not enough: everyone already in the room is
+        // holding the banner in their own state and would keep it for the rest of the
+        // session. Tell them the recording ended.
+        if recorder_left {
+            let stop = json!({ "type": "recording-stop", "from": msg.id }).to_string();
+            let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+            let rooms = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(room_peers) = rooms.get(&msg.room_id) {
+                for peer_id in room_peers.keys() {
+                    if *peer_id == msg.id {
+                        continue;
+                    }
+                    if let Some(addr) = sessions.get(peer_id) {
+                        let _ = addr.try_send(WebRTCMessage {
+                            from: msg.id.clone(),
+                            to: Some(peer_id.clone()),
+                            room_id: msg.room_id.clone(),
+                            content: stop.clone(),
+                        });
+                    }
+                }
             }
         }
 
@@ -1372,6 +1411,20 @@ impl Handler<RecordingBroadcast> for WebSocketManager {
                     (msg.from_peer_id.clone(), msg.content.clone()),
                 );
             } else {
+                // Only the peer that started it may stop it. Removing unconditionally let
+                // any participant suppress the "you are being recorded" indicator for the
+                // whole room, including everyone who joined later.
+                let owned_by_sender = recordings
+                    .get(&msg.room_id)
+                    .is_some_and(|(peer, _)| peer == &msg.from_peer_id);
+                if !owned_by_sender {
+                    warn!(
+                        room_id = msg.room_id,
+                        from = msg.from_peer_id,
+                        "[ws] ignoring recording-stop from a peer that is not the recorder"
+                    );
+                    return;
+                }
                 recordings.remove(&msg.room_id);
             }
         }

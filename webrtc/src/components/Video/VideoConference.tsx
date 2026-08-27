@@ -935,7 +935,12 @@ const VideoChat: React.FC<VideoChatProps> = ({
    */
   const addPeerToRecordingMix = (peerId: string, stream: MediaStream) => {
     const mix = recordingMixRef.current;
-    if (!mix || mix.sources.has(peerId)) return;
+    if (!mix) return;
+    // Replace rather than skip when the peer is already in the mix. A peer that drops and
+    // re-dials mid-recording arrives with a NEW MediaStream; keeping the old source would
+    // hold a dead track and silently drop their voice for the rest of the recording —
+    // exactly the failure this mix was built to prevent, one level down.
+    removePeerFromRecordingMix(peerId);
     if (!stream.getAudioTracks().some((t) => t.readyState === "live")) return;
     try {
       const source = mix.context.createMediaStreamSource(stream);
@@ -1794,6 +1799,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
       peer.on("call", (call) => {
       const cleanupCall = () => {
+        removePeerFromRecordingMix(call.peer);
         setRemotePeerIds((ids) => ids.filter((id) => id !== call.peer));
         setPeers((prev) => { const next = { ...prev }; delete next[call.peer]; return next; });
         removeParticipant(call.peer);

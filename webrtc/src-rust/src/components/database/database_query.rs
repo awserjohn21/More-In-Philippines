@@ -1241,7 +1241,7 @@ pub async fn reschedule_booking(
     // Locked so a concurrent reschedule of the same booking cannot both pass the overlap
     // check below and then both write.
     let slot = sqlx::query!(
-        "SELECT lawyer_id, start_time FROM public.lawyer_time_slots
+        "SELECT lawyer_id, start_time, end_time FROM public.lawyer_time_slots
          WHERE id = $1 AND client_id = $2 AND status = 'booked'
          FOR UPDATE",
         id,
@@ -1257,6 +1257,18 @@ pub async fn reschedule_booking(
         tx.rollback().await.ok();
         return Err(ApiError::NotFound("Booking not found".into()));
     };
+
+    // Nothing ever moves a finished consultation out of 'booked' — the hold sweeper only
+    // touches 'pending' and decline is the lawyer's action — so a booking from months ago
+    // is still selectable here. Without this a client could move a completed consultation
+    // to next week, resetting attorney_confirmed and re-listing it as a live request.
+    if slot.end_time <= chrono::Utc::now() {
+        tx.rollback().await.ok();
+        return Err(ApiError::ConflictWithCode(
+            "That consultation has already taken place and cannot be moved.".into(),
+            "BOOKING_ALREADY_ELAPSED",
+        ));
+    }
 
     // Pro-bono quota is accounted per calendar month in `pro_bono_monthly_usage`, which has
     // no foreign key to the booking and is never updated after insert. Moving a pro-bono

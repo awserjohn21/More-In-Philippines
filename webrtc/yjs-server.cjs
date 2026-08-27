@@ -191,6 +191,12 @@ const withMessageFilter = (ws, fn) => {
   }
 };
 
+// ── Doc eviction ─────────────────────────────────────────────────────────────
+/** How long a doc with no connections is kept before being destroyed. Long enough to
+ *  survive closing the compose sheet and immediately downloading, plus any reconnect. */
+const EVICT_GRACE_MS = 5 * 60_000;
+const evictionTimers = new Map();
+
 // ── Server ───────────────────────────────────────────────────────────────────
 const server = https.createServer({
   cert: fs.readFileSync(certFile),
@@ -225,6 +231,13 @@ server.on('upgrade', async (req, socket, head) => {
   }
   if (socket.destroyed) return; // client gave up while we were asking
 
+  // Somebody is back before the grace window elapsed — keep the doc.
+  const pendingEviction = evictionTimers.get(docName);
+  if (pendingEviction) {
+    clearTimeout(pendingEviction);
+    evictionTimers.delete(docName);
+  }
+
   wss.handleUpgrade(req, socket, head, (ws) => {
     if (access === 'host') {
       setupWSConnection(ws, req, { docName });
@@ -232,19 +245,33 @@ server.on('upgrade', async (req, socket, head) => {
       withMessageFilter(ws, () => setupWSConnection(ws, req, { docName }));
     }
 
-    // Evict the doc once nobody is left in it. y-websocket only does this when a
-    // `persistence` provider is configured (see closeConn in bin/utils.js) and we
+    // Evict the doc once nobody has been in it for a while. y-websocket only evicts
+    // when a `persistence` provider is configured (see closeConn in bin/utils.js) and we
     // configure none, so without this every doc the server has ever opened stays in
-    // memory for the lifetime of the process — one per session, forever, still holding
-    // that consultation's contents. Registered after setupWSConnection so it runs after
-    // y-websocket's own close handler has removed this connection from doc.conns.
+    // memory for the lifetime of the process.
+    //
+    // The grace period is load-bearing, not politeness. With no persistence the doc IS
+    // the document — evicting the instant the last connection drops destroys it. Closing
+    // the compose sheet drops the only connection, so an immediate evict meant the next
+    // download or present opened a fresh empty doc and the draft was simply gone. Same
+    // for closing the shared editor, and for any moment all participants are briefly
+    // offline, which would also wipe the room chat.
     ws.on('close', () => {
       const doc = docs.get(docName);
-      if (doc && doc.conns.size === 0) {
-        docs.delete(docName);
-        doc.destroy();
-        console.log(`[yjs] evicted idle doc ${docName}`);
-      }
+      if (!doc || doc.conns.size > 0) return;
+      clearTimeout(evictionTimers.get(docName));
+      const timer = setTimeout(() => {
+        evictionTimers.delete(docName);
+        const idle = docs.get(docName);
+        // Re-check: someone may have reconnected during the grace window.
+        if (idle && idle.conns.size === 0) {
+          docs.delete(docName);
+          idle.destroy();
+          console.log(`[yjs] evicted idle doc ${docName}`);
+        }
+      }, EVICT_GRACE_MS);
+      timer.unref();
+      evictionTimers.set(docName, timer);
     });
   });
 });
