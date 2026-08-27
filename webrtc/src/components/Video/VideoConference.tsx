@@ -519,6 +519,13 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // Flipped to false by the "Tap to enable sound" banner below — moving an
   // already-playing element from muted to unmuted does not require a fresh gesture.
   const [remoteAudioMuted, setRemoteAudioMuted] = useState(true);
+  /** Someone else in the room is recording. Set from the presence socket, including a
+   *  replay for anyone who joins mid-recording. */
+  const [remoteRecording, setRemoteRecording] = useState(false);
+  /** Guards the disclosure dialog so a single recording prompts once, not on every
+   *  re-render — while still re-prompting if recording is stopped and started again,
+   *  because that is a new recording the participant has not been told about. */
+  const recordingNoticeShownRef = useRef(false);
 
   // Lobby state — client waits here until lawyer admits/denies.
   const [lobbyState, setLobbyState] = useState<LobbyState>(role === "admin" ? "admitted" : "joining");
@@ -566,6 +573,14 @@ const VideoChat: React.FC<VideoChatProps> = ({
   /** Resolves the promise `finalizeRecording()` waits on, once `onstop` has produced the
    *  Blob and handed it up. */
   const recordingStopResolveRef = useRef<(() => void) | null>(null);
+  /** The live audio graph feeding MediaRecorder: one source per participant, all summed
+   *  into one destination. Held so peers joining or leaving mid-recording can be wired in
+   *  and out without rebuilding the recorder. */
+  const recordingMixRef = useRef<{
+    context: AudioContext;
+    destination: MediaStreamAudioDestinationNode;
+    sources: Map<string, MediaStreamAudioSourceNode>;
+  } | null>(null);
   // Holds the MediaStream for each remote peer so it can be re-attached when
   // video elements remount during layout switches (grid ↔ spotlight).
   const streamRegistryRef = useRef<Map<string, MediaStream>>(new Map());
@@ -629,6 +644,35 @@ const VideoChat: React.FC<VideoChatProps> = ({
   useEffect(() => {
     hasUnsavedRecordingRef.current = false;
   }, [recordingResolvedTick]);
+
+  /**
+   * Disclose an in-progress recording to everyone who is not the one recording.
+   *
+   * A passive chip alone is too easy to miss for something this consequential — a client
+   * should not discover afterwards that a privileged consultation was recorded. This is
+   * deliberately a notice, not a veto: the lawyer's record-keeping is theirs to decide,
+   * but the client gets told plainly and can leave. `showConfirm`'s cancel path is that
+   * exit, which is why the wording names it.
+   */
+  useEffect(() => {
+    if (!remoteRecording) {
+      recordingNoticeShownRef.current = false;
+      return;
+    }
+    if (recordingNoticeShownRef.current) return;
+    recordingNoticeShownRef.current = true;
+
+    void (async () => {
+      const stay = await showConfirm(
+        "This session is being recorded",
+        "The other participant has started recording this consultation, including video, audio and anything shown on screen. You can stay, or leave the call now.",
+        "Stay in the call",
+        "Leave call",
+      );
+      if (!stay) onEndCall();
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [remoteRecording]);
 
   // Stop recording if role changes away from admin
   useEffect(() => {
@@ -869,19 +913,57 @@ const VideoChat: React.FC<VideoChatProps> = ({
     onScreenShareChange?.(false);
   };
 
+  /** Key for the local mic inside the recording mix, namespaced away from peer ids. */
+  const LOCAL_MIX_KEY = "__local__";
+
+  /**
+   * Wires one remote participant's audio into the recording.
+   *
+   * Safe to call for a peer already in the mix (no-op) and for one with no live audio
+   * track. The same `createMediaStreamSource` on a remote stream already drives the
+   * speaking indicator (`attachSpeakerAnalyser`), so this path is proven.
+   */
+  const addPeerToRecordingMix = (peerId: string, stream: MediaStream) => {
+    const mix = recordingMixRef.current;
+    if (!mix || mix.sources.has(peerId)) return;
+    if (!stream.getAudioTracks().some((t) => t.readyState === "live")) return;
+    try {
+      const source = mix.context.createMediaStreamSource(stream);
+      source.connect(mix.destination);
+      mix.sources.set(peerId, source);
+    } catch (e) {
+      // Non-fatal: one participant missing from the recording beats losing the recording.
+      console.warn("[recording] could not add peer audio", peerId, e);
+    }
+  };
+
+  /** Removes a participant from the recording when they leave, so the graph does not
+   *  retain a dead source for the rest of the session. */
+  const removePeerFromRecordingMix = (peerId: string) => {
+    const mix = recordingMixRef.current;
+    const source = mix?.sources.get(peerId);
+    if (!mix || !source) return;
+    try { source.disconnect(); } catch { /* already disconnected */ }
+    mix.sources.delete(peerId);
+  };
+
   const startRecording = async () => {
     try {
       onRecordingReady?.(null);
       recordingChunksRef.current = [];
       hasUnsavedRecordingRef.current = false;
 
+      // Video only. Audio is mixed explicitly below from the peer connections instead of
+      // being taken from tab capture, because tab audio is what the page is *playing* —
+      // i.e. the remote participants' voices coming out of the <video> elements. Capturing
+      // both would record every remote voice twice, a beat apart, which is worse than the
+      // bug it replaces.
+      //
       // `preferCurrentTab` is Chromium-only and absent from the DOM typings; on Firefox and
-      // Safari it is ignored and the user simply picks the tab from the normal source
-      // picker. Widening the parameter type is honest about that, where `as any` would have
-      // hidden any genuine mistake in the rest of the constraints.
+      // Safari it is ignored and the user picks the tab from the normal source picker.
       const displayStream = await navigator.mediaDevices.getDisplayMedia({
         video: true,
-        audio: true,
+        audio: false,
         preferCurrentTab: true,
       } as DisplayMediaStreamOptions & { preferCurrentTab?: boolean });
       recordingDisplayStreamRef.current = displayStream;
@@ -892,29 +974,34 @@ const VideoChat: React.FC<VideoChatProps> = ({
       const audioContext = new AudioCtx();
       recordingAudioContextRef.current = audioContext;
 
-      const tabAudioTracks = displayStream.getAudioTracks();
-      const localAudioTracks = localStreamRef.current?.getAudioTracks();
+      const destination = audioContext.createMediaStreamDestination();
+      const videoTrack = displayStream.getVideoTracks()[0];
+      recordingMixRef.current = { context: audioContext, destination, sources: new Map() };
 
-      let combinedStream = displayStream;
-
-      if (localAudioTracks && localAudioTracks.length > 0) {
-        const destination = audioContext.createMediaStreamDestination();
-        const videoTrack = displayStream.getVideoTracks()[0];
-
-        if (tabAudioTracks.length > 0) {
-          const tabAudioSource = audioContext.createMediaStreamSource(displayStream);
-          tabAudioSource.connect(destination);
-        } else {
-          showAlert("Tab audio not available — recording local audio only.", "info");
-        }
-
-        const micAudioSource = audioContext.createMediaStreamSource(
-          new MediaStream(localAudioTracks)
-        );
-        micAudioSource.connect(destination);
-
-        combinedStream = new MediaStream([videoTrack, ...destination.stream.getAudioTracks()]);
+      // Local mic. A muted mic is a *disabled* track, which feeds silence rather than
+      // disappearing, so a muted stretch records as silence — which is what a reviewer
+      // needs to see.
+      const localAudio = localStreamRef.current?.getAudioTracks() ?? [];
+      if (localAudio.length > 0) {
+        const micSource = audioContext.createMediaStreamSource(new MediaStream(localAudio));
+        micSource.connect(destination);
+        recordingMixRef.current.sources.set(LOCAL_MIX_KEY, micSource);
       }
+
+      // Every remote participant already in the room. Peers arriving or leaving mid-recording
+      // are handled by addPeerToRecordingMix / removePeerFromRecordingMix.
+      streamRegistryRef.current.forEach((stream, peerId) => {
+        addPeerToRecordingMix(peerId, stream);
+      });
+
+      if (recordingMixRef.current.sources.size === 0) {
+        showAlert("No audio source available — recording video only.", "warning");
+      }
+
+      const combinedStream = new MediaStream([
+        videoTrack,
+        ...destination.stream.getAudioTracks(),
+      ]);
 
       const mimeTypes = [
         "video/webm;codecs=vp9,opus",
@@ -963,6 +1050,13 @@ const VideoChat: React.FC<VideoChatProps> = ({
       recorder.start(1000);
       onRecordingChange?.(true);
       logSessionEvent(room, "session.recording_started");
+      // Tell the room. Cooperative by nature — a modified client could record silently and
+      // nothing can stop screen capture anyway — so this is disclosure, never a guarantee.
+      socketRef.current?.send(JSON.stringify({
+        type: "recording-start",
+        room,
+        from: openPeerIdRef.current,
+      }));
 
       displayStream.getVideoTracks()[0].onended = stopRecording;
     } catch (err: unknown) {
@@ -1014,10 +1108,24 @@ const VideoChat: React.FC<VideoChatProps> = ({
       // Logged here rather than in `onstop` so a teardown that never fires onstop still
       // leaves a record that recording ended.
       logSessionEvent(room, "session.recording_stopped");
+      socketRef.current?.send(JSON.stringify({
+        type: "recording-stop",
+        room,
+        from: openPeerIdRef.current,
+      }));
     }
 
     recordingDisplayStreamRef.current?.getTracks().forEach((t) => t.stop());
     recordingDisplayStreamRef.current = null;
+
+    // Release every source node before closing the context, so a peer that churned during
+    // the recording cannot keep a node alive past it.
+    if (recordingMixRef.current) {
+      recordingMixRef.current.sources.forEach((source) => {
+        try { source.disconnect(); } catch { /* already disconnected */ }
+      });
+      recordingMixRef.current = null;
+    }
 
     if (recordingAudioContextRef.current) {
       recordingAudioContextRef.current.close();
@@ -1318,6 +1426,16 @@ const VideoChat: React.FC<VideoChatProps> = ({
         return;
       }
 
+      if (type === "recording-start" && from && from !== openPeerIdRef.current) {
+        setRemoteRecording(true);
+        return;
+      }
+
+      if (type === "recording-stop" && from && from !== openPeerIdRef.current) {
+        setRemoteRecording(false);
+        return;
+      }
+
       if (type === "raise-hand" && from) {
         setRaisedHands((prev) => new Set(prev).add(from));
         return;
@@ -1379,6 +1497,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
           return nextPeers;
         });
         pendingPeerIdsRef.current.delete(from);
+        removePeerFromRecordingMix(from);
         streamRegistryRef.current.delete(from);
         setStreamedPeerIds((prev) => {
           if (!prev.has(from)) return prev;
@@ -1931,6 +2050,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
   const attachStream = (peerId: string, stream: MediaStream) => {
     streamRegistryRef.current.set(peerId, stream);
+    // If a recording is already running, fold the new arrival in — otherwise anyone who
+    // joins mid-recording is silent in the file.
+    addPeerToRecordingMix(peerId, stream);
     // The registry is a ref, so tiles can't react to it — mirror membership into
     // state so a tile can drop its "Connecting…" overlay the moment media lands.
     setStreamedPeerIds((prev) => (prev.has(peerId) ? prev : new Set(prev).add(peerId)));
@@ -2057,6 +2179,25 @@ const VideoChat: React.FC<VideoChatProps> = ({
           }
         >
           {mediaLinkError}
+        </Alert>
+      )}
+
+      {/* Persistent for the whole recording, not just the moment it starts: the dialog is
+          dismissed in a second and the participant needs to be able to check at any point
+          whether they are still being recorded. */}
+      {remoteRecording && (
+        <Alert
+          severity="error"
+          icon={
+            <Box sx={{
+              width: 10, height: 10, borderRadius: "50%", bgcolor: "error.main",
+              alignSelf: "center",
+              animation: "record-pulse 1.5s ease-in-out infinite",
+            }} />
+          }
+          sx={{ mb: 1 }}
+        >
+          This session is being recorded.
         </Alert>
       )}
 

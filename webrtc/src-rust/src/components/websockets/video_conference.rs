@@ -58,6 +58,11 @@ pub struct WebSocketManager {
     host_peers: Arc<Mutex<HashMap<String, String>>>,
     /// Active screen shares per room: room_id → raw screen-share-start JSON. Cleared on stop.
     screen_shares: Arc<Mutex<HashMap<String, String>>>,
+    /// Rooms with a recording in progress: room_id → (recorder peer id, raw start JSON).
+    /// Retained so a late joiner is told they are being recorded, and keyed by peer so a
+    /// recorder who drops without sending `recording-stop` does not leave a phantom
+    /// indicator on everyone else's screen.
+    recordings: Arc<Mutex<HashMap<String, (String, String)>>>,
     /// When the host went absent, per room. Set on host departure (explicit Leave, tab
     /// close, crash — all land in UnregisterSession), cleared when the host rejoins.
     /// A room lingering here past HOST_ABSENCE_GRACE has its session ended by the sweep.
@@ -82,6 +87,7 @@ impl WebSocketManager {
             pending: Arc::new(Mutex::new(HashMap::new())),
             host_peers: Arc::new(Mutex::new(HashMap::new())),
             screen_shares: Arc::new(Mutex::new(HashMap::new())),
+            recordings: Arc::new(Mutex::new(HashMap::new())),
             host_absent_since: Arc::new(Mutex::new(HashMap::new())),
             presented_docs: Arc::new(Mutex::new(HashMap::new())),
             raised_hands: Arc::new(Mutex::new(HashMap::new())),
@@ -455,6 +461,20 @@ pub struct WebRTCMessage {
 #[derive(Message, Clone)]
 #[rtype(result = "()")]
 pub struct ScreenShareBroadcast {
+    pub room_id: String,
+    pub from_peer_id: String,
+    pub content: String,
+}
+
+/// Actix message: a participant started or stopped recording the room.
+///
+/// Separate from `ScreenShareBroadcast` rather than folded into it because the two retain
+/// different shapes — recording tracks the recorder's peer id so a mid-recording
+/// disconnect can clear it — and because conflating them would put screen share one
+/// refactor away from breaking.
+#[derive(Message)]
+#[rtype(result = "()")]
+pub struct RecordingBroadcast {
     pub room_id: String,
     pub from_peer_id: String,
     pub content: String,
@@ -836,6 +856,20 @@ impl Handler<RegisterSession> for WebSocketManager {
             }
         }
 
+        // 2c. Tell a new joiner if the room is already being recorded. Without this someone
+        //     who joins mid-recording is recorded with no indication at all.
+        {
+            let recordings = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some((_, content)) = recordings.get(&msg.room_id) {
+                let _ = msg.addr.try_send(WebRTCMessage {
+                    from: "server".to_string(),
+                    to: Some(msg.id.clone()),
+                    room_id: msg.room_id.clone(),
+                    content: content.clone(),
+                });
+            }
+        }
+
         // 3. Send authoritative room snapshot to every member to self-heal missed incremental events.
         let (snapshot_names, snapshot_npubs) = split_snapshot(&room_snapshot);
         for peer_id in room_snapshot.keys() {
@@ -908,6 +942,18 @@ impl Handler<UnregisterSession> for WebSocketManager {
             let mut hands = self.raised_hands.lock().unwrap_or_else(|p| p.into_inner());
             if let Some(set) = hands.get_mut(&msg.room_id) {
                 set.remove(&msg.id);
+            }
+        }
+
+        // A recorder that drops without sending `recording-stop` (tab crash, network loss)
+        // would otherwise leave every future joiner told they are being recorded.
+        {
+            let mut recordings = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
+            if recordings
+                .get(&msg.room_id)
+                .is_some_and(|(peer, _)| peer == &msg.id)
+            {
+                recordings.remove(&msg.room_id);
             }
         }
 
@@ -1273,6 +1319,48 @@ impl Handler<WebRTCMessage> for WebSocketManager {
     }
 }
 
+impl Handler<RecordingBroadcast> for WebSocketManager {
+    type Result = ();
+
+    fn handle(&mut self, msg: RecordingBroadcast, _: &mut Self::Context) {
+        {
+            let mut recordings = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
+            if msg.content.contains("\"recording-start\"") {
+                recordings.insert(
+                    msg.room_id.clone(),
+                    (msg.from_peer_id.clone(), msg.content.clone()),
+                );
+            } else {
+                recordings.remove(&msg.room_id);
+            }
+        }
+
+        let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+        let rooms = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(room_peers) = rooms.get(&msg.room_id) else {
+            return;
+        };
+        info!(
+            room_id = msg.room_id,
+            from = msg.from_peer_id,
+            "[ws] broadcasting recording signal to room"
+        );
+        for peer_id in room_peers.keys() {
+            if *peer_id == msg.from_peer_id {
+                continue;
+            }
+            if let Some(addr) = sessions.get(peer_id) {
+                let _ = addr.try_send(WebRTCMessage {
+                    from: msg.from_peer_id.clone(),
+                    to: Some(peer_id.clone()),
+                    room_id: msg.room_id.clone(),
+                    content: msg.content.clone(),
+                });
+            }
+        }
+    }
+}
+
 impl Handler<ScreenShareBroadcast> for WebSocketManager {
     type Result = ();
 
@@ -1515,6 +1603,20 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                                 admit: ad.r#type == "admit",
                             });
                         }
+                    }
+                    "recording-start" | "recording-stop" => {
+                        let from_peer_id = self.id.clone().unwrap_or_default();
+                        info!(
+                            peer_id = from_peer_id,
+                            room_id = self.room_id,
+                            msg_type = msg_type.as_str(),
+                            "[ws] recording signal received, broadcasting to room"
+                        );
+                        self.manager.do_send(RecordingBroadcast {
+                            room_id: self.room_id.clone(),
+                            from_peer_id,
+                            content: text.to_string(),
+                        });
                     }
                     "screen-share-start" | "screen-share-stop" => {
                         let from_peer_id = self.id.clone().unwrap_or_default();
