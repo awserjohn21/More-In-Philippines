@@ -20,6 +20,7 @@ import SettingsIcon from "@mui/icons-material/Settings";
 import VideocamIcon from "@mui/icons-material/Videocam";
 import VideocamOffIcon from "@mui/icons-material/VideocamOff";
 import { readStoredUserName, writeStoredUserName } from "../Utils/SessionUserName";
+import { writeStoredDevicePreference } from "../Utils/SessionDevicePreference";
 import { fetchMetadata } from "../Utils/NostrUtilsGlobal";
 import { getNamespacedAccountInfo } from "../Utils/AuthContext";
 import DeviceSettingsDialog from "./DeviceSettingsDialog";
@@ -257,6 +258,7 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
 
   const handleStart = () => {
     writeAlwaysShowPreference(alwaysShow);
+    writeStoredDevicePreference(room, { micEnabled, videoEnabled });
     stopStream();
     navigate(`/session/${room}${viewerRole === 'lawyer' ? '?role=admin' : ''}`);
   };

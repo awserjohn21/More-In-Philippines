@@ -68,6 +68,7 @@ import {
 } from "../Utils/AudioDspFallback";
 import { acquireWithRecovery, MediaUnrecoverableError } from "../Utils/MediaRecovery";
 import type { RecoverySnapshot } from "../Utils/SessionRecovery";
+import { readStoredDevicePreference } from "../Utils/SessionDevicePreference";
 import { getInitials } from "./participantVisuals";
 
 interface VideoChatProps {
@@ -459,8 +460,19 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // simply carry npub: null in that case (same trust model as displayName today).
   const npub = useTokenState((state) => state.npub);
 
-  const [isMuted, setIsMuted] = useState(false);
-  const [isCameraOff, setIsCameraOff] = useState(false);
+  // Reflects whatever the pre-join preview's mic/camera toggles were set to
+  // when Start was clicked (see JoinSessionPreview.tsx + SessionDevicePreference.ts) —
+  // read once at mount so the mute/camera buttons show the right icon
+  // immediately, before the stream even finishes acquiring. Falls back to
+  // both-on if no preference was stored (e.g. reached this page directly).
+  const initialDevicePreferenceRef = useRef(readStoredDevicePreference(room));
+  const [isMuted, setIsMuted] = useState(() => !initialDevicePreferenceRef.current.micEnabled);
+  const [isCameraOff, setIsCameraOff] = useState(() => !initialDevicePreferenceRef.current.videoEnabled);
+  // The acquire effect below also reruns for mid-session recovery/reconnect
+  // (acquireNonce). The pre-join preference must only apply to that first
+  // acquisition — reapplying it on every reconnect would silently revert a
+  // mute/camera toggle the user changed live during the call.
+  const hasAppliedInitialDevicePreferenceRef = useRef(false);
   const [isCameraLoading, setIsCameraLoading] = useState(true);
   const [localStreamReady, setLocalStreamReady] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -1904,6 +1916,20 @@ const buildDspChain = async (
           const existing = localStreamRef.current;
           if (existing && existing !== stream) existing.getTracks().forEach((t) => t.stop());
           localStreamRef.current = stream;
+          // Apply whatever mic/camera state was chosen in the pre-join preview —
+          // getUserMedia always acquires tracks enabled regardless of that choice,
+          // so without this the room ignores a lawyer/client who muted before
+          // clicking Start and joins them live anyway. Only on the first
+          // acquisition — see hasAppliedInitialDevicePreferenceRef above.
+          if (!hasAppliedInitialDevicePreferenceRef.current) {
+            hasAppliedInitialDevicePreferenceRef.current = true;
+            if (!initialDevicePreferenceRef.current.micEnabled) {
+              stream.getAudioTracks().forEach((t) => { t.enabled = false; });
+            }
+            if (!initialDevicePreferenceRef.current.videoEnabled) {
+              stream.getVideoTracks().forEach((t) => { t.enabled = false; });
+            }
+          }
           setLocalStreamReady(true);
           attachSpeakerAnalyser("__local__", stream);
 
