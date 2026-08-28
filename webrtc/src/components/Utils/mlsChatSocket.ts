@@ -1,6 +1,6 @@
 import { nip19 } from "nostr-tools";
 import { parseImetaTag, type ChatAttachment, type ChatMessage, type ChatSocketHandlers } from "./chatSocket";
-import { convertToHex } from "./NostrUtilsGlobal";
+import { convertToHex, fetchDmRelays, DEFAULT_RELAYS } from "./NostrUtilsGlobal";
 import { getNamespacedAccountInfo } from "./AuthContext";
 import type { EncryptedAttachment, MlsSession } from "./mlsEngine";
 import { getSharedMlsSession, ensureOwnKeyPackagePublished, KEY_PACKAGE_REFRESH_MS } from "./mlsEngineShared";
@@ -330,7 +330,7 @@ export class MlsChatSocket {
     const pubkeyHexes = this.resumeExisting
       ? [this.ownPubkeyHex as string, this.peerPubkeyHex as string]
       : [];
-    return resolveMlsRelays(pubkeyHexes);
+    return resolveMlsRelays(pubkeyHexes, { fetchDmRelays, defaultRelays: DEFAULT_RELAYS });
   }
 
   /**

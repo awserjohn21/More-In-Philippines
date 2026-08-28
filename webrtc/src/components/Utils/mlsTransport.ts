@@ -18,8 +18,7 @@
  */
 import { SimplePool, nip59, type Event as NostrEvent, type Filter } from "nostr-tools";
 import type { MlsSession } from "./mlsEngine";
-import { fetchDmRelays, DEFAULT_RELAYS } from "./NostrUtilsGlobal";
-import { rankRelays } from "./relayScoring";
+import { rankRelays } from "./relayScoring.ts";
 
 const KIND_KEY_PACKAGE = 30443;
 const KIND_WELCOME = 444;
@@ -95,21 +94,36 @@ export function defaultPool(): RelayPool {
 const MLS_RELAY_COUNT = 4;
 
 /**
- * Shared relay-resolution logic for anything MLS-related: discover each given
- * pubkey's published DM relays, union with `DEFAULT_RELAYS`, then rank to the
- * fastest reachable subset. `MlsChatSocket` calls this with `[own, peer]` for
- * a 1:1 line (so both parties' key packages/welcomes/messages land on
- * overlapping relays) or `[]` for a room-chat line (skips the per-party
- * lookup entirely — pure overhead there, see its own caller for why);
- * `MlsPresence` calls this with just `[own]`, since it has no specific peer to
- * discover relays for. `DEFAULT_RELAYS` is always included, not just a
- * last-resort fallback — a brand-new account has never published a relay list
- * (`fetchDmRelays` returns `[]`), so without this a lone unreachable/rejecting
- * relay from a peer's list could silently stall everything.
+ * The relay-discovery half of {@link resolveMlsRelays}, injected by the caller
+ * rather than imported directly -- `fetchDmRelays`/`DEFAULT_RELAYS` live in
+ * `NostrUtilsGlobal`, which also statically imports the Zustand `NostrStates`
+ * store and `AuthContext`. This module's own doc comment promises its
+ * functions are "pure and testable"; a static import of that module would
+ * break that (and did break `verify-relay.ts`, which loads this module under
+ * plain Node with no browser globals available).
  */
-export async function resolveMlsRelays(pubkeyHexes: string[]): Promise<string[]> {
-  const perPubkey = await Promise.all(pubkeyHexes.map((hex) => fetchDmRelays(hex)));
-  const candidates = [...new Set([...perPubkey.flat(), ...DEFAULT_RELAYS])];
+export interface RelayDiscovery {
+  fetchDmRelays: (pubkeyHex: string) => Promise<string[]>;
+  defaultRelays: string[];
+}
+
+/**
+ * Shared relay-resolution logic for anything MLS-related: discover each given
+ * pubkey's published DM relays, union with `discovery.defaultRelays`, then
+ * rank to the fastest reachable subset. `MlsChatSocket` calls this with
+ * `[own, peer]` for a 1:1 line (so both parties' key packages/welcomes/messages
+ * land on overlapping relays) or `[]` for a room-chat line (skips the
+ * per-party lookup entirely — pure overhead there, see its own caller for
+ * why); `MlsPresence` calls this with just `[own]`, since it has no specific
+ * peer to discover relays for. `discovery.defaultRelays` is always included,
+ * not just a last-resort fallback — a brand-new account has never published a
+ * relay list (`fetchDmRelays` returns `[]`), so without this a lone
+ * unreachable/rejecting relay from a peer's list could silently stall
+ * everything.
+ */
+export async function resolveMlsRelays(pubkeyHexes: string[], discovery: RelayDiscovery): Promise<string[]> {
+  const perPubkey = await Promise.all(pubkeyHexes.map((hex) => discovery.fetchDmRelays(hex)));
+  const candidates = [...new Set([...perPubkey.flat(), ...discovery.defaultRelays])];
   return rankRelays(defaultPool() as unknown as SimplePool, candidates, MLS_RELAY_COUNT);
 }
 

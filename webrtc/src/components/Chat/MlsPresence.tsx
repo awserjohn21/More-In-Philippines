@@ -7,6 +7,7 @@ import { isMlsSupported } from "../Utils/mlsEngine";
 import { getSharedMlsSession, ensureOwnKeyPackagePublished, KEY_PACKAGE_REFRESH_MS } from "../Utils/mlsEngineShared";
 import { getSharedInbox } from "../Utils/mlsInboxShared";
 import { resolveMlsRelays } from "../Utils/mlsTransport";
+import { fetchDmRelays, DEFAULT_RELAYS } from "../Utils/NostrUtilsGlobal";
 import { showAlert } from "../Utils/AlertContext";
 import { triggerUnreadRefresh } from "../../hooks/useUnreadMessages";
 
@@ -70,7 +71,7 @@ export default function MlsPresence() {
       const session = await getSharedMlsSession(nsec);
       if (cancelled) return;
       const ownPubkeyHex = await session.publicKeyHex();
-      const relays = await resolveMlsRelays([ownPubkeyHex]);
+      const relays = await resolveMlsRelays([ownPubkeyHex], { fetchDmRelays, defaultRelays: DEFAULT_RELAYS });
       if (cancelled) return;
 
       await ensureOwnKeyPackagePublished(nsec, relays);

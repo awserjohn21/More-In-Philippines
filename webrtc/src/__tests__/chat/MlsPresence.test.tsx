@@ -37,6 +37,11 @@ jest.mock("../../components/Utils/mlsTransport", () => ({
 	resolveMlsRelays: jest.fn(async () => ["wss://relay.test"]),
 }));
 
+jest.mock("../../components/Utils/NostrUtilsGlobal", () => ({
+	fetchDmRelays: jest.fn(async () => []),
+	DEFAULT_RELAYS: ["wss://relay.test"],
+}));
+
 jest.mock("../../components/Utils/AlertContext", () => ({
 	showAlert: jest.fn(),
 }));
@@ -116,7 +121,7 @@ describe("MlsPresence", () => {
 		await flush();
 
 		expect(getSharedMlsSession).toHaveBeenCalledWith("nsec1xxx");
-		expect(resolveMlsRelays).toHaveBeenCalledWith(["ownhex"]);
+		expect(resolveMlsRelays).toHaveBeenCalledWith(["ownhex"], expect.objectContaining({ defaultRelays: ["wss://relay.test"] }));
 		expect(ensureOwnKeyPackagePublished).toHaveBeenCalledWith("nsec1xxx", ["wss://relay.test"]);
 		expect(getSharedInbox).toHaveBeenCalled();
 	});

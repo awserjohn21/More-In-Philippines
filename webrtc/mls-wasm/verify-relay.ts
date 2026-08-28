@@ -7,7 +7,11 @@
 // Run after `npm run build:mls`:
 //   node --experimental-strip-types mls-wasm/verify-relay.ts
 // (wired as `npm run verify:mls-relay`). mlsTransport only imports nostr-tools at
-// runtime (its mlsEngine import is type-only), so Node type-stripping is enough.
+// runtime (its mlsEngine import is type-only) plus relayScoring (also pure) --
+// its relay-discovery half (fetchDmRelays/DEFAULT_RELAYS, which live in the
+// browser-coupled NostrUtilsGlobal) is injected by the caller via
+// resolveMlsRelays' RelayDiscovery param instead of imported directly, so
+// Node type-stripping alone is enough to load this module.
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import * as transport from "../src/components/Utils/mlsTransport.ts";
@@ -34,7 +38,7 @@ const session = (sk: string) => {
     createKeyPackage: async (r: string[]) => e.createKeyPackage(r),
     createGroup: async (kp: string, r: string[]) => JSON.parse(e.createGroup(kp, r)),
     joinGroup: async (w: string, wid: string) => JSON.parse(e.joinGroup(w, wid)),
-    createMessage: async (id: string, t: string) => e.createMessage(id, t),
+    createMessage: async (id: string, t: string) => e.createMessage(id, t, "[]"),
     processMessage: async (j: string) => JSON.parse(e.processMessage(j)),
     getGroups: async () => JSON.parse(e.getGroups()),
     getMessages: async (id: string) => JSON.parse(e.getMessages(id)),
