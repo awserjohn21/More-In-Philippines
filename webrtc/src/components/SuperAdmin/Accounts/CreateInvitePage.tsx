@@ -186,7 +186,7 @@ function CreateInvitePage() {
         <TableContainer component={Card} sx={{ overflowX: "auto" }}>
           <Table size="small" sx={{ minWidth: 720 }}>
             <TableHead>
-              <TableRow sx={{ "& th": { bgcolor: "brand.thead", borderBottom: "none", color: "#F7EDE4", fontSize: "0.55rem", letterSpacing: "0.16em", textTransform: "uppercase" } }}>
+              <TableRow sx={{ "& th": { bgcolor: "brand.thead", borderBottom: "none", color: "brand.onDark", fontSize: "0.55rem", letterSpacing: "0.16em", textTransform: "uppercase" } }}>
                 <TableCell>Role</TableCell>
                 <TableCell>Name</TableCell>
                 <TableCell>Department</TableCell>

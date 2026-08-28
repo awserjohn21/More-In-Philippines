@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Box, Chip, Typography } from "@mui/material";
+import { Box, Button, Chip, Typography } from "@mui/material";
 import { extractApiError } from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
 import AppCalendar from "../../Calendar/AppCalendar";
 import EventDetailModal from "../../Calendar/EventDetailModal";
 import { detectUserCountry, toRealUtcDate } from "../../Calendar/timezone";
 import { useHolidays } from "../../Calendar/useHolidays";
+import { useTheme } from "@mui/material/styles";
 import { HostPageHeader } from "../../SuperAdmin/hostChrome";
 import { fetchLawyerResources } from "./lawyerResources";
 import { fetchParalegalResources } from "./paralegalResources";
@@ -53,16 +54,39 @@ interface SelectedLawyerSlot {
 
 // ---- Shared helpers for the Admin Calendar's own event model ----
 
-const TASK_STATUS_COLOR: Record<TaskStatus, string> = {
-  pending: "#e5e7eb",
-  in_progress: "#fef9c3",
-  done: "#d1fae5",
-};
+/** Event fills are handed to the calendar library as colour strings and written into inline
+ *  styles, so they cannot be theme tokens or CSS custom properties — they have to be resolved
+ *  from the palette at render time and passed down. */
+export interface EventPalette {
+  pending: string;
+  inProgress: string;
+  done: string;
+  note: string;
+  unavailable: string;
+  booked: string;
+}
 
-function adminEventColor(e: AdminCalendarEventResponse): string {
-  if (e.event_type === "task") return TASK_STATUS_COLOR[(e.task_status as TaskStatus) || "pending"];
-  if (e.event_type === "note") return "#e0e7ff";
-  return "#f8d7da";
+export function useEventPalette(): EventPalette {
+  const theme = useTheme();
+  return useMemo(() => ({
+    pending: theme.palette.action.selected,
+    inProgress: theme.palette.warning.light,
+    done: theme.palette.success.light,
+    note: theme.palette.info.light,
+    unavailable: theme.palette.error.light,
+    booked: theme.palette.warning.light,
+  }), [theme]);
+}
+
+function adminEventColor(e: AdminCalendarEventResponse, palette: EventPalette): string {
+  if (e.event_type === "task") {
+    const status = (e.task_status as TaskStatus) || "pending";
+    if (status === "in_progress") return palette.inProgress;
+    if (status === "done") return palette.done;
+    return palette.pending;
+  }
+  if (e.event_type === "note") return palette.note;
+  return palette.unavailable;
 }
 
 function adminEventLabel(e: AdminCalendarEventResponse): string {
@@ -72,13 +96,13 @@ function adminEventLabel(e: AdminCalendarEventResponse): string {
   return "Unavailable";
 }
 
-function toAppCalendarEvent(e: AdminCalendarEventResponse, withResource: boolean): AppCalendarEvent {
+function toAppCalendarEvent(e: AdminCalendarEventResponse, withResource: boolean, palette: EventPalette): AppCalendarEvent {
   return {
     id: `event-${e.id}`,
     start: e.start_time,
     end: e.end_time,
     title: adminEventLabel(e),
-    backgroundColor: adminEventColor(e),
+    backgroundColor: adminEventColor(e, palette),
     resourceId: withResource ? String(e.owner_user_id) : undefined,
     // Edits happen through the detail modal, never by dragging — every event is non-editable
     // at the calendar-interaction level regardless of who owns it.
@@ -134,7 +158,8 @@ const OwnCalendarPane: React.FC<PaneProps & { myUserId: number | null }> = ({ my
     load();
   }, []);
 
-  const events = useMemo(() => rows.map((r) => toAppCalendarEvent(r, false)), [rows]);
+  const palette = useEventPalette();
+  const events = useMemo(() => rows.map((r) => toAppCalendarEvent(r, false, palette)), [rows, palette]);
 
   const handleSelectSlot = (start: Date, end: Date) => {
     setEditingRow(null);
@@ -225,7 +250,7 @@ const OwnCalendarPane: React.FC<PaneProps & { myUserId: number | null }> = ({ my
   return (
     <div className={styles.calendarCard}>
       {loading ? (
-        <div style={{ padding: "2rem", textAlign: "center", color: "#6b7280" }}>Loading calendar...</div>
+        <Box sx={{ p: 4, textAlign: "center", color: "text.secondary" }}>Loading calendar…</Box>
       ) : (
         <AppCalendar
           mode="manage"
@@ -290,13 +315,14 @@ const OwnCalendarPane: React.FC<PaneProps & { myUserId: number | null }> = ({ my
               <button className={styles.cancelButton} onClick={() => setShowDeleteModal(false)}>
                 Keep
               </button>
-              <button
-                className={styles.submitButton}
+              <Button
+                variant="contained"
+                color="error"
                 onClick={handleConfirmDelete}
-                style={{ backgroundColor: "#dc3545" }}
+                sx={{ textTransform: "none" }}
               >
                 Delete
-              </button>
+              </Button>
             </div>
           </div>
         </div>
@@ -352,7 +378,8 @@ const ParalegalsResourceView: React.FC<PaneProps & { myUserId: number | null }> 
     load();
   }, []);
 
-  const events = useMemo(() => rows.map((r) => toAppCalendarEvent(r, true)), [rows]);
+  const palette = useEventPalette();
+  const events = useMemo(() => rows.map((r) => toAppCalendarEvent(r, true, palette)), [rows, palette]);
 
   const resourceName = (ownerUserId: number) =>
     resources.find((r) => r.id === String(ownerUserId))?.title ?? `User #${ownerUserId}`;
@@ -428,9 +455,9 @@ const ParalegalsResourceView: React.FC<PaneProps & { myUserId: number | null }> 
   return (
     <div className={styles.calendarCard}>
       {loading ? (
-        <div style={{ padding: "2rem", textAlign: "center", color: "#6b7280" }}>Loading paralegals schedule...</div>
+        <Box sx={{ p: 4, textAlign: "center", color: "text.secondary" }}>Loading paralegals schedule…</Box>
       ) : resources.length === 0 ? (
-        <div style={{ padding: "2rem", textAlign: "center", color: "#6b7280" }}>No paralegals found</div>
+        <Box sx={{ p: 4, textAlign: "center", color: "text.secondary" }}>No paralegals found</Box>
       ) : (
         <AppCalendar
           mode="manage"
@@ -499,13 +526,14 @@ const ParalegalsResourceView: React.FC<PaneProps & { myUserId: number | null }> 
               <button className={styles.cancelButton} onClick={() => setShowDeleteModal(false)}>
                 Keep
               </button>
-              <button
-                className={styles.submitButton}
+              <Button
+                variant="contained"
+                color="error"
                 onClick={handleConfirmDelete}
-                style={{ backgroundColor: "#dc3545" }}
+                sx={{ textTransform: "none" }}
               >
                 Delete
-              </button>
+              </Button>
             </div>
           </div>
         </div>
@@ -516,6 +544,7 @@ const ParalegalsResourceView: React.FC<PaneProps & { myUserId: number | null }> 
 
 /** Host's "Lawyers" resource-timeline — byte-for-byte the old LawyerScheduleOverview code path. */
 const LawyersResourceView: React.FC<PaneProps> = ({ view, onRange, onItems }) => {
+  const palette = useEventPalette();
   const [resources, setResources] = useState<{ id: string; title: string }[]>([]);
   const [events, setEvents] = useState<AppCalendarEvent[]>([]);
   const [loading, setLoading] = useState(true);
@@ -539,7 +568,7 @@ const LawyersResourceView: React.FC<PaneProps> = ({ view, onRange, onItems }) =>
             start: slot.start_time,
             end: slot.end_time,
             title: slot.title || slot.reason || (slot.status === "booked" ? "Booked" : "Unavailable"),
-            backgroundColor: slot.status === "booked" ? "#fff3cd" : "#f8d7da",
+            backgroundColor: slot.status === "booked" ? palette.booked : palette.unavailable,
             resourceId: String(slot.lawyer_id),
             editable: false,
             extendedProps: {
@@ -587,9 +616,9 @@ const LawyersResourceView: React.FC<PaneProps> = ({ view, onRange, onItems }) =>
   return (
     <div className={styles.calendarCard}>
       {loading ? (
-        <div style={{ padding: "2rem", textAlign: "center", color: "#6b7280" }}>Loading schedule overview...</div>
+        <Box sx={{ p: 4, textAlign: "center", color: "text.secondary" }}>Loading schedule overview…</Box>
       ) : resources.length === 0 ? (
-        <div style={{ padding: "2rem", textAlign: "center", color: "#6b7280" }}>No approved lawyers found</div>
+        <Box sx={{ p: 4, textAlign: "center", color: "text.secondary" }}>No approved lawyers found</Box>
       ) : (
         <AppCalendar
           mode="view"

@@ -250,6 +250,6 @@ describe("AdminCalendar", () => {
     expect(await screen.findByText("My Task")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /edit/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /delete/i })).not.toBeInTheDocument();
-    expect(screen.getByText("Task Status")).toBeInTheDocument();
+    expect(screen.getByText("Task status")).toBeInTheDocument();
   });
 });

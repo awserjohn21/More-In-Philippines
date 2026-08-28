@@ -65,8 +65,6 @@ const PAGE_SIZE = 6;
 const ROW_HEIGHT = 68;
 const LEGACY_NAME = "Unnamed legacy record";
 const LEGACY_FEEDBACK = "Legacy record — imported before AI screening";
-/** Ivory table-head text on `brand.thead`, matching the sidebar's treatment. */
-const IVORY = "#F7EDE4";
 
 const FILTER_CONFIG = [
   { key: "all"      as StatusFilter, label: "All",      paletteKey: "primary"  },
@@ -303,7 +301,7 @@ function PendingLawyersList() {
             align={label === "Action" ? "right" : "left"}
             sx={{
               width: [undefined, 160, 118, 116][i],
-              color: IVORY,
+              color: "brand.onDark",
               fontSize: "0.55rem",
               letterSpacing: "0.16em",
               textTransform: "uppercase",

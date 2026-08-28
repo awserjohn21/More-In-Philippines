@@ -35,6 +35,9 @@ declare module '@mui/material/styles' {
       /** Dark table-head ground used across the Host Dashboard's data tables
        *  (brief's --thead-bg), one step lighter than the sidebar in light mode. */
       thead: string;
+      /** Ink for text and icons sitting ON `sidebar`/`thead`. Both grounds stay dark in
+       *  either mode, so this stays ivory in either mode — it is not `text.primary`. */
+      onDark: string;
     };
   }
   interface PaletteOptions {
@@ -58,6 +61,7 @@ declare module '@mui/material/styles' {
       sage: string;
       sidebar: string;
       thead: string;
+      onDark: string;
     };
   }
 }
@@ -202,6 +206,7 @@ export function buildTheme(mode: ThemeMode): Theme {
             sage: alpha('#5FA97F', 0.20),
             sidebar: '#0A181D',
             thead: '#0B181D',
+            onDark: '#ECE3D5',
           }
         : {
             desk: '#E2D2BF',       // outermost ground
@@ -214,6 +219,7 @@ export function buildTheme(mode: ThemeMode): Theme {
             sage: alpha('#5FA97F', 0.22),
             sidebar: '#102D37',
             thead: '#1A3C47',
+            onDark: '#F7EDE4',
           },
     },
 

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Box, Button, Typography } from '@mui/material';
+import { useTheme } from '@mui/material/styles';
 import api from "../../Utils/apiClient";
 import { extractApiError } from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
@@ -95,6 +96,21 @@ const LawyerCalendar: React.FC = () => {
   // Start time inputs
   const [startHour, setStartHour] = useState('09');
   const [startMinute, setStartMinute] = useState('00');
+  const theme = useTheme();
+  /** One shape for all four AM/PM buttons, resolved from the palette so the picker follows
+   *  the active theme — it was Bootstrap blue on white regardless of mode. */
+  const periodBtn = (on: boolean) => ({
+    padding: '8px 16px',
+    fontSize: '14px',
+    border: `1px solid ${on ? theme.palette.primary.main : theme.palette.divider}`,
+    borderRadius: '4px',
+    backgroundColor: on ? theme.palette.primary.main : theme.palette.background.paper,
+    color: on ? theme.palette.primary.contrastText : theme.palette.text.primary,
+    cursor: 'pointer',
+    fontWeight: on ? 'bold' : 'normal',
+  });
+  const fieldBorder = `1px solid ${theme.palette.divider}`;
+
   const [startPeriod, setStartPeriod] = useState<'AM' | 'PM'>('AM');
 
   // End time inputs
@@ -732,7 +748,7 @@ const LawyerCalendar: React.FC = () => {
                           width: '60px',
                           padding: '8px',
                           fontSize: '14px',
-                          border: '1px solid #ddd',
+                          border: fieldBorder,
                           borderRadius: '4px',
                           textAlign: 'center'
                         }}
@@ -757,7 +773,7 @@ const LawyerCalendar: React.FC = () => {
                           width: '60px',
                           padding: '8px',
                           fontSize: '14px',
-                          border: '1px solid #ddd',
+                          border: fieldBorder,
                           borderRadius: '4px',
                           textAlign: 'center'
                         }}
@@ -766,31 +782,13 @@ const LawyerCalendar: React.FC = () => {
                       <div style={{ display: 'flex', gap: '4px' }}>
                         <button
                           onClick={() => setStartPeriod('AM')}
-                          style={{
-                            padding: '8px 16px',
-                            fontSize: '14px',
-                            border: '1px solid #ddd',
-                            borderRadius: '4px',
-                            backgroundColor: startPeriod === 'AM' ? '#007bff' : '#fff',
-                            color: startPeriod === 'AM' ? '#fff' : '#333',
-                            cursor: 'pointer',
-                            fontWeight: startPeriod === 'AM' ? 'bold' : 'normal'
-                          }}
+                          style={periodBtn(startPeriod === 'AM')}
                         >
                           AM
                         </button>
                         <button
                           onClick={() => setStartPeriod('PM')}
-                          style={{
-                            padding: '8px 16px',
-                            fontSize: '14px',
-                            border: '1px solid #ddd',
-                            borderRadius: '4px',
-                            backgroundColor: startPeriod === 'PM' ? '#007bff' : '#fff',
-                            color: startPeriod === 'PM' ? '#fff' : '#333',
-                            cursor: 'pointer',
-                            fontWeight: startPeriod === 'PM' ? 'bold' : 'normal'
-                          }}
+                          style={periodBtn(startPeriod === 'PM')}
                         >
                           PM
                         </button>
@@ -820,7 +818,7 @@ const LawyerCalendar: React.FC = () => {
                           width: '60px',
                           padding: '8px',
                           fontSize: '14px',
-                          border: '1px solid #ddd',
+                          border: fieldBorder,
                           borderRadius: '4px',
                           textAlign: 'center'
                         }}
@@ -845,7 +843,7 @@ const LawyerCalendar: React.FC = () => {
                           width: '60px',
                           padding: '8px',
                           fontSize: '14px',
-                          border: '1px solid #ddd',
+                          border: fieldBorder,
                           borderRadius: '4px',
                           textAlign: 'center'
                         }}
@@ -854,31 +852,13 @@ const LawyerCalendar: React.FC = () => {
                       <div style={{ display: 'flex', gap: '4px' }}>
                         <button
                           onClick={() => setEndPeriod('AM')}
-                          style={{
-                            padding: '8px 16px',
-                            fontSize: '14px',
-                            border: '1px solid #ddd',
-                            borderRadius: '4px',
-                            backgroundColor: endPeriod === 'AM' ? '#007bff' : '#fff',
-                            color: endPeriod === 'AM' ? '#fff' : '#333',
-                            cursor: 'pointer',
-                            fontWeight: endPeriod === 'AM' ? 'bold' : 'normal'
-                          }}
+                          style={periodBtn(endPeriod === 'AM')}
                         >
                           AM
                         </button>
                         <button
                           onClick={() => setEndPeriod('PM')}
-                          style={{
-                            padding: '8px 16px',
-                            fontSize: '14px',
-                            border: '1px solid #ddd',
-                            borderRadius: '4px',
-                            backgroundColor: endPeriod === 'PM' ? '#007bff' : '#fff',
-                            color: endPeriod === 'PM' ? '#fff' : '#333',
-                            cursor: 'pointer',
-                            fontWeight: endPeriod === 'PM' ? 'bold' : 'normal'
-                          }}
+                          style={periodBtn(endPeriod === 'PM')}
                         >
                           PM
                         </button>
@@ -931,7 +911,7 @@ const LawyerCalendar: React.FC = () => {
                 <button
                   className={styles.submitButton}
                   onClick={handleConfirmDelete}
-                  style={{ backgroundColor: '#dc3545' }}
+                  style={{ backgroundColor: theme.palette.error.main }}
                 >
                   Cancel Slot
                 </button>

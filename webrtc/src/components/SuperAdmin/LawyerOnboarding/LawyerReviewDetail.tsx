@@ -128,10 +128,13 @@ function ComplianceChecklist({ fields, country }: { fields: ComplianceFields | n
       {Object.entries(labels).map(([key, label], idx, arr) => {
         const val = fields[key] ?? null;
         const isLast = idx === arr.length - 1;
-        let bgcolor = "#fff3e0";
+        // Palette `.light` entries are alpha tints in this theme, so they read correctly on
+        // either ground. The opaque pastels these replaced stayed pale in dark mode, putting
+        // near-white text on a near-white row.
+        let bgcolor = "warning.light";
         let icon: React.ReactNode = null;
-        if (val === true) { bgcolor = "#e8f5e9"; icon = <CheckCircleIcon fontSize="small" color="success" />; }
-        if (val === false) { bgcolor = "#ffebee"; icon = <CancelIcon fontSize="small" color="error" />; }
+        if (val === true) { bgcolor = "success.light"; icon = <CheckCircleIcon fontSize="small" color="success" />; }
+        if (val === false) { bgcolor = "error.light"; icon = <CancelIcon fontSize="small" color="error" />; }
         return (
           <Box key={key}>
             <Box sx={{ bgcolor, py: 1, px: 2, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
@@ -698,7 +701,9 @@ function LawyerReviewDetail() {
         </Alert>
       )}
 
-      {/* Lightbox */}
+      {/* Lightbox. Deliberately theme-independent: a scanned ID or affidavit is read against
+          black in either mode, the same as any image viewer, so these literals are the design
+          rather than an un-themed leftover. */}
       <Dialog open={!!lightbox} onClose={closeLightbox} maxWidth={false}>
         <DialogContent
           sx={{

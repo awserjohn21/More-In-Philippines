@@ -59,9 +59,9 @@ const ROLE_SHORT: Record<string, string> = {
 };
 
 const SIDEBAR_WIDTH = 238;
-/** Ivory used for sidebar text and its translucent fills — the app ground colour, which
- *  reads as ivory against the deep-ink sidebar in both themes. */
-const IVORY = "#F7EDE4";
+/** Fallback for the ink used on the sidebar. `brand` is our own palette augmentation, so a
+ *  consumer rendering outside the app's ThemeProvider (a test, typically) has none. */
+const ON_DARK_FALLBACK = "#F7EDE4";
 
 const ROLE_LOGOUT_PATH: Record<string, string> = {
   super_admin: "/superadmin/login",
@@ -95,6 +95,7 @@ function SuperAdminMain() {
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [profileAnchor, setProfileAnchor] = useState<HTMLElement | null>(null);
+  const IVORY = theme.palette.brand?.onDark ?? ON_DARK_FALLBACK;
 
   const activeRole = (getActiveAuthContext() ?? "super_admin") as AuthContextRole;
 
