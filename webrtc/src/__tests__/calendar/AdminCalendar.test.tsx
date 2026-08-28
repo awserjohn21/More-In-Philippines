@@ -101,13 +101,21 @@ describe("AdminCalendar", () => {
 
     render(<AdminCalendar />);
 
-    expect(screen.getByText("My Calendar")).toBeInTheDocument();
-    expect(screen.queryByText("Paralegals")).not.toBeInTheDocument();
-    expect(screen.queryByText("Lawyers")).not.toBeInTheDocument();
+    expect(screen.getByText("My calendar")).toBeInTheDocument();
+    // With a single scope there is no scope row at all, so neither other roster is offered.
+    expect(screen.queryByText("Paralegal")).not.toBeInTheDocument();
+    expect(screen.queryByText("Lawyer")).not.toBeInTheDocument();
 
     await waitFor(() => expect(mockFetchAdminCalendarEvents).toHaveBeenCalledWith("own"));
     expect(lastAppCalendarProps.resources).toBeUndefined();
-    expect(lastAppCalendarProps.availableViews).toEqual(["dayGridMonth", "timeGridWeek", "timeGridDay"]);
+    // One person has no resource axis, so those two views are withheld. The shell owns the
+    // view control now, so the offered set is the segmented control, not `availableViews`.
+    expect(screen.getByText("Monthly")).toBeInTheDocument();
+    expect(screen.getByText("Weekly")).toBeInTheDocument();
+    expect(screen.getByText("Daily")).toBeInTheDocument();
+    expect(screen.getByText("Timeline")).toBeInTheDocument();
+    expect(screen.queryByText("Resource")).not.toBeInTheDocument();
+    expect(screen.queryByText("Gantt")).not.toBeInTheDocument();
   });
 
   it("host sees the three-way segmented control and defaults to their own calendar", async () => {
@@ -117,10 +125,10 @@ describe("AdminCalendar", () => {
 
     render(<AdminCalendar />);
 
-    expect(screen.getByText("Admin Calendar")).toBeInTheDocument();
+    expect(screen.getByText("Admin calendar")).toBeInTheDocument();
     expect(screen.getByText("My Calendar")).toBeInTheDocument();
-    expect(screen.getByText("Paralegals")).toBeInTheDocument();
-    expect(screen.getByText("Lawyers")).toBeInTheDocument();
+    expect(screen.getByText("Paralegal")).toBeInTheDocument();
+    expect(screen.getByText("Lawyer")).toBeInTheDocument();
 
     await waitFor(() => expect(mockFetchAdminCalendarEvents).toHaveBeenCalledWith("own"));
   });
@@ -132,7 +140,7 @@ describe("AdminCalendar", () => {
     mockFetchAdminCalendarEvents.mockResolvedValue([]);
 
     const { getByText } = render(<AdminCalendar />);
-    fireEvent.click(getByText("Paralegals"));
+    fireEvent.click(getByText("Paralegal"));
 
     // Wait for the post-fetch re-render (mount of the mocked AppCalendar), not just the fetch
     // call itself — the fetch resolves a tick before React commits the resulting state update.
@@ -140,9 +148,16 @@ describe("AdminCalendar", () => {
     expect(mockFetchAdminCalendarEvents).toHaveBeenCalledWith("all");
     expect(mockFetchParalegalResources).toHaveBeenCalled();
     expect(lastAppCalendarProps.resources).toEqual([{ id: "2", title: "npub1parale..." }]);
-    expect(lastAppCalendarProps.availableViews).toEqual(
-      expect.arrayContaining(["resourceTimelineWeek", "dayGridMonth"])
-    );
+    // The shell owns the view control, so the calendar itself offers no view buttons
+    // (`availableViews: []` empties the toolbar's end segment). What matters is that this
+    // scope offers the resource-axis views and that picking one reaches the calendar.
+    expect(lastAppCalendarProps.availableViews).toEqual([]);
+    expect(screen.getByText("Resource")).toBeInTheDocument();
+    expect(screen.getByText("Gantt")).toBeInTheDocument();
+    expect(lastAppCalendarProps.initialView).toBe("resourceTimelineWeek");
+
+    fireEvent.click(screen.getByText("Monthly"));
+    await waitFor(() => expect(lastAppCalendarProps.initialView).toBe("dayGridMonth"));
   });
 
   it("host viewing a paralegal's own personal event in the Paralegals view gets no edit/delete affordance", async () => {
@@ -153,7 +168,7 @@ describe("AdminCalendar", () => {
     mockFetchAdminCalendarEvents.mockResolvedValue([personalEvent]);
 
     const { getByText } = render(<AdminCalendar />);
-    fireEvent.click(getByText("Paralegals"));
+    fireEvent.click(getByText("Paralegal"));
     // Wait for the post-fetch re-render (mount of the mocked AppCalendar), not just the fetch
     // call itself — the fetch resolves a tick before React commits the resulting state update.
     await waitFor(() => expect(lastAppCalendarProps).not.toBeNull());
@@ -188,7 +203,7 @@ describe("AdminCalendar", () => {
     mockFetchAdminCalendarEvents.mockResolvedValue([task]);
 
     const { getByText } = render(<AdminCalendar />);
-    fireEvent.click(getByText("Paralegals"));
+    fireEvent.click(getByText("Paralegal"));
     // Wait for the post-fetch re-render (mount of the mocked AppCalendar), not just the fetch
     // call itself — the fetch resolves a tick before React commits the resulting state update.
     await waitFor(() => expect(lastAppCalendarProps).not.toBeNull());
