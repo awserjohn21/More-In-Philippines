@@ -196,13 +196,18 @@ npm run preview   # preview production build locally
 
 | Script        | Description |
 |---------------|-------------|
-| `npm run dev` | Start Vite dev server (concurrently with frontend) |
-| `npm run frontend` | Start Vite dev server |
-| `npm run build` | TypeScript build + Vite production build |
+| `npm run dev` | Start Vite dev server + Yjs + PeerJS concurrently |
+| `npm run lan` | Start Vite preview (bundled build) + Yjs + PeerJS, for LAN/mobile testing |
+| `npm run frontend` | Start Vite dev server only |
+| `npm run frontend:preview` | Start Vite preview (production build) only |
+| `npm run yjs` | Start Yjs WebSocket server with TLS (custom cert/key) |
+| `npm run peerjs` | Start PeerJS signaling server with TLS (custom cert/key) |
+| `npm run kill-ports` | Kill stuck processes on the frontend/Yjs/PeerJS ports plus the Rust backend's 6969 |
+| `npm run build` | Build the MLS WASM package, TypeScript build, and Vite production build |
+| `npm run build:mls` | Rebuild the `mls-wasm` crate into `src/mls-wasm-pkg` |
 | `npm run preview` | Serve production build locally |
 | `npm run lint` | Run ESLint |
 | `npm run test` | Run Jest tests |
-| `npm run yjs` | Start Yjs WebSocket server with TLS (custom cert/key) |
 
 ---
 
@@ -228,7 +233,7 @@ webrtc/
 │   │   └── ...
 │   └── ...
 ├── src-rust/                  # Rust backend
-├── docs/                      # e.g. CAMERA_MIC_CLEANUP.md, TESTING.md
+├── docs/                      # organized by component (auth/, nostr/, payments/, chat-attachments/, etc.)
 ├── postman/                   # Newman/Postman API tests
 ├── docker-compose.yaml        # DB + backend + newman
 ├── Dockerfile.backend
@@ -243,7 +248,7 @@ webrtc/
 
 - **Session page** (`/session/:room`) — Name modal, Quill editor, VideoConference, Chat, End Call. Admin skips name modal.
 - **Rooms** — `join_room` / `leave_room` (and leave beacon on unload) via backend API.
-- **Video** — WebRTC with Simple-Peer/PeerJS; camera/mic cleanup on end call (see `docs/CAMERA_MIC_CLEANUP.md`).
+- **Video** — WebRTC with Simple-Peer/PeerJS; camera/mic cleanup on end call (see `docs/video/CAMERA_MIC_CLEANUP.md`).
 - **Collaborative editing** — Quill + Yjs over WebSocket; cursors and sync per room.
 - **Auth** — Login/signup, JWT refresh, protected routes for admin/dashboard/profile/approvals.
 - **Lawyers & booking** — Public lawyers list, calendar, booking, Lightning payment modal.
@@ -254,16 +259,19 @@ webrtc/
 ## Testing
 
 - **Frontend:** `npm run test` (Jest).
-- **API (Docker):** See `docs/TESTING.md`. Use `.env.test` and run:
+- **API (Docker):** See `postman/README.md` for the testing standards and `scripts/README.md` for one-time setup (`./scripts/setup-docker.sh` generates `.env.test`). Then run:
   - `docker compose --env-file .env.test up --exit-code-from newman --abort-on-container-exit`
+  - or `./postman/run-all.sh` to run every domain collection sequentially.
 - **Lint:** `npm run lint`.
 
 ---
 
 ## Documentation
 
-- `docs/CAMERA_MIC_CLEANUP.md` — Camera/microphone cleanup on end call and related fixes.
-- `docs/TESTING.md` — Local API testing with Docker and Newman.
+- `docs/video/CAMERA_MIC_CLEANUP.md` — Camera/microphone cleanup on end call and related fixes.
+- `docs/nostr/nostr-nips-and-kinds.md` — Audit of every Nostr NIP and event kind actually referenced in code, cross-checked against what's only documented vs. actually implemented.
+- `postman/README.md` — Local API/integration testing with Docker and Newman (naming convention, JWT-forging pattern, fixtures, CI wiring).
+- `scripts/README.md` — One-time local setup for the integration suite (`./scripts/setup-docker.sh`).
 
 ---
 

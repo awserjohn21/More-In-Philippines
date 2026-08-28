@@ -1,5 +1,14 @@
 Implement reusable FullCalendar-based calendar with holiday blocking, geolocation, and UTC time refactor
 
+> **Update:** this proposed FullCalendar v6. What actually shipped uses a different library —
+> **`@event-calendar/core`** (`webrtc/package.json`, currently `5.10.0`), wired into the shared
+> `AppCalendar.tsx`. Every acceptance-criteria item and design detail below that names FullCalendar
+> specifically (plugin names, license notes, CSS-auto-injection upgrade notes) describes the
+> library that was proposed, not the one that was built — treat those as historical rationale for
+> *why* a shared calendar was needed, not as a description of the current component's internals.
+> The holiday-blocking, geolocation, and UTC-normalization goals themselves did ship, per
+> `webrtc/docs/calendar/calendar-fullcalendar-refactor-plan.md`.
+
 ## 💡 Story
 
 We need to replace the two hand-rolled, non-reusable calendar UIs (client booking and lawyer availability) with a single shared calendar component so that clients and lawyers can get purpose-built calendar views without duplicating logic, and so that bookings on public holidays and across timezones stop producing incorrect or bookable-when-they-shouldn't-be slots.
@@ -15,7 +24,7 @@ We need to replace the two hand-rolled, non-reusable calendar UIs (client bookin
 
 ## 📜 Notes
 
-- Full implementation plan, feasibility research, and file-level breakdown: `webrtc/docs/calendar-fullcalendar-refactor-plan.md`.
+- Full implementation plan, feasibility research, and file-level breakdown: `webrtc/docs/calendar/calendar-fullcalendar-refactor-plan.md`.
 - FullCalendar v6 standard plugins (`daygrid`, `timegrid`, `interaction`, `list`) are MIT-licensed; no premium/scheduler plugins are needed or should be used.
 - `react-big-calendar` is currently an unused dependency and should be removed as part of this work.
 - The UTC refactor touches both `webrtc/db/dump.sql` and a new migration under `db/migrations/`, plus Rust structs/queries in `src-rust` — requires `cargo sqlx prepare` after the schema change.
@@ -24,7 +33,7 @@ We need to replace the two hand-rolled, non-reusable calendar UIs (client bookin
 
 ## 📚 Resources
 
-- Implementation plan: `webrtc/docs/calendar-fullcalendar-refactor-plan.md`
+- Implementation plan: `webrtc/docs/calendar/calendar-fullcalendar-refactor-plan.md`
 - FullCalendar license: https://fullcalendar.io/license
 - FullCalendar v6 upgrade notes (CSS auto-injection): https://fullcalendar.io/docs/upgrading-from-v5
 - Nager.Date API docs: https://date.nager.at/api

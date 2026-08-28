@@ -118,7 +118,6 @@ HANDOFF*.md
 
 # Ignore all generated knowledge graph outputs
 graphify-out/
-docs/features/nostr-nips-and-kinds.md
 
 # Postman desktop app's local Git-sync export (per-request YAML mirror of
 # webrtc/postman/collection.json, generated automatically when the app is connected to this

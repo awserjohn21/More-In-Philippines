@@ -164,8 +164,8 @@ Similar pattern: create address, poll for payment, forward lawyer's share to the
 - `PLATFORM_FEE_PERCENTAGE` — service fee (e.g., `10` for 10%)
 
 ### Related Documentation
-- **[PAYWALL_CONTEXT.md](webrtc/src-rust/paywall/PAYWALL_CONTEXT.md)** — detailed architecture, DB schema, test instructions
-- **[PAYWALL_SETUP.md](PAYWALL_SETUP.md)** — BTCPay server setup and configuration
+- **[PAYWALL_CONTEXT.md](webrtc/docs/payments/PAYWALL_CONTEXT.md)** — detailed architecture, DB schema, test instructions
+- **[PAYWALL_SETUP.md](webrtc/docs/payments/PAYWALL_SETUP.md)** — BTCPay server setup and configuration
 - **Port**: 8084 (via `VITE_PAYWALL_SERVER_URL`)
 
 ---
@@ -248,7 +248,7 @@ cd mls-wasm && cargo test        # Rust test suite (not covered by top-level car
 npm run verify:mls-relay         # round-trips a message over live Nostr relays
 ```
 
-Full design write-up: `webrtc/docs/mls-chat-architecture.md`.
+Full design write-up: `webrtc/docs/chat/mls-chat-architecture.md`.
 
 ---
 
@@ -260,7 +260,7 @@ Every vouched-for role (Contact Lawyer, Paralegal, Super Admin) gets a server-au
 
 Badge issuance is tied to existing account-lifecycle events (lawyer approval, invite redemption, first Super Admin login) and is best-effort/non-fatal — a badge failure never blocks the underlying account action.
 
-Full spec: `lawyer-badge-architecture.md` (repo root).
+Full spec: `webrtc/docs/badges/lawyer-badge-architecture.md`.
 
 ---
 
@@ -1032,7 +1032,7 @@ MIL-Online/
     ├── db/
     │   ├── dump.sql                # full Postgres schema, loaded on container startup
     │   └── INSTRUCTIONS.md
-    ├── docs/                      # e.g. CAMERA_MIC_CLEANUP.md, TESTING.md
+    ├── docs/                      # organized by component (auth/, nostr/, payments/, chat-attachments/, etc.)
     ├── postman/                   # Newman/Postman API tests
     ├── docker-compose.yaml        # DB + backend + newman
     ├── Dockerfile.backend         # Backend dockerfile

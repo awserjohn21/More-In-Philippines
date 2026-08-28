@@ -25,7 +25,36 @@ This repo is a monorepo, but **`webrtc/` is the only actively developed applicat
 - **`webrtc/`** — the real app (React frontend + `src-rust` Actix backend + `paywall-server`). Almost all work happens here.
 - **`letter_backend/`, `letter_frontend/`, `webrtc2/`** — scaffolding stubs (mostly empty `src/` subdirs, no `Cargo.toml`/`package.json`). Not wired into the build; treat as WIP/experimental unless told otherwise.
 - **`db/migrations/`** (root) — standalone SQL migrations (e.g. `001_super_admin_approval.sql`), separate from `webrtc/db/dump.sql` which is the full schema loaded at container startup.
-- **Root `*.md` files** (`CODEBASE.md`, `DESIGN.md`, `PAYMENT-SYSTEM.md`, `PAYWALL_SETUP.md`, `problems.md`, dated issue notes, etc.) — ad-hoc design/status docs. Useful for background but may be stale; trust the code over these.
+- **Root `*.md` files** (`DESIGN.md`, dated issue notes, etc.) — ad-hoc design/status docs. Useful for background but may be stale; trust the code over these. Some formerly-root docs (`PAYMENT-SYSTEM.md`, `PAYWALL_SETUP.md`, and others) have since been reorganized into `webrtc/docs/`, grouped into component subfolders (`auth/`, `nostr/`, `payments/`, `chat-attachments/`, `screening/`, `calendar/`, `video/`, `networking/`) with general/cross-cutting docs staying directly in `webrtc/docs/`. Docs that are purely historical or fully superseded (`problems.md`, `CODEBASE.md`, and others) live in `webrtc/docs/historical_docs/` — see that folder's README and the [Historical & Superseded Documentation](#historical--superseded-documentation) policy below.
+
+### Historical & Superseded Documentation
+
+`webrtc/docs/historical_docs/` (its own [README](webrtc/docs/historical_docs/README.md) has the
+full policy) holds documentation that no longer describes current or planned behavior — dated
+session/fix logs, design docs superseded by a later architecture, and plans that were explicitly
+cancelled or never built. It exists so that history stays readable in the repo instead of being
+silently deleted or left to rot in place, actively misleading whoever reads it next.
+
+**Either a human or an AI assistant (Claude, Codex, or any other coding agent) can move a doc
+here** once it's confirmed — against the current code, not just the doc's own claims — that the
+doc no longer describes reality and isn't being actively maintained. When you do:
+
+1. Move the file into `webrtc/docs/historical_docs/` (flat, no further subfolders).
+2. Fix every cross-reference elsewhere in the repo that pointed at its old location.
+3. Fix every cross-reference *inside* the moved doc that assumed its old location.
+4. If the doc doesn't already explain why it's superseded, add a short note at the top saying
+   what replaced it (link the replacement doc if one exists).
+
+**Exception — never move anything out of a `plan-docs/` folder into here.** Both
+`docs/plan-docs/` (repo root) and `webrtc/docs/plan-docs/` are gitignored, confidential internal
+planning/security docs (e.g. open security advisories). `webrtc/docs/historical_docs/` is
+tracked and committed, so moving a `plan-docs/` file into it would accidentally publish
+confidential content. If something in `plan-docs/` becomes historical, it stays in
+`plan-docs/` and gets annotated in place instead.
+
+Age alone doesn't qualify a doc for this folder — a doc describing a still-open bug or an
+in-progress plan stays where it is even if it's old. Only "no longer describes reality, and
+isn't trying to" qualifies.
 
 ## Common Development Commands
 
@@ -324,7 +353,7 @@ The Yjs server is a separate Node.js process (launched with `npm run yjs` or emb
 
 ### Error Handling Contract (mandatory)
 
-`.github/instructions/error-handling.md` defines required, codebase-specific error patterns for all Rust backend (`src-rust`, `paywall-server`) and frontend (`src/**/*.ts(x)`) code. **Read it before editing those files.** Key rules:
+`.github/instructions/error-handling.instructions.md` defines required, codebase-specific error patterns for all Rust backend (`src-rust`, `paywall-server`) and frontend (`src/**/*.ts(x)`) code. **Read it before editing those files.** Key rules:
 
 - **Single JSON error shape** for every error response: `{ "error": "<human message>", "code": "<MACHINE_CODE>", "details": {} }`. `error` is always present and safe to display; `code` is an optional slug for frontend branching (e.g. `CHALLENGE_NOT_FOUND`, `INVALID_SIGNATURE`); `details` must never contain stack traces or raw SQL. `ApiError::ConflictWithCode(msg, code)` (409) is the pattern for a conflict with a custom machine code (e.g. `RESUBMIT_LIMIT_REACHED`) — reach for it instead of adding a bespoke one-off variant. Malformed/missing JSON request bodies are normalized to this same shape via `web::JsonConfig`'s `json_error_handler` in `main.rs` (not Actix's default plain-text response).
 - **Frontend** narrows Axios errors via `extractApiError(err)` (in `src/components/Utils/apiClient.ts`) rather than reading `err.message` directly.
@@ -358,18 +387,18 @@ Key patterns to preserve when touching this code:
 
 ### MLS/Marmot Chat
 
-1:1 async chat between a client and their lawyer (`LawyerMessages.tsx`, outside the video room) is **end-to-end encrypted** using MLS (Messaging Layer Security) over Nostr relays — this is a distinct system from the in-room session chat below, and superseded an earlier NIP-04/NIP-17 Nostr-DM design (see `webrtc/docs/chat-architecture-decision.md` → `chat-marmot-decision.md` → `chat-marmot-epic.md` for the pivot history). Full write-up: `webrtc/docs/mls-chat-architecture.md`.
+1:1 async chat between a client and their lawyer (`LawyerMessages.tsx`, outside the video room) is **end-to-end encrypted** using MLS (Messaging Layer Security) over Nostr relays — this is a distinct system from the in-room session chat below, and superseded an earlier NIP-04/NIP-17 Nostr-DM design (see `webrtc/docs/chat/chat-architecture-decision.md` → `chat-marmot-decision.md` → `chat-marmot-epic.md` (all now in `webrtc/docs/chat/`) for the pivot history). Full write-up: `webrtc/docs/chat/mls-chat-architecture.md`.
 
 - **Where the crypto happens**: `webrtc/mls-wasm` — a standalone Rust crate (not in the `src-rust` workspace) built on `mdk-core` (MIT-licensed Marmot Development Kit) + `OpenMLS`, compiled to WASM via `wasm-pack`. Deliberately built on the MIT `mdk-core` toolkit rather than the AGPL `whitenoise-rs` app core, to avoid AGPL license contamination in a proprietary product.
 - **One engine per logged-in user, not per conversation**: `mlsEngineShared.ts`'s `getSharedMlsSession()` holds every conversation for that user in a single in-memory engine.
-- **Persistence via IndexedDB snapshot export**: the vendored storage layer (`mls-wasm/src/storage/`, copied from the upstream MLS library since it didn't ship save/restore) exposes `export_snapshot_bytes()` / snapshot-restore; the JS side (`mlsEngine.ts`, `mlsStateCache.ts`) persists the whole engine state to IndexedDB (one row per npub) and rebuilds it on page reload instead of starting empty. If you're debugging "chat works but history disappears on reload," start here — this exact bug (welcome/invite IDs reused from a placeholder, plus reconnect never re-hydrating history into the UI) was already found and fixed once; see `webrtc/docs/persistence-explained.txt`.
+- **Persistence via IndexedDB snapshot export**: the vendored storage layer (`mls-wasm/src/storage/`, copied from the upstream MLS library since it didn't ship save/restore) exposes `export_snapshot_bytes()` / snapshot-restore; the JS side (`mlsEngine.ts`, `mlsStateCache.ts`) persists the whole engine state to IndexedDB (one row per npub) and rebuilds it on page reload instead of starting empty. If you're debugging "chat works but history disappears on reload," start here — this exact bug (welcome/invite IDs reused from a placeholder, plus reconnect never re-hydrating history into the UI) was already found and fixed once; see `webrtc/docs/chat/persistence-explained.txt`.
 - **The backend never sees message content** — not plaintext, not ciphertext. `src-rust/src/components/api/chat.rs` only tracks that two accounts have a conversation (`conversations(user_a_id, user_b_id)`), never what was said. Nostr relays are dumb pipes for encrypted blobs.
 - **Known gaps** (per the architecture doc, not yet hardened): IndexedDB stores MLS private key material in plaintext (no at-rest encryption yet); no multi-device/multi-tab support for one account; old key packages/invites accumulate on public relays since Nostr has no delete.
 - **Relevant files**: `mlsEngine.ts`, `mlsEngineShared.ts`, `mlsChatSocket.ts` (handshake + history replay), `mlsTransport.ts` (relay I/O), `mlsStateCache.ts` (IndexedDB), `chatCache.ts`. Jest mocks the wasm-pack output via `mlsWasmMock.ts` (see [MLS/Marmot Chat (WASM crate)](#mlsmarmot-chat-wasm-crate) above for build/test commands).
 
 ### Account Badges
 
-Every **vouched-for** role — Contact Lawyer, Paralegal, Super Admin — gets a **platform badge**: a server-authoritative PostgreSQL record (`account_badges` table, migration 018, closed enum narrowed by migrations 020 and 045) plus a generated JPEG. **End-users do not get a badge** (removed 2026-07-24 — self-registration vouches for nothing, so the badge attested no real standing); **Tech Admin no longer does either**, that role having been removed entirely (issue #272 / AD-100 — existing tech_admin badges are relabelled `paralegal` and revoked by migration 045, then reissued correctly on the account's next login). Contact Lawyers additionally get a **Nostr badge**: a Host-signed, relay-portable, addressable (kind 30777, parameterized-replaceable) custom event, published to public relays and cryptographically verifiable against the issuing Host's key; internal/privileged roles are never broadcast to public relays at all. This generalizes an original lawyer-only badge feature (`lawyer_badges`, superseded by `account_badges`). Full spec: `lawyer-badge-architecture.md` (root level).
+Every **vouched-for** role — Contact Lawyer, Paralegal, Super Admin — gets a **platform badge**: a server-authoritative PostgreSQL record (`account_badges` table, migration 018, closed enum narrowed by migrations 020 and 045) plus a generated JPEG. **End-users do not get a badge** (removed 2026-07-24 — self-registration vouches for nothing, so the badge attested no real standing); **Tech Admin no longer does either**, that role having been removed entirely (issue #272 / AD-100 — existing tech_admin badges are relabelled `paralegal` and revoked by migration 045, then reissued correctly on the account's next login). Contact Lawyers additionally get a **Nostr badge**: a Host-signed, relay-portable, addressable (kind 30777, parameterized-replaceable) custom event, published to public relays and cryptographically verifiable against the issuing Host's key; internal/privileged roles are never broadcast to public relays at all. This generalizes an original lawyer-only badge feature (`lawyer_badges`, superseded by `account_badges`). Full spec: `webrtc/docs/badges/lawyer-badge-architecture.md`.
 
 - **Issuance is tied to existing account-lifecycle touchpoints, never a client-supplied field**: lawyers get theirs in `approve_lawyer()` on Super Admin **or Paralegal** approval; Paralegal at `redeem_invite()` (the invite token itself is the trust gate) with a lazy `_if_absent` backfill on login for accounts that predate the hook; Super Admin is seeded/lazy on first login (same `_if_absent` helper). Badge generation is **best-effort and non-fatal** — a failure here must never block the underlying account action.
 - **Storage**: the badge image is a base64 `data:image/jpeg;base64,...` string in a `TEXT` column (same pattern as `profile_pic_url`, `affidavit_key`), not a blob store. S3 is disabled in production; object storage is migrating to GCS, not being re-enabled on S3 — the badge migration path is base64 → GCS object key in the same column, no new storage infra.

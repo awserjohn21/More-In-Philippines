@@ -19,7 +19,7 @@ Decisions so far:
   conversation-scoped read check apply uniformly regardless of which server a user picked.
   **Phase 6** below is this decision, worked through to an implementation design; it does not
   change Phases 1–5, it adds to them. Full feasibility writeup, options considered, and the
-  pros/cons management weighed: `webrtc/docs/chat-attachments-blossom-server-choice.md`.
+  pros/cons management weighed: `webrtc/docs/chat-attachments/chat-attachments-blossom-server-choice.md`.
 
 **The key structural point: the client work does not depend on that decision.** A Blossom
 server is a Blossom server; Phases 1–4 below target BUD-01/02/11 over HTTP and are identical
@@ -120,8 +120,8 @@ Most of the stack is already in place — this is mostly wiring, not new inventi
   list; that is now pre-existing policy rather than a judgment call, and `services/storage.rs` is
   the canonical mechanism to reuse rather than a new abstraction to invent.
 - **There is a house storage design doc**:
-  [`mil-online-storage-architecture.md`](webrtc/docs/mil-online-storage-architecture.md) plus
-  `mil-online-storage-map.png`. It routes private uploads to our own GCS and public,
+  [`mil-online-storage-architecture.md`](../storage/mil-online-storage-architecture.md) plus
+  `../storage/mil-online-storage-map.png`. It routes private uploads to our own GCS and public,
   non-sensitive media (profile pictures) to Blossom — consistent with this plan. Its "Problem B"
   is the same concern as our threat model, and our design happens to answer it; see
   "Alignment with the house storage design" below.
@@ -231,7 +231,9 @@ changes the hash and destroys the AEAD.
 
 - [`chatSocket.ts:15`](webrtc/src/components/Utils/chatSocket.ts#L15) — add
   `attachments?: ChatAttachment[]` to `ChatMessage`, plus the `ChatAttachment` type
-  (`{url, mime, filename, ciphertextSha256, imetaTagJson, dim?, thumbhash?}`). This is
+  (`{url, mime, filename, plaintextSha256, imetaTagJson, dim?, thumbhash?}`). This is a
+  plaintext-content commitment (the MIP-04 `x` tag), not a hash of the ciphertext — despite the
+  field name suggested earlier in this doc's own drafting. This is
   additive, so the WebSocket and NIP-17 transports keep compiling and
   [`chatCache.ts`](webrtc/src/components/Utils/chatCache.ts) caches it with no change (it
   stores whole `ChatMessage` objects).
@@ -245,7 +247,7 @@ changes the hash and destroys the AEAD.
   **Fix the optimistic reconciliation** at
   [`:136`](webrtc/src/hooks/useChat.ts#L136), which matches a pending send to its echo by
   `body` string equality. Attachment-only messages have an empty body and would all collide;
-  match on body **plus** the first attachment's ciphertext hash.
+  match on body **plus** the first attachment's `plaintextSha256` (a content commitment, not a ciphertext hash — see the note in Phase 3).
 
 The upload happens in the UI layer *before* `sendMessage`, so a failed upload never produces
 a message referencing a blob that isn't there.
@@ -542,7 +544,7 @@ Four endpoints, no BUD-04/05/09/12. **No new crates.**
   while streaming so an `x`-tag mismatch is caught in one pass.
 - Rate-limit uploads per pubkey with the already-present `actix-governor`.
 - Error shape: the repo mandates `{error, code, details}` JSON
-  (`.github/instructions/error-handling.md`) but Blossom clients expect bare status codes plus
+  (`.github/instructions/error-handling.instructions.md`) but Blossom clients expect bare status codes plus
   an optional `X-Reason` header. Emit both, and comment why, so nobody later "fixes" it.
 - A `blobs` table (owner pubkey, sha256, size, mime, uploaded_at) for audit and ownership.
   Per the repo's own caveat, **mirror it into `webrtc/db/dump.sql` as well as writing the
@@ -556,7 +558,7 @@ Four endpoints, no BUD-04/05/09/12. **No new crates.**
 ## Phase 6 — User-nominated Blossom servers (decided, post-M1)
 
 Management's request, worked through in
-`webrtc/docs/chat-attachments-blossom-server-choice.md`: let **any user** (no role
+`webrtc/docs/chat-attachments/chat-attachments-blossom-server-choice.md`: let **any user** (no role
 restriction) additionally point their chat attachments at a Blossom server they run
 themselves — a settings screen modelled on Primal's — while everything else about the
 feature (our own storage, our retention, our conversation-scoped read check) keeps working
@@ -686,7 +688,7 @@ belongs on the same `blobs` table:
   views an attachment without saving it loses access when it withdraws. Recommendation:
   prompt an explicit save action with a visible "not yet saved" marker, rather than silently
   caching decrypted attachments — the latter would widen the web client's known plaintext
-  IndexedDB exposure (`mls-chat-architecture.md` §3). This needs a UI decision as part of M4
+  IndexedDB exposure (`webrtc/docs/chat/mls-chat-architecture.md` §3). This needs a UI decision as part of M4
   (attach/render UI) or its own follow-up, not a silent default.
 
 ### Cross-platform: MIL - Offline (Tauri mobile)
@@ -696,7 +698,7 @@ contract**, not a web-only detail. Three consequences, one of which retires an e
 and one of which is a genuine blocker that predates this work.
 
 **1. A documented risk is obsolete — worth recording.**
-[`chat-marmot-feasibility-plan.md`](webrtc/docs/chat-marmot-feasibility-plan.md) lists under
+[`chat-marmot-feasibility-plan.md`](../chat/chat-marmot-feasibility-plan.md) lists under
 Risks: *"Media files (images) may complicate the WebAssembly build, so we turn them off for now
 and add them later."* That turns out not to bite. `mdk-core`'s `mip04` feature is a pure code
 gate: `image`, `blurhash`, `fast-thumbhash`, `chacha20poly1305`, `hkdf` and `kamadak-exif` are
@@ -757,16 +759,16 @@ no WASM bridging, and `mdk-core` is called directly:
 - Storage is a **bonus, not a gap**: VD uses `mdk-sqlite-storage` with a SQLCipher key derived
   in `mls_chat/key.rs::derive_db_key`, so MIP-04 exporter secrets persist **encrypted at rest** —
   strictly better than the web's plaintext IndexedDB snapshot, which is a known gap in
-  `mls-chat-architecture.md` §3.
+  `webrtc/docs/chat/mls-chat-architecture.md` §3.
 
-Two integration notes already recorded in [`AUTO_DRAFTER_API.md`](AUTO_DRAFTER_API.md) apply to
+Two integration notes already recorded in [`AUTO_DRAFTER_API.md`](../historical_docs/AUTO_DRAFTER_API.md) apply to
 the new routes too: add `tauri://localhost` to the CORS allowed origins, and the self-signed
 mkcert certificate must be accepted by Tauri's HTTP client in dev. One browser-only workaround
 drops out entirely — the `<img src>`-can't-carry-headers problem (Phase 2) doesn't exist in VD,
 which fetches through `reqwest`.
 
 **4. ⚠️ Multi-device is an unsolved blocker, and it is bigger than attachments.**
-[`mls-chat-architecture.md`](webrtc/docs/mls-chat-architecture.md) §3 states the gap plainly:
+[`mls-chat-architecture.md`](../chat/mls-chat-architecture.md) §3 states the gap plainly:
 *"No multi-device or multi-tab support for one account."* If one user is signed in on both the
 webapp and VD-mobile under the same npub, two independent MLS engines share one identity key
 and one group state, which MLS does not permit — the ratchet desynchronises and messages fail
@@ -901,7 +903,7 @@ be written down rather than discovered later:
 
 ### Alignment with the house storage design
 
-[`mil-online-storage-architecture.md`](webrtc/docs/mil-online-storage-architecture.md) flags
+[`mil-online-storage-architecture.md`](../storage/mil-online-storage-architecture.md) flags
 two red paths. One of them, **Problem B**, is the same concern as our threat model, stated in
 its own words: *"storage location and storage isolation are not the same thing… If superadmin's
 IAM role has broad `storage.objects.get` access, documents that should only be visible to a
@@ -939,14 +941,14 @@ Consequences for how we build it:
 Two prior decisions bear directly on the retention question, and both were already made.
 
 **1. Enforceable retention was an explicit selection criterion.**
-[`chat-architecture-decision.md`](webrtc/docs/chat-architecture-decision.md) §4 rejects public
+[`chat-architecture-decision.md`](../chat/chat-architecture-decision.md) §4 rejects public
 Nostr relays because *"it puts privileged client communications on public servers we do not
 control. We cannot guarantee the messages are kept, cannot guarantee where in the world they are
 stored, and **cannot enforce deletion or retention**… It does not fit a law practice."* A 6-month
 retention floor in a bucket we own is precisely the enforceable retention that memo wanted, so
 the architect's configuration **satisfies a stated house requirement** rather than inventing one.
 Note the nuance worth recording: AD-101 gives *attachments* back the storage-location control,
-durability and retention enforcement that `chat-nostr-epic.md`'s **D1** knowingly gave up for
+durability and retention enforcement that `webrtc/docs/chat/chat-nostr-epic.md`'s **D1** knowingly gave up for
 messages ("no control over storage location, no durability guarantee, weak retention/compliance
 enforcement"). Attachments end up better governed than the message bodies carrying them.
 
@@ -962,7 +964,7 @@ two paths as intentional rather than inconsistent, and so nobody later "fixes" A
 weakening its encryption.
 
 **2. "The firm cannot read it" is already a locked decision, not a new risk.**
-`chat-nostr-epic.md` records under Locked decisions: **"D2 — Compliance posture: full end-to-end.
+`webrtc/docs/chat/chat-nostr-epic.md` records under Locked decisions: **"D2 — Compliance posture: full end-to-end.
 The firm itself cannot read messages (no compliance review, audit, or recovery)."** E2E
 attachments are therefore consistent with the accepted posture. But it must be restated for
 attachments in M7, because the consequence is sharper for documents than for chat text: the
@@ -1078,7 +1080,7 @@ cross-repo wire-format contract with VD. **So this is a joint decision with the 
 unilateral M5 change** — and it should be taken before M1 freezes the wasm surface, since M1's
 tests already exercise decryption across an epoch change. Also note CE only holds if **every**
 copy of the key dies, and the web client's IndexedDB snapshot is plaintext today
-(`mls-chat-architecture.md` §3) — that gap would defeat the claim, so it would need fixing in the
+(`webrtc/docs/chat/mls-chat-architecture.md` §3) — that gap would defeat the claim, so it would need fixing in the
 same breath.
 
 > **Resolved by inaction, and correctly so — this paragraph is now historical, not a live
@@ -1173,7 +1175,7 @@ independently arrived at. Keys are content-addressed sha256 over opaque MIP-04 c
 
 ## Deliverable: EPIC + sub-tickets for developer approval
 
-**Status: `webrtc/docs/chat-attachments-epic.md` exists and is tracked, with local modifications
+**Status: `webrtc/docs/chat-attachments/chat-attachments-epic.md` exists and is tracked, with local modifications
 pending commit** (not untracked — that was true only at an earlier point in this session). It
 still needs a refresh before the tickets are filed to bring it up to the current state of this
 plan: M5's notes (reuse `services/storage.rs`, `messaging_bucket()`, the empty-string env bug,
@@ -1183,7 +1185,7 @@ toggle, and — new since the last refresh point — **the entire M8 ticket and 
 which the committed epic doc does not have at all yet.
 
 The original instruction, for reference: produce it following the house epic format
-set by [`chat-marmot-epic.md`](webrtc/docs/chat-marmot-epic.md): prose intro, *Why a separate
+set by [`chat-marmot-epic.md`](../chat/chat-marmot-epic.md): prose intro, *Why a separate
 epic*, *Ground rules / decisions carried in*, *Build order*, then one fenced ` ```md ` block per
 ticket — the `[EPIC]` parent first, then each `M`-numbered sub-ticket. Every block uses
 [`github-issue-template.md`](.github/instructions/github-issue-template.md) (imperative title;
@@ -1202,7 +1204,7 @@ on M2/M4/M5 rather than replacing any of them.
 M2 and M5 are independent and parallelisable; M5 is the only one touching `src-rust`. M8
 depends on M2 (its client upload path), M4 (the settings surface it extends) and M5's
 `PUT /media/mirror` route, so it sits after the core feature ships, not alongside it — this
-matches the recommended sequencing in `chat-attachments-blossom-server-choice.md` ("our
+matches the recommended sequencing in `webrtc/docs/chat-attachments/chat-attachments-blossom-server-choice.md` ("our
 doorway first, the settings screen second"). M7 moves to last so it can cover M8's new
 surface, not just M1–M6's.
 
@@ -1263,14 +1265,14 @@ conversation — not by us, and not by whoever stores the file.
 
 ## 📜 Notes
 
-- Sub-tickets M1–M8; see the build order in `webrtc/docs/chat-attachments-epic.md`. M5 (the
+- Sub-tickets M1–M8; see the build order in `webrtc/docs/chat-attachments/chat-attachments-epic.md`. M5 (the
   Blossom endpoints) is the only one touching `src-rust`, and M2/M5 are parallelisable.
 - Built on Marmot's adopted `encrypted-media` spec, already implemented upstream in
   `mdk-core` 0.8 behind its `mip04` feature flag. **This closes an item AD-65 deliberately
   deferred.** That epic's own M1 notes recorded that `image`/`blurhash`/`fast-thumbhash` are
   non-optional in `mdk-core` 0.8.0 and already ship in our ~2.9 MB wasm — which is exactly why
   turning the media feature on now adds no new crates. It also retires the risk logged in
-  `chat-marmot-feasibility-plan.md` ("media files may complicate the WebAssembly build, so we
+  `webrtc/docs/chat/chat-marmot-feasibility-plan.md` ("media files may complicate the WebAssembly build, so we
   turn them off for now"). Our vendored storage layer already persists the media keys.
 - No third-party media server is being introduced: our existing Rust backend gains four Blossom
   endpoints and becomes the storage gatekeeper itself, which is how the `block/buzz` reference
@@ -1296,18 +1298,18 @@ conversation — not by us, and not by whoever stores the file.
   Blossom server for their attachments. Every attachment sent through a nominated server is
   still pulled into our own storage by our own backend, so retention, recovery and (for our
   copy) access control apply the same way regardless of which server was used. Full reasoning
-  and the options that were eliminated: `webrtc/docs/chat-attachments-blossom-server-choice.md`.
+  and the options that were eliminated: `webrtc/docs/chat-attachments/chat-attachments-blossom-server-choice.md`.
 
 ## 📚 Resources
 
-- Epic doc: `webrtc/docs/chat-attachments-epic.md` (build order, M1–M8)
+- Epic doc: `webrtc/docs/chat-attachments/chat-attachments-epic.md` (build order, M1–M8)
 - User-nominated-server feasibility assessment (M8):
-  `webrtc/docs/chat-attachments-blossom-server-choice.md`
-- Predecessor epic: `webrtc/docs/chat-marmot-epic.md` (AD-65), which deferred media
-- Existing chat architecture: `webrtc/docs/mls-chat-architecture.md`
+  `webrtc/docs/chat-attachments/chat-attachments-blossom-server-choice.md`
+- Predecessor epic: `webrtc/docs/chat/chat-marmot-epic.md` (AD-65), which deferred media
+- Existing chat architecture: `webrtc/docs/chat/mls-chat-architecture.md`
 - Marmot encrypted-media spec: https://github.com/marmot-protocol/marmot/blob/master/features/encrypted-media.md
 - Blossom specification (BUD-01…BUD-12): https://github.com/hzrd149/blossom
-- VD-mobile integration contract: `AUTO_DRAFTER_API.md`, `AUTO_DRAFTER_AUTH.md`
+- VD-mobile integration contract: `webrtc/docs/historical_docs/AUTO_DRAFTER_API.md`, `webrtc/docs/historical_docs/AUTO_DRAFTER_AUTH.md`
 ```
 
 ### Sub-tickets
@@ -1427,7 +1429,7 @@ there after a reload, so the chat behaves like any messaging app the user alread
   structured one, pass `imeta` tags into `createMessage`, and parse tags back in `toChatMessage`.
 - **Fix a latent bug while here:** `useChat.ts` reconciles a pending send to its echo by
   comparing `body` strings. Attachment-only messages have an empty body and would all collide —
-  match on body plus the first attachment's ciphertext hash.
+  match on body plus the first attachment's `plaintextSha256` (a content commitment, not a ciphertext hash — see the note in Phase 3).
 - Upload happens in the UI layer *before* send, so a failed upload never produces a message
   pointing at a blob that isn't there.
 
@@ -1462,7 +1464,7 @@ to their lawyer without leaving the platform or falling back to email.
 
 ## 📜 Notes
 
-- **This ticket owns the "biggest risk in this design" from the feasibility doc** (`chat-attachments-blossom-server-choice.md`, and Phase 6's lifecycle notes above): nothing before M4 makes a recipient actually keep a durable copy. Implement the explicit save action and unsaved-marker AC above as core scope, not a follow-up — deferring it ships a feature whose central assumption doesn't hold in practice yet.
+- **This ticket owns the "biggest risk in this design" from the feasibility doc** (`webrtc/docs/chat-attachments/chat-attachments-blossom-server-choice.md`, and Phase 6's lifecycle notes above): nothing before M4 makes a recipient actually keep a durable copy. Implement the explicit save action and unsaved-marker AC above as core scope, not a follow-up — deferring it ships a feature whose central assumption doesn't hold in practice yet.
 - Build two reusable components (`AttachmentPicker`, `AttachmentBubble`) rather than inlining.
   The repo has 11 hand-rolled `<input type="file">` sites and no shared picker; this is the
   first one worth extracting.
@@ -1587,7 +1589,7 @@ client documents in our own storage under our own retention rules.
 
 ## 📚 Resources
 
-- `.github/instructions/error-handling.md`, `webrtc/postman/README.md`
+- `.github/instructions/error-handling.instructions.md`, `webrtc/postman/README.md`
 - GCS S3 interoperability: https://docs.cloud.google.com/storage/docs/interoperability
 ```
 
@@ -1633,7 +1635,7 @@ their phone and a lawyer at a desk are in one conversation with one set of files
 
 ## 📚 Resources
 
-- `AUTO_DRAFTER_API.md`, `AUTO_DRAFTER_AUTH.md`
+- `webrtc/docs/historical_docs/AUTO_DRAFTER_API.md`, `webrtc/docs/historical_docs/AUTO_DRAFTER_AUTH.md`
 - VD repo: `mil-offline/src-tauri/src/mls_chat/`, `.../auth/`
 ```
 
@@ -1669,18 +1671,18 @@ server still lands in our storage too.
 ## 📜 Notes
 
 - **Decided: reuses the existing `Servers.tsx` / kind-10063 server list**
-  (`src/components/ProfileSettings/components/Servers.tsx`, `getServers()` /
-  `fetchServers()` / `makePreferred()` in `NostrUtilsGlobal.ts`) rather than adding a
+  (`src/components/ProfileSettings/components/Servers.tsx`, `getServers()`/`fetchServers()` in `NostrUtilsGlobal.ts`, `makeServerPreferred()` in the
+  `NostrStates.tsx` Zustand store, wrapped by a local `makePreferred()` in `Servers.tsx`) rather than adding a
   chat-specific setting. **This is a real policy reversal, not just UI reuse, and must be
   called out in the ticket description when filed**: today's house policy and on-screen copy
   both say this list only affects profile picture/banner storage and chat deliberately ignores
-  it (CLAUDE.md, `chat-attachments-blossom-server-choice.md`'s client-work section). Under this
+  it (CLAUDE.md, `webrtc/docs/chat-attachments/chat-attachments-blossom-server-choice.md`'s client-work section). Under this
   decision, a user who already nominated a server for their profile picture will find chat
   attachments now routed there too, the moment this ships — with no separate opt-in. Update the
   settings screen's copy to say so explicitly before shipping, and add this as a release-notes
   line, not just a code change.
-- **Fix `makePreferred` before this ships.** Per the technical appendix in
-  `chat-attachments-blossom-server-choice.md`: it currently calls the NIP-07 publish path
+- **Fix `makeServerPreferred` (`NostrStates.tsx`) before this ships.** Per the technical appendix in
+  `webrtc/docs/chat-attachments/chat-attachments-blossom-server-choice.md`: it currently calls the NIP-07 publish path
   directly, bypassing the store's signer branch, and the failure is only `console.error`'d — so
   it silently does nothing for nsec users. Since MLS chat requires nsec login, this bug blocks
   every chat user from actually switching servers, not an edge case.
@@ -1723,7 +1725,7 @@ server still lands in our storage too.
 - Any user may nominate a server — no role restriction. This was a deliberate, load-bearing
   choice: it is *why* mirroring must be mandatory rather than optional (an unrestricted
   population makes a credential-based "write directly into our bucket" design unworkable — see
-  `chat-attachments-blossom-server-choice.md`'s "routes not taken" for the elimination). Do not
+  `webrtc/docs/chat-attachments/chat-attachments-blossom-server-choice.md`'s "routes not taken" for the elimination). Do not
   narrow this to lawyer/paralegal-only without checking back — it would reopen options this
   design deliberately closed off, but that reopening is not automatic just because narrowing
   seems safer.
@@ -1736,7 +1738,7 @@ server still lands in our storage too.
 
 ## 📚 Resources
 
-- `webrtc/docs/chat-attachments-blossom-server-choice.md` — full feasibility writeup, the
+- `webrtc/docs/chat-attachments/chat-attachments-blossom-server-choice.md` — full feasibility writeup, the
   options considered and eliminated, and the pros/cons management weighed
 - Blossom BUD-03 (server lists), BUD-04 (mirror), BUD-06 (preflight): https://github.com/hzrd149/blossom
 - `hzrd149/blossom-server` config reference (what we'd point a nominating user at)
@@ -1780,7 +1782,7 @@ every direction between our two apps and that the protections we claim actually 
   engines, real relays, real server, assert byte-identical plaintext. Live-network, so not part
   of `npm test`.
 - The reload test is the one most likely to regress: this codebase has already shipped and fixed
-  a history-disappears-on-reload bug (`webrtc/docs/persistence-explained.txt`).
+  a history-disappears-on-reload bug (`webrtc/docs/chat/persistence-explained.txt`).
 - **Known gap to state explicitly in the review, not to fix here:** MLS has no multi-device
   support, so one account signed into both apps at once will break chat generally. Needs its own
   spike against Marmot's `features/multi-device.md`.
@@ -1798,8 +1800,8 @@ every direction between our two apps and that the protections we claim actually 
 
 ## 📚 Resources
 
-- `webrtc/docs/mls-chat-architecture.md` §3 (known gaps)
-- `webrtc/docs/mil-online-storage-architecture.md` (house storage design; Problem B)
+- `webrtc/docs/chat/mls-chat-architecture.md` §3 (known gaps)
+- `webrtc/docs/storage/mil-online-storage-architecture.md` (house storage design; Problem B)
 - Marmot multi-device: https://github.com/marmot-protocol/marmot/blob/master/features/multi-device.md
 ```
 
@@ -1824,7 +1826,7 @@ every direction between our two apps and that the protections we claim actually 
    `.env.example` still defaults to `websocket`). Log in as a client and a lawyer, send an
    image and a PDF each way. Then the reload test that matters: hard-refresh both and confirm
    attachments still render from the IndexedDB snapshot — the persistence bug class this
-   codebase already hit once (`webrtc/docs/persistence-explained.txt`).
+   codebase already hit once (`webrtc/docs/chat/persistence-explained.txt`).
 6. **Fetch fallback (corrected — this used to describe a multi-server BUD-03 list, which M2
    explicitly does not use for chat):** the actual fallback is two-tier — try the `imeta` tag's
    `url` first, then fall back to `{CHAT_BLOSSOM_URL}/{sha256}`. Test by pointing an `imeta`
