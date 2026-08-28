@@ -13,6 +13,7 @@ import DeleteIcon from "@mui/icons-material/Delete";
 import GavelIcon from "@mui/icons-material/Gavel";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { lastActiveLabel } from "./lastActive";
+import { HostPageHeader, Pager } from "../hostChrome";
 
 interface LawyerApplication {
   user_id: number;
@@ -66,36 +67,6 @@ const LEGACY_NAME = "Unnamed legacy record";
 const LEGACY_FEEDBACK = "Legacy record — imported before AI screening";
 /** Ivory table-head text on `brand.thead`, matching the sidebar's treatment. */
 const IVORY = "#F7EDE4";
-
-function PagerButton({
-  label, ariaLabel, active = false, disabled = false, onClick,
-}: {
-  label: string;
-  ariaLabel: string;
-  active?: boolean;
-  disabled?: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <IconButton
-      aria-label={ariaLabel}
-      aria-current={active ? "page" : undefined}
-      disabled={disabled}
-      onClick={onClick}
-      sx={{
-        width: 28, height: 28, borderRadius: "8px", fontSize: "0.7rem",
-        border: "1px solid",
-        borderColor: active ? "primary.main" : "divider",
-        bgcolor: active ? "primary.main" : "background.paper",
-        color: active ? "primary.contrastText" : "text.primary",
-        "&.Mui-disabled": { opacity: 0.45 },
-        "&:hover": { bgcolor: active ? "primary.dark" : "action.hover" },
-      }}
-    >
-      {label}
-    </IconButton>
-  );
-}
 
 const FILTER_CONFIG = [
   { key: "all"      as StatusFilter, label: "All",      paletteKey: "primary"  },
@@ -347,30 +318,15 @@ function PendingLawyersList() {
 
   return (
     <Box>
-      {/* Compact single-baseline header: title, inline eyebrow, right-aligned counts. */}
-      <Box
-        sx={{
-          display: "flex", alignItems: "baseline", justifyContent: "space-between",
-          flexWrap: "wrap", gap: 1.5, mb: 2.5,
-        }}
-      >
-        <Box sx={{ display: "flex", alignItems: "baseline", gap: 1.5, minWidth: 0 }}>
-          <Typography variant="h1" sx={{ fontSize: "1.65rem", fontWeight: 400 }}>
-            Lawyer applications
+      <HostPageHeader
+        title="Lawyer applications"
+        eyebrow="Verification queue"
+        right={
+          <Typography sx={{ fontSize: "0.72rem", color: "text.secondary", whiteSpace: "nowrap" }}>
+            {counts.pending} pending · {counts.approved} approved · {counts.rejected} rejected
           </Typography>
-          <Typography
-            sx={{
-              fontSize: "0.55rem", letterSpacing: "0.18em", textTransform: "uppercase",
-              color: "text.secondary", whiteSpace: "nowrap",
-            }}
-          >
-            Verification queue
-          </Typography>
-        </Box>
-        <Typography sx={{ fontSize: "0.72rem", color: "text.secondary", whiteSpace: "nowrap" }}>
-          {counts.pending} pending · {counts.approved} approved · {counts.rejected} rejected
-        </Typography>
-      </Box>
+        }
+      />
 
       <LawyerCleanupToggle />
 
@@ -672,31 +628,7 @@ function PendingLawyersList() {
             <Typography sx={{ fontSize: "0.66rem", color: "text.secondary" }}>
               {rangeStart}–{rangeEnd} of {visible.length}
             </Typography>
-            {pageCount > 1 && (
-              <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-                <PagerButton
-                  label="‹"
-                  ariaLabel="Previous page"
-                  disabled={page === 0}
-                  onClick={() => setPage((p) => Math.max(0, p - 1))}
-                />
-                {Array.from({ length: pageCount }).map((_, i) => (
-                  <PagerButton
-                    key={i}
-                    label={String(i + 1)}
-                    ariaLabel={`Page ${i + 1}`}
-                    active={i === page}
-                    onClick={() => setPage(i)}
-                  />
-                ))}
-                <PagerButton
-                  label="›"
-                  ariaLabel="Next page"
-                  disabled={page >= pageCount - 1}
-                  onClick={() => setPage((p) => Math.min(pageCount - 1, p + 1))}
-                />
-              </Box>
-            )}
+            <Pager page={page} pageCount={pageCount} onChange={setPage} />
           </Box>
         </Paper>
       )}

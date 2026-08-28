@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  Box, Button, Card, Chip, CircularProgress, Stack, Typography,
+  Box, Button, Card, CircularProgress, Stack, Typography,
 } from "@mui/material";
 import api, { extractApiError, extractApiErrorCode } from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
+import { SectionRule, SoftChip } from "../hostChrome";
 
 /** One approved Paralegal, from the account-admin roster. */
 interface AccountRosterItem {
@@ -91,35 +92,59 @@ function AccountRosterPanel() {
   }, [fetchRoster, setAccountActive]);
 
   return (
-    <Card sx={{ p: 2, mt: 3 }}>
-      <Typography variant="h6" sx={{ mb: 0.5 }}>Paralegals</Typography>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+    <Box sx={{ maxWidth: 1180 }}>
+      <SectionRule label="Paralegals" />
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
         Deactivating signs the account out and blocks login while keeping every record intact.
         Deletion is permanent and is refused for any account with activity history.
       </Typography>
+
       {loading && <CircularProgress size={20} />}
       {!loading && roster.length === 0 && (
         <Typography variant="body2" color="text.secondary">No approved Paralegals.</Typography>
       )}
-      <Stack spacing={1}>
+
+      <Stack spacing={1.25}>
         {roster.map((r) => (
-          <Box
+          <Card
             key={r.npub}
+            elevation={0}
             sx={{
               display: "flex", alignItems: "center", justifyContent: "space-between",
-              border: "1px solid", borderColor: "divider", borderRadius: 1, p: 1.5,
+              flexWrap: "wrap", gap: 1.5,
+              border: "1px solid", borderColor: "divider", borderRadius: 2, p: 2,
             }}
           >
-            <Box>
-              <Typography variant="body2" sx={{ fontWeight: 600 }}>{r.full_name ?? "(no name)"}</Typography>
-              <Typography variant="caption" color="text.secondary" sx={{ fontFamily: "monospace" }}>{r.npub}</Typography>
-              <Chip size="small" label={PERSONA_LABEL[r.persona]} sx={{ ml: 1 }} />
-              {r.department && <Chip size="small" label={r.department} sx={{ ml: 1 }} />}
-              {r.deactivated_at && <Chip size="small" color="warning" label="Deactivated" sx={{ ml: 1 }} />}
+            <Box sx={{ minWidth: 0, flex: 1 }}>
+              <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap", mb: 0.5 }}>
+                <Typography
+                  sx={{ fontFamily: '"Cormorant Garamond", Georgia, serif', fontSize: "1.05rem" }}
+                >
+                  {r.full_name ?? "(no name)"}
+                </Typography>
+                <SoftChip label={PERSONA_LABEL[r.persona]} tone="sage" />
+                {r.department && <SoftChip label={r.department} />}
+                {r.deactivated_at && <SoftChip label="Deactivated" tone="caution" />}
+              </Box>
+              <Typography
+                title={r.npub}
+                sx={{
+                  fontSize: "0.66rem", color: "text.secondary",
+                  fontVariantNumeric: "tabular-nums", wordBreak: "break-all",
+                }}
+              >
+                {r.npub}
+              </Typography>
             </Box>
-            <Stack direction="row" spacing={1}>
+
+            <Stack direction="row" spacing={1} sx={{ flexShrink: 0 }}>
               {r.deactivated_at ? (
-                <Button size="small" variant="contained" onClick={() => setAccountActive(r.npub, true)}>
+                <Button
+                  size="small"
+                  variant="contained"
+                  onClick={() => setAccountActive(r.npub, true)}
+                  sx={{ textTransform: "uppercase", fontSize: "0.62rem", letterSpacing: "0.08em" }}
+                >
                   Reactivate
                 </Button>
               ) : (
@@ -128,23 +153,27 @@ function AccountRosterPanel() {
                   variant="outlined"
                   color="warning"
                   onClick={() => setAccountActive(r.npub, false)}
+                  sx={{ textTransform: "uppercase", fontSize: "0.62rem", letterSpacing: "0.08em" }}
                 >
                   Deactivate
                 </Button>
               )}
               <Button
                 size="small"
-                variant="text"
-                color="error"
+                variant="outlined"
                 onClick={() => deleteAccount(r.npub)}
+                sx={{
+                  textTransform: "uppercase", fontSize: "0.62rem", letterSpacing: "0.08em",
+                  color: "text.secondary", borderColor: "divider",
+                }}
               >
                 Delete
               </Button>
             </Stack>
-          </Box>
+          </Card>
         ))}
       </Stack>
-    </Card>
+    </Box>
   );
 }
 

@@ -6,6 +6,7 @@ import AppCalendar from "../../Calendar/AppCalendar";
 import EventDetailModal from "../../Calendar/EventDetailModal";
 import { detectUserCountry, toRealUtcDate } from "../../Calendar/timezone";
 import { useHolidays } from "../../Calendar/useHolidays";
+import { HostPageHeader } from "../../SuperAdmin/hostChrome";
 import { fetchLawyerResources } from "./lawyerResources";
 import { fetchParalegalResources } from "./paralegalResources";
 import {
@@ -717,34 +718,20 @@ const AdminCalendarShell: React.FC<{ myUserId: number | null; scopes: Scope[]; t
 
   return (
     <Box sx={{ minWidth: 0 }}>
-      <Box
-        sx={{
-          display: "flex", alignItems: "baseline", justifyContent: "space-between",
-          flexWrap: "wrap", gap: 1.5, mb: 1.5,
-        }}
-      >
-        <Box sx={{ display: "flex", alignItems: "baseline", gap: 1.5, minWidth: 0 }}>
-          <Typography variant="h1" sx={{ fontSize: "1.65rem", fontWeight: 400 }}>
-            {title}
-          </Typography>
+      <HostPageHeader
+        title={title}
+        eyebrow="Deadlines"
+        right={
           <Typography
             sx={{
-              fontSize: "0.55rem", letterSpacing: "0.18em", textTransform: "uppercase",
-              color: "text.secondary", whiteSpace: "nowrap",
+              fontFamily: '"Cormorant Garamond", Georgia, serif',
+              fontSize: "1.2rem", color: "text.primary", whiteSpace: "nowrap",
             }}
           >
-            Deadlines
+            {periodLabel(range, active.period)}
           </Typography>
-        </Box>
-        <Typography
-          sx={{
-            fontFamily: '"Cormorant Garamond", Georgia, serif',
-            fontSize: "1.2rem", color: "text.primary", whiteSpace: "nowrap",
-          }}
-        >
-          {periodLabel(range, active.period)}
-        </Typography>
-      </Box>
+        }
+      />
 
       {scopes.length > 1 && (
         <Box sx={{ ...controlRowSx, justifyContent: "space-between", mb: 1 }}>

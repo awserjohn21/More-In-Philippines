@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import {
   Alert, Box, Button, Card, Chip, CircularProgress, MenuItem, Select,
-  Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography,
+  Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography,
 } from "@mui/material";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
+import { HostPageHeader, Pager, SectionRule } from "../hostChrome";
 
 interface InviteItem {
   id: number;
@@ -24,10 +25,13 @@ const STATUS_COLOR: Record<string, "default" | "success" | "warning" | "error"> 
   revoked: "error",
 };
 
+/** Six rows a page, matching the applications queue. */
+const PAGE_SIZE = 6;
+
 /**
- * Super Admin ("Host") account provisioning: create Tech Admin / Paralegal invites and
- * hand the generated link to the new hire out-of-band. The raw token is shown here once,
- * embedded in the link, and is never retrievable again afterward.
+ * Super Admin ("Host") account provisioning: create a Paralegal invite and hand the
+ * generated link to the new hire out-of-band. The raw token is shown here once, embedded in
+ * the link, and is never retrievable again afterward.
  */
 function CreateInvitePage() {
   const [invitedRole, setInvitedRole] = useState("paralegal");
@@ -38,6 +42,7 @@ function CreateInvitePage() {
   const [lastLink, setLastLink] = useState<string | null>(null);
   const [invites, setInvites] = useState<InviteItem[]>([]);
   const [loadingInvites, setLoadingInvites] = useState(false);
+  const [page, setPage] = useState(0);
 
   const loadInvites = async () => {
     setLoadingInvites(true);
@@ -93,80 +98,136 @@ function CreateInvitePage() {
     showAlert("Copied to clipboard!", "success");
   };
 
-  return (
-    <Box>
-      <Typography variant="h5" sx={{ fontWeight: 700, mb: 2 }}>
-        Account Invites
-      </Typography>
+  const pageCount = Math.max(1, Math.ceil(invites.length / PAGE_SIZE));
+  const safePage = Math.min(page, pageCount - 1);
+  const pageRows = invites.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE);
+  const rangeStart = invites.length === 0 ? 0 : safePage * PAGE_SIZE + 1;
+  const rangeEnd = safePage * PAGE_SIZE + pageRows.length;
 
-      <Card sx={{ p: 3, mb: 3 }} component="form" onSubmit={handleCreate}>
-        <Stack spacing={2} sx={{ maxWidth: 420 }}>
+  return (
+    <Box sx={{ maxWidth: 1180 }}>
+      <HostPageHeader title="Account invites" eyebrow="Provisioning" inline={false} />
+
+      <Card sx={{ p: 2.5, mb: 1 }} component="form" onSubmit={handleCreate}>
+        <Box
+          sx={{
+            display: "grid",
+            gridTemplateColumns: { xs: "1fr", md: "200px 1fr 1fr auto" },
+            gap: 1.5,
+            alignItems: "start",
+          }}
+        >
           {/* Paralegal is the only invitable persona since the Tech Admin role was removed
               (issue #272 / AD-100). Kept as a Select rather than hardcoded so a future
               invite-created persona is a one-line addition here. */}
-          <Select value={invitedRole} onChange={(e) => setInvitedRole(e.target.value)} size="small">
+          <Select
+            value={invitedRole}
+            onChange={(e) => setInvitedRole(e.target.value)}
+            size="small"
+            sx={{ height: 42 }}
+          >
             <MenuItem value="paralegal">Paralegal</MenuItem>
           </Select>
-          <TextField label="Full Name" required value={fullName} onChange={(e) => setFullName(e.target.value)} />
-          <TextField label="Department (optional)" value={department} onChange={(e) => setDepartment(e.target.value)} />
-          {error && <Alert severity="error">{error}</Alert>}
+          <TextField
+            label="Full name"
+            required
+            size="small"
+            value={fullName}
+            onChange={(e) => setFullName(e.target.value)}
+            sx={{ "& .MuiInputBase-root": { height: 42 } }}
+          />
+          <TextField
+            label="Department (optional)"
+            size="small"
+            value={department}
+            onChange={(e) => setDepartment(e.target.value)}
+            sx={{ "& .MuiInputBase-root": { height: 42 } }}
+          />
           <Button
             type="submit"
             variant="contained"
             disabled={submitting}
-            startIcon={submitting ? <CircularProgress size={18} color="inherit" /> : undefined}
+            startIcon={submitting ? <CircularProgress size={16} color="inherit" /> : undefined}
+            sx={{ height: 42, textTransform: "none", px: 3, whiteSpace: "nowrap" }}
           >
-            {submitting ? "Creating…" : "Create Invite"}
+            {submitting ? "Creating…" : "Create invite"}
           </Button>
-          {lastLink && (
-            <Alert severity="success" onClick={() => copy(lastLink)} sx={{ cursor: "pointer", wordBreak: "break-all" }}>
-              {lastLink} (click to copy)
-            </Alert>
-          )}
-        </Stack>
+        </Box>
+
+        {error && <Alert severity="error" sx={{ mt: 2 }}>{error}</Alert>}
+        {lastLink && (
+          <Alert
+            severity="success"
+            onClick={() => copy(lastLink)}
+            sx={{ mt: 2, cursor: "pointer", wordBreak: "break-all" }}
+          >
+            {lastLink} (click to copy)
+          </Alert>
+        )}
       </Card>
 
-      <Typography variant="h6" sx={{ mb: 1 }}>Outstanding Invites</Typography>
+      <SectionRule
+        label="Outstanding invites"
+        right={
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+            <Typography sx={{ fontSize: "0.66rem", color: "text.secondary", whiteSpace: "nowrap" }}>
+              {rangeStart}–{rangeEnd} of {invites.length}
+            </Typography>
+            <Pager page={safePage} pageCount={pageCount} onChange={setPage} />
+          </Box>
+        }
+      />
+
       {loadingInvites ? (
         <CircularProgress size={24} />
+      ) : invites.length === 0 ? (
+        <Typography variant="body2" color="text.secondary">No invites yet.</Typography>
       ) : (
-        // Six columns of `size="small"` cells are ~192px of padding alone, so this runs
-        // well past a phone viewport. Its sibling lists (PendingLawyersList,
-        // PendingScreeningsList) already wrap theirs; this one was the outlier and pushed
-        // the whole page sideways instead of scrolling itself.
-        <TableContainer sx={{ overflowX: "auto" }}>
-        <Table size="small">
-          <TableHead>
-            <TableRow>
-              <TableCell>Role</TableCell>
-              <TableCell>Name</TableCell>
-              <TableCell>Department</TableCell>
-              <TableCell>Status</TableCell>
-              <TableCell>Expires</TableCell>
-              <TableCell>Action</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {invites.map((inv) => (
-              <TableRow key={inv.id}>
-                <TableCell>{inv.invited_role}</TableCell>
-                <TableCell>{inv.full_name}</TableCell>
-                <TableCell>{inv.department ?? "—"}</TableCell>
-                <TableCell>
-                  <Chip size="small" label={inv.status} color={STATUS_COLOR[inv.status] ?? "default"} />
-                </TableCell>
-                <TableCell>{new Date(inv.expires_at).toLocaleString()}</TableCell>
-                <TableCell>
-                  {inv.status === "pending" && (
-                    <Button size="small" color="error" onClick={() => handleRevoke(inv.id)}>
-                      Revoke
-                    </Button>
-                  )}
-                </TableCell>
+        <TableContainer component={Card} sx={{ overflowX: "auto" }}>
+          <Table size="small" sx={{ minWidth: 720 }}>
+            <TableHead>
+              <TableRow sx={{ "& th": { bgcolor: "brand.thead", borderBottom: "none", color: "#F7EDE4", fontSize: "0.55rem", letterSpacing: "0.16em", textTransform: "uppercase" } }}>
+                <TableCell>Role</TableCell>
+                <TableCell>Name</TableCell>
+                <TableCell>Department</TableCell>
+                <TableCell>Status</TableCell>
+                <TableCell>Expires</TableCell>
+                <TableCell align="right">Action</TableCell>
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+            </TableHead>
+            <TableBody>
+              {pageRows.map((inv) => (
+                <TableRow key={inv.id} sx={{ height: 48 }}>
+                  <TableCell sx={{ fontSize: "0.72rem" }}>{inv.invited_role}</TableCell>
+                  <TableCell sx={{ fontSize: "0.72rem" }}>{inv.full_name}</TableCell>
+                  <TableCell sx={{ fontSize: "0.72rem" }}>{inv.department ?? "—"}</TableCell>
+                  <TableCell>
+                    <Chip
+                      size="small"
+                      label={inv.status}
+                      color={STATUS_COLOR[inv.status] ?? "default"}
+                      variant="outlined"
+                      sx={{ fontSize: "0.58rem", height: 20, textTransform: "uppercase" }}
+                    />
+                  </TableCell>
+                  <TableCell sx={{ fontSize: "0.72rem", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
+                    {new Date(inv.expires_at).toLocaleString()}
+                  </TableCell>
+                  <TableCell align="right">
+                    {inv.status === "pending" && (
+                      <Button
+                        size="small"
+                        onClick={() => handleRevoke(inv.id)}
+                        sx={{ textTransform: "none", fontSize: "0.7rem", color: "primary.main" }}
+                      >
+                        Revoke
+                      </Button>
+                    )}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
         </TableContainer>
       )}
     </Box>
