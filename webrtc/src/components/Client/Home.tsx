@@ -57,7 +57,7 @@ export interface Consultation {
   date: string;
   time: string;
   duration: number;
-  status: 'ready' | 'upcoming' | 'completed';
+  status: 'pending_verification' | 'ready' | 'upcoming' | 'completed';
   matter?: string;
   /** Real /session/:room id — same conferencing connection the old Home.tsx used. */
   room?: string;
@@ -455,7 +455,8 @@ function LawyerCard({
 }
 
 // Status → accent color + label (ready pulses terracotta, upcoming is sage, completed is muted).
-export const STATUS_META: Record<Consultation['status'], { label: string; color: 'primary' | 'success' | 'default' }> = {
+export const STATUS_META: Record<Consultation['status'], { label: string; color: 'primary' | 'success' | 'warning' | 'default' }> = {
+  pending_verification: { label: 'Pending verification', color: 'warning' },
   ready: { label: 'Ready to join', color: 'primary' },
   upcoming: { label: 'Upcoming', color: 'success' },
   completed: { label: 'Completed', color: 'default' },
@@ -537,7 +538,7 @@ export function ConsultationCard({ consultation }: { consultation: Consultation 
           <Button
             variant="contained"
             size="small"
-            disabled={consultation.status === 'upcoming' || (consultation.status === 'ready' && !consultation.room)}
+            disabled={consultation.status === 'upcoming' || consultation.status === 'pending_verification' || (consultation.status === 'ready' && !consultation.room)}
             sx={{ textTransform: 'none', fontWeight: 600 }}
             onClick={() => {
               if (consultation.status === 'ready' && consultation.room) {
@@ -547,10 +548,16 @@ export function ConsultationCard({ consultation }: { consultation: Consultation 
           >
             {consultation.status === 'ready' && 'Join now'}
             {consultation.status === 'upcoming' && 'Not yet time'}
+            {consultation.status === 'pending_verification' && 'Awaiting confirmation'}
             {consultation.status === 'completed' && 'View summary'}
           </Button>
-          <Button variant="outlined" size="small" sx={{ textTransform: 'none' }}>
-            {consultation.status === 'completed' ? 'Receipt' : 'Reschedule'}
+          <Button
+            variant="outlined"
+            size="small"
+            sx={{ textTransform: 'none' }}
+            disabled={consultation.status === 'pending_verification'}
+          >
+            {consultation.status === 'completed' ? 'Receipt' : consultation.status === 'pending_verification' ? 'Awaiting lawyer' : 'Reschedule'}
           </Button>
         </Box>
       </CardContent>

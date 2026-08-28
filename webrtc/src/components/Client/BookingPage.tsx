@@ -573,6 +573,7 @@ export default function BookingPage() {
                 : s === 'onchain-wait' ? 'Pay in Bitcoin · On-chain'
                 : s === 'slot-unavailable' ? 'Slot no longer available'
                 : s === 'error' ? 'Something went wrong'
+                : s === 'return' ? 'Pay in Bitcoin · Confirming payment'
                 : 'Booking Confirmed'
               );
               const enteringProBono = s === 'probono-entry';
