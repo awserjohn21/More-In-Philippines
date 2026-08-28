@@ -29,6 +29,12 @@ declare module '@mui/material/styles' {
       surfaceRaise: string;
       /** Muted sage surface for pro-bono/community panels (Lawyer View Gain tab). */
       sage: string;
+      /** Deep-ink ground for the Host Dashboard sidebar (Host Dashboard brief's
+       *  --sidebar-bg). Stays dark in both modes — it is chrome, not a surface. */
+      sidebar: string;
+      /** Dark table-head ground used across the Host Dashboard's data tables
+       *  (brief's --thead-bg), one step lighter than the sidebar in light mode. */
+      thead: string;
     };
   }
   interface PaletteOptions {
@@ -50,6 +56,8 @@ declare module '@mui/material/styles' {
       surface2: string;
       surfaceRaise: string;
       sage: string;
+      sidebar: string;
+      thead: string;
     };
   }
 }
@@ -192,6 +200,8 @@ export function buildTheme(mode: ThemeMode): Theme {
             // of one solid colour mismatched against either. Also improves the text.secondary
             // AA gap over the previous solid attempt — see progress log §B5.
             sage: alpha('#5FA97F', 0.20),
+            sidebar: '#0A181D',
+            thead: '#0B181D',
           }
         : {
             desk: '#E2D2BF',       // outermost ground
@@ -202,6 +212,8 @@ export function buildTheme(mode: ThemeMode): Theme {
             surface2: '#F1E5D8',
             surfaceRaise: '#EBDCCB',
             sage: alpha('#5FA97F', 0.22),
+            sidebar: '#102D37',
+            thead: '#1A3C47',
           },
     },
 

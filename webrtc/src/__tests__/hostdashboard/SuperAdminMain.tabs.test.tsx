@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 
 import api from '../../components/Utils/apiClient';
@@ -19,10 +19,6 @@ jest.mock('../../components/Utils/apiClient', () => ({
 jest.mock('../../components/SuperAdmin/LawyerOnboarding/PendingLawyersList', () => ({
   __esModule: true,
   default: () => <div>Lawyer Onboarding pane</div>,
-}));
-jest.mock('../../components/SuperAdmin/IndigencyScreening/PendingScreeningsList', () => ({
-  __esModule: true,
-  default: () => <div>Indigency Screening pane</div>,
 }));
 jest.mock('../../components/Admin/Calendar/AdminCalendar', () => ({
   __esModule: true,
@@ -115,7 +111,7 @@ describe('SuperAdminMain tab gating', () => {
     expect(screen.getByText('My Badge')).toBeInTheDocument();
   });
 
-  it('shows an empty-state message and keeps Logout reachable when no tabs are granted', async () => {
+  it('shows an empty-state message and keeps sign-out reachable when no tabs are granted', async () => {
     mockedApi.get.mockResolvedValue({ data: { tab_keys: [] } });
 
     renderAt('/superadmin/lawyers');
@@ -123,7 +119,11 @@ describe('SuperAdminMain tab gating', () => {
     await waitFor(() => {
       expect(screen.getAllByText(/no tabs are enabled/i).length).toBeGreaterThan(0);
     });
-    expect(screen.getByText('Logout')).toBeInTheDocument();
+
+    // Sign out lives in the profile popover, so an account with nothing granted must still
+    // be able to open that popover — otherwise they are stranded in the shell.
+    fireEvent.click(screen.getByRole('button', { name: /account menu/i }));
+    expect(await screen.findByText('Sign out')).toBeInTheDocument();
   });
 
   it('shows an error state with a retry action when the fetch fails', async () => {
