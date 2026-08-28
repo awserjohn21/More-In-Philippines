@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import {
-  Alert, Box, Button, Checkbox, CircularProgress, Table, TableBody,
-  TableCell, TableHead, TableRow, Typography, Tooltip,
+  Alert, Box, Button, Card, Chip, CircularProgress, Switch, Typography, Tooltip,
 } from "@mui/material";
 import LockIcon from "@mui/icons-material/Lock";
 import api, { extractApiError } from "../../Utils/apiClient";
@@ -11,6 +10,7 @@ import {
   CONFIGURABLE_TAB_KEYS, TAB_ELIGIBILITY, TAB_META, TabKey,
 } from "../tabCatalog";
 import { AuthContextRole } from "../../Utils/AuthContext";
+import { HostPageHeader } from "../hostChrome";
 
 interface TabPermissionRow {
   role: string;
@@ -113,15 +113,29 @@ function TabPermissionsEditor() {
     );
   }
 
+  const roleCards = [
+    {
+      role: null as AuthContextRole | null,
+      label: "Host",
+      scope: "Every tab, always — cannot be revoked",
+      accent: "primary.main",
+    },
+    {
+      role: "paralegal" as AuthContextRole,
+      label: "Paralegal",
+      scope: "Client-facing screening and scheduling",
+      accent: "success.main",
+    },
+  ];
+
   return (
-    <Box>
-      <Typography variant="h5" sx={{ fontWeight: 700, mb: 2 }}>
-        Tab Permissions
-      </Typography>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+    <Box sx={{ maxWidth: 1000 }}>
+      <HostPageHeader title="Tab permissions" eyebrow="Access control" inline={false} />
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 3, mt: -2 }}>
         Grants or revokes real backend access, not just sidebar visibility. Account Invites and
-        Tab Permissions itself always stay Super Admin only.
+        Tab Permissions themselves always stay Host-only.
       </Typography>
+
       {error ? (
         <Alert
           severity="error"
@@ -135,65 +149,129 @@ function TabPermissionsEditor() {
           {error}
         </Alert>
       ) : (
-        <Table size="small">
-          <TableHead>
-            <TableRow>
-              <TableCell>Tab</TableCell>
-              <TableCell align="center">Super Admin</TableCell>
-              <TableCell align="center">Paralegal</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {CONFIGURABLE_TAB_KEYS.map((tabKey) => (
-              <TableRow key={tabKey}>
-                <TableCell>{TAB_META[tabKey].label}</TableCell>
-                <TableCell align="center">
-                  <Tooltip title="Super Admin always has access to every tab" arrow>
-                    <Typography variant="body2" color="text.secondary">
-                      Always
-                    </Typography>
-                  </Tooltip>
-                </TableCell>
-                {CONFIGURABLE_ROLES.map((role) => {
-                  const cellEligible = isEligible(tabKey, role);
-                  if (cellEligible) {
-                    return (
-                      <TableCell key={role} align="center">
-                        <Checkbox
-                          checked={!!matrix[tabKey]?.[role]}
-                          onChange={() => toggle(tabKey, role)}
-                        />
-                      </TableCell>
-                    );
-                  }
-                  return (
-                    <TableCell key={role} align="center">
-                      <Tooltip
-                        title={`${TAB_META[tabKey].label} is not available to this role. This is fixed in code, not a setting.`}
-                        arrow
+        <>
+          <Box
+            sx={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))",
+              gap: 2,
+            }}
+          >
+            {roleCards.map(({ role, label, scope, accent }) => {
+              const granted = role === null
+                ? CONFIGURABLE_TAB_KEYS.length
+                : CONFIGURABLE_TAB_KEYS.filter((t) => isEligible(t, role) && matrix[t]?.[role]).length;
+
+              return (
+                <Card
+                  key={label}
+                  elevation={0}
+                  sx={{
+                    border: "1px solid", borderColor: "divider", borderRadius: 2,
+                    borderTop: "4px solid", borderTopColor: accent, overflow: "hidden",
+                  }}
+                >
+                  <Box
+                    sx={{
+                      display: "flex", alignItems: "flex-start", justifyContent: "space-between",
+                      gap: 1, p: 2, bgcolor: "brand.surface2",
+                    }}
+                  >
+                    <Box sx={{ minWidth: 0 }}>
+                      <Typography
+                        sx={{ fontFamily: '"Cormorant Garamond", Georgia, serif', fontSize: "1.3rem" }}
                       >
-                        <Box component="span" sx={{ display: "inline-flex", alignItems: "center" }}>
-                          <Checkbox checked={false} disabled />
-                          <LockIcon fontSize="small" color="disabled" sx={{ ml: -0.5 }} />
-                        </Box>
-                      </Tooltip>
-                    </TableCell>
-                  );
-                })}
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+                        {label}
+                      </Typography>
+                      <Typography sx={{ fontSize: "0.66rem", color: "text.secondary" }}>
+                        {scope}
+                      </Typography>
+                    </Box>
+                    <Chip
+                      size="small"
+                      label={`${granted} / ${CONFIGURABLE_TAB_KEYS.length}`}
+                      variant="outlined"
+                      sx={{ flexShrink: 0, fontSize: "0.62rem", height: 22, borderColor: accent, color: accent }}
+                    />
+                  </Box>
+
+                  {CONFIGURABLE_TAB_KEYS.map((tabKey) => {
+                    const cellEligible = role !== null && isEligible(tabKey, role);
+                    const on = role === null || !!matrix[tabKey]?.[role];
+                    return (
+                      <Box
+                        key={tabKey}
+                        sx={{
+                          display: "flex", alignItems: "center", justifyContent: "space-between",
+                          gap: 1, px: 2, minHeight: 44,
+                          borderTop: "1px solid", borderColor: "divider",
+                        }}
+                      >
+                        <Typography
+                          sx={{
+                            fontSize: "0.76rem",
+                            color: on ? "text.primary" : "text.disabled",
+                          }}
+                        >
+                          {TAB_META[tabKey].label}
+                        </Typography>
+
+                        {role === null ? (
+                          <Tooltip title="The Host always has access to every tab" arrow>
+                            <Typography
+                              sx={{
+                                fontSize: "0.55rem", letterSpacing: "0.14em",
+                                textTransform: "uppercase", color: "text.secondary",
+                              }}
+                            >
+                              Always on
+                            </Typography>
+                          </Tooltip>
+                        ) : cellEligible ? (
+                          <Switch
+                            size="small"
+                            checked={!!matrix[tabKey]?.[role]}
+                            onChange={() => toggle(tabKey, role)}
+                            slotProps={{ input: { "aria-label": `${TAB_META[tabKey].label} for ${label}` } }}
+                          />
+                        ) : (
+                          <Tooltip
+                            title={`${TAB_META[tabKey].label} is not available to this role. This is fixed in code, not a setting.`}
+                            arrow
+                          >
+                            <Box component="span" sx={{ display: "inline-flex", alignItems: "center" }}>
+                              <Switch size="small" checked={false} disabled />
+                              <LockIcon fontSize="small" color="disabled" sx={{ ml: -0.5 }} />
+                            </Box>
+                          </Tooltip>
+                        )}
+                      </Box>
+                    );
+                  })}
+                </Card>
+              );
+            })}
+          </Box>
+
+          <Box sx={{ display: "flex", alignItems: "center", gap: 2, mt: 3, flexWrap: "wrap" }}>
+            <Button
+              variant="contained"
+              onClick={handleSave}
+              disabled={saving}
+              startIcon={saving ? <CircularProgress size={18} color="inherit" /> : undefined}
+              sx={{ textTransform: "none", px: 3 }}
+            >
+              {saving ? "Saving…" : "Save changes"}
+            </Button>
+            <Typography sx={{ fontSize: "0.66rem", color: "text.secondary" }}>
+              {CONFIGURABLE_ROLES.map((role) => {
+                const n = CONFIGURABLE_TAB_KEYS.filter((t) => isEligible(t, role) && matrix[t]?.[role]).length;
+                return `Paralegal has ${n} of ${CONFIGURABLE_TAB_KEYS.length} tabs`;
+              }).join(" · ")}
+            </Typography>
+          </Box>
+        </>
       )}
-      <Button
-        variant="contained"
-        sx={{ mt: 2 }}
-        onClick={handleSave}
-        disabled={saving || !!error}
-        startIcon={saving ? <CircularProgress size={18} color="inherit" /> : undefined}
-      >
-        {saving ? "Saving…" : "Save"}
-      </Button>
     </Box>
   );
 }

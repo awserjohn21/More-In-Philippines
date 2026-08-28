@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import api from '../../components/Utils/apiClient';
@@ -45,14 +45,13 @@ describe('TabPermissionsEditor', () => {
 
     render(<TabPermissionsEditor />);
 
-    await screen.findByText('Lawyer Onboarding');
-    // Scoped to the table body -- the page heading itself is literally "Tab Permissions",
-    // which would otherwise collide with the (correctly absent) row label of the same name.
-    const tableBody = within(screen.getByRole('table')).getAllByRole('row').slice(1); // drop header row
-    const rowLabels = tableBody.map((row) => within(row).getAllByRole('cell')[0].textContent);
-    expect(rowLabels).toHaveLength(CONFIGURABLE_TAB_KEYS.length);
-    expect(rowLabels).not.toContain('Account Invites');
-    expect(rowLabels).not.toContain('Tab Permissions');
+    await screen.findAllByText('Lawyer Onboarding');
+    // Two role cards (Host, Paralegal) each list every configurable tab once.
+    expect(screen.getAllByText('Lawyer Onboarding')).toHaveLength(2);
+    expect(screen.queryByText('Account Invites')).not.toBeInTheDocument();
+    // The page heading is "Tab permissions" (sentence case); a row for the tab would carry
+    // the catalog label "Tab Permissions", so this distinguishes the two.
+    expect(screen.queryByText('Tab Permissions')).not.toBeInTheDocument();
   });
 
   it('renders friendly labels, not raw tab_key/role strings', async () => {
@@ -60,22 +59,22 @@ describe('TabPermissionsEditor', () => {
 
     render(<TabPermissionsEditor />);
 
-    expect(await screen.findByText('Lawyer Onboarding')).toBeInTheDocument();
+    expect((await screen.findAllByText('Lawyer Onboarding')).length).toBeGreaterThan(0);
     expect(screen.getByText('Paralegal')).toBeInTheDocument();
+    expect(screen.getByText('Host')).toBeInTheDocument();
     expect(screen.queryByText('lawyers')).not.toBeInTheDocument();
   });
 
-  it('shows the Super Admin column as a fixed "Always" label with no checkbox', async () => {
+  it("shows the Host card as fixed \"Always on\" rows with no switch", async () => {
     mockedApi.get.mockResolvedValue({ data: seedRows() });
 
     render(<TabPermissionsEditor />);
 
-    await screen.findByText('Lawyer Onboarding');
-    const alwaysLabels = screen.getAllByText('Always');
-    expect(alwaysLabels.length).toBe(CONFIGURABLE_TAB_KEYS.length);
-    // 5 checkboxes total: 5 configurable tabs x 1 configurable role (paralegal), zero for
-    // super_admin -- Tech Admin was removed as a configurable role (issue #272 / AD-100).
-    expect(screen.getAllByRole('checkbox')).toHaveLength(CONFIGURABLE_TAB_KEYS.length);
+    await screen.findAllByText('Lawyer Onboarding');
+    expect(screen.getAllByText('Always on')).toHaveLength(CONFIGURABLE_TAB_KEYS.length);
+    // One switch per configurable tab, all on the Paralegal card -- the Host card offers
+    // none, and Tech Admin was removed as a configurable role (issue #272 / AD-100).
+    expect(screen.getAllByRole('switch')).toHaveLength(CONFIGURABLE_TAB_KEYS.length);
   });
 
   it('submits exactly the toggleable cells, none for super_admin, none for a dropped tab', async () => {
@@ -85,7 +84,7 @@ describe('TabPermissionsEditor', () => {
     });
 
     render(<TabPermissionsEditor />);
-    await screen.findByText('Lawyer Onboarding');
+    await screen.findAllByText('Lawyer Onboarding');
 
     await userEvent.click(screen.getByRole('button', { name: /save/i }));
 
@@ -105,7 +104,7 @@ describe('TabPermissionsEditor', () => {
     });
 
     render(<TabPermissionsEditor />);
-    await screen.findByText('Lawyer Onboarding');
+    await screen.findAllByText('Lawyer Onboarding');
     expect(mockedApi.get).toHaveBeenCalledTimes(1);
 
     await userEvent.click(screen.getByRole('button', { name: /save/i }));
