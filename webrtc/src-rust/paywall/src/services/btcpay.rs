@@ -20,6 +20,20 @@ pub struct BtcPayLightningInvoice {
     pub amount: String,
 }*/
 
+/// Explicit escape hatch for local dev/CI, where BTCPay (or a mock) only exists at a
+/// private address (a docker-compose service, `localhost`, a LAN IP). Comma-separated
+/// hostnames/IPs read fresh from `BTCPAY_SSRF_ALLOW_HOSTS` on every call — this must
+/// only ever be set in `.env`/`.env.test`/dev compose files, NEVER in production config,
+/// since any host listed here bypasses SSRF protection entirely for that exact host.
+fn ssrf_allow_listed_hosts() -> Vec<String> {
+    std::env::var("BTCPAY_SSRF_ALLOW_HOSTS")
+        .unwrap_or_default()
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
 /// Rejects anything that isn't a plain `http`/`https` URL pointing at a public host —
 /// call this before every outbound request built from caller-supplied input (the probe
 /// endpoints, and the LNURL raw-URL/callback paths below) so they can't be used as an
@@ -34,6 +48,17 @@ pub async fn validate_public_http_url(url: &str) -> Result<(), String> {
     }
 
     let host = parsed.host_str().ok_or("URL has no host".to_string())?;
+
+    let allow_listed = ssrf_allow_listed_hosts();
+    if allow_listed.iter().any(|h| h.eq_ignore_ascii_case(host)) {
+        tracing::warn!(
+            "SSRF check bypassed for allow-listed host '{}' (BTCPAY_SSRF_ALLOW_HOSTS) — \
+             this must never be set in production",
+            host
+        );
+        return Ok(());
+    }
+
     let port = parsed.port_or_known_default().unwrap_or(443);
 
     let ips: Vec<IpAddr> = if let Ok(ip) = host.parse::<IpAddr>() {
@@ -248,10 +273,11 @@ impl BtcPayClient {
         if !response.status().is_success() {
             let status = response.status();
             let body = response.text().await.unwrap_or_default();
-            return Err(format!(
-                "BTCPay Lightning invoice error {}: {}",
-                status, body
-            ));
+            tracing::error!(%status, %body, "BTCPay Lightning invoice creation failed");
+            return Err(
+                "BTCPay was unable to create a Lightning invoice. Please try again or contact support."
+                    .to_string(),
+            );
         }
 
         let invoice: BtcPayInvoice = response
@@ -294,7 +320,8 @@ impl BtcPayClient {
         if !response.status().is_success() {
             let status = response.status();
             let body = response.text().await.unwrap_or_default();
-            return Err(format!("BTCPay status check error {}: {}", status, body));
+            tracing::error!(%status, %body, "BTCPay Lightning status check failed");
+            return Err("BTCPay was unable to check the Lightning invoice status.".to_string());
         }
 
         let invoice: BtcPayInvoice = response
@@ -339,10 +366,11 @@ impl BtcPayClient {
         if !response.status().is_success() {
             let status = response.status();
             let body = response.text().await.unwrap_or_default();
-            return Err(format!(
-                "BTCPay pay error {} — ensure your store has a funded Lightning node. Body: {}",
-                status, body
-            ));
+            tracing::error!(%status, %body, "BTCPay Lightning payment failed");
+            return Err(
+                "BTCPay declined the Lightning payment — ensure your store has a funded Lightning node."
+                    .to_string(),
+            );
         }
 
         println!("✅ Lightning payment sent via BTCPay");
@@ -385,10 +413,11 @@ impl BtcPayClient {
         if !response.status().is_success() {
             let status = response.status();
             let body = response.text().await.unwrap_or_default();
-            return Err(format!(
-                "BTCPay on-chain invoice error {}: {}",
-                status, body
-            ));
+            tracing::error!(%status, %body, "BTCPay on-chain invoice creation failed");
+            return Err(
+                "BTCPay was unable to create an on-chain payment address. Please try again or contact support."
+                    .to_string(),
+            );
         }
 
         let invoice: BtcPayInvoice = response
@@ -428,7 +457,10 @@ impl BtcPayClient {
         if !response.status().is_success() {
             let status = response.status();
             let body = response.text().await.unwrap_or_default();
-            return Err(format!("BTCPay payment methods error {}: {}", status, body));
+            tracing::error!(%status, %body, "BTCPay payment-methods lookup failed");
+            return Err(
+                "BTCPay was unable to retrieve the on-chain payment address.".to_string(),
+            );
         }
 
         let methods: Vec<BtcPayPaymentMethod> = response
