@@ -36,9 +36,16 @@ export function createAuthedProvider(room: string, doc: Y.Doc): WebsocketProvide
   const onClose = () => {
     if (refreshing) return;
     refreshing = true;
-    void refreshAccessToken()
+    // Runs inside the socket's close callback: a throw here escapes into y-websocket's
+    // emit loop and stops the reconnect cycle, so sync would die silently on the very
+    // failure this exists to recover from.
+    void Promise.resolve()
+      .then(() => refreshAccessToken())
       .then((token) => {
         if (token) provider.url = url(token);
+      })
+      .catch(() => {
+        /* keep the last URL and let the normal retry backoff handle it */
       })
       .finally(() => {
         refreshing = false;

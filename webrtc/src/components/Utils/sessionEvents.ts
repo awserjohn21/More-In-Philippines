@@ -11,6 +11,7 @@ export type SessionEventType =
   | "session.recording_downloaded"
   | "session.recording_discarded"
   | "session.document_created"
+  | "session.document_uploaded"
   | "session.document_downloaded"
   | "session.document_presented";
 

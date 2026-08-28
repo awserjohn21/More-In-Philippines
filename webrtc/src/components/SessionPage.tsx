@@ -706,7 +706,11 @@ function SessionPage() {
             {(presentedDoc || sharedEditorOpen) && (
             <Box sx={{ flexGrow: isScreenSharing ? 1 : 2, flexShrink: 1, flexBasis: 0, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0, transition: "flex-grow 0.35s ease" }}>
               {presentedDoc ? (
-                <Box sx={{ bgcolor: PARCHMENT, color: PARCHMENT_INK, borderRadius: 2, p: 4, height: { xs: "50vh", lg: "75vh" }, overflowY: "auto" }}>
+                // Fills the stage rather than claiming a fixed slice of the viewport. The
+                // body band is already 100vh minus the 52px header and 82px control bar, so a
+                // 75vh document plus padding overflowed it on shorter screens and put a
+                // scrollbar on the band — the same bug `fillHeight` fixed for the editor.
+                <Box sx={{ bgcolor: PARCHMENT, color: PARCHMENT_INK, borderRadius: 2, p: 4, flex: 1, minHeight: 0, overflowY: "auto" }}>
                   <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1 }}>
                     <Typography variant="caption" sx={{ flex: 1, letterSpacing: "0.18em", opacity: 0.7 }}>
                       main-dev LAW · PRIVILEGED &amp; CONFIDENTIAL

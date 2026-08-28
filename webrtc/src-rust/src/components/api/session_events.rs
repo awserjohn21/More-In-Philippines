@@ -32,6 +32,7 @@ const ALLOWED_EVENTS: &[(&str, &str)] = &[
     ("session.recording_downloaded", "Room recording downloaded"),
     ("session.recording_discarded", "Room recording discarded"),
     ("session.document_created", "Session document created"),
+    ("session.document_uploaded", "Session document uploaded"),
     ("session.document_downloaded", "Session document downloaded"),
     (
         "session.document_presented",

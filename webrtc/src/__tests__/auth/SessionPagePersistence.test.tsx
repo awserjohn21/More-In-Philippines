@@ -71,6 +71,9 @@ jest.mock("../../components/Utils/apiClient", () => ({
   __esModule: true,
   default: { get: () => Promise.resolve({ data: {} }), post: () => Promise.resolve({ data: {} }) },
   extractApiError: () => "error",
+  // The docs panel holds a Yjs connection for the whole session, and that provider's
+  // close handler reaches for this. Omitting it made a socket close throw.
+  refreshAccessToken: () => Promise.resolve(null),
 }));
 
 describe("SessionPage participant name persistence", () => {

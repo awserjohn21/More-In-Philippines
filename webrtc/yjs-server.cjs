@@ -78,9 +78,23 @@ const verifyToken = (token) => {
  * "default" / "default-room" fallbacks.
  */
 const parseRoomId = (docName) => {
-  const m = /^(\d+)-\d+(?:-doc-\d+)?$/.exec(docName);
+  const m = /^(\d+)-\d+(?:-(?:doc|updoc)-\d+)?$/.exec(docName);
   return m ? m[1] : null;
 };
+
+/**
+ * Whether a non-host participant may write to this doc.
+ *
+ * Write permission is per DOCUMENT, not per connection. It was per connection, which was
+ * far too broad: the room doc `<room>-<epoch>` carries the session chat, the document list
+ * AND the co-edited shared editor, so blanket read-only silently dropped every client's
+ * chat message and every client keystroke in the shared editor.
+ *
+ * Read-only still applies where it was actually aimed — `-doc-<n>`, a lawyer-authored
+ * document body, which is exactly what `canAuthor` renders read-only in the UI.
+ * `-updoc-<n>` is a document a participant uploaded themselves, so they may write it.
+ */
+const participantMayWrite = (docName) => !/-doc-\d+$/.test(docName);
 
 // ── Authorization, delegated to the Rust policy ──────────────────────────────
 const ALLOW_TTL_MS = 60_000;
@@ -192,9 +206,21 @@ const withMessageFilter = (ws, fn) => {
 };
 
 // ── Doc eviction ─────────────────────────────────────────────────────────────
-/** How long a doc with no connections is kept before being destroyed. Long enough to
- *  survive closing the compose sheet and immediately downloading, plus any reconnect. */
-const EVICT_GRACE_MS = 5 * 60_000;
+/**
+ * How long a doc with no connections is kept before being destroyed.
+ *
+ * This is not politeness, it is the document's lifetime. No persistence provider is
+ * configured, so the in-memory doc IS the document — evicting it destroys the content.
+ *
+ * Nothing holds a connection to a session document between uses: the compose sheet is the
+ * only writer, and it disconnects on close. A five-minute grace therefore meant a document
+ * written early in a consultation was silently empty when downloaded or presented later in
+ * that same consultation. The default now spans a realistic session instead.
+ *
+ * Documents still do not survive a restart of this process, and are unreachable to the next
+ * consultation regardless, because the room's session epoch is part of every doc name.
+ */
+const EVICT_GRACE_MS = Number(process.env.YJS_EVICT_GRACE_MS ?? 8 * 60 * 60_000);
 const evictionTimers = new Map();
 
 // ── Server ───────────────────────────────────────────────────────────────────
@@ -239,7 +265,7 @@ server.on('upgrade', async (req, socket, head) => {
   }
 
   wss.handleUpgrade(req, socket, head, (ws) => {
-    if (access === 'host') {
+    if (access === 'host' || participantMayWrite(docName)) {
       setupWSConnection(ws, req, { docName });
     } else {
       withMessageFilter(ws, () => setupWSConnection(ws, req, { docName }));

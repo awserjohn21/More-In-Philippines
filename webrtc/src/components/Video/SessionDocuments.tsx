@@ -7,6 +7,7 @@ import DOMPurify from "dompurify";
 import {
   Box,
   Button,
+  CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
@@ -18,6 +19,7 @@ import {
 import { alpha } from "@mui/material/styles";
 import AddIcon from "@mui/icons-material/Add";
 import DownloadIcon from "@mui/icons-material/Download";
+import UploadFileIcon from "@mui/icons-material/UploadFile";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import CloseIcon from "@mui/icons-material/Close";
 import { showAlert, showConfirm } from "../Utils/AlertContext";
@@ -28,6 +30,10 @@ export interface SessionDocMeta {
   id: number;
   title: string;
   author: string;
+  /** `upload` bodies live under a doc name participants are allowed to write, so a client
+   *  can add a file without being able to write the lawyer's authored documents. Absent on
+   *  rows created before uploads existed, which are all authored. */
+  kind?: "authored" | "upload";
 }
 
 export interface SessionDoc {
@@ -109,10 +115,17 @@ const downloadDoc = (doc: SessionDoc) => {
  * a genuinely blank document, which previously turned every slow handshake — and, once
  * the socket is authenticated, every access denial — into a blank export.
  */
-const getDocBodyHtml = (room: string, sessionEpoch: number, docId: number): Promise<string> =>
+const bodyDocName = (room: string, sessionEpoch: number, doc: Pick<SessionDocMeta, "id" | "kind">) =>
+  `${room}-${sessionEpoch}-${doc.kind === "upload" ? "updoc" : "doc"}-${doc.id}`;
+
+const getDocBodyHtml = (
+  room: string,
+  sessionEpoch: number,
+  doc: Pick<SessionDocMeta, "id" | "kind">,
+): Promise<string> =>
   new Promise((resolve, reject) => {
     const ydoc = new Y.Doc();
-    const provider = createAuthedProvider(`${room}-${sessionEpoch}-doc-${docId}`, ydoc);
+    const provider = createAuthedProvider(bodyDocName(room, sessionEpoch, doc), ydoc);
     let settled = false;
 
     const settle = (finish: () => void) => {
@@ -141,6 +154,75 @@ const getDocBodyHtml = (room: string, sessionEpoch: number, docId: number): Prom
       settle(() => resolve(html));
     });
   });
+
+/** Uploads are held in the same CRDT as authored documents and sync to every participant,
+ *  so they are text-shaped and small by design. Anything else belongs in real storage. */
+const UPLOAD_ACCEPT = ".txt,.md,.markdown,.html,.htm";
+const MAX_UPLOAD_BYTES = 512 * 1024;
+
+/** Plain text to HTML: blank lines separate paragraphs, single newlines stay line breaks. */
+const textToHtml = (text: string) =>
+  text
+    .split(/\n{2,}/)
+    .map((block) => `<p>${escapeText(block).replace(/\n/g, "<br>")}</p>`)
+    .join("");
+
+/**
+ * Writes a body into its Yjs doc, then reads it back through a fresh connection.
+ *
+ * The read-back is the point: a provider that is destroyed before its update reaches the
+ * server loses the write silently, and the document would then sit in the list downloading
+ * as blank. Verifying against the server's own copy turns that into a visible failure.
+ */
+const writeDocBodyHtml = async (
+  room: string,
+  sessionEpoch: number,
+  doc: Pick<SessionDocMeta, "id" | "kind">,
+  html: string,
+): Promise<void> => {
+  await new Promise<void>((resolve, reject) => {
+    const ydoc = new Y.Doc();
+    const provider = createAuthedProvider(bodyDocName(room, sessionEpoch, doc), ydoc);
+    let settled = false;
+
+    const settle = (finish: () => void) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      finish();
+    };
+
+    const timer = window.setTimeout(
+      () => settle(() => { provider.destroy(); ydoc.destroy(); reject(new Error("Timed out.")); }),
+      SYNC_TIMEOUT_MS,
+    );
+
+    provider.on("sync", (isSynced: boolean) => {
+      if (!isSynced || settled) return;
+      const host = document.createElement("div");
+      const quill = new Quill(host, { modules: { toolbar: false } });
+      const binding = new QuillBinding(ydoc.getText("body"), quill);
+      // Quill owns HTML→delta the same way it owns delta→HTML on the read path; the binding
+      // turns the resulting text-change into a Yjs update.
+      quill.clipboard.dangerouslyPasteHTML(html);
+      // The update is queued on the socket, so tear-down waits a beat. If that beat is not
+      // enough the read-back below fails loudly rather than leaving a blank document.
+      window.setTimeout(() => {
+        settle(() => {
+          binding.destroy();
+          provider.destroy();
+          ydoc.destroy();
+          resolve();
+        });
+      }, 750);
+    });
+  });
+
+  const readBack = await getDocBodyHtml(room, sessionEpoch, doc);
+  if (!readBack.replace(/<[^>]*>/g, "").trim()) {
+    throw new Error("The document did not save.");
+  }
+};
 
 export default function SessionDocuments({
   userName,
@@ -180,18 +262,24 @@ export default function SessionDocuments({
     sync();
 
     return () => {
-      yArray.unobserve(sync);
-      provider.disconnect();
+      // `observeDeep` registers on a different handler list than `observe`, so the
+      // `unobserve` this used to call never detached anything: every epoch change left a
+      // live observer writing state into an unmounted component.
+      yArray.unobserveDeep(sync);
+      // `destroy`, not `disconnect`: the provider's own destroy is wrapped to drop a token
+      // subscription and a connection-close handler, and disconnecting skips both.
+      provider.destroy();
+      ydoc.destroy();
       yArrayRef.current = null;
     };
   }, [room, sessionEpoch]);
 
   // Per-document Yjs connection (opened when composing)
   useEffect(() => {
-    if (!room || composingId === null || !editorContainerRef.current) return;
+    if (!room || composing === null || !editorContainerRef.current) return;
 
     const ydoc = new Y.Doc();
-    const provider = createAuthedProvider(`${room}-${sessionEpoch}-doc-${composingId}`, ydoc);
+    const provider = createAuthedProvider(bodyDocName(room, sessionEpoch, composing.meta), ydoc);
 
     const ytext = ydoc.getText("body");
 
@@ -242,6 +330,9 @@ export default function SessionDocuments({
       provider.destroy();
       ydoc.destroy();
     };
+    // `composing.meta` is read for the doc name; `composingId` is the identity that
+    // decides whether to rebuild, so the deps stay on the id.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [room, sessionEpoch, composingId, canAuthor]);
 
   const openCompose = (doc: SessionDocMeta | "new") => {
@@ -273,12 +364,59 @@ export default function SessionDocuments({
     setComposing(null);
   };
 
+  const [uploading, setUploading] = useState(false);
+
+  /**
+   * Adds a file to the session's documents. Open to the client as well as the lawyer — a
+   * client bringing a contract or a letter to the consultation is the point of it.
+   *
+   * The body is sanitized on the way IN as well as on both ways out. An uploaded file is
+   * the one document body that did not come from our own editor, and it reaches every other
+   * participant, so it is never stored as raw markup.
+   */
+  const handleUpload = async (file: File | undefined) => {
+    if (!file || !room) return;
+    if (file.size > MAX_UPLOAD_BYTES) {
+      showAlert(`That file is too large. The limit is ${Math.round(MAX_UPLOAD_BYTES / 1024)} KB.`, "warning");
+      return;
+    }
+
+    setUploading(true);
+    try {
+      const raw = await file.text();
+      const isHtml = /\.html?$/i.test(file.name);
+      const body = DOMPurify.sanitize(isHtml ? raw : textToHtml(raw));
+      if (!body.replace(/<[^>]*>/g, "").trim()) {
+        showAlert("That file appears to be empty.", "warning");
+        return;
+      }
+
+      const meta: SessionDocMeta = {
+        id: Date.now(),
+        title: file.name.replace(/\.[^.]+$/, "").slice(0, 80) || "Uploaded document",
+        author: userName,
+        kind: "upload",
+      };
+
+      // Body first, list second: a metadata row whose body failed to write is a document
+      // that downloads blank, which is exactly the failure this ordering avoids.
+      await writeDocBodyHtml(room, sessionEpoch, meta, body);
+      yArrayRef.current?.push([meta]);
+      logSessionEvent(room, "session.document_uploaded", meta.id);
+      showAlert(`Added “${meta.title}” to the session documents.`, "success");
+    } catch {
+      showAlert("Could not add that file. Check your connection and try again.", "danger");
+    } finally {
+      setUploading(false);
+    }
+  };
+
   /** Both actions read the body on demand, so both can fail — surface it rather than
    *  exporting or presenting a blank page. */
   const handleDownload = async (doc: SessionDocMeta) => {
     if (!room) return;
     try {
-      downloadDoc({ ...doc, body: await getDocBodyHtml(room, sessionEpoch, doc.id) });
+      downloadDoc({ ...doc, body: await getDocBodyHtml(room, sessionEpoch, doc) });
       logSessionEvent(room, "session.document_downloaded", doc.id);
     } catch {
       showAlert("Could not read that document. Check your connection and try again.", "danger");
@@ -292,7 +430,7 @@ export default function SessionDocuments({
     }
     if (!room) return;
     try {
-      onPresentChange?.({ ...doc, body: await getDocBodyHtml(room, sessionEpoch, doc.id) });
+      onPresentChange?.({ ...doc, body: await getDocBodyHtml(room, sessionEpoch, doc) });
       logSessionEvent(room, "session.document_presented", doc.id);
     } catch {
       showAlert("Could not read that document. Check your connection and try again.", "danger");
@@ -363,17 +501,40 @@ export default function SessionDocuments({
         </Box>
       )}
 
-      {canAuthor && (
+      <Box sx={{ display: "flex", gap: 1, mb: 1.5 }}>
+        {canAuthor && (
+          <Button
+            fullWidth
+            variant="outlined"
+            startIcon={<AddIcon />}
+            onClick={() => openCompose("new")}
+            sx={{ textTransform: "none" }}
+          >
+            Create a document
+          </Button>
+        )}
+        {/* Deliberately not gated on `canAuthor`: uploading is open to the client too. */}
         <Button
           fullWidth
+          component="label"
           variant="outlined"
-          startIcon={<AddIcon />}
-          onClick={() => openCompose("new")}
-          sx={{ textTransform: "none", mb: 1.5 }}
+          disabled={uploading}
+          startIcon={uploading ? <CircularProgress size={16} /> : <UploadFileIcon />}
+          sx={{ textTransform: "none" }}
         >
-          Create a document
+          {uploading ? "Adding…" : "Upload a file"}
+          <input
+            type="file"
+            hidden
+            accept={UPLOAD_ACCEPT}
+            onChange={(e) => {
+              void handleUpload(e.target.files?.[0]);
+              // Lets the same file be picked again after a failure.
+              e.target.value = "";
+            }}
+          />
         </Button>
-      )}
+      </Box>
 
       {docs.length === 0 ? (
         <Typography variant="body2" color="text.secondary">

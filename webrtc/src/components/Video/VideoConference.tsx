@@ -650,6 +650,22 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // Keep spotlight ref in sync for use inside ws closure.
   useEffect(() => { spotlightPeerIdRef.current = spotlightPeerId; }, [spotlightPeerId]);
 
+  // `spotlightPeerId` is set only by screen sharing — pinning has its own `pinnedPeerId` —
+  // so it is the one source of truth for "a screen share is on the stage", local or remote.
+  //
+  // This was reported from startScreenShare/stopScreenShare instead, which told the parent
+  // about the local user's own share and nothing else. A viewer's stage therefore never
+  // rebalanced for someone else's screen: with a document also presented, the incoming
+  // share was squeezed into a third of the stage while the document kept two thirds.
+  //
+  // Held in a ref because the parent passes an inline arrow, so depending on the prop
+  // itself would re-run this on every render.
+  const onScreenShareChangeRef = useRef(onScreenShareChange);
+  useEffect(() => { onScreenShareChangeRef.current = onScreenShareChange; });
+  useEffect(() => {
+    onScreenShareChangeRef.current?.(spotlightPeerId !== null);
+  }, [spotlightPeerId]);
+
   // The parent saved or discarded the recording; nothing left to warn about on exit.
   useEffect(() => {
     hasUnsavedRecordingRef.current = false;
@@ -879,8 +895,6 @@ const VideoChat: React.FC<VideoChatProps> = ({
         from: openPeerIdRef.current,
         displayName,
       }));
-      onScreenShareChange?.(true);
-
       screenTrack.onended = () => stopScreenShare();
     } catch (err: unknown) {
       if (err instanceof Error && err.name !== "NotAllowedError") {
@@ -920,7 +934,6 @@ const VideoChat: React.FC<VideoChatProps> = ({
       room,
       from: openPeerIdRef.current,
     }));
-    onScreenShareChange?.(false);
   };
 
   /** Key for the local mic inside the recording mix, namespaced away from peer ids. */
