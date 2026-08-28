@@ -38,9 +38,7 @@ use crate::components::authentication::paralegal_auth::verify_paralegal_login;
 use crate::components::authentication::super_admin_auth::{
     require_super_admin_role, verify_super_admin_login,
 };
-use crate::components::authentication::tab_guard::{
-    require_tab_certifications, require_tab_lawyers, require_tab_schedule,
-};
+use crate::components::authentication::tab_guard::{require_tab_lawyers, require_tab_schedule};
 use crate::components::authentication::unified_auth::verify_unified_login;
 use crate::components::services::message_crypto::{self, ChatKey};
 use crate::components::structs::auth::ChallengeStore;
@@ -60,9 +58,6 @@ use crate::components::api::lawyer_cleanup_settings::{
 };
 use crate::components::api::rooms::get_room_access;
 use crate::components::api::session_events::record_session_event;
-use crate::components::api::superadmin_screening::{
-    approve_screening, get_screening, list_screenings, reject_screening,
-};
 use crate::components::api::support_tickets::create_ticket;
 use crate::components::api::tab_permissions::{
     get_my_tab_permissions, get_tab_permissions, update_tab_permissions,
@@ -595,18 +590,6 @@ async fn main() -> std::io::Result<()> {
                             .route("/{npub}/reject", web::post().to(reject_lawyer))
                             .route("/{npub}/delete", web::delete().to(delete_lawyer))
                             .route("/{npub}", web::get().to(get_detail)),
-                    )
-                    // Certificate of Indigency Screening ("Eyeball of Certifications"). Gated by
-                    // the `certifications` tab, same rationale as above.
-                    .service(
-                        // Protected routes (require a valid Bearer token, enforced by middleware)
-                        web::scope("/superadmin/screenings")
-                            .wrap(from_fn(require_tab_certifications))
-                            .wrap(from_fn(bearer_auth_middleware))
-                            .route("", web::get().to(list_screenings))
-                            .route("/{id}/approve", web::post().to(approve_screening))
-                            .route("/{id}/reject", web::post().to(reject_screening))
-                            .route("/{id}", web::get().to(get_screening)),
                     )
                     // Super Admin — Account invites (Tech Admin / Paralegal provisioning)
                     .service(

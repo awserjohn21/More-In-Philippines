@@ -279,9 +279,7 @@ async fn resolve_document_access(
     .await?
     {
         let user_id = claims.user_id;
-        let allowed = row.client_id == user_id
-            || row.lawyer_id == user_id
-            || tab_decision(Some(tab_cache), &claims.role, "certifications");
+        let allowed = row.client_id == user_id || row.lawyer_id == user_id;
         return Ok(Some((allowed, storage::document_bucket())));
     }
 
@@ -299,8 +297,8 @@ async fn resolve_document_access(
     }
 
     // Pro-bono docs: no dedicated tab_key exists for this yet, so paralegal access is a
-    // direct role check rather than `tab_decision` — unlike `certifications`/`lawyers`
-    // below, this isn't Host-toggleable via the tab permissions matrix.
+    // direct role check rather than `tab_decision` — unlike `lawyers` below, this isn't
+    // Host-toggleable via the tab permissions matrix.
     if let Some(row) = sqlx::query!(
         "SELECT lawyer_id FROM approval WHERE document1 = $1 OR document2 = $1",
         key

@@ -10,7 +10,6 @@
 use serde::{Deserialize, Serialize};
 
 pub const TAB_LAWYERS: &str = "lawyers";
-pub const TAB_CERTIFICATIONS: &str = "certifications";
 pub const TAB_SCHEDULE: &str = "schedule";
 pub const TAB_ACCOUNTS: &str = "accounts";
 pub const TAB_LOGS: &str = "logs";
@@ -22,7 +21,6 @@ pub const TAB_GITHUB_CONFIG: &str = "github_config";
 /// (role, tab_key); the set of valid keys itself is not admin-editable.
 pub const VALID_TAB_KEYS: &[&str] = &[
     TAB_LAWYERS,
-    TAB_CERTIFICATIONS,
     TAB_SCHEDULE,
     TAB_ACCOUNTS,
     TAB_LOGS,
@@ -55,7 +53,6 @@ pub const VALID_TAB_ROLES: &[&str] = &["super_admin", "paralegal"];
 /// use, not the "Host" product/UI term -- see `webrtc/docs/Change-Code-docs.md`.
 pub const TAB_ELIGIBILITY: &[(&str, &[&str])] = &[
     (TAB_LAWYERS, &["super_admin", "paralegal"]),
-    (TAB_CERTIFICATIONS, &["super_admin", "paralegal"]),
     (TAB_LOGS, &["super_admin", "paralegal"]),
     (TAB_SCHEDULE, &["super_admin", "paralegal"]),
     (TAB_BADGE, &["super_admin", "paralegal"]),

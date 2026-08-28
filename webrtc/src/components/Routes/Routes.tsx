@@ -36,7 +36,6 @@ import GainPage from '../Admin/Gain/GainPage';
 import SuperAdminMain from '../SuperAdmin/SuperAdminMain';
 import SuperAdminIndexRedirect from '../SuperAdmin/SuperAdminIndexRedirect';
 import LawyerReviewDetail from '../SuperAdmin/LawyerOnboarding/LawyerReviewDetail';
-import ScreeningReviewDetail from '../SuperAdmin/IndigencyScreening/ScreeningReviewDetail';
 import TabGuard from './TabGuard';
 import { HOST_ROUTES, TAB_ELIGIBILITY } from '../SuperAdmin/tabCatalog';
 import AcceptInvitePage from '../Auth/AcceptInvitePage';
@@ -210,16 +209,6 @@ function Main() {
             <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={[...TAB_ELIGIBILITY.lawyers]}>
               <TabGuard tabKey='lawyers'>
                 <LawyerReviewDetail />
-              </TabGuard>
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path='/superadmin/screenings/:id'
-          element={
-            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={[...TAB_ELIGIBILITY.certifications]}>
-              <TabGuard tabKey='certifications'>
-                <ScreeningReviewDetail />
               </TabGuard>
             </ProtectedRoute>
           }
@@ -424,14 +413,6 @@ function Main() {
               route access here is the outer gate, backend guards are the real boundary. */}
           <Route
             path='/superadmin/lawyers'
-            element={
-              <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "paralegal"]}>
-                <SuperAdminMain />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path='/superadmin/screenings'
             element={
               <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "paralegal"]}>
                 <SuperAdminMain />
