@@ -59,6 +59,9 @@ const toExternalUrl = (url: string) =>
 /** The reference fixes the table at six rows per page, padding short pages, so the panel
  *  height and footer position never shift between pages or filters. */
 const PAGE_SIZE = 6;
+/** Every row — real, filler and skeleton — is pinned to this so the panel is the same
+ *  height on every page. Sized for the tallest cell: the AI chip over its confidence line. */
+const ROW_HEIGHT = 68;
 const LEGACY_NAME = "Unnamed legacy record";
 const LEGACY_FEEDBACK = "Legacy record — imported before AI screening";
 /** Ivory table-head text on `brand.thead`, matching the sidebar's treatment. */
@@ -105,7 +108,7 @@ function SkeletonRows() {
   return (
     <>
       {Array.from({ length: PAGE_SIZE }).map((_, i) => (
-        <TableRow key={i} sx={{ height: 64 }}>
+        <TableRow key={i} sx={{ height: ROW_HEIGHT }}>
           <TableCell sx={{ py: 1.25 }}>
             <Box sx={{ display: "flex", alignItems: "center", gap: 1.25 }}>
               <Skeleton variant="circular" width={26} height={26} />
@@ -328,7 +331,7 @@ function PendingLawyersList() {
             key={label}
             align={label === "Action" ? "right" : "left"}
             sx={{
-              width: [undefined, 160, 118, 96][i],
+              width: [undefined, 160, 118, 116][i],
               color: IVORY,
               fontSize: "0.55rem",
               letterSpacing: "0.16em",
@@ -426,7 +429,7 @@ function PendingLawyersList() {
       {/* Desktop skeleton */}
       {!isMobile && loading && (
         <TableContainer component={Paper} elevation={0} sx={{ border: "1px solid", borderColor: "divider" }}>
-          <Table size="small" stickyHeader>
+          <Table size="small" stickyHeader sx={{ tableLayout: "fixed" }}>
             {tableHead}
             <TableBody><SkeletonRows /></TableBody>
           </Table>
@@ -528,7 +531,7 @@ function PendingLawyersList() {
       {!isMobile && !loading && visible.length > 0 && (
         <Paper elevation={0} sx={{ border: "1px solid", borderColor: "divider", overflow: "hidden" }}>
           <TableContainer>
-            <Table size="small">
+            <Table size="small" sx={{ tableLayout: "fixed" }}>
               {tableHead}
               <TableBody>
                 {pageRows.map((l) => {
@@ -538,7 +541,7 @@ function PendingLawyersList() {
                     <TableRow
                       key={l.user_id}
                       hover
-                      sx={{ bgcolor: isLegacy ? "brand.surface2" : "transparent" }}
+                      sx={{ height: ROW_HEIGHT, bgcolor: isLegacy ? "brand.surface2" : "transparent" }}
                     >
                       <TableCell sx={{ py: 1.25 }}>
                         <Box sx={{ display: "flex", alignItems: "center", gap: 1.25, minWidth: 0 }}>
@@ -636,7 +639,7 @@ function PendingLawyersList() {
                 })}
 
                 {Array.from({ length: PAGE_SIZE - pageRows.length }).map((_, i) => (
-                  <TableRow key={`filler-${i}`} aria-hidden sx={{ height: 64 }}>
+                  <TableRow key={`filler-${i}`} aria-hidden sx={{ height: ROW_HEIGHT }}>
                     <TableCell sx={{ py: 1.25 }}>
                       <Box sx={{ display: "flex", alignItems: "center", gap: 1.25 }}>
                         <Box

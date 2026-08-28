@@ -92,6 +92,26 @@ describe('PendingLawyersList pagination', () => {
     expect(document.querySelectorAll('tbody tr[aria-hidden="true"]')).toHaveLength(3);
   });
 
+  it('renders exactly six body rows on every page and filter', async () => {
+    // The panel must not resize as you page through it. Row heights are pinned in CSS
+    // (which jsdom will not compute), so the structural half of that guarantee is asserted
+    // here: the body always holds PAGE_SIZE rows, real plus filler.
+    renderList(makeLawyers(15));
+    await screen.findByText('Lawyer 1');
+
+    const bodyRowCount = () => document.querySelectorAll('tbody tr').length;
+
+    expect(bodyRowCount()).toBe(6);
+
+    for (const page of ['Page 2', 'Page 3']) {
+      fireEvent.click(screen.getByRole('button', { name: page }));
+      await waitFor(() => expect(bodyRowCount()).toBe(6));
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: /Pending/ }));
+    await waitFor(() => expect(bodyRowCount()).toBe(6));
+  });
+
   it('returns to the first page when the filter changes', async () => {
     renderList(makeLawyers(15));
     await screen.findByText('Lawyer 1');
