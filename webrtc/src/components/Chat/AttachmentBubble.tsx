@@ -32,6 +32,23 @@ type LoadState = "idle" | "loading" | "ready" | "failed" | "withdrawn";
 const FETCH_RETRY_ATTEMPTS = 3;
 const FETCH_RETRY_DELAY_MS = 1_500;
 
+/**
+ * A page reload resumes the MLS session from its IndexedDB snapshot and re-finds the existing
+ * group with this peer asynchronously (`MlsChatSocket.setup()`) -- there's a window right after
+ * reload where `decryptAttachment` throws "MLS group is not ready yet" even though the group is
+ * about to resolve on its own, no different in kind from the fetch retry above. Unlike that fetch
+ * retry this is NOT about the mirror/M8 at all -- it hits any attachment click that lands in that
+ * resume window, on either side of the conversation.
+ *
+ * This is resuming an already-known group, not a fresh handshake (no relay round-trips), but it
+ * still has to load the WASM module and decode the whole snapshot from IndexedDB first, which
+ * measured well past a flat 2s budget on a cold load -- so this backs off exponentially rather
+ * than retrying at a short fixed interval, same shape as `mirrorWithRetry`'s backoff.
+ */
+const DECRYPT_RETRY_ATTEMPTS = 6;
+const DECRYPT_RETRY_BASE_DELAY_MS = 500;
+const MLS_GROUP_NOT_READY_MESSAGE = "MLS group is not ready yet";
+
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
@@ -183,10 +200,20 @@ export function AttachmentBubble({ attachment, decryptAttachment, status, server
 				throw lastError instanceof Error ? lastError : new Error("This attachment could not be opened");
 			}
 
-			const plaintext = await decryptAttachment(attachment.imetaTagJson, ciphertext);
-			plaintextRef.current = plaintext;
+			let plaintext: Uint8Array | undefined;
+			for (let attempt = 1; attempt <= DECRYPT_RETRY_ATTEMPTS; attempt++) {
+				try {
+					plaintext = await decryptAttachment(attachment.imetaTagJson, ciphertext);
+					break;
+				} catch (e) {
+					const groupNotReady = e instanceof Error && e.message === MLS_GROUP_NOT_READY_MESSAGE;
+					if (!groupNotReady || attempt === DECRYPT_RETRY_ATTEMPTS) throw e;
+					await delay(DECRYPT_RETRY_BASE_DELAY_MS * 2 ** (attempt - 1));
+				}
+			}
+			plaintextRef.current = plaintext as Uint8Array;
 			setState("ready");
-			return plaintext;
+			return plaintextRef.current;
 		} catch (e) {
 			setState("failed");
 			setError(e instanceof Error ? e.message : "This attachment could not be opened");

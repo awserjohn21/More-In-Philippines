@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { format, isToday, isYesterday } from "date-fns";
 import {
   Box, Typography, Stack, Avatar, Chip, Button, IconButton,
-  TextField, CircularProgress, Alert, Skeleton,
+  TextField, Alert, Skeleton,
   useTheme, useMediaQuery, Tooltip, Badge,
 } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
@@ -302,7 +302,12 @@ export default function LawyerMessages() {
 
   const handleSend = () => {
     const text = replyText.trim();
-    if ((!text && pendingAttachments.length === 0) || status !== "open") return;
+    // Not "!== open": the MLS transport queues a send while the handshake is
+    // still in flight (MlsChatSocket.send()) and flushes it once the peer's
+    // key package is fresh, so blocking on "open" here would contradict the
+    // "still trying to reach the other party" banner shown below, which
+    // promises exactly that queue-and-deliver-later behavior.
+    if ((!text && pendingAttachments.length === 0) || status === "unavailable") return;
     if (attachmentPickerRef.current?.hasPending()) return;
     if (sendMessage(text, pendingAttachments.length > 0 ? pendingAttachments : undefined)) {
       setReplyText("");
@@ -774,12 +779,12 @@ export default function LawyerMessages() {
               onClick={handleSend}
               disabled={
                 (!replyText.trim() && pendingAttachments.length === 0) ||
-                status !== "open" ||
+                status === "unavailable" ||
                 (attachmentPickerRef.current?.hasPending() ?? false)
               }
               sx={{ mb: 0.25 }}
             >
-              {status === "connecting" ? <CircularProgress size={20} /> : <SendIcon />}
+              <SendIcon />
             </IconButton>
           </Stack>
         </Box>

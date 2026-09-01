@@ -332,7 +332,12 @@ export default function ClientMessages() {
   const handleSend = () => {
     const text = replyText.trim();
     // An attachment with no caption is a normal message, not an empty one.
-    if ((!text && pendingAttachments.length === 0) || status !== "open") return;
+    // Not "!== open": the MLS transport queues a send while the handshake is
+    // still in flight (MlsChatSocket.send()) and flushes it once the peer's
+    // key package is fresh, so blocking on "open" here would contradict the
+    // "still trying to reach the other party" banner shown below, which
+    // promises exactly that queue-and-deliver-later behavior.
+    if ((!text && pendingAttachments.length === 0) || status === "unavailable") return;
     // Checked here rather than in the Send button's `disabled`: reading the
     // picker's ref during render isn't reactive (mutating a ref doesn't
     // re-render), so a `disabled` that consulted it could go stale and let a
@@ -639,14 +644,14 @@ export default function ClientMessages() {
                   handleSend();
                 }
               }}
-              disabled={status !== "open"}
+              disabled={status === "unavailable"}
               multiline
               maxRows={4}
             />
             <IconButton
               color="primary"
               onClick={handleSend}
-              disabled={status !== "open" || (!replyText.trim() && pendingAttachments.length === 0)}
+              disabled={status === "unavailable" || (!replyText.trim() && pendingAttachments.length === 0)}
             >
               <SendIcon />
             </IconButton>
