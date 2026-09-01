@@ -401,7 +401,13 @@ export default function SessionDocuments({
       // Body first, list second: a metadata row whose body failed to write is a document
       // that downloads blank, which is exactly the failure this ordering avoids.
       await writeDocBodyHtml(room, sessionEpoch, meta, body);
-      yArrayRef.current?.push([meta]);
+
+      // Not optional-chained. If the room's metadata array is not connected, the body is
+      // written but nothing ever lists it — and the success toast below would claim
+      // otherwise. Fail into the catch instead of losing the file quietly.
+      const arr = yArrayRef.current;
+      if (!arr) throw new Error("The document list is not connected.");
+      arr.push([meta]);
       logSessionEvent(room, "session.document_uploaded", meta.id);
       showAlert(`Added “${meta.title}” to the session documents.`, "success");
     } catch {
