@@ -162,13 +162,13 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `052` | teammate-d-dev | `052_blob_last_accessed.sql` |
 | `053` | teammate-a-dev | `053_notifications.sql` — **claimed on #253 but not yet in any branch's tree**, so `ls db/migrations/` under-reports it |
 | `054, 055, 056` | UI/UX-Rework (room security) | `054_room_admissions.sql` (durable admit record so the knock/admit lobby survives socket auth), `055_audit_log_session_category.sql` (widens `audit_logs_category_check` with `session`), `056_room_session_epoch.sql` (`rooms.session_epoch`, so Yjs doc names become `${room}-${epoch}`) |
-| `059` | UI/UX-Rework (eligibility integration) | **Reserved 2026-09-01, file not yet created.** Backs merging the two pro-bono/indigency review paths into one lawyer queue. Exact DDL depends on a schema decision still open with the dev building the new pro-bono form — see below. Claimed ahead of the work specifically so that decision cannot be blocked on numbering. |
+| `059` | UI/UX-Rework (eligibility integration) | `059_screening_submission_form_data.sql` — adds `form_data jsonb` to `screening_submissions`. The new pro-bono form lands in this table (decided 2026-09-01), which is what keeps it in the AI worker's path and gives it a `client_id`. See below. |
 
 Next free number at the time of writing: **060**. `057` and `058` were taken on branches not
 visible from here — this claim is 059 on the user's instruction, not on a survey of #253, so
 check the issue before assuming 057/058 are what you think they are.
 
-### 059 — what it will contain, and the decision it waits on
+### 059 — the decision behind it
 
 The lawyer reviews pro-bono eligibility through **two** unrelated paths today:
 
@@ -188,10 +188,15 @@ empty. If the uploaded picture must go through AI, the submission has to land in
 `approval` also has no `client_id`, so a merged queue cannot show who submitted a pro-bono
 request until that is added or the row moves.
 
-Recommended shape, pending agreement with the pro-bono dev: extend `screening_submissions`
-with `form_data JSONB` and support for more than one document key, so the new form inherits
-`client_id` and the AI worker for free. `059` would then be that extension, plus whatever
-`approval` needs to be retired or backfilled.
+**Decided 2026-09-01: the new form writes to `screening_submissions`.** 059 adds `form_data
+jsonb` and nothing else — the uploaded file is singular, so `certificate_key` already carries
+it, and "has a form" is exactly `form_data IS NOT NULL` rather than a `kind` column that could
+disagree with the data. JSONB because the form's fields belong to the submission flow and will
+churn while it is built; freezing them into DDL would put every field revision through a
+migration and a cross-branch number claim.
+
+**Still open, deliberately not in 059**: what happens to `approval`. Retiring or backfilling it
+moves real rows and is its own decision, not a rider on a column addition.
 
 **Related, worth checking before building**: `053_notifications.sql` is claimed by teammate-a-dev
 on #253 and is not in any branch tree here. The lawyer notification bell added in `0b01f50`
