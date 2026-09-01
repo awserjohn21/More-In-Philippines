@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
+import { useNavigate, useLocation, useParams } from "react-router-dom";
 import {
   Box, Typography, Button, Divider, Alert, Avatar, Popover, Switch,
   AppBar, Toolbar, Drawer, IconButton, useTheme, useMediaQuery, Skeleton, alpha,
@@ -18,6 +18,7 @@ import { useThemeState } from "../States/ThemeState";
 import { useTabPermissionState } from "../States/TabPermissionStates";
 import { clearNamespacedAccountInfo, getActiveAuthContext, AuthContextRole } from "../Utils/AuthContext";
 import PendingLawyersList from "./LawyerOnboarding/PendingLawyersList";
+import LawyerReviewDetail from "./LawyerOnboarding/LawyerReviewDetail";
 import AdminCalendar from "../Admin/Calendar/AdminCalendar";
 import CreateInvitePage from "./Accounts/CreateInvitePage";
 import AccountRosterPanel from "./Accounts/AccountRosterPanel";
@@ -31,8 +32,16 @@ import { HostPageHeader } from "./hostChrome";
 /** Render closures for each tab's pane. Deliberately NOT part of `tabCatalog.tsx` (a leaf
  * module with no component imports) so that module can be shared with `TabPermissionsEditor`
  * and `Routes.tsx` without pulling in this whole component tree. */
+/** One applicant's review, or the queue. `/superadmin/lawyers/:npub` resolves to the
+ *  `lawyers` tab, so both live behind one renderer and the sidebar stays put across the
+ *  click — the detail used to render bare, dropping the shell entirely. */
+function LawyerOnboardingPane() {
+  const { npub } = useParams();
+  return npub ? <LawyerReviewDetail /> : <PendingLawyersList />;
+}
+
 const TAB_RENDERERS: Record<TabKey, () => React.ReactNode> = {
-  lawyers: () => <PendingLawyersList />,
+  lawyers: () => <LawyerOnboardingPane />,
   schedule: () => <AdminCalendar />,
   // Invite creation + removal/deactivation live under the same tab: both are Super-Admin-only
   // privilege-delegation actions (creating an account vs. revoking one).

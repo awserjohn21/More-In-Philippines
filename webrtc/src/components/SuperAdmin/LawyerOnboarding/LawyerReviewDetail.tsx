@@ -19,6 +19,7 @@ import ZoomOutIcon from "@mui/icons-material/ZoomOut";
 import api from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
 import { lastActiveLabel } from "./lastActive";
+import { HostPageHeader } from "../hostChrome";
 
 /** Per-clause AI compliance checklist, mirroring affidavitScreening.tsx's renderComplianceFields. */
 type ComplianceFields = Record<string, boolean | null>;
@@ -352,22 +353,22 @@ function LawyerReviewDetail() {
   const isPending = lawyer.approval_status === "pending";
 
   return (
-    <Box sx={{ maxWidth: 860, mx: "auto", px: { xs: 2, sm: 3, md: 0 }, py: { xs: 2, sm: 3, md: 4 } }}>
+    // No page padding or centring of its own: this renders inside the dashboard shell,
+    // which already supplies both. It used to render bare, hence the self-contained layout.
+    <Box sx={{ maxWidth: 860 }}>
       <Button
         startIcon={<ArrowBackIcon />}
         onClick={() => navigate("/superadmin/lawyers")}
-        sx={{ mb: 3, textTransform: "none" }}
+        sx={{ mb: 2, textTransform: "none", ml: -1 }}
       >
-        Back to list
+        Back to applications
       </Button>
 
-      {/* Header with status chip */}
-      <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mb: 3, flexWrap: "wrap" }}>
-        <Typography variant="h5" sx={{ fontWeight: "bold" }}>
-          {lawyer.full_name ?? "Unknown"}
-        </Typography>
-        {statusChip(lawyer.approval_status)}
-      </Box>
+      <HostPageHeader
+        title={lawyer.full_name ?? "Unnamed legacy record"}
+        eyebrow="Application review"
+        right={statusChip(lawyer.approval_status)}
+      />
 
       {/* Section 1 — Identity images */}
       <Grid container spacing={2} sx={{ mb: 3 }}>

@@ -35,8 +35,6 @@ import CounselPage from '../Admin/Counsel/CounselPage';
 import GainPage from '../Admin/Gain/GainPage';
 import SuperAdminMain from '../SuperAdmin/SuperAdminMain';
 import SuperAdminIndexRedirect from '../SuperAdmin/SuperAdminIndexRedirect';
-import LawyerReviewDetail from '../SuperAdmin/LawyerOnboarding/LawyerReviewDetail';
-import TabGuard from './TabGuard';
 import { HOST_ROUTES, TAB_ELIGIBILITY } from '../SuperAdmin/tabCatalog';
 import AcceptInvitePage from '../Auth/AcceptInvitePage';
 import AppTopBar, { type ClientTab } from '../Client/AppTopBar';
@@ -206,10 +204,12 @@ function Main() {
         <Route
           path='/superadmin/lawyers/:npub'
           element={
+            /* Through the shell, like the list it came from. Rendering the detail bare
+               dropped the sidebar the moment a Host clicked Review, and SuperAdminMain
+               already resolves this sub-path to the `lawyers` tab and gates it, rendering
+               its own in-shell denial panel. */
             <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={[...TAB_ELIGIBILITY.lawyers]}>
-              <TabGuard tabKey='lawyers'>
-                <LawyerReviewDetail />
-              </TabGuard>
+              <SuperAdminMain />
             </ProtectedRoute>
           }
         />
