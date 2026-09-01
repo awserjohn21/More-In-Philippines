@@ -7,10 +7,20 @@ use rusttype::{Font, Scale};
 const FONT_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/LiberationSans-Regular.ttf");
 const FONT_BOLD: &[u8] = include_bytes!("../../../assets/fonts/LiberationSans-Bold.ttf");
 
-const NAVY: Rgb<u8> = Rgb([26, 35, 126]);
-const WHITE: Rgb<u8> = Rgb([255, 255, 255]);
-const GOLD: Rgb<u8> = Rgb([255, 215, 0]);
-const LIGHT: Rgb<u8> = Rgb([176, 190, 197]);
+// The badge is generated server-side, where the MUI theme does not reach, so these mirror
+// its tokens by hand. Keep them in step with `src/theme.ts` if that palette moves.
+//
+// Was Material indigo on pure white with `#FFD700` gold — a palette from nowhere in this
+// product, which made the badge the one artifact that did not look like MIL - Online.
+
+/// Badge ground — the Host Dashboard brief's `--badge-bg`, a deeper teal than the app's ink.
+const GROUND: Rgb<u8> = Rgb([23, 65, 79]); // #17414F
+/// Primary text: theme `brand.onDark`, the ivory used on every dark surface in the app.
+const INK: Rgb<u8> = Rgb([247, 237, 228]); // #F7EDE4
+/// Borders and rules: theme `brand.goldBright`, documented as gold ON dark surfaces.
+const GOLD: Rgb<u8> = Rgb([231, 184, 79]); // #E7B84F
+/// Secondary text: the brief's dark-mode `--text-secondary`.
+const MUTED: Rgb<u8> = Rgb([157, 178, 184]); // #9DB2B8
 
 const W: u32 = 800;
 const H: u32 = 500;
@@ -65,8 +75,10 @@ fn abbrev_npub(npub: &str) -> String {
 fn label_and_accent(badge_type: &str) -> (String, Rgb<u8>) {
     match badge_type {
         "lawyer" => ("VERIFIED LAWYER".to_string(), GOLD),
-        "paralegal" => ("PARALEGAL".to_string(), Rgb([176, 190, 197])), // steel
-        "super_admin" => ("SUPER ADMIN".to_string(), Rgb([255, 179, 0])), // amber
+        // Sage and clay, matching the roles' colours in the dashboard's own permission
+        // cards — but the dark-mode variants, since this sits on a dark ground.
+        "paralegal" => ("PARALEGAL".to_string(), Rgb([95, 160, 133])), // #5FA085 sage
+        "super_admin" => ("SUPER ADMIN".to_string(), Rgb([206, 129, 99])), // #CE8163 clay
         other => (other.to_uppercase().replace('_', " "), GOLD),
     }
 }
@@ -93,8 +105,8 @@ fn label_and_accent(badge_type: &str) -> (String, Rgb<u8>) {
 // │  Auto Drafter                                    white regular 18 pt     │
 // └──────────────────────────────────────────────────────────────────────────┘
 //
-//  Background: navy #1A237E  │  Text: white #FFFFFF  │  Accents: gold #FFD700
-//  Secondary text: light grey #B0BEC5  │  Font: Liberation Sans (bundled)
+//  Ground: deep teal #17414F  │  Text: ivory #F7EDE4  │  Accents: gold #E7B84F
+//  Secondary text: #9DB2B8  │  Font: Liberation Sans (bundled)
 pub fn generate_badge_image(
     full_name: &str,
     npub: &str,
@@ -106,7 +118,7 @@ pub fn generate_badge_image(
 
     let (header, accent) = label_and_accent(badge_type);
 
-    let mut img: RgbImage = ImageBuffer::from_pixel(W, H, NAVY);
+    let mut img: RgbImage = ImageBuffer::from_pixel(W, H, GROUND);
 
     // Double gold border
     draw_hollow_rect_mut(&mut img, Rect::at(8, 8).of_size(W - 16, H - 16), GOLD);
@@ -115,7 +127,7 @@ pub fn generate_badge_image(
     // Per-role header (e.g. "VERIFIED LAWYER", "TECH ADMIN")
     draw_text_mut(
         &mut img,
-        WHITE,
+        INK,
         TEXT_X,
         60,
         Scale::uniform(52.0),
@@ -129,7 +141,7 @@ pub fn generate_badge_image(
     // Lawyer name
     draw_text_mut(
         &mut img,
-        WHITE,
+        INK,
         TEXT_X,
         160,
         Scale::uniform(38.0),
@@ -140,7 +152,7 @@ pub fn generate_badge_image(
     // Abbreviated NPub
     draw_text_mut(
         &mut img,
-        LIGHT,
+        MUTED,
         TEXT_X,
         230,
         Scale::uniform(20.0),
@@ -157,7 +169,7 @@ pub fn generate_badge_image(
     let issued_str = format!("Issued: {}", issued_at.format("%Y-%m-%d"));
     draw_text_mut(
         &mut img,
-        LIGHT,
+        MUTED,
         TEXT_X,
         270,
         Scale::uniform(20.0),
@@ -171,7 +183,7 @@ pub fn generate_badge_image(
     // Footer
     draw_text_mut(
         &mut img,
-        WHITE,
+        INK,
         50,
         420,
         Scale::uniform(18.0),
