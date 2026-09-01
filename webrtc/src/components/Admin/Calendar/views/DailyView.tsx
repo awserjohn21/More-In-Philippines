@@ -36,11 +36,11 @@ export default function DailyView({ events, date, holidays, onEventClick, onSele
         onClick={(ev) => { ev.stopPropagation(); onEventClick?.(toClickInfo(e)); }}
         sx={{
           display: "flex", alignItems: "center", gap: 1,
-          bgcolor: alpha(tone, 0.22),
+          bgcolor: alpha(tone, 0.28),
           border: "1px solid", borderColor: tone,
           borderRadius: "6px", px: 1.25, py: 0.75, mb: 0.5,
           cursor: onEventClick ? "pointer" : "default",
-          "&:hover": { bgcolor: alpha(tone, 0.32) },
+          "&:hover": { bgcolor: alpha(tone, 0.42) },
         }}
       >
         <Typography sx={{ flex: 1, fontSize: "0.76rem", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>

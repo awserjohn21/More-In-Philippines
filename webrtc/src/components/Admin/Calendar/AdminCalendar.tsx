@@ -72,12 +72,14 @@ export interface EventPalette {
 export function useEventPalette(): EventPalette {
   const theme = useTheme();
   return useMemo(() => ({
-    pending: theme.palette.action.selected,
-    inProgress: theme.palette.warning.light,
-    done: theme.palette.success.light,
-    note: theme.palette.info.light,
-    unavailable: theme.palette.error.light,
-    booked: theme.palette.warning.light,
+    pending: theme.palette.text.secondary,
+    inProgress: theme.palette.warning.main,
+    done: theme.palette.success.main,
+    note: theme.palette.info.main,
+    unavailable: theme.palette.error.main,
+    // A booking is not a warning; it was sharing amber with in-progress tasks, which made
+    // the two indistinguishable in the lawyer scope.
+    booked: theme.palette.primary.main,
   }), [theme]);
 }
 
@@ -681,6 +683,13 @@ const LawyersResourceView: React.FC<PaneProps> = ({ viewKey, date, onRange, onIt
       ) : resources.length === 0 ? (
         <Box sx={{ p: 4, textAlign: "center", color: "text.secondary" }}>No approved lawyers found</Box>
       ) : (
+        isCustomView(viewKey) ? (
+          viewKey === "weekly" ? (
+            <WeeklyView events={events} date={date} holidays={holidays} onEventClick={handleEventClick} />
+          ) : (
+            <DailyView events={events} date={date} holidays={holidays} onEventClick={handleEventClick} />
+          )
+        ) : (
         <AppCalendar
           mode="view"
           events={events}
@@ -692,6 +701,7 @@ const LawyersResourceView: React.FC<PaneProps> = ({ viewKey, date, onRange, onIt
           onVisibleRangeChange={(start, end) => { onVisibleRangeChange(start, end); onRange(start, end); }}
           onEventClick={handleEventClick}
         />
+        )
       )}
 
       {/* Read-only detail modal — no Edit/Delete: this is another lawyer's calendar. */}

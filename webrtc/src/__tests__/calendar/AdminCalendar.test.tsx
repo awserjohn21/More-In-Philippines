@@ -87,9 +87,24 @@ function makeEvent(overrides: Partial<AdminCalendarEventResponse>): AdminCalenda
   };
 }
 
+/** Desktop `matchMedia`, matching setupTests' global stub. */
+const desktopMatchMedia = (query: string) => ({
+  matches: false,
+  media: query,
+  onchange: null,
+  addListener: jest.fn(),
+  removeListener: jest.fn(),
+  addEventListener: jest.fn(),
+  removeEventListener: jest.fn(),
+  dispatchEvent: jest.fn(),
+});
+
 afterEach(() => {
   cleanup();
   jest.clearAllMocks();
+  // `clearAllMocks` clears calls, NOT implementations, so the mobile test's `matches: true`
+  // would otherwise leak into every test after it and quietly put them on the phone layout.
+  (window.matchMedia as unknown as jest.Mock).mockImplementation(desktopMatchMedia);
   lastAppCalendarProps = null;
 });
 
@@ -260,14 +275,8 @@ describe("AdminCalendar", () => {
     // setupTests stubs matchMedia to `matches: false` (desktop) for every query; this makes
     // the down("sm") query true so useMediaQuery reports a phone.
     (window.matchMedia as unknown as jest.Mock).mockImplementation((query: string) => ({
+      ...desktopMatchMedia(query),
       matches: true,
-      media: query,
-      onchange: null,
-      addListener: jest.fn(),
-      removeListener: jest.fn(),
-      addEventListener: jest.fn(),
-      removeEventListener: jest.fn(),
-      dispatchEvent: jest.fn(),
     }));
 
     activeRole = "super_admin";
@@ -294,5 +303,32 @@ describe("AdminCalendar", () => {
     // Every remaining view is still offered — this changes the default, not the set.
     expect(screen.getByText("Monthly")).toBeInTheDocument();
     expect(screen.getByText("Weekly")).toBeInTheDocument();
+  });
+
+  it("gives the Lawyers scope the same custom Weekly and Daily as every other scope", async () => {
+    // This pane is read-only (`mode="view"`) and was missed when the other two were switched
+    // to the custom views, so Lawyers alone still rendered the library's week grid.
+    activeRole = "super_admin";
+    currentUserId = 1;
+    mockFetchLawyerResources.mockResolvedValue([{ id: "5", title: "Atty. Santos" }]);
+    mockFetchAdminCalendarEvents.mockResolvedValue([]);
+
+    render(<AdminCalendar />);
+    fireEvent.click(screen.getByText("Lawyer"));
+
+    // Monthly is this scope's default and is a library view.
+    await waitFor(() => expect(lastAppCalendarProps).not.toBeNull());
+    expect(lastAppCalendarProps.initialView).toBe("dayGridMonth");
+
+    lastAppCalendarProps = null;
+    fireEvent.click(screen.getByText("Weekly"));
+    // Ours renders instead: the library calendar unmounts, and the shell's own navigation
+    // (which only exists for custom views) appears.
+    await waitFor(() => expect(screen.getByText("Today")).toBeInTheDocument());
+    expect(lastAppCalendarProps).toBeNull();
+
+    fireEvent.click(screen.getByText("Daily"));
+    await waitFor(() => expect(screen.getByText("Today")).toBeInTheDocument());
+    expect(lastAppCalendarProps).toBeNull();
   });
 });

@@ -96,11 +96,11 @@ export default function WeeklyView({ events, date, holidays, onEventClick, onSel
                     key={e.id}
                     onClick={(ev) => { ev.stopPropagation(); onEventClick?.(toClickInfo(e)); }}
                     sx={{
-                      bgcolor: alpha(tone, 0.22),
+                      bgcolor: alpha(tone, 0.28),
                       borderLeft: "3px solid", borderLeftColor: tone,
                       borderRadius: "6px", px: 1, py: 0.75,
                       cursor: onEventClick ? "pointer" : "default",
-                      "&:hover": { bgcolor: alpha(tone, 0.32) },
+                      "&:hover": { bgcolor: alpha(tone, 0.42) },
                     }}
                   >
                     {!e.allDay && (
