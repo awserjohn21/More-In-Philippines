@@ -1,3 +1,7 @@
+/* Colours come from the `--app-*` custom properties published by
+   AuthenticatedThemeProvider, because a CSS module cannot read the MUI theme and
+   nothing marks the mode on the DOM. Each has a light-mode fallback so this file is
+   still correct when rendered outside that provider. */
 /*
  * Styles for the shared calendar event-detail modal.
  *
@@ -13,7 +17,7 @@
   left: 0;
   right: 0;
   bottom: 0;
-  background: rgba(0, 0, 0, 0.5);
+  background: var(--app-scrim, rgba(0,0,0,0.5));
   display: flex;
   justify-content: center;
   align-items: center;
@@ -21,7 +25,7 @@
 }
 
 .modal {
-  background: white;
+  background: var(--app-surface, #fff);
   border-radius: 0.5rem;
   padding: 2rem;
   max-width: 28rem;
@@ -34,7 +38,7 @@
 .title {
   font-size: 1.5rem;
   font-weight: 700;
-  color: #111827;
+  color: var(--app-text, #111827);
   margin: 0 0 1rem 0;
   /* Titles are user-entered and unbounded — wrap instead of blowing out the modal width. */
   overflow-wrap: anywhere;
@@ -43,7 +47,7 @@
 .time {
   font-size: 0.875rem;
   font-weight: 600;
-  color: #2563eb;
+  color: var(--app-accent, #2563eb);
   margin-bottom: 1.25rem;
 }
 
@@ -53,13 +57,13 @@
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: #6b7280;
+  color: var(--app-text-muted, #6b7280);
   margin-bottom: 0.375rem;
 }
 
 .description {
   font-size: 0.875rem;
-  color: #374151;
+  color: var(--app-text, #374151);
   line-height: 1.6;
   margin-bottom: 1.25rem;
   /* Preserve the line breaks the user typed without allowing raw HTML. */
@@ -69,7 +73,7 @@
 
 .descriptionEmpty {
   font-size: 0.875rem;
-  color: #9ca3af;
+  color: var(--app-text-muted, #9ca3af);
   font-style: italic;
   margin-bottom: 1.25rem;
 }
@@ -79,7 +83,7 @@
   flex-direction: column;
   gap: 0.5rem;
   padding-top: 1rem;
-  border-top: 1px solid #e5e7eb;
+  border-top: 1px solid var(--app-border, #e5e7eb);
 }
 
 .metaRow {
@@ -90,12 +94,12 @@
 }
 
 .metaLabel {
-  color: #6b7280;
+  color: var(--app-text-muted, #6b7280);
   font-weight: 500;
 }
 
 .metaValue {
-  color: #111827;
+  color: var(--app-text, #111827);
   font-weight: 600;
   text-align: right;
   overflow-wrap: anywhere;
@@ -121,31 +125,31 @@
 }
 
 .closeButton {
-  background: #f3f4f6;
-  color: #374151;
-  border: 1px solid #d1d5db;
+  background: var(--app-surface-2, #f3f4f6);
+  color: var(--app-text, #374151);
+  border: 1px solid var(--app-border, #d1d5db);
 }
 
 .closeButton:hover {
-  background: #e5e7eb;
+  background: var(--app-surface-2, #e5e7eb);
 }
 
 .editButton {
-  background: #2563eb;
-  color: white;
+  background: var(--app-accent, #2563eb);
+  color: var(--app-on-accent, #fff);
 }
 
 .editButton:hover {
-  background: #1e40af;
+  background: var(--app-accent, #1e40af);
 }
 
 .deleteButton {
-  background: #dc2626;
-  color: white;
+  background: var(--app-danger, #dc2626);
+  color: var(--app-on-accent, #fff);
 }
 
 .deleteButton:hover {
-  background: #b91c1c;
+  background: var(--app-danger, #b91c1c);
 }
 
 @media (max-width: 768px) {

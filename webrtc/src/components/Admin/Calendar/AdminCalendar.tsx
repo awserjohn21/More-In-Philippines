@@ -729,62 +729,42 @@ type Scope = "mine" | "paralegals" | "lawyers";
 /** `views` is the order the segments render in (per the reference); `defaultView` is where
  *  the scope lands when you switch to it — a roster scope opens on its lanes, which is the
  *  reason to go there at all. */
-const SCOPES: Record<Scope, { label: string; views: ViewKey[]; defaultView: ViewKey; note: string; caution?: boolean }> = {
+const SCOPES: Record<Scope, { label: string; views: ViewKey[]; defaultView: ViewKey }> = {
   mine: {
     label: "My Calendar",
     views: ["monthly", "weekly", "daily"],
     defaultView: "monthly",
-    note: "Your own events, plus any task assigned to you.",
   },
   paralegals: {
     label: "Paralegal",
     views: ["monthly", "weekly", "daily"],
     defaultView: "monthly",
-    note: "Resource lanes are visible to the host only — paralegals never see this view.",
   },
   lawyers: {
     label: "Lawyer",
     views: ["monthly", "weekly", "daily"],
     defaultView: "monthly",
-    note: "Lawyers have no access to this view — resource lanes are for host eyes only.",
-    caution: true,
   },
 };
 
 /** The period label shown at the right of the page header. `end` from the calendar's
  *  `datesSet` is exclusive, so the inclusive last day is one millisecond earlier. */
-function periodLabel(
-  range: { start: Date; end: Date } | null,
-  period: "day" | "week" | "month",
-  cursor: Date,
-): string {
-  // Custom views report no visible range (they have no `datesSet`), so derive one.
-  if (!range) {
-    if (period === "day") {
-      return cursor.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
-    }
-    if (period === "month") {
-      return cursor.toLocaleDateString(undefined, { month: "long", year: "numeric" });
-    }
-    const monday = new Date(cursor);
-    monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
-    const sunday = new Date(monday);
-    sunday.setDate(sunday.getDate() + 6);
-    range = { start: monday, end: new Date(sunday.getTime() + 1) };
-  }
-  const last = new Date(range.end.getTime() - 1);
+/** The period indicator in the page header — which month, week or day is on screen. */
+function periodLabel(period: "day" | "week" | "month", cursor: Date): string {
   if (period === "day") {
-    return range.start.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+    return cursor.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
   }
   if (period === "month") {
-    // A month grid bleeds into neighbouring months, so the midpoint names the month shown.
-    const mid = new Date((range.start.getTime() + range.end.getTime()) / 2);
-    return mid.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+    return cursor.toLocaleDateString(undefined, { month: "long", year: "numeric" });
   }
-  const sameMonth = range.start.getMonth() === last.getMonth();
-  const from = range.start.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  const to = last.toLocaleDateString(undefined, sameMonth ? { day: "numeric" } : { month: "short", day: "numeric" });
-  return `${from} – ${to}, ${last.getFullYear()}`;
+  const monday = new Date(cursor);
+  monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+  const sunday = new Date(monday);
+  sunday.setDate(sunday.getDate() + 6);
+  const sameMonth = monday.getMonth() === sunday.getMonth();
+  const from = monday.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const to = sunday.toLocaleDateString(undefined, sameMonth ? { day: "numeric" } : { month: "short", day: "numeric" });
+  return `${from} – ${to}, ${sunday.getFullYear()}`;
 }
 
 /** Fixed-height control row. Both rows keep the same height for every scope, so the stage
@@ -847,7 +827,7 @@ const AdminCalendarShell: React.FC<{ myUserId: number | null; scopes: Scope[]; t
               fontSize: "1.2rem", color: "text.primary", whiteSpace: "nowrap",
             }}
           >
-            {periodLabel(isCustomView(activeViewKey) ? null : range, active.period, cursor)}
+            {periodLabel(active.period, cursor)}
           </Typography>
         }
       />
@@ -874,19 +854,6 @@ const AdminCalendarShell: React.FC<{ myUserId: number | null; scopes: Scope[]; t
               );
             })}
           </Box>
-          <Typography
-            title={config.note}
-            sx={{
-              flex: "none", maxWidth: 420, px: 1.5, py: 0.5, borderRadius: "40px",
-              fontSize: "0.66rem", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
-              border: "1px solid",
-              borderColor: config.caution ? "warning.main" : "divider",
-              bgcolor: config.caution ? "warning.light" : "brand.surface2",
-              color: config.caution ? "warning.dark" : "text.secondary",
-            }}
-          >
-            {config.note}
-          </Typography>
         </Box>
       )}
 
@@ -921,11 +888,9 @@ const AdminCalendarShell: React.FC<{ myUserId: number | null; scopes: Scope[]; t
           })}
         </Box>
 
-        {/* Our Weekly and Daily views have no toolbar of their own, so navigation lives
-            here for every view rather than in two different places depending on which one
-            is showing. */}
-        {isCustomView(activeViewKey) && (
-          <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, flexShrink: 0 }}>
+        {/* The shell owns the date for every view, custom or library, so navigation lives
+            here rather than in two different places depending on which one is showing. */}
+        <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, flexShrink: 0 }}>
             <Button
               size="small"
               aria-label="Previous period"
@@ -949,8 +914,7 @@ const AdminCalendarShell: React.FC<{ myUserId: number | null; scopes: Scope[]; t
             >
               ›
             </Button>
-          </Box>
-        )}
+        </Box>
       </Box>
 
       <Typography sx={{ minHeight: 18, fontSize: "0.66rem", color: "text.secondary", mb: 1 }}>

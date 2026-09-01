@@ -1,7 +1,7 @@
 import { Box, Typography } from "@mui/material";
 import { alpha, useTheme } from "@mui/material/styles";
 import {
-  addDays, asDate, eventsInRange, holidayOn, isSameDay, microLabelSx, startOfDay,
+  addDays, asDate, eventsInRange, holidayOn, HOLIDAY_SX, isSameDay, microLabelSx, startOfDay,
   startOfWeek, timeLabel, toClickInfo, eventTone, type CalendarViewProps,
 } from "./viewShared";
 
@@ -64,8 +64,8 @@ export default function WeeklyView({ events, date, holidays, onEventClick, onSel
               <Box
                 title={holiday.localName}
                 sx={{
+                  ...HOLIDAY_SX,
                   px: 1.25, py: 0.5,
-                  bgcolor: "brand.sage",
                   borderTop: "1px solid", borderBottom: "1px solid", borderColor: "divider",
                 }}
               >

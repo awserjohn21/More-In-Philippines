@@ -1,7 +1,7 @@
 import { Box, Typography } from "@mui/material";
 import { alpha, useTheme } from "@mui/material/styles";
 import {
-  addDays, asDate, eventsInRange, holidayOn, startOfDay, timeLabel, toClickInfo, eventTone,
+  addDays, asDate, eventsInRange, holidayOn, HOLIDAY_SX, startOfDay, timeLabel, toClickInfo, eventTone,
   type CalendarViewProps,
 } from "./viewShared";
 
@@ -67,7 +67,8 @@ export default function DailyView({ events, date, holidays, onEventClick, onSele
       {holiday && (
         <Box
           sx={{
-            px: 1.5, py: 1, bgcolor: "brand.sage",
+            ...HOLIDAY_SX,
+            px: 1.5, py: 1,
             borderBottom: "1px solid", borderColor: "divider",
           }}
         >

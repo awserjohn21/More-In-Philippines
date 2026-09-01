@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Outlet } from "react-router-dom";
 import { ThemeProvider, CssBaseline } from "@mui/material";
 import { useThemeState } from "../States/ThemeState";
@@ -19,8 +20,32 @@ import { lightTheme, darkTheme } from "../../theme";
  */
 export default function AuthenticatedThemeProvider() {
   const mode = useThemeState((state) => state.mode);
+  const theme = mode === "dark" ? darkTheme : lightTheme;
+
+  // CSS modules cannot read the MUI theme, and nothing marks the mode on the DOM, so every
+  // `.module.css` in the app was pinned to its light-mode colours — a white modal with dark
+  // text sitting on a dark app. Publishing the palette as custom properties on :root lets
+  // those files follow the theme without each one growing a JS-set wrapper.
+  useEffect(() => {
+    const root = document.documentElement;
+    const vars: Record<string, string> = {
+      "--app-surface": theme.palette.background.paper,
+      "--app-surface-2": theme.palette.brand.surface2,
+      "--app-bg": theme.palette.background.default,
+      "--app-text": theme.palette.text.primary,
+      "--app-text-muted": theme.palette.text.secondary,
+      "--app-border": theme.palette.divider,
+      "--app-accent": theme.palette.primary.main,
+      "--app-on-accent": theme.palette.primary.contrastText,
+      "--app-danger": theme.palette.error.main,
+      // The scrim sits over the page in both modes, so it deepens rather than inverting.
+      "--app-scrim": mode === "dark" ? "rgba(0,0,0,0.7)" : "rgba(0,0,0,0.5)",
+    };
+    for (const [k, v] of Object.entries(vars)) root.style.setProperty(k, v);
+  }, [theme, mode]);
+
   return (
-    <ThemeProvider theme={mode === "dark" ? darkTheme : lightTheme}>
+    <ThemeProvider theme={theme}>
       <CssBaseline />
       <Outlet />
     </ThemeProvider>

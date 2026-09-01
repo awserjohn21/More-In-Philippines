@@ -81,6 +81,17 @@ export function toClickInfo(e: AppCalendarEvent): AppCalendarEventClickInfo {
   };
 }
 
+/**
+ * Holidays are not events and must not look like one. Every event fill is now a solid
+ * palette hue (warning/success/info/error/primary), so the holiday band takes the brand's
+ * gold — used nowhere else in the calendar — over a raised surface.
+ */
+export const HOLIDAY_SX = {
+  bgcolor: "brand.surfaceRaise",
+  borderLeft: "3px solid",
+  borderLeftColor: "brand.gold",
+} as const;
+
 /** `YYYY-MM-DD` in LOCAL time. `toISOString` would shift the date across the day boundary
  *  for anyone behind UTC, which is how a holiday lands on the wrong day. */
 export const dateKey = (d: Date) =>
