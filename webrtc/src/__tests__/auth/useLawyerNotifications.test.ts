@@ -1,0 +1,116 @@
+import { renderHook, waitFor } from '@testing-library/react';
+
+import api from '../../components/Utils/apiClient';
+import { useLawyerNotifications } from '../../components/Admin/useLawyerNotifications';
+
+jest.mock('../../components/Utils/apiClient', () => ({
+  __esModule: true,
+  default: { get: jest.fn() },
+}));
+
+const mockedGet = (api as unknown as { get: jest.Mock }).get;
+
+/** Routes each endpoint to its own payload, so a test can fail one independently. */
+function respond(bookings: unknown, approvals: unknown) {
+  mockedGet.mockImplementation((url: string) => {
+    if (url.includes('lawyer_bookings')) {
+      return bookings instanceof Error ? Promise.reject(bookings) : Promise.resolve({ data: bookings });
+    }
+    return approvals instanceof Error ? Promise.reject(approvals) : Promise.resolve({ data: approvals });
+  });
+}
+
+const booking = (over: Record<string, unknown> = {}) => ({
+  id: 1,
+  start_time: '2026-08-19T10:00:00Z',
+  status: 'booked',
+  reason: 'Land dispute',
+  attorney_confirmed: false,
+  ...over,
+});
+
+describe('useLawyerNotifications', () => {
+  beforeEach(() => mockedGet.mockReset());
+
+  it('surfaces a booking the lawyer has not yet accepted or declined', async () => {
+    respond([booking()], []);
+
+    const { result } = renderHook(() => useLawyerNotifications());
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.total).toBe(1);
+    expect(result.current.bookings).toBe(1);
+    expect(result.current.items[0]).toMatchObject({ kind: 'booking', href: '/admin/bookings' });
+    expect(result.current.items[0].detail).toContain('Land dispute');
+  });
+
+  it('ignores bookings that are already decided or no longer booked', async () => {
+    // A confirmed booking is history, not a decision; a cancelled one is neither.
+    respond(
+      [
+        booking({ id: 1, attorney_confirmed: true }),
+        booking({ id: 2, status: 'cancelled' }),
+        booking({ id: 3 }),
+      ],
+      []
+    );
+
+    const { result } = renderHook(() => useLawyerNotifications());
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.total).toBe(1);
+    expect(result.current.items[0].id).toBe('booking-3');
+  });
+
+  it('surfaces an undecided pro bono request and ignores settled ones', async () => {
+    respond([], [
+      { id: 7, status: 'pending', created_at: '2026-08-18T09:00:00Z' },
+      { id: 8, status: 'approved', created_at: '2026-08-17T09:00:00Z' },
+      { id: 9, status: 'rejected', created_at: '2026-08-16T09:00:00Z' },
+    ]);
+
+    const { result } = renderHook(() => useLawyerNotifications());
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.proBono).toBe(1);
+    expect(result.current.items[0]).toMatchObject({ kind: 'pro_bono', href: '/admin/approvals' });
+  });
+
+  it('accepts the wrapped `{ approvals: [...] }` shape as well as a bare array', async () => {
+    respond([], { approvals: [{ id: 7, status: 'pending', created_at: null }] });
+
+    const { result } = renderHook(() => useLawyerNotifications());
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.proBono).toBe(1);
+  });
+
+  it('keeps one source when the other fails, rather than blanking both', async () => {
+    respond([booking()], new Error('approvals down'));
+
+    const { result } = renderHook(() => useLawyerNotifications());
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.bookings).toBe(1);
+    expect(result.current.proBono).toBe(0);
+  });
+
+  it('orders newest first and sorts undated items last', async () => {
+    respond(
+      [booking({ id: 1, start_time: '2026-08-10T10:00:00Z' })],
+      [
+        { id: 7, status: 'pending', created_at: '2026-08-20T09:00:00Z' },
+        { id: 8, status: 'pending', created_at: null },
+      ]
+    );
+
+    const { result } = renderHook(() => useLawyerNotifications());
+
+    await waitFor(() => expect(result.current.total).toBe(3));
+    expect(result.current.items.map((i) => i.id)).toEqual([
+      'approval-7', // 20 Aug
+      'booking-1',  // 10 Aug
+      'approval-8', // undated
+    ]);
+  });
+});

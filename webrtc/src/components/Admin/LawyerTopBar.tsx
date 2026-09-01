@@ -39,6 +39,7 @@ import api from '../Utils/apiClient';
 import { convertToHex, fetchMetadata } from '../Utils/NostrUtilsGlobal';
 import { showAlert } from '../Utils/AlertContext';
 import { useThemeState } from '../States/ThemeState';
+import { useLawyerNotifications } from './useLawyerNotifications';
 import { useLoginState, useTokenState } from '../States/AuthStates';
 import { clearNamespacedAccountInfo } from '../Utils/AuthContext';
 import { clearChatCache } from '../Utils/chatCache';
@@ -117,7 +118,9 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
   const [notifAnchor, setNotifAnchor] = useState<HTMLElement | null>(null);
   const [avatarAnchor, setAvatarAnchor] = useState<HTMLElement | null>(null);
   const [displayName, setDisplayName] = useState('');
-  const [pendingApprovals, setPendingApprovals] = useState(0);
+  // One source for the bell and both badges — the bar used to poll approvals on its own,
+  // which could disagree with the Requests rail about what was outstanding.
+  const notifications = useLawyerNotifications();
   const { unread: unreadMessages, clearUnread } = useUnreadMessages('lawyer_unread_messages');
   const mode = useThemeState((s) => s.mode);
   const toggleMode = useThemeState((s) => s.toggleMode);
@@ -160,23 +163,6 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
       }
     })();
     return () => { mounted = false; };
-  }, []);
-
-  useEffect(() => {
-    let mounted = true;
-    const fetchPendingApprovals = async () => {
-      try {
-        const resp = await api.get('/db_api/approvals');
-        const list = Array.isArray(resp.data) ? resp.data : resp.data?.approvals || [];
-        const count = list.filter((a: { status?: string }) => a.status !== 'approved' && a.status !== 'rejected').length;
-        if (mounted) setPendingApprovals(count);
-      } catch (err) {
-        console.warn('Could not fetch approvals count', err);
-      }
-    };
-    fetchPendingApprovals();
-    const interval = setInterval(fetchPendingApprovals, 30000);
-    return () => { mounted = false; clearInterval(interval); };
   }, []);
 
   const handleLogout = async () => {
@@ -298,7 +284,7 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
                 onClick={() => navigate('/admin/approvals')}
                 aria-label="Approvals"
               >
-                <Badge badgeContent={pendingApprovals > 0 ? pendingApprovals : null} color="error">
+                <Badge badgeContent={notifications.proBono > 0 ? notifications.proBono : null} color="error">
                   <FactCheckOutlinedIcon sx={{ fontSize: 20 }} />
                 </Badge>
               </IconButton>
@@ -316,7 +302,7 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
             sx={{ color: 'brand.onDark', border: '1px solid rgba(255,255,255,0.2)', borderRadius: '10px' }}
             onClick={(e) => setNotifAnchor(e.currentTarget)}
           >
-            <Badge badgeContent={0} color="primary" invisible>
+            <Badge badgeContent={notifications.total} color="error" invisible={notifications.total === 0}>
               <NotificationsOutlinedIcon sx={{ fontSize: 20 }} />
             </Badge>
           </IconButton>
@@ -353,9 +339,44 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
           <Box sx={{ px: 2, py: 1.75, borderBottom: '1px solid', borderColor: 'divider' }}>
             <Typography variant="h6" sx={{ fontWeight: 500 }}>Activity</Typography>
           </Box>
-          <Box sx={{ p: 4, textAlign: 'center' }}>
-            <Typography variant="caption" color="text.secondary">No activity yet.</Typography>
-          </Box>
+          {notifications.total === 0 ? (
+            <Box sx={{ p: 4, textAlign: 'center' }}>
+              <Typography variant="caption" color="text.secondary">
+                {notifications.loading ? 'Checking…' : 'Nothing needs your decision.'}
+              </Typography>
+            </Box>
+          ) : (
+            notifications.items.map((n) => (
+              <Box
+                key={n.id}
+                onClick={() => { setNotifAnchor(null); navigate(n.href); }}
+                sx={{
+                  display: 'flex', gap: 1.25, px: 2, py: 1.5, cursor: 'pointer',
+                  minHeight: { xs: 56, md: 0 },
+                  borderBottom: '1px solid', borderColor: 'divider',
+                  '&:hover': { bgcolor: 'action.hover' },
+                }}
+              >
+                <Box
+                  sx={{
+                    width: 8, height: 8, borderRadius: '50%', mt: 0.9, flexShrink: 0,
+                    bgcolor: n.kind === 'booking' ? 'primary.main' : 'success.main',
+                  }}
+                />
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography variant="body2" sx={{ fontWeight: 600 }}>{n.title}</Typography>
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                    {n.detail}
+                  </Typography>
+                  {n.at && (
+                    <Typography variant="caption" color="text.disabled">
+                      {n.at.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+                    </Typography>
+                  )}
+                </Box>
+              </Box>
+            ))
+          )}
         </Box>
       </Popover>
 
