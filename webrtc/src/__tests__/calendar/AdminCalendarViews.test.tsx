@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 
 import WeeklyView from '../../components/Admin/Calendar/views/WeeklyView';
 import DailyView from '../../components/Admin/Calendar/views/DailyView';
-import { VIEWS, isCustomView, stepDate } from '../../components/Admin/Calendar/views/viewCatalog';
+import { VIEWS, isCustomView, periodRange, stepDate } from '../../components/Admin/Calendar/views/viewCatalog';
 import type { AppCalendarEvent } from '../../components/Calendar/calendarTypes';
 import type { PublicHoliday } from '../../components/Calendar/holidays';
 
@@ -52,6 +52,23 @@ describe('Admin Calendar custom views', () => {
       expect(isCustomView('daily')).toBe(true);
       // Monthly stays on the library, which also carries its drag-to-select.
       expect(isCustomView('monthly')).toBe(false);
+    });
+
+    it('derives the UTC span a view covers, so a count can be scoped to it', () => {
+      // Without this the shell fell back to every event loaded while still labelling the
+      // number "this week".
+      const day = periodRange('day', WEDNESDAY);
+      expect(day.start.toISOString()).toBe('2026-08-19T00:00:00.000Z');
+      expect(day.end.toISOString()).toBe('2026-08-20T00:00:00.000Z');
+
+      // Monday-first, matching the Weekly columns.
+      const week = periodRange('week', WEDNESDAY);
+      expect(week.start.toISOString()).toBe('2026-08-17T00:00:00.000Z');
+      expect(week.end.toISOString()).toBe('2026-08-24T00:00:00.000Z');
+
+      const month = periodRange('month', WEDNESDAY);
+      expect(month.start.toISOString()).toBe('2026-08-01T00:00:00.000Z');
+      expect(month.end.toISOString()).toBe('2026-09-01T00:00:00.000Z');
     });
 
     it('clamps a month step instead of overflowing past the target month', () => {

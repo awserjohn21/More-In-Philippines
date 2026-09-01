@@ -8,7 +8,7 @@ import { detectUserCountry, toRealUtcDate } from "../../Calendar/timezone";
 import { useHolidays } from "../../Calendar/useHolidays";
 import { useTheme } from "@mui/material/styles";
 import { HostPageHeader } from "../../SuperAdmin/hostChrome";
-import { VIEWS, isCustomView, stepDate, type ViewKey } from "./views/viewCatalog";
+import { VIEWS, isCustomView, periodRange, stepDate, type ViewKey } from "./views/viewCatalog";
 import WeeklyView from "./views/WeeklyView";
 import DailyView from "./views/DailyView";
 import { fetchLawyerResources } from "./lawyerResources";
@@ -808,13 +808,17 @@ const AdminCalendarShell: React.FC<{ myUserId: number | null; scopes: Scope[]; t
   const onItems = useCallback((next: AppCalendarEvent[]) => setItems(next), []);
 
   const visibleCount = useMemo(() => {
-    if (!range || isCustomView(activeViewKey)) return items.length;
+    // Our views report no visible range, so derive one rather than falling back to the whole
+    // list: the label says "this week", and it used to count every event ever loaded.
+    const span = isCustomView(activeViewKey) || !range
+      ? periodRange(active.period, cursor)
+      : range;
     return items.filter((e) => {
       const s = new Date(e.start).getTime();
       const en = e.end ? new Date(e.end).getTime() : s;
-      return en >= range.start.getTime() && s < range.end.getTime();
+      return en > span.start.getTime() && s < span.end.getTime();
     }).length;
-  }, [items, range, activeViewKey]);
+  }, [items, range, activeViewKey, active.period, cursor]);
 
   const paneProps = { viewKey: activeViewKey, date: cursor, onRange, onItems };
 
@@ -921,9 +925,7 @@ const AdminCalendarShell: React.FC<{ myUserId: number | null; scopes: Scope[]; t
       </Box>
 
       <Typography sx={{ minHeight: 18, fontSize: "0.66rem", color: "text.secondary", mb: 1 }}>
-        {range
-          ? `${visibleCount} item${visibleCount === 1 ? "" : "s"} this ${active.period}, scoped to ${config.label}.`
-          : ""}
+        {`${visibleCount} item${visibleCount === 1 ? "" : "s"} this ${active.period}, scoped to ${config.label}.`}
       </Typography>
 
       {/* One fixed stage for every view and scope, so nothing below it moves. */}

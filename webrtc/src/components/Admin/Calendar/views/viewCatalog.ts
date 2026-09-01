@@ -55,3 +55,32 @@ export function stepDate(date: Date, period: "day" | "week" | "month", direction
   next.setUTCDate(Math.min(day, lastDay));
   return next;
 }
+
+/**
+ * The UTC half-open range a view covers, derived from the cursor.
+ *
+ * The library reports its own visible range through `datesSet`, but our views cannot — so
+ * the shell needs this to count what is actually on screen. Without it the count fell back
+ * to every event loaded while the label still said "this week".
+ */
+export function periodRange(period: "day" | "week" | "month", cursor: Date): { start: Date; end: Date } {
+  const start = new Date(cursor);
+  start.setUTCHours(0, 0, 0, 0);
+
+  if (period === "day") {
+    const end = new Date(start);
+    end.setUTCDate(end.getUTCDate() + 1);
+    return { start, end };
+  }
+  if (period === "week") {
+    // Monday-first, matching the Weekly view's columns.
+    start.setUTCDate(start.getUTCDate() - ((start.getUTCDay() + 6) % 7));
+    const end = new Date(start);
+    end.setUTCDate(end.getUTCDate() + 7);
+    return { start, end };
+  }
+  start.setUTCDate(1);
+  const end = new Date(start);
+  end.setUTCMonth(end.getUTCMonth() + 1);
+  return { start, end };
+}
