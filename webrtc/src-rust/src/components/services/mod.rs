@@ -5,6 +5,7 @@ pub mod approval_cache;
 pub mod audit_log;
 pub mod badge_generator;
 pub mod badge_issuance;
+pub mod badge_request;
 pub mod challenge_sweeper;
 pub mod github_issue;
 pub mod github_issue_outbox;
