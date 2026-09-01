@@ -65,6 +65,9 @@ const PUBLISH_RELAY_TIMEOUT_MS = 4_500;
  * relay filter.
  */
 const STALE_WELCOME_MAX_AGE_S = 24 * 60 * 60;
+/** How often the inbox re-logs its relay connection status while open — see
+ * the recurring `logConnectionStatus` call in `openInbox`. */
+const CONNECTION_STATUS_LOG_INTERVAL_MS = 5 * 60_000;
 
 /** The slice of SimplePool this module uses — lets tests inject a fake relay. */
 export interface RelayPool {
@@ -77,10 +80,23 @@ export interface RelayPool {
 }
 
 let sharedPool: RelayPool | null = null;
-/** Process-wide SimplePool (default); tests pass their own {@link RelayPool}. */
+/**
+ * Process-wide SimplePool (default); tests pass their own {@link RelayPool}.
+ *
+ * `enableReconnect`/`enablePing` turn on the library's own exponential-backoff
+ * reconnection and ping/pong health-checks for every relay this pool touches
+ * — matches `nostrDmSocket.ts`'s pool (T3). Without this, a relay connection
+ * that goes idle-dead (e.g. a NAT/mobile-carrier silently dropping a long-idle
+ * WebSocket with no close frame) never gets detected or redialed: the pool
+ * still thinks it's live, subscriptions on it never fire again, and publishes
+ * against it silently hang/fail. This was the root cause of a real report — a
+ * client's backgrounded tab going silent after ~20-30min idle while the
+ * lawyer's actively-used tab kept working, because only the backgrounded
+ * side's connection ever went idle long enough to hit this.
+ */
 export function defaultPool(): RelayPool {
   if (!sharedPool) {
-    sharedPool = new SimplePool() as unknown as RelayPool;
+    sharedPool = new SimplePool({ enableReconnect: true, enablePing: true }) as unknown as RelayPool;
   }
   return sharedPool;
 }
@@ -294,7 +310,7 @@ export interface InboxHandlers {
    * callers that multiplex several groups (see mlsInboxShared.ts) use it to
    * route to the right conversation without needing a second lookup. */
   onMessage?: (
-    msg: { id: string; sender: string; content: string; tags: string[][]; createdAt: number },
+    msg: { id: string; sender: string; content: string; tags?: string[][]; createdAt: number },
     nostrGroupId: string,
   ) => void;
   onGroupJoined?: (info: { mlsGroupId: string }) => void;
@@ -336,8 +352,11 @@ export function openInbox(
       const res = await session.processMessage(JSON.stringify(e));
       console.debug("[mls] group message event processed", res.type);
       if (res.type === "message") handlers.onMessage?.(res, nostrGroupId);
-    } catch {
-      console.debug("[mls] group message event failed to process", e.id);
+    } catch (err) {
+      // console.warn so this reaches clientLogBuffer.ts's ring buffer -- a
+      // message that arrived but couldn't be decrypted is a real failure, not
+      // routine noise (unlike the "not addressed to us" gift-wrap case below).
+      console.warn("[mls] group message event failed to process", e.id, err);
       handlers.onError?.("PROCESS_FAILED");
     }
   };
@@ -405,7 +424,9 @@ export function openInbox(
             console.debug("[mls] joined group via welcome", res.mlsGroupId);
             handlers.onGroupJoined?.(res);
           } catch (err) {
-            console.debug("[mls] welcome received but joinGroup FAILED", err);
+            // console.warn so this reaches clientLogBuffer.ts's ring buffer --
+            // a welcome addressed to us that fails to join is a real error.
+            console.warn("[mls] welcome received but joinGroup FAILED", err);
             handlers.onError?.("MLS_JOIN_FAILED");
           }
         },
@@ -423,9 +444,18 @@ export function openInbox(
   // same relay, which silently looks identical to "the welcome never arrived."
   logConnectionStatus("inbox subscribed", pool);
   setTimeout(() => logConnectionStatus("inbox subscribed (+3s)", pool), 3000);
+  // Recurring, not just at open: a connection that dies hours into an idle
+  // conversation (the original motivation for this whole diagnostic) is
+  // invisible to a one-time check at startup. This is pure introspection of
+  // the pool's own bookkeeping (no network calls of its own), so it's cheap
+  // enough to run indefinitely for as long as the inbox is open.
+  const statusInterval = setInterval(() => logConnectionStatus("inbox periodic check", pool), CONNECTION_STATUS_LOG_INTERVAL_MS);
 
   return {
     refresh,
-    close: () => subs.forEach((s) => s.close()),
+    close: () => {
+      clearInterval(statusInterval);
+      subs.forEach((s) => s.close());
+    },
   };
 }

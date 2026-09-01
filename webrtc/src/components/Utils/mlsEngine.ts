@@ -42,18 +42,22 @@ export interface MlsGroup {
 
 /** A decrypted message row. `tags` (AD-101) is the Nostr tags array as JSON
  * arrays of strings, e.g. `[["imeta", "url ...", ...]]` -- empty for a plain
- * text message, non-empty when the message carries an attachment. */
+ * text message, non-empty when the message carries an attachment.
+ * Optional, not just empty: the underlying wasm JSON has been observed
+ * omitting the key entirely for a live `processMessage` result with no tags
+ * (unlike `getMessages`' history results, which do include it) -- treat
+ * this as "possibly absent" everywhere it's consumed, not "always an array". */
 export interface MlsMessage {
   id: string;
   sender: string;
   content: string;
-  tags: string[][];
+  tags?: string[][];
   createdAt: number;
 }
 
 /** Result of processing an incoming MLS event. */
 export type MlsIncoming =
-  | { type: "message"; id: string; sender: string; content: string; tags: string[][]; createdAt: number }
+  | { type: "message"; id: string; sender: string; content: string; tags?: string[][]; createdAt: number }
   | { type: "control" };
 
 export interface MlsGroupInfo {

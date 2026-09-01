@@ -81,6 +81,10 @@ export class MlsChatSocket {
    * staleness check in `ensureOwnKeyPackagePublished`. Started once the first
    * publish succeeds in `setup()`, cleared in `close()`. */
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  /** Forces an immediate key-package refresh check when the tab regains
+   * foreground — see the registration site in `setup()` for why this exists
+   * alongside the interval-based heartbeat. Cleared in `close()`. */
+  private visibilityHandler: (() => void) | null = null;
   private pending: Array<{ text: string; attachments?: ChatAttachment[] }> = [];
   /** When false (room-chat lines), never resume a prior conversation with
    * this peer and never replay its history — every join starts a genuinely
@@ -180,8 +184,29 @@ export class MlsChatSocket {
       return;
     }
     this.heartbeatTimer = setInterval(() => {
-      void ensureOwnKeyPackagePublished(nsec, this.relays);
+      log("heartbeat: refreshing own key package");
+      void ensureOwnKeyPackagePublished(nsec, this.relays)
+        .then(() => log("heartbeat: key package refresh check done"))
+        .catch((e) => log("heartbeat: key package refresh check threw:", e));
     }, KEY_PACKAGE_REFRESH_MS);
+
+    // A backgrounded tab's timers (this heartbeat included) can be throttled
+    // by the browser to well under KEY_PACKAGE_REFRESH_MS, so relying on the
+    // interval alone means a tab that was hidden for a while doesn't catch up
+    // until its next (possibly delayed) tick. Forcing a check the moment the
+    // tab is foregrounded again closes that gap immediately instead of
+    // waiting on the throttled interval. The underlying relay connection
+    // itself no longer needs a manual kick here -- `defaultPool()`'s
+    // `enableReconnect`/`enablePing` (mlsTransport.ts) already detects a dead
+    // connection and re-fires every open subscription on reconnect.
+    this.visibilityHandler = () => {
+      if (document.visibilityState !== "visible") return;
+      log("tab foregrounded -- forcing key package refresh check");
+      void ensureOwnKeyPackagePublished(nsec, this.relays)
+        .then(() => log("foreground refresh check done"))
+        .catch((e) => log("foreground refresh check threw:", e));
+    };
+    document.addEventListener("visibilitychange", this.visibilityHandler);
 
     this.sharedInbox = getSharedInbox(session, ownPubkeyHex, this.ownSk as Uint8Array, this.relays);
     // Every welcome this user's shared inbox sees is broadcast to every open
@@ -487,8 +512,16 @@ export class MlsChatSocket {
     }
   }
 
-  private toChatMessage(m: { id: string; sender: string; content: string; tags: string[][]; createdAt: number }): ChatMessage {
-    const attachments = m.tags
+  private toChatMessage(m: { id: string; sender: string; content: string; tags?: string[][]; createdAt: number }): ChatMessage {
+    // `tags` is typed as always present, but a live-arrived message from the
+    // wasm engine can hand back an object with the key omitted entirely (not
+    // even `[]`) when there are no tags -- observed crashing every plain
+    // text-only message received live (no crash from `loadHistory`'s
+    // `getMessages` results, which apparently always include the key).
+    // Default rather than assume, since the wasm JSON shape isn't ours to
+    // guarantee at this boundary.
+    const tags = m.tags ?? [];
+    const attachments = tags
       .filter((t) => t[0] === "imeta")
       .map(parseImetaTag)
       .filter((a): a is ChatAttachment => a !== null);
@@ -509,6 +542,7 @@ export class MlsChatSocket {
    */
   private publish(text: string, attachments?: ChatAttachment[]): void {
     if (!this.session || !this.groupId) {
+      log("publish no-op: socket not ready (session:", !!this.session, "groupId:", !!this.groupId, ")");
       return;
     }
     const tagsJson = attachments?.length
@@ -519,10 +553,18 @@ export class MlsChatSocket {
       .then((event) => sendGroupMessage(event, this.relays))
       .then((ok) => {
         if (!ok) {
+          // console.warn so this reaches clientLogBuffer.ts's ring buffer (and
+          // hence a support ticket) -- the console.debug `log` helper never does.
+          console.warn("[mls] message publish rejected by all relays");
           this.handlers.onError?.("PUBLISH_FAILED");
+        } else {
+          log("publish accepted");
         }
       })
-      .catch(() => this.handlers.onError?.("PUBLISH_FAILED"));
+      .catch((e) => {
+        console.warn("[mls] message publish threw:", e);
+        this.handlers.onError?.("PUBLISH_FAILED");
+      });
   }
 
   /**
@@ -580,10 +622,15 @@ export class MlsChatSocket {
   }
 
   close(): void {
+    log("closing socket");
     this.closed = true;
     if (this.heartbeatTimer) {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
+    }
+    if (this.visibilityHandler) {
+      document.removeEventListener("visibilitychange", this.visibilityHandler);
+      this.visibilityHandler = null;
     }
     this.unregisterWelcome?.();
     this.unregisterGroup?.();

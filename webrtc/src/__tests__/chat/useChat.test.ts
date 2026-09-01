@@ -146,9 +146,12 @@ describe('useChat optimistic send', () => {
     expect(result.current.messages[0].status).toBe('failed');
   });
 
-  it('marks the message failed after a timeout with no echo', () => {
+  it('marks the message failed after a timeout with no echo, once the conversation is open', () => {
     jest.useFakeTimers();
     const { result } = renderHook(() => useChat('npub1peer', 42));
+    act(() => {
+      capturedHandlers?.onOpen?.();
+    });
 
     act(() => {
       result.current.sendMessage('slow message');
@@ -160,6 +163,72 @@ describe('useChat optimistic send', () => {
     });
 
     expect(result.current.messages[0].status).toBe('failed');
+    jest.useRealTimers();
+  });
+
+  it('does not mark a message failed while still connecting, even long past the send timeout', () => {
+    // The handshake-heavy MLS transport can legitimately take far longer than
+    // SEND_TIMEOUT_MS to open (e.g. waiting for an offline peer to come back
+    // online) -- marking a message "failed" here would be a false failure that
+    // also risks a duplicate send if the user then hits retry while the
+    // transport's own internal queue is still going to deliver it anyway.
+    jest.useFakeTimers();
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+    // Deliberately no onOpen() call -- status stays "connecting".
+
+    act(() => {
+      result.current.sendMessage('sent before handshake completes');
+    });
+    expect(result.current.messages[0].status).toBe('sending');
+
+    act(() => {
+      jest.advanceTimersByTime(9_000);
+    });
+    expect(result.current.messages[0].status).toBe('sending');
+
+    // Once the conversation actually opens, the deferred timeout starts for real.
+    act(() => {
+      capturedHandlers?.onOpen?.();
+    });
+    act(() => {
+      jest.advanceTimersByTime(9_000);
+    });
+    expect(result.current.messages[0].status).toBe('failed');
+    jest.useRealTimers();
+  });
+
+  it('reconciles a message that was already marked failed, instead of showing a duplicate', () => {
+    // Defense in depth for the same scenario: even if a message did get marked
+    // failed, the real echo arriving later (e.g. the transport's own queue
+    // flushing after a delayed handshake) must reconcile it, not render as a
+    // brand-new duplicate message.
+    jest.useFakeTimers();
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+
+    act(() => {
+      result.current.sendMessage('eventually arrives');
+    });
+    act(() => {
+      capturedHandlers?.onOpen?.();
+    });
+    act(() => {
+      jest.advanceTimersByTime(9_000);
+    });
+    expect(result.current.messages[0].status).toBe('failed');
+
+    act(() => {
+      capturedHandlers?.onMessage?.({
+        id: 202,
+        conversation_id: 5,
+        sender_user_id: 7,
+        body: 'eventually arrives',
+        created_at: new Date().toISOString(),
+      });
+    });
+
+    expect(result.current.messages).toHaveLength(1);
+    expect(result.current.messages[0].id).toBe(202);
+    expect(result.current.messages[0].status).toBeUndefined();
     jest.useRealTimers();
   });
 

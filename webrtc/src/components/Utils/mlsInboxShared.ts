@@ -23,7 +23,7 @@ const log = (...args: unknown[]) => console.debug("[room-chat]", ...args);
 const short = (hex: string) => (hex.length > 10 ? `${hex.slice(0, 8)}…` : hex);
 
 export interface GroupListenerHandlers {
-  onMessage?: (msg: { id: string; sender: string; content: string; tags: string[][]; createdAt: number }) => void;
+  onMessage?: (msg: { id: string; sender: string; content: string; tags?: string[][]; createdAt: number }) => void;
   onError?: (code: string) => void;
 }
 
@@ -132,6 +132,11 @@ export function getSharedInbox(
         newEntry.welcomeListeners.forEach((l) => l.onGroupJoined?.(info));
       },
       onError: (code) => {
+        // console.warn (not just the console.debug `log` helper above) so this
+        // actually reaches clientLogBuffer.ts's ring buffer and is attachable
+        // to a support ticket -- every chat log line otherwise uses
+        // console.debug, which that buffer never captures at all.
+        console.warn(`[mls] inbox error fanned out to ${newEntry.welcomeListeners.size} welcome + ${newEntry.groupListeners.size} group listener(s): ${code}`);
         newEntry.welcomeListeners.forEach((l) => l.onError?.(code));
         newEntry.groupListeners.forEach((l) => l.onError?.(code));
       },

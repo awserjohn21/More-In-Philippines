@@ -25,6 +25,13 @@ const OPTIMISTIC_SENDER_ID = -1;
  */
 const usesNostrIdentity = () => CHAT_TRANSPORT === "nostr" || CHAT_TRANSPORT === "mls";
 
+/** Traces the hook layer between the chat UI and the transport socket —
+ * separate prefix from "[mls]"/"[room-chat]" (the socket/transport internals)
+ * so a full trace can distinguish "the UI asked for X" from "the transport
+ * did Y" when reading logs back. */
+const log = (...args: unknown[]) => console.debug("[chat]", ...args);
+const short = (npub: string | null) => (npub && npub.length > 14 ? `${npub.slice(0, 12)}…` : npub);
+
 const sortMessages = (list: ChatMessage[]) => {
 	const next = [...list];
 	next.sort((a, b) => {
@@ -86,6 +93,12 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 	const nextTempIdRef = useRef(-1);
 	const timeoutsRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 	const messagesRef = useRef<ChatMessage[]>(messages);
+	const statusRef = useRef<ChatStatus>(status);
+	/** Messages sent/retried while the conversation isn't open yet (still
+	 * handshaking) -- their fail-timeout is deferred until `onOpen` actually
+	 * fires, rather than started immediately. See the doc comment on
+	 * `scheduleTimeoutIfOpen` for why. */
+	const awaitingOpenRef = useRef<Set<string>>(new Set());
 
 	useEffect(() => {
 		peerUserIdRef.current = peerUserId;
@@ -95,15 +108,21 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 		messagesRef.current = messages;
 	}, [messages]);
 
+	useEffect(() => {
+		statusRef.current = status;
+	}, [status]);
+
 	const clearTimeoutFor = useCallback((clientId: string) => {
 		const timer = timeoutsRef.current.get(clientId);
 		if (timer) {
 			clearTimeout(timer);
 			timeoutsRef.current.delete(clientId);
 		}
+		awaitingOpenRef.current.delete(clientId);
 	}, []);
 
 	const markFailed = useCallback((clientId: string) => {
+		log(`message ${clientId} marked failed`);
 		timeoutsRef.current.delete(clientId);
 		setMessages((prev) =>
 			prev.map((m) => (m.clientId === clientId && m.status === "sending" ? { ...m, status: "failed" } : m)),
@@ -112,15 +131,54 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 
 	const scheduleTimeout = useCallback(
 		(clientId: string) => {
-			const timer = setTimeout(() => markFailed(clientId), SEND_TIMEOUT_MS);
+			const timer = setTimeout(() => {
+				log(`message ${clientId} timed out after ${SEND_TIMEOUT_MS}ms with no confirmation`);
+				markFailed(clientId);
+			}, SEND_TIMEOUT_MS);
 			timeoutsRef.current.set(clientId, timer);
 		},
 		[markFailed],
 	);
 
+	/**
+	 * `SEND_TIMEOUT_MS` (9s) means "no confirmation from an already-open
+	 * connection -- something's actually wrong." It does NOT mean "the
+	 * recipient hasn't come online yet to complete a handshake," which can
+	 * legitimately take far longer than 9s (MLS's first-ever-conversation
+	 * handshake retries indefinitely until the peer's key package is fresh,
+	 * i.e. until they log in) and isn't a failure at all.
+	 *
+	 * Starting the 9s clock unconditionally used to mark a message "failed"
+	 * -- implying the user should hit retry -- while the transport was still
+	 * correctly, quietly working underneath. That produced a real user-facing
+	 * lie: the socket's own internal send queue (`MlsChatSocket.pending`)
+	 * would flush and actually deliver the message anyway once the handshake
+	 * completed, arbitrarily long after the UI had already called it failed
+	 * -- and a manual retry in the meantime could queue a second copy,
+	 * delivering the same message twice.
+	 *
+	 * So: only start the real fail-clock once the conversation is actually
+	 * open. While still connecting, the clientId is parked in
+	 * `awaitingOpenRef` and its clock starts for real once `onOpen` fires
+	 * (see the main effect below) -- at that point a real network send is
+	 * happening and a 9s "did this actually go through" check is meaningful.
+	 */
+	const scheduleTimeoutIfOpen = useCallback(
+		(clientId: string) => {
+			if (statusRef.current === "open") {
+				scheduleTimeout(clientId);
+			} else {
+				log(`message ${clientId} sent before conversation is open (status: ${statusRef.current}) -- deferring fail-timeout until it opens`);
+				awaitingOpenRef.current.add(clientId);
+			}
+		},
+		[scheduleTimeout],
+	);
+
 	const mergeMessage = useCallback((incoming: ChatMessage) => {
 		setMessages((prev) => {
 			if (prev.some((m) => m.id === incoming.id && m.status === undefined)) {
+				log(`message ${incoming.id} already present, ignoring duplicate`);
 				return prev;
 			}
 
@@ -137,14 +195,21 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 				// attachment-only message has an empty body, so two in-flight attachment sends
 				// would otherwise collide on the first one to echo back. Text-only messages have
 				// no attachments on either side, so this reduces to the old body-only check for them.
+				//
+				// Matches "failed" too, not just "sending": a message can still be genuinely
+				// in flight underneath (e.g. MLS's internal send queue flushing once a delayed
+				// handshake finally completes) even after the UI gave up and marked it failed --
+				// reconciling here instead of treating the real arrival as a new message is what
+				// stops that from ever rendering as a duplicate.
 				const candidateIdx = prev.findIndex(
 					(m) =>
-						m.status === "sending" &&
+						(m.status === "sending" || m.status === "failed") &&
 						m.body === incoming.body &&
 						m.attachments?.[0]?.plaintextSha256 === incoming.attachments?.[0]?.plaintextSha256,
 				);
 				if (candidateIdx !== -1) {
 					const candidate = prev[candidateIdx];
+					log(`incoming message ${incoming.id} reconciles optimistic entry ${candidate.clientId}`);
 					if (candidate.clientId) {
 						clearTimeoutFor(candidate.clientId);
 					}
@@ -155,6 +220,7 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 			if (next.some((m) => m.id === incoming.id)) {
 				return next;
 			}
+			log(`message ${incoming.id} merged (mine: ${isMine})`);
 			return sortMessages([...next, incoming]);
 		});
 	}, [clearTimeoutFor]);
@@ -162,8 +228,10 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 	const retryMessage = useCallback((clientId: string) => {
 		const target = messagesRef.current.find((m) => m.clientId === clientId && m.status === "failed");
 		if (!target) {
+			log(`retry requested for ${clientId} but no matching failed message found`);
 			return false;
 		}
+		log(`retrying message ${clientId}`);
 
 		setMessages((prev) =>
 			prev.map((m) =>
@@ -171,17 +239,22 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 			),
 		);
 		clearTimeoutFor(clientId);
-		scheduleTimeout(clientId);
+		scheduleTimeoutIfOpen(clientId);
 
 		const ok = socketRef.current?.send(target.body, target.attachments) ?? false;
 		if (!ok) {
+			log(`retry of ${clientId} failed synchronously (socket rejected send)`);
 			markFailed(clientId);
 		}
 		return true;
-	}, [clearTimeoutFor, scheduleTimeout, markFailed]);
+	}, [clearTimeoutFor, scheduleTimeoutIfOpen, markFailed]);
 
 	const retryAllFailed = useCallback(() => {
-		messagesRef.current.filter((m) => m.status === "failed").forEach((m) => {
+		const failed = messagesRef.current.filter((m) => m.status === "failed");
+		if (failed.length > 0) {
+			log(`retrying ${failed.length} failed message(s)`);
+		}
+		failed.forEach((m) => {
 			if (m.clientId) {
 				retryMessage(m.clientId);
 			}
@@ -192,12 +265,14 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 		// Reset and tear down whenever the target conversation changes.
 		const timeouts = timeoutsRef.current;
 		let cancelled = false;
+		log(`effect run for peer ${short(peerNpub)} (transport: ${CHAT_TRANSPORT})`);
 		setMessages([]);
 		setError(null);
 		timeouts.forEach((timer) => clearTimeout(timer));
 		timeouts.clear();
 
 		if (!peerNpub) {
+			log("no peerNpub -- staying idle, no socket");
 			setStatus("idle");
 			socketRef.current?.close();
 			socketRef.current = null;
@@ -215,6 +290,7 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 			// silently hang at "connecting" forever.
 			const accountInfo = getNamespacedAccountInfo();
 			if (accountInfo.signerType === "nip-07" || !accountInfo.nsec) {
+				log(`unavailable: signerType=${accountInfo.signerType}, nsec present=${!!accountInfo.nsec}`);
 				setStatus("unavailable");
 				socketRef.current?.close();
 				socketRef.current = null;
@@ -225,6 +301,7 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 		if (CHAT_TRANSPORT === "mls" && !isMlsSupported()) {
 			// MLS chat needs WebAssembly (mdk-core); surface a clean "unavailable"
 			// state on browsers/WebViews without it instead of crashing on setup.
+			log("unavailable: MLS not supported in this browser/WebView");
 			setStatus("unavailable");
 			socketRef.current?.close();
 			socketRef.current = null;
@@ -239,29 +316,61 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 				if (cancelled || cached.length === 0) {
 					return;
 				}
+				log(`painting ${cached.length} cached message(s) from IndexedDB ahead of socket connect`);
 				setMessages((prev) => (prev.length === 0 ? cached : prev));
 			});
 		}
 
+		log(`constructing socket for peer ${short(peerNpub)}`);
 		setStatus("connecting");
 		const handlers: ChatSocketHandlers = {
-			onOpen: () => setStatus("open"),
-			onClose: () => setStatus("closed"),
+			onOpen: () => {
+				log(`status -> open (peer ${short(peerNpub)})`);
+				setStatus("open");
+				// Any message sent/retried while still handshaking had its
+				// fail-timeout deferred (see scheduleTimeoutIfOpen) -- now that a
+				// real connection exists, start the real clock for whichever of
+				// those are still actually pending (an echo may have already
+				// reconciled some before onOpen even fired).
+				const deferred = [...awaitingOpenRef.current];
+				awaitingOpenRef.current.clear();
+				if (deferred.length > 0) {
+					log(`conversation opened -- starting fail-timeout for ${deferred.length} message(s) sent while connecting`);
+				}
+				deferred.forEach((clientId) => {
+					if (messagesRef.current.some((m) => m.clientId === clientId && m.status === "sending")) {
+						scheduleTimeout(clientId);
+					}
+				});
+			},
+			onClose: () => {
+				log(`status -> closed (peer ${short(peerNpub)})`);
+				setStatus("closed");
+			},
 			onHistory: (history) => {
+				log(`history replayed: ${history.length} message(s)`);
 				setMessages((prev) => sortMessages([...history, ...prev.filter((m) => m.status)]));
 				if (npub) {
 					void putCachedMessages(npub, peerNpub, history);
 				}
 			},
 			onMessage: (msg) => {
+				log(`message received (id ${msg.id})`);
 				mergeMessage(msg);
 				if (npub) {
 					void putCachedMessages(npub, peerNpub, [msg]);
 				}
 			},
 			onError: (code) => {
+				log(`socket error: ${code}`);
 				setError(code);
-				if (code !== "NO_TOKEN") {
+				// MLS_HANDSHAKE_TIMEOUT is a one-time "still working on it" signal
+				// fired 60s into a handshake that hasn't completed yet -- not a
+				// failure. The handshake keeps retrying indefinitely afterward
+				// (e.g. until the peer logs in), so marking an in-flight message
+				// "failed" here would be exactly the false-failure/duplicate-send
+				// problem scheduleTimeoutIfOpen exists to avoid.
+				if (code !== "NO_TOKEN" && code !== "MLS_HANDSHAKE_TIMEOUT") {
 					setMessages((prev) => {
 						const idx = prev.findIndex((m) => m.status === "sending");
 						if (idx === -1) {
@@ -271,6 +380,7 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 						if (clientId) {
 							clearTimeoutFor(clientId);
 						}
+						log(`marking in-flight message ${clientId ?? "(no clientId)"} failed due to socket error ${code}`);
 						return prev.map((m, i) => (i === idx ? { ...m, status: "failed" } : m));
 					});
 				}
@@ -278,7 +388,10 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 			// Nostr-only: fires on a disconnect->reconnect transition. Reuses the
 			// existing retry/reconciliation path instead of a dedicated send
 			// queue — see T3 plan for why.
-			onReconnected: () => retryAllFailed(),
+			onReconnected: () => {
+				log("socket reconnected -- retrying any failed sends");
+				retryAllFailed();
+			},
 		};
 		const socket =
 			CHAT_TRANSPORT === "mls"
@@ -289,13 +402,14 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 		socketRef.current = socket;
 
 		return () => {
+			log(`effect cleanup -- closing socket for peer ${short(peerNpub)}`);
 			cancelled = true;
 			socket.close();
 			socketRef.current = null;
 			timeouts.forEach((timer) => clearTimeout(timer));
 			timeouts.clear();
 		};
-	}, [peerNpub, mergeMessage, clearTimeoutFor, retryAllFailed]);
+	}, [peerNpub, mergeMessage, clearTimeoutFor, retryAllFailed, scheduleTimeout]);
 
 	const sendMessage = useCallback((body: string, attachments?: ChatAttachment[]) => {
 		const text = body.trim();
@@ -304,6 +418,7 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 		}
 
 		const clientId = crypto.randomUUID();
+		log(`sendMessage: ${clientId} (${text.length} char(s), ${attachments?.length ?? 0} attachment(s)), socket present: ${!!socketRef.current}`);
 		const optimistic: ChatMessage = {
 			id: nextTempIdRef.current--,
 			conversation_id: -1,
@@ -316,14 +431,15 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 		};
 
 		setMessages((prev) => sortMessages([...prev, optimistic]));
-		scheduleTimeout(clientId);
+		scheduleTimeoutIfOpen(clientId);
 
 		const ok = socketRef.current?.send(text, attachments) ?? false;
 		if (!ok) {
+			log(`sendMessage: ${clientId} rejected synchronously by socket`);
 			markFailed(clientId);
 		}
 		return true;
-	}, [scheduleTimeout, markFailed]);
+	}, [scheduleTimeoutIfOpen, markFailed]);
 
 	const resolvedPeerId: string | number | null =
 		usesNostrIdentity() ? (peerNpub ? convertToHex(peerNpub) : null) : peerUserId;
