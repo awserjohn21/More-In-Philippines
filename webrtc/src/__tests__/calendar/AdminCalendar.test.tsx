@@ -252,4 +252,38 @@ describe("AdminCalendar", () => {
     expect(screen.queryByRole("button", { name: /delete/i })).not.toBeInTheDocument();
     expect(screen.getByText("Task status")).toBeInTheDocument();
   });
+
+  it("defaults to a phone-readable view on a narrow viewport, still offering the rest", async () => {
+    // setupTests stubs matchMedia to `matches: false` (desktop) for every query; this makes
+    // the down("sm") query true so useMediaQuery reports a phone.
+    (window.matchMedia as unknown as jest.Mock).mockImplementation((query: string) => ({
+      matches: true,
+      media: query,
+      onchange: null,
+      addListener: jest.fn(),
+      removeListener: jest.fn(),
+      addEventListener: jest.fn(),
+      removeEventListener: jest.fn(),
+      dispatchEvent: jest.fn(),
+    }));
+
+    activeRole = "super_admin";
+    currentUserId = 1;
+    mockFetchParalegalResources.mockResolvedValue([{ id: "2", title: "npub1parale..." }]);
+    mockFetchAdminCalendarEvents.mockResolvedValue([]);
+
+    render(<AdminCalendar />);
+    await waitFor(() => expect(lastAppCalendarProps).not.toBeNull());
+
+    // Not the desktop default (Monthly): a seven-column grid is unreadable on a phone.
+    expect(lastAppCalendarProps.initialView).toBe("timeGridDay");
+
+    // Switching scope keeps that reasoning rather than falling back to resource lanes.
+    fireEvent.click(screen.getByText("Paralegal"));
+    await waitFor(() => expect(lastAppCalendarProps.initialView).toBe("timeGridDay"));
+
+    // Every view is still offered — this changes the default, it does not remove anything.
+    expect(screen.getByText("Monthly")).toBeInTheDocument();
+    expect(screen.getByText("Resource")).toBeInTheDocument();
+  });
 });

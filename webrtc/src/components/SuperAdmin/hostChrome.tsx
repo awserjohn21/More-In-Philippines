@@ -95,7 +95,10 @@ export function PagerButton({
       disabled={disabled}
       onClick={onClick}
       sx={{
-        width: 28, height: 28, borderRadius: "8px", fontSize: "0.7rem",
+        // 28px is the reference's desktop size; a finger needs 44. Growing the button
+        // rather than adding padding keeps the strip's spacing intact at both sizes.
+        width: { xs: 44, sm: 28 }, height: { xs: 44, sm: 28 },
+        borderRadius: "8px", fontSize: "0.7rem",
         border: "1px solid",
         borderColor: active ? "primary.main" : "divider",
         bgcolor: active ? "primary.main" : "background.paper",

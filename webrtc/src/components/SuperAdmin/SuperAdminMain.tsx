@@ -209,6 +209,7 @@ function SuperAdminMain() {
                   borderRadius: "9px",
                   px: 1.25,
                   py: { xs: 1.4, md: 1.25 },
+                  minHeight: { xs: 44, md: 0 },
                   bgcolor: isActive ? alpha(IVORY, 0.13) : "transparent",
                   boxShadow: isActive ? `inset 3px 0 0 ${theme.palette.primary.main}` : "none",
                   "& .MuiSvgIcon-root": { fontSize: 17 },
@@ -235,6 +236,7 @@ function SuperAdminMain() {
         aria-label="Account menu"
         sx={{
           m: 1.25, px: 1, py: 1, borderRadius: "9px", textTransform: "none",
+          minHeight: { xs: 52, md: 0 },
           color: IVORY, justifyContent: "flex-start", gap: 1.25,
           "&:hover": { bgcolor: alpha(IVORY, 0.07) },
         }}
@@ -273,14 +275,41 @@ function SuperAdminMain() {
       open={Boolean(profileAnchor)}
       anchorEl={profileAnchor}
       onClose={() => setProfileAnchor(null)}
-      anchorOrigin={{ vertical: "top", horizontal: "left" }}
-      transformOrigin={{ vertical: "bottom", horizontal: "left" }}
-      slotProps={{ paper: { sx: { width: 232, borderRadius: "12px", boxShadow: 13, overflow: "hidden" } } }}
+      anchorOrigin={
+        isMobile
+          ? { vertical: "bottom", horizontal: "center" }
+          : { vertical: "top", horizontal: "left" }
+      }
+      transformOrigin={
+        isMobile
+          ? { vertical: "bottom", horizontal: "center" }
+          : { vertical: "bottom", horizontal: "left" }
+      }
+      marginThreshold={0}
+      slotProps={{
+        paper: {
+          sx: isMobile
+            ? {
+                // Bottom sheet: full width, pinned to the bottom edge, rounded only on top.
+                left: "0 !important",
+                right: 0,
+                top: "auto !important",
+                bottom: 0,
+                width: "100vw",
+                maxWidth: "100vw",
+                borderRadius: "16px 16px 0 0",
+                boxShadow: 13,
+                overflow: "hidden",
+              }
+            : { width: 232, borderRadius: "12px", boxShadow: 13, overflow: "hidden" },
+        },
+      }}
     >
       <Box
         sx={{
           display: "flex", alignItems: "center", justifyContent: "space-between",
-          px: 1.75, py: 1.25, borderBottom: "1px solid", borderColor: "divider",
+          px: 1.75, py: 1.25, minHeight: { xs: 52, md: 0 },
+          borderBottom: "1px solid", borderColor: "divider",
         }}
       >
         <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
@@ -295,7 +324,7 @@ function SuperAdminMain() {
           fullWidth
           startIcon={<MilitaryTechIcon sx={{ fontSize: 17 }} />}
           onClick={() => { setProfileAnchor(null); handleNav(TAB_META.badge.path); }}
-          sx={{ justifyContent: "flex-start", textTransform: "none", fontSize: "0.76rem", px: 1.75, py: 1.25, borderRadius: 0, color: "text.primary" }}
+          sx={{ justifyContent: "flex-start", textTransform: "none", fontSize: "0.76rem", px: 1.75, py: 1.25, minHeight: { xs: 52, md: 0 }, borderRadius: 0, color: "text.primary" }}
         >
           My badge
         </Button>
@@ -305,7 +334,7 @@ function SuperAdminMain() {
         fullWidth
         startIcon={<LogoutIcon sx={{ fontSize: 17 }} />}
         onClick={handleLogout}
-        sx={{ justifyContent: "flex-start", textTransform: "none", fontSize: "0.76rem", px: 1.75, py: 1.25, borderRadius: 0, color: "error.main" }}
+        sx={{ justifyContent: "flex-start", textTransform: "none", fontSize: "0.76rem", px: 1.75, py: 1.25, minHeight: { xs: 52, md: 0 }, borderRadius: 0, color: "error.main" }}
       >
         Sign out
       </Button>

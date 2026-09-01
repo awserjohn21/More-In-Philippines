@@ -218,7 +218,11 @@ function CreateInvitePage() {
                       <Button
                         size="small"
                         onClick={() => handleRevoke(inv.id)}
-                        sx={{ textTransform: "none", fontSize: "0.7rem", color: "primary.main" }}
+                        sx={{
+                          textTransform: "none", fontSize: "0.7rem", color: "primary.main",
+                          // A bare text link is a ~20px tap target; give it a real one.
+                          minHeight: { xs: 44, sm: 32 }, minWidth: 64,
+                        }}
                       >
                         Revoke
                       </Button>

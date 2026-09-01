@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Box, Button, Chip, Typography } from "@mui/material";
+import { Box, Button, Chip, Typography, useMediaQuery } from "@mui/material";
 import { extractApiError } from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
 import AppCalendar from "../../Calendar/AppCalendar";
@@ -720,15 +720,27 @@ const controlRowSx = {
 } as const;
 
 const AdminCalendarShell: React.FC<{ myUserId: number | null; scopes: Scope[]; title: string }> = ({ myUserId, scopes, title }) => {
+  const theme = useTheme();
+  const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
+  // A seven-column month grid is unreadable on a phone, and resource lanes need a
+  // horizontal scroll to mean anything. Both stay OFFERED — this only changes where a
+  // scope lands by default.
+  const defaultFor = (s: Scope): ViewKey => {
+    const preferred = SCOPES[s].defaultView;
+    if (!isMobile) return preferred;
+    const mobileOrder: ViewKey[] = ["daily", "timeline"];
+    return mobileOrder.find((v) => SCOPES[s].views.includes(v)) ?? preferred;
+  };
+
   const [scope, setScope] = useState<Scope>(scopes[0]);
-  const [viewKey, setViewKey] = useState<ViewKey>(SCOPES[scopes[0]].defaultView);
+  const [viewKey, setViewKey] = useState<ViewKey>(() => defaultFor(scopes[0]));
   const [range, setRange] = useState<{ start: Date; end: Date } | null>(null);
   const [items, setItems] = useState<AppCalendarEvent[]>([]);
 
   const config = SCOPES[scope];
   // Falling back keeps the control honest when a scope doesn't offer the current view —
   // Lawyer has no Monthly, so arriving there from My Calendar must land somewhere real.
-  const activeViewKey = config.views.includes(viewKey) ? viewKey : config.defaultView;
+  const activeViewKey = config.views.includes(viewKey) ? viewKey : defaultFor(scope);
   const active = VIEWS[activeViewKey];
 
   const onRange = useCallback((start: Date, end: Date) => setRange({ start, end }), []);
@@ -771,7 +783,7 @@ const AdminCalendarShell: React.FC<{ myUserId: number | null; scopes: Scope[]; t
                 <Chip
                   key={key}
                   label={SCOPES[key].label}
-                  onClick={() => { setScope(key); setViewKey(SCOPES[key].defaultView); }}
+                  onClick={() => { setScope(key); setViewKey(defaultFor(key)); }}
                   sx={{
                     flex: "none", borderRadius: "40px", fontSize: "0.72rem", height: 30,
                     border: "1px solid",
@@ -841,7 +853,7 @@ const AdminCalendarShell: React.FC<{ myUserId: number | null; scopes: Scope[]; t
       {/* One fixed stage for every view and scope, so nothing below it moves. */}
       <Box
         sx={{
-          height: 544, overflow: "auto", borderRadius: 2,
+          height: { xs: "clamp(320px, 60vh, 544px)", sm: 544 }, overflow: "auto", borderRadius: 2,
           border: "1px solid", borderColor: "divider", bgcolor: "background.paper",
         }}
       >
