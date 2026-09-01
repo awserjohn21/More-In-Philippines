@@ -5,7 +5,7 @@
 :root {
   color-scheme: light;
   --background: var(--app-surface, #fff);
-  --text-color: #000;
+  --text-color: var(--app-text, #000);
 }
 
 .wrapper {
@@ -33,23 +33,23 @@
   width: 1rem;
   height: 1rem;
   border-radius: 0.25rem;
-  border: 1px solid #D1D5DB;
+  border: 1px solid var(--app-border, #D1D5DB);
   cursor: pointer;
 }
 
 .checkbox:checked {
-  background-color: #3B82F6;
-  border-color: #3B82F6;
+  background-color: var(--app-accent, #3B82F6);
+  border-color: var(--app-accent, #3B82F6);
 }
 
 .timeSlotDisabled {
   opacity: 0.5;
   cursor: not-allowed;
-  background-color: #F3F4F6;
+  background-color: var(--app-surface-2, #F3F4F6);
 }
 
 .timeSlotDisabled:hover {
-  background-color: #F3F4F6;
+  background-color: var(--app-surface-2, #F3F4F6);
 }
 
 .header {
@@ -98,7 +98,7 @@
   align-items: center;
   margin-bottom: 1.5rem;
   padding-bottom: 1rem;
-  border-bottom: 2px solid #e5e7eb;
+  border-bottom: 2px solid var(--app-border, #e5e7eb);
 }
 
 .monthTitle {
@@ -240,18 +240,18 @@
 }
 
 .emptyDay {
-  background: #fafafa;
+  background: var(--app-surface-2, #fafafa);
   cursor: default;
 }
 
 .emptyDay:hover {
-  background: #fafafa;
+  background: var(--app-surface-2, #fafafa);
   box-shadow: none;
 }
 
 .today {
-  border: 2px solid #2563eb; /* blue-600 */
-  background: #eff6ff; /* blue-50 */
+  border: 2px solid var(--app-accent, #2563eb); /* blue-600 */
+  background: var(--app-accent-soft, rgba(140,92,70,0.12)); /* blue-50 */
 }
 
 .dayNumber {
@@ -284,9 +284,9 @@
 }
 
 .booked {
-  background: #fee2e2; /* red-100 */
-  color: #991b1b; /* red-800 */
-  border: 1px solid #fca5a5; /* red-300 */
+  background: var(--app-danger-soft, rgba(176,71,47,0.12)); /* red-100 */
+  color: var(--app-danger, #991b1b); /* red-800 */
+  border: 1px solid var(--app-danger, #fca5a5); /* red-300 */
 }
 
 .unavailable {
@@ -429,8 +429,8 @@
 }
 
 .bookedColor {
-  background: #fee2e2;
-  border: 1px solid #fca5a5;
+  background: var(--app-danger-soft, rgba(176,71,47,0.12));
+  border: 1px solid var(--app-danger, #fca5a5);
 }
 
 .unavailableColor {
@@ -527,7 +527,7 @@
 }
 
 .pickerDay:hover {
-  background: #eff6ff;
+  background: var(--app-accent-soft, rgba(140,92,70,0.12));
   color: var(--app-accent, #2563eb);
 }
 
@@ -547,13 +547,13 @@
 }
 
 .pickerDayPast {
-  color: #d1d5db;
+  color: var(--app-border, #d1d5db);
   cursor: not-allowed;
 }
 
 .pickerDayPast:hover {
   background: transparent;
-  color: #d1d5db;
+  color: var(--app-border, #d1d5db);
 }
 
 /* Time Picker Styles */
@@ -574,12 +574,12 @@
 }
 
 .timePickerList::-webkit-scrollbar-thumb {
-  background: #d1d5db;
+  background: var(--app-border, #d1d5db);
   border-radius: 4px;
 }
 
 .timePickerList::-webkit-scrollbar-thumb:hover {
-  background: #9ca3af;
+  background: var(--app-text-muted, #9ca3af);
 }
 
 .timeSlot {
@@ -594,7 +594,7 @@
 }
 
 .timeSlot:hover {
-  background: #eff6ff;
+  background: var(--app-accent-soft, rgba(140,92,70,0.12));
   color: var(--app-accent, #2563eb);
 }
 
@@ -610,13 +610,13 @@
 }
 
 .submitButton:disabled {
-  background: #9ca3af;
+  background: var(--app-text-muted, #9ca3af);
   cursor: not-allowed;
   opacity: 0.6;
 }
 
 .submitButton:disabled:hover {
-  background: #9ca3af;
+  background: var(--app-text-muted, #9ca3af);
 }
 
 /* Responsive Design */

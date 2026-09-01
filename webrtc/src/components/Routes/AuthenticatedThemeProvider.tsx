@@ -38,6 +38,10 @@ export default function AuthenticatedThemeProvider() {
       "--app-accent": theme.palette.primary.main,
       "--app-on-accent": theme.palette.primary.contrastText,
       "--app-danger": theme.palette.error.main,
+      // `.light` entries in this theme are alpha tints, which is exactly what a soft
+      // callout background wants — they read correctly on either ground.
+      "--app-accent-soft": theme.palette.primary.light,
+      "--app-danger-soft": theme.palette.error.light,
       // The scrim sits over the page in both modes, so it deepens rather than inverting.
       "--app-scrim": mode === "dark" ? "rgba(0,0,0,0.7)" : "rgba(0,0,0,0.5)",
     };
