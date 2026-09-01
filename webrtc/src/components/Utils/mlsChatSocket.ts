@@ -58,6 +58,10 @@ const STALE_KEY_PACKAGE_MAX_AGE_S = 180;
  * trying"), unrelated to how fast this retry loop actually converges.
  */
 const SELF_PROMOTION_DELAY_MS = 3 * KEY_PACKAGE_RETRY_MS;
+/** Spacing between each auto-resent message in `resendAbandonedMessages`, so a
+ * conversation with many carried-over messages doesn't fire them all as one
+ * burst and trip the same relay rate-limiting a rapid manual resend would. */
+const RESEND_THROTTLE_MS = 400;
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -486,6 +490,59 @@ export class MlsChatSocket {
     // whatever an abandoned prior group happened to contain.
     if (this.resumeExisting) {
       void this.loadHistory(groupId, previousGroupId);
+      if (previousGroupId && previousGroupId !== groupId) {
+        void this.resendAbandonedMessages(previousGroupId);
+      }
+    }
+  }
+
+  /**
+   * `loadHistory`'s carryover makes an abandoned group's messages visible to
+   * US again, but the PEER never actually received them -- they were
+   * encrypted for a group the peer was never a member of (that's exactly why
+   * this switch happened: their side had no memory of it and started a new
+   * one). Re-publish our own text messages from the abandoned group into the
+   * new, now-active group so they have a real chance of reaching the peer.
+   *
+   * Text only, not attachments: an attachment's `imeta` tag is encrypted
+   * against the OLD group's exporter secret and can't just be copied into a
+   * new group's message -- doing that correctly needs the original plaintext
+   * bytes, which this socket doesn't hold onto. Skipped rather than resent
+   * wrong. Only messages WE sent -- resending something the peer sent US
+   * back to them is pointless, they already have it.
+   *
+   * Spaced out with a short delay between each publish so a burst of
+   * carried-over messages doesn't trigger the same relay rate-limiting a
+   * rapid manual resend would. Note this does mean the sender will see each
+   * resent message twice in their own history -- once as the carried-over
+   * original (old timestamp) and once as this resend's own echo (new
+   * timestamp) -- an accepted tradeoff for actually getting it delivered,
+   * since there's no delivery/read-receipt signal to know it's unnecessary.
+   */
+  private async resendAbandonedMessages(abandonedGroupId: string): Promise<void> {
+    if (!this.session || this.closed || !this.ownPubkeyHex) {
+      return;
+    }
+    try {
+      const messages = await this.session.getMessages(abandonedGroupId);
+      const ownTextMessages = messages.filter(
+        (m) => m.sender === this.ownPubkeyHex && m.content.trim().length > 0 && !m.tags?.length,
+      );
+      if (ownTextMessages.length === 0) {
+        return;
+      }
+      log(
+        `resending ${ownTextMessages.length} of our own message(s) from abandoned group ${abandonedGroupId} into the new group`,
+      );
+      for (const m of ownTextMessages) {
+        if (this.closed) {
+          return;
+        }
+        this.publish(m.content);
+        await delay(RESEND_THROTTLE_MS);
+      }
+    } catch (e) {
+      log("failed to resend abandoned group's messages", abandonedGroupId, e);
     }
   }
 
