@@ -1,4 +1,5 @@
 import type { AppCalendarEvent, AppCalendarEventClickInfo } from "../../../Calendar/calendarTypes";
+import type { PublicHoliday } from "../../../Calendar/holidays";
 
 /**
  * Shared helpers for the Admin Calendar's hand-built Weekly and Daily views.
@@ -12,6 +13,9 @@ import type { AppCalendarEvent, AppCalendarEventClickInfo } from "../../../Calen
 
 export interface CalendarViewProps {
   events: AppCalendarEvent[];
+  /** Firm-wide holidays. The library paints these as background events; ours draw them as a
+   *  named band on the day, so a closed office reads the same in every view. */
+  holidays?: PublicHoliday[];
   /** Anchor for the period being shown. Views derive their own range from it. */
   date: Date;
   onEventClick?: (info: AppCalendarEventClickInfo) => void;
@@ -76,6 +80,15 @@ export function toClickInfo(e: AppCalendarEvent): AppCalendarEventClickInfo {
     extendedProps: e.extendedProps ?? {},
   };
 }
+
+/** `YYYY-MM-DD` in LOCAL time. `toISOString` would shift the date across the day boundary
+ *  for anyone behind UTC, which is how a holiday lands on the wrong day. */
+export const dateKey = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+/** The holiday falling on `d`, if any. */
+export const holidayOn = (d: Date, holidays: PublicHoliday[] = []) =>
+  holidays.find((h) => h.date === dateKey(d));
 
 /** Small uppercase label used for column and row headings across these views. */
 export const microLabelSx = {

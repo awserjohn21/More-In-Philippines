@@ -262,6 +262,7 @@ const OwnCalendarPane: React.FC<PaneProps & { myUserId: number | null }> = ({ my
             <WeeklyView
               events={events}
               date={date}
+              holidays={holidays}
               onEventClick={handleEventClick}
               onSelectSlot={handleSelectSlot}
             />
@@ -269,6 +270,7 @@ const OwnCalendarPane: React.FC<PaneProps & { myUserId: number | null }> = ({ my
             <DailyView
               events={events}
               date={date}
+              holidays={holidays}
               onEventClick={handleEventClick}
               onSelectSlot={handleSelectSlot}
             />
@@ -403,7 +405,17 @@ const ParalegalsResourceView: React.FC<PaneProps & { myUserId: number | null }> 
   }, []);
 
   const palette = useEventPalette();
-  const events = useMemo(() => rows.map((r) => toAppCalendarEvent(r, true, palette)), [rows, palette]);
+  // The resource lane used to say whose event this was. Without it the title carries the
+  // owner, which is why this pane still loads the roster.
+  const events = useMemo(
+    () =>
+      rows.map((r) => {
+        const e = toAppCalendarEvent(r, true, palette);
+        const owner = resources.find((res) => res.id === String(r.owner_user_id))?.title;
+        return owner ? { ...e, title: `${owner} · ${e.title}` } : e;
+      }),
+    [rows, palette, resources],
+  );
 
   const resourceName = (ownerUserId: number) =>
     resources.find((r) => r.id === String(ownerUserId))?.title ?? `User #${ownerUserId}`;
@@ -488,6 +500,7 @@ const ParalegalsResourceView: React.FC<PaneProps & { myUserId: number | null }> 
             <WeeklyView
               events={events}
               date={date}
+              holidays={holidays}
               onEventClick={handleEventClick}
               onSelectSlot={handleSelectSlot}
             />
@@ -495,6 +508,7 @@ const ParalegalsResourceView: React.FC<PaneProps & { myUserId: number | null }> 
             <DailyView
               events={events}
               date={date}
+              holidays={holidays}
               onEventClick={handleEventClick}
               onSelectSlot={handleSelectSlot}
             />
@@ -610,7 +624,11 @@ const LawyersResourceView: React.FC<PaneProps> = ({ viewKey, date, onRange, onIt
             id: `slot-${slot.id}`,
             start: slot.start_time,
             end: slot.end_time,
-            title: slot.title || slot.reason || (slot.status === "booked" ? "Booked" : "Unavailable"),
+            // Prefixed with the lawyer, for the same reason as the paralegal pane: the
+            // resource lane that used to identify the owner is gone.
+            title: `${lawyerResources.find((r) => r.id === String(slot.lawyer_id))?.title ?? `Lawyer #${slot.lawyer_id}`} · ${
+              slot.title || slot.reason || (slot.status === "booked" ? "Booked" : "Unavailable")
+            }`,
             backgroundColor: slot.status === "booked" ? palette.booked : palette.unavailable,
             resourceId: String(slot.lawyer_id),
             editable: false,
@@ -710,16 +728,14 @@ const SCOPES: Record<Scope, { label: string; views: ViewKey[]; defaultView: View
   },
   paralegals: {
     label: "Paralegal",
-    views: ["monthly", "weekly", "daily", "resource"],
-    defaultView: "resource",
+    views: ["monthly", "weekly", "daily"],
+    defaultView: "monthly",
     note: "Resource lanes are visible to the host only — paralegals never see this view.",
   },
   lawyers: {
     label: "Lawyer",
-    // Timeline was this scope's second view; with it gone, Monthly is the backed overview
-    // of lawyer availability, so the control still offers a real choice.
-    views: ["resource", "monthly"],
-    defaultView: "resource",
+    views: ["monthly", "weekly", "daily"],
+    defaultView: "monthly",
     note: "Lawyers have no access to this view — resource lanes are for host eyes only.",
     caution: true,
   },

@@ -80,8 +80,12 @@
 
 .calendarCard {
   /* The Admin Calendar's stage owns the panel border, radius and background now, so this
-     is only inner padding. The old `background: white` also broke dark mode outright. */
+     is only inner padding. The old `background: white` also broke dark mode outright.
+     Filling the stage is what keeps Monthly, Weekly and Daily on one footprint — without
+     it each view sized to its own content and the panel changed height per view. */
   padding: 1rem;
+  height: 100%;
+  box-sizing: border-box;
 }
 
 .calendarHeader {

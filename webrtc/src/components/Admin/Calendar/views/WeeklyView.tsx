@@ -1,15 +1,15 @@
 import { Box, Typography } from "@mui/material";
 import { alpha, useTheme } from "@mui/material/styles";
 import {
-  addDays, asDate, eventsInRange, isSameDay, microLabelSx, startOfDay, startOfWeek,
-  timeLabel, toClickInfo, eventTone, type CalendarViewProps,
+  addDays, asDate, eventsInRange, holidayOn, isSameDay, microLabelSx, startOfDay,
+  startOfWeek, timeLabel, toClickInfo, eventTone, type CalendarViewProps,
 } from "./viewShared";
 
 /**
  * Seven equal day columns, each a `--surface-2` head over a stack of two-line cards
  * (time above title). Today tints its whole column. Per the brief's Weekly view.
  */
-export default function WeeklyView({ events, date, onEventClick, onSelectSlot }: CalendarViewProps) {
+export default function WeeklyView({ events, date, holidays, onEventClick, onSelectSlot }: CalendarViewProps) {
   const theme = useTheme();
   const weekStart = startOfWeek(date);
   const today = startOfDay(new Date());
@@ -21,6 +21,7 @@ export default function WeeklyView({ events, date, onEventClick, onSelectSlot }:
         display: "grid",
         gridTemplateColumns: { xs: "repeat(7, minmax(132px, 1fr))", md: "repeat(7, 1fr)" },
         minWidth: { xs: 924, md: 0 },
+        height: "100%", minHeight: 0,
         borderRadius: 2,
         overflow: "hidden",
         border: "1px solid",
@@ -31,6 +32,7 @@ export default function WeeklyView({ events, date, onEventClick, onSelectSlot }:
         const dayEnd = addDays(day, 1);
         const dayEvents = eventsInRange(events, day, dayEnd);
         const isToday = isSameDay(day, today);
+        const holiday = holidayOn(day, holidays);
         return (
           <Box
             key={day.toISOString()}
@@ -58,11 +60,31 @@ export default function WeeklyView({ events, date, onEventClick, onSelectSlot }:
               </Typography>
             </Box>
 
+            {holiday && (
+              <Box
+                title={holiday.localName}
+                sx={{
+                  px: 1.25, py: 0.5,
+                  bgcolor: "brand.sage",
+                  borderTop: "1px solid", borderBottom: "1px solid", borderColor: "divider",
+                }}
+              >
+                <Typography
+                  sx={{
+                    fontSize: "0.62rem", color: "text.secondary",
+                    overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+                  }}
+                >
+                  {holiday.localName}
+                </Typography>
+              </Box>
+            )}
+
             {/* Clicking the empty part of a column proposes that whole day. */}
             <Box
               onClick={onSelectSlot ? () => onSelectSlot(day, dayEnd, true) : undefined}
               sx={{
-                flex: 1, minHeight: 208, p: 0.75,
+                flex: 1, minHeight: 0, overflowY: "auto", p: 0.75,
                 display: "flex", flexDirection: "column", gap: 0.75,
                 cursor: onSelectSlot ? "pointer" : "default",
               }}

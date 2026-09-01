@@ -108,16 +108,16 @@ describe("AdminCalendar", () => {
 
     await waitFor(() => expect(mockFetchAdminCalendarEvents).toHaveBeenCalledWith("own"));
     expect(lastAppCalendarProps.resources).toBeUndefined();
-    // One person has no resource axis, so those two views are withheld. The shell owns the
-    // view control now, so the offered set is the segmented control, not `availableViews`.
+    // The shell owns the view control now, so the offered set is the segmented control,
+    // not `availableViews`. Every scope offers the same three.
     expect(screen.getByText("Monthly")).toBeInTheDocument();
     expect(screen.getByText("Weekly")).toBeInTheDocument();
     expect(screen.getByText("Daily")).toBeInTheDocument();
-    expect(screen.queryByText("Resource")).not.toBeInTheDocument();
-    // Gantt and Timeline were removed outright (they never matched the brief); assert they
-    // are gone from every scope, not merely withheld from this one.
+    // Gantt, Timeline and Resource were removed outright — none matched the brief. Assert
+    // they are gone everywhere, not merely withheld from this scope.
     expect(screen.queryByText("Gantt")).not.toBeInTheDocument();
     expect(screen.queryByText("Timeline")).not.toBeInTheDocument();
+    expect(screen.queryByText("Resource")).not.toBeInTheDocument();
   });
 
   it("host sees the three-way segmented control and defaults to their own calendar", async () => {
@@ -151,15 +151,16 @@ describe("AdminCalendar", () => {
     expect(mockFetchParalegalResources).toHaveBeenCalled();
     expect(lastAppCalendarProps.resources).toEqual([{ id: "2", title: "npub1parale..." }]);
     // The shell owns the view control, so the calendar itself offers no view buttons
-    // (`availableViews: []` empties the toolbar's end segment). What matters is that this
-    // scope offers the resource-axis views and that picking one reaches the calendar.
+    // (`availableViews: []` empties the toolbar's end segment). This scope still fetches
+    // its roster — the names now ride in event titles, since the lanes that carried them
+    // are gone.
     expect(lastAppCalendarProps.availableViews).toEqual([]);
-    expect(screen.getByText("Resource")).toBeInTheDocument();
-    expect(screen.queryByText("Gantt")).not.toBeInTheDocument();
-    expect(lastAppCalendarProps.initialView).toBe("resourceTimelineWeek");
+    expect(screen.queryByText("Resource")).not.toBeInTheDocument();
+    expect(lastAppCalendarProps.initialView).toBe("dayGridMonth");
 
-    fireEvent.click(screen.getByText("Monthly"));
-    await waitFor(() => expect(lastAppCalendarProps.initialView).toBe("dayGridMonth"));
+    fireEvent.click(screen.getByText("Weekly"));
+    // Weekly is one of ours, so the library calendar unmounts entirely.
+    await waitFor(() => expect(screen.getByText("Today")).toBeInTheDocument());
   });
 
   it("host viewing a paralegal's own personal event in the Paralegals view gets no edit/delete affordance", async () => {
@@ -292,6 +293,6 @@ describe("AdminCalendar", () => {
 
     // Every remaining view is still offered — this changes the default, not the set.
     expect(screen.getByText("Monthly")).toBeInTheDocument();
-    expect(screen.getByText("Resource")).toBeInTheDocument();
+    expect(screen.getByText("Weekly")).toBeInTheDocument();
   });
 });

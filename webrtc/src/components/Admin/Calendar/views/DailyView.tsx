@@ -1,7 +1,7 @@
 import { Box, Typography } from "@mui/material";
 import { alpha, useTheme } from "@mui/material/styles";
 import {
-  addDays, asDate, eventsInRange, startOfDay, timeLabel, toClickInfo, eventTone,
+  addDays, asDate, eventsInRange, holidayOn, startOfDay, timeLabel, toClickInfo, eventTone,
   type CalendarViewProps,
 } from "./viewShared";
 
@@ -15,9 +15,10 @@ const LAST_HOUR = 18;
  * carrying the title left and the owner right. Empty hours stay empty — the rail carries
  * the rhythm, per the brief's Daily view.
  */
-export default function DailyView({ events, date, onEventClick, onSelectSlot }: CalendarViewProps) {
+export default function DailyView({ events, date, holidays, onEventClick, onSelectSlot }: CalendarViewProps) {
   const theme = useTheme();
   const day = startOfDay(date);
+  const holiday = holidayOn(day, holidays);
   const dayEvents = eventsInRange(events, day, addDays(day, 1));
 
   const hourOf = (e: (typeof dayEvents)[number]) => asDate(e.start).getHours();
@@ -55,7 +56,27 @@ export default function DailyView({ events, date, onEventClick, onSelectSlot }: 
   };
 
   return (
-    <Box sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2, overflow: "hidden" }}>
+    <Box
+      sx={{
+        // Fills the stage and scrolls inside it, so Daily occupies the same footprint as
+        // Monthly and Weekly instead of pushing the stage taller than the others.
+        height: "100%", minHeight: 0, overflowY: "auto",
+        border: "1px solid", borderColor: "divider", borderRadius: 2,
+      }}
+    >
+      {holiday && (
+        <Box
+          sx={{
+            px: 1.5, py: 1, bgcolor: "brand.sage",
+            borderBottom: "1px solid", borderColor: "divider",
+          }}
+        >
+          <Typography sx={{ fontSize: "0.55rem", letterSpacing: "0.14em", textTransform: "uppercase", color: "text.secondary" }}>
+            Public holiday
+          </Typography>
+          <Typography sx={{ fontSize: "0.82rem" }}>{holiday.localName}</Typography>
+        </Box>
+      )}
       {outsideRail.length > 0 && (
         <Box sx={{ p: 1.25, bgcolor: "brand.surface2", borderBottom: "1px solid", borderColor: "divider" }}>
           <Typography sx={{ fontSize: "0.55rem", letterSpacing: "0.14em", textTransform: "uppercase", color: "text.secondary", mb: 0.75 }}>

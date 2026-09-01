@@ -4,6 +4,13 @@ import WeeklyView from '../../components/Admin/Calendar/views/WeeklyView';
 import DailyView from '../../components/Admin/Calendar/views/DailyView';
 import { VIEWS, isCustomView, stepDate } from '../../components/Admin/Calendar/views/viewCatalog';
 import type { AppCalendarEvent } from '../../components/Calendar/calendarTypes';
+import type { PublicHoliday } from '../../components/Calendar/holidays';
+
+// Same day as WEDNESDAY below. Keyed YYYY-MM-DD in LOCAL time, which is how the calendar
+// stores them — building this from toISOString would shift it a day for anyone behind UTC.
+const holidays: PublicHoliday[] = [
+  { date: '2026-08-19', localName: 'Araw ng mga Bayani', name: 'Heroes Day', countryCode: 'PH' },
+];
 
 // Wednesday. Its Monday-first week is Aug 17–23.
 const WEDNESDAY = new Date(2026, 7, 19, 12, 0, 0);
@@ -32,16 +39,15 @@ const events: AppCalendarEvent[] = [
 
 describe('Admin Calendar custom views', () => {
   describe('view catalog', () => {
-    it('offers exactly the four views that survived, and no Gantt or Timeline', () => {
-      expect(Object.keys(VIEWS).sort()).toEqual(['daily', 'monthly', 'resource', 'weekly']);
+    it('offers exactly the three views that survived — no Gantt, Timeline or Resource', () => {
+      expect(Object.keys(VIEWS).sort()).toEqual(['daily', 'monthly', 'weekly']);
     });
 
     it('marks only the hand-built views as custom', () => {
       expect(isCustomView('weekly')).toBe(true);
       expect(isCustomView('daily')).toBe(true);
-      // These two stay on the library, which also carries their drag-to-select.
+      // Monthly stays on the library, which also carries its drag-to-select.
       expect(isCustomView('monthly')).toBe(false);
-      expect(isCustomView('resource')).toBe(false);
     });
 
     it('steps a date by the view\'s own period', () => {
@@ -107,6 +113,28 @@ describe('Admin Calendar custom views', () => {
       expect(onSelectSlot).toHaveBeenCalled();
       const [start] = onSelectSlot.mock.calls[0];
       expect((start as Date).getHours()).toBe(9);
+    });
+  });
+
+  describe('holidays', () => {
+    it('names the holiday in the weekly column it falls on, and only that one', () => {
+      render(<WeeklyView events={events} date={WEDNESDAY} holidays={holidays} />);
+
+      expect(screen.getAllByText('Araw ng mga Bayani')).toHaveLength(1);
+    });
+
+    it('names the holiday on the daily view', () => {
+      render(<DailyView events={events} date={WEDNESDAY} holidays={holidays} />);
+
+      expect(screen.getByText('Araw ng mga Bayani')).toBeInTheDocument();
+      expect(screen.getByText(/public holiday/i)).toBeInTheDocument();
+    });
+
+    it('shows nothing on a day with no holiday', () => {
+      const thursday = new Date(2026, 7, 20, 12, 0, 0);
+      render(<DailyView events={events} date={thursday} holidays={holidays} />);
+
+      expect(screen.queryByText('Araw ng mga Bayani')).not.toBeInTheDocument();
     });
   });
 });
