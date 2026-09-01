@@ -751,20 +751,23 @@ const SCOPES: Record<Scope, { label: string; views: ViewKey[]; defaultView: View
  *  `datesSet` is exclusive, so the inclusive last day is one millisecond earlier. */
 /** The period indicator in the page header — which month, week or day is on screen. */
 function periodLabel(period: "day" | "week" | "month", cursor: Date): string {
+  // UTC, like the grid it labels — a local label would name a different day than the one
+  // on screen for anyone east of UTC.
+  const UTC = { timeZone: "UTC" } as const;
   if (period === "day") {
-    return cursor.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+    return cursor.toLocaleDateString(undefined, { ...UTC, weekday: "long", month: "short", day: "numeric" });
   }
   if (period === "month") {
-    return cursor.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+    return cursor.toLocaleDateString(undefined, { ...UTC, month: "long", year: "numeric" });
   }
   const monday = new Date(cursor);
-  monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+  monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
   const sunday = new Date(monday);
-  sunday.setDate(sunday.getDate() + 6);
-  const sameMonth = monday.getMonth() === sunday.getMonth();
-  const from = monday.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  const to = sunday.toLocaleDateString(undefined, sameMonth ? { day: "numeric" } : { month: "short", day: "numeric" });
-  return `${from} – ${to}, ${sunday.getFullYear()}`;
+  sunday.setUTCDate(sunday.getUTCDate() + 6);
+  const sameMonth = monday.getUTCMonth() === sunday.getUTCMonth();
+  const from = monday.toLocaleDateString(undefined, { ...UTC, month: "short", day: "numeric" });
+  const to = sunday.toLocaleDateString(undefined, sameMonth ? { ...UTC, day: "numeric" } : { ...UTC, month: "short", day: "numeric" });
+  return `${from} – ${to}, ${sunday.getUTCFullYear()}`;
 }
 
 /** Fixed-height control row. Both rows keep the same height for every scope, so the stage

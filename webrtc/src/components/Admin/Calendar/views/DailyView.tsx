@@ -21,7 +21,7 @@ export default function DailyView({ events, date, holidays, onEventClick, onSele
   const holiday = holidayOn(day, holidays);
   const dayEvents = eventsInRange(events, day, addDays(day, 1));
 
-  const hourOf = (e: (typeof dayEvents)[number]) => asDate(e.start).getHours();
+  const hourOf = (e: (typeof dayEvents)[number]) => asDate(e.start).getUTCHours();
   const outsideRail = dayEvents.filter(
     (e) => e.allDay || hourOf(e) < FIRST_HOUR || hourOf(e) > LAST_HOUR,
   );
@@ -91,9 +91,9 @@ export default function DailyView({ events, date, holidays, onEventClick, onSele
 
       {hours.map((hour) => {
         const slotStart = new Date(day);
-        slotStart.setHours(hour, 0, 0, 0);
+        slotStart.setUTCHours(hour, 0, 0, 0);
         const slotEnd = new Date(slotStart);
-        slotEnd.setHours(hour + 1);
+        slotEnd.setUTCHours(hour + 1);
         const inHour = dayEvents.filter((e) => !outsideRail.includes(e) && hourOf(e) === hour);
 
         return (

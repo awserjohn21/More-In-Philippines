@@ -27,11 +27,31 @@ export type ViewKey = keyof typeof VIEWS;
 
 export const isCustomView = (key: ViewKey) => VIEWS[key].kind === "custom";
 
-/** Step `date` by one `period` in `direction`. Drives the shell's prev/next. */
+/**
+ * Step `date` by one `period` in `direction`. Drives the shell's prev/next.
+ *
+ * UTC throughout, because the calendar renders in UTC (`timeZone: "UTC"` in AppCalendar) and
+ * a local-time cursor would land on a different day than the grid it is paging.
+ *
+ * The month case clamps rather than letting `setUTCMonth` overflow. `setUTCMonth(+1)` on the
+ * 31st rolls into the month after next — stepping forward from 31 August produced 1 October,
+ * skipping September entirely, and the cursor starts at today, so any 29th–31st hit it.
+ */
 export function stepDate(date: Date, period: "day" | "week" | "month", direction: 1 | -1): Date {
   const next = new Date(date);
-  if (period === "day") next.setDate(next.getDate() + direction);
-  else if (period === "week") next.setDate(next.getDate() + 7 * direction);
-  else next.setMonth(next.getMonth() + direction);
+  if (period === "day") {
+    next.setUTCDate(next.getUTCDate() + direction);
+    return next;
+  }
+  if (period === "week") {
+    next.setUTCDate(next.getUTCDate() + 7 * direction);
+    return next;
+  }
+  const day = next.getUTCDate();
+  // Move off the day-of-month first so the month change cannot overflow, then clamp.
+  next.setUTCDate(1);
+  next.setUTCMonth(next.getUTCMonth() + direction);
+  const lastDay = new Date(Date.UTC(next.getUTCFullYear(), next.getUTCMonth() + 1, 0)).getUTCDate();
+  next.setUTCDate(Math.min(day, lastDay));
   return next;
 }

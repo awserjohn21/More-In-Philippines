@@ -36,30 +36,40 @@ export function eventsInRange(events: AppCalendarEvent[], from: Date, to: Date):
     .sort((a, b) => asDate(a.start).getTime() - asDate(b.start).getTime());
 }
 
+/**
+ * Everything below is UTC.
+ *
+ * `AppCalendar` renders with `timeZone: "UTC"`, and the app stores and compares booking times
+ * in UTC throughout (`Calendar/timezone.ts`). These views used local getters, so the same
+ * event landed on a DIFFERENT DAY depending on which view was open: 2026-08-19T22:00Z showed
+ * on the 19th in Monthly and the 20th in Weekly for anyone east of UTC.
+ */
 export const startOfDay = (d: Date) => {
   const n = new Date(d);
-  n.setHours(0, 0, 0, 0);
+  n.setUTCHours(0, 0, 0, 0);
   return n;
 };
 
 export const addDays = (d: Date, n: number) => {
   const next = new Date(d);
-  next.setDate(next.getDate() + n);
+  next.setUTCDate(next.getUTCDate() + n);
   return next;
 };
 
 /** Monday-first week containing `d`, matching the brief's Mon–Sun columns. */
 export const startOfWeek = (d: Date) => {
   const n = startOfDay(d);
-  // getDay() is Sunday-based; shift so Monday is 0.
-  return addDays(n, -((n.getDay() + 6) % 7));
+  // getUTCDay() is Sunday-based; shift so Monday is 0.
+  return addDays(n, -((n.getUTCDay() + 6) % 7));
 };
 
 export const isSameDay = (a: Date, b: Date) =>
-  a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  a.getUTCFullYear() === b.getUTCFullYear() &&
+  a.getUTCMonth() === b.getUTCMonth() &&
+  a.getUTCDate() === b.getUTCDate();
 
 export const timeLabel = (d: Date) =>
-  d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZone: "UTC" });
 
 /**
  * The event's own colour, or `fallback`.
@@ -92,10 +102,8 @@ export const HOLIDAY_SX = {
   borderLeftColor: "brand.gold",
 } as const;
 
-/** `YYYY-MM-DD` in LOCAL time. `toISOString` would shift the date across the day boundary
- *  for anyone behind UTC, which is how a holiday lands on the wrong day. */
-export const dateKey = (d: Date) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+/** `YYYY-MM-DD` for the UTC day, matching the grid these views draw. */
+export const dateKey = (d: Date) => d.toISOString().slice(0, 10);
 
 /** The holiday falling on `d`, if any. */
 export const holidayOn = (d: Date, holidays: PublicHoliday[] = []) =>

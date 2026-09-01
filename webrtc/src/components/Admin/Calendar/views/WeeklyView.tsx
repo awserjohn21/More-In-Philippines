@@ -47,7 +47,7 @@ export default function WeeklyView({ events, date, holidays, onEventClick, onSel
           >
             <Box sx={{ bgcolor: isToday ? "transparent" : "brand.surface2", px: 1.25, py: 1 }}>
               <Typography sx={microLabelSx}>
-                {day.toLocaleDateString(undefined, { weekday: "short" })}
+                {day.toLocaleDateString(undefined, { weekday: "short", timeZone: "UTC" })}
               </Typography>
               <Typography
                 sx={{
@@ -56,7 +56,7 @@ export default function WeeklyView({ events, date, holidays, onEventClick, onSel
                   color: isToday ? "primary.main" : "text.primary",
                 }}
               >
-                {day.getDate()}
+                {day.getUTCDate()}
               </Typography>
             </Box>
 

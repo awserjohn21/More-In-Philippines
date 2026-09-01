@@ -12,28 +12,32 @@ const holidays: PublicHoliday[] = [
   { date: '2026-08-19', localName: 'Araw ng mga Bayani', name: 'Heroes Day', countryCode: 'PH' },
 ];
 
-// Wednesday. Its Monday-first week is Aug 17–23.
-const WEDNESDAY = new Date(2026, 7, 19, 12, 0, 0);
+// Wednesday 19 Aug 2026 UTC; its Monday-first week is Aug 17–23.
+//
+// Every fixture here is explicit UTC. These views render in UTC (AppCalendar sets
+// `timeZone: "UTC"`), so local-time constructors made the suite pass or fail on the
+// machine's own timezone rather than on the code.
+const WEDNESDAY = new Date(Date.UTC(2026, 7, 19, 12, 0, 0));
 
 const events: AppCalendarEvent[] = [
   {
     id: 'a',
     title: 'Relay sync fix',
-    start: new Date(2026, 7, 19, 10, 0, 0).toISOString(),
-    end: new Date(2026, 7, 19, 11, 0, 0).toISOString(),
+    start: '2026-08-19T10:00:00Z',
+    end: '2026-08-19T11:00:00Z',
     backgroundColor: '#B5872B',
   },
   {
     id: 'b',
     title: 'Out of week',
-    start: new Date(2026, 8, 30, 10, 0, 0).toISOString(),
-    end: new Date(2026, 8, 30, 11, 0, 0).toISOString(),
+    start: '2026-09-30T10:00:00Z',
+    end: '2026-09-30T11:00:00Z',
   },
   {
     id: 'c',
     title: 'Dawn maintenance',
-    start: new Date(2026, 7, 19, 5, 0, 0).toISOString(),
-    end: new Date(2026, 7, 19, 6, 0, 0).toISOString(),
+    start: '2026-08-19T05:00:00Z',
+    end: '2026-08-19T06:00:00Z',
   },
 ];
 
@@ -50,12 +54,23 @@ describe('Admin Calendar custom views', () => {
       expect(isCustomView('monthly')).toBe(false);
     });
 
+    it('clamps a month step instead of overflowing past the target month', () => {
+      // setUTCMonth(+1) on the 31st rolls into the month AFTER next: stepping forward from
+      // 31 Aug produced 1 Oct, skipping September. The cursor starts at today, so any
+      // 29th–31st reached this.
+      const endOfAugust = new Date(Date.UTC(2026, 7, 31, 12, 0, 0));
+      expect(stepDate(endOfAugust, 'month', 1).toISOString().slice(0, 10)).toBe('2026-09-30');
+
+      const endOfJanuary = new Date(Date.UTC(2026, 0, 31, 12, 0, 0));
+      expect(stepDate(endOfJanuary, 'month', 1).toISOString().slice(0, 10)).toBe('2026-02-28');
+    });
+
     it('steps a date by the view\'s own period', () => {
-      const d = new Date(2026, 7, 19);
-      expect(stepDate(d, 'day', 1).getDate()).toBe(20);
-      expect(stepDate(d, 'week', 1).getDate()).toBe(26);
-      expect(stepDate(d, 'month', 1).getMonth()).toBe(8);
-      expect(stepDate(d, 'month', -1).getMonth()).toBe(6);
+      const d = new Date(Date.UTC(2026, 7, 19));
+      expect(stepDate(d, 'day', 1).getUTCDate()).toBe(20);
+      expect(stepDate(d, 'week', 1).getUTCDate()).toBe(26);
+      expect(stepDate(d, 'month', 1).getUTCMonth()).toBe(8);
+      expect(stepDate(d, 'month', -1).getUTCMonth()).toBe(6);
     });
   });
 
@@ -112,7 +127,7 @@ describe('Admin Calendar custom views', () => {
       fireEvent.click(screen.getByText('9:00 AM'));
       expect(onSelectSlot).toHaveBeenCalled();
       const [start] = onSelectSlot.mock.calls[0];
-      expect((start as Date).getHours()).toBe(9);
+      expect((start as Date).getUTCHours()).toBe(9);
     });
   });
 
@@ -131,7 +146,7 @@ describe('Admin Calendar custom views', () => {
     });
 
     it('shows nothing on a day with no holiday', () => {
-      const thursday = new Date(2026, 7, 20, 12, 0, 0);
+      const thursday = new Date(Date.UTC(2026, 7, 20, 12, 0, 0));
       render(<DailyView events={events} date={thursday} holidays={holidays} />);
 
       expect(screen.queryByText('Araw ng mga Bayani')).not.toBeInTheDocument();
