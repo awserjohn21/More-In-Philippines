@@ -44,6 +44,48 @@ pub async fn generate_monthly_probono_code(
         }));
     }
 
+    let limit_row = sqlx::query("SELECT probono_annual_limit FROM users WHERE id = $1")
+        .bind(req.lawyer_id)
+        .fetch_optional(&db.pool)
+        .await;
+    let annual_limit: i32 = match limit_row {
+        Ok(Some(row)) => row.get("probono_annual_limit"),
+        Ok(None) => {
+            return HttpResponse::BadRequest().json(json!({ "error": "Lawyer not found" }));
+        }
+        Err(e) => {
+            eprintln!("❌ Failed to fetch lawyer's pro bono limit: {:?}", e);
+            return HttpResponse::InternalServerError()
+                .json(json!({ "error": "Database error" }));
+        }
+    };
+
+    let count_row = sqlx::query(
+        "SELECT COUNT(*) as count FROM pro_bono_codes WHERE lawyer_id = $1 AND valid_year = $2",
+    )
+    .bind(req.lawyer_id)
+    .bind(req.valid_year)
+    .fetch_one(&db.pool)
+    .await;
+    let generated_count: i64 = match count_row {
+        Ok(row) => row.get("count"),
+        Err(e) => {
+            eprintln!("❌ Failed to count pro bono codes: {:?}", e);
+            return HttpResponse::InternalServerError()
+                .json(json!({ "error": "Database error" }));
+        }
+    };
+
+    if generated_count >= annual_limit as i64 {
+        return HttpResponse::Conflict().json(json!({
+            "error": format!(
+                "You've reached your annual pro bono code limit of {} for {}.",
+                annual_limit, req.valid_year
+            ),
+            "code": "PROBONO_LIMIT_REACHED"
+        }));
+    }
+
     let code = generate_pro_bono_code();
 
     let result = sqlx::query(
@@ -86,6 +128,115 @@ pub async fn generate_monthly_probono_code(
             eprintln!("❌ Failed to generate monthly pro bono code: {:?}", e);
             HttpResponse::InternalServerError().json(json!({
                 "error": "Failed to generate code"
+            }))
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+pub struct ProBonoSettingsQuery {
+    pub year: Option<i32>,
+}
+
+#[get("/probono-settings/{lawyer_id}")]
+pub async fn get_probono_settings(
+    http_req: HttpRequest,
+    db: web::Data<Database>,
+    lawyer_id: web::Path<i32>,
+    query: web::Query<ProBonoSettingsQuery>,
+) -> impl Responder {
+    let claims = match crate::auth::check_auth_bearer(&http_req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
+    if claims.user_id != *lawyer_id {
+        return HttpResponse::Forbidden().json(json!({
+            "error": "You can only view your own pro bono settings.",
+            "code": "NOT_OWNER"
+        }));
+    }
+
+    let valid_year = query.year.unwrap_or_else(|| chrono::Utc::now().year());
+
+    let limit_row = sqlx::query("SELECT probono_annual_limit FROM users WHERE id = $1")
+        .bind(*lawyer_id)
+        .fetch_optional(&db.pool)
+        .await;
+    let annual_limit: i32 = match limit_row {
+        Ok(Some(row)) => row.get("probono_annual_limit"),
+        Ok(None) => {
+            return HttpResponse::BadRequest().json(json!({ "error": "Lawyer not found" }));
+        }
+        Err(e) => {
+            eprintln!("❌ Failed to fetch lawyer's pro bono limit: {:?}", e);
+            return HttpResponse::InternalServerError()
+                .json(json!({ "error": "Database error" }));
+        }
+    };
+
+    let count_row = sqlx::query(
+        "SELECT COUNT(*) as count FROM pro_bono_codes WHERE lawyer_id = $1 AND valid_year = $2",
+    )
+    .bind(*lawyer_id)
+    .bind(valid_year)
+    .fetch_one(&db.pool)
+    .await;
+    let generated_count: i64 = match count_row {
+        Ok(row) => row.get("count"),
+        Err(e) => {
+            eprintln!("❌ Failed to count pro bono codes: {:?}", e);
+            return HttpResponse::InternalServerError()
+                .json(json!({ "error": "Database error" }));
+        }
+    };
+
+    HttpResponse::Ok().json(ProBonoSettingsResponse {
+        annual_limit,
+        valid_year,
+        generated_count: generated_count as i32,
+        remaining: (annual_limit as i64 - generated_count).max(0) as i32,
+    })
+}
+
+#[actix_web::put("/probono-settings/{lawyer_id}")]
+pub async fn update_probono_limit(
+    http_req: HttpRequest,
+    db: web::Data<Database>,
+    lawyer_id: web::Path<i32>,
+    req: web::Json<UpdateProBonoLimitRequest>,
+) -> impl Responder {
+    let claims = match crate::auth::check_auth_bearer(&http_req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
+    if claims.role != "lawyer" || claims.user_id != *lawyer_id {
+        return HttpResponse::Forbidden().json(json!({
+            "error": "You can only change your own pro bono settings.",
+            "code": "NOT_OWNER"
+        }));
+    }
+
+    if req.annual_limit < 1 || req.annual_limit > 365 {
+        return HttpResponse::BadRequest().json(json!({
+            "error": "Annual limit must be between 1 and 365"
+        }));
+    }
+
+    let result = sqlx::query("UPDATE users SET probono_annual_limit = $1 WHERE id = $2")
+        .bind(req.annual_limit)
+        .bind(*lawyer_id)
+        .execute(&db.pool)
+        .await;
+
+    match result {
+        Ok(_) => HttpResponse::Ok().json(json!({
+            "success": true,
+            "annual_limit": req.annual_limit
+        })),
+        Err(e) => {
+            eprintln!("❌ Failed to update pro bono annual limit: {:?}", e);
+            HttpResponse::InternalServerError().json(json!({
+                "error": "Failed to update limit"
             }))
         }
     }

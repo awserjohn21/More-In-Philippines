@@ -17,12 +17,14 @@ import {
   DialogContent,
   DialogContentText,
   DialogActions,
+  LinearProgress,
 } from "@mui/material";
 import AddCircleIcon from "@mui/icons-material/AddCircle";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import CheckIcon from "@mui/icons-material/Check";
 import InboxIcon from "@mui/icons-material/Inbox";
 import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
+import EditIcon from "@mui/icons-material/Edit";
 import { paywallFetch } from "../../Utils/paywallClient";
 
 interface MonthlyProBonoCode {
@@ -38,6 +40,13 @@ interface MonthlyProBonoCode {
   used_at: string | null;
 }
 
+interface ProBonoSettings {
+  annual_limit: number;
+  valid_year: number;
+  generated_count: number;
+  remaining: number;
+}
+
 interface ProBonoManagerProps {
   lawyerId: number;
   /** Sage surface behind the current-month card (Lawyer View Gain reference).
@@ -51,9 +60,10 @@ const MONTHS = [
   "July", "August", "September", "October", "November", "December",
 ];
 
-/** Monthly Pro Bono codes tab: status card for current month + compact history list. */
+/** Monthly Pro Bono codes tab: status card for current month + available/history lists. */
 export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }: ProBonoManagerProps) {
   const [codes, setCodes] = useState<MonthlyProBonoCode[]>([]);
+  const [settings, setSettings] = useState<ProBonoSettings | null>(null);
   const [loading, setLoading] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [description, setDescription] = useState("");
@@ -61,6 +71,9 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
   const [successMessage, setSuccessMessage] = useState("");
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [editingLimit, setEditingLimit] = useState(false);
+  const [limitInput, setLimitInput] = useState("");
+  const [savingLimit, setSavingLimit] = useState(false);
 
   const now = new Date();
   const validMonth = now.getMonth() + 1;
@@ -78,6 +91,17 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
       setError(err instanceof Error ? err.message : "Failed to fetch codes");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const fetchSettings = async () => {
+    try {
+      const response = await paywallFetch(`/probono-settings/${lawyerId}?year=${validYear}`);
+      if (!response.ok) throw new Error("Failed to fetch pro bono settings");
+      const data = await response.json();
+      setSettings(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to fetch pro bono settings");
     }
   };
 
@@ -107,11 +131,39 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
       setCopiedCode(data.code);
       setDescription("");
       fetchCodes();
+      fetchSettings();
       setTimeout(() => setSuccessMessage(""), 6000);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to generate code");
     } finally {
       setGenerating(false);
+    }
+  };
+
+  const saveLimit = async () => {
+    const parsed = parseInt(limitInput, 10);
+    if (!Number.isFinite(parsed) || parsed < 1 || parsed > 365) {
+      setError("Annual limit must be a number between 1 and 365");
+      return;
+    }
+    setSavingLimit(true);
+    setError("");
+    try {
+      const response = await paywallFetch(`/probono-settings/${lawyerId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ annual_limit: parsed }),
+      });
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(errorData.error || "Failed to update limit");
+      }
+      setEditingLimit(false);
+      fetchSettings();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update limit");
+    } finally {
+      setSavingLimit(false);
     }
   };
 
@@ -144,10 +196,14 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
 
   useEffect(() => {
     fetchCodes();
+    fetchSettings();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lawyerId]);
 
   const activeCode = codes.find(isCodeActive);
-  const pastCodes = codes.filter((c) => !isCodeActive(c));
+  const availableCodes = codes.filter((c) => !c.is_used);
+  const historyCodes = codes.filter((c) => c.is_used);
+  const limitReached = settings != null && settings.remaining <= 0;
 
   const thisMonthBorderColor = activeCode
     ? activeCode.is_used
@@ -173,6 +229,64 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
           across all lawyers.
         </Typography>
       </Box>
+
+      {/* Annual limit card */}
+      {settings && (
+        <Box sx={{ border: 1, borderColor: "divider", borderRadius: 2, p: 2 }}>
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mb: 1 }}>
+            <Typography variant="body2" sx={{ fontWeight: 600, flex: 1 }}>
+              {settings.generated_count} / {settings.annual_limit} codes used in {settings.valid_year}
+            </Typography>
+            {!editingLimit && (
+              <IconButton
+                size="small"
+                onClick={() => {
+                  setLimitInput(String(settings.annual_limit));
+                  setEditingLimit(true);
+                }}
+              >
+                <EditIcon fontSize="small" />
+              </IconButton>
+            )}
+          </Box>
+          <LinearProgress
+            variant="determinate"
+            value={Math.min(100, (settings.generated_count / settings.annual_limit) * 100)}
+            color={limitReached ? "error" : "primary"}
+            sx={{ borderRadius: 1, height: 6, mb: editingLimit ? 2 : 0 }}
+          />
+          {editingLimit && (
+            <Box sx={{ display: "flex", gap: 1, alignItems: "center", mt: 2 }}>
+              <TextField
+                label="Annual limit"
+                type="number"
+                size="small"
+                value={limitInput}
+                onChange={(e) => setLimitInput(e.target.value)}
+                slotProps={{ htmlInput: { min: 1, max: 365 } }}
+                disabled={savingLimit}
+              />
+              <Button
+                variant="contained"
+                size="small"
+                onClick={saveLimit}
+                disabled={savingLimit}
+                sx={{ textTransform: "none" }}
+              >
+                {savingLimit ? "Saving…" : "Save"}
+              </Button>
+              <Button
+                size="small"
+                onClick={() => setEditingLimit(false)}
+                disabled={savingLimit}
+                sx={{ textTransform: "none" }}
+              >
+                Cancel
+              </Button>
+            </Box>
+          )}
+        </Box>
+      )}
 
       {/* This Month card */}
       {loading ? (
@@ -247,7 +361,7 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
             </Typography>
             )}
 
-            {activeCode && (
+            {activeCode && !limitReached && (
               <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
                 <Button
                   variant="text"
@@ -261,7 +375,7 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
             )}
 
           {/* State: no code yet — show generate form */}
-          {!activeCode && (
+          {!activeCode && !limitReached && (
             <>
               <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
                 No code generated for this month yet.
@@ -296,6 +410,14 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
               </Button>
             </>
           )}
+
+          {/* State: annual limit reached — no generate action available */}
+          {limitReached && settings && (
+            <Alert severity="warning" sx={{ mt: activeCode ? 1.5 : 0 }}>
+              You've reached your annual pro bono code limit of {settings.annual_limit} for{" "}
+              {settings.valid_year}.
+            </Alert>
+          )}
         </Box>
       )}
 
@@ -311,13 +433,69 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
         </Alert>
       )}
 
-      {/* History — compact list */}
+      {/* Available — unused, currently redeemable/scheduled codes */}
       <Box>
         <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1.5 }}>
-          History ({pastCodes.length})
+          Available ({availableCodes.length})
         </Typography>
 
-        {pastCodes.length === 0 ? (
+        {availableCodes.length === 0 ? (
+          <Box
+            sx={{
+              textAlign: "center",
+              py: 3,
+              border: 1,
+              borderColor: "divider",
+              borderRadius: 1,
+            }}
+          >
+            <InboxIcon sx={{ fontSize: 32, color: "text.disabled", mb: 0.5 }} />
+            <Typography variant="body2" color="text.secondary">
+              No available codes
+            </Typography>
+          </Box>
+        ) : (
+          <List disablePadding sx={{ border: 1, borderColor: "divider", borderRadius: 1 }}>
+            {availableCodes.map((code, index) => (
+              <ListItem
+                key={code.id}
+                divider={index < availableCodes.length - 1}
+                secondaryAction={
+                  <IconButton
+                    size="small"
+                    onClick={() => copyToClipboard(code.code)}
+                    sx={{
+                      color: copiedCode === code.code ? "success.main" : "text.secondary",
+                      transition: "color 200ms",
+                    }}
+                  >
+                    {copiedCode === code.code
+                      ? <CheckIcon fontSize="small" />
+                      : <ContentCopyIcon fontSize="small" />}
+                  </IconButton>
+                }
+              >
+                <ListItemText
+                  primary={
+                    <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                      {code.valid_period}
+                    </Typography>
+                  }
+                  secondary={getStatusChip(code)}
+                />
+              </ListItem>
+            ))}
+          </List>
+        )}
+      </Box>
+
+      {/* History — compact list of used codes */}
+      <Box>
+        <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1.5 }}>
+          History ({historyCodes.length})
+        </Typography>
+
+        {historyCodes.length === 0 ? (
           <Box
             sx={{
               textAlign: "center",
@@ -334,10 +512,10 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
           </Box>
         ) : (
           <List disablePadding sx={{ border: 1, borderColor: "divider", borderRadius: 1 }}>
-            {pastCodes.map((code, index) => (
+            {historyCodes.map((code, index) => (
               <ListItem
                 key={code.id}
-                divider={index < pastCodes.length - 1}
+                divider={index < historyCodes.length - 1}
                 secondaryAction={
                   <IconButton
                     size="small"
