@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { Box, Chip, MenuItem, Select, Stack, Typography } from "@mui/material";
+import { Box, Chip, MenuItem, Select, Typography } from "@mui/material";
 import { DataGrid, GridColDef, GridPaginationModel } from "@mui/x-data-grid";
 import api from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
+import { HostPageHeader } from "../hostChrome";
 
 interface AuditLogItem {
   id: number;
@@ -41,7 +42,13 @@ const columns: GridColDef<AuditLogItem>[] = [
     headerName: "Severity",
     width: 110,
     renderCell: (params) => (
-      <Chip size="small" label={params.value} color={SEVERITY_COLOR[params.value as string] ?? "default"} />
+      <Chip
+        size="small"
+        variant="outlined"
+        label={params.value}
+        color={SEVERITY_COLOR[params.value as string] ?? "default"}
+        sx={{ fontSize: "0.58rem", height: 20, textTransform: "uppercase" }}
+      />
     ),
   },
   { field: "actor_role", headerName: "Actor Role", width: 120 },
@@ -78,24 +85,52 @@ function ServerLogsPage() {
     fetchLogs();
   }, [category, severity, paginationModel]);
 
+  const filterSx = {
+    height: 38,
+    minWidth: 150,
+    bgcolor: "background.paper",
+    "& .MuiOutlinedInput-notchedOutline": { borderColor: "divider" },
+  };
+
   return (
     <Box>
-      <Typography variant="h5" sx={{ fontWeight: 700, mb: 2 }}>
-        Server Logs
-      </Typography>
-      <Stack direction="row" spacing={2} sx={{ mb: 2 }}>
-        <Select size="small" value={category} onChange={(e) => setCategory(e.target.value)}>
+      <HostPageHeader
+        title="Server logs"
+        eyebrow="Audit trail"
+        right={
+          <Typography sx={{ fontSize: "0.72rem", color: "text.secondary", whiteSpace: "nowrap" }}>
+            {rows.length} shown · page {paginationModel.page + 1}
+          </Typography>
+        }
+      />
+
+      <Box sx={{ display: "flex", gap: 1, mb: 2, flexWrap: "wrap" }}>
+        <Select size="small" value={category} onChange={(e) => setCategory(e.target.value)} sx={filterSx}>
           {CATEGORIES.map((c) => (
-            <MenuItem key={c} value={c}>{c}</MenuItem>
+            <MenuItem key={c} value={c} sx={{ fontSize: "0.76rem" }}>
+              {c === "all" ? "All categories" : c}
+            </MenuItem>
           ))}
         </Select>
-        <Select size="small" value={severity} onChange={(e) => setSeverity(e.target.value)}>
+        <Select size="small" value={severity} onChange={(e) => setSeverity(e.target.value)} sx={filterSx}>
           {SEVERITIES.map((s) => (
-            <MenuItem key={s} value={s}>{s}</MenuItem>
+            <MenuItem key={s} value={s} sx={{ fontSize: "0.76rem" }}>
+              {s === "all" ? "All severities" : s}
+            </MenuItem>
           ))}
         </Select>
-      </Stack>
-      <Box sx={{ height: 600, bgcolor: "background.paper" }}>
+      </Box>
+
+      <Box
+        sx={{
+          height: 600,
+          bgcolor: "background.paper",
+          border: "1px solid",
+          borderColor: "divider",
+          borderRadius: 2,
+          overflow: "hidden",
+        }}
+      >
         <DataGrid
           rows={rows}
           columns={columns}
@@ -106,6 +141,26 @@ function ServerLogsPage() {
           pageSizeOptions={[25, 50, 100]}
           rowCount={-1}
           disableRowSelectionOnClick
+          sx={{
+            border: "none",
+            fontSize: "0.72rem",
+            // The dark head is the dashboard's table signature; DataGrid paints the header
+            // row and each cell separately, so both have to be set.
+            "& .MuiDataGrid-columnHeaders, & .MuiDataGrid-columnHeader": {
+              bgcolor: "brand.thead",
+              color: "brand.onDark",
+              borderBottom: "none",
+            },
+            "& .MuiDataGrid-columnHeaderTitle": {
+              fontSize: "0.55rem",
+              letterSpacing: "0.16em",
+              textTransform: "uppercase",
+              fontWeight: 500,
+            },
+            "& .MuiDataGrid-columnSeparator": { display: "none" },
+            "& .MuiDataGrid-cell": { borderColor: "divider" },
+            "& .MuiDataGrid-footerContainer": { borderColor: "divider" },
+          }}
         />
       </Box>
     </Box>
