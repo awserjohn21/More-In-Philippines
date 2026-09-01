@@ -162,8 +162,42 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `052` | teammate-d-dev | `052_blob_last_accessed.sql` |
 | `053` | teammate-a-dev | `053_notifications.sql` — **claimed on #253 but not yet in any branch's tree**, so `ls db/migrations/` under-reports it |
 | `054, 055, 056` | UI/UX-Rework (room security) | `054_room_admissions.sql` (durable admit record so the knock/admit lobby survives socket auth), `055_audit_log_session_category.sql` (widens `audit_logs_category_check` with `session`), `056_room_session_epoch.sql` (`rooms.session_epoch`, so Yjs doc names become `${room}-${epoch}`) |
+| `059` | UI/UX-Rework (eligibility integration) | **Reserved 2026-09-01, file not yet created.** Backs merging the two pro-bono/indigency review paths into one lawyer queue. Exact DDL depends on a schema decision still open with the dev building the new pro-bono form — see below. Claimed ahead of the work specifically so that decision cannot be blocked on numbering. |
 
-Next free number at the time of writing: **057**.
+Next free number at the time of writing: **060**. `057` and `058` were taken on branches not
+visible from here — this claim is 059 on the user's instruction, not on a survey of #253, so
+check the issue before assuming 057/058 are what you think they are.
+
+### 059 — what it will contain, and the decision it waits on
+
+The lawyer reviews pro-bono eligibility through **two** unrelated paths today:
+
+| | `approval` (pro bono) | `screening_submissions` (indigency) |
+|---|---|---|
+| Requester | **no `client_id` at all** | `client_id` |
+| Documents | `document1`, `document2` | `certificate_key` |
+| AI | none | label, confidence, `processing_state` |
+| Reviewer UI | `/admin/approvals` | `/lawyer/screening` |
+
+**The constraint that decides the schema**: `screening_processor.rs` polls
+`screening_submissions WHERE processing_state = 'queued'` and nothing else. Anything the new
+form writes into `approval` is therefore never AI-screened, silently — the column simply stays
+empty. If the uploaded picture must go through AI, the submission has to land in
+`screening_submissions` or the worker must learn a second source.
+
+`approval` also has no `client_id`, so a merged queue cannot show who submitted a pro-bono
+request until that is added or the row moves.
+
+Recommended shape, pending agreement with the pro-bono dev: extend `screening_submissions`
+with `form_data JSONB` and support for more than one document key, so the new form inherits
+`client_id` and the AI worker for free. `059` would then be that extension, plus whatever
+`approval` needs to be retired or backfilled.
+
+**Related, worth checking before building**: `053_notifications.sql` is claimed by teammate-a-dev
+on #253 and is not in any branch tree here. The lawyer notification bell added in `0b01f50`
+polls `/db_api/lawyer_bookings` and `/db_api/approvals` directly rather than reading a
+notifications table. If 053 lands, that hook should probably read it instead — worth
+coordinating rather than discovering the overlap at merge.
 
 Anyone adding a migration should check #253's comments first and post their own claim in the
 established format before creating the file.
