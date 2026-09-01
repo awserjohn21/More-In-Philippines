@@ -1,16 +1,15 @@
-import { nip19, type SimplePool } from "nostr-tools";
-import type { ChatMessage, ChatSocketHandlers } from "./chatSocket";
+import { nip19 } from "nostr-tools";
+import { parseImetaTag, type ChatAttachment, type ChatMessage, type ChatSocketHandlers } from "./chatSocket";
 import { convertToHex, fetchDmRelays, DEFAULT_RELAYS } from "./NostrUtilsGlobal";
 import { getNamespacedAccountInfo } from "./AuthContext";
-import type { MlsSession } from "./mlsEngine";
-import { getSharedMlsSession, ensureOwnKeyPackagePublished } from "./mlsEngineShared";
+import type { EncryptedAttachment, MlsSession } from "./mlsEngine";
+import { getSharedMlsSession, ensureOwnKeyPackagePublished, KEY_PACKAGE_REFRESH_MS } from "./mlsEngineShared";
 import { getSharedInbox, type SharedInbox } from "./mlsInboxShared";
-import { rankRelays } from "./relayScoring";
 import {
   fetchPeerKeyPackage,
   sendWelcome,
   sendGroupMessage,
-  defaultPool,
+  resolveMlsRelays,
 } from "./mlsTransport";
 
 /**
@@ -49,12 +48,20 @@ const HANDSHAKE_TIMEOUT_MS = 60_000;
  */
 const STALE_KEY_PACKAGE_MAX_AGE_S = 180;
 /**
- * How many relays to keep after ranking. Every publish/subscribe fan-out then
- * runs against the few fastest reachable relays instead of the full unranked
- * union (which could be ~12, including slow or dead ones), so no single slow
- * relay pins the whole handshake.
+ * How long the non-deterministic-initiator side waits, doing nothing but
+ * listening on its inbox, before also becoming an active fetcher/creator
+ * (see `establishGroup()`). 3x KEY_PACKAGE_RETRY_MS: long enough that a
+ * genuinely-active initiator would very likely already have succeeded (3
+ * independent 3s-spaced attempts), short enough that a brand-new peer isn't
+ * left waiting on an unlucky pubkey draw. Deliberately NOT HANDSHAKE_TIMEOUT_MS
+ * (60s) — that constant's job is UX pacing ("tell the user we're still
+ * trying"), unrelated to how fast this retry loop actually converges.
  */
-const MLS_RELAY_COUNT = 4;
+const SELF_PROMOTION_DELAY_MS = 3 * KEY_PACKAGE_RETRY_MS;
+/** Spacing between each auto-resent message in `resendAbandonedMessages`, so a
+ * conversation with many carried-over messages doesn't fire them all as one
+ * burst and trip the same relay rate-limiting a rapid manual resend would. */
+const RESEND_THROTTLE_MS = 400;
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -73,7 +80,16 @@ export class MlsChatSocket {
   private groupId: string | null = null;
   private opened = false;
   private closed = false;
-  private pending: string[] = [];
+  /** Keeps this user's own key package fresh for as long as this socket stays
+   * open, even if no *new* conversation is opened to re-trigger the lazy
+   * staleness check in `ensureOwnKeyPackagePublished`. Started once the first
+   * publish succeeds in `setup()`, cleared in `close()`. */
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  /** Forces an immediate key-package refresh check when the tab regains
+   * foreground — see the registration site in `setup()` for why this exists
+   * alongside the interval-based heartbeat. Cleared in `close()`. */
+  private visibilityHandler: (() => void) | null = null;
+  private pending: Array<{ text: string; attachments?: ChatAttachment[] }> = [];
   /** When false (room-chat lines), never resume a prior conversation with
    * this peer and never replay its history — every join starts a genuinely
    * fresh, empty conversation. Defaults to true (the 1:1 DM chat's existing,
@@ -171,6 +187,30 @@ export class MlsChatSocket {
     if (this.closed) {
       return;
     }
+    this.heartbeatTimer = setInterval(() => {
+      log("heartbeat: refreshing own key package");
+      void ensureOwnKeyPackagePublished(nsec, this.relays)
+        .then(() => log("heartbeat: key package refresh check done"))
+        .catch((e) => log("heartbeat: key package refresh check threw:", e));
+    }, KEY_PACKAGE_REFRESH_MS);
+
+    // A backgrounded tab's timers (this heartbeat included) can be throttled
+    // by the browser to well under KEY_PACKAGE_REFRESH_MS, so relying on the
+    // interval alone means a tab that was hidden for a while doesn't catch up
+    // until its next (possibly delayed) tick. Forcing a check the moment the
+    // tab is foregrounded again closes that gap immediately instead of
+    // waiting on the throttled interval. The underlying relay connection
+    // itself no longer needs a manual kick here -- `defaultPool()`'s
+    // `enableReconnect`/`enablePing` (mlsTransport.ts) already detects a dead
+    // connection and re-fires every open subscription on reconnect.
+    this.visibilityHandler = () => {
+      if (document.visibilityState !== "visible") return;
+      log("tab foregrounded -- forcing key package refresh check");
+      void ensureOwnKeyPackagePublished(nsec, this.relays)
+        .then(() => log("foreground refresh check done"))
+        .catch((e) => log("foreground refresh check threw:", e));
+    };
+    document.addEventListener("visibilitychange", this.visibilityHandler);
 
     this.sharedInbox = getSharedInbox(session, ownPubkeyHex, this.ownSk as Uint8Array, this.relays);
     // Every welcome this user's shared inbox sees is broadcast to every open
@@ -316,13 +356,13 @@ export class MlsChatSocket {
       // Room-chat lines: every participant must resolve to the exact same
       // relay set, or the initiator's publish (key package/welcome) and the
       // receiver's inbox subscription can land on non-overlapping relays and
-      // the handshake hangs forever. rankRelays() below picks per-session by
-      // live latency -- exactly the kind of independent, non-deterministic
-      // choice that causes that divergence -- so room-chat lines use the
-      // static pool directly instead of ranking it. Also skips the per-party
-      // NIP-17 relay discovery (fetchDmRelays), which costs ~6s (two
-      // sequential lookups against a single hardcoded relay with no connect
-      // timeout, so it can hang) and would only be unioned into
+      // the handshake hangs forever. `resolveMlsRelays`'s ranking picks
+      // per-session by live latency -- exactly the kind of independent,
+      // non-deterministic choice that causes that divergence -- so room-chat
+      // lines use the static pool directly instead of ranking it. Also skips
+      // the per-party NIP-17 relay discovery (fetchDmRelays), which costs ~6s
+      // (two sequential lookups against a single hardcoded relay with no
+      // connect timeout, so it can hang) and would only be unioned into
       // DEFAULT_RELAYS anyway.
       return [...DEFAULT_RELAYS];
     }
@@ -331,25 +371,30 @@ export class MlsChatSocket {
     // (e.g. an unreachable LAN relay) scores Infinity and is dropped;
     // rankRelays falls back to the full list if fewer than 2 relays probe
     // reachable, so this never starves the handshake of relays.
-    const [own, peer] = await Promise.all([
-      fetchDmRelays(this.ownPubkeyHex as string),
-      fetchDmRelays(this.peerPubkeyHex as string),
-    ]);
-    const candidates = [...new Set([...own, ...peer, ...DEFAULT_RELAYS])];
-    return rankRelays(defaultPool() as unknown as SimplePool, candidates, MLS_RELAY_COUNT);
+    return resolveMlsRelays([this.ownPubkeyHex as string, this.peerPubkeyHex as string], {
+      fetchDmRelays,
+      defaultRelays: DEFAULT_RELAYS,
+    });
   }
 
   /**
-   * Deterministic initiator = the smaller hex pubkey. The initiator fetches the
-   * peer's key package, retrying indefinitely (while the socket is open and no
-   * group exists yet) until it appears, then creates the group and sends the
-   * welcome; the other side just waits for `onGroupJoined` via its inbox.
+   * Deterministic initiator = the smaller hex pubkey: that side starts fetching
+   * the peer's key package immediately, minimizing duplicate-group races when
+   * both sides happen to be online at once. The other side isn't left waiting
+   * passively forever, though — after `SELF_PROMOTION_DELAY_MS` with no welcome,
+   * it self-promotes into the exact same fetch/create/welcome loop. This is what
+   * makes first contact with a brand-new peer work regardless of which side of
+   * the pubkey comparison either party lands on: without it, a client whose
+   * pubkey happens to be "larger" than a lawyer they've never talked to could
+   * never have their message delivered, since nothing would ever construct a
+   * socket on the lawyer's side for that unknown peer.
    *
    * No fixed give-up: the peer may open the chat well after we do (their own
    * relay-resolution + key-package publish can legitimately take a few
    * seconds), and there is no persistence (M2 deferred) to resume from later —
    * so this session's only chance to connect is to keep trying. `onError` fires
-   * once as a soft timeout signal, not a stop condition.
+   * once as a soft timeout signal, not a stop condition, for whichever side
+   * ends up running the loop (immediately, or after self-promoting).
    */
   private async establishGroup(): Promise<void> {
     if (!this.session || !this.peerPubkeyHex || !this.ownPubkeyHex) {
@@ -357,8 +402,12 @@ export class MlsChatSocket {
     }
     const isInitiator = this.ownPubkeyHex < this.peerPubkeyHex;
     if (!isInitiator) {
-      log("non-initiator; waiting for welcome via inbox");
-      return; // non-initiator joins when the welcome arrives (inbox → markReady)
+      log("not the deterministic initiator; waiting", SELF_PROMOTION_DELAY_MS, "ms before self-promoting");
+      await delay(SELF_PROMOTION_DELAY_MS);
+      if (this.closed || this.groupId) {
+        return; // welcome already arrived via inbox — nothing to do
+      }
+      log("no welcome yet; self-promoting to active fetcher/creator");
     }
 
     const startedAt = Date.now();
@@ -376,6 +425,15 @@ export class MlsChatSocket {
         !fetched ? "not found yet" : stale ? `found but STALE (age ${ageS}s), ignoring` : "found",
       );
       if (fetched && !stale) {
+        // Re-check right before creating: a welcome may have arrived from the
+        // true initiator (or, for the self-promoted case, from whichever side
+        // got there first) while this fetch was in flight — markReady() runs
+        // asynchronously off the inbox listener, independent of this loop's
+        // own turn. Creating a now-redundant group here is exactly the
+        // duplicate-group race this guard exists to shrink.
+        if (this.closed || this.groupId) {
+          return;
+        }
         const group = await this.session.createGroup(fetched.eventJson, this.relays);
         log("group created", group.mlsGroupId);
         this.markReady(group.mlsGroupId); // registers this group's listener + refreshes the shared inbox
@@ -409,6 +467,7 @@ export class MlsChatSocket {
     if (this.closed || this.groupId === groupId) {
       return;
     }
+    const previousGroupId = this.groupId;
     // Switching away from a previously-resolved group (peer restarted and
     // welcomed us into a new one) — drop the stale listener first, or the
     // guard below would see `unregisterGroup` already set and skip
@@ -439,13 +498,66 @@ export class MlsChatSocket {
     if (this.pending.length > 0) {
       const queued = this.pending;
       this.pending = [];
-      queued.forEach((text) => this.publish(text));
+      queued.forEach(({ text, attachments }) => this.publish(text, attachments));
     }
     // Room-chat lines (resumeExisting: false) never replay history — this
     // conversation is meant to start genuinely empty every join, not surface
     // whatever an abandoned prior group happened to contain.
     if (this.resumeExisting) {
-      void this.loadHistory(groupId);
+      void this.loadHistory(groupId, previousGroupId);
+      if (previousGroupId && previousGroupId !== groupId) {
+        void this.resendAbandonedMessages(previousGroupId);
+      }
+    }
+  }
+
+  /**
+   * `loadHistory`'s carryover makes an abandoned group's messages visible to
+   * US again, but the PEER never actually received them -- they were
+   * encrypted for a group the peer was never a member of (that's exactly why
+   * this switch happened: their side had no memory of it and started a new
+   * one). Re-publish our own text messages from the abandoned group into the
+   * new, now-active group so they have a real chance of reaching the peer.
+   *
+   * Text only, not attachments: an attachment's `imeta` tag is encrypted
+   * against the OLD group's exporter secret and can't just be copied into a
+   * new group's message -- doing that correctly needs the original plaintext
+   * bytes, which this socket doesn't hold onto. Skipped rather than resent
+   * wrong. Only messages WE sent -- resending something the peer sent US
+   * back to them is pointless, they already have it.
+   *
+   * Spaced out with a short delay between each publish so a burst of
+   * carried-over messages doesn't trigger the same relay rate-limiting a
+   * rapid manual resend would. Note this does mean the sender will see each
+   * resent message twice in their own history -- once as the carried-over
+   * original (old timestamp) and once as this resend's own echo (new
+   * timestamp) -- an accepted tradeoff for actually getting it delivered,
+   * since there's no delivery/read-receipt signal to know it's unnecessary.
+   */
+  private async resendAbandonedMessages(abandonedGroupId: string): Promise<void> {
+    if (!this.session || this.closed || !this.ownPubkeyHex) {
+      return;
+    }
+    try {
+      const messages = await this.session.getMessages(abandonedGroupId);
+      const ownTextMessages = messages.filter(
+        (m) => m.sender === this.ownPubkeyHex && m.content.trim().length > 0 && !m.tags?.length,
+      );
+      if (ownTextMessages.length === 0) {
+        return;
+      }
+      log(
+        `resending ${ownTextMessages.length} of our own message(s) from abandoned group ${abandonedGroupId} into the new group`,
+      );
+      for (const m of ownTextMessages) {
+        if (this.closed) {
+          return;
+        }
+        this.publish(m.content);
+        await delay(RESEND_THROTTLE_MS);
+      }
+    } catch (e) {
+      log("failed to resend abandoned group's messages", abandonedGroupId, e);
     }
   }
 
@@ -459,65 +571,159 @@ export class MlsChatSocket {
    * rejoin via welcome): an empty history is harmless, and `onHistory`'s
    * handler in useChat.ts does a full-replace, not an append, so repeat
    * calls don't accumulate duplicates.
+   *
+   * `previousGroupId`, when given, is the group we were just switched away
+   * from (see `markReady`'s "peer restarted" path). That switch almost
+   * always means the PEER's local state was lost -- a different browser/
+   * device, or its own snapshot got cleared -- not that this conversation's
+   * actual history is gone; the old group and everything sent into it still
+   * exists right here, in our own engine, it's just no longer the one new
+   * traffic flows through. Folding its messages in here means a reload-mid-
+   * conversation-history bug on the OTHER side doesn't erase what WE can see.
    */
-  private async loadHistory(groupId: string): Promise<void> {
+  private async loadHistory(groupId: string, previousGroupId: string | null = null): Promise<void> {
     if (!this.session || this.closed) {
       return;
     }
     try {
       const messages = await this.session.getMessages(groupId);
-      log(`loaded ${messages.length} message(s) of history for group`, groupId);
-      this.handlers.onHistory?.(messages.map((m) => this.toChatMessage(m)));
+      let merged = messages;
+      if (previousGroupId && previousGroupId !== groupId) {
+        try {
+          const carriedOver = await this.session.getMessages(previousGroupId);
+          log(`carrying over ${carriedOver.length} message(s) from abandoned group`, previousGroupId);
+          merged = [...carriedOver, ...messages];
+        } catch (e) {
+          log("failed to load abandoned group's history for carryover", previousGroupId, e);
+        }
+      }
+      log(`loaded ${merged.length} message(s) of history for group`, groupId);
+      this.handlers.onHistory?.(merged.map((m) => this.toChatMessage(m)));
     } catch (e) {
       log("failed to load message history", e);
     }
   }
 
-  private toChatMessage(m: { id: string; sender: string; content: string; createdAt: number }): ChatMessage {
+  private toChatMessage(m: { id: string; sender: string; content: string; tags?: string[][]; createdAt: number }): ChatMessage {
+    // `tags` is typed as always present, but a live-arrived message from the
+    // wasm engine can hand back an object with the key omitted entirely (not
+    // even `[]`) when there are no tags -- observed crashing every plain
+    // text-only message received live (no crash from `loadHistory`'s
+    // `getMessages` results, which apparently always include the key).
+    // Default rather than assume, since the wasm JSON shape isn't ours to
+    // guarantee at this boundary.
+    const tags = m.tags ?? [];
+    const attachments = tags
+      .filter((t) => t[0] === "imeta")
+      .map(parseImetaTag)
+      .filter((a): a is ChatAttachment => a !== null);
     return {
       id: m.id,
       conversation_id: -1,
       sender_user_id: m.sender,
       body: m.content,
       created_at: new Date(m.createdAt * 1000).toISOString(),
+      ...(attachments.length > 0 ? { attachments } : {}),
     };
   }
 
-  private publish(text: string): void {
+  /**
+   * `tagsJson` wraps each attachment's already-built `imeta` tag (itself a JSON array of
+   * strings, `imetaTagJson`) into the outer JSON-array-of-tags `createMessage` expects --
+   * `imetaTag()` returns one tag's worth of values, not the outer wrapper.
+   */
+  private publish(text: string, attachments?: ChatAttachment[]): void {
     if (!this.session || !this.groupId) {
+      log("publish no-op: socket not ready (session:", !!this.session, "groupId:", !!this.groupId, ")");
       return;
     }
+    const tagsJson = attachments?.length
+      ? JSON.stringify(attachments.map((a) => JSON.parse(a.imetaTagJson)))
+      : "[]";
     this.session
-      .createMessage(this.groupId, text)
+      .createMessage(this.groupId, text, tagsJson)
       .then((event) => sendGroupMessage(event, this.relays))
       .then((ok) => {
         if (!ok) {
+          // console.warn so this reaches clientLogBuffer.ts's ring buffer (and
+          // hence a support ticket) -- the console.debug `log` helper never does.
+          console.warn("[mls] message publish rejected by all relays");
           this.handlers.onError?.("PUBLISH_FAILED");
+        } else {
+          log("publish accepted");
         }
       })
-      .catch(() => this.handlers.onError?.("PUBLISH_FAILED"));
+      .catch((e) => {
+        console.warn("[mls] message publish threw:", e);
+        this.handlers.onError?.("PUBLISH_FAILED");
+      });
   }
 
   /**
    * Queue the message if the group handshake hasn't completed yet (flushed on
    * ready), otherwise publish immediately. Returns false only for empty/unusable
-   * state, mirroring ChatSocket.send.
+   * state, mirroring ChatSocket.send. `attachments` alone (empty `body`) is valid --
+   * an attachment-only message is a normal case (M4), not an error.
    */
-  send(body: string): boolean {
+  send(body: string, attachments?: ChatAttachment[]): boolean {
     const text = body.trim();
-    if (!text || !this.session) {
+    if ((!text && !attachments?.length) || !this.session) {
       return false;
     }
     if (!this.groupId) {
-      this.pending.push(text);
+      this.pending.push({ text, attachments });
       return true;
     }
-    this.publish(text);
+    this.publish(text, attachments);
     return true;
   }
 
+  /**
+   * Encrypts `bytes` against this conversation's active MLS group (AD-101 M4) so the compose
+   * UI can upload it to Blossom -- this class holds no Blossom-transport code itself, so the
+   * caller uploads the returned ciphertext and then calls `buildImetaTag` once it knows the
+   * blob's URL, to get the tag to pass into `send()`. Throws if the group handshake hasn't
+   * completed yet; callers should gate the attach button on `status === "open"`, same as
+   * sending text.
+   */
+  async encryptForUpload(
+    bytes: Uint8Array,
+    mime: string,
+    filename: string,
+    maxSizeBytes: number,
+  ): Promise<{ attachment: EncryptedAttachment; buildImetaTag: (url: string) => Promise<string> }> {
+    if (!this.session || !this.groupId) {
+      throw new Error("MLS group is not ready yet");
+    }
+    const session = this.session;
+    const groupId = this.groupId;
+    const attachment = await session.encryptAttachment(groupId, bytes, mime, filename, maxSizeBytes);
+    return { attachment, buildImetaTag: (url: string) => session.imetaTag(groupId, attachment, url) };
+  }
+
+  /**
+   * Decrypts a downloaded Blossom blob against this conversation's active MLS group
+   * (AD-101 M4). `imetaTagJson` is a {@link ChatAttachment.imetaTagJson} value, i.e. the exact
+   * tag the message carried.
+   */
+  async decryptDownload(imetaTagJson: string, ciphertext: Uint8Array): Promise<Uint8Array> {
+    if (!this.session || !this.groupId) {
+      throw new Error("MLS group is not ready yet");
+    }
+    return this.session.decryptAttachment(this.groupId, imetaTagJson, ciphertext);
+  }
+
   close(): void {
+    log("closing socket");
     this.closed = true;
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+    if (this.visibilityHandler) {
+      document.removeEventListener("visibilitychange", this.visibilityHandler);
+      this.visibilityHandler = null;
+    }
     this.unregisterWelcome?.();
     this.unregisterGroup?.();
     this.handlers.onClose?.();

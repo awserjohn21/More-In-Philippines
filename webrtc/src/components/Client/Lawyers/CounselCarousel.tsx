@@ -18,6 +18,8 @@ import PlaceOutlinedIcon from "@mui/icons-material/PlaceOutlined";
 import AccountCircleIcon from "@mui/icons-material/AccountCircle";
 import { SimplePool, nip19 } from "nostr-tools";
 import api from "../../Utils/apiClient";
+import { rankRelays } from "../../Utils/relayScoring";
+import { NOSTR_RELAYS } from "./LawyersPreview";
 
 interface Counsel {
   id: string;
@@ -29,14 +31,6 @@ interface Counsel {
 }
 
 type Phase = "loading" | "fallback" | "loaded";
-
-const NOSTR_RELAYS = [
-  "wss://relay.damus.io",
-  "wss://nos.lol",
-  "wss://nostr.wine",
-  "wss://feeds.nostr.band",
-  "wss://relay.snort.social",
-];
 
 const PLACEHOLDERS: Counsel[] = Array.from({ length: 4 }, (_, i) => ({
   id: `ph-${i + 1}`,
@@ -129,8 +123,9 @@ export default function CounselCarousel() {
 
         if (authors.length === 0) return;
 
+        const relays = await rankRelays(pool, NOSTR_RELAYS);
         const sub = pool.subscribeMany(
-          NOSTR_RELAYS,
+          relays,
           { kinds: [0], authors },
           {
             onevent: (event) => {
@@ -163,7 +158,7 @@ export default function CounselCarousel() {
 
         setTimeout(() => {
           sub.close();
-          pool.close(NOSTR_RELAYS);
+          pool.close(relays);
         }, 8000);
       } catch {
         if (!cancelled) {

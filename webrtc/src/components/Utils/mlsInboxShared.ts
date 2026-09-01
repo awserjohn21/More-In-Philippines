@@ -23,7 +23,7 @@ const log = (...args: unknown[]) => console.debug("[room-chat]", ...args);
 const short = (hex: string) => (hex.length > 10 ? `${hex.slice(0, 8)}…` : hex);
 
 export interface GroupListenerHandlers {
-  onMessage?: (msg: { id: string; sender: string; content: string; createdAt: number }) => void;
+  onMessage?: (msg: { id: string; sender: string; content: string; tags?: string[][]; createdAt: number }) => void;
   onError?: (code: string) => void;
 }
 
@@ -100,24 +100,43 @@ export function getSharedInbox(
 
     newEntry.inbox = openInbox(session, ownPubkeyHex, ownSecretKey, relays, {
       onMessage: (m, nostrGroupId) => {
-        const mlsGroupId = newEntry.nostrToMls.get(nostrGroupId);
-        log(`routing message: nostrGroupId=${short(nostrGroupId)} -> mlsGroupId=${mlsGroupId ? short(mlsGroupId) : "(unknown)"}`);
-        if (!mlsGroupId) {
-          log("message for unrecognized group dropped (no listener)");
-          return;
-        }
-        const listener = newEntry.groupListeners.get(mlsGroupId);
-        if (!listener) {
-          log(`message for unrecognized group ${short(mlsGroupId)} dropped (no listener)`);
-          return;
-        }
-        listener.onMessage?.(m);
+        void (async () => {
+          let mlsGroupId = newEntry.nostrToMls.get(nostrGroupId);
+          if (!mlsGroupId) {
+            // The engine may have already joined/created this group while
+            // `registerGroupListener`'s triggering `refresh()` is still
+            // in flight (both are async and unawaited by markReady) — a
+            // message decrypted by the wasm engine right after that join
+            // can otherwise race the cached nostrToMls map and get dropped
+            // even though a listener for it was already registered. Re-scan
+            // once before giving up, since session.getGroups() is the real
+            // source of truth and is cheap relative to losing a message.
+            newEntry.nostrToMls = await buildGroupMap(newEntry.session);
+            mlsGroupId = newEntry.nostrToMls.get(nostrGroupId);
+          }
+          log(`routing message: nostrGroupId=${short(nostrGroupId)} -> mlsGroupId=${mlsGroupId ? short(mlsGroupId) : "(unknown)"}`);
+          if (!mlsGroupId) {
+            log("message for unrecognized group dropped (no listener)");
+            return;
+          }
+          const listener = newEntry.groupListeners.get(mlsGroupId);
+          if (!listener) {
+            log(`message for unrecognized group ${short(mlsGroupId)} dropped (no listener)`);
+            return;
+          }
+          listener.onMessage?.(m);
+        })();
       },
       onGroupJoined: (info) => {
         log(`line open: group ${short(info.mlsGroupId)} (via welcome)`);
         newEntry.welcomeListeners.forEach((l) => l.onGroupJoined?.(info));
       },
       onError: (code) => {
+        // console.warn (not just the console.debug `log` helper above) so this
+        // actually reaches clientLogBuffer.ts's ring buffer and is attachable
+        // to a support ticket -- every chat log line otherwise uses
+        // console.debug, which that buffer never captures at all.
+        console.warn(`[mls] inbox error fanned out to ${newEntry.welcomeListeners.size} welcome + ${newEntry.groupListeners.size} group listener(s): ${code}`);
         newEntry.welcomeListeners.forEach((l) => l.onError?.(code));
         newEntry.groupListeners.forEach((l) => l.onError?.(code));
       },

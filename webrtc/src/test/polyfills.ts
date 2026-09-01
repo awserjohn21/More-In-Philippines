@@ -39,3 +39,15 @@ if (typeof globalThis.structuredClone !== 'function') {
     value: (value: unknown) => JSON.parse(JSON.stringify(value)),
   });
 }
+
+// jsdom has no createImageBitmap -- AttachmentBubble.tsx's image/video decode path
+// (decodeImageBitmap / extractVideoPosterBitmap) calls it directly on a Blob. Tests that
+// exercise the withdrawn/restore/error branches for image attachments need a stub that
+// resolves rather than throws "createImageBitmap is not a function"; no test asserts on
+// real pixel data, so a minimal fake bitmap is sufficient.
+if (typeof (globalThis as { createImageBitmap?: unknown }).createImageBitmap !== 'function') {
+  Object.defineProperty(globalThis, 'createImageBitmap', {
+    writable: true,
+    value: async () => ({ width: 1, height: 1, close: () => {} }),
+  });
+}

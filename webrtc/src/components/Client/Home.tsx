@@ -25,6 +25,7 @@ import * as geohash from 'ngeohash';
 import api from '../Utils/apiClient';
 import { useGeolocation } from '../Utils/useGeolocation';
 import { DEFAULT_RELAYS } from '../Utils/NostrUtilsGlobal';
+import { rankRelays } from '../Utils/relayScoring';
 import JoinSessionPreview from '../Video/JoinSessionPreview';
 import { useMyConsultations } from './useMyConsultations';
 
@@ -712,8 +713,9 @@ function CHome() {
         if (authors.length === 0) return;
 
         const pool = new SimplePool();
+        const relays = await rankRelays(pool, DEFAULT_RELAYS);
         const sub = pool.subscribeMany(
-          DEFAULT_RELAYS,
+          relays,
           { kinds: [0], authors },
           {
             onevent: event => {
@@ -746,7 +748,7 @@ function CHome() {
         );
         setTimeout(() => {
           sub.close();
-          pool.close(DEFAULT_RELAYS);
+          pool.close(relays);
         }, 8000);
       } catch {
         if (!cancelled) {

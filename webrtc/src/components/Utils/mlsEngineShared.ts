@@ -13,6 +13,8 @@
 import { createEngine, type MlsSession } from "./mlsEngine";
 import { getCachedMlsSnapshot, putCachedMlsSnapshot } from "./mlsStateCache";
 
+const log = (...args: unknown[]) => console.debug("[mls]", ...args);
+
 interface SharedEngine {
   nsec: string;
   sessionPromise: Promise<MlsSession>;
@@ -30,12 +32,13 @@ let shared: SharedEngine | null = null;
  * which is the age past which a *peer* rejects a fetched key package as stale.
  * Without this refresh, a tab open longer than 3 minutes has only a stale key
  * package on the relays, so anyone trying to open a line to it rejects that
- * package forever and the handshake deadlocks until a reload. A peer joining a
- * room already spins up a fresh `MlsChatSocket` on every existing participant's
- * side, whose setup calls `ensureOwnKeyPackagePublished` — so this refresh fires
- * automatically at exactly the moment someone new needs a fresh package.
+ * package forever and the handshake deadlocks until a reload. `MlsChatSocket`
+ * runs a heartbeat on this same interval for as long as any conversation stays
+ * open (not just when a *new* one is opened), so an idle-but-open tab still
+ * republishes before going stale — see the `heartbeatTimer` set up in
+ * `MlsChatSocket.setup()`.
  */
-const KEY_PACKAGE_REFRESH_MS = 90_000;
+export const KEY_PACKAGE_REFRESH_MS = 90_000;
 
 /**
  * Derive the bech32 npub from an nsec without touching the MLS/wasm engine.
@@ -62,29 +65,35 @@ async function npubFromNsec(nsec: string): Promise<string> {
  * of one more IndexedDB put per message.
  */
 function withPersistence(session: MlsSession, npub: string): MlsSession {
-  const persist = () => {
-    void session.exportSnapshot().then((hex) => putCachedMlsSnapshot(npub, hex));
+  const persist = (reason: string) => {
+    void session
+      .exportSnapshot()
+      .then(async (hex) => {
+        await putCachedMlsSnapshot(npub, hex);
+        log(`snapshot persisted (${reason}), ${hex.length} hex chars`);
+      })
+      .catch((e) => console.warn(`[mls] snapshot persist FAILED (${reason}):`, e));
   };
   return {
     ...session,
     async createGroup(peerKeyPackageEventJson, relays) {
       const result = await session.createGroup(peerKeyPackageEventJson, relays);
-      persist();
+      persist("createGroup");
       return result;
     },
     async joinGroup(welcomeRumorJson, wrapperEventIdHex) {
       const result = await session.joinGroup(welcomeRumorJson, wrapperEventIdHex);
-      persist();
+      persist("joinGroup");
       return result;
     },
-    async createMessage(mlsGroupId, text) {
-      const result = await session.createMessage(mlsGroupId, text);
-      persist();
+    async createMessage(mlsGroupId, text, tagsJson) {
+      const result = await session.createMessage(mlsGroupId, text, tagsJson);
+      persist("createMessage");
       return result;
     },
     async processMessage(messageEventJson) {
       const result = await session.processMessage(messageEventJson);
-      persist();
+      persist("processMessage");
       return result;
     },
   };
@@ -104,7 +113,11 @@ function withPersistence(session: MlsSession, npub: string): MlsSession {
 export async function getSharedMlsSession(nsec: string): Promise<MlsSession> {
   if (shared && shared.nsec !== nsec) {
     // Different identity (e.g. re-login as someone else) — start fresh.
+    log("getSharedMlsSession: different nsec than cached engine, dropping it");
     shared = null;
+  }
+  if (shared) {
+    log("getSharedMlsSession: reusing already-shared engine");
   }
   if (!shared) {
     const entry: SharedEngine = {
@@ -116,9 +129,16 @@ export async function getSharedMlsSession(nsec: string): Promise<MlsSession> {
     entry.sessionPromise = (async () => {
       const npub = await npubFromNsec(nsec);
       const cachedSnapshot = await getCachedMlsSnapshot(npub);
+      log(
+        cachedSnapshot
+          ? `getSharedMlsSession: restoring from cached snapshot (${cachedSnapshot.length} hex chars) for ${npub.slice(0, 12)}…`
+          : `getSharedMlsSession: no cached snapshot, starting fresh engine for ${npub.slice(0, 12)}…`,
+      );
       const session = await createEngine(nsec, cachedSnapshot ?? undefined);
+      log("getSharedMlsSession: engine created");
       return withPersistence(session, npub);
     })().catch((e) => {
+      log("getSharedMlsSession: engine creation FAILED:", e);
       if (shared === entry) {
         shared = null; // allow the next call to retry instead of caching the failure
       }
@@ -142,20 +162,28 @@ export async function ensureOwnKeyPackagePublished(nsec: string, relays: string[
   const session = await getSharedMlsSession(nsec);
   const entry = shared;
   if (!entry) {
+    log("ensureOwnKeyPackagePublished: no shared engine entry, skipping");
     return false;
   }
   // Force a republish when the cached key package has gone stale, so a peer who
   // opens a line to us later still finds a fresh (<180s) package instead of
   // rejecting our old one forever — see KEY_PACKAGE_REFRESH_MS. The memoized
   // promise otherwise persists for the whole page life.
+  // >= (not >): MlsChatSocket's heartbeat calls this on exactly this interval,
+  // so a strict `>` would miss the exact-boundary tick and only actually
+  // refresh every other heartbeat -- doubling the effective refresh period and
+  // eating into the margin against STALE_KEY_PACKAGE_MAX_AGE_S.
   if (
     entry.keyPackagePublishPromise &&
     entry.lastKeyPackagePublishAtMs !== null &&
-    Date.now() - entry.lastKeyPackagePublishAtMs > KEY_PACKAGE_REFRESH_MS
+    Date.now() - entry.lastKeyPackagePublishAtMs >= KEY_PACKAGE_REFRESH_MS
   ) {
+    const ageMs = Date.now() - entry.lastKeyPackagePublishAtMs;
+    log(`ensureOwnKeyPackagePublished: cached publish is stale (${Math.round(ageMs / 1000)}s old), forcing republish`);
     entry.keyPackagePublishPromise = null;
   }
   if (!entry.keyPackagePublishPromise) {
+    log("ensureOwnKeyPackagePublished: publishing key package to", relays);
     // Dynamic import for the same reason as `npubFromNsec`'s nostr-tools
     // import: `./mlsTransport` itself imports real nostr-tools unconditionally
     // at module scope, so a static import here would pull that in merely by
@@ -167,17 +195,26 @@ export async function ensureOwnKeyPackagePublished(nsec: string, relays: string[
         if (shared === entry) {
           entry.keyPackagePublishPromise = null; // allow a later retry
         }
+        log("ensureOwnKeyPackagePublished: rejected by all relays");
         throw new Error("key package rejected by all relays");
       }
+      log("ensureOwnKeyPackagePublished: accepted");
       if (shared === entry) {
         entry.lastKeyPackagePublishAtMs = Date.now();
       }
     });
+  } else {
+    log("ensureOwnKeyPackagePublished: cached publish still fresh, skipping");
   }
   try {
     await entry.keyPackagePublishPromise;
     return true;
-  } catch {
+  } catch (e) {
+    // console.warn (not just the console.debug `log` above) so a heartbeat
+    // that's been silently failing -- the exact symptom behind a report of
+    // "chat stopped working after ~20-30min idle" -- actually reaches
+    // clientLogBuffer.ts's ring buffer and is attachable to a support ticket.
+    console.warn("[mls] ensureOwnKeyPackagePublished: failed:", e);
     return false;
   }
 }

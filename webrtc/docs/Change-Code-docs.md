@@ -50,7 +50,7 @@ role-specific login handlers) and `refresh_token` — via
 JWT check with no DB round-trip, so an access token issued before deactivation survives until it
 expires.
 
-**Fixed as part of the unified-login work (see `webrtc/docs/feature-plan/unified-login.md`):**
+**Fixed as part of the unified-login work (see `webrtc/docs/auth/unified-login.md`):**
 `refresh_token`'s `X-Auth-Context` header match used to only recognize `lawyer` and `client`
 (`global_auth.rs`, in the `match auth_context.as_deref()` block); every other value fell through
 to a 401 "Missing auth context", so tech admin, paralegal, and Host sessions could never refresh

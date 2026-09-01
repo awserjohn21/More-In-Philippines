@@ -15,6 +15,7 @@ export const WS_URL_YJS = "ws://localhost:1234";
 export const PRESENCE_WS_URL = "ws://localhost:6969";
 export const CHAT_WS_URL = "ws://localhost:6969";
 export const CHAT_TRANSPORT: "websocket" | "nostr" | "mls" = "websocket";
+export const CHAT_BLOSSOM_URL = "http://localhost:6969";
 export const PEER_CONFIG = {
   host: "localhost",
   port: 9000,

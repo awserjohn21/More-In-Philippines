@@ -1,5 +1,5 @@
 import { renderHook, waitFor, act } from '@testing-library/react';
-import { useUnreadMessages } from '../../hooks/useUnreadMessages';
+import { useUnreadMessages, triggerUnreadRefresh } from '../../hooks/useUnreadMessages';
 
 jest.mock('../../components/Utils/apiClient', () => ({
   __esModule: true,
@@ -114,5 +114,20 @@ describe('useUnreadMessages', () => {
     });
 
     expect(result.current.unread).toBe(9);
+  });
+
+  it('triggerUnreadRefresh() re-fetches immediately, not just on the 30s interval', async () => {
+    mockedGet.mockResolvedValueOnce(conversations(1)).mockResolvedValueOnce(conversations(8));
+
+    const { result } = renderHook(() => useUnreadMessages(CACHE_KEY));
+    await waitFor(() => expect(result.current.unread).toBe(1));
+    expect(mockedGet).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      triggerUnreadRefresh(); // e.g. MlsPresence saw a brand-new welcome in the background
+    });
+
+    await waitFor(() => expect(result.current.unread).toBe(8));
+    expect(mockedGet).toHaveBeenCalledTimes(2); // did not wait for the 30s poll
   });
 });

@@ -2,7 +2,7 @@ Build a purpose-built MiniCalendar for the Client booking flow, matching its own
 
 ## 💡 Story
 
-`Client/BookingPage.tsx`'s schedule step was using the shared `AppCalendar` widget (the same one the Lawyer Schedule tab, Super Admin, and Tech Admin all use), but the Client-View-Lawyer-List-Handoff brief specifies a MiniCalendar with its own distinct behavior — clamped-to-+3-months navigation, an always-6-row/42-cell grid, and today/selected cell states (accent-filled circle vs. accent-soft fill) that don't match the Lawyer Schedule tab's brief at all (unclamped nav, no fixed row count). Reskinning the shared `AppCalendar` to match either spec would have broken the other's consumers — this was already flagged and deliberately deferred (see `UI-UX-REWORK-PROGRESS-2026-07-21.md` §12, Track 2).
+`Client/BookingPage.tsx`'s schedule step was using the shared `AppCalendar` widget (the same one the Lawyer Schedule tab and Super Admin use — Tech Admin also used it at the time this was written, but that role and its calendar were removed entirely in migration 045/AD-100), but the Client-View-Lawyer-List-Handoff brief specifies a MiniCalendar with its own distinct behavior — clamped-to-+3-months navigation, an always-6-row/42-cell grid, and today/selected cell states (accent-filled circle vs. accent-soft fill) that don't match the Lawyer Schedule tab's brief at all (unclamped nav, no fixed row count). Reskinning the shared `AppCalendar` to match either spec would have broken the other's consumers — this was already flagged and deliberately deferred (see `UI-UX-REWORK-PROGRESS-2026-07-21.md` §12, Track 2).
 
 Separately, the time-slot list only ever rendered *available* slots — a booked/blocked slot was filtered out entirely rather than shown, so the brief's "taken" visual state (struck through) had no way to appear, since taken slots were never in the list to begin with.
 
@@ -25,6 +25,6 @@ This closes both gaps with new, purpose-built components on top of the same real
 
 ## 📜 Notes
 
-- `AppCalendar` itself was not touched — still shared by `LawyerScheduleOverview.tsx`, `TechAdmin/TicketDeadlineCalendar.tsx`, and the legacy `Client/Calendar/calendar.tsx`, each with their own current behavior.
+- `AppCalendar` itself was not touched — still shared by `LawyerScheduleOverview.tsx` and the legacy `Client/Calendar/calendar.tsx` — `TechAdmin/TicketDeadlineCalendar.tsx` no longer exists, removed along with the Tech Admin role (migration 045/AD-100).
 - Not yet done from the brief's MiniCalendar/slot spec: the mobile stacking layout (modal grid → single column below ~720px, sticky footer) — tracked as the remaining open item in Track 2 of `UI-UX-REWORK-PROGRESS-2026-07-21.md` §12.
-- Companion piece to `lawyer-schedule-tab-cleanup.md` in this same folder — that ticket covers Track 1 (the Lawyer Schedule tab side of the same overall calendar redesign).
+- Companion piece to `../calendar/lawyer-schedule-tab-cleanup.md` — that ticket covers Track 1 (the Lawyer Schedule tab side of the same overall calendar redesign).
