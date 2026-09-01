@@ -62,10 +62,19 @@ export interface RelayPool {
 }
 
 let sharedPool: RelayPool | null = null;
-/** Process-wide SimplePool (default); tests pass their own {@link RelayPool}. */
+/** Process-wide SimplePool (default); tests pass their own {@link RelayPool}.
+ *
+ * enableReconnect/enablePing turn on the library's own exponential-backoff
+ * reconnection and ping/pong health-checks for every relay this pool touches
+ * — matches nostrDmSocket.ts's pool. Without this, a relay that drops mid-
+ * session is just removed from the pool's map and never retried; since the
+ * gift-wrap inbox subscription (mlsInboxShared.ts) is opened once per login
+ * and never re-issued on its own, a message that only ever landed on that
+ * one dropped relay would otherwise sit there unread for the rest of the
+ * session, even after that relay becomes reachable again. */
 export function defaultPool(): RelayPool {
   if (!sharedPool) {
-    sharedPool = new SimplePool() as unknown as RelayPool;
+    sharedPool = new SimplePool({ enableReconnect: true, enablePing: true }) as unknown as RelayPool;
   }
   return sharedPool;
 }
@@ -143,6 +152,23 @@ export async function publishKeyPackage(
   pool: RelayPool = defaultPool(),
 ): Promise<boolean> {
   const event = JSON.parse(await session.createKeyPackage(relays)) as NostrEvent;
+  // Temporary inspection log — the signed Nostr event wrapping this key
+  // package. `content` is the raw, wasm-serialized MLS KeyPackage (base64/
+  // binary-ish text) produced inside mdk-core/openmls; it won't read as
+  // separate labeled fields (encryption key, signature key, credential, etc.)
+  // the way the RFC 9420 spec describes them — that structure is encoded
+  // inside these bytes, not visible from the outside without deserializing
+  // them the same way openmls does internally.
+  console.debug("[mls] own key package event", {
+    id: event.id,
+    pubkey: event.pubkey,
+    kind: event.kind,
+    created_at: event.created_at,
+    tags: event.tags,
+    contentLength: event.content?.length,
+    contentPreview: event.content?.slice(0, 120),
+    sig: event.sig,
+  });
   const results = await Promise.all(settleWithTimeout(pool.publish(relays, event), PUBLISH_RELAY_TIMEOUT_MS));
   logPerRelayPublishResult("key package publish", relays, results);
   return anyAccepted(results);
@@ -214,7 +240,32 @@ export async function sendWelcome(
   pool: RelayPool = defaultPool(),
 ): Promise<boolean> {
   const rumor = JSON.parse(welcomeRumorJson);
+  // Temporary inspection log — shows both layers of the envelope. `rumor` is
+  // the INNER kind-444 welcome, unsigned and unwrapped (this is literally
+  // what's "inside" before any locking happens — its `content` is the raw
+  // MLS welcome data from mdk-core, same caveat as the key package log: it
+  // won't read as separate labeled fields, just an opaque blob). `wrap` is
+  // the OUTER kind-1059 gift wrap actually published — note its `pubkey` is
+  // a random one-time key, never `ownSecretKey`'s real pubkey, which is the
+  // whole anti-correlation trick.
+  console.debug("[mls] envelope — inner rumor (kind 444, before wrapping)", {
+    kind: rumor.kind,
+    created_at: rumor.created_at,
+    contentLength: rumor.content?.length,
+    contentPreview: rumor.content?.slice(0, 120),
+    tags: rumor.tags,
+  });
   const wrap = nip59.wrapEvent(rumor, ownSecretKey, peerPubkeyHex);
+  console.debug("[mls] envelope — outer gift wrap (kind 1059, what actually gets sent)", {
+    id: wrap.id,
+    pubkey: wrap.pubkey,
+    kind: wrap.kind,
+    created_at: wrap.created_at,
+    tags: wrap.tags,
+    contentLength: wrap.content?.length,
+    contentPreview: wrap.content?.slice(0, 120),
+    sig: wrap.sig,
+  });
   const results = await Promise.all(settleWithTimeout(pool.publish(relays, wrap), PUBLISH_RELAY_TIMEOUT_MS));
   logPerRelayPublishResult("welcome publish", relays, results);
   return anyAccepted(results);
@@ -227,6 +278,20 @@ export async function sendGroupMessage(
   pool: RelayPool = defaultPool(),
 ): Promise<boolean> {
   const event = JSON.parse(messageEventJson) as NostrEvent;
+  // Temporary inspection log — this is the ratchet step made visible. `event`
+  // is already MLS-ciphertext by the time it reaches this function (mdk
+  // encrypted it with the current, one-time message key before we ever saw
+  // it) — so `content` here is opaque ciphertext, not plaintext. The `h` tag
+  // identifies which pairwise line/group this message belongs to.
+  console.debug("[mls] message — ciphertext being published (kind 445, ratchet already advanced)", {
+    id: event.id,
+    pubkey: event.pubkey,
+    kind: event.kind,
+    created_at: event.created_at,
+    groupTag: event.tags?.find((t) => t[0] === "h")?.[1],
+    contentLength: event.content?.length,
+    contentPreview: event.content?.slice(0, 120),
+  });
   const results = await Promise.all(settleWithTimeout(pool.publish(relays, event), PUBLISH_RELAY_TIMEOUT_MS));
   logPerRelayPublishResult("group message publish", relays, results);
   return anyAccepted(results);
@@ -274,7 +339,19 @@ export function openInbox(
     const nostrGroupId = e.tags.find((t) => t[0] === "h")?.[1] ?? "";
     try {
       const res = await session.processMessage(JSON.stringify(e));
-      console.debug("[mls] group message event processed", res.type);
+      // Temporary inspection log — the payoff moment: ciphertext (kind 445,
+      // logged as opaque bytes over in sendGroupMessage) went in, and the
+      // ratchet's current key decrypted it back into readable plaintext here.
+      if (res.type === "message") {
+        console.debug("[mls] message — decrypted plaintext (ratchet key consumed)", {
+          sender: res.sender,
+          content: res.content,
+          createdAt: res.createdAt,
+          groupId: nostrGroupId,
+        });
+      } else {
+        console.debug("[mls] group message event processed", res.type);
+      }
       if (res.type === "message") handlers.onMessage?.(res, nostrGroupId);
     } catch {
       console.debug("[mls] group message event failed to process", e.id);
@@ -305,21 +382,23 @@ export function openInbox(
         onevent: async (e) => {
           if (seen.has(e.id)) return;
           seen.add(e.id);
-          console.debug("[mls] gift wrap received", e.id);
 
           // Unwrap on its own: failure here is expected steady-state noise
-          // (someone else's DM / not addressed to us).
+          // (someone else's DM / not addressed to us). Not logged — a fresh
+          // inbox subscription replays every gift wrap relays have ever seen
+          // for this pubkey (no `since` bound; see the comment on
+          // STALE_WELCOME_MAX_AGE_S for why), so most of what arrives here is
+          // backlog that was never meant for MLS in the first place.
           let rumor: { kind: number } & Record<string, unknown>;
           try {
             rumor = nip59.unwrapEvent(e, ownSecretKey);
           } catch {
-            console.debug("[mls] gift wrap not decryptable by us (expected noise)");
             return;
           }
-          console.debug("[mls] gift wrap unwrapped, rumor kind", rumor.kind);
           if (rumor.kind !== KIND_WELCOME) {
             return; // e.g. a NIP-17 kind-14 DM sharing the 1059 gift-wrap kind
           }
+          console.debug("[mls] gift wrap unwrapped — welcome", e.id);
 
           // Reject stale welcomes BEFORE attempting to join: mdk-core caches a
           // failed join ("previously failed to process") forever, so a dead

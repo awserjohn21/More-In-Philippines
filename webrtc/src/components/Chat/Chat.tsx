@@ -10,8 +10,12 @@ import "../css/Chat.css";
 import { useCallTypes } from "../States/GlobalTypes";
 import { useTokenState } from "../States/AuthStates";
 import { isMlsSupported } from "../Utils/mlsEngine";
-import { convertToHex } from "../Utils/NostrUtilsGlobal";
+import { convertToHex, DEFAULT_RELAYS } from "../Utils/NostrUtilsGlobal";
 import { RoomMlsManager, type RoomChatMessage, type LineStatus } from "../Utils/roomMlsManager";
+import { checkRelayHealth } from "../Utils/relayScoring";
+import { defaultPool } from "../Utils/mlsTransport";
+import { showAlert } from "../Utils/AlertContext";
+import type { SimplePool } from "nostr-tools";
 
 interface Message {
   id: string | number;
@@ -31,7 +35,7 @@ interface ChatSidebarProps {
   role?: string | null;
 }
 
-type EncryptionBadgeStatus = "connecting" | "encrypted" | "unavailable" | "none";
+type EncryptionBadgeStatus = "connecting" | "encrypted" | "degraded" | "unavailable" | "none";
 
 /**
  * Chat thread for the room panel's Chat tab. Renders only the thread and
@@ -77,6 +81,7 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role }: ChatSidebarPr
   const [mlsMessages, setMlsMessages] = useState<RoomChatMessage[]>([]);
   const [lineStatuses, setLineStatuses] = useState<Map<string, LineStatus>>(new Map());
   const [expectedLineCount, setExpectedLineCount] = useState(0);
+  const [relayHealthDegraded, setRelayHealthDegraded] = useState(false);
   const prevBadgeStatusRef = useRef<EncryptionBadgeStatus>("none");
 
   const ownPubkeyHex = useMemo(() => (ownNpub ? convertToHex(ownNpub) : null), [ownNpub]);
@@ -140,6 +145,27 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role }: ChatSidebarPr
     };
   }, [room, role]);
 
+  // --- MLS transport: one-shot relay health check for the fixed room-chat
+  // relay list. Report-only — never changes DEFAULT_RELAYS or which relays a
+  // line uses; only surfaces the case where every single relay in the list is
+  // unreachable (fan-out only needs one shared relay to still work, so a
+  // partial outage isn't worth alarming over). ---
+  useEffect(() => {
+    if (ROOM_CHAT_TRANSPORT !== "mls") return;
+    let cancelled = false;
+    checkRelayHealth(defaultPool() as unknown as SimplePool, DEFAULT_RELAYS).then(({ reachable, unreachable }) => {
+      if (cancelled) return;
+      console.debug(`[room-chat] relay health: reachable=[${reachable.join(", ")}] unreachable=[${unreachable.join(", ")}]`);
+      if (reachable.length === 0) {
+        setRelayHealthDegraded(true);
+        showAlert("Chat relays are unreachable — messages may not send.", "warning");
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [room]);
+
   // --- MLS transport: open/close a private line as the room roster's npubs change ---
   useEffect(() => {
     if (ROOM_CHAT_TRANSPORT !== "mls" || !managerRef.current) return;
@@ -190,10 +216,14 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role }: ChatSidebarPr
   const encryptionBadgeStatus: EncryptionBadgeStatus = useMemo(() => {
     if (ROOM_CHAT_TRANSPORT !== "mls") return "none";
     if (!isMlsSupported() || !ownNpub) return "unavailable";
+    // Every relay in the fixed list is unreachable — surfaced regardless of
+    // line status, since a handshake can look "encrypted" while there's
+    // nowhere for its events to actually land.
+    if (relayHealthDegraded) return "degraded";
     if (expectedLineCount === 0) return "encrypted"; // alone in the room — nothing to connect to yet
     const openCount = [...lineStatuses.values()].filter((s) => s === "open").length;
     return openCount >= expectedLineCount ? "encrypted" : "connecting";
-  }, [ownNpub, expectedLineCount, lineStatuses]);
+  }, [ownNpub, expectedLineCount, lineStatuses, relayHealthDegraded]);
 
   useEffect(() => {
     if (ROOM_CHAT_TRANSPORT === "mls" && prevBadgeStatusRef.current !== encryptionBadgeStatus) {
@@ -248,13 +278,15 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role }: ChatSidebarPr
           spacing={0.5}
           sx={{ alignItems: "center", px: 1.5, py: 0.75, borderBottom: "1px solid", borderColor: "divider" }}
         >
-          <LockOutlinedIcon sx={{ fontSize: 14, color: "text.disabled" }} />
-          <Typography variant="caption" color="text.disabled">
+          <LockOutlinedIcon sx={{ fontSize: 14, color: encryptionBadgeStatus === "degraded" ? "warning.main" : "text.disabled" }} />
+          <Typography variant="caption" color={encryptionBadgeStatus === "degraded" ? "warning.main" : "text.disabled"}>
             {encryptionBadgeStatus === "encrypted"
               ? "Encrypted"
               : encryptionBadgeStatus === "connecting"
                 ? "Connecting…"
-                : "Unavailable"}
+                : encryptionBadgeStatus === "degraded"
+                  ? "Degraded network — messages may not send"
+                  : "Unavailable"}
           </Typography>
         </Stack>
       )}

@@ -3,7 +3,7 @@ import { Relay, Filter } from 'nostr-tools';
 
 import { useNostrState } from "../States/NostrStates";
 import { getNamespacedAccountInfo } from "./AuthContext";
-
+ 
 const pool = new SimplePool();
 export const DEFAULT_RELAYS = [
   "wss://relay.damus.io",

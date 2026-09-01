@@ -358,7 +358,14 @@ Key patterns to preserve when touching this code:
 
 ### MLS/Marmot Chat
 
-1:1 async chat between a client and their lawyer (`LawyerMessages.tsx`, outside the video room) is **end-to-end encrypted** using MLS (Messaging Layer Security) over Nostr relays — this is a distinct system from the in-room session chat below, and superseded an earlier NIP-04/NIP-17 Nostr-DM design (see `webrtc/docs/chat-architecture-decision.md` → `chat-marmot-decision.md` → `chat-marmot-epic.md` for the pivot history). Full write-up: `webrtc/docs/mls-chat-architecture.md`.
+1:1 async chat between a client and their lawyer (`LawyerMessages.tsx`/`ClientMessages.tsx`, outside the video room) can be **end-to-end encrypted** using MLS (Messaging Layer Security) over Nostr relays — this is a distinct system from the in-room session chat below. Full write-up: `webrtc/docs/mls-chat-architecture.md`.
+
+**This is opt-in, not the default.** The transport is chosen at build time by `CHAT_TRANSPORT` (`src/config/api.ts`, from `VITE_CHAT_TRANSPORT`), with three modes (`useChat.ts` hook dispatches between them):
+- **`"websocket"` (default, unset falls back here)** — the original WebSocket+Postgres transport (`ChatSocket`, backend `websockets/chat.rs` + `api/chat.rs`). **Not end-to-end** — see [Chat encryption at rest](#other-backend-services) below, this is the transport that AES-256-GCM section describes.
+- **`"nostr"`** — NIP-17 gift-wrapped DMs (`NostrDmSocket`), an earlier E2E design, superseded by MLS but kept working (see `webrtc/docs/chat-architecture-decision.md` → `chat-marmot-decision.md` → `chat-marmot-epic.md` for the pivot history).
+- **`"mls"`** — the MLS/Marmot stack described below (`MlsChatSocket`). Genuinely E2E.
+
+Both `"nostr"` and `"mls"` require an nsec-based login (no NIP-07 extension signer support). The rest of this section describes the `"mls"` mode specifically.
 
 - **Where the crypto happens**: `webrtc/mls-wasm` — a standalone Rust crate (not in the `src-rust` workspace) built on `mdk-core` (MIT-licensed Marmot Development Kit) + `OpenMLS`, compiled to WASM via `wasm-pack`. Deliberately built on the MIT `mdk-core` toolkit rather than the AGPL `whitenoise-rs` app core, to avoid AGPL license contamination in a proprietary product.
 - **One engine per logged-in user, not per conversation**: `mlsEngineShared.ts`'s `getSharedMlsSession()` holds every conversation for that user in a single in-memory engine.
@@ -379,7 +386,8 @@ Every **vouched-for** role — Contact Lawyer, Paralegal, Super Admin — gets a
 
 ### Other backend services
 
-- **Chat encryption at rest** (`message_crypto.rs`): the separate **in-room session chat** (the `Chat/ChatSidebar` shown during a live video/document session, not the async client↔lawyer MLS chat above) is stored as AES-256-GCM ciphertext + per-message nonce (`chat_messages.content_ciphertext` / `content_nonce`). The server holds the key (`CHAT_ENCRYPTION_KEY`, 32-byte hex) and decrypts on demand. **This is NOT end-to-end** — the platform can read this chat (for compliance/audit export). Don't confuse it with the MLS chat, which the backend genuinely cannot read.
+- **Chat encryption at rest** (`message_crypto.rs`): backs the 1:1 client↔lawyer DM's **default** `"websocket"` transport (see [MLS/Marmot Chat](#mlsmarmot-chat) above — `CHAT_TRANSPORT`), not the in-room session chat. Messages are stored as AES-256-GCM ciphertext + per-message nonce (`chat_messages.content_ciphertext` / `content_nonce`). The server holds the key (`CHAT_ENCRYPTION_KEY`, 32-byte hex) and decrypts on demand. **This is NOT end-to-end** — the platform can read this chat (for compliance/audit export) whenever `CHAT_TRANSPORT` isn't `"nostr"`/`"mls"`.
+- **In-room session chat transport** (the `Chat/ChatSidebar` shown during a live video/document session, `Chat.tsx`) is a **separate** system from the 1:1 DM chat above, controlled independently by `ROOM_CHAT_TRANSPORT` (`VITE_ROOM_CHAT_TRANSPORT`): **`"yjs"` (default)** is the original shared `Y.Array` over the Yjs WebSocket — no real encryption beyond transport TLS, and not persisted through `message_crypto.rs`/`chat_messages` at all. **`"mls"`** reuses the same Marmot/MLS stack as the DM chat (`roomMlsManager.ts`), fanning pairwise E2E-encrypted lines out to every other current room participant — genuinely E2E, backend never sees content. The two transport switches are independent so each surface's MLS cutover can be staged separately.
 - **Badge generation** (`badge_generator.rs`): renders lawyer verification badges as images — see [Account Badges](#account-badges) above.
 - **Payments**: beyond the Lightning `paywall-server`, the main backend has a **BTCPay on-chain** flow (`btcpay_onchain_payments`, `invoices` tables). Timestamps here use `chrono::DateTime<Utc>` / `timestamptz`.
 
