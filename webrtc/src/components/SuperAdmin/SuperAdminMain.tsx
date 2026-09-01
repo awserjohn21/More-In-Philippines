@@ -26,6 +26,7 @@ import TabPermissionsEditor from "./TabPermissions/TabPermissionsEditor";
 import ProfileBadge from "../ProfileSettings/components/ProfileBadge";
 import HostGithubConfigPanel from "./HostGithubConfig/HostGithubConfigPanel";
 import { TAB_ORDER, TAB_META, TabKey } from "./tabCatalog";
+import { HostPageHeader } from "./hostChrome";
 
 /** Render closures for each tab's pane. Deliberately NOT part of `tabCatalog.tsx` (a leaf
  * module with no component imports) so that module can be shared with `TabPermissionsEditor`
@@ -43,7 +44,14 @@ const TAB_RENDERERS: Record<TabKey, () => React.ReactNode> = {
   ),
   logs: () => <ServerLogsPage />,
   tab_permissions: () => <TabPermissionsEditor />,
-  badge: () => <ProfileBadge />,
+  // ProfileBadge is shared with the lawyer's Profile page, which supplies its own heading,
+  // so the page chrome lives here rather than inside the component.
+  badge: () => (
+    <>
+      <HostPageHeader title="My badge" eyebrow="Identity" inline={false} />
+      <ProfileBadge />
+    </>
+  ),
   github_config: () => <HostGithubConfigPanel />,
 };
 
