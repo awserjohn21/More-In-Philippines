@@ -71,7 +71,10 @@ export default function WeeklyView({ events, date, holidays, onEventClick, onSel
               >
                 <Typography
                   sx={{
-                    fontSize: "0.62rem", color: "text.secondary",
+                    // `text.secondary` on this band is 3.92:1 in light mode — under AA, and
+                    // 0.66rem does not qualify for the large-text allowance. The gold is
+                    // worse still (2.97:1), so it stays the border and the text is primary.
+                    fontSize: "0.66rem", color: "text.primary",
                     overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
                   }}
                 >

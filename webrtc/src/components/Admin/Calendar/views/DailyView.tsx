@@ -72,7 +72,9 @@ export default function DailyView({ events, date, holidays, onEventClick, onSele
             borderBottom: "1px solid", borderColor: "divider",
           }}
         >
-          <Typography sx={{ fontSize: "0.55rem", letterSpacing: "0.14em", textTransform: "uppercase", color: "text.secondary" }}>
+          {/* Hierarchy comes from size and tracking, not colour: muted text on this band
+              measures 3.92:1 in light mode, below AA. */}
+          <Typography sx={{ fontSize: "0.55rem", letterSpacing: "0.14em", textTransform: "uppercase", color: "text.primary", opacity: 0.75 }}>
             Public holiday
           </Typography>
           <Typography sx={{ fontSize: "0.82rem" }}>{holiday.localName}</Typography>
