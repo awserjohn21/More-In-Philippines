@@ -448,6 +448,7 @@ export class MlsChatSocket {
     if (this.closed || this.groupId === groupId) {
       return;
     }
+    const previousGroupId = this.groupId;
     // Switching away from a previously-resolved group (peer restarted and
     // welcomed us into a new one) — drop the stale listener first, or the
     // guard below would see `unregisterGroup` already set and skip
@@ -484,7 +485,7 @@ export class MlsChatSocket {
     // conversation is meant to start genuinely empty every join, not surface
     // whatever an abandoned prior group happened to contain.
     if (this.resumeExisting) {
-      void this.loadHistory(groupId);
+      void this.loadHistory(groupId, previousGroupId);
     }
   }
 
@@ -498,15 +499,34 @@ export class MlsChatSocket {
    * rejoin via welcome): an empty history is harmless, and `onHistory`'s
    * handler in useChat.ts does a full-replace, not an append, so repeat
    * calls don't accumulate duplicates.
+   *
+   * `previousGroupId`, when given, is the group we were just switched away
+   * from (see `markReady`'s "peer restarted" path). That switch almost
+   * always means the PEER's local state was lost -- a different browser/
+   * device, or its own snapshot got cleared -- not that this conversation's
+   * actual history is gone; the old group and everything sent into it still
+   * exists right here, in our own engine, it's just no longer the one new
+   * traffic flows through. Folding its messages in here means a reload-mid-
+   * conversation-history bug on the OTHER side doesn't erase what WE can see.
    */
-  private async loadHistory(groupId: string): Promise<void> {
+  private async loadHistory(groupId: string, previousGroupId: string | null = null): Promise<void> {
     if (!this.session || this.closed) {
       return;
     }
     try {
       const messages = await this.session.getMessages(groupId);
-      log(`loaded ${messages.length} message(s) of history for group`, groupId);
-      this.handlers.onHistory?.(messages.map((m) => this.toChatMessage(m)));
+      let merged = messages;
+      if (previousGroupId && previousGroupId !== groupId) {
+        try {
+          const carriedOver = await this.session.getMessages(previousGroupId);
+          log(`carrying over ${carriedOver.length} message(s) from abandoned group`, previousGroupId);
+          merged = [...carriedOver, ...messages];
+        } catch (e) {
+          log("failed to load abandoned group's history for carryover", previousGroupId, e);
+        }
+      }
+      log(`loaded ${merged.length} message(s) of history for group`, groupId);
+      this.handlers.onHistory?.(merged.map((m) => this.toChatMessage(m)));
     } catch (e) {
       log("failed to load message history", e);
     }
