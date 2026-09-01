@@ -8,6 +8,9 @@ import { detectUserCountry, toRealUtcDate } from "../../Calendar/timezone";
 import { useHolidays } from "../../Calendar/useHolidays";
 import { useTheme } from "@mui/material/styles";
 import { HostPageHeader } from "../../SuperAdmin/hostChrome";
+import { VIEWS, isCustomView, stepDate, type ViewKey } from "./views/viewCatalog";
+import WeeklyView from "./views/WeeklyView";
+import DailyView from "./views/DailyView";
 import { fetchLawyerResources } from "./lawyerResources";
 import { fetchParalegalResources } from "./paralegalResources";
 import {
@@ -119,12 +122,14 @@ function toAppCalendarEvent(e: AdminCalendarEventResponse, withResource: boolean
 /** Props every scope pane takes so the shell owns the view, the period label and the
  *  item count, instead of each pane growing its own copy of the chrome. */
 interface PaneProps {
-  view: string;
+  viewKey: ViewKey;
+  /** Shell-owned current date: navigation lives above the stage, not inside the calendar. */
+  date: Date;
   onRange: (start: Date, end: Date) => void;
   onItems: (items: AppCalendarEvent[]) => void;
 }
 
-const OwnCalendarPane: React.FC<PaneProps & { myUserId: number | null }> = ({ myUserId, view, onRange, onItems }) => {
+const OwnCalendarPane: React.FC<PaneProps & { myUserId: number | null }> = ({ myUserId, viewKey, date, onRange, onItems }) => {
   const [rows, setRows] = useState<AdminCalendarEventResponse[]>([]);
   const [loading, setLoading] = useState(true);
   const { holidays, onVisibleRangeChange } = useHolidays(detectUserCountry() ?? "PH");
@@ -252,16 +257,35 @@ const OwnCalendarPane: React.FC<PaneProps & { myUserId: number | null }> = ({ my
       {loading ? (
         <Box sx={{ p: 4, textAlign: "center", color: "text.secondary" }}>Loading calendar…</Box>
       ) : (
+        isCustomView(viewKey) ? (
+          viewKey === "weekly" ? (
+            <WeeklyView
+              events={events}
+              date={date}
+              onEventClick={handleEventClick}
+              onSelectSlot={handleSelectSlot}
+            />
+          ) : (
+            <DailyView
+              events={events}
+              date={date}
+              onEventClick={handleEventClick}
+              onSelectSlot={handleSelectSlot}
+            />
+          )
+        ) : (
         <AppCalendar
           mode="manage"
           events={events}
           holidays={holidays}
-          initialView={view}
+          initialView={VIEWS[viewKey].view}
+          date={date}
           availableViews={[]}
           onVisibleRangeChange={(start, end) => { onVisibleRangeChange(start, end); onRange(start, end); }}
           onSelectSlot={handleSelectSlot}
           onEventClick={handleEventClick}
         />
+        )
       )}
 
       {selected && (
@@ -332,7 +356,7 @@ const OwnCalendarPane: React.FC<PaneProps & { myUserId: number | null }> = ({ my
 };
 
 /** Host's "Paralegals" resource-timeline: assign tasks, track every paralegal's schedule. */
-const ParalegalsResourceView: React.FC<PaneProps & { myUserId: number | null }> = ({ myUserId, view, onRange, onItems }) => {
+const ParalegalsResourceView: React.FC<PaneProps & { myUserId: number | null }> = ({ myUserId, viewKey, date, onRange, onItems }) => {
   const [resources, setResources] = useState<{ id: string; title: string }[]>([]);
   const [rows, setRows] = useState<AdminCalendarEventResponse[]>([]);
   const [loading, setLoading] = useState(true);
@@ -459,17 +483,36 @@ const ParalegalsResourceView: React.FC<PaneProps & { myUserId: number | null }> 
       ) : resources.length === 0 ? (
         <Box sx={{ p: 4, textAlign: "center", color: "text.secondary" }}>No paralegals found</Box>
       ) : (
+        isCustomView(viewKey) ? (
+          viewKey === "weekly" ? (
+            <WeeklyView
+              events={events}
+              date={date}
+              onEventClick={handleEventClick}
+              onSelectSlot={handleSelectSlot}
+            />
+          ) : (
+            <DailyView
+              events={events}
+              date={date}
+              onEventClick={handleEventClick}
+              onSelectSlot={handleSelectSlot}
+            />
+          )
+        ) : (
         <AppCalendar
           mode="manage"
           events={events}
           holidays={holidays}
           resources={resources}
-          initialView={view}
+          initialView={VIEWS[viewKey].view}
+          date={date}
           availableViews={[]}
           onVisibleRangeChange={(start, end) => { onVisibleRangeChange(start, end); onRange(start, end); }}
           onSelectSlot={handleSelectSlot}
           onEventClick={handleEventClick}
         />
+        )
       )}
 
       {selected && !showEditModal && (
@@ -543,7 +586,7 @@ const ParalegalsResourceView: React.FC<PaneProps & { myUserId: number | null }> 
 };
 
 /** Host's "Lawyers" resource-timeline — byte-for-byte the old LawyerScheduleOverview code path. */
-const LawyersResourceView: React.FC<PaneProps> = ({ view, onRange, onItems }) => {
+const LawyersResourceView: React.FC<PaneProps> = ({ viewKey, date, onRange, onItems }) => {
   const palette = useEventPalette();
   const [resources, setResources] = useState<{ id: string; title: string }[]>([]);
   const [events, setEvents] = useState<AppCalendarEvent[]>([]);
@@ -625,7 +668,8 @@ const LawyersResourceView: React.FC<PaneProps> = ({ view, onRange, onItems }) =>
           events={events}
           holidays={holidays}
           resources={resources}
-          initialView={view}
+          initialView={VIEWS[viewKey].view}
+          date={date}
           availableViews={[]}
           onVisibleRangeChange={(start, end) => { onVisibleRangeChange(start, end); onRange(start, end); }}
           onEventClick={handleEventClick}
@@ -653,18 +697,6 @@ const LawyersResourceView: React.FC<PaneProps> = ({ view, onRange, onItems }) =>
 
 type Scope = "mine" | "paralegals" | "lawyers";
 
-/** A view offered by the segmented control, mapped to its `@event-calendar` view name.
- *  Resource and Gantt need a resource axis, so they only appear in scopes that have one. */
-const VIEWS = {
-  monthly: { label: "Monthly", view: "dayGridMonth", period: "month" },
-  weekly: { label: "Weekly", view: "timeGridWeek", period: "week" },
-  daily: { label: "Daily", view: "timeGridDay", period: "day" },
-  resource: { label: "Resource", view: "resourceTimelineWeek", period: "week" },
-  gantt: { label: "Gantt", view: "resourceTimelineMonth", period: "month" },
-  timeline: { label: "Timeline", view: "listMonth", period: "month" },
-} as const;
-
-type ViewKey = keyof typeof VIEWS;
 
 /** `views` is the order the segments render in (per the reference); `defaultView` is where
  *  the scope lands when you switch to it — a roster scope opens on its lanes, which is the
@@ -672,19 +704,21 @@ type ViewKey = keyof typeof VIEWS;
 const SCOPES: Record<Scope, { label: string; views: ViewKey[]; defaultView: ViewKey; note: string; caution?: boolean }> = {
   mine: {
     label: "My Calendar",
-    views: ["monthly", "weekly", "daily", "timeline"],
+    views: ["monthly", "weekly", "daily"],
     defaultView: "monthly",
     note: "Your own events, plus any task assigned to you.",
   },
   paralegals: {
     label: "Paralegal",
-    views: ["monthly", "weekly", "daily", "resource", "gantt", "timeline"],
+    views: ["monthly", "weekly", "daily", "resource"],
     defaultView: "resource",
     note: "Resource lanes are visible to the host only — paralegals never see this view.",
   },
   lawyers: {
     label: "Lawyer",
-    views: ["resource", "timeline"],
+    // Timeline was this scope's second view; with it gone, Monthly is the backed overview
+    // of lawyer availability, so the control still offers a real choice.
+    views: ["resource", "monthly"],
     defaultView: "resource",
     note: "Lawyers have no access to this view — resource lanes are for host eyes only.",
     caution: true,
@@ -693,8 +727,25 @@ const SCOPES: Record<Scope, { label: string; views: ViewKey[]; defaultView: View
 
 /** The period label shown at the right of the page header. `end` from the calendar's
  *  `datesSet` is exclusive, so the inclusive last day is one millisecond earlier. */
-function periodLabel(range: { start: Date; end: Date } | null, period: "day" | "week" | "month"): string {
-  if (!range) return "";
+function periodLabel(
+  range: { start: Date; end: Date } | null,
+  period: "day" | "week" | "month",
+  cursor: Date,
+): string {
+  // Custom views report no visible range (they have no `datesSet`), so derive one.
+  if (!range) {
+    if (period === "day") {
+      return cursor.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+    }
+    if (period === "month") {
+      return cursor.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+    }
+    const monday = new Date(cursor);
+    monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+    const sunday = new Date(monday);
+    sunday.setDate(sunday.getDate() + 6);
+    range = { start: monday, end: new Date(sunday.getTime() + 1) };
+  }
   const last = new Date(range.end.getTime() - 1);
   if (period === "day") {
     return range.start.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
@@ -728,13 +779,14 @@ const AdminCalendarShell: React.FC<{ myUserId: number | null; scopes: Scope[]; t
   const defaultFor = (s: Scope): ViewKey => {
     const preferred = SCOPES[s].defaultView;
     if (!isMobile) return preferred;
-    const mobileOrder: ViewKey[] = ["daily", "timeline"];
+    const mobileOrder: ViewKey[] = ["daily", "weekly"];
     return mobileOrder.find((v) => SCOPES[s].views.includes(v)) ?? preferred;
   };
 
   const [scope, setScope] = useState<Scope>(scopes[0]);
   const [viewKey, setViewKey] = useState<ViewKey>(() => defaultFor(scopes[0]));
   const [range, setRange] = useState<{ start: Date; end: Date } | null>(null);
+  const [cursor, setCursor] = useState(() => new Date());
   const [items, setItems] = useState<AppCalendarEvent[]>([]);
 
   const config = SCOPES[scope];
@@ -747,15 +799,15 @@ const AdminCalendarShell: React.FC<{ myUserId: number | null; scopes: Scope[]; t
   const onItems = useCallback((next: AppCalendarEvent[]) => setItems(next), []);
 
   const visibleCount = useMemo(() => {
-    if (!range) return items.length;
+    if (!range || isCustomView(activeViewKey)) return items.length;
     return items.filter((e) => {
       const s = new Date(e.start).getTime();
       const en = e.end ? new Date(e.end).getTime() : s;
       return en >= range.start.getTime() && s < range.end.getTime();
     }).length;
-  }, [items, range]);
+  }, [items, range, activeViewKey]);
 
-  const paneProps = { view: active.view, onRange, onItems };
+  const paneProps = { viewKey: activeViewKey, date: cursor, onRange, onItems };
 
   return (
     <Box sx={{ minWidth: 0 }}>
@@ -769,7 +821,7 @@ const AdminCalendarShell: React.FC<{ myUserId: number | null; scopes: Scope[]; t
               fontSize: "1.2rem", color: "text.primary", whiteSpace: "nowrap",
             }}
           >
-            {periodLabel(range, active.period)}
+            {periodLabel(isCustomView(activeViewKey) ? null : range, active.period, cursor)}
           </Typography>
         }
       />
@@ -812,7 +864,7 @@ const AdminCalendarShell: React.FC<{ myUserId: number | null; scopes: Scope[]; t
         </Box>
       )}
 
-      <Box sx={{ ...controlRowSx, mb: 0.5 }}>
+      <Box sx={{ ...controlRowSx, justifyContent: "space-between", mb: 0.5 }}>
         <Box
           sx={{
             display: "flex", gap: 0.5, p: 0.5, borderRadius: "40px",
@@ -842,6 +894,37 @@ const AdminCalendarShell: React.FC<{ myUserId: number | null; scopes: Scope[]; t
             );
           })}
         </Box>
+
+        {/* Our Weekly and Daily views have no toolbar of their own, so navigation lives
+            here for every view rather than in two different places depending on which one
+            is showing. */}
+        {isCustomView(activeViewKey) && (
+          <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, flexShrink: 0 }}>
+            <Button
+              size="small"
+              aria-label="Previous period"
+              onClick={() => setCursor((c) => stepDate(c, active.period, -1))}
+              sx={{ minWidth: 32, px: 0, textTransform: "none" }}
+            >
+              ‹
+            </Button>
+            <Button
+              size="small"
+              onClick={() => setCursor(new Date())}
+              sx={{ textTransform: "none", fontSize: "0.7rem" }}
+            >
+              Today
+            </Button>
+            <Button
+              size="small"
+              aria-label="Next period"
+              onClick={() => setCursor((c) => stepDate(c, active.period, 1))}
+              sx={{ minWidth: 32, px: 0, textTransform: "none" }}
+            >
+              ›
+            </Button>
+          </Box>
+        )}
       </Box>
 
       <Typography sx={{ minHeight: 18, fontSize: "0.66rem", color: "text.secondary", mb: 1 }}>

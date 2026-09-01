@@ -18,6 +18,10 @@ export interface AppCalendarProps {
   events: AppCalendarEvent[];
   holidays?: PublicHoliday[];
   initialView?: string;
+  /** Controlled current date. When supplied the caller owns navigation, so the calendar's
+   *  own prev/next/title toolbar is hidden — two navigation controls for one calendar is
+   *  worse than none. */
+  date?: Date;
   /** Explicit whitelist of view names for the header toolbar's `end` segment (e.g.
    * `["dayGridMonth", "timeGridWeek"]`). When omitted, falls back to today's behavior: the
    * full view set (including every resource view) if `resources` is passed, else the plain
@@ -102,6 +106,7 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
   events,
   holidays = [],
   initialView,
+  date,
   availableViews,
   resources,
   slotDuration = "00:30:00",
@@ -151,6 +156,10 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
       : "dayGridMonth,timeGridWeek,listWeek")
   );
 
+  // Read once at mount: whether the caller drives the date decides the toolbar's shape, and
+  // flipping that mid-life would leave the calendar with a toolbar it no longer owns.
+  const controlledDate = date !== undefined;
+
   const holidayEvents = useMemo(() => holidaysToBackgroundEvents(holidays), [holidays]);
   const allEvents = useMemo(() => toLibraryEvents([...events, ...holidayEvents]), [events, holidayEvents]);
 
@@ -173,11 +182,10 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
 
       calendarRef.current = createCalendar(containerRef.current, [DayGrid, TimeGrid, List, Interaction, ResourceTimeline, ResourceTimeGrid], {
         view: resolvedInitialView,
-        headerToolbar: {
-          start: "prev,next today",
-          center: "title",
-          end: resolvedEnd,
-        },
+        ...(date ? { date } : {}),
+        headerToolbar: controlledDate
+          ? { start: "", center: "", end: "" }
+          : { start: "prev,next today", center: "title", end: resolvedEnd },
         // Passed here too, not just via the `setOption` effects below: this whole mount is
         // wrapped in an async IIFE (the `await destroyingRef.current` above yields a tick even
         // on a totally fresh mount, since a ref starts out `null`, not undefined-and-skipped).
@@ -288,15 +296,21 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
     calendarRef.current?.setOption("view", resolvedInitialView);
   }, [resolvedInitialView]);
 
+  // Follow a controlled date.
+  useEffect(() => {
+    if (date) calendarRef.current?.setOption("date", date);
+  }, [date]);
+
   // Update the offered view set on change — lets a caller flip between e.g. a Host's
   // resource-toggle view set and a plain Day/Week/Month set without remounting the calendar.
   useEffect(() => {
+    if (controlledDate) return;
     calendarRef.current?.setOption("headerToolbar", {
       start: "prev,next today",
       center: "title",
       end: resolvedEnd,
     });
-  }, [resolvedEnd]);
+  }, [resolvedEnd, controlledDate]);
 
   // Update editable on mode change — all three editable flags must move together, for the
   // precedence reason documented at the createCalendar call above.

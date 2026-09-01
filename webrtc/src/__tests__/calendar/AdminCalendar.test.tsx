@@ -113,9 +113,11 @@ describe("AdminCalendar", () => {
     expect(screen.getByText("Monthly")).toBeInTheDocument();
     expect(screen.getByText("Weekly")).toBeInTheDocument();
     expect(screen.getByText("Daily")).toBeInTheDocument();
-    expect(screen.getByText("Timeline")).toBeInTheDocument();
     expect(screen.queryByText("Resource")).not.toBeInTheDocument();
+    // Gantt and Timeline were removed outright (they never matched the brief); assert they
+    // are gone from every scope, not merely withheld from this one.
     expect(screen.queryByText("Gantt")).not.toBeInTheDocument();
+    expect(screen.queryByText("Timeline")).not.toBeInTheDocument();
   });
 
   it("host sees the three-way segmented control and defaults to their own calendar", async () => {
@@ -153,7 +155,7 @@ describe("AdminCalendar", () => {
     // scope offers the resource-axis views and that picking one reaches the calendar.
     expect(lastAppCalendarProps.availableViews).toEqual([]);
     expect(screen.getByText("Resource")).toBeInTheDocument();
-    expect(screen.getByText("Gantt")).toBeInTheDocument();
+    expect(screen.queryByText("Gantt")).not.toBeInTheDocument();
     expect(lastAppCalendarProps.initialView).toBe("resourceTimelineWeek");
 
     fireEvent.click(screen.getByText("Monthly"));
@@ -273,16 +275,22 @@ describe("AdminCalendar", () => {
     mockFetchAdminCalendarEvents.mockResolvedValue([]);
 
     render(<AdminCalendar />);
-    await waitFor(() => expect(lastAppCalendarProps).not.toBeNull());
+    // Wait on the custom view's own control, not on AppCalendar — which is exactly what
+    // must NOT mount here.
+    await screen.findByText("Today");
 
-    // Not the desktop default (Monthly): a seven-column grid is unreadable on a phone.
-    expect(lastAppCalendarProps.initialView).toBe("timeGridDay");
+    // Daily is one of OUR views, not the library's, so AppCalendar is not rendered at all —
+    // which is also the proof that the custom view took over rather than sitting unused.
+    expect(lastAppCalendarProps).toBeNull();
+    // The prev/Today/next strip only exists for custom views, which have no toolbar.
+    expect(screen.getByText("Today")).toBeInTheDocument();
 
     // Switching scope keeps that reasoning rather than falling back to resource lanes.
     fireEvent.click(screen.getByText("Paralegal"));
-    await waitFor(() => expect(lastAppCalendarProps.initialView).toBe("timeGridDay"));
+    await waitFor(() => expect(screen.getByText("Today")).toBeInTheDocument());
+    expect(lastAppCalendarProps).toBeNull();
 
-    // Every view is still offered — this changes the default, it does not remove anything.
+    // Every remaining view is still offered — this changes the default, not the set.
     expect(screen.getByText("Monthly")).toBeInTheDocument();
     expect(screen.getByText("Resource")).toBeInTheDocument();
   });
