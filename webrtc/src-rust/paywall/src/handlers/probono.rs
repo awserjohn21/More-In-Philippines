@@ -7,6 +7,7 @@ use sqlx::Row;
 use crate::database::Database;
 use crate::models::*;
 use crate::services::probono as probono_service;
+use crate::services::probono::lawyer_has_active_badge;
 use crate::utils::{
     generate_pro_bono_code, get_month_name, is_code_valid_for_current_period, validate_hex_string,
 };
@@ -29,6 +30,20 @@ pub async fn generate_monthly_probono_code(
             "error": "You can only generate codes for your own account.",
             "code": "NOT_OWNER"
         }));
+    }
+
+    match lawyer_has_active_badge(&db.pool, req.lawyer_id).await {
+        Ok(true) => {}
+        Ok(false) => {
+            return HttpResponse::Forbidden().json(json!({
+                "error": "You need a verification badge before you can generate pro bono codes.",
+                "code": "LAWYER_NOT_BADGED"
+            }));
+        }
+        Err(e) => {
+            eprintln!("❌ Failed to check lawyer badge status: {:?}", e);
+            return HttpResponse::InternalServerError().json(json!({ "error": "Database error" }));
+        }
     }
 
     if req.valid_month < 1 || req.valid_month > 12 {
@@ -55,8 +70,7 @@ pub async fn generate_monthly_probono_code(
         }
         Err(e) => {
             eprintln!("❌ Failed to fetch lawyer's pro bono limit: {:?}", e);
-            return HttpResponse::InternalServerError()
-                .json(json!({ "error": "Database error" }));
+            return HttpResponse::InternalServerError().json(json!({ "error": "Database error" }));
         }
     };
 
@@ -71,8 +85,7 @@ pub async fn generate_monthly_probono_code(
         Ok(row) => row.get("count"),
         Err(e) => {
             eprintln!("❌ Failed to count pro bono codes: {:?}", e);
-            return HttpResponse::InternalServerError()
-                .json(json!({ "error": "Database error" }));
+            return HttpResponse::InternalServerError().json(json!({ "error": "Database error" }));
         }
     };
 
@@ -169,8 +182,7 @@ pub async fn get_probono_settings(
         }
         Err(e) => {
             eprintln!("❌ Failed to fetch lawyer's pro bono limit: {:?}", e);
-            return HttpResponse::InternalServerError()
-                .json(json!({ "error": "Database error" }));
+            return HttpResponse::InternalServerError().json(json!({ "error": "Database error" }));
         }
     };
 
@@ -185,8 +197,7 @@ pub async fn get_probono_settings(
         Ok(row) => row.get("count"),
         Err(e) => {
             eprintln!("❌ Failed to count pro bono codes: {:?}", e);
-            return HttpResponse::InternalServerError()
-                .json(json!({ "error": "Database error" }));
+            return HttpResponse::InternalServerError().json(json!({ "error": "Database error" }));
         }
     };
 
@@ -380,6 +391,29 @@ pub async fn validate_monthly_probono_code(
                 });
             }
 
+            match lawyer_has_active_badge(&db.pool, lawyer_id).await {
+                Ok(true) => {}
+                Ok(false) => {
+                    return HttpResponse::Ok().json(ValidateMonthlyProBonoResponse {
+                        valid: false,
+                        message: "This pro bono code is no longer valid because the issuing lawyer is not verified.".to_string(),
+                        code_id: None,
+                        restrictions: None,
+                    });
+                }
+                Err(e) => {
+                    eprintln!("❌ Failed to check lawyer badge status: {:?}", e);
+                    return HttpResponse::InternalServerError().json(
+                        ValidateMonthlyProBonoResponse {
+                            valid: false,
+                            message: "Error validating code".to_string(),
+                            code_id: None,
+                            restrictions: None,
+                        },
+                    );
+                }
+            }
+
             if let Some(owner_id) = reserved_client_id {
                 if owner_id != user_id {
                     return HttpResponse::Ok().json(ValidateMonthlyProBonoResponse {
@@ -533,6 +567,20 @@ pub async fn use_monthly_probono_code(
             "error": "Code is already reserved for a different client.",
                 "code": "NOT_OWNER"
             }));
+        }
+    }
+
+    match lawyer_has_active_badge(&db.pool, lawyer_id).await {
+        Ok(true) => {}
+        Ok(false) => {
+            return HttpResponse::Conflict().json(json!({
+                "error": "This pro bono code is no longer valid because the issuing lawyer is not verified.",
+                "code": "LAWYER_NOT_BADGED"
+            }));
+        }
+        Err(e) => {
+            eprintln!("❌ Failed to check lawyer badge status: {:?}", e);
+            return HttpResponse::InternalServerError().json(json!({ "error": "Database error" }));
         }
     }
 

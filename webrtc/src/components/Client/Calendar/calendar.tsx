@@ -186,6 +186,25 @@ export default function Calendar() {
     }
   }, [lawyerId]);
 
+  // Whether this lawyer holds an active verification badge — pro bono affordances
+  // (the "Apply for Pro Bono" button, PaymentModal's pro bono card) are hidden
+  // without one. Starts `false` (fail closed) until the check resolves.
+  const [lawyerBadged, setLawyerBadged] = useState(false);
+
+  useEffect(() => {
+    if (!lawyerId) return;
+    let isMounted = true;
+    api
+      .get(`/screening/pro-bono-availability/${lawyerId}`)
+      .then((res) => {
+        if (isMounted) setLawyerBadged(Boolean(res.data?.lawyer_badged));
+      })
+      .catch(() => {});
+    return () => {
+      isMounted = false;
+    };
+  }, [lawyerId]);
+
   const fetchMyBookings = useCallback(async () => {
     if (!lawyerId) return;
     setBookingsLoading(true);
@@ -974,14 +993,16 @@ export default function Calendar() {
               INQUIRE
             </Button>
 
-            <Button
-              variant="outlined"
-              fullWidth
-              startIcon={<ArticleOutlinedIcon />}
-              onClick={() => requireClient(() => setIsProBonoOpen(true))}
-            >
-              Apply for Pro Bono
-            </Button>
+            {lawyerBadged && (
+              <Button
+                variant="outlined"
+                fullWidth
+                startIcon={<ArticleOutlinedIcon />}
+                onClick={() => requireClient(() => setIsProBonoOpen(true))}
+              >
+                Apply for Pro Bono
+              </Button>
+            )}
 
             <Button
               variant="text"
@@ -1675,6 +1696,7 @@ export default function Calendar() {
           onSlotReleased={() => fetchUnavailableSlots({silent: true})}
           lawyerId={lawyerId}
           lawyerNpub={lawyerNpub}
+          lawyerBadged={lawyerBadged}
           selectedDate={selectedDate}
           timeSlotDisplay={getSelectedTimeSlotDisplay()}
           slotStartTime={getSelectedTimeSlotTimes().start}

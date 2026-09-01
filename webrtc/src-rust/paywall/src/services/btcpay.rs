@@ -458,9 +458,7 @@ impl BtcPayClient {
             let status = response.status();
             let body = response.text().await.unwrap_or_default();
             tracing::error!(%status, %body, "BTCPay payment-methods lookup failed");
-            return Err(
-                "BTCPay was unable to retrieve the on-chain payment address.".to_string(),
-            );
+            return Err("BTCPay was unable to retrieve the on-chain payment address.".to_string());
         }
 
         let methods: Vec<BtcPayPaymentMethod> = response

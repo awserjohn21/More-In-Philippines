@@ -5,6 +5,7 @@ use tracing::error;
 
 //use crate::components::authentication::lawyer_auth;
 use crate::components::errors::ApiError;
+use crate::components::services::badge_issuance::has_active_badge;
 use crate::components::services::notifications::{
     create_notification, CreateNotificationParams, NotifType,
 };
@@ -38,6 +39,24 @@ async fn pro_bono_code_available(pool: &sqlx::PgPool, lawyer_id: i32) -> Result<
     .await
 }
 
+/// Whether `lawyer_id` currently holds an active lawyer badge. `account_badges`
+/// is keyed by `npub`, while this endpoint is keyed by `users.id`, hence the join.
+async fn lawyer_badge_active_by_id(
+    pool: &sqlx::PgPool,
+    lawyer_id: i32,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(
+            SELECT 1 FROM account_badges ab
+            JOIN users u ON u.npub = ab.npub
+            WHERE u.id = $1 AND ab.badge_type = 'lawyer' AND ab.revoked_at IS NULL
+        )",
+    )
+    .bind(lawyer_id)
+    .fetch_one(pool)
+    .await
+}
+
 pub async fn check_pro_bono_availability(
     _claims: Claims,
     pool: web::Data<sqlx::PgPool>,
@@ -45,14 +64,29 @@ pub async fn check_pro_bono_availability(
 ) -> Result<HttpResponse, ApiError> {
     let lawyer_id = path.into_inner();
 
-    let available = pro_bono_code_available(pool.get_ref(), lawyer_id)
+    let lawyer_badged = lawyer_badge_active_by_id(pool.get_ref(), lawyer_id)
         .await
         .map_err(|e| {
-            error!(error = ?e, "failed to check pro bono availability");
+            error!(error = ?e, "failed to check lawyer badge status");
             ApiError::Db(e)
         })?;
 
-    Ok(HttpResponse::Ok().json(serde_json::json!({ "available": available })))
+    // An unbadged lawyer can never actually distribute a pro bono code (the
+    // approval path in `update_screening_decision` refuses it), so surface
+    // `available: false` here too rather than letting the client think a slot
+    // exists.
+    let available = lawyer_badged
+        && pro_bono_code_available(pool.get_ref(), lawyer_id)
+            .await
+            .map_err(|e| {
+                error!(error = ?e, "failed to check pro bono availability");
+                ApiError::Db(e)
+            })?;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "available": available,
+        "lawyer_badged": lawyer_badged
+    })))
 }
 
 const SUBMISSION_COLUMNS: &str = "
@@ -221,15 +255,26 @@ pub async fn update_screening_decision(
 
     let submission_id = path.into_inner();
 
-    if status == "approved"
-        && !pro_bono_code_available(pool.get_ref(), claims.user_id)
+    if status == "approved" {
+        if !has_active_badge(pool.get_ref(), &claims.sub)
             .await
             .map_err(ApiError::Db)?
-    {
-        return Err(ApiError::ConflictWithCode(
-            "Generate a pro bono code for this month before approving requests.".into(),
-            "NO_PROBONO_CODE_AVAILABLE",
-        ));
+        {
+            return Err(ApiError::ConflictWithCode(
+                "You need a verification badge before you can approve pro bono requests.".into(),
+                "LAWYER_NOT_BADGED",
+            ));
+        }
+
+        if !pro_bono_code_available(pool.get_ref(), claims.user_id)
+            .await
+            .map_err(ApiError::Db)?
+        {
+            return Err(ApiError::ConflictWithCode(
+                "Generate a pro bono code for this month before approving requests.".into(),
+                "NO_PROBONO_CODE_AVAILABLE",
+            ));
+        }
     }
 
     let mut tx = pool.get_ref().begin().await.map_err(ApiError::Db)?;

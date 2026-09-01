@@ -235,6 +235,10 @@ export default function BookingPage() {
   // this key instead forces the icon to remount, which always restarts it.
   const [attentionKey, setAttentionKey] = useState(0);
   const wasRedeemingProBono = useRef(false);
+  // Whether this lawyer holds an active verification badge — pro bono affordances
+  // (this button, the payment-method card in PaymentModal) are hidden without one.
+  // Starts `false` (fail closed) until the check resolves.
+  const [lawyerBadged, setLawyerBadged] = useState(false);
 
   useEffect(() => {
     if (!lawyerId) return;
@@ -244,6 +248,7 @@ export default function BookingPage() {
       .then((res) => {
         if (!isMounted) return;
         if (res.data?.available) setAttentionKey((k) => k + 1);
+        setLawyerBadged(Boolean(res.data?.lawyer_badged));
       })
       .catch(() => {});
     return () => {
@@ -368,34 +373,36 @@ export default function BookingPage() {
           <Typography variant="body2" color="text.secondary">{lawyer.address}</Typography>
         )}
       </Box>
-      <Button
-        variant="contained"
-        onClick={() => navigate('/screening/certificate-indigency', { state: { lawyer } })}
-        startIcon={
-          <CardGiftcardIcon
-            key={attentionKey}
-            sx={{
-              fontSize: 18,
-              ...(attentionKey > 0 && {
-                animation: `${proBonoAttention} 1.4s ease-in-out 1`,
-              }),
-            }}
-          />}
-        sx={{
-          backgroundColor: "text.secondary",
-          borderRadius: 999,
-          textTransform: 'none',
-          fontWeight: 600,
-          px: 2,
-          py: 0.75,
-          whiteSpace: 'nowrap',
-          '&:hover': {
-            backgroundColor: 'text.primary',
-            transform: 'scale(1.05)',          }
-        }}
-      >
-        Request pro bono
-      </Button>
+      {lawyerBadged && (
+        <Button
+          variant="contained"
+          onClick={() => navigate('/screening/certificate-indigency', { state: { lawyer } })}
+          startIcon={
+            <CardGiftcardIcon
+              key={attentionKey}
+              sx={{
+                fontSize: 18,
+                ...(attentionKey > 0 && {
+                  animation: `${proBonoAttention} 1.4s ease-in-out 1`,
+                }),
+              }}
+            />}
+          sx={{
+            backgroundColor: "text.secondary",
+            borderRadius: 999,
+            textTransform: 'none',
+            fontWeight: 600,
+            px: 2,
+            py: 0.75,
+            whiteSpace: 'nowrap',
+            '&:hover': {
+              backgroundColor: 'text.primary',
+              transform: 'scale(1.05)',          }
+          }}
+        >
+          Request pro bono
+        </Button>
+      )}
       {lawyer.npub && (
         <IconButton onClick={() => setChatOpen(true)} aria-label="Message this attorney">
           <ChatBubbleOutlineIcon />
@@ -588,6 +595,7 @@ export default function BookingPage() {
             }}
             lawyerId={lawyerId}
             lawyerNpub={lawyer.npub ?? null}
+            lawyerBadged={lawyerBadged}
             selectedDate={selectedDate}
             timeSlotDisplay={selectedSlot?.display ?? ''}
             slotStartTime={selectedSlot?.startTime ?? null}

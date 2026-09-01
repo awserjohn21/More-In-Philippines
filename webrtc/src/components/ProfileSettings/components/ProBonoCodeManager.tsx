@@ -25,6 +25,8 @@ import CheckIcon from "@mui/icons-material/Check";
 import InboxIcon from "@mui/icons-material/Inbox";
 import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
 import EditIcon from "@mui/icons-material/Edit";
+import axios from "axios";
+import api from "../../Utils/apiClient";
 import { paywallFetch } from "../../Utils/paywallClient";
 
 interface MonthlyProBonoCode {
@@ -74,6 +76,11 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
   const [editingLimit, setEditingLimit] = useState(false);
   const [limitInput, setLimitInput] = useState("");
   const [savingLimit, setSavingLimit] = useState(false);
+  // Server-authoritative badge check — the backend refuses generation/redemption
+  // for an unbadged lawyer regardless of this UI, but showing an explanatory
+  // panel instead of a live-but-doomed form avoids a confusing 403 on submit.
+  const [badgeChecked, setBadgeChecked] = useState(false);
+  const [isBadged, setIsBadged] = useState(false);
 
   const now = new Date();
   const validMonth = now.getMonth() + 1;
@@ -200,6 +207,31 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lawyerId]);
 
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .get("/api/lawyers/badge")
+      .then(() => {
+        if (!cancelled) setIsBadged(true);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        // A 404 means "badge not yet issued" — the expected unbadged state.
+        // Any other failure fails closed (treated the same as unbadged) rather
+        // than risk showing a generate form the backend will reject.
+        if (!axios.isAxiosError(err) || err.response?.status !== 404) {
+          console.error("[ProBonoCodeManager] failed to check badge status:", err);
+        }
+        setIsBadged(false);
+      })
+      .finally(() => {
+        if (!cancelled) setBadgeChecked(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [lawyerId]);
+
   const activeCode = codes.find(isCodeActive);
   const availableCodes = codes.filter((c) => !c.is_used);
   const historyCodes = codes.filter((c) => c.is_used);
@@ -237,7 +269,7 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
             <Typography variant="body2" sx={{ fontWeight: 600, flex: 1 }}>
               {settings.generated_count} / {settings.annual_limit} codes used in {settings.valid_year}
             </Typography>
-            {!editingLimit && (
+            {!editingLimit && isBadged && (
               <IconButton
                 size="small"
                 onClick={() => {
@@ -361,7 +393,7 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
             </Typography>
             )}
 
-            {activeCode && !limitReached && (
+            {activeCode && !limitReached && isBadged && (
               <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
                 <Button
                   variant="text"
@@ -374,8 +406,16 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
               </Box>
             )}
 
+          {/* State: not verified — needs a badge before any code can be issued */}
+          {badgeChecked && !isBadged && (
+            <Alert severity="info" sx={{ mt: activeCode ? 1.5 : 0 }}>
+              Your account needs a verification badge before you can issue pro bono codes.
+              Badges are granted by Super Admin/Paralegal approval.
+            </Alert>
+          )}
+
           {/* State: no code yet — show generate form */}
-          {!activeCode && !limitReached && (
+          {!activeCode && !limitReached && isBadged && (
             <>
               <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
                 No code generated for this month yet.
@@ -412,7 +452,7 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
           )}
 
           {/* State: annual limit reached — no generate action available */}
-          {limitReached && settings && (
+          {limitReached && settings && isBadged && (
             <Alert severity="warning" sx={{ mt: activeCode ? 1.5 : 0 }}>
               You've reached your annual pro bono code limit of {settings.annual_limit} for{" "}
               {settings.valid_year}.
