@@ -5,6 +5,7 @@ import api from '../../components/Utils/apiClient';
 import SuperAdminMain from '../../components/SuperAdmin/SuperAdminMain';
 import { useTabPermissionState } from '../../components/States/TabPermissionStates';
 import { setActiveAuthContext } from '../../components/Utils/AuthContext';
+import { useThemeState } from '../../components/States/ThemeState';
 
 jest.mock('../../components/Utils/apiClient', () => ({
   __esModule: true,
@@ -143,5 +144,26 @@ describe('SuperAdminMain tab gating', () => {
     await screen.findByText('Lawyer Onboarding pane');
     const labels = screen.getAllByText(/Lawyer Onboarding|My Badge/).map((el) => el.textContent);
     expect(labels.indexOf('Lawyer Onboarding')).toBeLessThan(labels.indexOf('My Badge'));
+  });
+
+  it('the profile popover\'s dark-mode switch actually flips the theme store', async () => {
+    // Reported as decorative. The switch was wired, but every Host Dashboard route was
+    // generated OUTSIDE AuthenticatedThemeProvider, so the only provider above it was
+    // main.tsx's static lightTheme — the store changed and nothing repainted.
+    useThemeState.getState().setMode('light');
+    mockedApi.get.mockResolvedValue({ data: { tab_keys: ['lawyers'] } });
+
+    renderAt('/superadmin/lawyers');
+    await screen.findByText('Lawyer Onboarding pane');
+
+    fireEvent.click(screen.getByRole('button', { name: /account menu/i }));
+    // MUI exposes a Switch as role="switch", not "checkbox".
+    const toggle = await screen.findByRole('switch');
+
+    fireEvent.click(toggle);
+    expect(useThemeState.getState().mode).toBe('dark');
+
+    fireEvent.click(toggle);
+    expect(useThemeState.getState().mode).toBe('light');
   });
 });

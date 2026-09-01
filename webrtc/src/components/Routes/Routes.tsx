@@ -190,29 +190,6 @@ function Main() {
             </ProtectedRoute>
           }
         />
-        {HOST_ROUTES.map(({ path, tabKey, fallbackPath }) => (
-          <Route
-            key={path}
-            path={path}
-            element={
-              <ProtectedRoute fallbackPath={fallbackPath} allowedRoles={[...TAB_ELIGIBILITY[tabKey]]}>
-                <SuperAdminMain />
-              </ProtectedRoute>
-            }
-          />
-        ))}
-        <Route
-          path='/superadmin/lawyers/:npub'
-          element={
-            /* Through the shell, like the list it came from. Rendering the detail bare
-               dropped the sidebar the moment a Host clicked Review, and SuperAdminMain
-               already resolves this sub-path to the `lawyers` tab and gates it, rendering
-               its own in-shell denial panel. */
-            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={[...TAB_ELIGIBILITY.lawyers]}>
-              <SuperAdminMain />
-            </ProtectedRoute>
-          }
-        />
         {/* Tech Admin role was removed (issue #272 / AD-100); every converted account is now a
             paralegal on the same Host Dashboard shell. Kept as a redirect for one release so a
             bookmarked `/techadmin/login` doesn't 404. */}
@@ -408,45 +385,31 @@ function Main() {
             }
           />
 
-          {/* Host Dashboard shell — shared by Super Admin, Tech Admin, and Paralegal.
-              Tab visibility per role is Host-configurable at runtime (tab_permissions);
-              route access here is the outer gate, backend guards are the real boundary. */}
+          {/* Host Dashboard shell. Generated from HOST_ROUTES so a new tab cannot ship a
+              sidebar entry with no route behind it, and deliberately INSIDE this layout
+              route: these lived above it, where the only ThemeProvider is main.tsx's static
+              lightTheme, so the dashboard's dark-mode switch flipped the store and changed
+              nothing on screen. The hand-written duplicates that used to sit here were
+              shadowed by the generated ones and never matched. */}
+          {HOST_ROUTES.map(({ path, tabKey, fallbackPath }) => (
+            <Route
+              key={path}
+              path={path}
+              element={
+                <ProtectedRoute fallbackPath={fallbackPath} allowedRoles={[...TAB_ELIGIBILITY[tabKey]]}>
+                    <SuperAdminMain />
+                </ProtectedRoute>
+              }
+            />
+          ))}
           <Route
-            path='/superadmin/lawyers'
+            path='/superadmin/lawyers/:npub'
             element={
-              <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "paralegal"]}>
-                <SuperAdminMain />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path='/superadmin/schedule'
-            element={
-              <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "paralegal"]}>
-                <SuperAdminMain />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path='/superadmin/accounts'
-            element={
-              <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin"]}>
-                <SuperAdminMain />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path='/superadmin/logs'
-            element={
-              <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "paralegal"]}>
-                <SuperAdminMain />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path='/superadmin/permissions'
-            element={
-              <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin"]}>
+              /* Through the shell, like the list it came from. Rendering the detail bare
+                 dropped the sidebar the moment a Host clicked Review, and SuperAdminMain
+                 already resolves this sub-path to the `lawyers` tab and gates it, rendering
+                 its own in-shell denial panel. */
+              <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={[...TAB_ELIGIBILITY.lawyers]}>
                 <SuperAdminMain />
               </ProtectedRoute>
             }
