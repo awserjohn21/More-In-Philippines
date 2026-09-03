@@ -89,7 +89,11 @@ pub async fn check_pro_bono_availability(
     })))
 }
 
-const SUBMISSION_COLUMNS: &str = "
+/// Column list shared by every endpoint that hydrates a full [`ScreeningSubmission`].
+/// `pub(crate)` because `api::superadmin_screening::get_screening` deserializes into the
+/// same struct — a SELECT there that omits `pro_bono_code`/`client_npub` fails at runtime
+/// with a `FromRow` ColumnNotFound, so the two must never drift apart.
+pub(crate) const SUBMISSION_COLUMNS: &str = "
     s.id,
     s.client_id,
     s.lawyer_id,
