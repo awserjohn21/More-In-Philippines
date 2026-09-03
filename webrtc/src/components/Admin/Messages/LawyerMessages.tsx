@@ -269,14 +269,25 @@ export default function LawyerMessages() {
 
   // Bump the active conversation's sidebar row from the live thread the instant a message
   // arrives, rather than waiting up to CONVERSATIONS_POLL_MS for the next background poll to
-  // re-read the IndexedDB cache. Only ever moves the timestamp forward.
+  // re-read the IndexedDB cache. Carries the preview text and its "You: " attribution across
+  // too, not just the timestamp -- otherwise the open conversation's own row sat there showing
+  // stale text (or "No messages") next to a freshly-bumped time for up to a full poll cycle.
+  // Only ever moves the timestamp forward.
   useEffect(() => {
     if (!selectedNpub || messages.length === 0) return;
-    const latest = messages.reduce((max, m) => (new Date(m.created_at) > new Date(max) ? m.created_at : max), messages[0].created_at);
+    const latest = messages.reduce((newest, m) => (new Date(m.created_at) > new Date(newest.created_at) ? m : newest), messages[0]);
+    // An attachment-only message has an empty body; without a stand-in the row would fall back
+    // to its "No messages" placeholder, which reads as though nothing was ever sent.
+    const preview = latest.body || (latest.attachments?.length ? "Attachment" : "");
     setConversations((prev) => {
       const updated = prev.map((c) =>
-        c.peerNpub === selectedNpub && (!c.lastMessageAt || new Date(latest) > new Date(c.lastMessageAt))
-          ? { ...c, lastMessageAt: latest }
+        c.peerNpub === selectedNpub && (!c.lastMessageAt || new Date(latest.created_at) > new Date(c.lastMessageAt))
+          ? {
+              ...c,
+              lastMessageAt: latest.created_at,
+              lastBody: preview,
+              lastMessageIsMine: resolvedPeerId !== null ? latest.sender_user_id !== resolvedPeerId : true,
+            }
           : c,
       );
       return [...updated].sort((a, b) => {
@@ -285,7 +296,7 @@ export default function LawyerMessages() {
         return new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime();
       });
     });
-  }, [selectedNpub, messages]);
+  }, [selectedNpub, messages, resolvedPeerId]);
 
   // Advances this device's local last-read marker as new messages arrive while the thread stays
   // open -- not just once on select -- otherwise a message that arrives while open would show as
