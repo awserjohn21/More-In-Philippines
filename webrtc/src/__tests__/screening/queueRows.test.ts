@@ -78,6 +78,30 @@ describe('submissionRow', () => {
     expect(row.aiConfidence).toBe(0.91);
     expect(row.clientId).toBe(49);
   });
+
+  it('carries the joined npub when the backend supplies one', () => {
+    expect(submissionRow(submission({ client_npub: 'npub1abc' })).clientNpub).toBe('npub1abc');
+  });
+
+  it('tolerates a backend that predates the npub join', () => {
+    // The field is additive, so an older backend simply omits it — that must not blank the row.
+    expect(submissionRow(submission()).clientNpub).toBeNull();
+  });
+
+  it('flags a submission that carries a pro-bono form', () => {
+    expect(submissionRow(submission({ form_data: { full_name: 'A' } })).hasForm).toBe(true);
+  });
+
+  it('treats an empty form object as a form, since the client did submit one', () => {
+    // Presence, not truthiness: `{}` would be falsy-ish under a sloppy check and wrongly read
+    // as a bare certificate upload.
+    expect(submissionRow(submission({ form_data: {} })).hasForm).toBe(true);
+  });
+
+  it('is not a form submission when form_data is null or absent', () => {
+    expect(submissionRow(submission({ form_data: null })).hasForm).toBe(false);
+    expect(submissionRow(submission()).hasForm).toBe(false);
+  });
 });
 
 describe('legacyRow', () => {
@@ -92,12 +116,15 @@ describe('legacyRow', () => {
     expect(legacyRow(approval({ document1: '', document2: undefined })).documentKeys).toEqual([]);
   });
 
-  it('has no applicant and no AI result', () => {
-    // `approval` has no client column at all, and its rows never entered the AI worker.
+  it('has no applicant, no AI result and no form', () => {
+    // `approval` has no client column at all, its rows never entered the AI worker, and the
+    // pro-bono form only ever lands on screening_submissions.
     const row = legacyRow(approval());
     expect(row.clientId).toBeNull();
+    expect(row.clientNpub).toBeNull();
     expect(row.aiLabel).toBeNull();
     expect(row.processingState).toBeNull();
+    expect(row.hasForm).toBe(false);
   });
 });
 

@@ -26,6 +26,7 @@ import {
   GridRenderCellParams,
 } from "@mui/x-data-grid";
 import { extractApiError } from "../Utils/apiClient";
+import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal";
 import { resolveDocumentUrl } from "../Utils/documentViewer";
 import { showAlert, showConfirm } from "../Utils/AlertContext";
 import { HostPageHeader, SoftChip } from "../SuperAdmin/hostChrome";
@@ -83,9 +84,26 @@ function mapAiVariantToChipColor(variant: string): ChipColor {
   return "default";
 }
 
-function applicantLabel(row: QueueRow): string {
+/**
+ * Best available name for the applicant, in descending order of usefulness: their Nostr
+ * profile name, then a truncated npub, then the numeric id. Legacy rows have none of these —
+ * `approval` records no client at all.
+ */
+function applicantLabel(row: QueueRow, namesByNpub: Record<string, string>): string {
   if (row.source === "legacy_approval") return "—";
+  if (row.clientNpub) {
+    const resolved = namesByNpub[row.clientNpub];
+    if (resolved) return resolved;
+    return `${row.clientNpub.slice(0, 12)}…`;
+  }
   return row.clientId != null ? `Client #${row.clientId}` : "—";
+}
+
+/** Label for the Type column. `hasForm` is what distinguishes the two submission kinds. */
+function typeChip(row: QueueRow) {
+  if (row.source === "legacy_approval") return <SoftChip label="Legacy pro bono" tone="caution" />;
+  if (row.hasForm) return <SoftChip label="Pro-bono application" tone="sage" />;
+  return <SoftChip label="Certificate of indigency" tone="default" />;
 }
 
 /** One button per document — a legacy request carries up to two. */
@@ -153,6 +171,7 @@ export default function LawyerScreeningQueuePage() {
   const [activeFilter, setActiveFilter] = useState<QueueFilter>("pending");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [notesByKey, setNotesByKey] = useState<Record<string, string>>({});
+  const [namesByNpub, setNamesByNpub] = useState<Record<string, string>>({});
   const [paginationModel, setPaginationModel] = useState<GridPaginationModel>({
     page: 0,
     pageSize: 10,
@@ -210,6 +229,40 @@ export default function LawyerScreeningQueuePage() {
     loadQueue();
   }, []);
 
+  // Names live on Nostr, not in our DB (`users` has no name column), so they resolve
+  // client-side after the rows land. Deduped by npub, and each lookup fails independently so
+  // one unreachable relay cannot blank every name.
+  useEffect(() => {
+    const npubs = Array.from(
+      new Set(items.map((row) => row.clientNpub).filter((npub): npub is string => !!npub)),
+    ).filter((npub) => !(npub in namesByNpub));
+    if (npubs.length === 0) return;
+
+    let mounted = true;
+    (async () => {
+      const resolved = await Promise.all(
+        npubs.map(async (npub) => {
+          const meta = (await fetchMetadata(convertToHex(npub) as string).catch(() => null)) as
+            | { display_name?: string; name?: string }
+            | null;
+          return [npub, meta?.display_name || meta?.name || ""] as const;
+        }),
+      );
+      if (!mounted) return;
+      setNamesByNpub((prev) => {
+        const next = { ...prev };
+        for (const [npub, name] of resolved) if (name) next[npub] = name;
+        return next;
+      });
+    })();
+    return () => {
+      mounted = false;
+    };
+    // `namesByNpub` is intentionally not a dependency: it is written by this effect, and
+    // reading it here only serves to skip npubs already resolved.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items]);
+
   const filteredItems = useMemo(() => {
     const statusFiltered =
       activeFilter === "all" ? items : items.filter((item) => item.status === activeFilter);
@@ -221,7 +274,7 @@ export default function LawyerScreeningQueuePage() {
       const aiMessage = getAiDisplay(item.aiLabel, item.aiConfidence).message;
       const haystack = [
         String(item.id),
-        applicantLabel(item),
+        applicantLabel(item, namesByNpub),
         item.source === "legacy_approval" ? "legacy pro bono" : "certificate of indigency",
         item.status,
         item.processingState ?? "",
@@ -233,7 +286,7 @@ export default function LawyerScreeningQueuePage() {
 
       return haystack.includes(query);
     });
-  }, [activeFilter, items, searchQuery]);
+  }, [activeFilter, items, searchQuery, namesByNpub]);
 
   const openDocument = async (row: QueueRow, fileKey: string) => {
     setOpeningKey(row.key);
@@ -324,26 +377,21 @@ export default function LawyerScreeningQueuePage() {
         minWidth: 170,
         flex: 0.6,
         sortable: false,
-        renderCell: (params: GridRenderCellParams<QueueRow>) =>
-          params.row.source === "legacy_approval" ? (
-            <SoftChip label="Legacy pro bono" tone="caution" />
-          ) : (
-            <SoftChip label="Certificate of indigency" tone="sage" />
-          ),
+        renderCell: (params: GridRenderCellParams<QueueRow>) => typeChip(params.row),
       },
       {
         field: "applicant",
         headerName: "Applicant",
         minWidth: 130,
         flex: 0.5,
-        valueGetter: (_, row) => applicantLabel(row),
+        valueGetter: (_, row) => applicantLabel(row, namesByNpub),
         renderCell: (params: GridRenderCellParams<QueueRow>) =>
           params.row.source === "legacy_approval" ? (
             <Tooltip title="Legacy request — the applicant was not recorded on this table.">
               <span>—</span>
             </Tooltip>
           ) : (
-            <span>{applicantLabel(params.row)}</span>
+            <span>{applicantLabel(params.row, namesByNpub)}</span>
           ),
       },
       {
@@ -522,7 +570,7 @@ export default function LawyerScreeningQueuePage() {
         },
       },
     ],
-    [isMobile, notesByKey, openingKey, processingKey],
+    [isMobile, notesByKey, openingKey, processingKey, namesByNpub],
   );
 
   return (
@@ -663,13 +711,9 @@ export default function LawyerScreeningQueuePage() {
                       </Box>
 
                       <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: "wrap", alignItems: "center" }}>
-                        {isLegacy ? (
-                          <SoftChip label="Legacy pro bono" tone="caution" />
-                        ) : (
-                          <SoftChip label="Certificate of indigency" tone="sage" />
-                        )}
+                        {typeChip(item)}
                         <Typography variant="caption" color="text.secondary">
-                          {applicantLabel(item)}
+                          {applicantLabel(item, namesByNpub)}
                         </Typography>
                       </Stack>
 

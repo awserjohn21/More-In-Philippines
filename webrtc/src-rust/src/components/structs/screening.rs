@@ -34,4 +34,12 @@ pub struct ScreeningSubmission {
     pub classification_label: Option<String>,
     pub classification_confidence: Option<f64>,
     pub processing_state: Option<String>,
+    /// The filled-in pro-bono form (migration 059). Deliberately opaque: the shape belongs to
+    /// the submission flow and will churn while it is built, so the backend never deserializes
+    /// it and a malformed blob cannot fail this query. NULL for a plain certificate submission,
+    /// which is how a reader tells the two apart.
+    pub form_data: Option<serde_json::Value>,
+    /// Joined from `users`, so a reviewer sees who applied rather than a bare client_id.
+    /// Optional despite the inner join — see the note on the join in `api/screening.rs`.
+    pub client_npub: Option<String>,
 }

@@ -12,6 +12,31 @@ fn is_valid_status(status: &str) -> bool {
     matches!(status, "pending" | "approved" | "rejected")
 }
 
+/// Every column the three queries below return, aliased `s` for the submission.
+///
+/// One constant rather than three inline lists: they had already drifted apart once, and a
+/// column added to the INSERT's RETURNING but not to the list query is the kind of gap that
+/// only shows up as a missing field in the UI.
+///
+/// `cu.npub` is an inner join, so it can never actually be NULL — the struct field stays
+/// `Option` anyway because that costs nothing and keeps the type stable if the join is ever
+/// relaxed to a LEFT JOIN for deleted accounts.
+const SUBMISSION_COLUMNS: &str = "
+    s.id,
+    s.client_id,
+    s.lawyer_id,
+    s.certificate_key,
+    s.status,
+    s.reviewer_notes,
+    s.created_at,
+    s.updated_at,
+    s.classification_label,
+    s.classification_confidence,
+    s.processing_state,
+    s.form_data,
+    cu.npub AS client_npub
+    ";
+
 pub async fn create_screening_submission(
     claims: Claims,
     pool: web::Data<sqlx::PgPool>,
@@ -48,35 +73,35 @@ pub async fn create_screening_submission(
     // Client note is accepted for API compatibility but not persisted in this phase.
     let _client_note = payload.note.as_deref();
 
-    let result = sqlx::query_as::<_, ScreeningSubmission>(
-        "INSERT INTO screening_submissions (
-            client_id,
-            lawyer_id,
-            certificate_key,
-            status,
-            ml_model_version,
-            processing_state
+    // Insert, then re-select through the join. RETURNING only sees the inserted table's own
+    // columns, so it cannot produce `cu.npub` — and every query decoding into
+    // `ScreeningSubmission` must return each of its fields by name or `try_get` fails at
+    // runtime with ColumnNotFound.
+    let query = format!(
+        "WITH inserted AS (
+            INSERT INTO screening_submissions (
+                client_id,
+                lawyer_id,
+                certificate_key,
+                status,
+                ml_model_version,
+                processing_state
+            )
+            VALUES ($1, $2, $3, 'pending', $4, 'queued')
+            RETURNING *
         )
-        VALUES ($1, $2, $3, 'pending', $4, 'queued')
-        RETURNING
-            id,
-            client_id,
-            lawyer_id,
-            certificate_key,
-            status,
-            reviewer_notes,
-            created_at,
-            updated_at,
-            classification_label,
-            classification_confidence,
-            processing_state",
-    )
-    .bind(claims.user_id)
-    .bind(payload.lawyer_id)
-    .bind(payload.certificate_key.trim())
-    .bind("gemma-4-e2b-it")
-    .fetch_one(pool.get_ref())
-    .await;
+        SELECT {SUBMISSION_COLUMNS}
+        FROM inserted s
+        JOIN users cu ON cu.id = s.client_id",
+    );
+
+    let result = sqlx::query_as::<_, ScreeningSubmission>(&query)
+        .bind(claims.user_id)
+        .bind(payload.lawyer_id)
+        .bind(payload.certificate_key.trim())
+        .bind("gemma-4-e2b-it")
+        .fetch_one(pool.get_ref())
+        .await;
 
     let submission = result.map_err(|e| {
         error!(error = ?e, "failed to create screening submission");
@@ -110,34 +135,25 @@ pub async fn list_screening_submissions(
         }
     }
 
-    let mut qb = QueryBuilder::<Postgres>::new(
+    let mut qb = QueryBuilder::<Postgres>::new(format!(
         "SELECT
-            id,
-            client_id,
-            lawyer_id,
-            certificate_key,
-            status,
-            reviewer_notes,
-            created_at,
-            updated_at,
-            classification_label,
-            classification_confidence,
-            processing_state
-        FROM screening_submissions
+            {SUBMISSION_COLUMNS}
+        FROM screening_submissions s
+        JOIN users cu ON cu.id = s.client_id
         WHERE ",
-    );
+    ));
 
     if role == "client" {
-        qb.push("client_id = ").push_bind(claims.user_id);
+        qb.push("s.client_id = ").push_bind(claims.user_id);
     } else {
-        qb.push("lawyer_id = ").push_bind(claims.user_id);
+        qb.push("s.lawyer_id = ").push_bind(claims.user_id);
     }
 
     if let Some(status) = &query.status {
-        qb.push(" AND status = ").push_bind(status);
+        qb.push(" AND s.status = ").push_bind(status);
     }
 
-    qb.push(" ORDER BY created_at DESC");
+    qb.push(" ORDER BY s.created_at DESC");
 
     let result = qb
         .build_query_as::<ScreeningSubmission>()
@@ -173,34 +189,34 @@ pub async fn update_screening_decision(
 
     let submission_id = path.into_inner();
 
-    let result = sqlx::query_as::<_, ScreeningSubmission>(
-        "UPDATE screening_submissions
-        SET
-            status = $1,
-            reviewer_notes = $2,
-            updated_at = NOW()
-        WHERE id = $3
-          AND lawyer_id = $4
-          AND status = 'pending'
-        RETURNING
-            id,
-            client_id,
-            lawyer_id,
-            certificate_key,
-            status,
-            reviewer_notes,
-            created_at,
-            updated_at,
-            classification_label,
-            classification_confidence,
-            processing_state",
-    )
-    .bind(status)
-    .bind(payload.reviewer_notes.as_deref())
-    .bind(submission_id)
-    .bind(claims.user_id)
-    .fetch_one(pool.get_ref())
-    .await;
+    // Same join-after-write shape as the insert. One statement rather than a transaction: the
+    // CTE's UPDATE and the SELECT that reads it back are atomic already. If the WHERE matches
+    // nothing the CTE is empty, the SELECT returns no rows, and `fetch_one` still yields
+    // RowNotFound — so the 404 below behaves exactly as before.
+    let query = format!(
+        "WITH updated AS (
+            UPDATE screening_submissions
+            SET
+                status = $1,
+                reviewer_notes = $2,
+                updated_at = NOW()
+            WHERE id = $3
+              AND lawyer_id = $4
+              AND status = 'pending'
+            RETURNING *
+        )
+        SELECT {SUBMISSION_COLUMNS}
+        FROM updated s
+        JOIN users cu ON cu.id = s.client_id",
+    );
+
+    let result = sqlx::query_as::<_, ScreeningSubmission>(&query)
+        .bind(status)
+        .bind(payload.reviewer_notes.as_deref())
+        .bind(submission_id)
+        .bind(claims.user_id)
+        .fetch_one(pool.get_ref())
+        .await;
 
     match result {
         Ok(submission) => Ok(HttpResponse::Ok().json(submission)),

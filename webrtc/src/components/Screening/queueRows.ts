@@ -23,6 +23,14 @@ export interface QueueRow {
   createdAt: string | null;
   /** Always null for legacy rows: `approval` has no client column. */
   clientId: number | null;
+  /** Joined from `users`. Null for legacy rows, and for a backend predating the join. */
+  clientNpub: string | null;
+  /**
+   * The submission carries a filled-in pro-bono form (`form_data IS NOT NULL`) rather than
+   * being a bare certificate upload. Derived from presence alone — there is deliberately no
+   * `kind` column that could disagree with the data it describes.
+   */
+  hasForm: boolean;
   /** One key for a submission, up to two for a legacy approval. */
   documentKeys: string[];
   aiLabel: string | null;
@@ -61,6 +69,9 @@ export function submissionRow(item: ScreeningSubmission): QueueRow {
     status: normaliseStatus(item.status),
     createdAt: item.created_at ?? null,
     clientId: item.client_id ?? null,
+    clientNpub: item.client_npub ?? null,
+    // Presence, not truthiness: `{}` is a form the client submitted, `null`/absent is not.
+    hasForm: item.form_data !== null && item.form_data !== undefined,
     documentKeys: item.certificate_key ? [item.certificate_key] : [],
     aiLabel: item.classification_label ?? null,
     aiConfidence: item.classification_confidence ?? null,
@@ -78,6 +89,8 @@ export function legacyRow(item: LegacyApproval): QueueRow {
     createdAt: item.created_at ?? null,
     // No client_id exists on `approval`, so the applicant genuinely cannot be named here.
     clientId: null,
+    clientNpub: null,
+    hasForm: false,
     documentKeys: [item.document1, item.document2].filter(
       (key): key is string => typeof key === "string" && key.length > 0,
     ),
