@@ -3,7 +3,7 @@ import { format, isToday, isYesterday } from "date-fns";
 import {
   Box, Typography, Stack, Avatar, Chip, Button, IconButton,
   TextField, CircularProgress, Alert, Skeleton,
-  useTheme, useMediaQuery,
+  useTheme, useMediaQuery, Tooltip, Badge,
 } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import SendIcon from "@mui/icons-material/Send";
@@ -12,12 +12,21 @@ import ForumOutlinedIcon from "@mui/icons-material/ForumOutlined";
 import CurrencyBitcoinIcon from "@mui/icons-material/CurrencyBitcoin";
 import DrawOutlinedIcon from "@mui/icons-material/DrawOutlined";
 import ReplayIcon from "@mui/icons-material/Replay";
-import AttachFileIcon from "@mui/icons-material/AttachFile";
 import AutoAwesomeIcon from "@mui/icons-material/AutoAwesome";
+import FolderOutlinedIcon from "@mui/icons-material/FolderOutlined";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { convertToHex, fetchMetadata } from "../../Utils/NostrUtilsGlobal";
 import { showAlert } from "../../Utils/AlertContext";
 import { useChat } from "../../../hooks/useChat";
+import type { ChatAttachment } from "../../Utils/chatSocket";
+import { getLatestCachedMessageAtByPeer } from "../../Utils/chatCache";
+import { ciphertextHashFromUrl } from "../../Utils/blossomBlob";
+import { AttachmentPicker, type AttachmentPickerHandle } from "../../Chat/AttachmentPicker";
+import { AttachmentBubble } from "../../Chat/AttachmentBubble";
+import { AttachmentArchivePanel } from "../../Chat/AttachmentArchivePanel";
+import { useConversationAttachments } from "../../Chat/useConversationAttachments";
+import { buildArchiveRows } from "../../Utils/attachmentArchive";
+import { useTokenState } from "../../States/AuthStates";
 
 /** Background poll cadence so unread counts / new conversations stay fresh. */
 const CONVERSATIONS_POLL_MS = 15_000;
@@ -116,16 +125,31 @@ export default function LawyerMessages() {
   const [mobileView, setMobileView] = useState<"list" | "thread">("list");
 
   const [replyText, setReplyText] = useState("");
+  const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
+  const attachmentPickerRef = useRef<AttachmentPickerHandle>(null);
 
   const threadRef = useRef<HTMLDivElement>(null);
 
   const activeConv = conversations.find((c) => c.peerNpub === selectedNpub) ?? null;
 
   // Live thread for the selected conversation (history + realtime over WebSocket).
-  const { messages, status, sendMessage, retryMessage, resolvedPeerId } = useChat(
+  const { messages, status, error, sendMessage, retryMessage, resolvedPeerId, prepareAttachment, decryptAttachment } = useChat(
     selectedNpub,
     activeConv?.peerUserId ?? null,
   );
+
+  // Attachment recovery panel (AD-101 Phase 6) — one status fetch per selected conversation,
+  // shared by the header's withdrawn-count badge and the panel itself.
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const {
+    status: attachmentStatus,
+    loading: attachmentsLoading,
+    error: attachmentsError,
+    refresh: refreshAttachments,
+    withdrawnCount,
+  } = useConversationAttachments(activeConv?.conversationId ?? null);
+  const attachmentStatusBySha = new Map((attachmentStatus?.blobs ?? []).map((b) => [b.sha256, b]));
+  const archiveRows = buildArchiveRows(messages, attachmentStatus, resolvedPeerId);
 
   // ── fetch conversations ────────────────────────────────────────────────────
 
@@ -138,7 +162,31 @@ export default function LawyerMessages() {
     if (showSpinner) setLoadPhase("loading");
     try {
       const resp = await api.get<{ conversations: ConversationApiRow[] }>("/api/chat/conversations");
-      const convs = resp.data.conversations.map(mapConversation);
+      let convs = resp.data.conversations.map(mapConversation);
+
+      // Merge in the locally-cached last-MLS-message time per peer (see chatCache.ts's doc
+      // comment): under the MLS transport, no message ever reaches the backend, so the server's
+      // last_message_at can be months stale for an actively-chatting conversation. Take the
+      // later of the two, then re-sort -- the server's own ORDER BY is now unreliable for the
+      // same reason. Per-device only: a second device sees only what it received there.
+      const ownNpub = useTokenState.getState().npub;
+      if (ownNpub) {
+        const cached = await getLatestCachedMessageAtByPeer(ownNpub);
+        convs = convs.map((c) => {
+          const cachedAt = cached.get(c.peerNpub);
+          if (!cachedAt) return c;
+          if (!c.lastMessageAt || new Date(cachedAt) > new Date(c.lastMessageAt)) {
+            return { ...c, lastMessageAt: cachedAt };
+          }
+          return c;
+        });
+        convs = [...convs].sort((a, b) => {
+          if (!a.lastMessageAt) return 1;
+          if (!b.lastMessageAt) return -1;
+          return new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime();
+        });
+      }
+
       setConversations((prev) => {
         const prevByNpub = new Map(prev.map((c) => [c.peerNpub, c]));
         return convs.map((c) => {
@@ -195,6 +243,33 @@ export default function LawyerMessages() {
     }
   }, [selectedNpub, messages]);
 
+  // Bump the active conversation's sidebar row from the live thread the instant a message
+  // arrives, rather than waiting up to CONVERSATIONS_POLL_MS for the next background poll to
+  // re-read the IndexedDB cache. Only ever moves the timestamp forward.
+  useEffect(() => {
+    if (!selectedNpub || messages.length === 0) return;
+    const latest = messages.reduce((max, m) => (new Date(m.created_at) > new Date(max) ? m.created_at : max), messages[0].created_at);
+    setConversations((prev) => {
+      const updated = prev.map((c) =>
+        c.peerNpub === selectedNpub && (!c.lastMessageAt || new Date(latest) > new Date(c.lastMessageAt))
+          ? { ...c, lastMessageAt: latest }
+          : c,
+      );
+      return [...updated].sort((a, b) => {
+        if (!a.lastMessageAt) return 1;
+        if (!b.lastMessageAt) return -1;
+        return new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime();
+      });
+    });
+  }, [selectedNpub, messages]);
+
+  // Switching conversations must not carry attachments encrypted against the previous peer's
+  // MLS group over to this one.
+  useEffect(() => {
+    attachmentPickerRef.current?.clear();
+    setPendingAttachments([]);
+  }, [selectedNpub]);
+
   // ── select conversation ────────────────────────────────────────────────────
 
   const selectConversation = useCallback(async (conv: Conversation) => {
@@ -217,9 +292,12 @@ export default function LawyerMessages() {
 
   const handleSend = () => {
     const text = replyText.trim();
-    if (!text || status !== "open") return;
-    if (sendMessage(text)) {
+    if ((!text && pendingAttachments.length === 0) || status !== "open") return;
+    if (attachmentPickerRef.current?.hasPending()) return;
+    if (sendMessage(text, pendingAttachments.length > 0 ? pendingAttachments : undefined)) {
       setReplyText("");
+      setPendingAttachments([]);
+      attachmentPickerRef.current?.clear();
     }
   };
 
@@ -439,6 +517,13 @@ export default function LawyerMessages() {
             </Typography>
           </Box>
           <Stack direction="row" spacing={0.5} sx={{ alignItems: "center", ml: "auto" }}>
+            <Tooltip title="Files in this conversation">
+              <IconButton size="small" onClick={() => setArchiveOpen(true)}>
+                <Badge badgeContent={withdrawnCount} color="warning">
+                  <FolderOutlinedIcon sx={{ fontSize: 18 }} />
+                </Badge>
+              </IconButton>
+            </Tooltip>
             <LockOutlinedIcon sx={{ fontSize: 14, color: "text.disabled" }} />
             <Typography variant="caption" color="text.disabled">
               {status === "open"
@@ -529,7 +614,20 @@ export default function LawyerMessages() {
                       wordBreak: "break-word",
                     }}
                   >
-                    <Typography variant="body2">{msg.body}</Typography>
+                    {msg.attachments && msg.attachments.length > 0 && (
+                      <Stack spacing={0.75} sx={{ mb: msg.body ? 0.75 : 0 }}>
+                        {msg.attachments.map((att) => (
+                          <AttachmentBubble
+                            key={att.imetaTagJson}
+                            attachment={att}
+                            decryptAttachment={decryptAttachment}
+                            status={attachmentStatusBySha.get(ciphertextHashFromUrl(att.url))}
+                            serverNow={attachmentStatus?.server_now}
+                          />
+                        ))}
+                      </Stack>
+                    )}
+                    {msg.body && <Typography variant="body2">{msg.body}</Typography>}
                     <Typography
                       variant="caption"
                       sx={{
@@ -589,6 +687,12 @@ export default function LawyerMessages() {
             a browser with WebAssembly support.
           </Alert>
         )}
+        {error === "MLS_HANDSHAKE_TIMEOUT" && status !== "open" && (
+          <Alert severity="info" sx={{ mx: { xs: 1.5, sm: 2.5 }, mt: 1.5 }}>
+            Still trying to reach the other party — your message will send as soon as they're
+            online.
+          </Alert>
+        )}
         <Box
           sx={{
             px: { xs: 1.5, sm: 2.5 },
@@ -602,13 +706,13 @@ export default function LawyerMessages() {
           {/* Action pills — none have a real backend yet (no amount entry,
               no upload, no AI model). Per explicit decision, clicking shows
               an honest "not wired up" toast rather than inserting a
-              fabricated invoice/contract/refund card or a canned AI reply. */}
+              fabricated invoice/contract/refund card or a canned AI reply.
+              "Attach" isn't here — that's the real AttachmentPicker below. */}
           <Stack direction="row" spacing={1} sx={{ mb: 1.25, flexWrap: "wrap", gap: 1 }}>
             {[
               { label: "Invoice", icon: <CurrencyBitcoinIcon sx={{ fontSize: 14 }} />, color: "warning.main" },
               { label: "Contract", icon: <DrawOutlinedIcon sx={{ fontSize: 14 }} />, color: "primary.main" },
               { label: "Refund", icon: <ReplayIcon sx={{ fontSize: 14 }} />, color: "info.main" },
-              { label: "Attach", icon: <AttachFileIcon sx={{ fontSize: 14 }} />, color: "text.secondary" },
               { label: "AI assist", icon: <AutoAwesomeIcon sx={{ fontSize: 14 }} />, color: "success.main" },
             ].map((pill) => (
               <Chip
@@ -629,7 +733,14 @@ export default function LawyerMessages() {
             ))}
           </Stack>
 
-          <Box sx={{ display: "flex", alignItems: "flex-end", gap: 1 }}>
+          <Stack direction="row" sx={{ alignItems: "flex-end", gap: 1 }}>
+            <AttachmentPicker
+              ref={attachmentPickerRef}
+              peerNpub={selectedNpub ?? ""}
+              disabled={status !== "open"}
+              prepareAttachment={prepareAttachment}
+              onAttachmentsChange={setPendingAttachments}
+            />
             <TextField
               multiline
               maxRows={4}
@@ -651,12 +762,16 @@ export default function LawyerMessages() {
             <IconButton
               color="primary"
               onClick={handleSend}
-              disabled={!replyText.trim() || status !== "open"}
+              disabled={
+                (!replyText.trim() && pendingAttachments.length === 0) ||
+                status !== "open" ||
+                (attachmentPickerRef.current?.hasPending() ?? false)
+              }
               sx={{ mb: 0.25 }}
             >
               {status === "connecting" ? <CircularProgress size={20} /> : <SendIcon />}
             </IconButton>
-          </Box>
+          </Stack>
         </Box>
       </Box>
     );
@@ -672,6 +787,19 @@ export default function LawyerMessages() {
         {(!isMobile || mobileView === "list") && renderConversationList()}
         {(!isMobile || mobileView === "thread") && renderThread()}
       </Box>
+
+      {activeConv && (
+        <AttachmentArchivePanel
+          open={archiveOpen}
+          onClose={() => setArchiveOpen(false)}
+          conversationName={activeConv.displayName}
+          rows={archiveRows}
+          loading={attachmentsLoading}
+          error={attachmentsError}
+          onRefresh={refreshAttachments}
+          decryptAttachment={decryptAttachment}
+        />
+      )}
     </Box>
   );
 }

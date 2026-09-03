@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT 1 AS present FROM conversations\n         WHERE id = $1 AND (user_a_id = $2 OR user_b_id = $2)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "present",
+        "type_info": "Int4"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "3e3f79b4d410f6a7d08df40305d4b3e5d5a201f2b7ac1dc7b60f6bf1850e487b"
+}

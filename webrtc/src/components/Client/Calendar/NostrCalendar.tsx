@@ -1,5 +1,6 @@
 import { SimplePool, Filter, Event } from 'nostr-tools';
 import { nip19 } from 'nostr-tools';
+import { rankRelays } from '../../Utils/relayScoring';
 
 interface Npub {
     npub: string;
@@ -40,6 +41,7 @@ export async function fetchLawyerNostrCalendarEvents(
   
   const pool = new SimplePool();
   const unavailableSlots: UnavailableSlot[] = [];
+  let rankedRelays = relays;
 
   try {
     // Filter for both date-based (31922) and time-based (31923) calendar events
@@ -48,8 +50,10 @@ export async function fetchLawyerNostrCalendarEvents(
       authors: [nip19.decode(lawyerPublicKey).data as string],
     };
 
-    // Fetch events from relays
-    const events = await pool.querySync(relays, filter);
+    // Fetch events from the fastest reachable relays; a dead relay in `relays`
+    // scores Infinity and is dropped instead of stalling this query.
+    rankedRelays = await rankRelays(pool, relays);
+    const events = await pool.querySync(rankedRelays, filter);
     console.log(`Fetched ${events.length} Nostr events for lawyer ID ${lawyerId}`);
 
     // Transform Nostr events to UnavailableSlot format
@@ -70,7 +74,7 @@ export async function fetchLawyerNostrCalendarEvents(
     console.error('Error fetching lawyer Nostr calendar events:', error);
     return [];
   } finally {
-    pool.close(relays);
+    pool.close(rankedRelays);
   }
 }
 

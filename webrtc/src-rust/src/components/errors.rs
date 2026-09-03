@@ -128,6 +128,18 @@ impl ApiError {
             message: message.into(),
         }
     }
+
+    /// 404 — the blob exists in storage but has been lifecycle-withdrawn (AD-101 Phase 6).
+    /// Distinct from a generic `NotFound` so the frontend can tell "gone forever" apart from
+    /// "withdrawn, and the current user can self-service restore it" — see
+    /// `AttachmentBubble.tsx`'s Restore button, which only renders for this code.
+    pub fn attachment_withdrawn(message: impl Into<String>) -> Self {
+        ApiError::Coded {
+            status: StatusCode::NOT_FOUND,
+            code: "ATTACHMENT_WITHDRAWN",
+            message: message.into(),
+        }
+    }
 }
 
 impl ResponseError for ApiError {

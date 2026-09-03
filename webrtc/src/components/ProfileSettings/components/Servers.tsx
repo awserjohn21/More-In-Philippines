@@ -15,37 +15,77 @@ import {
   IconButton,
   Chip,
   Divider,
+  CircularProgress,
+  Alert,
 } from "@mui/material";
 import DeleteIcon from "@mui/icons-material/Delete";
 import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
 import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 import { useNostrState } from "../../States/NostrStates";
-import { publishServerListExt } from "../../Utils/NostrUtilsExt";
+import api, { extractApiError } from "../../Utils/apiClient";
+
+/**
+ * Add-time verification for a nominated server (AD-101 M8) -- run server-side, not as a
+ * client-side ping, since the network path that actually matters (our backend's later
+ * `PUT /media/mirror` pull) is a different one than whatever the adding browser can reach.
+ * Rejects outright on non-HTTPS before ever hitting the network, matching the plan's "reject
+ * non-HTTPS addresses outright" rule.
+ */
+async function verifyNominatedServer(server: string): Promise<{ ok: boolean; reason?: string }> {
+  const trimmed = server.trim().replace(/\/+$/, "");
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, reason: "That doesn't look like a valid URL." };
+  }
+  if (parsed.protocol !== "https:") {
+    return { ok: false, reason: "Server address must use HTTPS." };
+  }
+  try {
+    await api.post("/api/blossom/verify_server", { server: trimmed });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, reason: extractApiError(err) };
+  }
+}
 
 function ServerSettings() {
   const {
     servers,
     addServer,
     removeServer,
-    setServers,
+    makeServerPreferred,
     serverType,
     setServerType,
   } = useNostrState();
 
   const [serverInput, setServerInput] = useState("");
+  const [verifying, setVerifying] = useState(false);
+  const [verifyError, setVerifyError] = useState<string | null>(null);
 
-  const handleAddServer = (e: React.FormEvent) => {
+  const handleAddServer = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!serverInput.trim()) return;
-    addServer(serverInput.trim());
+    const normalized = serverInput.trim().replace(/\/+$/, "");
+    if (!normalized) return;
+
+    setVerifying(true);
+    setVerifyError(null);
+    const result = await verifyNominatedServer(normalized);
+    setVerifying(false);
+
+    if (!result.ok) {
+      setVerifyError(result.reason ?? "That server could not be verified.");
+      return;
+    }
+
+    addServer(normalized);
     setServerInput("");
   };
 
   const makePreferred = async (server: string) => {
-    const newList = [server, ...servers.filter((s) => s !== server)];
-    setServers(newList);
     try {
-      await publishServerListExt(newList);
+      await makeServerPreferred(server);
     } catch (error) {
       console.error("Failed to publish server list:", error);
     }
@@ -66,8 +106,12 @@ function ServerSettings() {
       >
         <Typography variant="body2" color="text.secondary">
           Controls where your files are stored. Auto Drafter uses Blossom servers by
-          default; you may switch to private servers if you prefer. This only applies to
-          storage of profile and banners and does not affect file submissions.
+          default; you may switch to private servers if you prefer. This applies to your
+          profile picture and banner, and to <strong>attachments you send in encrypted
+          chat</strong> — Auto Drafter still keeps its own copy of every chat attachment for
+          you and your conversation partner either way, but the file also passes through
+          whichever server is preferred below. It does not affect other file submissions
+          (certificates, affidavits, payment proof).
         </Typography>
       </Box>
 
@@ -195,20 +239,31 @@ function ServerSettings() {
           >
             <TextField
               value={serverInput}
-              onChange={(e) => setServerInput(e.target.value)}
-              placeholder="https://example.com/upload"
+              onChange={(e) => {
+                setServerInput(e.target.value);
+                if (verifyError) setVerifyError(null);
+              }}
+              placeholder="https://example.com"
               size="small"
               fullWidth
+              disabled={verifying}
+              error={!!verifyError}
               helperText="Blossom servers are not monitored by Auto Drafter. Only add if you control and maintain the server."
             />
             <Button
               type="submit"
               variant="contained"
-              sx={{ textTransform: "none", flexShrink: 0, fontWeight: 600, mt: 0.25 }}
+              disabled={verifying || !serverInput.trim()}
+              sx={{ textTransform: "none", flexShrink: 0, fontWeight: 600, mt: 0.25, minWidth: 96 }}
             >
-              Add
+              {verifying ? <CircularProgress size={18} color="inherit" /> : "Add"}
             </Button>
           </Box>
+          {verifyError && (
+            <Alert severity="error" sx={{ mt: 1.5 }} onClose={() => setVerifyError(null)}>
+              {verifyError}
+            </Alert>
+          )}
         </>
       )}
     </Box>

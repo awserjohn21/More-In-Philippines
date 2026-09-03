@@ -12,6 +12,7 @@ import {
   IconButton,
   CircularProgress,
   Alert,
+  Stack,
 } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
@@ -21,6 +22,7 @@ import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutlined';
 import SendIcon from '@mui/icons-material/Send';
 import api from '../Utils/apiClient';
 import { getActiveAuthContext } from '../Utils/AuthContext';
+import { showAlert } from '../Utils/AlertContext';
 import { CHAT_TRANSPORT } from '../../config/api';
 import PaymentModal from './Calendar/PaymentModal';
 import {
@@ -33,6 +35,9 @@ import { DEFAULT_RELAYS } from '../Utils/NostrUtilsGlobal';
 import { useHolidays } from '../Calendar/useHolidays';
 import { detectUserCountry } from '../Calendar/timezone';
 import { useChat } from '../../hooks/useChat';
+import type { ChatAttachment } from '../Utils/chatSocket';
+import { AttachmentPicker, type AttachmentPickerHandle } from '../Chat/AttachmentPicker';
+import { AttachmentBubble } from '../Chat/AttachmentBubble';
 import MiniCalendar from './Calendar/MiniCalendar';
 import type { UnavailableSlot, UnavailableSlotsWithNpub } from './Calendar/NostrCalendar';
 import { fetchLawyerNostrCalendarEvents } from './Calendar/NostrCalendar';
@@ -61,6 +66,7 @@ interface DisplayChatMessage {
   isMe: boolean;
   status?: 'sending' | 'sent' | 'failed';
   clientId?: string;
+  attachments?: ChatAttachment[];
 }
 
 interface BookingLawyer {
@@ -82,6 +88,14 @@ interface ResumeBookingSlot {
 // PaymentModal, which owns every payment path (pro bono, Lightning, on-chain)
 // end to end. See the note on the component below for why.
 type Step = 'schedule' | 'payment' | 'success';
+
+/** Retry cadence for resolving/registering the chat conversation server-side
+ * (see the effect below) -- a transient failure shouldn't leave the pair
+ * unregistered forever. */
+const CONVERSATION_RESOLVE_RETRY_MS = 5_000;
+/** Only surface a toast once the failure looks persistent, not on the first
+ * blip -- this is the Nth attempt (1-indexed) that triggers it. */
+const CONVERSATION_RESOLVE_TOAST_AFTER_ATTEMPTS = 3;
 
 /**
  * Booking page (`/book/:lawyerId`) — a dedicated route, not a modal, per the
@@ -261,13 +275,18 @@ export default function BookingPage() {
   const [customDM, setCustomDM] = useState('');
   const [peerUserId, setPeerUserId] = useState<number | null>(null);
   const chatMessagesRef = useRef<HTMLDivElement>(null);
+  const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
+  const attachmentPickerRef = useRef<AttachmentPickerHandle>(null);
 
   const {
     messages: liveMessages,
     status: chatStatus,
+    error: chatError,
     sendMessage: sendChat,
     retryMessage: retryChat,
     resolvedPeerId,
+    prepareAttachment,
+    decryptAttachment,
   } = useChat(chatOpen ? (lawyer?.npub ?? null) : null, peerUserId);
   const loadingMessages = chatStatus === 'connecting';
   const messages: DisplayChatMessage[] = useMemo(
@@ -279,6 +298,7 @@ export default function BookingPage() {
         isMe: resolvedPeerId !== null ? m.sender_user_id !== resolvedPeerId : false,
         status: m.status,
         clientId: m.clientId,
+        attachments: m.attachments,
       })),
     [liveMessages, resolvedPeerId]
   );
@@ -292,16 +312,31 @@ export default function BookingPage() {
   // When the chat opens, resolve the lawyer's user id (to label messages) and
   // mark the conversation read. Same pattern as Client/Calendar/calendar.tsx —
   // history + realtime are handled by useChat itself.
+  //
+  // This call is also what upserts the `conversations` row server-side (via
+  // `conversation_with` -> `get_or_create_conversation`), which is what makes
+  // this pair show up in the lawyer's sidebar at all -- that bookkeeping is
+  // entirely separate from (and unaffected by) whether the MLS handshake
+  // itself succeeds. A failure here used to be silently swallowed (console
+  // only), which left the lawyer never seeing a brand-new client's
+  // conversation even though nothing about the MLS layer was broken. Retries
+  // with a short backoff instead of giving up after one attempt, and only
+  // surfaces a toast once the failure looks persistent rather than a single
+  // transient blip.
   useEffect(() => {
     if (!chatOpen || !lawyer?.npub || CHAT_TRANSPORT === 'nostr') {
       setPeerUserId(null);
       return;
     }
-    let isMounted = true;
-    (async () => {
+    const npub = lawyer.npub;
+    let cancelled = false;
+    let attempt = 0;
+
+    const tryResolve = async () => {
+      attempt += 1;
       try {
-        const resp = await api.get(`/api/chat/conversations/with/${lawyer.npub}`);
-        if (!isMounted) return;
+        const resp = await api.get(`/api/chat/conversations/with/${npub}`);
+        if (cancelled) return;
         const convId = resp.data?.conversation_id;
         setPeerUserId(resp.data?.peer_user_id ?? null);
         if (convId) {
@@ -309,18 +344,44 @@ export default function BookingPage() {
         }
       } catch (err) {
         console.error('Failed to open conversation:', err);
+        if (cancelled) return;
+        if (attempt === CONVERSATION_RESOLVE_TOAST_AFTER_ATTEMPTS) {
+          showAlert("Couldn't connect this conversation to your attorney's inbox — retrying…", 'info');
+        }
+        setTimeout(tryResolve, CONVERSATION_RESOLVE_RETRY_MS);
       }
-    })();
+    };
+    void tryResolve();
+
     return () => {
-      isMounted = false;
+      cancelled = true;
     };
   }, [chatOpen, lawyer?.npub]);
 
+  // Attachments are encrypted against this specific attorney's MLS group, so
+  // closing the drawer or switching attorney must discard anything staged
+  // rather than let it follow the user to the next conversation.
+  useEffect(() => {
+    attachmentPickerRef.current?.clear();
+    setPendingAttachments([]);
+  }, [chatOpen, lawyer?.npub]);
+
   const handleSendCustomDM = () => {
-    if (!lawyer?.npub || !customDM.trim()) return;
+    // An attachment with no caption is a normal message, not an empty one.
+    if (!lawyer?.npub || (!customDM.trim() && pendingAttachments.length === 0)) return;
     if (chatStatus === 'unavailable') return;
-    if (sendChat(customDM.trim())) {
+    // Checked here rather than in the Send button's `disabled`: reading the
+    // picker's ref during render isn't reactive (mutating a ref doesn't
+    // re-render), so a `disabled` that consulted it could go stale and let a
+    // half-uploaded attachment through.
+    if (attachmentPickerRef.current?.hasPending()) {
+      showAlert('Please wait for your attachment to finish uploading.', 'warning');
+      return;
+    }
+    if (sendChat(customDM.trim(), pendingAttachments.length > 0 ? pendingAttachments : undefined)) {
       setCustomDM('');
+      setPendingAttachments([]);
+      attachmentPickerRef.current?.clear();
     }
   };
 
@@ -686,7 +747,14 @@ export default function BookingPage() {
                       wordBreak: 'break-word',
                     }}
                   >
-                    <Typography variant="body2">{msg.content}</Typography>
+                    {msg.attachments && msg.attachments.length > 0 && (
+                      <Stack spacing={0.75} sx={{ mb: msg.content ? 0.75 : 0 }}>
+                        {msg.attachments.map((att) => (
+                          <AttachmentBubble key={att.imetaTagJson} attachment={att} decryptAttachment={decryptAttachment} />
+                        ))}
+                      </Stack>
+                    )}
+                    {msg.content && <Typography variant="body2">{msg.content}</Typography>}
                     <Typography
                       variant="caption"
                       sx={{ display: 'block', mt: 0.5, color: msg.isMe ? 'rgba(255,255,255,0.7)' : 'text.disabled' }}
@@ -723,7 +791,20 @@ export default function BookingPage() {
               a browser with WebAssembly support.
             </Alert>
           )}
+          {chatError === 'MLS_HANDSHAKE_TIMEOUT' && chatStatus !== 'open' && (
+            <Alert severity="info" sx={{ mx: 1.5, mt: 1 }}>
+              Still trying to reach the other party — your message will send as soon as they're
+              online.
+            </Alert>
+          )}
           <Box sx={{ px: 1.5, py: 1, borderTop: '1px solid', borderColor: 'divider', display: 'flex', alignItems: 'flex-end', gap: 1 }}>
+            <AttachmentPicker
+              ref={attachmentPickerRef}
+              peerNpub={lawyer?.npub ?? ''}
+              disabled={chatStatus !== 'open'}
+              prepareAttachment={prepareAttachment}
+              onAttachmentsChange={setPendingAttachments}
+            />
             <TextField
               multiline
               maxRows={3}
@@ -745,7 +826,7 @@ export default function BookingPage() {
             <IconButton
               color="primary"
               onClick={handleSendCustomDM}
-              disabled={!customDM.trim() || chatStatus === 'unavailable'}
+              disabled={(!customDM.trim() && pendingAttachments.length === 0) || chatStatus === 'unavailable'}
               sx={{ mb: 0.25 }}
             >
               <SendIcon />

@@ -14,6 +14,7 @@ import AccountCircleIcon from "@mui/icons-material/AccountCircle";
 import { SimplePool } from "nostr-tools";
 import { nip19 } from "nostr-tools";
 import api from "../../Utils/apiClient";
+import { rankRelays } from "../../Utils/relayScoring";
 
 interface Lawyer {
   id: string;
@@ -28,13 +29,13 @@ interface Lawyer {
 
 type Phase = "loading" | "fallback" | "loaded";
 
-const NOSTR_RELAYS = [
+/** Shared with CounselCarousel.tsx, which imports this rather than keeping its own copy. */
+export const NOSTR_RELAYS = [
   "wss://relay.damus.io",
   "wss://nos.lol",
   "wss://nostr.wine",
   "wss://feeds.nostr.band",
   "wss://relay.snort.social",
-  "ws://192.168.1.216:7777",
 ];
 
 const PLACEHOLDERS: Lawyer[] = Array.from({ length: 3 }, (_, i) => ({
@@ -122,8 +123,9 @@ export default function LawyersPreview() {
 
         if (authors.length === 0) return;
 
+        const relays = await rankRelays(pool, NOSTR_RELAYS);
         const sub = pool.subscribeMany(
-          NOSTR_RELAYS,
+          relays,
           { kinds: [0], authors },
           {
             onevent: (event) => {
@@ -157,7 +159,7 @@ export default function LawyersPreview() {
 
         setTimeout(() => {
           sub.close();
-          pool.close(NOSTR_RELAYS);
+          pool.close(relays);
         }, 8000);
       } catch {
         if (!cancelled) {

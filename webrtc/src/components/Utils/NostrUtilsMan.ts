@@ -1,22 +1,13 @@
 import { SimplePool, nip19, getPublicKey, finalizeEvent } from "nostr-tools";
-import { sha256 } from "@noble/hashes/sha256";
 import axios from "axios";
 import { showAlert } from "./AlertContext";
-
+import { buildBlossomAuth, sha256Hex } from "./blossomAuth";
 
 import { useNostrState } from "../States/NostrStates";
-import { DEFAULT_SERVERS } from "./NostrUtilsGlobal";
+import { DEFAULT_SERVERS, DEFAULT_RELAYS } from "./NostrUtilsGlobal";
+import { rankRelays } from "./relayScoring";
 
 const pool = new SimplePool();
-/** Default Nostr relays for manual connection. */
-export const DEFAULT_RELAYS = [
-  "wss://relay.damus.io",
-  "wss://relay.snort.social",
-  "wss://relay.primal.net",
-  "wss://nos.lol",
-  "wss://relay.nostr.band",
-  "ws://192.168.1.216:7777"
-];
 
 const PRIMARY_SERVERS = useNostrState.getState().servers;
 const BACKUP_SERVERS = JSON.parse(localStorage.getItem("servers") || "[]");
@@ -103,7 +94,7 @@ export const publishMetadata = async (nsec: string, options: PublishMetadataOpti
   const signedEvent = finalizeEvent(event, data);
 
   console.log("Metadata Published");
-  assertPublished(await Promise.allSettled(pool.publish(getRelays(), signedEvent)))
+  assertPublished(await Promise.allSettled(pool.publish(await rankRelays(pool, getRelays()), signedEvent)))
 };
 
 
@@ -126,7 +117,7 @@ export const publishBadge = async (seckey: string, badge: any) => {
 
   const signedEvent = finalizeEvent(badge, sk);
 
-  assertPublished(await Promise.allSettled(pool.publish(getRelays(), signedEvent)))
+  assertPublished(await Promise.allSettled(pool.publish(await rankRelays(pool, getRelays()), signedEvent)))
 
 }
 
@@ -155,7 +146,7 @@ export const publishRelayList = async (nsec: string, relays: string[]) => {
   const signedEvent = finalizeEvent(event, data);
 
   console.log("Relay List Published");
-  assertPublished(await Promise.allSettled(pool.publish(getRelays(), signedEvent)))
+  assertPublished(await Promise.allSettled(pool.publish(await rankRelays(pool, getRelays()), signedEvent)))
 };
 
 // ===============================================================================
@@ -186,7 +177,7 @@ export const publishDmRelayList = async (nsec: string, relays: string[]) => {
   const signedEvent = finalizeEvent(event, data);
 
   console.log("DM Relay List Published");
-  assertPublished(await Promise.allSettled(pool.publish(getRelays(), signedEvent)))
+  assertPublished(await Promise.allSettled(pool.publish(await rankRelays(pool, getRelays()), signedEvent)))
 };
 
 /** Publishes a media server list (kind 10063) manually using a private key. */
@@ -211,7 +202,7 @@ export const publishServerList = async (nsec: string, servers: string[]) => {
   const signedEvent = finalizeEvent(event, data);
 
   console.log("Server List Published");
-  assertPublished(await Promise.allSettled(pool.publish(getRelays(), signedEvent)))
+  assertPublished(await Promise.allSettled(pool.publish(await rankRelays(pool, getRelays()), signedEvent)))
 };
 
 /** Uploads a file to a Blossom server manually using a private key. */
@@ -237,34 +228,14 @@ export const uploadBlossom = async (file: File, nsec: string) => {
     const fileBytes = new Uint8Array(await file.arrayBuffer());
 
     // Compute SHA-256 hash
-    const sha = sha256(fileBytes);
-    const shaHex = Array.from(sha)
-      .map((b) => b.toString(16).padStart(2, "0"))
-      .join("");
+    const shaHex = sha256Hex(fileBytes);
 
     // Get Nostr pubkey via nsec
     const pubkey = getPublicKey(data);
-    const created_at = Math.floor(Date.now() / 1000);
-    const expiration = created_at + 3600;
 
-    // Create the unsigned event
-    const unsignedEvent = {
-      kind: 24242,
-      pubkey,
-      created_at,
-      content: `Upload ${file.name}`,
-      tags: [
-        ["t", "upload"],
-        ["x", shaHex],
-        ["expiration", expiration.toString()],
-      ],
-    };
-
-    // Sign manually
-    const signedEvent = finalizeEvent(unsignedEvent, data);
-
-    // Create AuthHeader
-    const authHeader = btoa(JSON.stringify(signedEvent));
+    const authHeader = await buildBlossomAuth("upload", shaHex, blossomUrl, pubkey, (draft) =>
+      finalizeEvent(draft, data),
+    );
 
     // Upload to Blossom
     const response = await axios.put(blossomUrl, file, {

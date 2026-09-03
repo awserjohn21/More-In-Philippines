@@ -1,6 +1,6 @@
 import { SimplePool, nip19, nip17, getPublicKey, type Event as NostrEvent } from "nostr-tools";
 import type { SubCloser } from "nostr-tools/abstract-pool";
-import type { ChatMessage, ChatSocketHandlers } from "./chatSocket";
+import type { ChatAttachment, ChatMessage, ChatSocketHandlers } from "./chatSocket";
 import { idCompare } from "./chatMessageOrder";
 import { convertToHex, fetchDmRelays, DEFAULT_RELAYS } from "./NostrUtilsGlobal";
 import { getNamespacedAccountInfo } from "./AuthContext";
@@ -258,7 +258,13 @@ export class NostrDmSocket {
 	 * near-immediately (T3), instead of only being noticed via the caller's
 	 * own multi-second optimistic-send timeout.
 	 */
-	send(body: string): boolean {
+	/**
+	 * `attachments` is accepted only so this transport's signature matches `MlsChatSocket`'s for
+	 * `useChat`'s polymorphic `socketRef.current?.send(...)` call -- this NIP-17 transport
+	 * doesn't support attachments (AD-101 targets the MLS chat only) and silently ignores it.
+	 */
+	send(body: string, attachments?: ChatAttachment[]): boolean {
+		void attachments;
 		const text = body.trim();
 		if (!text || !this.ownPubkeyHex || !this.peerPubkeyHex) {
 			return false;

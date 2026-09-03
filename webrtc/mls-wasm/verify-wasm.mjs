@@ -25,7 +25,7 @@ const bob = MlsEngine.create(secretHex());
 // Bob publishes a key package; Alice creates a group with it and sends a message.
 const bobKeyPackage = bob.createKeyPackage(relays);
 const group = JSON.parse(alice.createGroup(bobKeyPackage, relays));
-const messageEvent = alice.createMessage(group.mlsGroupId, "Hi Bob!");
+const messageEvent = alice.createMessage(group.mlsGroupId, "Hi Bob!", "[]");
 
 // Bob joins from the welcome and decrypts.
 bob.joinGroup(group.welcomeRumors[0], "");

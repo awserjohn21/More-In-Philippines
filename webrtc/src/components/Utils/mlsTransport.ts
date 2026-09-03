@@ -18,6 +18,7 @@
  */
 import { SimplePool, nip59, type Event as NostrEvent, type Filter } from "nostr-tools";
 import type { MlsSession } from "./mlsEngine";
+import { rankRelays } from "./relayScoring.ts";
 
 const KIND_KEY_PACKAGE = 30443;
 const KIND_WELCOME = 444;
@@ -34,9 +35,23 @@ const EOSE_TIMEOUT_MS = 4_000;
  */
 const PUBLISH_RELAY_TIMEOUT_MS = 4_500;
 /**
- * A decrypted welcome older than this is almost certainly a leftover from an
- * earlier (unpersisted, M2 deferred) session, not a genuine current handshake
- * — mirrors `MlsChatSocket`'s `STALE_KEY_PACKAGE_MAX_AGE_S`.
+ * Bounds how long a recipient can be offline/unopened before a sender's
+ * welcome becomes permanently undeliverable — a live client test found a
+ * lawyer's genuinely-first welcome silently dropped at 836s old under the
+ * previous 180s (3 minute) threshold, because their session simply hadn't
+ * reconnected yet. 24h covers a recipient offline overnight or through a
+ * workday, while still filtering genuinely ancient dev/test leftovers (the
+ * same test also correctly dropped a ~29-day-old welcome at this threshold).
+ *
+ * Widening this is safe: rejecting an old welcome here only avoids ever
+ * calling `joinGroup` on it, and a welcome whose conversation really IS dead
+ * would just fail that call once and get cached as a permanent failure by
+ * mdk-core anyway (see the rejection site below) — this constant doesn't
+ * change that outcome, it only changes whether we make the attempt at all.
+ * `STALE_KEY_PACKAGE_MAX_AGE_S` (mlsChatSocket.ts) is a different, unrelated
+ * threshold — it governs whether a *sender* can start a NEW handshake against
+ * a peer's key package, which does require the peer's session to be live
+ * right now, and is intentionally left tight.
  *
  * NOTE: this MUST be checked on the UNWRAPPED RUMOR's `created_at`, never on
  * the outer kind-1059 gift-wrap event's own timestamp. NIP-59 deliberately
@@ -49,7 +64,7 @@ const PUBLISH_RELAY_TIMEOUT_MS = 4_500;
  * and only visible after decryption — hence a client-side check here, not a
  * relay filter.
  */
-const STALE_WELCOME_MAX_AGE_S = 180;
+const STALE_WELCOME_MAX_AGE_S = 24 * 60 * 60;
 
 /** The slice of SimplePool this module uses — lets tests inject a fake relay. */
 export interface RelayPool {
@@ -68,6 +83,48 @@ export function defaultPool(): RelayPool {
     sharedPool = new SimplePool() as unknown as RelayPool;
   }
   return sharedPool;
+}
+
+/**
+ * How many relays to keep after ranking. Every publish/subscribe fan-out then
+ * runs against the few fastest reachable relays instead of the full unranked
+ * union (which could be ~12, including slow or dead ones), so no single slow
+ * relay pins the whole operation.
+ */
+const MLS_RELAY_COUNT = 4;
+
+/**
+ * The relay-discovery half of {@link resolveMlsRelays}, injected by the caller
+ * rather than imported directly -- `fetchDmRelays`/`DEFAULT_RELAYS` live in
+ * `NostrUtilsGlobal`, which also statically imports the Zustand `NostrStates`
+ * store and `AuthContext`. This module's own doc comment promises its
+ * functions are "pure and testable"; a static import of that module would
+ * break that (and did break `verify-relay.ts`, which loads this module under
+ * plain Node with no browser globals available).
+ */
+export interface RelayDiscovery {
+  fetchDmRelays: (pubkeyHex: string) => Promise<string[]>;
+  defaultRelays: string[];
+}
+
+/**
+ * Shared relay-resolution logic for anything MLS-related: discover each given
+ * pubkey's published DM relays, union with `discovery.defaultRelays`, then
+ * rank to the fastest reachable subset. `MlsChatSocket` calls this with
+ * `[own, peer]` for a 1:1 line (so both parties' key packages/welcomes/messages
+ * land on overlapping relays) or `[]` for a room-chat line (skips the
+ * per-party lookup entirely — pure overhead there, see its own caller for
+ * why); `MlsPresence` calls this with just `[own]`, since it has no specific
+ * peer to discover relays for. `discovery.defaultRelays` is always included,
+ * not just a last-resort fallback — a brand-new account has never published a
+ * relay list (`fetchDmRelays` returns `[]`), so without this a lone
+ * unreachable/rejecting relay from a peer's list could silently stall
+ * everything.
+ */
+export async function resolveMlsRelays(pubkeyHexes: string[], discovery: RelayDiscovery): Promise<string[]> {
+  const perPubkey = await Promise.all(pubkeyHexes.map((hex) => discovery.fetchDmRelays(hex)));
+  const candidates = [...new Set([...perPubkey.flat(), ...discovery.defaultRelays])];
+  return rankRelays(defaultPool() as unknown as SimplePool, candidates, MLS_RELAY_COUNT);
 }
 
 const anyAccepted = (results: PromiseSettledResult<string>[]): boolean =>
@@ -236,7 +293,10 @@ export interface InboxHandlers {
   /** `nostrGroupId` is the relay-visible `#h` tag value the message arrived on —
    * callers that multiplex several groups (see mlsInboxShared.ts) use it to
    * route to the right conversation without needing a second lookup. */
-  onMessage?: (msg: { id: string; sender: string; content: string; createdAt: number }, nostrGroupId: string) => void;
+  onMessage?: (
+    msg: { id: string; sender: string; content: string; tags: string[][]; createdAt: number },
+    nostrGroupId: string,
+  ) => void;
   onGroupJoined?: (info: { mlsGroupId: string }) => void;
   onError?: (code: string) => void;
 }

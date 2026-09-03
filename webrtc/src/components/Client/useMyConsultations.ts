@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { SimplePool, nip19 } from 'nostr-tools';
 import api from '../Utils/apiClient';
+import { rankRelays } from '../Utils/relayScoring';
 import type { Consultation } from './Home';
 
 /** Real shape of a row from GET /db_api/my_client_bookings — mirrors the backend's
@@ -113,11 +114,12 @@ export function useMyConsultations() {
 
         const pool = new SimplePool();
         const pubkeys = authors.map((a) => a.pk);
+        const relays = await rankRelays(pool, RELAYS);
         let settled = false;
-        const finish = () => { if (!settled) { settled = true; pool.close(RELAYS); } };
+        const finish = () => { if (!settled) { settled = true; pool.close(relays); } };
 
         try {
-          const sub = pool.subscribeMany(RELAYS, { kinds: [0], authors: pubkeys }, {
+          const sub = pool.subscribeMany(relays, { kinds: [0], authors: pubkeys }, {
             onevent: (ev) => {
               if (cancelled) return;
               try {

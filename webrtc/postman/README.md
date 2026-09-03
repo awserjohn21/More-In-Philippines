@@ -133,7 +133,7 @@ INSERT INTO public.users (id, npub, is_super_admin, is_paralegal, approval_statu
 VALUES
   (1, 'npub1superadmintest0000000000000000000000000000000000000000', true, false, 'approved'),
   (2, 'npub1paralegaltest00000000000000000000000000000000000000000', false, true, 'approved'),
-  (99, 'npub1techadmintest000000000000000000000000000000000000000000', false, true, 'approved')
+  (99, 'npub1paralegaltest2000000000000000000000000000000000000000000', false, true, 'approved')
 ON CONFLICT (id) DO NOTHING;
 ```
 
