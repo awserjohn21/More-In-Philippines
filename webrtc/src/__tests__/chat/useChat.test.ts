@@ -99,7 +99,7 @@ describe('useChat optimistic send', () => {
       status: 'sending',
       sender_user_id: -1, // sentinel: always distinct from a real peerUserId
     });
-    expect(mockSend).toHaveBeenCalledWith('hello there');
+    expect(mockSend).toHaveBeenCalledWith('hello there', undefined);
   });
 
   it('resolvedPeerId passes the WebSocket transport\'s peerUserId straight through (T7 live-verification regression)', () => {
@@ -179,7 +179,7 @@ describe('useChat optimistic send', () => {
     });
 
     expect(result.current.messages[0].status).toBe('sending');
-    expect(mockSend).toHaveBeenLastCalledWith('retry me');
+    expect(mockSend).toHaveBeenLastCalledWith('retry me', undefined);
   });
 });
 
@@ -380,7 +380,7 @@ describe('useChat — Nostr transport', () => {
     });
 
     expect(result.current.messages[0].status).toBe('sending');
-    expect(mockNostrSend).toHaveBeenLastCalledWith('will fail then retry');
+    expect(mockNostrSend).toHaveBeenLastCalledWith('will fail then retry', undefined);
   });
 
   it('onReconnected does nothing when there are no failed messages', () => {

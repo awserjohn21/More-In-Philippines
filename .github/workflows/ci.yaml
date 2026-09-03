@@ -93,6 +93,7 @@ jobs:
           - audit_logs.json
           - auth.json
           - badges.json
+          - blossom.json
           - booking.json
           - chat.json
           - db_api.json

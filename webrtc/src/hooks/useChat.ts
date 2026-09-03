@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChatSocket, type ChatMessage, type ChatSocketHandlers } from "../components/Utils/chatSocket";
+import { ChatSocket, type ChatAttachment, type ChatMessage, type ChatSocketHandlers } from "../components/Utils/chatSocket";
 import { idCompare } from "../components/Utils/chatMessageOrder";
 import { NostrDmSocket } from "../components/Utils/nostrDmSocket";
 import { MlsChatSocket } from "../components/Utils/mlsChatSocket";
@@ -133,7 +133,16 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 
 			let next = prev;
 			if (isMine) {
-				const candidateIdx = prev.findIndex((m) => m.status === "sending" && m.body === incoming.body);
+				// Match on body AND the first attachment's plaintext hash, not body alone: an
+				// attachment-only message has an empty body, so two in-flight attachment sends
+				// would otherwise collide on the first one to echo back. Text-only messages have
+				// no attachments on either side, so this reduces to the old body-only check for them.
+				const candidateIdx = prev.findIndex(
+					(m) =>
+						m.status === "sending" &&
+						m.body === incoming.body &&
+						m.attachments?.[0]?.plaintextSha256 === incoming.attachments?.[0]?.plaintextSha256,
+				);
 				if (candidateIdx !== -1) {
 					const candidate = prev[candidateIdx];
 					if (candidate.clientId) {
@@ -164,7 +173,7 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 		clearTimeoutFor(clientId);
 		scheduleTimeout(clientId);
 
-		const ok = socketRef.current?.send(target.body) ?? false;
+		const ok = socketRef.current?.send(target.body, target.attachments) ?? false;
 		if (!ok) {
 			markFailed(clientId);
 		}
@@ -288,9 +297,9 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 		};
 	}, [peerNpub, mergeMessage, clearTimeoutFor, retryAllFailed]);
 
-	const sendMessage = useCallback((body: string) => {
+	const sendMessage = useCallback((body: string, attachments?: ChatAttachment[]) => {
 		const text = body.trim();
-		if (!text) {
+		if (!text && !attachments?.length) {
 			return false;
 		}
 
@@ -303,12 +312,13 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 			created_at: new Date().toISOString(),
 			status: "sending",
 			clientId,
+			...(attachments?.length ? { attachments } : {}),
 		};
 
 		setMessages((prev) => sortMessages([...prev, optimistic]));
 		scheduleTimeout(clientId);
 
-		const ok = socketRef.current?.send(text) ?? false;
+		const ok = socketRef.current?.send(text, attachments) ?? false;
 		if (!ok) {
 			markFailed(clientId);
 		}
@@ -318,5 +328,40 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 	const resolvedPeerId: string | number | null =
 		usesNostrIdentity() ? (peerNpub ? convertToHex(peerNpub) : null) : peerUserId;
 
-	return { messages, status, error, sendMessage, retryMessage, resolvedPeerId };
+	/**
+	 * Encrypts a file against the active MLS group for upload (AD-101 M4). Only meaningful on
+	 * the MLS transport -- the WebSocket/NIP-17 transports don't do encrypted attachments, so
+	 * this rejects on them rather than silently no-op'ing (a caller that reaches this without
+	 * checking the transport has a bug worth surfacing, not hiding).
+	 */
+	const prepareAttachment = useCallback(
+		(bytes: Uint8Array, mime: string, filename: string, maxSizeBytes: number) => {
+			const socket = socketRef.current;
+			if (!(socket instanceof MlsChatSocket)) {
+				return Promise.reject(new Error("Attachments require the MLS chat transport"));
+			}
+			return socket.encryptForUpload(bytes, mime, filename, maxSizeBytes);
+		},
+		[],
+	);
+
+	/** Decrypts a downloaded Blossom blob against the active MLS group (AD-101 M4). */
+	const decryptAttachment = useCallback((imetaTagJson: string, ciphertext: Uint8Array) => {
+		const socket = socketRef.current;
+		if (!(socket instanceof MlsChatSocket)) {
+			return Promise.reject(new Error("Attachments require the MLS chat transport"));
+		}
+		return socket.decryptDownload(imetaTagJson, ciphertext);
+	}, []);
+
+	return {
+		messages,
+		status,
+		error,
+		sendMessage,
+		retryMessage,
+		resolvedPeerId,
+		prepareAttachment,
+		decryptAttachment,
+	};
 }

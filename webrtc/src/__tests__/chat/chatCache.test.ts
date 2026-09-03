@@ -6,7 +6,12 @@ import "fake-indexeddb/auto";
 // transform pipeline; nothing in this file needs real env values.
 jest.mock("../../config/api", () => ({ CHAT_WS_URL: "wss://test.invalid", CHAT_TRANSPORT: "websocket" }));
 
-import { clearChatCache, getCachedMessages, putCachedMessages } from "../../components/Utils/chatCache";
+import {
+	clearChatCache,
+	getCachedMessages,
+	getLatestCachedMessageAtByPeer,
+	putCachedMessages,
+} from "../../components/Utils/chatCache";
 import type { ChatMessage } from "../../components/Utils/chatSocket";
 
 const msg = (id: number, body: string, createdAt: string): ChatMessage => ({
@@ -65,5 +70,36 @@ describe("chatCache", () => {
 
 		expect(await getCachedMessages("npubE1", "npubPeer")).toEqual([]);
 		expect((await getCachedMessages("npubE2", "npubPeer")).map((m) => m.body)).toEqual(["keep me"]);
+	});
+
+	// getLatestCachedMessageAtByPeer backs the conversation-list stale-date fix (AD-101 Phase 6
+	// §8): under the MLS transport no message reaches the backend, so this cache is the only
+	// place the true last-message time per peer exists.
+	describe("getLatestCachedMessageAtByPeer", () => {
+		it("returns the max created_at per peer, across multiple peers in one account", async () => {
+			await putCachedMessages("npubF", "npubPeer1", [
+				msg(1, "older", "2026-01-01T00:00:00.000Z"),
+				msg(2, "newer", "2026-01-03T00:00:00.000Z"),
+			]);
+			await putCachedMessages("npubF", "npubPeer2", [msg(1, "peer2 only", "2026-01-02T00:00:00.000Z")]);
+
+			const latest = await getLatestCachedMessageAtByPeer("npubF");
+			expect(latest.get("npubPeer1")).toBe("2026-01-03T00:00:00.000Z");
+			expect(latest.get("npubPeer2")).toBe("2026-01-02T00:00:00.000Z");
+			expect(latest.size).toBe(2);
+		});
+
+		it("returns an empty map for an account with no cached messages", async () => {
+			const latest = await getLatestCachedMessageAtByPeer("npubG-never-cached");
+			expect(latest.size).toBe(0);
+		});
+
+		it("does not mix another account's cache into the result", async () => {
+			await putCachedMessages("npubH1", "npubPeer", [msg(1, "h1", "2026-01-01T00:00:00.000Z")]);
+			await putCachedMessages("npubH2", "npubPeer", [msg(1, "h2", "2026-01-05T00:00:00.000Z")]);
+
+			const latest = await getLatestCachedMessageAtByPeer("npubH1");
+			expect(latest.get("npubPeer")).toBe("2026-01-01T00:00:00.000Z");
+		});
 	});
 });

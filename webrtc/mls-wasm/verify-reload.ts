@@ -26,7 +26,7 @@ const session = (e: any) => ({
   createKeyPackage: async (r: string[]) => e.createKeyPackage(r),
   createGroup: async (kp: string, r: string[]) => JSON.parse(e.createGroup(kp, r)),
   joinGroup: async (w: string, wid: string) => JSON.parse(e.joinGroup(w, wid)),
-  createMessage: async (id: string, t: string) => e.createMessage(id, t),
+  createMessage: async (id: string, t: string) => e.createMessage(id, t, "[]"),
   processMessage: async (j: string) => JSON.parse(e.processMessage(j)),
   getGroups: async () => JSON.parse(e.getGroups()),
   getMessages: async (id: string) => JSON.parse(e.getMessages(id)),
