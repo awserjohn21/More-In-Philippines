@@ -89,7 +89,7 @@ export class MlsChatSocket {
    * foreground — see the registration site in `setup()` for why this exists
    * alongside the interval-based heartbeat. Cleared in `close()`. */
   private visibilityHandler: (() => void) | null = null;
-  private pending: Array<{ text: string; attachments?: ChatAttachment[] }> = [];
+  private pending: Array<{ text: string; attachments?: ChatAttachment[]; sentAtSecs: number }> = [];
   /** When false (room-chat lines), never resume a prior conversation with
    * this peer and never replay its history — every join starts a genuinely
    * fresh, empty conversation. Defaults to true (the 1:1 DM chat's existing,
@@ -486,7 +486,10 @@ export class MlsChatSocket {
     if (this.sharedInbox && !this.unregisterGroup) {
       this.unregisterGroup = this.sharedInbox.registerGroupListener(groupId, {
         onMessage: (m) => {
-          log("group message received", m);
+          log(
+            `group message received: "${m.content}", createdAt=${m.createdAt} (${new Date(m.createdAt * 1000).toLocaleTimeString()})`,
+            m,
+          );
           this.handlers.onMessage?.(this.toChatMessage(m));
         },
         onError: (code) => {
@@ -503,7 +506,7 @@ export class MlsChatSocket {
     if (this.pending.length > 0) {
       const queued = this.pending;
       this.pending = [];
-      queued.forEach(({ text, attachments }) => this.publish(text, attachments));
+      queued.forEach(({ text, attachments, sentAtSecs }) => this.publish(text, attachments, sentAtSecs));
     }
     // Room-chat lines (resumeExisting: false) never replay history — this
     // conversation is meant to start genuinely empty every join, not surface
@@ -554,9 +557,10 @@ export class MlsChatSocket {
             !m.tags?.length &&
             this.unconfirmedMessageIds.has(m.id),
         )
-        // getMessages returns newest-first; resend oldest-first so the new timestamps this
-        // loop stamps on each one (via publish() -> createMessage) preserve the original
-        // send order instead of reversing it.
+        // getMessages returns newest-first; resend oldest-first so publishing order
+        // matches the original send order too (each one now also carries its own
+        // original createdAt -- see the publish() call below -- so this ordering
+        // is belt-and-suspenders, not the only thing preserving it).
         .sort((a, b) => a.createdAt - b.createdAt);
       if (ownTextMessages.length === 0) {
         return;
@@ -568,7 +572,10 @@ export class MlsChatSocket {
         if (this.closed) {
           return;
         }
-        this.publish(m.content);
+        // Carries the message's ORIGINAL send time through, not the resend time --
+        // a resend is a delivery-recovery mechanism, not a new message; it should
+        // keep showing when it was actually first written.
+        this.publish(m.content, undefined, m.createdAt);
         await delay(RESEND_THROTTLE_MS);
       }
     } catch (e) {
@@ -666,7 +673,7 @@ export class MlsChatSocket {
    * strings, `imetaTagJson`) into the outer JSON-array-of-tags `createMessage` expects --
    * `imetaTag()` returns one tag's worth of values, not the outer wrapper.
    */
-  private publish(text: string, attachments?: ChatAttachment[]): void {
+  private publish(text: string, attachments?: ChatAttachment[], sentAtSecs?: number): void {
     if (!this.session || !this.groupId) {
       log("publish no-op: socket not ready (session:", !!this.session, "groupId:", !!this.groupId, ")");
       return;
@@ -674,8 +681,13 @@ export class MlsChatSocket {
     const tagsJson = attachments?.length
       ? JSON.stringify(attachments.map((a) => JSON.parse(a.imetaTagJson)))
       : "[]";
+    log(
+      sentAtSecs !== undefined
+        ? `creating message, sentAtSecs=${sentAtSecs} (${new Date(sentAtSecs * 1000).toLocaleTimeString()})`
+        : "creating message, no sentAtSecs given (event will use wall-clock now)",
+    );
     this.session
-      .createMessage(this.groupId, text, tagsJson)
+      .createMessage(this.groupId, text, tagsJson, sentAtSecs)
       .then((eventJson) => {
         // Best-effort: if this doesn't parse (or has no `id`), we simply can't track this
         // message's confirmation state -- resendAbandonedMessages just won't be able to
@@ -717,11 +729,17 @@ export class MlsChatSocket {
     if ((!text && !attachments?.length) || !this.session) {
       return false;
     }
+    // Captured now, at the moment the user actually hit send -- not when this
+    // eventually gets flushed/published, which can be much later if the group
+    // handshake is still in progress (see the `!this.groupId` branch below).
+    // Threaded through to `createMessage` so the resulting event's own
+    // `created_at` reflects this instant, not whenever publish() finally runs.
+    const sentAtSecs = Math.floor(Date.now() / 1000);
     if (!this.groupId) {
-      this.pending.push({ text, attachments });
+      this.pending.push({ text, attachments, sentAtSecs });
       return true;
     }
-    this.publish(text, attachments);
+    this.publish(text, attachments, sentAtSecs);
     return true;
   }
 

@@ -17,7 +17,7 @@ use mdk_core::messages::MessageProcessingResult;
 use mdk_core::prelude::*;
 use mdk_storage_traits::welcomes::types::WelcomeState;
 use nostr::event::builder::EventBuilder;
-use nostr::{Event, EventId, Keys, Kind, RelayUrl, Tag, UnsignedEvent};
+use nostr::{Event, EventId, Keys, Kind, RelayUrl, Tag, Timestamp, UnsignedEvent};
 use serde_json::json;
 use storage::MdkMemoryStorage;
 
@@ -240,12 +240,20 @@ impl MlsEngine {
     /// `mdk.create_message`'s own (unused here) third argument controls.
     /// Pass `"[]"` for a plain text message. Returns the MLS message event
     /// (JSON) to publish to relays.
+    ///
+    /// `sent_at_secs`, if given, becomes the rumor's own `created_at` (Unix
+    /// seconds) in place of wall-clock now -- lets a caller that queued this
+    /// message before a group existed yet (e.g. `MlsChatSocket.pending`)
+    /// stamp it with when the user actually sent it, not whenever this call
+    /// happens to finally run. A non-finite or negative value is ignored and
+    /// falls back to `.build()`'s own default (now).
     #[wasm_bindgen(js_name = createMessage)]
     pub fn create_message(
         &self,
         mls_group_id: &str,
         text: &str,
         tags_json: &str,
+        sent_at_secs: Option<f64>,
     ) -> Result<String, JsError> {
         let group_id = group_id_from_hex(mls_group_id)?;
         let tags: Vec<Tag> = if tags_json.is_empty() {
@@ -253,9 +261,13 @@ impl MlsEngine {
         } else {
             serde_json::from_str(tags_json).map_err(err)?
         };
-        let rumor = EventBuilder::new(Kind::Custom(KIND_CHAT_MESSAGE), text)
-            .tags(tags)
-            .build(self.keys.public_key());
+        let mut builder = EventBuilder::new(Kind::Custom(KIND_CHAT_MESSAGE), text).tags(tags);
+        if let Some(secs) = sent_at_secs {
+            if secs.is_finite() && secs >= 0.0 {
+                builder = builder.custom_created_at(Timestamp::from_secs(secs as u64));
+            }
+        }
+        let rumor = builder.build(self.keys.public_key());
         let event = self
             .mdk
             .create_message(&group_id, rumor, None)
@@ -484,7 +496,9 @@ mod tests {
         let welcome = group["welcomeRumors"][0].as_str().unwrap().to_owned();
 
         // Alice sends a message before Bob has joined.
-        let message_event = alice.create_message(&group_id, "Hi Bob!", "[]").unwrap();
+        let message_event = alice
+            .create_message(&group_id, "Hi Bob!", "[]", None)
+            .unwrap();
 
         // Bob joins and decrypts.
         bob.join_group(&welcome, "").unwrap();
@@ -493,6 +507,45 @@ mod tests {
         assert_eq!(processed["type"], "message");
         assert_eq!(processed["content"], "Hi Bob!");
         assert_eq!(processed["sender"], alice.public_key_hex());
+    }
+
+    // Guards the "queued message shows the flush time, not the send time" bug:
+    // a message sent while the group handshake hasn't finished yet sits queued
+    // client-side and only actually calls create_message() once it does, which
+    // can be well after the user hit send. `sent_at_secs` exists so a caller
+    // can stamp the ORIGINAL send time onto the event instead of whatever time
+    // `create_message` happens to run at.
+    //
+    // Checked via the DECRYPTED `createdAt` (processMessage's/getMessages'
+    // JSON field, sourced from mdk-core's stored message record's
+    // `created_at`, i.e. the inner rumor's timestamp) -- not the outer kind:445
+    // wrapper event's own top-level `created_at`, which `build_message_event`
+    // always signs with a fresh ephemeral key at wall-clock now regardless of
+    // this parameter. The decrypted `createdAt` is what `toChatMessage()`
+    // actually displays, so it's the one this fix needs to affect.
+    #[test]
+    fn create_message_honors_custom_sent_at() {
+        let relays = vec!["ws://localhost:8080".to_owned()];
+        let alice = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+
+        let bob_kp = bob.create_key_package(relays.clone()).unwrap();
+        let group = alice.create_group(&bob_kp, relays).unwrap();
+        let group: serde_json::Value = serde_json::from_str(&group).unwrap();
+        let group_id = group["mlsGroupId"].as_str().unwrap().to_owned();
+        let welcome = group["welcomeRumors"][0].as_str().unwrap().to_owned();
+
+        // An arbitrary point well in the past -- if this weren't honored, the
+        // decrypted createdAt would be wall-clock now instead.
+        let sent_at_secs = 1_700_000_000_f64;
+        let message_event = alice
+            .create_message(&group_id, "queued while ago", "[]", Some(sent_at_secs))
+            .unwrap();
+
+        bob.join_group(&welcome, "").unwrap();
+        let processed = bob.process_message(&message_event).unwrap();
+        let processed: serde_json::Value = serde_json::from_str(&processed).unwrap();
+        assert_eq!(processed["createdAt"], sent_at_secs as u64);
     }
 
     // Guards the "no pending welcome" bug: a welcome re-delivered under the
@@ -548,7 +601,9 @@ mod tests {
         let group_id = group["mlsGroupId"].as_str().unwrap().to_owned();
         let welcome = group["welcomeRumors"][0].as_str().unwrap().to_owned();
 
-        let message_event = alice.create_message(&group_id, "Hi Bob!", "[]").unwrap();
+        let message_event = alice
+            .create_message(&group_id, "Hi Bob!", "[]", None)
+            .unwrap();
         bob.join_group(&welcome, "").unwrap();
         let processed = bob.process_message(&message_event).unwrap();
         let processed: serde_json::Value = serde_json::from_str(&processed).unwrap();
@@ -704,7 +759,7 @@ mod tests {
         let tags_json = json!([serde_json::from_str::<Vec<String>>(&imeta_tag_json).unwrap()])
             .to_string();
         alice
-            .create_message(&group_id, "", &tags_json)
+            .create_message(&group_id, "", &tags_json, None)
             .unwrap();
 
         // Advance the epoch twice more, same pattern as mdk-core's own

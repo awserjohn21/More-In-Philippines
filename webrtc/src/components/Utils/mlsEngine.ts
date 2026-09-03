@@ -98,8 +98,16 @@ export interface MlsSession {
    * MLS message event JSON to publish. `tagsJson`, if given, is a JSON array
    * of Nostr tags (e.g. an `imeta` tag) to attach to the inner rumor -- used
    * for attachments (AD-101 M3). Omit for a plain text message.
+   *
+   * `sentAtSecs`, if given, becomes the event's own `created_at` (Unix
+   * seconds) instead of wall-clock now at the moment this call actually runs.
+   * Callers that queue a message before a group exists yet (see
+   * `MlsChatSocket.pending`) should pass the time the user actually sent it,
+   * not the time this eventually gets flushed -- otherwise a message queued
+   * during a slow handshake displays a misleadingly late timestamp to every
+   * reader once it's finally published. Omit to fall back to now.
    */
-  createMessage(mlsGroupId: string, text: string, tagsJson?: string): Promise<string>;
+  createMessage(mlsGroupId: string, text: string, tagsJson?: string, sentAtSecs?: number): Promise<string>;
   processMessage(messageEventJson: string): Promise<MlsIncoming>;
   getGroups(): Promise<MlsGroupInfo[]>;
   getMessages(mlsGroupId: string): Promise<MlsMessage[]>;
@@ -191,8 +199,8 @@ export async function createEngine(secretKey: string, snapshotHex?: string): Pro
     async joinGroup(welcomeRumorJson, wrapperEventIdHex) {
       return JSON.parse(inner.joinGroup(welcomeRumorJson, wrapperEventIdHex)) as { mlsGroupId: string };
     },
-    async createMessage(mlsGroupId, text, tagsJson) {
-      return inner.createMessage(mlsGroupId, text, tagsJson ?? "[]");
+    async createMessage(mlsGroupId, text, tagsJson, sentAtSecs) {
+      return inner.createMessage(mlsGroupId, text, tagsJson ?? "[]", sentAtSecs);
     },
     async processMessage(messageEventJson) {
       return JSON.parse(inner.processMessage(messageEventJson)) as MlsIncoming;

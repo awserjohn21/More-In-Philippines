@@ -428,7 +428,8 @@ test("send before the group is ready queues, then flushes on ready", async () =>
 	welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "group-1" });
 	await flush();
 
-	expect(session.createMessage).toHaveBeenCalledWith("group-1", "queued", "[]");
+	// 4th arg is the real send-time captured in send(), not a fixed value.
+	expect(session.createMessage).toHaveBeenCalledWith("group-1", "queued", "[]", expect.any(Number));
 	expect(sendGroupMessage).toHaveBeenCalled();
 });
 
@@ -832,7 +833,9 @@ test("resends a message whose publish was rejected by all relays when its group 
 	await flush();
 	await flush(); // resendAbandonedMessages's own loop still needs a tick past RESEND_THROTTLE_MS's setTimeout
 
-	expect(session.createMessage).toHaveBeenCalledWith("new-group", "never got out", "[]");
+	// The resend carries the message's ORIGINAL createdAt (1, from the fixture above), not the
+	// resend time.
+	expect(session.createMessage).toHaveBeenCalledWith("new-group", "never got out", "[]", 1);
 });
 
 test("loadHistory's carryover excludes an unconfirmed own message that resendAbandonedMessages already handles", async () => {
@@ -869,8 +872,8 @@ test("loadHistory's carryover excludes an unconfirmed own message that resendAba
 	await flush();
 	await flush(); // resendAbandonedMessages's own loop still needs a tick past RESEND_THROTTLE_MS's setTimeout
 
-	// The resend still happens (unaffected by this fix)...
-	expect(session.createMessage).toHaveBeenCalledWith("new-group", "never got out", "[]");
+	// The resend still happens (unaffected by this fix), carrying its original createdAt (1)...
+	expect(session.createMessage).toHaveBeenCalledWith("new-group", "never got out", "[]", 1);
 	// ...but the history carryover only surfaces the peer's message, not a second, untracked
 	// copy of the same one already being resent.
 	expect(handlers.onHistory).toHaveBeenLastCalledWith([
@@ -922,8 +925,8 @@ test("loadHistory excludes an unconfirmed own message even when it's already sit
 	await flush();
 	await flush();
 
-	// It's still correctly resent...
-	expect(session.createMessage).toHaveBeenCalledWith("new-group", "still in flight", "[]");
+	// It's still correctly resent, carrying its original createdAt (1)...
+	expect(session.createMessage).toHaveBeenCalledWith("new-group", "still in flight", "[]", 1);
 	// ...but loadHistory never surfaced it from either bucket while unconfirmed.
 	expect(handlers.onHistory).toHaveBeenLastCalledWith([]);
 });
