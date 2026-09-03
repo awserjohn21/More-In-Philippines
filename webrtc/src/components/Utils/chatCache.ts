@@ -98,25 +98,33 @@ async function trimToRetentionCap(db: IDBPDatabase, peerNpub: string): Promise<v
 	await tx.done;
 }
 
+/** The newest cached message for a peer, plus every cached message's minimal shape for unread
+ * counting (see `countUnreadSince`). */
+export interface CachedPeerActivity {
+	latest: { createdAt: string; body: string; senderUserId: string | number };
+	messages: { createdAt: string; senderUserId: string | number }[];
+}
+
 /**
- * The max `created_at` cached per peer, across every conversation for this account.
+ * Per-peer cached activity across every conversation for this account, in one pass.
  *
- * Exists for the conversation-list sidebar's stale-date bug: under the MLS transport, no message
- * ever reaches the backend (`MlsChatSocket.publish` only touches Nostr relays), so the server's
- * `conversations.last_message_at` never advances past whatever last hit `POST /api/chat/send`
- * (booking/payment notifications) -- a conversation can be active today and still show a
+ * Exists for the conversation-list sidebar's stale-preview/stale-date/stale-unread bug: under
+ * the MLS transport, no message ever reaches the backend (`MlsChatSocket.publish` only touches
+ * Nostr relays), so the server's `conversations.last_message_at`/`last_message_body`/
+ * `unread_count` never advance past whatever last hit `POST /api/chat/send` (booking/payment
+ * notifications) -- a conversation can be active today and still show "No messages" and a
  * months-old date. This cache is written transport-agnostically from `useChat.ts` regardless of
- * which transport is active, so the true last-message time per peer is already here; the
- * conversation-list `mapConversation` just needs to read it and merge with the server's value.
+ * which transport is active, so the true activity per peer is already here; the conversation-list
+ * `mapConversation`/`loadConversations` just needs to read it and merge with the server's values.
  *
  * One `getAll()` over the whole store (not `getAllFromIndex` once per conversation, which would
  * reopen the database N times) -- this cache is capped at 200 rows per peer, so a full scan is
  * cheap even with a dozen conversations.
  */
-export async function getLatestCachedMessageAtByPeer(npub: string): Promise<Map<string, string>> {
-	const latest = new Map<string, string>();
+export async function getCachedPeerActivity(npub: string): Promise<Map<string, CachedPeerActivity>> {
+	const activity = new Map<string, CachedPeerActivity>();
 	if (!canUseIndexedDB()) {
-		return latest;
+		return activity;
 	}
 	try {
 		const db = await openCacheDb(npub);
@@ -125,15 +133,43 @@ export async function getLatestCachedMessageAtByPeer(npub: string): Promise<Map<
 		for (const row of rows as (ChatMessage & { peerNpub?: string })[]) {
 			const peer = row.peerNpub;
 			if (!peer) continue;
-			const existing = latest.get(peer);
-			if (!existing || new Date(row.created_at).getTime() > new Date(existing).getTime()) {
-				latest.set(peer, row.created_at);
+			let entry = activity.get(peer);
+			if (!entry) {
+				entry = {
+					latest: { createdAt: row.created_at, body: row.body, senderUserId: row.sender_user_id },
+					messages: [],
+				};
+				activity.set(peer, entry);
+			}
+			entry.messages.push({ createdAt: row.created_at, senderUserId: row.sender_user_id });
+			if (new Date(row.created_at).getTime() > new Date(entry.latest.createdAt).getTime()) {
+				entry.latest = { createdAt: row.created_at, body: row.body, senderUserId: row.sender_user_id };
 			}
 		}
-		return latest;
+		return activity;
 	} catch {
-		return latest;
+		return activity;
 	}
+}
+
+/**
+ * How many of `messages` are from the peer -- `senderUserId` matches one of `peerIdentifiers`
+ * (their numeric Postgres id under the WebSocket transport, their hex pubkey under Nostr/MLS,
+ * see `ChatMessage.sender_user_id`'s doc comment) -- and strictly newer than `lastReadAt`
+ * (`null` means nothing has ever been marked read on this device, so every peer message counts).
+ */
+export function countUnreadSince(
+	messages: { createdAt: string; senderUserId: string | number }[],
+	peerIdentifiers: (string | number)[],
+	lastReadAt: string | null,
+): number {
+	if (peerIdentifiers.length === 0) return 0;
+	const lastReadMs = lastReadAt ? new Date(lastReadAt).getTime() : null;
+	return messages.reduce((count, m) => {
+		const fromPeer = peerIdentifiers.includes(m.senderUserId);
+		const isNew = lastReadMs === null || new Date(m.createdAt).getTime() > lastReadMs;
+		return fromPeer && isNew ? count + 1 : count;
+	}, 0);
 }
 
 export async function clearChatCache(npub: string): Promise<void> {

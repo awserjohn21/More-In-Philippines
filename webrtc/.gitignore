@@ -12,6 +12,11 @@ dist
 dist-ssr
 *.local
 
+# Local-only fix for a raw `docker run` Postgres setup (dump.sql expects an
+# owner role named test_user — see db/INSTRUCTIONS.md). Not used by
+# docker-compose.yaml or CI; personal convenience only.
+db/00_roles.sql
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

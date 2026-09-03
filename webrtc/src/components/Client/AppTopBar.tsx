@@ -36,6 +36,7 @@ import { useTokenState } from '../States/AuthStates';
 import { clearNamespacedAccountInfo } from '../Utils/AuthContext';
 import { clearChatCache } from '../Utils/chatCache';
 import { clearMlsStateCache } from '../Utils/mlsStateCache';
+import { clearLastReadCache } from '../Utils/chatLastRead';
 import { resetSharedMlsEngine } from '../Utils/mlsEngineShared';
 import { useThemeState } from '../States/ThemeState';
 import { useUnreadMessages } from '../../hooks/useUnreadMessages';
@@ -128,6 +129,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
       localStorage.removeItem('accountInfo');
       if (npub) void clearChatCache(npub);
       if (npub) void clearMlsStateCache(npub);
+      if (npub) void clearLastReadCache(npub);
       resetSharedMlsEngine();
       navigate('/login');
     };

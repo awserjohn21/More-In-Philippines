@@ -18,7 +18,8 @@ import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal";
 import { showAlert } from "../Utils/AlertContext";
 import { useChat } from "../../hooks/useChat";
 import type { ChatAttachment } from "../Utils/chatSocket";
-import { getLatestCachedMessageAtByPeer } from "../Utils/chatCache";
+import { getCachedPeerActivity } from "../Utils/chatCache";
+import { getLastReadByPeer, markPeerReadAt, unreadCountsFromActivity } from "../Utils/chatLastRead";
 import { ciphertextHashFromUrl } from "../Utils/blossomBlob";
 import { AttachmentPicker, type AttachmentPickerHandle } from "../Chat/AttachmentPicker";
 import { AttachmentBubble } from "../Chat/AttachmentBubble";
@@ -37,7 +38,7 @@ interface Conversation {
   displayName: string;
   lastMessageAt: string | null;
   lastBody: string | null;
-  lastSenderUserId: number | null;
+  lastMessageIsMine: boolean;
   unread: number;
 }
 
@@ -88,7 +89,7 @@ function mapConversation(row: ConversationApiRow): Conversation {
     displayName: shortNpub(row.peer_npub),
     lastMessageAt: row.last_message_at,
     lastBody: row.last_message_body,
-    lastSenderUserId: row.last_message_sender_user_id,
+    lastMessageIsMine: row.last_message_sender_user_id !== null && row.last_message_sender_user_id !== row.peer_user_id,
     unread: row.unread_count,
   };
 }
@@ -158,22 +159,42 @@ export default function ClientMessages() {
       const resp = await api.get<{ conversations: ConversationApiRow[] }>("/api/chat/conversations");
       let convs = resp.data.conversations.map(mapConversation);
 
-      // Merge in the locally-cached last-MLS-message time per peer (see chatCache.ts's doc
-      // comment): under the MLS transport, no message ever reaches the backend, so the server's
-      // last_message_at can be months stale for an actively-chatting conversation. Take the
-      // later of the two, then re-sort -- the server's own ORDER BY is now unreliable for the
-      // same reason. Per-device only: a second device sees only what it received there.
+      // Merge in the locally-cached activity per peer (see chatCache.ts's doc comment): under
+      // the MLS transport, no message ever reaches the backend, so the server's
+      // last_message_at/last_message_body/unread_count can be months stale (or always empty)
+      // for an actively-chatting conversation. Take the later of the two for the
+      // timestamp/body/sender together (never mix a cache timestamp with a stale server body),
+      // then re-sort -- the server's own ORDER BY is now unreliable for the same reason. Unread
+      // is the max of the two sources, defensively correct for the WebSocket transport too
+      // (should be a no-op there, since both sources track the same live messages). Per-device
+      // only: a second device sees only what it received there.
       const ownNpub = useTokenState.getState().npub;
       if (ownNpub) {
-        const cached = await getLatestCachedMessageAtByPeer(ownNpub);
+        const activity = await getCachedPeerActivity(ownNpub);
+        const lastReadByPeer = getLastReadByPeer(ownNpub);
+        const unreadCounts = unreadCountsFromActivity(
+          activity,
+          lastReadByPeer,
+          convs.map((c) => ({ peerNpub: c.peerNpub, peerUserId: c.peerUserId })),
+        );
+
         convs = convs.map((c) => {
-          const cachedAt = cached.get(c.peerNpub);
-          if (!cachedAt) return c;
-          if (!c.lastMessageAt || new Date(cachedAt) > new Date(c.lastMessageAt)) {
-            return { ...c, lastMessageAt: cachedAt };
+          const peerActivity = activity.get(c.peerNpub);
+          let next = c;
+          if (peerActivity && (!c.lastMessageAt || new Date(peerActivity.latest.createdAt) > new Date(c.lastMessageAt))) {
+            const peerIdentifiers = [c.peerUserId, convertToHex(c.peerNpub)].filter(
+              (v): v is string | number => v !== null,
+            );
+            next = {
+              ...next,
+              lastMessageAt: peerActivity.latest.createdAt,
+              lastBody: peerActivity.latest.body,
+              lastMessageIsMine: !peerIdentifiers.includes(peerActivity.latest.senderUserId),
+            };
           }
-          return c;
+          return { ...next, unread: Math.max(next.unread, unreadCounts.get(c.peerNpub) ?? 0) };
         });
+
         convs = [...convs].sort((a, b) => {
           if (!a.lastMessageAt) return 1;
           if (!b.lastMessageAt) return -1;
@@ -256,6 +277,20 @@ export default function ClientMessages() {
     });
   }, [selectedNpub, messages]);
 
+  // Advances this device's local last-read marker as new messages arrive while the thread stays
+  // open -- not just once on select -- otherwise a message that arrives while open would show as
+  // unread again the moment the user leaves. Guarded to the thread actually being visible (not
+  // just selected) on mobile: the back button here leaves `selectedNpub` set while showing the
+  // list (the socket stays open), so `messages` would otherwise keep advancing the marker for a
+  // conversation the user has already navigated away from.
+  useEffect(() => {
+    if (!selectedNpub || messages.length === 0) return;
+    if (isMobile && mobileView !== "thread") return;
+    const latest = messages.reduce((max, m) => (new Date(m.created_at) > new Date(max) ? m.created_at : max), messages[0].created_at);
+    const ownNpub = useTokenState.getState().npub;
+    if (ownNpub) markPeerReadAt(ownNpub, selectedNpub, latest);
+  }, [selectedNpub, messages, isMobile, mobileView]);
+
   /** Approved-lawyer roster for the picker, with real Nostr display names. */
   const loadLawyerOptions = useCallback(async () => {
     setLawyersLoading(true);
@@ -310,6 +345,9 @@ export default function ClientMessages() {
   const selectConversation = useCallback(async (conv: Conversation) => {
     setSelectedNpub(conv.peerNpub);
     setMobileView("thread");
+
+    const ownNpub = useTokenState.getState().npub;
+    if (ownNpub) markPeerReadAt(ownNpub, conv.peerNpub, new Date().toISOString());
 
     setConversations((prev) => {
       const updated = prev.map((c) =>
@@ -438,7 +476,7 @@ export default function ClientMessages() {
           conversations.map((conv) => {
             const isActive = selectedNpub === conv.peerNpub;
             const preview = conv.lastBody
-              ? `${conv.lastSenderUserId !== null && conv.lastSenderUserId !== conv.peerUserId ? "You: " : ""}${conv.lastBody}`
+              ? `${conv.lastMessageIsMine ? "You: " : ""}${conv.lastBody}`
               : "No messages";
 
             return (
