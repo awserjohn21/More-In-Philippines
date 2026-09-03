@@ -1,6 +1,7 @@
 import axios from "axios";
 import api from "../Utils/apiClient";
 import { CreateSubmissionRequest, LawyerOption, ScreeningSubmission, ScreeningStatus, UpdateDecisionRequest } from "./types";
+import { LegacyApproval } from "./queueRows";
 
 interface PresignedUploadResponse {
   upload_url: string;
@@ -45,4 +46,20 @@ export async function updateScreeningDecision(submissionId: number, payload: Upd
 export async function fetchLawyers(): Promise<LawyerOption[]> {
   const response = await api.get<LawyerOption[]>("/db_api/lawyers");
   return response.data;
+}
+
+/** Legacy pro-bono requests from the `approval` table, shown in the same review queue. */
+export async function listLegacyApprovals(): Promise<LegacyApproval[]> {
+  const response = await api.get("/db_api/approvals");
+  // Accept both shapes: the page this replaced tolerated `{ approvals: [...] }` as well.
+  const raw = response.data;
+  return Array.isArray(raw) ? raw : (raw?.approvals ?? []);
+}
+
+export async function decideLegacyApproval(
+  approvalId: number,
+  status: "approved" | "rejected",
+): Promise<void> {
+  const action = status === "approved" ? "approve" : "reject";
+  await api.post(`/db_api/approvals/${approvalId}/${action}`, {});
 }

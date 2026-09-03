@@ -4,10 +4,11 @@ import api from "../Utils/apiClient";
 /**
  * The lawyer's actionable inbox: things waiting on a decision from them.
  *
- * No new backend was needed — both sources already existed and were already being fetched
- * separately by the top bar (approvals, for its badge) and the Requests rail (bookings). This
- * pulls them into one shape so the bell, the badges and the rail cannot disagree about how
- * many things are outstanding.
+ * No new backend was needed — every source already existed. Pulling them into one shape stops
+ * the bell, the badges and the Requests rail disagreeing about what is outstanding.
+ *
+ * Approvals and screening submissions are both `pro_bono` because they share one review queue
+ * (/lawyer/screening), so the badge counts them together.
  *
  * Deliberately narrow: an item appears here ONLY if the lawyer has to accept or decline it.
  * A confirmed booking or a settled approval is not a notification, it is history.
@@ -40,6 +41,12 @@ interface ApprovalRow {
   created_at: string | null;
 }
 
+interface ScreeningRow {
+  id: number;
+  status: string;
+  created_at: string | null;
+}
+
 const asDate = (v: string | null): Date | null => {
   if (!v) return null;
   const d = new Date(v);
@@ -55,9 +62,10 @@ export function useLawyerNotifications() {
 
   const load = useCallback(async () => {
     // Settled, not all-or-nothing: one endpoint failing must not blank the other's items.
-    const [bookingsResult, approvalsResult] = await Promise.allSettled([
+    const [bookingsResult, approvalsResult, screeningResult] = await Promise.allSettled([
       api.get<LawyerBookingRow[]>("/db_api/lawyer_bookings"),
       api.get("/db_api/approvals"),
+      api.get<ScreeningRow[]>("/screening/submissions", { params: { role: "lawyer" } }),
     ]);
 
     const next: LawyerNotification[] = [];
@@ -96,7 +104,24 @@ export function useLawyerNotifications() {
           title: "Pro bono request",
           detail: "A client has submitted documents for your review.",
           at: asDate(a.created_at),
-          href: "/admin/approvals",
+          href: "/lawyer/screening",
+        });
+      }
+    }
+
+    // Certificate-of-indigency submissions share the eligibility queue with the approvals
+    // above, so they count toward the same badge.
+    if (screeningResult.status === "fulfilled") {
+      const rows = Array.isArray(screeningResult.value.data) ? screeningResult.value.data : [];
+      for (const s of rows) {
+        if (s.status !== "pending") continue;
+        next.push({
+          id: `screening-${s.id}`,
+          kind: "pro_bono",
+          title: "Certificate of indigency",
+          detail: "A client has submitted a certificate for your review.",
+          at: asDate(s.created_at),
+          href: "/lawyer/screening",
         });
       }
     }

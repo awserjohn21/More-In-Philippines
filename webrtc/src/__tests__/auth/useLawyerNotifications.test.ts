@@ -11,12 +11,14 @@ jest.mock('../../components/Utils/apiClient', () => ({
 const mockedGet = (api as unknown as { get: jest.Mock }).get;
 
 /** Routes each endpoint to its own payload, so a test can fail one independently. */
-function respond(bookings: unknown, approvals: unknown) {
+function respond(bookings: unknown, approvals: unknown, screening: unknown = []) {
+  const settle = (payload: unknown) =>
+    payload instanceof Error ? Promise.reject(payload) : Promise.resolve({ data: payload });
+
   mockedGet.mockImplementation((url: string) => {
-    if (url.includes('lawyer_bookings')) {
-      return bookings instanceof Error ? Promise.reject(bookings) : Promise.resolve({ data: bookings });
-    }
-    return approvals instanceof Error ? Promise.reject(approvals) : Promise.resolve({ data: approvals });
+    if (url.includes('lawyer_bookings')) return settle(bookings);
+    if (url.includes('screening/submissions')) return settle(screening);
+    return settle(approvals);
   });
 }
 
@@ -73,7 +75,35 @@ describe('useLawyerNotifications', () => {
 
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.proBono).toBe(1);
-    expect(result.current.items[0]).toMatchObject({ kind: 'pro_bono', href: '/admin/approvals' });
+    expect(result.current.items[0]).toMatchObject({ kind: 'pro_bono', href: '/lawyer/screening' });
+  });
+
+  it('surfaces a pending screening submission on the same queue as approvals', async () => {
+    // Both land on /lawyer/screening, so they share the `pro_bono` kind and its badge.
+    respond([], [], [
+      { id: 11, status: 'pending', created_at: '2026-08-19T09:00:00Z' },
+      { id: 12, status: 'approved', created_at: '2026-08-18T09:00:00Z' },
+    ]);
+
+    const { result } = renderHook(() => useLawyerNotifications());
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.proBono).toBe(1);
+    expect(result.current.items[0]).toMatchObject({
+      id: 'screening-11',
+      kind: 'pro_bono',
+      href: '/lawyer/screening',
+    });
+  });
+
+  it('keeps approvals and bookings when the screening source fails', async () => {
+    respond([booking()], [{ id: 7, status: 'pending', created_at: null }], new Error('screening down'));
+
+    const { result } = renderHook(() => useLawyerNotifications());
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.bookings).toBe(1);
+    expect(result.current.proBono).toBe(1);
   });
 
   it('accepts the wrapped `{ approvals: [...] }` shape as well as a bare array', async () => {

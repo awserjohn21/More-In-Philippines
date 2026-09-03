@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { BrowserRouter as Router, Routes, Route, Outlet, useLocation } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Outlet, useLocation, Navigate } from 'react-router-dom';
 import GuestOnlyRoute from './GuestOnlyRoute';
 import RedirectToLogin from './RedirectToLogin';
 import UnifiedLogin from '../Auth/UnifiedLogin';
@@ -24,7 +24,6 @@ import LawyersPage from '../Client/Lawyers/lawyers';
 import LawyerCalendar from '../Admin/Calendar/LawyerCalendar';
 import BookingRequestsPage from '../Admin/Calendar/BookingRequestsPage';
 import BookingDetailPage from '../Admin/Calendar/BookingDetailPage';
-import ApprovalRequests from '../Admin/Approvals/ApprovalRequestsPage';
 import Profile from '../ProfileSettings/Profile';
 import AccountBadgePage from '../Badge/AccountBadgePage';
 import CertificateScreeningPage from '../Screening/CertificateScreeningPage';
@@ -352,14 +351,9 @@ function Main() {
               </ProtectedRoute>
             }
           />
-          <Route
-            path="/admin/approvals"
-            element={
-              <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
-                <ApprovalRequests />
-              </ProtectedRoute>
-            }
-          />
+          {/* Folded into the eligibility queue. Redirected rather than deleted: the path is
+              bookmarked and is the href baked into existing notification items. */}
+          <Route path="/admin/approvals" element={<Navigate to="/lawyer/screening" replace />} />
           <Route
             path='/book/:lawyerId'
             element={

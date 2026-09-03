@@ -32,7 +32,6 @@ import NotificationsOutlinedIcon from '@mui/icons-material/NotificationsOutlined
 import LightModeOutlinedIcon from '@mui/icons-material/LightModeOutlined';
 import DarkModeOutlinedIcon from '@mui/icons-material/DarkModeOutlined';
 import FactCheckOutlinedIcon from '@mui/icons-material/FactCheckOutlined';
-import VerifiedUserOutlinedIcon from '@mui/icons-material/VerifiedUserOutlined';
 import PersonOutlineIcon from '@mui/icons-material/PersonOutlined';
 import LogoutIcon from '@mui/icons-material/Logout';
 import api from '../Utils/apiClient';
@@ -279,21 +278,15 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
 
           {!isMobile && (
             <>
+              {/* One icon: approvals and certificate screening are now the same queue. */}
               <IconButton
                 sx={{ color: 'brand.onDark', border: '1px solid rgba(255,255,255,0.2)', borderRadius: '10px' }}
-                onClick={() => navigate('/admin/approvals')}
-                aria-label="Approvals"
+                onClick={() => navigate('/lawyer/screening')}
+                aria-label="Eligibility review"
               >
                 <Badge badgeContent={notifications.proBono > 0 ? notifications.proBono : null} color="error">
                   <FactCheckOutlinedIcon sx={{ fontSize: 20 }} />
                 </Badge>
-              </IconButton>
-              <IconButton
-                sx={{ color: 'brand.onDark', border: '1px solid rgba(255,255,255,0.2)', borderRadius: '10px' }}
-                onClick={() => navigate('/lawyer/screening')}
-                aria-label="Certificate Screening"
-              >
-                <VerifiedUserOutlinedIcon sx={{ fontSize: 20 }} />
               </IconButton>
             </>
           )}
@@ -391,6 +384,17 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
               <ListItemText primary={label} />
             </ListItemButton>
           ))}
+          {/* Not a 7th tab — it would add a folder tab on desktop. Listed here because the
+              desktop icon that reaches it is hidden on phones, leaving the page unreachable. */}
+          <Divider />
+          <ListItemButton
+            onClick={() => {
+              setDrawerOpen(false);
+              navigate('/lawyer/screening');
+            }}
+          >
+            <ListItemText primary="Eligibility Review" />
+          </ListItemButton>
         </List>
       </Drawer>
 
