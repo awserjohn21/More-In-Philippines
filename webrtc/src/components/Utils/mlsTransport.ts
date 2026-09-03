@@ -68,6 +68,21 @@ const STALE_WELCOME_MAX_AGE_S = 24 * 60 * 60;
 /** How often the inbox re-logs its relay connection status while open — see
  * the recurring `logConnectionStatus` call in `openInbox`. */
 const CONNECTION_STATUS_LOG_INTERVAL_MS = 5 * 60_000;
+/**
+ * How long `fetchPeerKeyPackage` keeps listening after seeing a key package
+ * that clears `minCreatedAtSec`, in case a genuinely newer one from another
+ * relay is still in flight. Without this, the fetch resolved on the FIRST
+ * event to pass the freshness bar, and relay delivery order is not
+ * newest-first — so right after a peer's logout/relogin, their stale
+ * pre-logout package (still under the freshness threshold) could win the
+ * race against their brand-new one simply by arriving first, even though the
+ * old package's private key material no longer exists on the peer's fresh
+ * engine. Re-armed on every improving candidate, so this only adds latency
+ * while a race is actually in progress — a single relay with one matching
+ * package still resolves as soon as it arrives plus this window's worth of
+ * quiet.
+ */
+const KEY_PACKAGE_SETTLE_MS = 700;
 
 /** The slice of SimplePool this module uses — lets tests inject a fake relay. */
 export interface RelayPool {
@@ -263,11 +278,13 @@ export function fetchPeerKeyPackage(
   return new Promise((resolve) => {
     let newest: NostrEvent | null = null;
     let done = false;
+    let settleTimer: ReturnType<typeof setTimeout> | null = null;
     // Deferred so it runs after `subscribeMany` returns (a fast/in-memory relay
     // can fire `oneose` synchronously, before `sub` is assigned).
     const finish = () => {
       if (done) return;
       done = true;
+      if (settleTimer) clearTimeout(settleTimer);
       queueMicrotask(() => sub.close());
       resolve(newest ? { eventJson: JSON.stringify(newest), createdAt: newest.created_at } : null);
     };
@@ -279,16 +296,24 @@ export function fetchPeerKeyPackage(
       { kinds: [KIND_KEY_PACKAGE], authors: [peerPubkeyHex], limit: 5 },
       {
         onevent: (e) => {
-          if (!newest || e.created_at > newest.created_at) newest = e;
-          // Short-circuit: the moment a fresh-enough package arrives, resolve
-          // immediately instead of waiting out EOSE_TIMEOUT_MS for every relay
-          // to EOSE (one dead relay otherwise pins this to the full 4s each
-          // attempt). The 4s ceiling then only applies while nothing fresh has
-          // shown up yet, which is the legitimate "still waiting" case.
-          if (minCreatedAtSec !== undefined && e.created_at >= minCreatedAtSec) {
-            finish();
+          const improved = !newest || e.created_at > newest.created_at;
+          if (improved) newest = e;
+          // Once a fresh-enough package has arrived, don't resolve on it
+          // immediately (see KEY_PACKAGE_SETTLE_MS) — arm/re-arm a short
+          // settle window instead, so a genuinely newer package still in
+          // flight on another relay gets a chance to overtake it. This still
+          // avoids waiting out the full EOSE_TIMEOUT_MS once nothing more is
+          // coming (a dead relay no longer pins every attempt to 4s), it just
+          // no longer trusts the very first arrival as the final answer.
+          if (minCreatedAtSec !== undefined && e.created_at >= minCreatedAtSec && improved) {
+            if (settleTimer) clearTimeout(settleTimer);
+            settleTimer = setTimeout(finish, KEY_PACKAGE_SETTLE_MS);
           }
         },
+        // Fires once, after every relay in the group has reached EOSE — at
+        // that point no relay has more backlog to send, so there is nothing
+        // left for a pending settle window to wait for; resolving right away
+        // is correct, not a shortcut.
         oneose: finish,
       },
     );
