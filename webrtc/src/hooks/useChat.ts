@@ -175,6 +175,33 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 		[scheduleTimeout],
 	);
 
+	/**
+	 * Whether a real (non-optimistic) message was sent by us rather than by the peer.
+	 * Shared by `mergeMessage` and `onHistory` so the two reconciliation paths can never
+	 * drift apart on transport-specific attribution -- see `usesNostrIdentity`.
+	 */
+	const isFromMe = useCallback(
+		(msg: ChatMessage) =>
+			usesNostrIdentity()
+				? msg.sender_user_id !== peerPubkeyHexRef.current
+				: peerUserIdRef.current !== null
+					? msg.sender_user_id !== peerUserIdRef.current
+					: true,
+		[],
+	);
+
+	/**
+	 * Does this real message look like the delivered counterpart of `optimistic`?
+	 *
+	 * Body AND the first attachment's plaintext hash, not body alone: an attachment-only
+	 * message has an empty body, so two in-flight attachment sends would otherwise collide
+	 * on the first one to echo back. Text-only messages have no attachments on either side,
+	 * so this reduces to a plain body check for them.
+	 */
+	const landsOptimistic = (real: ChatMessage, optimistic: ChatMessage) =>
+		real.body === optimistic.body &&
+		real.attachments?.[0]?.plaintextSha256 === optimistic.attachments?.[0]?.plaintextSha256;
+
 	const mergeMessage = useCallback((incoming: ChatMessage) => {
 		setMessages((prev) => {
 			if (prev.some((m) => m.id === incoming.id && m.status === undefined)) {
@@ -182,30 +209,17 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 				return prev;
 			}
 
-			const isMine =
-				usesNostrIdentity()
-					? incoming.sender_user_id !== peerPubkeyHexRef.current
-					: peerUserIdRef.current !== null
-						? incoming.sender_user_id !== peerUserIdRef.current
-						: true;
+			const isMine = isFromMe(incoming);
 
 			let next = prev;
 			if (isMine) {
-				// Match on body AND the first attachment's plaintext hash, not body alone: an
-				// attachment-only message has an empty body, so two in-flight attachment sends
-				// would otherwise collide on the first one to echo back. Text-only messages have
-				// no attachments on either side, so this reduces to the old body-only check for them.
-				//
 				// Matches "failed" too, not just "sending": a message can still be genuinely
 				// in flight underneath (e.g. MLS's internal send queue flushing once a delayed
 				// handshake finally completes) even after the UI gave up and marked it failed --
 				// reconciling here instead of treating the real arrival as a new message is what
 				// stops that from ever rendering as a duplicate.
 				const candidateIdx = prev.findIndex(
-					(m) =>
-						(m.status === "sending" || m.status === "failed") &&
-						m.body === incoming.body &&
-						m.attachments?.[0]?.plaintextSha256 === incoming.attachments?.[0]?.plaintextSha256,
+					(m) => (m.status === "sending" || m.status === "failed") && landsOptimistic(incoming, m),
 				);
 				if (candidateIdx !== -1) {
 					const candidate = prev[candidateIdx];
@@ -223,7 +237,7 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 			log(`message ${incoming.id} merged (mine: ${isMine})`);
 			return sortMessages([...next, incoming]);
 		});
-	}, [clearTimeoutFor]);
+	}, [clearTimeoutFor, isFromMe]);
 
 	const retryMessage = useCallback((clientId: string) => {
 		const target = messagesRef.current.find((m) => m.clientId === clientId && m.status === "failed");
@@ -349,7 +363,41 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 			},
 			onHistory: (history) => {
 				log(`history replayed: ${history.length} message(s)`);
-				setMessages((prev) => sortMessages([...history, ...prev.filter((m) => m.status)]));
+				setMessages((prev) => {
+					// A replay is not a clean slate. `prev` can hold two kinds of entry this
+					// history array already accounts for or doesn't know about yet:
+					//
+					//  - optimistic placeholders whose real counterpart is IN `history` (the
+					//    send landed while the replay was in flight). Keeping those
+					//    unconditionally -- the old behavior -- rendered the same message
+					//    twice: once stuck at "sending"/"failed", once real. `mergeMessage`
+					//    already knew how to reconcile that; this path never called it.
+					//  - real messages that arrived live AFTER the snapshot was read, which
+					//    dropping every status-less entry would silently lose.
+					//
+					// So reconcile placeholders against `history` the same way `mergeMessage`
+					// does, and keep whatever `history` doesn't already account for. Each
+					// history entry claims at most one placeholder, so genuinely sending the
+					// same text twice doesn't collapse both placeholders onto one arrival.
+					const historyIds = new Set(history.map((m) => m.id));
+					const unclaimed = history.filter(isFromMe);
+					const keep = prev.filter((m) => {
+						if (!m.status) {
+							return !historyIds.has(m.id);
+						}
+						const landedIdx = unclaimed.findIndex((h) => landsOptimistic(h, m));
+						if (landedIdx === -1) {
+							return true;
+						}
+						log(`history entry ${unclaimed[landedIdx].id} reconciles optimistic entry ${m.clientId}`);
+						unclaimed.splice(landedIdx, 1);
+						if (m.clientId) {
+							clearTimeoutFor(m.clientId);
+						}
+						return false;
+					});
+					return sortMessages([...history, ...keep]);
+				});
 				if (npub) {
 					void putCachedMessages(npub, peerNpub, history);
 				}
@@ -409,7 +457,7 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 			timeouts.forEach((timer) => clearTimeout(timer));
 			timeouts.clear();
 		};
-	}, [peerNpub, mergeMessage, clearTimeoutFor, retryAllFailed, scheduleTimeout]);
+	}, [peerNpub, mergeMessage, clearTimeoutFor, retryAllFailed, scheduleTimeout, isFromMe]);
 
 	const sendMessage = useCallback((body: string, attachments?: ChatAttachment[]) => {
 		const text = body.trim();

@@ -135,6 +135,114 @@ describe('useChat optimistic send', () => {
     expect(result.current.messages[0].status).toBeUndefined();
   });
 
+  it('reconciles an optimistic entry that a history replay already contains, instead of showing both', () => {
+    // The reported duplicate: a queued send lands (so the real message is in the next
+    // history replay) while its optimistic bubble is still pending. onHistory used to keep
+    // every status-bearing entry unconditionally, rendering the same message twice -- one
+    // stuck at "sending"/"failed", one real -- and the later echo was then dropped as an
+    // id-duplicate, so the placeholder never got cleared.
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+
+    act(() => {
+      result.current.sendMessage('hello john');
+    });
+    expect(result.current.messages).toHaveLength(1);
+    expect(result.current.messages[0].status).toBe('sending');
+
+    act(() => {
+      capturedHandlers?.onHistory?.([
+        {
+          id: 202,
+          conversation_id: 5,
+          sender_user_id: 7, // "mine" per peerUserId=42
+          body: 'hello john',
+          created_at: new Date().toISOString(),
+        },
+      ]);
+    });
+
+    expect(result.current.messages).toHaveLength(1);
+    expect(result.current.messages[0].id).toBe(202);
+    expect(result.current.messages[0].status).toBeUndefined();
+  });
+
+  it('keeps an optimistic entry a history replay does NOT account for', () => {
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+
+    act(() => {
+      result.current.sendMessage('still unsent');
+    });
+
+    act(() => {
+      capturedHandlers?.onHistory?.([
+        {
+          id: 303,
+          conversation_id: 5,
+          sender_user_id: 42, // the peer's own message, unrelated to our pending send
+          body: 'something else entirely',
+          created_at: new Date().toISOString(),
+        },
+      ]);
+    });
+
+    expect(result.current.messages).toHaveLength(2);
+    expect(result.current.messages.find((m) => m.body === 'still unsent')?.status).toBe('sending');
+  });
+
+  it('does not let a history replay drop a live message that arrived after the snapshot', () => {
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+
+    const live: ChatMessage = {
+      id: 404,
+      conversation_id: 5,
+      sender_user_id: 42,
+      body: 'arrived live',
+      created_at: new Date().toISOString(),
+    };
+    act(() => {
+      capturedHandlers?.onMessage?.(live);
+    });
+    expect(result.current.messages).toHaveLength(1);
+
+    // A replay read before that live message existed must not erase it.
+    act(() => {
+      capturedHandlers?.onHistory?.([
+        {
+          id: 405,
+          conversation_id: 5,
+          sender_user_id: 42,
+          body: 'older history',
+          created_at: new Date(Date.now() - 60_000).toISOString(),
+        },
+      ]);
+    });
+
+    expect(result.current.messages.map((m) => m.id)).toEqual([405, 404]);
+  });
+
+  it('a peer message with identical text does not consume our pending placeholder', () => {
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+
+    act(() => {
+      result.current.sendMessage('same text');
+    });
+
+    act(() => {
+      capturedHandlers?.onHistory?.([
+        {
+          id: 505,
+          conversation_id: 5,
+          sender_user_id: 42, // the PEER said the same thing
+          body: 'same text',
+          created_at: new Date().toISOString(),
+        },
+      ]);
+    });
+
+    expect(result.current.messages).toHaveLength(2);
+    expect(result.current.messages.find((m) => m.status === 'sending')?.body).toBe('same text');
+  });
+
   it('marks the message failed immediately when the socket is not open', () => {
     mockSend.mockReturnValue(false);
     const { result } = renderHook(() => useChat('npub1peer', 42));

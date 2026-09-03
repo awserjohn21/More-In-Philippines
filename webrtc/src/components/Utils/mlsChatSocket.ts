@@ -95,6 +95,11 @@ export class MlsChatSocket {
    * fresh, empty conversation. Defaults to true (the 1:1 DM chat's existing,
    * intended behavior: resume across reloads). */
   private resumeExisting: boolean;
+  /** Nostr event ids of our own messages that were created but never got a confirmed relay
+   * accept -- still in flight, or the publish failed/was rejected/threw. Populated and cleared
+   * in `publish()`; consulted by `resendAbandonedMessages` so a group being superseded only
+   * redelivers messages that genuinely never reached a relay, not the group's entire history. */
+  private unconfirmedMessageIds: Set<string> = new Set();
 
   constructor(peerNpub: string, handlers: ChatSocketHandlers, options: { resumeExisting?: boolean } = {}) {
     this.handlers = handlers;
@@ -513,11 +518,16 @@ export class MlsChatSocket {
 
   /**
    * `loadHistory`'s carryover makes an abandoned group's messages visible to
-   * US again, but the PEER never actually received them -- they were
-   * encrypted for a group the peer was never a member of (that's exactly why
-   * this switch happened: their side had no memory of it and started a new
-   * one). Re-publish our own text messages from the abandoned group into the
-   * new, now-active group so they have a real chance of reaching the peer.
+   * US again, but if the PEER's own local state was lost (e.g. a normal
+   * logout wiping their cache, not an actual delivery failure), they have no
+   * way to get that history back from us -- and blindly re-publishing
+   * everything we ever sent would flood them with a full history replay
+   * every time they happen to reconnect. Relay-accept confirmation IS a real
+   * delivery signal we already compute (`publish()`'s `sendGroupMessage`
+   * result) -- `unconfirmedMessageIds` retains it, so only messages that
+   * genuinely never reached a relay (still in flight, rejected, or the
+   * publish threw) count as "waiting to be received" here. Everything else
+   * already did its job from this device's side and is left alone.
    *
    * Text only, not attachments: an attachment's `imeta` tag is encrypted
    * against the OLD group's exporter secret and can't just be copied into a
@@ -527,12 +537,8 @@ export class MlsChatSocket {
    * back to them is pointless, they already have it.
    *
    * Spaced out with a short delay between each publish so a burst of
-   * carried-over messages doesn't trigger the same relay rate-limiting a
-   * rapid manual resend would. Note this does mean the sender will see each
-   * resent message twice in their own history -- once as the carried-over
-   * original (old timestamp) and once as this resend's own echo (new
-   * timestamp) -- an accepted tradeoff for actually getting it delivered,
-   * since there's no delivery/read-receipt signal to know it's unnecessary.
+   * genuinely-undelivered messages doesn't trigger the same relay
+   * rate-limiting a rapid manual resend would.
    */
   private async resendAbandonedMessages(abandonedGroupId: string): Promise<void> {
     if (!this.session || this.closed || !this.ownPubkeyHex) {
@@ -540,9 +546,18 @@ export class MlsChatSocket {
     }
     try {
       const messages = await this.session.getMessages(abandonedGroupId);
-      const ownTextMessages = messages.filter(
-        (m) => m.sender === this.ownPubkeyHex && m.content.trim().length > 0 && !m.tags?.length,
-      );
+      const ownTextMessages = messages
+        .filter(
+          (m) =>
+            m.sender === this.ownPubkeyHex &&
+            m.content.trim().length > 0 &&
+            !m.tags?.length &&
+            this.unconfirmedMessageIds.has(m.id),
+        )
+        // getMessages returns newest-first; resend oldest-first so the new timestamps this
+        // loop stamps on each one (via publish() -> createMessage) preserve the original
+        // send order instead of reversing it.
+        .sort((a, b) => a.createdAt - b.createdAt);
       if (ownTextMessages.length === 0) {
         return;
       }
@@ -586,13 +601,32 @@ export class MlsChatSocket {
       return;
     }
     try {
-      const messages = await this.session.getMessages(groupId);
-      let merged = messages;
+      // Skip our own messages that are still unconfirmed (never got a relay accept) -- most
+      // importantly for `rawMessages` (this GROUP's own messages, not just the abandoned one
+      // below): `resendAbandonedMessages` commits a resent message into this group's local
+      // store the instant it calls createMessage, well before that publish's relay confirmation
+      // (if any) resolves. loadHistory and resendAbandonedMessages both fire, unawaited, from
+      // the same markReady call -- if loadHistory's own getMessages(groupId) read lands in that
+      // window, it would surface the resend as a plain, untracked message BEFORE its real echo
+      // arrives. useChat.ts's onMessage dedup then sees that id already present and skips
+      // reconciling the still-"failed" optimistic bubble away, leaving both permanently: one
+      // stuck "failed", one untracked "successful" copy of the same message. Leaving it out
+      // here costs nothing -- it shows up correctly once either a later loadHistory call finds
+      // it confirmed, or its own relay echo arrives and reconciles normally.
+      const isUnconfirmedOwnMessage = (m: { sender: string; id: string }) =>
+        m.sender === this.ownPubkeyHex && this.unconfirmedMessageIds.has(m.id);
+
+      const rawMessages = await this.session.getMessages(groupId);
+      let merged = rawMessages.filter((m) => !isUnconfirmedOwnMessage(m));
       if (previousGroupId && previousGroupId !== groupId) {
         try {
-          const carriedOver = await this.session.getMessages(previousGroupId);
+          const abandoned = await this.session.getMessages(previousGroupId);
+          // Same filter here: resendAbandonedMessages already redelivers these into the new
+          // group, where their own echo will show up as a proper, tracked message once
+          // confirmed. Carrying them over here too would duplicate them a second way.
+          const carriedOver = abandoned.filter((m) => !isUnconfirmedOwnMessage(m));
           log(`carrying over ${carriedOver.length} message(s) from abandoned group`, previousGroupId);
-          merged = [...carriedOver, ...messages];
+          merged = [...carriedOver, ...merged];
         } catch (e) {
           log("failed to load abandoned group's history for carryover", previousGroupId, e);
         }
@@ -642,8 +676,20 @@ export class MlsChatSocket {
       : "[]";
     this.session
       .createMessage(this.groupId, text, tagsJson)
-      .then((event) => sendGroupMessage(event, this.relays))
-      .then((ok) => {
+      .then((eventJson) => {
+        // Best-effort: if this doesn't parse (or has no `id`), we simply can't track this
+        // message's confirmation state -- resendAbandonedMessages just won't be able to
+        // redeliver it later, no different from today's behavior for every message.
+        let eventId: string | null = null;
+        try {
+          eventId = (JSON.parse(eventJson) as { id?: string }).id ?? null;
+        } catch {
+          // Ignored -- see comment above.
+        }
+        if (eventId) this.unconfirmedMessageIds.add(eventId);
+        return sendGroupMessage(eventJson, this.relays).then((ok) => ({ ok, eventId }));
+      })
+      .then(({ ok, eventId }) => {
         if (!ok) {
           // console.warn so this reaches clientLogBuffer.ts's ring buffer (and
           // hence a support ticket) -- the console.debug `log` helper never does.
@@ -651,6 +697,7 @@ export class MlsChatSocket {
           this.handlers.onError?.("PUBLISH_FAILED");
         } else {
           log("publish accepted");
+          if (eventId) this.unconfirmedMessageIds.delete(eventId);
         }
       })
       .catch((e) => {
