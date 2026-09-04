@@ -53,6 +53,9 @@ export default function NotificationBody({
 }) {
   const parsed = parseNotificationBody(n.body);
   const lawyerName = useLawyerDisplayName(parsed?.lawyer_npub);
+  // Same lookup, just keyed off the client's npub — used by the reverse-direction
+  // notifications (a lawyer being told about something a client did).
+  const clientName = useLawyerDisplayName(parsed?.client_npub);
 
   if (!parsed) {
     return <Caption>{n.body}</Caption>;
@@ -120,6 +123,51 @@ export default function NotificationBody({
             </Typography>
           ) : null}
         </Box>
+      );
+
+    case 'reschedule_requested':
+      return (
+        <Caption>
+          {clientName
+            ? `${clientName} requested a new time for their booking.`
+            : 'A client requested a new time for their booking.'}
+        </Caption>
+      );
+
+    case 'reschedule_accepted':
+      return (
+        <Caption>
+          {lawyerName
+            ? `Atty. ${lawyerName} accepted your reschedule request.`
+            : 'Your reschedule request was accepted.'}
+        </Caption>
+      );
+
+    case 'reschedule_declined':
+      return (
+        <Caption>
+          {lawyerName
+            ? `Atty. ${lawyerName} declined your reschedule request.`
+            : 'Your reschedule request was declined.'}
+        </Caption>
+      );
+
+    case 'booking_cancelled':
+      return (
+        <Caption>
+          {clientName
+            ? `${clientName} cancelled their booking.`
+            : 'A client cancelled their booking.'}
+        </Caption>
+      );
+
+    case 'refund_pending':
+      return (
+        <Caption>
+          {clientName
+            ? `A refund is owed to ${clientName} for their cancelled booking.`
+            : 'A refund is owed for a cancelled booking.'}
+        </Caption>
       );
 
     default:

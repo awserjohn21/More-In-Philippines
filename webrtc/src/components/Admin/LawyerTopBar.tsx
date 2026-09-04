@@ -46,6 +46,13 @@ import { clearMlsStateCache } from '../Utils/mlsStateCache';
 import { resetSharedMlsEngine } from '../Utils/mlsEngineShared';
 import { InitialsAvatar } from '../Utils/LawyerPrimitives';
 import { useUnreadMessages } from '../../hooks/useUnreadMessages';
+import {
+  fetchNotifications,
+  fetchUnreadCount,
+  markNotificationRead,
+  NotificationItem,
+} from '../Utils/notificationsApi';
+import NotificationBody from '../Client/NotificationBody';
 
 export type LawyerTab = 'home' | 'schedule' | 'clients' | 'chat' | 'counsel' | 'gain';
 
@@ -115,6 +122,8 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [notifAnchor, setNotifAnchor] = useState<HTMLElement | null>(null);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [avatarAnchor, setAvatarAnchor] = useState<HTMLElement | null>(null);
   const [displayName, setDisplayName] = useState('');
   const [pendingApprovals, setPendingApprovals] = useState(0);
@@ -196,6 +205,56 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
     const interval = setInterval(fetchPendingApprovals, 30000);
     return () => { mounted = false; clearInterval(interval); };
   }, []);
+
+  // Real notifications (booking_cancelled, refund_pending, reschedule_requested, etc.) —
+  // same /api/notifications* endpoints and polling cadence as Client/AppTopBar.tsx. This
+  // bell used to be permanently empty (hardcoded badgeContent={0}), so a lawyer had no way
+  // to learn a client had cancelled a paid booking and a refund was owed.
+  useEffect(() => {
+    let mounted = true;
+    const pollUnreadCount = async () => {
+      try {
+        const count = await fetchUnreadCount();
+        if (mounted) setUnreadNotifications(count);
+      } catch (err) {
+        console.warn('Could not fetch unread notification count', err);
+      }
+    };
+    pollUnreadCount();
+    const interval = setInterval(pollUnreadCount, 30000);
+    return () => { mounted = false; clearInterval(interval); };
+  }, []);
+
+  const openNotifications = async (e: React.MouseEvent<HTMLElement>) => {
+    setNotifAnchor(e.currentTarget);
+    try {
+      const list = await fetchNotifications();
+      setNotifications(list);
+    } catch (err) {
+      console.warn('Could not fetch notifications', err);
+    }
+  };
+
+  const handleNotificationClick = async (n: NotificationItem) => {
+    if (!n.read_at) {
+      setNotifications((prev) => prev.map((item) => (item.id === n.id ? { ...item, read_at: new Date().toISOString() } : item)));
+      setUnreadNotifications((prev) => Math.max(0, prev - 1));
+      try {
+        await markNotificationRead(n.id);
+      } catch (err) {
+        console.warn('Could not mark notification read', err);
+      }
+    }
+    switch (n.notif_type) {
+      case 'reschedule_requested':
+      case 'booking_cancelled':
+      case 'refund_pending':
+        // All three land on the Home tab's Requests rail / reschedule-requests rail.
+        setNotifAnchor(null);
+        navigate('/admin');
+        break;
+    }
+  };
 
   const handleLogout = async () => {
     const npub = useTokenState.getState().npub;
@@ -334,9 +393,10 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
 
           <IconButton
             sx={{ color: '#F7EDE4', border: '1px solid rgba(255,255,255,0.2)', borderRadius: '10px' }}
-            onClick={(e) => setNotifAnchor(e.currentTarget)}
+            onClick={openNotifications}
+            aria-label="Notifications"
           >
-            <Badge badgeContent={0} color="primary" invisible>
+            <Badge badgeContent={unreadNotifications > 0 ? unreadNotifications : null} color="primary">
               <NotificationsOutlinedIcon sx={{ fontSize: 20 }} />
             </Badge>
           </IconButton>
@@ -373,9 +433,38 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
           <Box sx={{ px: 2, py: 1.75, borderBottom: '1px solid', borderColor: 'divider' }}>
             <Typography variant="h6" sx={{ fontWeight: 500 }}>Activity</Typography>
           </Box>
-          <Box sx={{ p: 4, textAlign: 'center' }}>
-            <Typography variant="caption" color="text.secondary">No activity yet.</Typography>
-          </Box>
+          {notifications.length === 0 ? (
+            <Box sx={{ p: 4, textAlign: 'center' }}>
+              <Typography variant="caption" color="text.secondary">No activity yet.</Typography>
+            </Box>
+          ) : (
+            <List disablePadding>
+              {notifications.map((n) => (
+                <ListItemButton
+                  key={n.id}
+                  onClick={() => handleNotificationClick(n)}
+                  sx={{
+                    px: 2,
+                    py: 1.25,
+                    alignItems: 'flex-start',
+                    borderBottom: '1px solid',
+                    borderColor: 'divider',
+                    bgcolor: n.read_at ? 'transparent' : 'action.hover',
+                  }}
+                >
+                  <Box sx={{ width: '100%', minWidth: 0 }}>
+                    <Typography
+                      variant="body2"
+                      sx={{ fontWeight: n.read_at ? 600 : 700, overflowWrap: 'anywhere' }}
+                    >
+                      {n.title}
+                    </Typography>
+                    <NotificationBody n={n} copied={false} />
+                  </Box>
+                </ListItemButton>
+              ))}
+            </List>
+          )}
         </Box>
       </Popover>
 

@@ -184,9 +184,11 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
       case 'manual_verified':
       case 'onchain_success':
       case 'manual_rejected':
-        // Rejections land here too: the booking is now cancelled, and /consultations is
-        // where the client sees that and can rebook. Deliberately no clipboard write —
-        // there's nothing actionable to copy, and a silent copy on a rejection is baffling.
+      case 'reschedule_accepted':
+      case 'reschedule_declined':
+        // Rejections/reschedule decisions land here too: /consultations is where the
+        // client sees the booking's current state (new time, or that it's unchanged) and
+        // can act further. Deliberately no clipboard write — nothing actionable to copy.
         setNotifAnchor(null);
         navigate('/consultations');
         break;

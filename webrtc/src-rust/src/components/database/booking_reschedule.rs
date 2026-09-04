@@ -151,7 +151,7 @@ pub async fn request_reschedule(
         }
     })?;
 
-    let body_json = serde_json::json!({ "lawyer_npub": claims.sub }).to_string();
+    let body_json = serde_json::json!({ "client_npub": claims.sub }).to_string();
     create_notification(
         &mut *tx,
         CreateNotificationParams {
@@ -473,7 +473,7 @@ pub async fn cancel_booking_as_client(
             ApiError::Db(e)
         })?;
 
-    let body_json = serde_json::json!({ "lawyer_npub": claims.sub }).to_string();
+    let body_json = serde_json::json!({ "client_npub": claims.sub }).to_string();
     create_notification(
         &mut *tx,
         CreateNotificationParams {

@@ -31,6 +31,9 @@ export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
  */
 export interface NotificationBodyPayload {
   lawyer_npub?: string;
+  /** Present on the reverse direction — a notification sent TO a lawyer about a client
+   *  action (reschedule_requested, booking_cancelled, refund_pending). */
+  client_npub?: string;
   /** probono_approved only. */
   code?: string;
   /** probono_rejected / manual_rejected — the attorney's own note. Absent = none given. */
