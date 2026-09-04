@@ -462,6 +462,8 @@ export default function LawyerScreeningQueuePage() {
         minWidth: 260,
         flex: 1.2,
         sortable: false,
+        description:
+          "Identifies the uploaded image only. It does not assess eligibility, and a certificate is not one of the statutory grounds.",
         renderCell: (params: GridRenderCellParams<QueueRow>) => {
           if (params.row.source === "legacy_approval") {
             return (
@@ -690,6 +692,14 @@ export default function LawyerScreeningQueuePage() {
             );
           })}
         </Stack>  {/* end combined search + filter row */}
+
+        {/* Stated once, where both the grid and the phone cards are below it: the classifier
+            answers a document-identification question, and a reviewer reading its chip as a
+            recommendation would be reading in something that is not there. */}
+        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1.5 }}>
+          The AI check only identifies whether the uploaded image is a Certificate of Indigency.
+          It does not assess eligibility — decide on the application itself.
+        </Typography>
       </Box>
 
       {error && <Alert severity="warning" sx={{ mb: 2 }}>{error}</Alert>}
