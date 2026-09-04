@@ -73,18 +73,6 @@ const RESEND_THROTTLE_MS = 400;
  */
 const MAX_ABANDONED_RESEND = 50;
 /**
- * Slack allowed when comparing our own send times against the peer's last
- * activity in `collectUndeliveredOwnMessages`. The two sides' `created_at`
- * values come from two different devices' clocks, so a peer running a few
- * minutes fast would otherwise make messages we sent *after* their last
- * message look like they came before it — silently skipping exactly the
- * redelivery this is for. Erring the other way just redelivers a message the
- * peer may already have, which is harmless: a resend keeps the original
- * message's identity (see `RESENT_OF_TAG`), so a peer who already has it
- * dedups it away instead of showing it twice.
- */
-const PEER_ACTIVITY_SKEW_TOLERANCE_S = 5 * 60;
-/**
  * Tag naming the original event id a resent message is a redelivery of (see
  * `resendUndelivered`). A resend is necessarily a *new* Nostr event with a new
  * id, but it is not a new message — `toChatMessage` surfaces it under the id
@@ -135,9 +123,10 @@ export class MlsChatSocket {
   private resumeExisting: boolean;
   /** Nostr event ids of our own messages that were created but never got a confirmed relay
    * accept -- still in flight, or the publish failed/was rejected/threw. Populated and cleared
-   * in `publish()`; one of the two delivery signals `collectUndeliveredOwnMessages` consults
-   * when a group gets superseded (a relay accept alone does NOT prove the peer received it --
-   * see that method) so a switch redelivers what the peer is missing, not the whole history. */
+   * in `publish()`; consulted by `collectUndeliveredOwnMessages` when a group gets superseded --
+   * for a group the peer has demonstrably joined before, a relay accept IS trusted as delivered
+   * (this set is then the only signal), but for one they never joined at all, even a confirmed
+   * accept doesn't prove anything -- see that method. */
   private unconfirmedMessageIds: Set<string> = new Set();
 
   constructor(peerNpub: string, handlers: ChatSocketHandlers, options: { resumeExisting?: boolean } = {}) {
@@ -667,26 +656,43 @@ export class MlsChatSocket {
    * copy of, so `resendUndelivered` can redeliver them into the group that
    * superseded it.
    *
-   * The hard part is deciding what counts as delivered. A relay accept (which
-   * `unconfirmedMessageIds` tracks from `publish()`) only proves a relay
-   * stored the ciphertext -- NOT that the peer ever joined the group it was
-   * encrypted for. That distinction is the whole bug this exists for: after a
-   * logout wipes both sides' state, a peer's key package outlives the private
-   * keys backing it by up to `STALE_KEY_PACKAGE_MAX_AGE_S`, so we can create
-   * a group and welcome a peer who then *cannot* join it (their key material
-   * is gone) -- every message published into it gets a cheerful relay accept
-   * and reaches nobody.
+   * The hard part is deciding what counts as delivered, and there are two
+   * genuinely different situations hiding behind "the group got abandoned":
    *
-   * So the real evidence is the peer's own activity: their newest message in
-   * the group is the last moment we know they were actually in it. Anything
-   * we sent after that (and everything, if they never spoke at all -- they
-   * likely never joined) is unaccounted for and gets redelivered. Anything
-   * older was seen at the time, and is deliberately left alone rather than
-   * replaying an entire conversation's history at them on every reconnect.
+   *  1. The group never worked at all -- e.g. after a logout wipes both
+   *     sides' state, a peer's key package outlives the private keys backing
+   *     it by up to `STALE_KEY_PACKAGE_MAX_AGE_S`, so we can create a group
+   *     and welcome a peer who then *cannot* join it (their key material is
+   *     gone). Every message published into it gets a cheerful relay accept
+   *     from `unconfirmedMessageIds`'s point of view and reaches nobody. The
+   *     peer never having posted a single message here -- not "recently",
+   *     ever -- is the tell: it means they never actually joined.
+   *  2. The group worked fine for a while and only became stale later, for a
+   *     reason unrelated to any of these messages -- most commonly, the peer
+   *     simply hadn't replied yet when they logged out and their OWN local
+   *     state got wiped, so on relogin they have no memory of this group and
+   *     create a fresh one. Every message here that got a relay accept while
+   *     the peer's own inbox subscription was live really was delivered, even
+   *     though they never got around to replying -- a normal chat where one
+   *     side sends the last few messages is the common case, not the
+   *     exception. Treating "no reply yet" as "not delivered" here doesn't
+   *     recover anything; it just floods the peer with everything they
+   *     already received the moment they reconnect.
+   *
+   * So the peer having posted ANYTHING in this group, at any point, is what
+   * distinguishes them: it proves the group once worked, which is all the
+   * confidence needed to trust `unconfirmedMessageIds` (a relay accept) as
+   * "delivered" for everything in it, same as before this recovery path
+   * existed. Only when the peer never posted at all -- case 1, a group that
+   * may never have worked in the first place -- does every own message
+   * become suspect, confirmed relay accept or not.
    *
    * Being wrong in the redelivering direction is cheap: a resend preserves
    * the original message's identity (`RESENT_OF_TAG`), so a peer who already
-   * has the message dedups the copy away rather than showing it twice.
+   * has the message dedups the copy away rather than showing it twice. But
+   * it is not FREE -- an unnecessary resend still visibly re-flashes/reorders
+   * a message the peer already read, so case 2 above deliberately doesn't
+   * lean on that safety net to be lazy about the distinction.
    *
    * Text only, not attachments: an attachment's `imeta` tag is encrypted
    * against the OLD group's exporter secret and can't just be copied into a
@@ -700,17 +706,7 @@ export class MlsChatSocket {
       return [];
     }
     const messages = await this.session.getMessages(abandonedGroupId);
-    const lastPeerActivityAt = messages.reduce(
-      (latest, m) => (m.sender === this.peerPubkeyHex ? Math.max(latest, m.createdAt) : latest),
-      Number.NEGATIVE_INFINITY,
-    );
-    // -Infinity (the peer never spoke here) makes every own message qualify,
-    // which is the intent: a group the peer never showed up in delivered
-    // nothing at all.
-    const deliveryCutoff =
-      lastPeerActivityAt === Number.NEGATIVE_INFINITY
-        ? Number.NEGATIVE_INFINITY
-        : lastPeerActivityAt - PEER_ACTIVITY_SKEW_TOLERANCE_S;
+    const peerEverJoined = messages.some((m) => m.sender === this.peerPubkeyHex);
     const undelivered = messages
       .filter(
         (m) =>
@@ -720,7 +716,10 @@ export class MlsChatSocket {
           // disqualify a message from being resent again (a redelivery can
           // itself land in a group that later gets abandoned).
           !(m.tags ?? []).some((t) => t[0] === "imeta") &&
-          (this.unconfirmedMessageIds.has(m.id) || m.createdAt >= deliveryCutoff),
+          // A group the peer demonstrably joined trusts a relay accept as
+          // delivered, same as before this recovery path existed -- see the
+          // doc comment above for why a group they never joined can't.
+          (peerEverJoined ? this.unconfirmedMessageIds.has(m.id) : true),
       )
       // getMessages returns newest-first; resend oldest-first so publishing order
       // matches the original send order too (each one also carries its own
@@ -731,9 +730,7 @@ export class MlsChatSocket {
     if (undelivered.length > 0) {
       log(
         `${undelivered.length} own message(s) in abandoned group ${abandonedGroupId} have no delivery evidence`,
-        lastPeerActivityAt === Number.NEGATIVE_INFINITY
-          ? "(peer never posted there -- it looks like they never joined)"
-          : `(peer's last activity there: ${new Date(lastPeerActivityAt * 1000).toLocaleTimeString()})`,
+        peerEverJoined ? "(peer joined this group but never confirmed these)" : "(peer never posted here at all -- it looks like they never joined)",
       );
     }
     return undelivered;
@@ -899,8 +896,9 @@ export class MlsChatSocket {
       .createMessage(this.groupId, text, tagsJson, sentAtSecs)
       .then((eventJson) => {
         // Best-effort: if this doesn't parse (or has no `id`), we simply can't track this
-        // message's confirmation state -- the recovery pass just loses one of its two
-        // delivery signals for it (the peer-activity cutoff still applies).
+        // message's confirmation state -- the recovery pass only loses its confirmed-relay-
+        // accept signal for it, which only matters for a group the peer has already joined
+        // (see `collectUndeliveredOwnMessages`); a group they never joined resends regardless.
         let eventId: string | null = null;
         try {
           eventId = (JSON.parse(eventJson) as { id?: string }).id ?? null;

@@ -94,13 +94,22 @@ When they do come back they find no group of their own, create a fresh one and
 welcome the other side into it, which supersedes the dead one. Two consequences
 the code deals with explicitly:
 
-- **A relay accept is not delivery.** `collectUndeliveredOwnMessages` treats
-  the peer's own newest message in the abandoned group as the last proof they
-  were actually in it, and redelivers everything we sent after that (or all of
-  it, if they never posted there at all — they likely never joined).
-  Redeliveries carry a `resent-of` tag naming the original event id, and
-  `toChatMessage` surfaces them under that id, so every id-keyed dedup treats a
-  redelivery as the same message instead of a second copy.
+- **A relay accept alone is not delivery for a group the peer may never have
+  joined.** `collectUndeliveredOwnMessages` only distrusts a confirmed relay
+  accept when the peer has **never posted a single message** in the abandoned
+  group — the tell that they may never have joined it at all — and in that
+  case redelivers every one of our own messages there. If the peer posted
+  *anything*, ever, that proves the group once worked, and a relay accept is
+  trusted as delivered same as always; only messages that never even got that
+  (still in flight, rejected, or the publish threw) get redelivered. This
+  distinction matters: a normal conversation where one side sends the last few
+  messages and the other simply hadn't replied yet before logging out is the
+  common case, not evidence of a delivery failure — treating "no reply yet" as
+  "not delivered" would flood the peer with everything they already received
+  the moment they reconnect. Redeliveries carry a `resent-of` tag naming the
+  original event id, and `toChatMessage` surfaces them under that id, so every
+  id-keyed dedup treats a redelivery as the same message instead of a second
+  copy.
 - **Abandoned groups are never cleaned up**, so one peer accumulates several
   groups with the identical two members, and `getGroups()` cannot order them
   (a snapshot round-trip rebuilds its LRU out of a `HashMap`). Which one is

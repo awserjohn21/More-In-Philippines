@@ -877,11 +877,12 @@ test("welcome matching checks the SPECIFIC incoming group id, not just any group
 	expect(registerGroupListener).toHaveBeenCalledWith("genuinely-new-group", expect.any(Object));
 });
 
-test("does not resend a message the peer demonstrably received before abandoning the group", async () => {
+test("does not resend a confirmed message once the peer has posted anything in the group", async () => {
 	// The abandoned-group flood bug: resends used to blindly re-publish the ENTIRE group's
 	// history whenever a peer reconnected fresh (e.g. after a normal logout wiped their own
-	// cache) -- flooding them with everything already delivered. The peer posting in the group
-	// AFTER our message is real proof they were in it and got it, so it must not be redelivered.
+	// cache) -- flooding them with everything already delivered. The peer having posted ANYTHING
+	// in the group -- proof it once worked -- is what makes a confirmed relay accept trustworthy
+	// again, so a message that got one must not be redelivered.
 	const session = makeSession("aaa");
 	session.getGroups.mockResolvedValue([
 		{ mlsGroupId: "old-group", nostrGroupId: "ng-old", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
@@ -913,6 +914,57 @@ test("does not resend a message the peer demonstrably received before abandoning
 
 	expect(session.getMessages).toHaveBeenCalledWith("old-group"); // the recovery pass did look
 	expect(sendGroupMessage).toHaveBeenCalledTimes(1); // but nothing new was published
+});
+
+test("does not flood-resend an established conversation's trailing messages just because the peer never replied to them", async () => {
+	// The exact regression this covers: an already-working, back-and-forth lawyer<->client
+	// conversation, where the client simply hadn't replied to the lawyer's last few messages
+	// before logging out (completely normal -- one side sending the tail of an exchange is not
+	// evidence of a delivery failure). The client's own logout wipes THEIR local state and
+	// forces them onto a fresh group on relogin, abandoning this perfectly-functional one -- but
+	// every message here that got a confirmed relay accept while the group was live really was
+	// delivered. Treating "no reply yet" as "not delivered" would re-flood the client with
+	// messages they already read the moment they reconnect.
+	const session = makeSession("aaa");
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "old-group", nostrGroupId: "ng-old", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	const socket = new MlsChatSocket("npubPEER", handlers);
+	await flush();
+
+	// A real exchange: peer opens, we reply, peer asks a question, then we send several
+	// follow-ups the peer never got a chance to respond to -- all confirmed by a relay.
+	session.createMessage
+		.mockResolvedValueOnce(JSON.stringify({ id: "evt-reply" }))
+		.mockResolvedValueOnce(JSON.stringify({ id: "evt-a" }))
+		.mockResolvedValueOnce(JSON.stringify({ id: "evt-b" }))
+		.mockResolvedValueOnce(JSON.stringify({ id: "evt-c" }));
+	socket.send("hello, how can I help");
+	socket.send("here's advice on X");
+	socket.send("also consider Y");
+	socket.send("let me know if you have more questions");
+	await flush();
+	expect(sendGroupMessage).toHaveBeenCalledTimes(4); // every one got a confirmed relay accept
+
+	session.getMessages.mockResolvedValue([
+		{ id: "evt-c", sender: "aaa", content: "let me know if you have more questions", tags: [], createdAt: 40 },
+		{ id: "evt-b", sender: "aaa", content: "also consider Y", tags: [], createdAt: 30 },
+		{ id: "evt-a", sender: "aaa", content: "here's advice on X", tags: [], createdAt: 20 },
+		{ id: "evt-reply", sender: "aaa", content: "hello, how can I help", tags: [], createdAt: 10 },
+		{ id: "evt-open", sender: "hexPEER", content: "I need help with X", tags: [], createdAt: 5 },
+	]);
+
+	// Client relogins with wiped state and welcomes us into a brand new group.
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "new-group", nostrGroupId: "ng-new", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "new-group" });
+	await flush();
+
+	expect(session.getMessages).toHaveBeenCalledWith("old-group"); // the recovery pass did look
+	expect(sendGroupMessage).toHaveBeenCalledTimes(4); // nothing new was published -- no flood
 });
 
 test("resends a relay-confirmed message when the peer never posted in the abandoned group at all", async () => {
