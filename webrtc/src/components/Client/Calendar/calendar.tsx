@@ -86,7 +86,7 @@ interface ChatMessage {
   content: string;
   timestamp: number;
   isMe: boolean;
-  status?: "sending" | "sent" | "failed";
+  status?: "sending" | "sent" | "failed" | "delivered";
   clientId?: string;
   attachments?: ChatAttachment[];
 }

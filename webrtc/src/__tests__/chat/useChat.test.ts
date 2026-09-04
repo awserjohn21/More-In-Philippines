@@ -132,7 +132,8 @@ describe('useChat optimistic send', () => {
 
     expect(result.current.messages).toHaveLength(1);
     expect(result.current.messages[0].id).toBe(101);
-    expect(result.current.messages[0].status).toBeUndefined();
+    // Confirmed (relay/server-accepted), but not yet acked by the peer -- "sent", not blank.
+    expect(result.current.messages[0].status).toBe('sent');
   });
 
   it('reconciles an optimistic entry that a history replay already contains, instead of showing both', () => {
@@ -163,7 +164,7 @@ describe('useChat optimistic send', () => {
 
     expect(result.current.messages).toHaveLength(1);
     expect(result.current.messages[0].id).toBe(202);
-    expect(result.current.messages[0].status).toBeUndefined();
+    expect(result.current.messages[0].status).toBe('sent');
   });
 
   it('keeps an optimistic entry a history replay does NOT account for', () => {
@@ -218,6 +219,123 @@ describe('useChat optimistic send', () => {
     });
 
     expect(result.current.messages.map((m) => m.id)).toEqual([405, 404]);
+  });
+
+  it('an ack flips a reconciled message to delivered, in place', () => {
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+
+    act(() => {
+      result.current.sendMessage('hello there');
+    });
+    act(() => {
+      capturedHandlers?.onMessage?.({
+        id: 101,
+        conversation_id: 5,
+        sender_user_id: 7,
+        body: 'hello there',
+        created_at: new Date().toISOString(),
+      });
+    });
+    expect(result.current.messages).toHaveLength(1);
+    expect(result.current.messages[0].status).toBe('sent');
+
+    act(() => {
+      capturedHandlers?.onAck?.(101);
+    });
+
+    expect(result.current.messages).toHaveLength(1);
+    expect(result.current.messages[0].id).toBe(101);
+    expect(result.current.messages[0].status).toBe('delivered');
+  });
+
+  it('an ack for an unknown id is a silent no-op', () => {
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+
+    act(() => {
+      capturedHandlers?.onAck?.(999);
+    });
+
+    expect(result.current.messages).toHaveLength(0);
+  });
+
+  it('a second ack for an already-delivered id does not duplicate or re-apply', () => {
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+
+    act(() => {
+      capturedHandlers?.onMessage?.({
+        id: 101,
+        conversation_id: 5,
+        sender_user_id: 7,
+        body: 'hello there',
+        created_at: new Date().toISOString(),
+      });
+    });
+    act(() => {
+      capturedHandlers?.onAck?.(101);
+    });
+    act(() => {
+      capturedHandlers?.onAck?.(101);
+    });
+
+    expect(result.current.messages).toHaveLength(1);
+    expect(result.current.messages[0].status).toBe('delivered');
+  });
+
+  it('an identical incoming message does not duplicate an already-delivered entry', () => {
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+
+    const msg: ChatMessage = {
+      id: 101,
+      conversation_id: 5,
+      sender_user_id: 7,
+      body: 'hello there',
+      created_at: new Date().toISOString(),
+    };
+    act(() => {
+      capturedHandlers?.onMessage?.(msg);
+    });
+    act(() => {
+      capturedHandlers?.onAck?.(101);
+    });
+    act(() => {
+      capturedHandlers?.onMessage?.(msg); // e.g. a duplicate relay/subscription delivery
+    });
+
+    expect(result.current.messages).toHaveLength(1);
+    expect(result.current.messages[0].status).toBe('delivered');
+  });
+
+  it('a history replay keeps a delivered-status message it does not itself account for', () => {
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+
+    act(() => {
+      capturedHandlers?.onMessage?.({
+        id: 101,
+        conversation_id: 5,
+        sender_user_id: 7,
+        body: 'hello there',
+        created_at: new Date().toISOString(),
+      });
+    });
+    act(() => {
+      capturedHandlers?.onAck?.(101);
+    });
+    expect(result.current.messages[0].status).toBe('delivered');
+
+    act(() => {
+      capturedHandlers?.onHistory?.([
+        {
+          id: 202,
+          conversation_id: 5,
+          sender_user_id: 42, // an unrelated peer message, unrelated to id 101
+          body: 'something else entirely',
+          created_at: new Date().toISOString(),
+        },
+      ]);
+    });
+
+    expect(result.current.messages).toHaveLength(2);
+    expect(result.current.messages.find((m) => m.id === 101)?.status).toBe('delivered');
   });
 
   it('a peer message with identical text does not consume our pending placeholder', () => {
@@ -336,7 +454,7 @@ describe('useChat optimistic send', () => {
 
     expect(result.current.messages).toHaveLength(1);
     expect(result.current.messages[0].id).toBe(202);
-    expect(result.current.messages[0].status).toBeUndefined();
+    expect(result.current.messages[0].status).toBe('sent');
     jest.useRealTimers();
   });
 
@@ -401,17 +519,19 @@ describe('useChat IndexedDB cache integration', () => {
     const realHistory: ChatMessage[] = [
       { id: 9, conversation_id: 1, sender_user_id: 7, body: 'real', created_at: new Date().toISOString() },
     ];
+    // withSentStatus tags every "mine" history entry "sent" -- see useChat.ts.
+    const realHistoryWithStatus = realHistory.map((m) => ({ ...m, status: 'sent' as const }));
     act(() => {
       capturedHandlers?.onHistory?.(realHistory);
     });
-    expect(result.current.messages).toEqual(realHistory);
+    expect(result.current.messages).toEqual(realHistoryWithStatus);
 
     await act(async () => {
       resolveCache([cachedMsg]);
       await Promise.resolve();
     });
 
-    expect(result.current.messages).toEqual(realHistory);
+    expect(result.current.messages).toEqual(realHistoryWithStatus);
   });
 
   it('writes history and incoming messages through to the cache', () => {
@@ -423,7 +543,7 @@ describe('useChat IndexedDB cache integration', () => {
     act(() => {
       capturedHandlers?.onHistory?.(history);
     });
-    expect(mockPutCachedMessages).toHaveBeenCalledWith('npubMe', 'npub1peer', history);
+    expect(mockPutCachedMessages).toHaveBeenCalledWith('npubMe', 'npub1peer', [{ ...history[0], status: 'sent' }]);
 
     const incoming: ChatMessage = {
       id: 2,
@@ -435,7 +555,29 @@ describe('useChat IndexedDB cache integration', () => {
     act(() => {
       capturedHandlers?.onMessage?.(incoming);
     });
-    expect(mockPutCachedMessages).toHaveBeenCalledWith('npubMe', 'npub1peer', [incoming]);
+    expect(mockPutCachedMessages).toHaveBeenCalledWith('npubMe', 'npub1peer', [{ ...incoming, status: 'sent' }]);
+  });
+
+  it('writes the delivered status through to the cache on ack', () => {
+    renderHook(() => useChat('npub1peer', 42));
+
+    const incoming: ChatMessage = {
+      id: 2,
+      conversation_id: 1,
+      sender_user_id: 7,
+      body: 'b',
+      created_at: new Date().toISOString(),
+    };
+    act(() => {
+      capturedHandlers?.onMessage?.(incoming);
+    });
+    act(() => {
+      capturedHandlers?.onAck?.(2);
+    });
+
+    expect(mockPutCachedMessages).toHaveBeenLastCalledWith('npubMe', 'npub1peer', [
+      { ...incoming, status: 'delivered' },
+    ]);
   });
 
   it('skips the cache entirely when there is no logged-in npub', async () => {

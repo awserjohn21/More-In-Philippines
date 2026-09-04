@@ -123,7 +123,7 @@ export default function ClientMessages() {
 
   const activeConv = conversations.find((c) => c.peerNpub === selectedNpub) ?? null;
 
-  const { messages, status, error, sendMessage, resolvedPeerId, prepareAttachment, decryptAttachment } = useChat(
+  const { messages, status, error, sendMessage, retryMessage, resolvedPeerId, prepareAttachment, decryptAttachment } = useChat(
     selectedNpub,
     activeConv?.peerUserId ?? null,
   );
@@ -666,6 +666,66 @@ export default function ClientMessages() {
                 >
                   {formatTimestamp(msg.created_at)}
                 </Typography>
+                {msg.status === "sending" && (
+                  <Typography
+                    variant="caption"
+                    sx={{
+                      display: "block",
+                      mt: 0.25,
+                      textAlign: "right",
+                      fontStyle: "italic",
+                      color: "text.disabled",
+                      fontSize: "0.68rem",
+                    }}
+                  >
+                    Sending…
+                  </Typography>
+                )}
+                {msg.status === "failed" && (
+                  <Typography
+                    variant="caption"
+                    onClick={() => msg.clientId && retryMessage(msg.clientId)}
+                    sx={{
+                      display: "block",
+                      mt: 0.25,
+                      textAlign: "right",
+                      fontSize: "0.68rem",
+                      color: "error.main",
+                      cursor: "pointer",
+                      textDecoration: "underline",
+                    }}
+                  >
+                    Failed — tap to retry
+                  </Typography>
+                )}
+                {msg.status === "sent" && (
+                  <Typography
+                    variant="caption"
+                    sx={{
+                      display: "block",
+                      mt: 0.25,
+                      textAlign: "right",
+                      color: "text.disabled",
+                      fontSize: "0.68rem",
+                    }}
+                  >
+                    Sent
+                  </Typography>
+                )}
+                {msg.status === "delivered" && (
+                  <Typography
+                    variant="caption"
+                    sx={{
+                      display: "block",
+                      mt: 0.25,
+                      textAlign: "right",
+                      color: "text.disabled",
+                      fontSize: "0.68rem",
+                    }}
+                  >
+                    Delivered
+                  </Typography>
+                )}
               </Box>
             );
           })}

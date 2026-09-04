@@ -202,14 +202,34 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 		real.body === optimistic.body &&
 		real.attachments?.[0]?.plaintextSha256 === optimistic.attachments?.[0]?.plaintextSha256;
 
+	/**
+	 * Tags a just-arrived, real (non-optimistic) message of OURS as "sent" -- the confirmed,
+	 * relay/server-accepted state between "sending" (still in flight) and "delivered" (the peer's
+	 * client has acked it, MLS transport only). Without this a confirmed message carried no
+	 * status at all, so the UI had nothing to render for the (often long-lived) window between
+	 * a send landing and it eventually being acked. Peer-authored messages are left untouched --
+	 * sent/delivered captions only ever apply to our own bubbles -- and a message that already
+	 * carries "delivered" (loadHistory's retroactive ack scan can bake that in directly) is left
+	 * alone rather than downgraded back to "sent".
+	 */
+	const withSentStatus = useCallback(
+		(msg: ChatMessage): ChatMessage => (isFromMe(msg) && msg.status !== "delivered" ? { ...msg, status: "sent" } : msg),
+		[isFromMe],
+	);
+
 	const mergeMessage = useCallback((incoming: ChatMessage) => {
+		const finalIncoming = withSentStatus(incoming);
 		setMessages((prev) => {
-			if (prev.some((m) => m.id === incoming.id && m.status === undefined)) {
-				log(`message ${incoming.id} already present, ignoring duplicate`);
+			if (
+				prev.some(
+					(m) => m.id === finalIncoming.id && (m.status === undefined || m.status === "sent" || m.status === "delivered"),
+				)
+			) {
+				log(`message ${finalIncoming.id} already present, ignoring duplicate`);
 				return prev;
 			}
 
-			const isMine = isFromMe(incoming);
+			const isMine = isFromMe(finalIncoming);
 
 			let next = prev;
 			if (isMine) {
@@ -219,11 +239,11 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 				// reconciling here instead of treating the real arrival as a new message is what
 				// stops that from ever rendering as a duplicate.
 				const candidateIdx = prev.findIndex(
-					(m) => (m.status === "sending" || m.status === "failed") && landsOptimistic(incoming, m),
+					(m) => (m.status === "sending" || m.status === "failed") && landsOptimistic(finalIncoming, m),
 				);
 				if (candidateIdx !== -1) {
 					const candidate = prev[candidateIdx];
-					log(`incoming message ${incoming.id} reconciles optimistic entry ${candidate.clientId}`);
+					log(`incoming message ${finalIncoming.id} reconciles optimistic entry ${candidate.clientId}`);
 					if (candidate.clientId) {
 						clearTimeoutFor(candidate.clientId);
 					}
@@ -231,13 +251,13 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 				}
 			}
 
-			if (next.some((m) => m.id === incoming.id)) {
+			if (next.some((m) => m.id === finalIncoming.id)) {
 				return next;
 			}
-			log(`message ${incoming.id} merged (mine: ${isMine})`);
-			return sortMessages([...next, incoming]);
+			log(`message ${finalIncoming.id} merged (mine: ${isMine})`);
+			return sortMessages([...next, finalIncoming]);
 		});
-	}, [clearTimeoutFor, isFromMe]);
+	}, [clearTimeoutFor, isFromMe, withSentStatus]);
 
 	const retryMessage = useCallback((clientId: string) => {
 		const target = messagesRef.current.find((m) => m.clientId === clientId && m.status === "failed");
@@ -363,6 +383,10 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 			},
 			onHistory: (history) => {
 				log(`history replayed: ${history.length} message(s)`);
+				// Tagged once here (not left for the UI to infer from absence) -- see
+				// withSentStatus. A history entry already marked "delivered" (MLS's
+				// loadHistory bakes that in for acked messages) is left as-is.
+				const historyWithStatus = history.map(withSentStatus);
 				setMessages((prev) => {
 					// A replay is not a clean slate. `prev` can hold two kinds of entry this
 					// history array already accounts for or doesn't know about yet:
@@ -379,10 +403,10 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 					// does, and keep whatever `history` doesn't already account for. Each
 					// history entry claims at most one placeholder, so genuinely sending the
 					// same text twice doesn't collapse both placeholders onto one arrival.
-					const historyIds = new Set(history.map((m) => m.id));
-					const unclaimed = history.filter(isFromMe);
+					const historyIds = new Set(historyWithStatus.map((m) => m.id));
+					const unclaimed = historyWithStatus.filter(isFromMe);
 					const keep = prev.filter((m) => {
-						if (!m.status) {
+						if (!m.status || m.status === "sent" || m.status === "delivered") {
 							return !historyIds.has(m.id);
 						}
 						const landedIdx = unclaimed.findIndex((h) => landsOptimistic(h, m));
@@ -396,18 +420,34 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 						}
 						return false;
 					});
-					return sortMessages([...history, ...keep]);
+					return sortMessages([...historyWithStatus, ...keep]);
 				});
 				if (npub) {
-					void putCachedMessages(npub, peerNpub, history);
+					void putCachedMessages(npub, peerNpub, historyWithStatus);
 				}
 			},
 			onMessage: (msg) => {
 				log(`message received (id ${msg.id})`);
 				mergeMessage(msg);
 				if (npub) {
-					void putCachedMessages(npub, peerNpub, [msg]);
+					void putCachedMessages(npub, peerNpub, [withSentStatus(msg)]);
 				}
+			},
+			onAck: (id) => {
+				log(`message ${id} acknowledged as delivered`);
+				setMessages((prev) => {
+					const idx = prev.findIndex((m) => m.id === id && m.status !== "delivered");
+					if (idx === -1) {
+						// Not present yet, or already delivered -- no-op either way; there is
+						// nothing to retry from here (see the module's onAck race note).
+						return prev;
+					}
+					const updated: ChatMessage = { ...prev[idx], status: "delivered" };
+					if (npub) {
+						void putCachedMessages(npub, peerNpub, [updated]);
+					}
+					return prev.map((m, i) => (i === idx ? updated : m));
+				});
 			},
 			onError: (code) => {
 				log(`socket error: ${code}`);

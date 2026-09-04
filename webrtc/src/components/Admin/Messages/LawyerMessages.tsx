@@ -735,6 +735,34 @@ export default function LawyerMessages() {
                         Failed — tap to retry
                       </Typography>
                     )}
+                    {msg.status === "sent" && (
+                      <Typography
+                        variant="caption"
+                        sx={{
+                          display: "block",
+                          mt: 0.25,
+                          textAlign: "right",
+                          color: "text.disabled",
+                          fontSize: "0.68rem",
+                        }}
+                      >
+                        Sent
+                      </Typography>
+                    )}
+                    {msg.status === "delivered" && (
+                      <Typography
+                        variant="caption"
+                        sx={{
+                          display: "block",
+                          mt: 0.25,
+                          textAlign: "right",
+                          color: "text.disabled",
+                          fontSize: "0.68rem",
+                        }}
+                      >
+                        Delivered
+                      </Typography>
+                    )}
                   </Box>
                 </Box>
               </Box>
