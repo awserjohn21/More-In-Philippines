@@ -6,9 +6,18 @@ import { openDB, deleteDB, type IDBPDatabase } from "idb";
  * npub (name includes the npub), so "cleared on logout" and cross-user
  * isolation on a shared device are both just "delete this database."
  *
- * Unlike `chatCache.ts` (many rows, one per message), this is a single blob:
- * the whole MLS engine's state is one exported snapshot, overwritten on every
- * save. There's no history to keep — only the latest snapshot matters.
+ * Unlike `chatCache.ts` (many rows, one per message), the snapshot is a single
+ * blob: the whole MLS engine's state is one exported snapshot, overwritten on
+ * every save. There's no history to keep — only the latest snapshot matters.
+ *
+ * The same store also holds one small pointer per peer — "which MLS group is
+ * the live conversation with this peer" — under a separate key prefix. It
+ * lives here rather than in its own database precisely so it can never drift
+ * out of sync with the snapshot it describes: both are written to the same
+ * per-npub database and both vanish together when logout deletes it. (Adding
+ * a second object store would mean bumping `DB_VERSION`, which is baked into
+ * the database *name* below, i.e. discarding every existing user's MLS state
+ * on upgrade.)
  *
  * Every export feature-detects `indexedDB` and never throws: the cache is a
  * nice-to-have, so any failure (quota, private-mode, missing API in a test
@@ -19,6 +28,12 @@ import { openDB, deleteDB, type IDBPDatabase } from "idb";
 const DB_VERSION = 1;
 const STORE_NAME = "snapshot";
 const RECORD_KEY = "current";
+/**
+ * Key prefix for the per-peer active-group pointer. Namespaced so it can
+ * never collide with {@link RECORD_KEY}, and keyed by the peer's hex pubkey
+ * (not npub) to match what `MlsChatSocket` works in internally.
+ */
+const ACTIVE_GROUP_KEY_PREFIX = "active-group:";
 
 const canUseIndexedDB = () => typeof indexedDB !== "undefined";
 
@@ -57,6 +72,53 @@ export async function putCachedMlsSnapshot(npub: string, snapshotHex: string): P
     db.close();
   } catch {
     // Cache write failures are non-fatal; the in-memory engine still works.
+  }
+}
+
+/**
+ * The MLS group id last resolved as the live conversation with `peerPubkeyHex`,
+ * or null if there isn't one / the cache is unavailable.
+ *
+ * Why this is persisted at all: once a peer has ever logged back in with wiped
+ * local state, they create a brand-new group with us and abandon the old one —
+ * and the abandoned group stays in our own engine forever, with the exact same
+ * two members. `session.getGroups()` cannot distinguish them: its order comes
+ * from an LRU cache that a snapshot round-trip rebuilds from a `HashMap`
+ * (`mls-wasm/src/storage/snapshot.rs`), so it is effectively arbitrary after a
+ * reload. Picking the wrong one leaves a chat that looks connected while
+ * incoming messages route to no listener and outgoing ones go to a group the
+ * peer isn't reading. This pointer records the decision that was actually made,
+ * so a reload resumes the same group instead of re-rolling the dice.
+ */
+export async function getCachedActiveGroupId(npub: string, peerPubkeyHex: string): Promise<string | null> {
+  if (!canUseIndexedDB()) {
+    return null;
+  }
+  try {
+    const db = await openCacheDb(npub);
+    const value = await db.get(STORE_NAME, `${ACTIVE_GROUP_KEY_PREFIX}${peerPubkeyHex}`);
+    db.close();
+    return typeof value === "string" && value.length > 0 ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Record which MLS group is the live conversation with `peerPubkeyHex`. */
+export async function putCachedActiveGroupId(
+  npub: string,
+  peerPubkeyHex: string,
+  mlsGroupId: string,
+): Promise<void> {
+  if (!canUseIndexedDB() || mlsGroupId.length === 0) {
+    return;
+  }
+  try {
+    const db = await openCacheDb(npub);
+    await db.put(STORE_NAME, mlsGroupId, `${ACTIVE_GROUP_KEY_PREFIX}${peerPubkeyHex}`);
+    db.close();
+  } catch {
+    // Cache write failures are non-fatal; this session already knows its group.
   }
 }
 

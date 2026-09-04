@@ -38,7 +38,7 @@ export interface SharedInbox {
   /** Register interest in "a new group was joined via welcome". Every registered
    * listener is notified for every welcome — since the underlying join only
    * ever runs once regardless of listener count, callers must check group
-   * membership themselves (mirroring `findExistingGroupWithPeer`) to decide
+   * membership themselves (mirroring `candidateGroupsWithPeer`) to decide
    * whether a given welcome is actually theirs. Returns an unregister fn. */
   registerWelcomeListener(handlers: WelcomeListenerHandlers): () => void;
   /** Re-scan the engine's groups and (re)build the nostrGroupId→mlsGroupId map
