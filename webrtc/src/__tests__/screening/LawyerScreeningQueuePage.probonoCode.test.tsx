@@ -62,7 +62,7 @@ function noCodeError() {
     response: {
       status: 409,
       data: {
-        error: "You have no pro-bono codes left for this month.",
+        error: "Generate a pro bono code for this month before approving requests.",
         code: "NO_PROBONO_CODE_AVAILABLE",
         details: {},
       },
@@ -125,11 +125,11 @@ describe("LawyerScreeningQueuePage — exhausted pro-bono codes", () => {
     // The server's own sentence, not one invented here — it is the only place that knows
     // how the lawyer's quota is phrased.
     expect(
-      await screen.findByText(/You have no pro-bono codes left for this month\./),
+      await screen.findByText(/Generate a pro bono code for this month before approving requests\./),
     ).toBeInTheDocument();
     expect(screen.getByText(/The request is still pending/)).toBeInTheDocument();
     expect(mockedAlert).toHaveBeenCalledWith(
-      "You have no pro-bono codes left for this month.",
+      "Generate a pro bono code for this month before approving requests.",
       "warning",
     );
   });

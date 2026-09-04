@@ -37,6 +37,7 @@ import {
   updateScreeningDecision,
 } from "./screeningApi";
 import { getAiDisplay, getAiDisplayCompact } from "./aiClassificationDisplay";
+import SubmittedFormDialog from "./SubmittedFormDialog";
 import { buildQueue, QueueRow } from "./queueRows";
 import { ScreeningStatus } from "./types";
 
@@ -171,6 +172,9 @@ export default function LawyerScreeningQueuePage() {
   const [codeShortage, setCodeShortage] = useState<string | null>(null);
   const [processingKey, setProcessingKey] = useState<string | null>(null);
   const [openingKey, setOpeningKey] = useState<string | null>(null);
+  // The row whose application form is open for reading. Held by key, not by value, so a
+  // refresh behind the dialog shows the reloaded row instead of a stale copy of it.
+  const [formKey, setFormKey] = useState<string | null>(null);
   const [activeFilter, setActiveFilter] = useState<QueueFilter>("pending");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [notesByKey, setNotesByKey] = useState<Record<string, string>>({});
@@ -367,6 +371,13 @@ export default function LawyerScreeningQueuePage() {
       setProcessingKey(null);
     }
   };
+
+  // Resolved from `items` rather than `filteredItems`: switching the status filter while the
+  // dialog is open must not yank the form out from under the reviewer reading it.
+  const formRow = useMemo(
+    () => items.find((item) => item.key === formKey) ?? null,
+    [items, formKey],
+  );
 
   const counts = useMemo(() => {
     return {
@@ -566,6 +577,17 @@ export default function LawyerScreeningQueuePage() {
                 opening={isOpening}
                 onOpen={openDocument}
               />
+              {row.hasForm && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={() => setFormKey(row.key)}
+                  disabled={isProcessing}
+                  aria-label={`View application form for request #${row.id}`}
+                >
+                  Form
+                </Button>
+              )}
               {row.status === "pending" ? (
                 <>
                   <Button
@@ -719,7 +741,10 @@ export default function LawyerScreeningQueuePage() {
             </Button>
           }
         >
-          {codeShortage} The request is still pending — generate a code, then approve it again.
+          {/* The server's own sentence already says to generate a code (see
+              `update_screening_decision`), so this adds only what it cannot know: that nothing
+              was recorded and the row is still waiting. */}
+          {codeShortage} The request is still pending.
         </Alert>
       )}
 
@@ -834,6 +859,18 @@ export default function LawyerScreeningQueuePage() {
                           opening={isOpening}
                           onOpen={openDocument}
                         />
+                        {item.hasForm && (
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            onClick={() => setFormKey(item.key)}
+                            disabled={isProcessing}
+                            aria-label={`View application form for request #${item.id}`}
+                            fullWidth
+                          >
+                            View application form
+                          </Button>
+                        )}
                         {item.status === "pending" ? (
                           <>
                             <Button
@@ -926,6 +963,14 @@ export default function LawyerScreeningQueuePage() {
           No requests found for this filter.
         </Alert>
       )}
+
+      <SubmittedFormDialog
+        row={formRow}
+        applicant={formRow ? applicantLabel(formRow, namesByNpub) : "—"}
+        open={formRow !== null}
+        onClose={() => setFormKey(null)}
+        onOpenDocument={openDocument}
+      />
     </Container>
   );
 }

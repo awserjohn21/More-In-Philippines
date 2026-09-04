@@ -31,6 +31,12 @@ export interface QueueRow {
    * `kind` column that could disagree with the data it describes.
    */
   hasForm: boolean;
+  /**
+   * The form's contents, carried through unread. A reviewer cannot verify an application they
+   * cannot see, so the row keeps the whole blob rather than just the `hasForm` flag derived
+   * from it; `unknown` because the shape is the submission flow's to define and change.
+   */
+  formData: unknown;
   /** One key for a submission, up to two for a legacy approval. */
   documentKeys: string[];
   aiLabel: string | null;
@@ -72,6 +78,7 @@ export function submissionRow(item: ScreeningSubmission): QueueRow {
     clientNpub: item.client_npub ?? null,
     // Presence, not truthiness: `{}` is a form the client submitted, `null`/absent is not.
     hasForm: item.form_data !== null && item.form_data !== undefined,
+    formData: item.form_data ?? null,
     documentKeys: item.certificate_key ? [item.certificate_key] : [],
     aiLabel: item.classification_label ?? null,
     aiConfidence: item.classification_confidence ?? null,
@@ -91,6 +98,8 @@ export function legacyRow(item: LegacyApproval): QueueRow {
     clientId: null,
     clientNpub: null,
     hasForm: false,
+    // `approval` predates the form entirely — it holds two loose documents and nothing else.
+    formData: null,
     documentKeys: [item.document1, item.document2].filter(
       (key): key is string => typeof key === "string" && key.length > 0,
     ),
