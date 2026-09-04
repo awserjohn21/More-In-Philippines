@@ -1,0 +1,67 @@
+import { useState } from 'react';
+import {
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogActions,
+  Button,
+  Typography,
+} from '@mui/material';
+import api, { extractApiError } from '../../Utils/apiClient';
+import { showAlert } from '../../Utils/AlertContext';
+
+/**
+ * Client-owned booking cancellation confirmation. Mirrors the confirm-dialog pattern
+ * already used for the lawyer's own event-cancellation flow (LawyerCalendar.tsx's
+ * handleConfirmDelete) — same "are you sure" + destructive-styled confirm button shape,
+ * built with MUI Dialog since every other client-facing surface here already is.
+ */
+export default function CancelBookingDialog({
+  open,
+  onClose,
+  slotId,
+  onCancelled,
+}: {
+  open: boolean;
+  onClose: () => void;
+  slotId: number;
+  onCancelled: () => void;
+}) {
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleConfirm = async () => {
+    setSubmitting(true);
+    try {
+      const { data } = await api.post(`/db_api/booking/${slotId}/cancel`);
+      if (data?.refund_pending) {
+        showAlert('Booking cancelled. A refund is being processed.', 'success');
+      } else {
+        showAlert('Booking cancelled.', 'success');
+      }
+      onCancelled();
+      onClose();
+    } catch (err) {
+      showAlert(extractApiError(err), 'danger');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
+      <DialogTitle>Cancel this booking?</DialogTitle>
+      <DialogContent>
+        <Typography variant="body2" color="text.secondary">
+          This cancels your consultation outright. If you already paid, a refund will be
+          processed once cancelled — pro-bono bookings have nothing to refund.
+        </Typography>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>Keep booking</Button>
+        <Button variant="contained" color="error" disabled={submitting} onClick={handleConfirm}>
+          Cancel booking
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}

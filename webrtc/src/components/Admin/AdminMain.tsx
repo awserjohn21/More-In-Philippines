@@ -12,6 +12,7 @@ import { showAlert } from "../Utils/AlertContext"
 import { AccentCard, StatusChip } from "../Utils/LawyerPrimitives"
 import JoinSessionPreview, { readAlwaysShowPreference } from "../Video/JoinSessionPreview"
 import BookingActionButtons from "./Calendar/BookingActionButtons"
+import RescheduleActionButtons from "./Calendar/RescheduleActionButtons"
 
 const MAX_USERS = 5;
 
@@ -24,6 +25,18 @@ interface LawyerBooking {
   status: string;
   reason: string | null;
   attorney_confirmed: boolean;
+}
+
+interface RescheduleRequest {
+  id: number;
+  slot_id: number;
+  client_id: number | null;
+  client_npub: string | null;
+  current_start_time: string;
+  current_end_time: string;
+  requested_start_time: string;
+  requested_end_time: string;
+  reason: string | null;
 }
 
 function fmtDateTime(dt: string): string {
@@ -49,6 +62,7 @@ const AdminMain = () => {
     const [now, setNow] = useState(() => new Date())
     const [requests, setRequests] = useState<LawyerBooking[]>([])
     const [requestsLoading, setRequestsLoading] = useState(true)
+    const [rescheduleRequests, setRescheduleRequests] = useState<RescheduleRequest[]>([])
     const [clientNames, setClientNames] = useState<Record<number, string>>({})
     // Set by handleCriticalFetchError but not rendered: the Phase D Home-tab rebuild
     // replaced the inline error banner main used to show. Kept so the handler's
@@ -114,8 +128,28 @@ const AdminMain = () => {
                 if (mounted) setRequestsLoading(false)
             }
         }
+        const fetchRescheduleRequests = async () => {
+            try {
+                const { data: list } = await api.get<RescheduleRequest[]>('/db_api/lawyer_bookings/reschedule_requests')
+                if (mounted) setRescheduleRequests(Array.isArray(list) ? list : [])
+                for (const r of Array.isArray(list) ? list : []) {
+                    if (r.client_id != null && r.client_npub) {
+                        fetchMetadata(convertToHex(r.client_npub) as string)
+                            .then((meta: any) => {
+                                const clientName = meta?.display_name || meta?.name || r.client_npub
+                                if (mounted) setClientNames((prev) => ({ ...prev, [r.client_id as number]: clientName }))
+                            })
+                            .catch(() => {})
+                    }
+                }
+            } catch (err) {
+                console.warn("Could not fetch reschedule requests", err)
+            }
+        }
+
         fetchRequests()
-        const interval = setInterval(fetchRequests, 30000)
+        fetchRescheduleRequests()
+        const interval = setInterval(() => { fetchRequests(); fetchRescheduleRequests() }, 30000)
 
         const fetchUser = async () => {
             try {
@@ -405,6 +439,46 @@ const AdminMain = () => {
                                             </CardContent>
                                         </AccentCard>
                                     ))}
+                                </Box>
+                            )}
+
+                            {rescheduleRequests.length > 0 && (
+                                <Box sx={{ mt: 3 }}>
+                                    <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mb: 1.75 }}>
+                                        <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.3rem", fontWeight: 500 }}>Reschedule requests</Typography>
+                                        <Box sx={{ flex: 1, height: "1px", bgcolor: "divider" }} />
+                                        <Typography variant="caption" color="text.disabled">{rescheduleRequests.length}</Typography>
+                                    </Box>
+                                    <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+                                        {rescheduleRequests.map((r) => (
+                                            <AccentCard key={r.id} accentPosition="left">
+                                                <CardContent>
+                                                    {r.client_id != null && clientNames[r.client_id] && (
+                                                        <Typography variant="body2" sx={{ fontWeight: 700, mb: 0.25 }}>
+                                                            {clientNames[r.client_id]}
+                                                        </Typography>
+                                                    )}
+                                                    <Typography variant="caption" color="text.secondary">Current time</Typography>
+                                                    <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>
+                                                        {fmtDateTime(r.current_start_time)} → {fmtDateTime(r.current_end_time)}
+                                                    </Typography>
+                                                    <Typography variant="caption" color="text.secondary">Requested time</Typography>
+                                                    <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                                                        {fmtDateTime(r.requested_start_time)} → {fmtDateTime(r.requested_end_time)}
+                                                    </Typography>
+                                                    {r.reason && (
+                                                        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>{r.reason}</Typography>
+                                                    )}
+                                                    <Box sx={{ mt: 1.25 }}>
+                                                        <RescheduleActionButtons
+                                                            requestId={r.id}
+                                                            onActed={() => setRescheduleRequests((prev) => prev.filter((x) => x.id !== r.id))}
+                                                        />
+                                                    </Box>
+                                                </CardContent>
+                                            </AccentCard>
+                                        ))}
+                                    </Box>
                                 </Box>
                             )}
                         </Box>

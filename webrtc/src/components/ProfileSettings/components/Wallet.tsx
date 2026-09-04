@@ -133,6 +133,13 @@ export default function WalletSettings({
           nwc_connection: trimmedNwc || undefined,
           bolt12_offer: bolt12Offer.trim() || undefined,
         });
+      } else {
+        // Clients aren't allowed on the lawyer-only payment_settings endpoint, but still
+        // need their lud16 persisted to the DB (not just Nostr) — it's the refund
+        // destination for a cancelled paid booking (see services::refunds on the backend).
+        await api.patch("/db_api/user/lightning_contact", {
+          lightning_contact: address,
+        });
       }
 
       showAlert("Wallet settings saved!", "success");

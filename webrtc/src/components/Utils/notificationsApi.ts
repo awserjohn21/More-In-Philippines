@@ -15,6 +15,11 @@ export const NOTIFICATION_TYPES = [
   'manual_verified',
   'manual_rejected',
   'onchain_success',
+  'reschedule_requested',
+  'reschedule_accepted',
+  'reschedule_declined',
+  'booking_cancelled',
+  'refund_pending',
 ] as const;
 
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];

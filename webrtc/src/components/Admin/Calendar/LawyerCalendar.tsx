@@ -109,11 +109,14 @@ const LawyerCalendar: React.FC = () => {
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleteTargetId, setDeleteTargetId] = useState<number | null>(null);
 
-  /** Fetches unavailable slots from API and Nostr, merges and sets events. */
+  /** Fetches unavailable slots from API and Nostr, merges and sets events. `showSpinner`
+   *  is false for the background 30s poll below, so an accepted reschedule (which moves a
+   *  booking's start_time/end_time server-side) shows up here without a manual reload,
+   *  without flashing the loading skeleton every poll. */
   useEffect(() => {
-    const fetchAllCalendarEvents = async () => {
+    const fetchAllCalendarEvents = async (showSpinner = true) => {
       try {
-        setLoading(true);
+        if (showSpinner) setLoading(true);
 
         // Derive npub from localStorage-backed accountInfo (survives page refresh)
         const accountInfo = getNamespacedAccountInfo('lawyer');
@@ -177,14 +180,18 @@ const LawyerCalendar: React.FC = () => {
 
       } catch (error) {
         console.error('Error fetching calendar events:', error);
-        showAlert('Could not load your calendar. Please refresh to try again.', 'warning');
-        setEvents([]);
+        if (showSpinner) {
+          showAlert('Could not load your calendar. Please refresh to try again.', 'warning');
+          setEvents([]);
+        }
       } finally {
-        setLoading(false);
+        if (showSpinner) setLoading(false);
       }
     };
 
     fetchAllCalendarEvents();
+    const interval = setInterval(() => fetchAllCalendarEvents(false), 30000);
+    return () => clearInterval(interval);
   }, []);
 
   // Convert 12-hour format to 24-hour format

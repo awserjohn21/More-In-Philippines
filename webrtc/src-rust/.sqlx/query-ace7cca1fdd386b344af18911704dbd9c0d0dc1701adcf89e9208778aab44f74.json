@@ -1,0 +1,47 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.slot_id, r.requested_start_time, r.requested_end_time, s.client_id, s.lawyer_id\n         FROM public.booking_reschedule_requests r\n         JOIN public.lawyer_time_slots s ON s.id = r.slot_id\n         WHERE r.id = $1 AND s.lawyer_id = $2 AND r.status = 'pending' AND s.start_time > now()\n         FOR UPDATE OF r",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "slot_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "requested_start_time",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 2,
+        "name": "requested_end_time",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 3,
+        "name": "client_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 4,
+        "name": "lawyer_id",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "ace7cca1fdd386b344af18911704dbd9c0d0dc1701adcf89e9208778aab44f74"
+}

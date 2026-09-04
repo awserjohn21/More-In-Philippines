@@ -1,5 +1,6 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
+use sqlx::types::Json;
 
 /// Information about a chat or conference room.
 #[derive(Serialize, Deserialize)]
@@ -128,6 +129,11 @@ pub struct ClientBookingWithLawyerNpub {
     /// Whether the lawyer has confirmed this booking. False for the
     /// lud16_manual_confirm tier until the lawyer reviews the payment proof.
     pub attorney_confirmed: bool,
+    /// A pending reschedule request against this booking, if any. `None` means either no
+    /// request exists or it was already decided (accepted/declined/withdrawn).
+    pub pending_reschedule: Option<Json<PendingReschedulePreview>>,
+    /// An open (non-cancelled) refund record against this booking, if any.
+    pub pending_refund: Option<Json<PendingRefundPreview>>,
 }
 
 /// Wrapper for a lawyer's Nostr public key.
@@ -248,6 +254,17 @@ pub struct TaskStatusUpdateRequest {
     pub task_status: String,
 }
 
+/// Body for `PATCH /db_api/user/lightning_contact` — any authenticated user (not just
+/// lawyers) setting their own lud16 address. Distinct from `UpdatePaymentSettingsRequest`,
+/// which is lawyer-only and also carries the fee/BTCPay/NWC fields a client has no use for.
+/// This exists so refunds have a destination: a cancelled paid booking is refunded to the
+/// CLIENT's own lightning address, which nothing wrote to the DB before this.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct UpdateLightningContactRequest {
+    /// Empty string clears it.
+    pub lightning_contact: String,
+}
+
 /// Data for a lawyer updating their own Lightning payment settings.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct UpdatePaymentSettingsRequest {
@@ -310,6 +327,13 @@ pub struct NewBookedSlot {
     /// `None` only for the no-invoice pro-bono path, which always lands `attorney_confirmed = false`.
     #[serde(default)]
     pub invoice_id: Option<i32>,
+    /// Paid `btcpay_onchain_payments` row backing this booking, for the on-chain payment
+    /// path. Mirrors `invoice_id`'s validation contract (row must exist, belong to this
+    /// lawyer and this caller) but points at the separate on-chain table, since on-chain
+    /// payments were never linked to `invoices`. `None` for every other path (Lightning,
+    /// pro-bono, manual proof).
+    #[serde(default)]
+    pub onchain_payment_id: Option<i32>,
 }
 
 /// Optional payload for a lawyer declining a booking.
@@ -343,6 +367,36 @@ pub struct RequestApproval {
     pub created_at: Option<NaiveDate>,
     /// Date when the request status was last updated.
     pub updated_at: Option<NaiveDate>,
+}
+
+/// Body for `POST /db_api/booking/{slot_id}/reschedule` — a client proposing a new time
+/// for their existing booking. Mirrors `UpdateSlotRequest`'s shape; unlike that struct,
+/// both times are required here since a reschedule always names a full new slot rather
+/// than patching individual fields.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RescheduleSlotRequest {
+    pub start_time: DateTime<Utc>,
+    pub end_time: DateTime<Utc>,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+/// A lightweight preview of a booking's open reschedule/refund state, embedded in
+/// `get_my_client_bookings`'s response so "My Consultations" can show a "Reschedule
+/// requested" / "Refund pending" chip without a second round trip.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PendingReschedulePreview {
+    pub id: i64,
+    pub requested_start_time: DateTime<Utc>,
+    pub requested_end_time: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PendingRefundPreview {
+    pub id: i64,
+    pub status: String,
+    pub amount_sats: i64,
+    pub original_rail: String,
 }
 
 /// Payload for storing pro bono documentation.

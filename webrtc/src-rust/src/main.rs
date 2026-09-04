@@ -83,9 +83,13 @@ use crate::components::api::screening::{
     check_pro_bono_availability, create_screening_submission, list_screening_submissions,
     update_screening_decision,
 };
+use crate::components::database::booking_reschedule::{
+    accept_reschedule, cancel_booking_as_client, decline_reschedule, list_reschedule_requests,
+    request_reschedule, withdraw_reschedule,
+};
 use crate::components::database::database_admin::{
     approve_request, fetch_approvals, get_data, get_user_info, get_user_room, reject_request,
-    update_payment_settings, update_practice_areas,
+    update_lightning_contact, update_payment_settings, update_practice_areas,
 };
 use crate::components::database::database_query::{
     add_booked_slot, add_unavailable_slot, assign_task, cancel_unavailable_slot, confirm_booking,
@@ -956,6 +960,15 @@ async fn main() -> std::io::Result<()> {
                                 web::scope("/lawyer_bookings")
                                     .wrap(from_fn(require_approved_lawyer_role))
                                     .route("", web::get().to(get_my_bookings))
+                                    // Literal segment registered before "/{id}" -- actix
+                                    // matches static path segments over dynamic ones within a
+                                    // scope, but doing so explicitly avoids ever depending on
+                                    // that (see main.rs's own caveat on GET/POST-same-path
+                                    // ordering above).
+                                    .route(
+                                        "/reschedule_requests",
+                                        web::get().to(list_reschedule_requests),
+                                    )
                                     .route("/{id}", web::get().to(get_booking_by_id)),
                             )
                             .service(
@@ -968,6 +981,31 @@ async fn main() -> std::io::Result<()> {
                                     .wrap(from_fn(require_approved_lawyer_role))
                                     .route("", web::post().to(decline_booking)),
                             )
+                            // Reschedule/cancel: client requests a new time for their own
+                            // booking (does NOT move it), can withdraw that request, and can
+                            // cancel outright. Both check ownership via client_id in the WHERE,
+                            // not via a role guard, matching add_booked_slot's pattern above.
+                            .service(
+                                web::resource("/booking/{slot_id}/reschedule")
+                                    .route(web::post().to(request_reschedule))
+                                    .route(web::delete().to(withdraw_reschedule)),
+                            )
+                            .route(
+                                "/booking/{slot_id}/cancel",
+                                web::post().to(cancel_booking_as_client),
+                            )
+                            // Lawyer's accept/decline for a pending reschedule request (list
+                            // above lives on /lawyer_bookings/reschedule_requests).
+                            .service(
+                                web::scope("/reschedule_request/{id}/accept")
+                                    .wrap(from_fn(require_approved_lawyer_role))
+                                    .route("", web::post().to(accept_reschedule)),
+                            )
+                            .service(
+                                web::scope("/reschedule_request/{id}/decline")
+                                    .wrap(from_fn(require_approved_lawyer_role))
+                                    .route("", web::post().to(decline_reschedule)),
+                            )
                             .route(
                                 "/get_my_bookings/{lawyer_id}",
                                 web::get().to(get_user_bookings_from_a_lawyer),
@@ -978,6 +1016,13 @@ async fn main() -> std::io::Result<()> {
                             // since that route is scoped to a single lawyer.
                             .route("/my_client_bookings", web::get().to(get_my_client_bookings))
                             .route("/user", web::get().to(get_user_info))
+                            // Any authenticated user's own lud16 (unlike payment_settings
+                            // below, not lawyer-gated) — needed so a client has a refund
+                            // destination for a cancelled paid booking.
+                            .route(
+                                "/user/lightning_contact",
+                                web::patch().to(update_lightning_contact),
+                            )
                             // The lawyer's own Lightning/BTCPay payout settings. The
                             // handler existed and was owner-scoped, but was never
                             // registered — so Wallet.tsx's PATCH 404'd, users

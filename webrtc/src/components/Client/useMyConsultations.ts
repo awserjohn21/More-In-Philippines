@@ -15,7 +15,11 @@ interface ClientBooking {
   status: string;
   reason: string | null;
   attorney_confirmed: boolean;
+  pending_reschedule: { id: number; requested_start_time: string; requested_end_time: string } | null;
+  pending_refund: { id: number; status: string; amount_sats: number; original_rail: string } | null;
 }
+
+const POLL_MS = 30_000;
 
 const RELAYS = [
   "wss://relay.damus.io",
@@ -56,6 +60,7 @@ function toConsultation(b: ClientBooking, now: Date): Consultation {
   const end = new Date(b.end_time);
   return {
     id: String(b.id),
+    slotId: b.id,
     lawyerId: String(b.lawyer_id),
     // Placeholder until Nostr enrichment resolves — never left as a raw npub if a
     // display name is available, but never fabricated if one isn't.
@@ -65,11 +70,29 @@ function toConsultation(b: ClientBooking, now: Date): Consultation {
     duration: Math.max(0, Math.round((end.getTime() - start.getTime()) / 60000)),
     // Awaiting-lawyer-review bookings stay flagged even past their scheduled time —
     // a silently-expired unconfirmed booking should still read as "needs attention,"
-    // not roll into "completed" and disappear from view.
-    status: b.attorney_confirmed ? classifyStatus(start, end, now) : 'pending_verification',
+    // not roll into "completed" and disappear from view. A cancelled booking is its
+    // own terminal state regardless of confirmation or timing.
+    status: b.status === 'cancelled'
+      ? 'cancelled'
+      : b.attorney_confirmed ? classifyStatus(start, end, now) : 'pending_verification',
     // No `matter` field exists on the real booking model (NewBookedSlot carries no
     // subject/notes at booking time) — left undefined rather than fabricated.
     room: String(b.lawyer_id),
+    pendingReschedule: b.pending_reschedule
+      ? {
+          id: b.pending_reschedule.id,
+          requestedStartTime: b.pending_reschedule.requested_start_time,
+          requestedEndTime: b.pending_reschedule.requested_end_time,
+        }
+      : undefined,
+    pendingRefund: b.pending_refund
+      ? {
+          id: b.pending_refund.id,
+          status: b.pending_refund.status,
+          amountSats: b.pending_refund.amount_sats,
+          originalRail: b.pending_refund.original_rail,
+        }
+      : undefined,
   };
 }
 
@@ -87,22 +110,32 @@ export function useMyConsultations() {
 
   useEffect(() => {
     let cancelled = false;
+    // Cache resolved lawyer names by npub across polls, so a background refetch
+    // doesn't destructively reset a name that already resolved back to the
+    // shortened-npub placeholder while a fresh relay lookup is in flight.
+    const resolvedNames = new Map<string, string>();
 
-    const fetchBookings = async () => {
-      setLoading(true);
+    const fetchBookings = async (showSpinner: boolean) => {
+      if (showSpinner) setLoading(true);
       setError(null);
       try {
         const { data } = await api.get<ClientBooking[]>('/db_api/my_client_bookings');
         if (cancelled) return;
         const now = new Date();
-        setConsultations(data.map((b) => toConsultation(b, now)));
+        setConsultations(
+          data.map((b) => {
+            const c = toConsultation(b, now);
+            const cached = b.lawyer_npub ? resolvedNames.get(b.lawyer_npub) : undefined;
+            return cached ? { ...c, lawyerName: cached } : c;
+          })
+        );
 
         // Enrich lawyer names from Nostr kind-0 metadata, same relay list/pattern
         // lawyers.tsx uses. Best-effort: a lawyer whose profile never resolves keeps
         // the shortened-npub placeholder rather than blocking the page.
         const authors = data
           .map((b) => {
-            if (!b.lawyer_npub) return null;
+            if (!b.lawyer_npub || resolvedNames.has(b.lawyer_npub)) return null;
             try {
               const { type, data: pk } = nip19.decode(b.lawyer_npub);
               return type === 'npub' ? { lawyerId: b.lawyer_id, pk: pk as string } : null;
@@ -128,6 +161,8 @@ export function useMyConsultations() {
                 if (!name?.trim()) return;
                 const match = authors.find((a) => a.pk === ev.pubkey);
                 if (!match) return;
+                const npub = data.find((b) => b.lawyer_id === match.lawyerId)?.lawyer_npub;
+                if (npub) resolvedNames.set(npub, name.trim());
                 setConsultations((prev) =>
                   prev.map((c) =>
                     c.lawyerId === String(match.lawyerId) ? { ...c, lawyerName: name.trim() } : c
@@ -142,13 +177,21 @@ export function useMyConsultations() {
       } catch {
         if (!cancelled) setError('Could not load your consultations. Please refresh to try again.');
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled && showSpinner) setLoading(false);
       }
     };
 
-    fetchBookings();
-    return () => { cancelled = true; };
+    fetchBookings(true);
+    const interval = setInterval(() => fetchBookings(false), POLL_MS);
+    return () => { cancelled = true; clearInterval(interval); };
   }, []);
 
-  return { consultations, loading, error };
+  const refetch = () => {
+    api.get<ClientBooking[]>('/db_api/my_client_bookings').then(({ data }) => {
+      const now = new Date();
+      setConsultations(data.map((b) => toConsultation(b, now)));
+    }).catch(() => { /* best-effort refetch after an action; polling will retry */ });
+  };
+
+  return { consultations, loading, error, refetch };
 }

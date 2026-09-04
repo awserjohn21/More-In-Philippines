@@ -229,16 +229,48 @@ describe('Client home dashboard', () => {
     expect(within(ribbon).getByRole('button', { name: 'Join now' })).toBeInTheDocument();
   });
 
-  // Regression test: the "My Consultations" strip previews what's coming up,
-  // not history — a completed seed consultation (added for the Bookings page's
-  // stat tiles) briefly leaked into this strip unfiltered before being fixed.
+  // Regression test: the "My Consultations" strip previews what's coming up, not
+  // history — a completed booking must not leak into this strip unfiltered. Uses real
+  // /db_api/my_client_bookings data (the strip no longer renders any mock/sample rows).
   it('excludes completed consultations from the "My Consultations" preview strip', async () => {
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/db_api/user') {
+        return Promise.resolve({ data: { user: { npub: 'npub1client', display_name: 'Alice' } } });
+      }
+      if (url === '/db_api/lawyers') {
+        return Promise.resolve({ data: FIXTURE_LAWYERS.map(l => ({ id: l.id, npub: l.npub })) });
+      }
+      if (url === '/db_api/my_client_bookings') {
+        const now = Date.now();
+        return Promise.resolve({
+          data: [
+            {
+              id: 1, lawyer_id: 1, lawyer_npub: 'npub1sarah',
+              start_time: new Date(now + 2 * 86_400_000).toISOString(),
+              end_time: new Date(now + 2 * 86_400_000 + 45 * 60_000).toISOString(),
+              status: 'booked', reason: null, attorney_confirmed: true,
+              pending_reschedule: null, pending_refund: null,
+            },
+            {
+              id: 2, lawyer_id: 2, lawyer_npub: 'npub1james',
+              start_time: new Date(now - 5 * 86_400_000).toISOString(),
+              end_time: new Date(now - 5 * 86_400_000 + 45 * 60_000).toISOString(),
+              status: 'booked', reason: null, attorney_confirmed: true,
+              pending_reschedule: null, pending_refund: null,
+            },
+          ],
+        });
+      }
+      return Promise.reject(new Error(`unexpected url: ${url}`));
+    });
+
     renderHome();
 
     const strip = await screen.findByTestId('my-consultations-strip');
-    expect(within(strip).getByText('Sarah Martinez')).toBeInTheDocument();
-    expect(within(strip).getByText('Michelle Williams')).toBeInTheDocument();
-    expect(within(strip).queryByText('James Chen')).not.toBeInTheDocument();
+    // Upcoming booking (2 days out) stays in the strip...
+    expect(within(strip).getByText('npub1sar…sarah')).toBeInTheDocument();
+    // ...but the completed one (5 days in the past) does not.
+    expect(within(strip).queryByText('npub1jam…james')).not.toBeInTheDocument();
   });
 
   describe('roster session cache', () => {

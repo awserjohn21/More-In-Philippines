@@ -1,4 +1,5 @@
 use actix_web::{web, HttpRequest, HttpResponse, Responder};
+use sqlx::types::Json;
 
 use crate::components::authentication::calendar_task_guard::{
     authorize_calendar_event_edit, validate_assignee_is_paralegal, CalendarEventOwnership,
@@ -9,12 +10,14 @@ use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::services::notifications::{
     create_notification, CreateNotificationParams, NotifType,
 };
+use crate::components::services::refunds;
 use crate::components::structs::auth::{Claims, LawyerInfo, LawyerWithSpecialization, UserInfo};
 use crate::components::structs::database::{
     AdminCalendarEvent, AdminCalendarEventsQuery, ClientBookingWithLawyerNpub,
     DeclineBookingRequest, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithClientNpub,
     LawyerTimeSlotWithNpub, NewAdminEventRequest, NewBookedSlot, NewTaskAssignmentRequest,
-    NewUnavailableSlot, ProBonoDocs, RoomInfo, TaskStatusUpdateRequest, UpdateSlotRequest,
+    NewUnavailableSlot, PendingRefundPreview, PendingReschedulePreview, ProBonoDocs, RoomInfo,
+    TaskStatusUpdateRequest, UpdateSlotRequest,
 };
 // use crate::components::authentication::global_auth::check_auth;
 
@@ -761,6 +764,34 @@ pub async fn add_booked_slot(
         None => (None, None),
     };
 
+    // Same validation contract as invoice_id above, against the separate on-chain table
+    // (on-chain payments were never linked to `invoices`). Never trust amounts from the
+    // body -- the row itself is the source of truth, this just proves ownership.
+    if let Some(onchain_payment_id) = slot.onchain_payment_id {
+        let payment = sqlx::query!(
+            "SELECT lawyer_id, client_id FROM btcpay_onchain_payments WHERE id = $1",
+            onchain_payment_id
+        )
+        .fetch_optional(pool.get_ref())
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "failed to look up onchain payment");
+            ApiError::Db(e)
+        })?
+        .ok_or_else(|| ApiError::NotFound("On-chain payment not found".into()))?;
+
+        if payment.lawyer_id != slot.lawyer_id {
+            return Err(ApiError::Forbidden(
+                "On-chain payment does not belong to this lawyer".into(),
+            ));
+        }
+        if payment.client_id != Some(client_id) {
+            return Err(ApiError::Forbidden(
+                "On-chain payment does not belong to this caller".into(),
+            ));
+        }
+    }
+
     // Allowlist, not a blocklist: only tiers the server independently verified itself
     // land as attorney_confirmed = true. Everything else — including a missing tier —
     // defaults to requiring the lawyer's explicit review. A payment_proof_key always
@@ -789,7 +820,7 @@ pub async fn add_booked_slot(
         "UPDATE public.lawyer_time_slots
          SET status = 'booked', reserved_until = NULL, updated_at = now(),
              attorney_confirmed = $5, payment_tier = $6, lightning_payment_hash = $7,
-             payment_proof_key = $8, invoice_id = $9
+             payment_proof_key = $8, invoice_id = $9, onchain_payment_id = $10
          WHERE lawyer_id = $1 AND start_time = $2 AND end_time = $3
            AND client_id = $4 AND status = 'pending'
          RETURNING id",
@@ -801,7 +832,8 @@ pub async fn add_booked_slot(
         payment_tier,
         lightning_payment_hash,
         slot.payment_proof_key,
-        slot.invoice_id
+        slot.invoice_id,
+        slot.onchain_payment_id
     )
     .fetch_optional(&mut *tx)
     .await
@@ -884,14 +916,14 @@ pub async fn add_booked_slot(
     let inserted = sqlx::query!(
         "INSERT INTO public.lawyer_time_slots
             (lawyer_id, client_id, start_time, end_time, status, attorney_confirmed,
-             payment_tier, lightning_payment_hash, payment_proof_key, invoice_id, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, 'booked', $5, $6, $7, $8, $9, now(), now())
+             payment_tier, lightning_payment_hash, payment_proof_key, invoice_id, onchain_payment_id, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, 'booked', $5, $6, $7, $8, $9, $10, now(), now())
          ON CONFLICT (lawyer_id, start_time, end_time) WHERE status IN ('booked', 'pending')
          DO NOTHING
          RETURNING id",
         slot.lawyer_id as i64, client_id, slot.start_time, slot.end_time,
         auto_confirmed, payment_tier, lightning_payment_hash, slot.payment_proof_key,
-        slot.invoice_id
+        slot.invoice_id, slot.onchain_payment_id
     )
     .fetch_optional(&mut *tx)
     .await
@@ -994,10 +1026,25 @@ pub async fn get_my_client_bookings(
     let bookings = sqlx::query_as!(
         ClientBookingWithLawyerNpub,
         r#"SELECT s.id, s.lawyer_id, u.npub AS lawyer_npub, s.start_time, s.end_time,
-                  s.status, s.reason, s.attorney_confirmed
+                  s.status, s.reason, s.attorney_confirmed,
+                  (SELECT jsonb_build_object(
+                       'id', r.id,
+                       'requested_start_time', r.requested_start_time,
+                       'requested_end_time', r.requested_end_time
+                   ) FROM public.booking_reschedule_requests r
+                    WHERE r.slot_id = s.id AND r.status = 'pending'
+                    LIMIT 1) AS "pending_reschedule: Json<PendingReschedulePreview>",
+                  (SELECT jsonb_build_object(
+                       'id', rf.id,
+                       'status', rf.status,
+                       'amount_sats', rf.amount_sats,
+                       'original_rail', rf.original_rail
+                   ) FROM public.refund_requests rf
+                    WHERE rf.slot_id = s.id AND rf.status <> 'cancelled'
+                    LIMIT 1) AS "pending_refund: Json<PendingRefundPreview>"
            FROM public.lawyer_time_slots s
            LEFT JOIN public.users u ON u.id = s.lawyer_id
-           WHERE s.client_id = $1 AND s.status = 'booked'
+           WHERE s.client_id = $1 AND s.status IN ('booked', 'cancelled')
            ORDER BY s.start_time ASC"#,
         client_id
     )
@@ -1339,6 +1386,16 @@ pub async fn decline_booking(
         }
     };
 
+    // Lawyer-initiated cancellation of a paid booking is refunded the same way a
+    // client-initiated one is -- see services::refunds. Manual-proof payments and
+    // pro-bono bookings open no record, per that module's rail eligibility rules.
+    let refund_id = refunds::open_refund_for_slot(&mut tx, id, "lawyer")
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "failed to open refund for declined booking");
+            ApiError::Db(e)
+        })?;
+
     if let Some(client_id) = row.client_id {
         // The reason lives only here, deliberately not in lawyer_time_slots.reason: that
         // column is already SELECTed by the booking-list endpoints, so writing it would
@@ -1362,6 +1419,23 @@ pub async fn decline_booking(
             error!(error = ?e, "failed to write manual_rejected notification");
             ApiError::Db(e)
         })?;
+
+        if refund_id.is_some() {
+            create_notification(
+                &mut *tx,
+                CreateNotificationParams {
+                    recipient_user_id: client_id as i32,
+                    notif_type: NotifType::RefundPending,
+                    body: Some(&body),
+                    reference_id: Some(id),
+                },
+            )
+            .await
+            .map_err(|e| {
+                error!(error = ?e, "failed to write refund_pending notification");
+                ApiError::Db(e)
+            })?;
+        }
     }
 
     tx.commit().await.map_err(|e| {

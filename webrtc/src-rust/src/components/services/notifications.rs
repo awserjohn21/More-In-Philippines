@@ -31,6 +31,16 @@ pub enum NotifType {
     PaymentVerified,
     ManualVerified,
     ManualRejected,
+    /// A client proposed a new time for an existing booking.
+    RescheduleRequested,
+    /// The lawyer accepted a pending reschedule request; the booking's actual time changed.
+    RescheduleAccepted,
+    /// The lawyer declined a pending reschedule request; the booking is untouched.
+    RescheduleDeclined,
+    /// A booking was cancelled (by either party).
+    BookingCancelled,
+    /// A refund_requests row was opened for a cancelled paid booking.
+    RefundPending,
 }
 
 impl NotifType {
@@ -42,6 +52,11 @@ impl NotifType {
             Self::PaymentVerified => "payment_verified",
             Self::ManualVerified => "manual_verified",
             Self::ManualRejected => "manual_rejected",
+            Self::RescheduleRequested => "reschedule_requested",
+            Self::RescheduleAccepted => "reschedule_accepted",
+            Self::RescheduleDeclined => "reschedule_declined",
+            Self::BookingCancelled => "booking_cancelled",
+            Self::RefundPending => "refund_pending",
         }
     }
 
@@ -55,6 +70,11 @@ impl NotifType {
             Self::ProBonoRejected => "Pro bono request declined",
             Self::PaymentVerified | Self::ManualVerified => "Payment verified",
             Self::ManualRejected => "Payment could not be verified",
+            Self::RescheduleRequested => "Reschedule requested",
+            Self::RescheduleAccepted => "Reschedule accepted",
+            Self::RescheduleDeclined => "Reschedule declined",
+            Self::BookingCancelled => "Booking cancelled",
+            Self::RefundPending => "Refund pending",
         }
     }
 }

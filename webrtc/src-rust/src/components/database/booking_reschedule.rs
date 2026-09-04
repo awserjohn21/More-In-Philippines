@@ -1,0 +1,523 @@
+//! Client-initiated booking reschedule requests and client-initiated cancellation.
+//!
+//! A reschedule request never changes `lawyer_time_slots.start_time`/`end_time` by itself —
+//! only `accept_reschedule` does that, and only after re-checking the conflict predicate
+//! inside its own transaction. This mirrors `update_unavailable_slot`'s style (see
+//! `database_query.rs`): read the effective row `FOR UPDATE`, validate, then write, all in
+//! one transaction, with the ownership predicate folded into the lookup so "not yours" and
+//! "doesn't exist" both collapse to 404.
+
+use actix_web::{web, HttpRequest, HttpResponse};
+use chrono::Utc;
+
+use crate::components::authentication::global_auth::claims_from_req;
+use crate::components::errors::ApiError;
+use crate::components::services::notifications::{
+    create_notification, CreateNotificationParams, NotifType,
+};
+use crate::components::services::refunds;
+use crate::components::structs::database::RescheduleSlotRequest;
+
+use tracing::error;
+
+/// True if `[start, end)` overlaps any other active booking/hold for this lawyer, or any of
+/// the lawyer's own active `unavailable` calendar blocks. Half-open interval: a booking
+/// ending exactly when another starts is not a conflict. `exclude_slot_id` lets
+/// `accept_reschedule` re-check without the booking's own (pre-move) row counting against
+/// itself.
+async fn slot_conflicts(
+    conn: &mut sqlx::PgConnection,
+    lawyer_id: i64,
+    start: chrono::DateTime<Utc>,
+    end: chrono::DateTime<Utc>,
+    exclude_slot_id: Option<i64>,
+) -> Result<bool, sqlx::Error> {
+    let booking_conflict = sqlx::query_scalar!(
+        r#"SELECT EXISTS(
+            SELECT 1 FROM public.lawyer_time_slots
+            WHERE lawyer_id = $1 AND status IN ('booked', 'pending')
+              AND ($4::bigint IS NULL OR id <> $4)
+              AND start_time < $3 AND end_time > $2
+        ) AS "exists!""#,
+        lawyer_id,
+        start,
+        end,
+        exclude_slot_id
+    )
+    .fetch_one(&mut *conn)
+    .await?;
+
+    if booking_conflict {
+        return Ok(true);
+    }
+
+    let calendar_conflict = sqlx::query_scalar!(
+        r#"SELECT EXISTS(
+            SELECT 1 FROM public.calendar_events
+            WHERE owner_user_id = $1 AND status = 'active' AND event_type = 'unavailable'
+              AND start_time < $3 AND end_time > $2
+        ) AS "exists!""#,
+        lawyer_id,
+        start,
+        end
+    )
+    .fetch_one(&mut *conn)
+    .await?;
+
+    Ok(calendar_conflict)
+}
+
+/// POST /db_api/booking/{slot_id}/reschedule — a client proposes a new time for their own
+/// booking. The booking's actual time is untouched until the lawyer accepts. Fails fast on
+/// an obvious overlap, but that check is advisory: `accept_reschedule` re-checks inside its
+/// own transaction, since the lawyer's calendar can change between request and decision.
+pub async fn request_reschedule(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+    slot_id: web::Path<i64>,
+    body: web::Json<RescheduleSlotRequest>,
+) -> Result<HttpResponse, ApiError> {
+    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
+    let client_id = i64::from(claims.user_id);
+    let id = slot_id.into_inner();
+
+    if body.end_time <= body.start_time {
+        return Err(ApiError::BadRequest(
+            "end_time must be after start_time".into(),
+        ));
+    }
+
+    let mut tx = pool.begin().await.map_err(|e| {
+        error!(error = ?e, "failed to begin reschedule request tx");
+        ApiError::Db(e)
+    })?;
+
+    // "Not yours" and "doesn't exist" both collapse to 404, matching update_unavailable_slot.
+    let booking = sqlx::query!(
+        "SELECT lawyer_id, start_time, end_time FROM public.lawyer_time_slots
+         WHERE id = $1 AND client_id = $2 AND status = 'booked' AND start_time > now()
+         FOR UPDATE",
+        id,
+        client_id
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to load booking for reschedule request");
+        ApiError::Db(e)
+    })?
+    .ok_or_else(|| ApiError::NotFound("Booking not found".into()))?;
+
+    if slot_conflicts(
+        &mut tx,
+        booking.lawyer_id,
+        body.start_time,
+        body.end_time,
+        Some(id),
+    )
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to check reschedule conflict");
+        ApiError::Db(e)
+    })? {
+        return Err(ApiError::ConflictWithCode(
+            "The requested time overlaps another booking or unavailable block".into(),
+            "SLOT_CONFLICT",
+        ));
+    }
+
+    let inserted = sqlx::query!(
+        "INSERT INTO public.booking_reschedule_requests
+            (slot_id, requested_by_user_id, requested_start_time, requested_end_time, reason)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING id",
+        id,
+        client_id,
+        body.start_time,
+        body.end_time,
+        body.reason
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to insert reschedule request");
+        if is_unique_violation(&e) {
+            ApiError::ConflictWithCode(
+                "This booking already has a pending reschedule request".into(),
+                "RESCHEDULE_ALREADY_PENDING",
+            )
+        } else {
+            ApiError::Db(e)
+        }
+    })?;
+
+    let body_json = serde_json::json!({ "lawyer_npub": claims.sub }).to_string();
+    create_notification(
+        &mut *tx,
+        CreateNotificationParams {
+            recipient_user_id: booking.lawyer_id as i32,
+            notif_type: NotifType::RescheduleRequested,
+            body: Some(&body_json),
+            reference_id: Some(id),
+        },
+    )
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to write reschedule_requested notification");
+        ApiError::Db(e)
+    })?;
+
+    tx.commit().await.map_err(|e| {
+        error!(error = ?e, "reschedule request commit failed");
+        ApiError::Db(e)
+    })?;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "id": inserted.id, "status": "pending" })))
+}
+
+/// DELETE /db_api/booking/{slot_id}/reschedule — the client withdraws their own pending
+/// request. The booking is never touched.
+pub async fn withdraw_reschedule(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+    slot_id: web::Path<i64>,
+) -> Result<HttpResponse, ApiError> {
+    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
+    let client_id = i64::from(claims.user_id);
+    let id = slot_id.into_inner();
+
+    let updated = sqlx::query!(
+        "UPDATE public.booking_reschedule_requests r
+         SET status = 'withdrawn', decided_at = now(), updated_at = now()
+         FROM public.lawyer_time_slots s
+         WHERE r.slot_id = s.id AND r.slot_id = $1 AND r.status = 'pending'
+           AND s.client_id = $2
+         RETURNING r.id",
+        id,
+        client_id
+    )
+    .fetch_optional(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to withdraw reschedule request");
+        ApiError::Db(e)
+    })?;
+
+    match updated {
+        Some(_) => Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "withdrawn" }))),
+        None => Err(ApiError::NotFound(
+            "No pending reschedule request found".into(),
+        )),
+    }
+}
+
+/// GET /db_api/lawyer_bookings/reschedule_requests — pending requests for the authenticated
+/// lawyer's own bookings, current time vs. requested time. Excludes requests whose
+/// *original* booking start has already passed — those are stale and no longer actionable.
+pub async fn list_reschedule_requests(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+) -> Result<HttpResponse, ApiError> {
+    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
+    let lawyer_id = i64::from(claims.user_id);
+
+    let rows = sqlx::query!(
+        r#"SELECT r.id, r.slot_id, s.client_id, u.npub AS "client_npub?",
+                  s.start_time AS current_start_time, s.end_time AS current_end_time,
+                  r.requested_start_time, r.requested_end_time, r.reason,
+                  r.status, r.created_at
+           FROM public.booking_reschedule_requests r
+           JOIN public.lawyer_time_slots s ON s.id = r.slot_id
+           LEFT JOIN public.users u ON u.id = s.client_id
+           WHERE s.lawyer_id = $1 AND r.status = 'pending' AND s.start_time > now()
+           ORDER BY r.created_at ASC"#,
+        lawyer_id
+    )
+    .fetch_all(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to list reschedule requests");
+        ApiError::Db(e)
+    })?;
+
+    let out: Vec<_> = rows
+        .into_iter()
+        .map(|r| {
+            serde_json::json!({
+                "id": r.id,
+                "slot_id": r.slot_id,
+                "client_id": r.client_id,
+                "client_npub": r.client_npub,
+                "current_start_time": r.current_start_time,
+                "current_end_time": r.current_end_time,
+                "requested_start_time": r.requested_start_time,
+                "requested_end_time": r.requested_end_time,
+                "reason": r.reason,
+                "status": r.status,
+                "created_at": r.created_at,
+            })
+        })
+        .collect();
+
+    Ok(HttpResponse::Ok().json(out))
+}
+
+/// POST /db_api/reschedule_request/{id}/accept — the lawyer accepts a pending request.
+/// Re-checks the conflict predicate (the calendar may have changed since the request was
+/// filed) and, only if clear, moves the booking's actual start/end time.
+pub async fn accept_reschedule(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+    request_id: web::Path<i64>,
+) -> Result<HttpResponse, ApiError> {
+    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
+    let lawyer_id = i64::from(claims.user_id);
+    let id = request_id.into_inner();
+
+    let mut tx = pool.begin().await.map_err(|e| {
+        error!(error = ?e, "failed to begin accept_reschedule tx");
+        ApiError::Db(e)
+    })?;
+
+    let request = sqlx::query!(
+        "SELECT r.slot_id, r.requested_start_time, r.requested_end_time, s.client_id, s.lawyer_id
+         FROM public.booking_reschedule_requests r
+         JOIN public.lawyer_time_slots s ON s.id = r.slot_id
+         WHERE r.id = $1 AND s.lawyer_id = $2 AND r.status = 'pending' AND s.start_time > now()
+         FOR UPDATE OF r",
+        id,
+        lawyer_id
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to load reschedule request for accept");
+        ApiError::Db(e)
+    })?
+    .ok_or_else(|| ApiError::NotFound("Reschedule request not found".into()))?;
+
+    if slot_conflicts(
+        &mut tx,
+        lawyer_id,
+        request.requested_start_time,
+        request.requested_end_time,
+        Some(request.slot_id),
+    )
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to re-check reschedule conflict on accept");
+        ApiError::Db(e)
+    })? {
+        return Err(ApiError::ConflictWithCode(
+            "The requested time no longer fits your calendar".into(),
+            "SLOT_CONFLICT",
+        ));
+    }
+
+    sqlx::query!(
+        "UPDATE public.lawyer_time_slots SET start_time = $1, end_time = $2, updated_at = now()
+         WHERE id = $3",
+        request.requested_start_time,
+        request.requested_end_time,
+        request.slot_id
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to move booking time on reschedule accept");
+        if is_unique_violation(&e) {
+            ApiError::ConflictWithCode(
+                "The requested time overlaps another booking".into(),
+                "SLOT_CONFLICT",
+            )
+        } else {
+            ApiError::Db(e)
+        }
+    })?;
+
+    sqlx::query!(
+        "UPDATE public.booking_reschedule_requests SET status = 'accepted', decided_at = now(), updated_at = now()
+         WHERE id = $1",
+        id
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to mark reschedule request accepted");
+        ApiError::Db(e)
+    })?;
+
+    if let Some(client_id) = request.client_id {
+        let body_json = serde_json::json!({ "lawyer_npub": claims.sub }).to_string();
+        create_notification(
+            &mut *tx,
+            CreateNotificationParams {
+                recipient_user_id: client_id as i32,
+                notif_type: NotifType::RescheduleAccepted,
+                body: Some(&body_json),
+                reference_id: Some(request.slot_id),
+            },
+        )
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "failed to write reschedule_accepted notification");
+            ApiError::Db(e)
+        })?;
+    }
+
+    tx.commit().await.map_err(|e| {
+        error!(error = ?e, "accept_reschedule commit failed");
+        ApiError::Db(e)
+    })?;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "accepted" })))
+}
+
+/// POST /db_api/reschedule_request/{id}/decline — the lawyer declines; the booking is
+/// completely untouched.
+pub async fn decline_reschedule(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+    request_id: web::Path<i64>,
+) -> Result<HttpResponse, ApiError> {
+    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
+    let lawyer_id = i64::from(claims.user_id);
+    let id = request_id.into_inner();
+
+    let mut tx = pool.begin().await.map_err(|e| {
+        error!(error = ?e, "failed to begin decline_reschedule tx");
+        ApiError::Db(e)
+    })?;
+
+    let updated = sqlx::query!(
+        "UPDATE public.booking_reschedule_requests r
+         SET status = 'declined', decided_at = now(), updated_at = now()
+         FROM public.lawyer_time_slots s
+         WHERE r.slot_id = s.id AND r.id = $1 AND s.lawyer_id = $2 AND r.status = 'pending'
+         RETURNING r.slot_id, s.client_id",
+        id,
+        lawyer_id
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to decline reschedule request");
+        ApiError::Db(e)
+    })?
+    .ok_or_else(|| ApiError::NotFound("Reschedule request not found".into()))?;
+
+    if let Some(client_id) = updated.client_id {
+        let body_json = serde_json::json!({ "lawyer_npub": claims.sub }).to_string();
+        create_notification(
+            &mut *tx,
+            CreateNotificationParams {
+                recipient_user_id: client_id as i32,
+                notif_type: NotifType::RescheduleDeclined,
+                body: Some(&body_json),
+                reference_id: Some(updated.slot_id),
+            },
+        )
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "failed to write reschedule_declined notification");
+            ApiError::Db(e)
+        })?;
+    }
+
+    tx.commit().await.map_err(|e| {
+        error!(error = ?e, "decline_reschedule commit failed");
+        ApiError::Db(e)
+    })?;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "declined" })))
+}
+
+/// POST /db_api/booking/{slot_id}/cancel — the client cancels their own booking outright.
+/// Distinct from `decline_booking`, which is lawyer-scoped and checked against `lawyer_id`;
+/// this is checked against `client_id` so a client cannot cancel someone else's booking. If
+/// the booking was paid on an automatically-refundable rail, opens a `refund_requests` row
+/// in the same transaction.
+pub async fn cancel_booking_as_client(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+    slot_id: web::Path<i64>,
+) -> Result<HttpResponse, ApiError> {
+    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
+    let client_id = i64::from(claims.user_id);
+    let id = slot_id.into_inner();
+
+    let mut tx = pool.begin().await.map_err(|e| {
+        error!(error = ?e, "failed to begin cancel_booking_as_client tx");
+        ApiError::Db(e)
+    })?;
+
+    let updated = sqlx::query!(
+        "UPDATE public.lawyer_time_slots SET status = 'cancelled', updated_at = now()
+         WHERE id = $1 AND client_id = $2 AND status = 'booked'
+         RETURNING lawyer_id",
+        id,
+        client_id
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to cancel booking as client");
+        ApiError::Db(e)
+    })?
+    .ok_or_else(|| ApiError::NotFound("Booking not found".into()))?;
+
+    let refund_id = refunds::open_refund_for_slot(&mut tx, id, "client")
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "failed to open refund for client cancellation");
+            ApiError::Db(e)
+        })?;
+
+    let body_json = serde_json::json!({ "lawyer_npub": claims.sub }).to_string();
+    create_notification(
+        &mut *tx,
+        CreateNotificationParams {
+            recipient_user_id: updated.lawyer_id as i32,
+            notif_type: NotifType::BookingCancelled,
+            body: Some(&body_json),
+            reference_id: Some(id),
+        },
+    )
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to write booking_cancelled notification");
+        ApiError::Db(e)
+    })?;
+
+    if refund_id.is_some() {
+        create_notification(
+            &mut *tx,
+            CreateNotificationParams {
+                recipient_user_id: updated.lawyer_id as i32,
+                notif_type: NotifType::RefundPending,
+                body: Some(&body_json),
+                reference_id: Some(id),
+            },
+        )
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "failed to write refund_pending notification");
+            ApiError::Db(e)
+        })?;
+    }
+
+    tx.commit().await.map_err(|e| {
+        error!(error = ?e, "cancel_booking_as_client commit failed");
+        ApiError::Db(e)
+    })?;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "status": "cancelled",
+        "refund_pending": refund_id.is_some(),
+    })))
+}
+
+/// True if a Postgres error is a unique-constraint violation (SQLSTATE 23505).
+fn is_unique_violation(e: &sqlx::Error) -> bool {
+    matches!(e, sqlx::Error::Database(db_err) if db_err.code().as_deref() == Some("23505"))
+}

@@ -2,9 +2,10 @@ use crate::components::errors::ApiError;
 use crate::components::services::message_crypto;
 use crate::components::structs::auth::{Claims, UserInfo};
 use crate::components::structs::database::{
-    DataInfo, RequestApproval, RoomInfo, UpdatePaymentSettingsRequest, UpdatePracticeAreasRequest,
+    DataInfo, RequestApproval, RoomInfo, UpdateLightningContactRequest,
+    UpdatePaymentSettingsRequest, UpdatePracticeAreasRequest,
 };
-use actix_web::{web, HttpResponse, Responder};
+use actix_web::{web, HttpResponse, Responder, ResponseError};
 use tracing::error;
 
 /// Fetches information for the currently authenticated user.
@@ -94,6 +95,41 @@ pub async fn get_user_info(claims: Claims, pool: web::Data<sqlx::PgPool>) -> imp
     }
 
     Ok(HttpResponse::Ok().json(serde_json::json!({ "user": user_json })))
+}
+
+/// Updates the authenticated caller's own lightning address (lud16) — ANY role, not just
+/// lawyers, unlike `update_payment_settings` below. Backs the Wallet tab's lud16 field for
+/// clients, whose lightning address previously only ever reached their Nostr kind-0
+/// profile and never `users.lightning_contact` -- so a refund for a cancelled paid booking
+/// (see `services::refunds`) had nowhere to look up a destination. Owner-scoped: always
+/// the caller's own row.
+pub async fn update_lightning_contact(
+    claims: Claims,
+    pool: web::Data<sqlx::PgPool>,
+    body: web::Json<UpdateLightningContactRequest>,
+) -> impl Responder {
+    let lightning_contact = body.lightning_contact.trim().to_string();
+    let lightning_contact = if lightning_contact.is_empty() {
+        None
+    } else {
+        Some(lightning_contact)
+    };
+
+    let result = sqlx::query!(
+        "UPDATE users SET lightning_contact = $1 WHERE id = $2",
+        lightning_contact,
+        claims.user_id
+    )
+    .execute(pool.get_ref())
+    .await;
+
+    match result {
+        Ok(_) => HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })),
+        Err(e) => {
+            error!(error = ?e, "failed to update lightning_contact");
+            ApiError::Db(e).error_response()
+        }
+    }
 }
 
 /// Updates the authenticated lawyer's Lightning payment settings (payout wallet + fee).
