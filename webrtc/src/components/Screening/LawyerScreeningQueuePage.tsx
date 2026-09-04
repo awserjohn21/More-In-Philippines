@@ -523,8 +523,15 @@ export default function LawyerScreeningQueuePage() {
                 minRows={1}
                 maxRows={3}
                 placeholder="Optional decision notes"
-                aria-label={`Reviewer notes for request #${params.row.id}`}
-                slotProps={{ htmlInput: { maxLength: 500 } }}
+                // Through `htmlInput`, not as a bare prop: TextField spreads unrecognised
+                // props onto its FormControl root, so a top-level aria-label names a wrapper
+                // <div> and leaves the textarea itself unnamed to a screen reader.
+                slotProps={{
+                  htmlInput: {
+                    maxLength: 500,
+                    "aria-label": `Reviewer notes for request #${params.row.id}`,
+                  },
+                }}
               />
               {noteCount > 0 && (
                 <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
@@ -790,8 +797,14 @@ export default function LawyerScreeningQueuePage() {
                             minRows={1}
                             maxRows={3}
                             placeholder="Optional decision notes"
-                            aria-label={`Reviewer notes for request #${item.id}`}
-                            slotProps={{ htmlInput: { maxLength: 500 } }}
+                            // See the grid's notes column: a bare aria-label lands on the
+                            // wrapper, not the textarea.
+                            slotProps={{
+                              htmlInput: {
+                                maxLength: 500,
+                                "aria-label": `Reviewer notes for request #${item.id}`,
+                              },
+                            }}
                           />
                           <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
                             {noteCount}/500

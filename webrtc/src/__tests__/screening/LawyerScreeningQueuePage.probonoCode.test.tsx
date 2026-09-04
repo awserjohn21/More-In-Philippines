@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import LawyerScreeningQueuePage from "../../components/Screening/LawyerScreeningQueuePage";
@@ -83,14 +83,12 @@ function renderQueue() {
 }
 
 /**
- * The notes `<input>` for a row. MUI puts a bare `aria-label` on `TextField`'s FormControl
- * root rather than on the control itself, so the labelled node is the wrapper and the field
- * has to be reached through it.
+ * The notes control for a row. Resolving straight to the textarea is the assertion: the label
+ * is passed through `slotProps.htmlInput`, because a bare `aria-label` on a MUI `TextField`
+ * names its FormControl wrapper and leaves the control itself anonymous.
  */
 function notesInput(requestId: number) {
-  return within(screen.getByLabelText(`Reviewer notes for request #${requestId}`)).getByRole(
-    "textbox",
-  );
+  return screen.getByLabelText(`Reviewer notes for request #${requestId}`);
 }
 
 /** Clicks Approve on the seeded submission and waits for the decision call to settle. */
