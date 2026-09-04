@@ -12,7 +12,7 @@ import type { UnavailableSlotsWithNpub, UnavailableSlot } from "./NostrCalendar"
 import { fetchLawyerNostrCalendarEvents } from "./NostrCalendar";
 import PaymentModal from "./PaymentModal";
 import { readPendingPayment, clearPendingPayment, isPendingPaymentStale, isLightningResumable, type PendingPayment } from "./pendingPayment";
-import { notifyLawyer, bookingDmBody } from "./notifyLawyer";
+import { notifyLawyer, bookingDmBody } from "../../Utils/notifyMessaging";
 import { useChat } from "../../../hooks/useChat";
 import { nip19 } from "nostr-tools";
 import { CHAT_TRANSPORT } from "../../../config/api";

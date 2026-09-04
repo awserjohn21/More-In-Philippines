@@ -29,6 +29,7 @@ import { extractApiError, extractApiErrorCode } from "../Utils/apiClient";
 import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal";
 import { resolveDocumentUrl } from "../Utils/documentViewer";
 import { showAlert, showConfirm } from "../Utils/AlertContext";
+import { notifyClient, probonoApprovedDmBody } from "../Utils/notifyMessaging";
 import { HostPageHeader, SoftChip } from "../SuperAdmin/hostChrome";
 import {
   decideLegacyApproval,
@@ -347,6 +348,23 @@ export default function LawyerScreeningQueuePage() {
           ...prev,
           [row.key]: updated.reviewer_notes ?? reviewerNotes,
         }));
+
+        // An approval claims a pro-bono code, and the code is useless to the applicant unless
+        // they are told it. The decision response is the only place it appears, so the DM is
+        // sent from here — best-effort and unawaited, because a relay that will not take the
+        // message must not make a recorded decision look like it failed.
+        // `.catch` rather than a bare `void`: an unreachable relay or a 500 from /api/chat/send
+        // would otherwise reject unhandled, and the app's `unhandledrejection` listener buffers
+        // those into the escalation widget's diagnostic context — a failed DM would start
+        // showing up as an app error in unrelated bug reports.
+        if (status === "approved" && updated.pro_bono_code && updated.client_npub) {
+          void notifyClient(
+            updated.client_npub,
+            probonoApprovedDmBody(updated.pro_bono_code),
+          ).catch((err) => {
+            console.error("[LawyerScreeningQueuePage] failed to send the pro-bono code:", err);
+          });
+        }
       }
 
       setCodeShortage(null);

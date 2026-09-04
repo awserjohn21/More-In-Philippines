@@ -3,6 +3,7 @@ export type ScreeningStatus = "pending" | "approved" | "rejected";
 export interface ScreeningSubmission {
   id: number;
   client_id?: number;
+  client_npub?: string | null;
   lawyer_id: number;
   certificate_key: string;
   status: ScreeningStatus;
@@ -13,6 +14,7 @@ export interface ScreeningSubmission {
   classification_label?: string | null;
   classification_confidence?: number | null;
   processing_state?: string | null;
+  pro_bono_code?: string | null;
   /**
    * The filled-in pro-bono form. `unknown`, not a typed shape: the form belongs to the
    * submission flow and will churn while it is built, so readers must narrow it themselves
@@ -20,8 +22,6 @@ export interface ScreeningSubmission {
    * submission, which is how the two are told apart.
    */
   form_data?: unknown;
-  /** Joined from `users` so a reviewer can identify the applicant. */
-  client_npub?: string | null;
 }
 
 export interface CreateSubmissionRequest {

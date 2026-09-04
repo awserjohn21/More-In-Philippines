@@ -17,7 +17,7 @@ import ErrorIcon from "@mui/icons-material/Error";
 import api from "../../Utils/apiClient";
 import { paywallFetch } from "../../Utils/paywallClient";
 import { PendingPayment, persistPendingPayment, updatePendingPayment, clearPendingPayment, isLightningResumable, type PaymentMethod } from "./pendingPayment";
-import { notifyLawyer, bookingDmBody } from "./notifyLawyer";
+import { notifyLawyer, bookingDmBody } from "../../Utils/notifyMessaging";
 import LightningPaymentModal, { type LightningInvoiceResponse } from "./LightningPaymentModal";
 import PaymentReturnView from "./PaymentReturnView";
 
