@@ -25,7 +25,7 @@ import {
   GridPaginationModel,
   GridRenderCellParams,
 } from "@mui/x-data-grid";
-import { extractApiError } from "../Utils/apiClient";
+import { extractApiError, extractApiErrorCode } from "../Utils/apiClient";
 import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal";
 import { resolveDocumentUrl } from "../Utils/documentViewer";
 import { showAlert, showConfirm } from "../Utils/AlertContext";
@@ -166,6 +166,9 @@ export default function LawyerScreeningQueuePage() {
   const [items, setItems] = useState<QueueRow[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  // Set only by a 409 NO_PROBONO_CODE_AVAILABLE — a blocked approval the lawyer can unblock
+  // themselves, so it gets a persistent banner rather than a toast that scrolls away.
+  const [codeShortage, setCodeShortage] = useState<string | null>(null);
   const [processingKey, setProcessingKey] = useState<string | null>(null);
   const [openingKey, setOpeningKey] = useState<string | null>(null);
   const [activeFilter, setActiveFilter] = useState<QueueFilter>("pending");
@@ -342,9 +345,22 @@ export default function LawyerScreeningQueuePage() {
         }));
       }
 
+      setCodeShortage(null);
       showAlert(`Request ${status} successfully.`, "success");
     } catch (err) {
       const message = extractApiError(err);
+
+      // Approving claims one of the lawyer's monthly pro-bono codes; with none left the
+      // backend refuses the whole transaction with 409 NO_PROBONO_CODE_AVAILABLE. That is a
+      // supply problem the lawyer fixes themselves, not a rejected review — so point at the
+      // generator instead of dead-ending. The row stays pending and `notesByKey` is
+      // deliberately left untouched, so notes typed before the failed approve survive it.
+      if (extractApiErrorCode(err) === "NO_PROBONO_CODE_AVAILABLE") {
+        setCodeShortage(message);
+        showAlert(message, "warning");
+        return;
+      }
+
       showAlert(message, "danger");
       console.error("[LawyerScreeningQueuePage] failed to update decision:", err);
     } finally {
@@ -670,6 +686,25 @@ export default function LawyerScreeningQueuePage() {
       </Box>
 
       {error && <Alert severity="warning" sx={{ mb: 2 }}>{error}</Alert>}
+
+      {codeShortage && (
+        <Alert
+          severity="warning"
+          sx={{ mb: 2 }}
+          action={
+            <Button
+              color="inherit"
+              size="small"
+              onClick={() => navigate("/admin/gain")}
+              sx={{ whiteSpace: "nowrap" }}
+            >
+              Generate codes
+            </Button>
+          }
+        >
+          {codeShortage} The request is still pending — generate a code, then approve it again.
+        </Alert>
+      )}
 
       {isPhone ? (
         <Stack spacing={1.25}>
