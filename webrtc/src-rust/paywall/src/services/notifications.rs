@@ -20,7 +20,14 @@ use sqlx::{Pool, Postgres};
 /// payment settles. The caller also guards on the not-paid -> paid edge, but two
 /// concurrent polls can both read `paid = false` and race past it, so uniqueness is
 /// enforced here too. Scoping it to `reference_id` (the `btcpay_onchain_payments` row id)
-/// makes the pair idempotent per payment without needing a partial unique index.
+/// makes the pair idempotent per payment.
+///
+/// This relies on the `idx_notifications_dedupe` unique index
+/// (`db/migrations/062_notifications_dedupe_unique_index.sql`) rather than a
+/// check-then-insert (`SELECT ... WHERE NOT EXISTS`): that pattern is two separate
+/// statements, so two concurrent polls can both see "no matching row" before either
+/// commits, and both insert. `ON CONFLICT DO NOTHING` pushes the dedupe into the single
+/// atomic INSERT statement instead.
 pub async fn create_notification_once(
     db: &Pool<Postgres>,
     recipient_user_id: i32,
@@ -32,11 +39,8 @@ pub async fn create_notification_once(
     sqlx::query(
         r#"
         INSERT INTO notifications (recipient_user_id, notif_type, title, body, reference_id)
-        SELECT $1, $2, $3, $4, $5
-        WHERE NOT EXISTS (
-            SELECT 1 FROM notifications
-            WHERE recipient_user_id = $1 AND notif_type = $2 AND reference_id = $5
-        )
+        VALUES ($1, $2, $3, $4, $5)
+        ON CONFLICT (recipient_user_id, notif_type, reference_id) DO NOTHING
         "#,
     )
     .bind(recipient_user_id)
